@@ -1,0 +1,25 @@
+import { NextRequest, NextResponse } from "next/server";
+import { aiService } from "@/core/services/aiService";
+
+export async function POST(req: NextRequest) {
+  try {
+    const { categoryId, description, city } = await req.json();
+    if (!categoryId || !description) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "دسته‌بندی و توضیحات الزامی هستند" },
+        { status: 400 }
+      );
+    }
+    const estimate = await aiService.estimatePrice({ categoryId, description, city });
+    return NextResponse.json({
+      success: true,
+      data: estimate,
+      message: "برآورد قیمت آماده است",
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "AI_ERROR", message: "خطا در برآورد قیمت" },
+      { status: 500 }
+    );
+  }
+}

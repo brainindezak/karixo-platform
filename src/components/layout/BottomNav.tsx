@@ -1,0 +1,175 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  LayoutDashboard,
+  FileText,
+  MessageSquare,
+  User,
+  Bell,
+  Search,
+  Users,
+  DollarSign,
+  Briefcase,
+  LifeBuoy,
+} from "lucide-react";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import type { Role } from "@/core/auth/rbac";
+
+interface NavItem {
+  href: string;
+  icon: React.ReactNode;
+  label: string;
+  /** Show a live unread badge on this item. */
+  badgeKey?: "notifications" | "chat";
+}
+
+/** Routes where a fixed bottom bar would hurt the experience. */
+const HIDDEN_PREFIXES = ["/login", "/register", "/payment-gateway", "/chat"];
+
+function getNavItems(role: Role): NavItem[] {
+  switch (role) {
+    case "client":
+      return [
+        { href: "/client/dashboard", icon: <LayoutDashboard size={20} />, label: "داشبورد" },
+        { href: "/client/requests", icon: <FileText size={20} />, label: "درخواست‌ها" },
+        { href: "/chat", icon: <MessageSquare size={20} />, label: "پیام‌ها", badgeKey: "chat" },
+        { href: "/notifications", icon: <Bell size={20} />, label: "اعلان‌ها", badgeKey: "notifications" },
+        { href: "/profile", icon: <User size={20} />, label: "پروفایل" },
+      ];
+
+    case "specialist":
+      return [
+        { href: "/specialist/dashboard", icon: <LayoutDashboard size={20} />, label: "داشبورد" },
+        { href: "/specialist/opportunities", icon: <Search size={20} />, label: "فرصت‌ها" },
+        { href: "/specialist/offers", icon: <Briefcase size={20} />, label: "پیشنهادها" },
+        { href: "/chat", icon: <MessageSquare size={20} />, label: "پیام‌ها", badgeKey: "chat" },
+        { href: "/specialist/profile", icon: <User size={20} />, label: "پروفایل" },
+      ];
+
+    case "moderator":
+    case "support_agent":
+      return [
+        { href: "/admin/dashboard", icon: <LayoutDashboard size={20} />, label: "داشبورد" },
+        { href: "/admin/tickets", icon: <LifeBuoy size={20} />, label: "تیکت‌ها" },
+        { href: "/admin/disputes", icon: <FileText size={20} />, label: "اختلافات" },
+        { href: "/profile", icon: <User size={20} />, label: "پروفایل" },
+      ];
+
+    case "financial_manager":
+      return [
+        { href: "/admin/dashboard", icon: <LayoutDashboard size={20} />, label: "داشبورد" },
+        { href: "/admin/finance", icon: <DollarSign size={20} />, label: "مالی" },
+        { href: "/admin/reports/finance", icon: <FileText size={20} />, label: "گزارش‌ها" },
+        { href: "/profile", icon: <User size={20} />, label: "پروفایل" },
+      ];
+
+    case "admin":
+    case "super_admin":
+      return [
+        { href: "/admin/dashboard", icon: <LayoutDashboard size={20} />, label: "داشبورد" },
+        { href: "/admin/users", icon: <Users size={20} />, label: "کاربران" },
+        { href: "/admin/finance", icon: <DollarSign size={20} />, label: "مالی" },
+        { href: "/admin/tickets", icon: <LifeBuoy size={20} />, label: "تیکت‌ها" },
+        { href: "/profile", icon: <User size={20} />, label: "پروفایل" },
+      ];
+
+    default:
+      return [];
+  }
+}
+
+function isItemActive(pathname: string, href: string): boolean {
+  if (pathname === href) return true;
+  // Treat nested routes as active, but keep dashboards from swallowing siblings.
+  return pathname.startsWith(`${href}/`);
+}
+
+export function BottomNav() {
+  const pathname = usePathname();
+  const { user, isAuthenticated, isLoading } = useCurrentUser();
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+
+  const hiddenByRoute = HIDDEN_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+
+  // Fetch unread notification count only for authenticated, visible sessions.
+  useEffect(() => {
+    if (!isAuthenticated || hiddenByRoute) return;
+
+    let active = true;
+    fetch("/api/notifications")
+      .then((r) => r.json())
+      .then((d) => {
+        if (!active || !d?.success) return;
+        const unread = (d.data as Array<{ isRead: boolean }>).filter((n) => !n.isRead).length;
+        setUnreadNotifications(unread);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, hiddenByRoute, pathname]);
+
+  // Guests, loading state, and excluded routes render nothing.
+  if (isLoading || !isAuthenticated || !user || hiddenByRoute) return null;
+
+  const items = getNavItems(user.role);
+  if (items.length === 0) return null;
+
+  return (
+    <>
+      {/* Keeps page content from hiding behind the fixed bar on mobile. */}
+      <div aria-hidden="true" className="lg:hidden h-[68px]" />
+
+      <nav
+        aria-label="ناوبری اصلی موبایل"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#18181b] bg-[#09090b]/95 backdrop-blur-xl
+          pb-[env(safe-area-inset-bottom)]"
+      >
+      <div className="flex items-stretch justify-around px-1 py-1.5">
+        {items.map((item) => {
+          const active = isItemActive(pathname, item.href);
+          const badge = item.badgeKey === "notifications" ? unreadNotifications : 0;
+
+          return (
+            <Link
+              key={item.href}
+              href={item.href as never}
+              aria-current={active ? "page" : undefined}
+              className={`relative flex flex-1 flex-col items-center justify-center gap-1 rounded-xl py-2
+                transition-colors ${
+                  active
+                    ? "text-[#3b82f6]"
+                    : "text-[#71717a] hover:text-[#a1a1aa] active:bg-[#18181b]"
+                }`}
+            >
+              <span className="relative">
+                {item.icon}
+                {badge > 0 && (
+                  <span
+                    className="absolute -top-1.5 -left-2 min-w-[16px] h-4 px-1 rounded-full bg-[#ef4444]
+                      text-[9px] font-bold text-white flex items-center justify-center"
+                  >
+                    {badge > 9 ? "۹+" : badge.toLocaleString("fa-IR")}
+                  </span>
+                )}
+              </span>
+
+              <span className="text-[10px] leading-none">{item.label}</span>
+
+                {active && (
+                  <span className="absolute top-0 h-0.5 w-8 rounded-full bg-[#3b82f6]" />
+                )}
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
+    </>
+  );
+}

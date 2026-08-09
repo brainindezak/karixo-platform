@@ -1,0 +1,38 @@
+import { NextRequest, NextResponse } from "next/server";
+import { desc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { adminActivityLogs, systemUsers } from "@/db/schema";
+
+/** Returns the audit trail for a single staff member. */
+export async function GET(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id } = await params;
+
+  const [staff] = await db.select().from(systemUsers).where(eq(systemUsers.id, id)).limit(1);
+  if (!staff) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "کارمند یافت نشد" }, { status: 404 });
+  }
+
+  const logs = await db
+    .select()
+    .from(adminActivityLogs)
+    .where(eq(adminActivityLogs.systemUserId, id))
+    .orderBy(desc(adminActivityLogs.createdAt))
+    .limit(50);
+
+  return NextResponse.json({
+    success: true,
+    data: {
+      staff: {
+        id: staff.id,
+        fullName: `${staff.firstName} ${staff.lastName}`,
+        lastLoginAt: staff.lastLoginAt,
+        lastLoginIp: staff.lastLoginIp,
+        status: staff.status,
+      },
+      logs,
+    },
+  });
+}

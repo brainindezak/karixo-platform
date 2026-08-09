@@ -1,0 +1,180 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import Link from "next/link";
+import { ArrowRight, User, Phone, Mail, MapPin, Save, LogOut } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { Badge } from "@/components/ui/Badge";
+import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { LocationPicker } from "@/components/ui/LocationPicker";
+import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
+
+export default function ProfilePage() {
+  const [form, setForm] = useState({
+    firstName: "",
+    lastName: "",
+    phone: "",
+    email: "",
+    provinceId: "",
+    citySlug: "",
+    address: "",
+    nationalCode: "",
+  });
+  const [saving, setSaving] = useState(false);
+  const [role, setRole] = useState("client");
+
+  useEffect(() => {
+    const stored = localStorage.getItem("karixo_user");
+    if (stored) {
+      const user = JSON.parse(stored);
+      setForm((prev) => ({
+        ...prev,
+        firstName: user.firstName || "",
+        lastName: user.lastName || "",
+        phone: user.phone || "",
+        email: user.email || "",
+      }));
+      setRole(user.role || "client");
+    }
+  }, []);
+
+  const save = () => {
+    setSaving(true);
+    setTimeout(() => {
+      const stored = localStorage.getItem("karixo_user");
+      if (stored) {
+        const user = JSON.parse(stored);
+        localStorage.setItem("karixo_user", JSON.stringify({ ...user, ...form }));
+        broadcastAuthChange();
+      }
+      showToast("success", "پروفایل با موفقیت به‌روز شد");
+      setSaving(false);
+    }, 700);
+  };
+
+  const logout = () => {
+    localStorage.removeItem("karixo_token");
+    localStorage.removeItem("karixo_user");
+    broadcastAuthChange();
+    window.location.href = "/login";
+  };
+
+  const roleLabels: Record<string, string> = {
+    client: "مشتری",
+    specialist: "متخصص",
+    admin: "مدیر",
+  };
+
+  return (
+    <div className="min-h-screen bg-[#09090b]">
+      <ToastContainer />
+
+      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+          <Link href="/" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <ArrowRight size={18} />
+            بازگشت
+          </Link>
+          <h1 className="font-bold text-sm">پروفایل</h1>
+          <div className="w-16" />
+        </div>
+      </header>
+
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        {/* Profile Header */}
+        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 flex items-center gap-4">
+          <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#3b82f6] to-[#1d4ed8] flex items-center justify-center text-white text-2xl font-bold">
+            {form.firstName?.[0] || "ک"}
+          </div>
+          <div className="flex-1">
+            <div className="flex items-center gap-2 mb-1">
+              <h2 className="text-xl font-bold">{form.firstName} {form.lastName}</h2>
+              <Badge variant={role === "admin" ? "danger" : role === "specialist" ? "info" : "default"}>
+                {roleLabels[role]}
+              </Badge>
+            </div>
+            <p className="text-sm text-[#71717a]" dir="ltr">{form.phone}</p>
+          </div>
+        </div>
+
+        {/* Form */}
+        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 space-y-4">
+          <h3 className="font-bold text-sm text-[#a1a1aa] mb-2">اطلاعات شخصی</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input
+              label="نام"
+              value={form.firstName}
+              onChange={(e) => setForm({ ...form, firstName: e.target.value })}
+              icon={<User size={16} />}
+            />
+            <Input
+              label="نام خانوادگی"
+              value={form.lastName}
+              onChange={(e) => setForm({ ...form, lastName: e.target.value })}
+              icon={<User size={16} />}
+            />
+            <Input
+              label="شماره موبایل"
+              value={form.phone}
+              disabled
+              dir="ltr"
+              icon={<Phone size={16} />}
+              hint="برای تغییر شماره با پشتیبانی تماس بگیرید"
+            />
+            <Input
+              label="ایمیل"
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              type="email"
+              dir="ltr"
+              icon={<Mail size={16} />}
+            />
+            <Input
+              label="کد ملی"
+              value={form.nationalCode}
+              onChange={(e) => setForm({ ...form, nationalCode: e.target.value })}
+              maxLength={10}
+              dir="ltr"
+            />
+            <LocationPicker
+              provinceSlug={form.provinceId}
+              citySlug={form.citySlug}
+              onChange={({ provinceSlug, citySlug }) =>
+                setForm({ ...form, provinceId: provinceSlug, citySlug })
+              }
+              className="sm:col-span-2"
+            />
+          </div>
+          <Input
+            label="آدرس"
+            value={form.address}
+            onChange={(e) => setForm({ ...form, address: e.target.value })}
+            icon={<MapPin size={16} />}
+          />
+
+          <div className="flex justify-end pt-2">
+            <Button onClick={save} loading={saving}>
+              <Save size={16} />
+              ذخیره تغییرات
+            </Button>
+          </div>
+        </div>
+
+        {/* Logout */}
+        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="font-bold text-sm mb-1">خروج از حساب کاربری</h3>
+              <p className="text-xs text-[#71717a]">با خروج، به صفحه ورود منتقل می‌شوید</p>
+            </div>
+            <Button variant="danger" onClick={logout}>
+              <LogOut size={16} />
+              خروج
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

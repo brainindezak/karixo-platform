@@ -1,0 +1,131 @@
+# کاریکسو (Karixo)
+
+پلتفرم حرفه‌ای بازار خدمات آنلاین — Persian RTL Service Marketplace.
+
+## 🌟 Features
+
+- 🇮🇷 **Persian-First:** 100% RTL, Vazirmatn font, Jalali dates, Persian numbers.
+- 👥 **Multi-Role:** Client, Specialist, Moderator, Support Agent, Financial Manager, Admin, Super Admin.
+- 🔐 **OTP Authentication:** Phone-based auth with Iranian mobile validation.
+- 📋 **Request/Offer Marketplace:** Clients create requests, specialists submit offers.
+- 💰 **Escrow Payment System:** Secure pre-payment held until service completion.
+- 🔒 **Contact Protection:** Phone numbers locked until payment confirmed.
+- ⚖️ **Dynamic Commission Engine:** Fully configurable rates per category/specialist.
+- 💬 **Real-time Chat:** Client ↔ Specialist messaging with unread counts.
+- ⭐ **Reviews & Ratings:** 5-star system with reputation tracking.
+- 🛡️ **Verification System:** Document upload, admin approval workflow.
+- 🎫 **Dispute Resolution:** Full dispute lifecycle with admin arbitration.
+- 🎛️ **Feature Flags:** Enable/disable features without code changes.
+- 📊 **Analytics & Audit Logs:** Full activity tracking.
+- 🎨 **Premium Dark UI:** Apple-quality design with Tailwind v4.
+
+## 🏗️ Architecture
+
+```
+src/
+├── app/                    # Next.js 16 App Router pages
+│   ├── (client)/          # Client dashboard, requests, payment
+│   ├── (specialist)/      # Specialist dashboard, opportunities
+│   ├── (admin)/           # Admin panel: users, finance, disputes
+│   ├── chat/              # Real-time chat workspace
+│   ├── services/          # SEO-friendly service browsing
+│   ├── login/, register/  # OTP authentication
+│   └── api/               # REST API endpoints
+│
+├── components/            # Reusable UI components
+│   ├── ui/                # Button, Input, Modal, Toast, etc.
+│   └── layout/            # Navbar, Footer
+│
+├── core/
+│   ├── services/          # API abstraction layer
+│   │   ├── apiService.ts        # HTTP client
+│   │   ├── authService.ts       # Auth + RBAC
+│   │   ├── paymentService.ts    # Escrow + commission engine
+│   │   ├── storageService.ts    # File uploads
+│   │   ├── notificationService.ts
+│   │   ├── analyticsService.ts
+│   │   └── loggerService.ts
+│   └── utils/
+│       ├── validation.ts        # Persian input validators
+│       └── errorHandler.ts      # Centralized error handling
+│
+├── db/
+│   ├── schema.ts          # Drizzle ORM schema (24 tables)
+│   ├── seed.ts            # Iran provinces, cities, categories
+│   └── index.ts           # Database client
+│
+└── tests/                 # Unit tests
+```
+
+## 🔑 Demo Accounts
+
+| Role | Phone | OTP |
+|------|-------|-----|
+| Client | `09123456789` | `123456` |
+| Specialist | `09123456780` | `123456` |
+| Admin | `09123456781` | `123456` |
+
+## 🚀 Getting Started
+
+```bash
+# Install dependencies
+npm install
+
+# Push database schema
+npx drizzle-kit push
+
+# Seed initial data (provinces, categories, settings)
+curl http://localhost:3000/api/seed
+
+# Development
+npm run dev
+
+# Production
+npm run build && npm start
+```
+
+## 🔧 Environment Variables
+
+Copy `.env.example` to `.env` and configure:
+
+- `DATABASE_URL` — PostgreSQL connection string
+- `NEXT_PUBLIC_SITE_URL` — Public URL for SEO/sitemap
+- `NEXT_PUBLIC_API_URL` — API base URL (default: `/api`)
+
+## 💰 Payment Rules (All Configurable)
+
+- Default commission: **10%** (editable via admin panel)
+- Pre-payment: **100%** (held in escrow)
+- Min transaction: **50,000 toman**
+- Max transaction: **100,000,000 toman**
+- Settlement delay: **24 hours**
+
+## 🎨 Design System
+
+- **Colors:** Dark-first with `#09090b` background, `#3b82f6` accent.
+- **Fonts:** Vazirmatn (300–900 weights).
+- **Radius:** `rounded-3xl` (24px) for cards, `rounded-2xl` for buttons.
+- **Icons:** Lucide React.
+- **Effects:** Backdrop blur, soft shadows, subtle borders.
+
+## 📱 Responsive
+
+- Mobile-first design.
+- Touch-friendly UI (min 44px tap targets).
+- Optimized navigation for small screens.
+
+## 🔐 Security
+
+- OTP-based authentication.
+- Role-based access control (RBAC).
+- Contact information locked until payment confirmed.
+- CSRF-protected API routes.
+- Input validation on client and server.
+
+## 🌐 SEO
+
+- Semantic HTML5.
+- Structured metadata per page.
+- Dynamic sitemap.xml.
+- robots.txt with proper allow/disallow.
+- Service pages: `/services/{category-slug}` for SEO.
