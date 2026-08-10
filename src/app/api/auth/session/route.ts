@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { users } from "@/db/schema";
 import { validateSession, getSessionToken } from "../../_lib/session-manager";
-import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
+
+// ─── KARIXO SESSION API (M14 hardening) ────────────────────────────────────
+// The session user payload is built from the `users` table — the single
+// source of truth. No dependency on the dev TEST_ACCOUNTS registry: profile
+// edits (name, email, avatar) survive logout/login because this endpoint
+// reads the persisted row.
 
 export async function GET(req: NextRequest) {
   const token = getSessionToken(req);
@@ -21,18 +29,34 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // Build the user payload (id/role from the DB session, details from the
-  // test-account registry for demo names).
-  const account = TEST_ACCOUNTS.find((a) => a.id === sessionUser.id);
-  const user = {
-    id: sessionUser.id,
-    phone: account?.phone ?? "09xxxxxxxxx",
-    firstName: account?.firstName ?? "کاربر",
-    lastName: account?.lastName ?? "کاریکسو",
-    role: sessionUser.role,
-    isActive: true,
-    isVerified: true,
-  };
+  // User details come from PostgreSQL — never from an in-memory registry.
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(eq(users.id, sessionUser.id))
+    .limit(1);
 
-  return NextResponse.json({ success: true, data: { user } });
+  if (!user || !user.isActive) {
+    return NextResponse.json(
+      { error: "UNAUTHORIZED", message: "کاربر در پایگاه داده یافت نشد" },
+      { status: 401 }
+    );
+  }
+
+  return NextResponse.json({
+    success: true,
+    data: {
+      user: {
+        id: user.id,
+        phone: user.phone,
+        email: user.email ?? null,
+        firstName: user.firstName ?? "",
+        lastName: user.lastName ?? "",
+        avatarUrl: user.avatarUrl ?? null,
+        role: user.role,
+        isActive: user.isActive,
+        isVerified: user.isVerified,
+      },
+    },
+  });
 }

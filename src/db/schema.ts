@@ -100,6 +100,14 @@ export const settlementStatusEnum = pgEnum("settlement_status", [
   "failed",
 ]);
 
+export const refundStatusEnum = pgEnum("refund_status", [
+  "requested",
+  "under_review",
+  "approved",
+  "rejected",
+  "completed",
+]);
+
 export const notificationTypeEnum = pgEnum("notification_type", [
   "info",
   "success",
@@ -627,6 +635,55 @@ export const wallets = pgTable("wallets", {
     .notNull()
     .defaultNow(),
 });
+
+// ─── REFUNDS ────────────────────────────────────────────────────────────────
+// Real, database-backed refund requests (M14 hardening). Every refund is a
+// persisted record with a server-driven lifecycle:
+//   requested → under_review → approved → completed
+//   requested → under_review → rejected
+// The amount is derived server-side from the paid payment — never from the
+// client. One active refund per request is enforced by a partial unique
+// index (a rejected/completed refund frees the slot for a new request).
+
+export const refunds = pgTable(
+  "refunds",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestId: text("request_id")
+      .notNull()
+      .references(() => requests.id, { onDelete: "cascade" }),
+    paymentId: text("payment_id").references(() => payments.id, {
+      onDelete: "set null",
+    }),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+    reason: varchar("reason", { length: 200 }).notNull(),
+    description: text("description"),
+    status: refundStatusEnum("status").notNull().default("requested"),
+    reviewedBy: text("reviewed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    reviewNote: text("review_note"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_refunds_one_active_per_request")
+      .on(table.requestId)
+      .where(sql`${table.status} in ('requested', 'under_review', 'approved')`),
+    index("idx_refunds_request_id").on(table.requestId),
+    index("idx_refunds_customer_id").on(table.customerId),
+    index("idx_refunds_status").on(table.status),
+  ]
+);
 
 // ─── SETTLEMENTS ────────────────────────────────────────────────────────────
 
@@ -1295,6 +1352,25 @@ export const disputesRelations = relations(disputes, ({ one }) => ({
 export const notificationsRelations = relations(notifications, ({ one }) => ({
   user: one(users, {
     fields: [notifications.userId],
+    references: [users.id],
+  }),
+}));
+
+export const refundsRelations = relations(refunds, ({ one }) => ({
+  request: one(requests, {
+    fields: [refunds.requestId],
+    references: [requests.id],
+  }),
+  payment: one(payments, {
+    fields: [refunds.paymentId],
+    references: [payments.id],
+  }),
+  customer: one(users, {
+    fields: [refunds.customerId],
+    references: [users.id],
+  }),
+  reviewer: one(users, {
+    fields: [refunds.reviewedBy],
     references: [users.id],
   }),
 }));

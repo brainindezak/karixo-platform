@@ -130,6 +130,19 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Lifecycle gate (M14 hardening): reviews unlock only AFTER the customer
+  // confirms completion — never during earlier stages (created, offers,
+  // selected, in progress, cancelled, …). This protects the trust system.
+  if (!["customer_confirmed", "settled"].includes(request.status)) {
+    return NextResponse.json(
+      {
+        error: "REVIEW_NOT_AVAILABLE",
+        message: "ثبت نظر فقط پس از تایید پایان کار امکان‌پذیر است",
+      },
+      { status: 403 }
+    );
+  }
+
   // The reviewed specialist must be the one actually selected for the
   // request — a client-supplied specialistId is never trusted.
   const selectedSpecialistId = request.selectedSpecialistId ?? undefined;

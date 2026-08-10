@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowRight, User, Phone, Mail, MapPin, Save, LogOut, Camera, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -11,6 +12,13 @@ import { LocationPicker } from "@/components/ui/LocationPicker";
 import { broadcastAuthChange, useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
 import { processImage, uploadImage } from "@/core/utils/image";
+
+// ─── KARIXO SHARED PROFILE ─────────────────────────────────────────────────
+// M14 hardening: every field is persisted through PATCH /api/users/profile
+// (users + client_profiles in PostgreSQL). Avatar flows reuse the global
+// upload pipeline (validate → compress → WebP → storage → URL). Logout uses
+// the same revocation flow as every other page: POST /api/auth/logout,
+// then redirect to the public landing page.
 
 interface ProfileForm {
   firstName: string;
@@ -23,8 +31,23 @@ interface ProfileForm {
   nationalCode: string;
 }
 
+function syncLocalUser(patch: Partial<Record<string, unknown>>) {
+  try {
+    const stored = window.localStorage.getItem("karixo_user");
+    if (stored) {
+      const parsed = JSON.parse(stored);
+      window.localStorage.setItem("karixo_user", JSON.stringify({ ...parsed, ...patch }));
+      broadcastAuthChange();
+    }
+  } catch {
+    /* non-fatal */
+  }
+}
+
 export default function ProfilePage() {
-  const { user } = useCurrentUser();
+  const router = useRouter();
+  const session = useCurrentUser();
+  const { user } = session;
   // User edits live in `draft`; until the user edits, the form is DERIVED
   // from the shared session store (no effect-based state sync needed).
   const [draft, setDraft] = useState<ProfileForm | null>(null);
@@ -51,13 +74,25 @@ export default function ProfilePage() {
     if (!file) return;
     setAvatarUploading(true);
     try {
+      // Shared pipeline: validate → compress → WebP → upload → URL in DB.
       const processed = await processImage(file, { maxDimension: 512, quality: 0.82 });
       const url = await uploadImage(processed.blob, "avatars", authHeaders);
-      if (url) {
-        setAvatar(url);
-        showToast("success", "تصویر پروفایل آپدیت شد");
-      } else {
+      if (!url) {
         showToast("error", "خطا در بارگذاری تصویر");
+        return;
+      }
+      const res = await fetch("/api/users/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ avatarUrl: url }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setAvatar(url);
+        syncLocalUser({ avatarUrl: url });
+        showToast("success", "تصویر پروفایل ذخیره شد");
+      } else {
+        showToast("error", data.message || "خطا در ذخیره تصویر");
       }
     } catch {
       showToast("error", "فایل تصویر معتبر نیست");
@@ -67,30 +102,66 @@ export default function ProfilePage() {
     }
   };
 
-  const handleAvatarRemove = () => {
-    setAvatar(null);
-    showToast("info", "تصویر پروفایل حذف شد");
+  const handleAvatarRemove = async () => {
+    try {
+      const res = await fetch("/api/users/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ avatarUrl: null }),
+      });
+      if (res.ok) {
+        setAvatar(null);
+        syncLocalUser({ avatarUrl: null });
+        showToast("success", "تصویر پروفایل حذف شد");
+      } else {
+        showToast("error", "خطا در حذف تصویر");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    }
   };
 
-  const save = () => {
+  const save = async () => {
     setSaving(true);
-    setTimeout(() => {
-      const stored = localStorage.getItem("karixo_user");
-      if (stored) {
-        const user = JSON.parse(stored);
-        localStorage.setItem("karixo_user", JSON.stringify({ ...user, ...form }));
-        broadcastAuthChange();
+    try {
+      const res = await fetch("/api/users/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({
+          firstName: form.firstName,
+          lastName: form.lastName,
+          email: form.email,
+          address: form.address,
+          nationalCode: form.nationalCode,
+          provinceId: form.provinceId || undefined,
+          cityId: form.citySlug || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        // Keep the shared session identity in sync with the DB.
+        syncLocalUser({
+          firstName: data.data.firstName,
+          lastName: data.data.lastName,
+          email: data.data.email,
+        });
+        setDraft(null);
+        showToast("success", "پروفایل با موفقیت به‌روز شد");
+      } else {
+        showToast("error", data.message || "خطا در ذخیره پروفایل");
       }
-      showToast("success", "پروفایل با موفقیت به‌روز شد");
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    } finally {
       setSaving(false);
-    }, 700);
+    }
   };
 
   const logout = () => {
-    localStorage.removeItem("karixo_token");
-    localStorage.removeItem("karixo_user");
-    broadcastAuthChange();
-    window.location.href = "/login";
+    // Same flow as every other page: revoke the server session, clear the
+    // local identity, land on the public homepage.
+    session.logout();
+    router.push("/");
   };
 
   const roleLabels: Record<string, string> = {
@@ -232,7 +303,7 @@ export default function ProfilePage() {
           <div className="flex items-center justify-between">
             <div>
               <h3 className="font-bold text-sm mb-1">خروج از حساب کاربری</h3>
-              <p className="text-xs text-text-muted">با خروج، به صفحه ورود منتقل می‌شوید</p>
+              <p className="text-xs text-text-muted">با خروج، جلسه شما بسته و به صفحه اصلی منتقل می‌شوید</p>
             </div>
             <Button variant="danger" onClick={logout}>
               <LogOut size={16} />

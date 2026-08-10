@@ -38,6 +38,16 @@ export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
 
+  // Role guard (M14 hardening): only customers (and platform admins) may
+  // create service requests. Specialists and internal staff are blocked at
+  // the API boundary — frontend hiding is never sufficient.
+  if (!["client", "admin", "super_admin"].includes(auth.callerUser.user.role)) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "فقط مشتریان می‌توانند درخواست خدمات ثبت کنند" },
+      { status: 403 }
+    );
+  }
+
   try {
     const body = await req.json();
 

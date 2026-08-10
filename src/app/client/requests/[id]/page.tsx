@@ -120,25 +120,31 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
     }
   };
 
-  // Locally persisted refund record for this request (hydration-safe lazy init).
-  const refundRecord = (() => {
-    if (typeof window === "undefined") return null;
-    try {
-      const stored = JSON.parse(window.localStorage.getItem("karixo_refunds") || "[]");
-      return stored.find((r: { requestId: string }) => r.requestId === id) || null;
-    } catch {
-      return null;
-    }
-  })();
+  // M14: the refund record comes from PostgreSQL (GET /api/refunds?requestId=)
+  // — never from localStorage.
+  const [refundRecord, setRefundRecord] = useState<{
+    id: string;
+    requestId: string;
+    reason: string;
+    status: string;
+    reviewNote: string | null;
+    createdAt: string;
+    reviewedAt: string | null;
+    completedAt: string | null;
+  } | null>(null);
 
   useEffect(() => {
     Promise.all([
       fetch(`/api/requests/${id}`, { headers: authHeaders() }).then((r) => r.json()),
       fetch(`/api/offers?requestId=${id}`, { headers: authHeaders() }).then((r) => r.json()),
+      fetch(`/api/refunds?requestId=${id}`, { headers: authHeaders() }).then((r) => r.json()),
     ])
-      .then(([reqData, offData]) => {
+      .then(([reqData, offData, refundData]) => {
         if (reqData.success) setRequest(reqData.data);
         if (offData.success) setOffers(offData.data.offers || []);
+        if (refundData.success && refundData.data?.length > 0) {
+          setRefundRecord(refundData.data[0]);
+        }
       })
       .catch(() => showToast("error", "خطا در دریافت اطلاعات"))
       .finally(() => setLoading(false));
@@ -327,33 +333,61 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
           </div>
         )}
 
-        {/* Refund timeline — shows the locally persisted refund request */}
+        {/* Refund timeline — real DB record (statuses from the refunds table) */}
         {refundRecord && (
           <div className="bg-surface border border-border rounded-3xl p-5">
             <h3 className="font-bold text-sm mb-4">روند درخواست بازگشت وجه</h3>
             <div className="space-y-3">
-              {[
-                { label: "درخواست ثبت شد", done: true, time: refundRecord.createdAt },
-                { label: "در حال بررسی", done: refundRecord.status === "under_review", time: refundRecord.createdAt },
-                { label: "تایید / رد", done: false },
-                { label: "بازگشت وجه انجام شد", done: false },
-              ].map((step, i) => (
-                <div key={step.label} className="flex items-start gap-3">
-                  <div className="flex flex-col items-center">
-                    <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
-                      step.done ? "bg-success/20 text-success" : "bg-surface-hover text-text-faint"
-                    }`}>
-                      {step.done ? <CheckCircle size={13} aria-hidden="true" /> : <span className="text-[10px]">{i + 1}</span>}
+              {(() => {
+                const status = refundRecord.status;
+                const rejected = status === "rejected";
+                const steps = [
+                  { label: "درخواست ثبت شد", done: true, time: refundRecord.createdAt, danger: false },
+                  {
+                    label: "در حال بررسی",
+                    done: !["requested", "rejected"].includes(status) || rejected,
+                    time: status !== "requested" ? refundRecord.reviewedAt : null,
+                    danger: false,
+                  },
+                  {
+                    label: rejected ? "رد شد" : "تایید شد",
+                    done: rejected || ["approved", "completed"].includes(status),
+                    time: refundRecord.reviewedAt,
+                    danger: rejected,
+                  },
+                  {
+                    label: "بازگشت وجه انجام شد",
+                    done: status === "completed",
+                    time: refundRecord.completedAt,
+                    danger: false,
+                  },
+                ];
+                return steps.map((step, i) => (
+                  <div key={step.label} className="flex items-start gap-3">
+                    <div className="flex flex-col items-center">
+                      <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                        step.done
+                          ? step.danger ? "bg-danger/20 text-danger" : "bg-success/20 text-success"
+                          : "bg-surface-hover text-text-faint"
+                      }`}>
+                        {step.done ? <CheckCircle size={13} aria-hidden="true" /> : <span className="text-[10px]">{i + 1}</span>}
+                      </div>
+                      {i < 3 && <div className={`w-0.5 h-6 ${step.done ? (step.danger ? "bg-danger/40" : "bg-success/40") : "bg-surface-hover"}`} />}
                     </div>
-                    {i < 3 && <div className={`w-0.5 h-6 ${step.done ? "bg-success/40" : "bg-surface-hover"}`} />}
+                    <div className="text-sm">
+                      <div className={step.done ? "font-medium" : "text-text-muted"}>{step.label}</div>
+                      {step.time && <div className="text-[10px] text-text-faint">{formatJalaliDate(step.time)}</div>}
+                    </div>
                   </div>
-                  <div className="text-sm">
-                    <div className={step.done ? "font-medium" : "text-text-muted"}>{step.label}</div>
-                    {step.time && <div className="text-[10px] text-text-faint">{formatJalaliDate(step.time)}</div>}
-                  </div>
-                </div>
-              ))}
+                ));
+              })()}
             </div>
+            {refundRecord.reviewNote && (
+              <div className="mt-3 p-3 bg-bg border border-border rounded-xl text-xs text-text-secondary">
+                <span className="font-medium">توضیح بررسی: </span>
+                {refundRecord.reviewNote}
+              </div>
+            )}
           </div>
         )}
 

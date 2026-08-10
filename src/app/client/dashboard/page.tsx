@@ -75,22 +75,28 @@ const statusMap: Record<string, { label: string; variant: "default" | "success" 
   cancelled: { label: "لغو شد", variant: "danger" },
 };
 
+// Shared refund status badge (statuses from the refunds table).
+const REFUND_STATUS_META: Record<string, { label: string; variant: "default" | "success" | "warning" | "danger" | "info" }> = {
+  requested: { label: "در انتظار بررسی", variant: "warning" },
+  under_review: { label: "در حال بررسی", variant: "warning" },
+  approved: { label: "تایید شده", variant: "info" },
+  rejected: { label: "رد شده", variant: "danger" },
+  completed: { label: "بازگشت وجه انجام شد", variant: "success" },
+};
+
+function RefundBadge({ status }: { status: string }) {
+  const meta = REFUND_STATUS_META[status] || { label: status, variant: "default" as const };
+  return <Badge variant={meta.variant} size="sm">{meta.label}</Badge>;
+}
+
 export default function ClientDashboard() {
   const router = useRouter();
   const session = useCurrentUser();
   const [requests, setRequests] = useState<Request[]>([]);
   const [specialists, setSpecialists] = useState<Specialist[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  // Hydration-safe lazy init: refund records are locally persisted by the
-  // refund flow; read once on the client (server render → []).
-  const [refunds] = useState<Array<{ refundId: string; requestId: string; reason: string; status: string; createdAt: string }>>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      return JSON.parse(window.localStorage.getItem("karixo_refunds") || "[]");
-    } catch {
-      return [];
-    }
-  });
+  // M14: refunds are PostgreSQL-backed (GET /api/refunds) — no localStorage.
+  const [refunds, setRefunds] = useState<Array<{ id: string; requestId: string; reason: string; status: string; createdAt: string }>>([]);
   const [loading, setLoading] = useState(true);
 
   const handleLogout = () => {
@@ -126,6 +132,14 @@ export default function ClientDashboard() {
       .then((r) => r.json())
       .then((d) => {
         if (active && d.success) setConversations(d.data.slice(0, 4));
+      })
+      .catch(() => undefined);
+
+    // Refund requests (PostgreSQL — the single source of truth).
+    fetch("/api/refunds", { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d.success) setRefunds(d.data || []);
       })
       .catch(() => undefined);
 
@@ -385,13 +399,15 @@ export default function ClientDashboard() {
             </div>
             <div className="space-y-2">
               {refunds.slice(0, 3).map((rf) => (
-                <div key={rf.refundId} className="bg-surface border border-border rounded-2xl p-4 flex items-center justify-between gap-4">
+                <div key={rf.id} className="bg-surface border border-border rounded-2xl p-4 flex items-center justify-between gap-4">
                   <div className="flex-1 min-w-0">
-                    <div className="font-medium text-sm">درخواست بازگشت وجه — {rf.requestId}</div>
+                    <Link href={`/client/requests/${rf.requestId}`} className="font-medium text-sm hover:text-accent">
+                      درخواست بازگشت وجه — {rf.requestId}
+                    </Link>
                     <div className="text-xs text-text-muted truncate mt-0.5">{rf.reason}</div>
                     <div className="text-[10px] text-text-faint mt-1">{formatRelativeTime(rf.createdAt)}</div>
                   </div>
-                  <Badge variant="warning" size="sm">در حال بررسی</Badge>
+                  <RefundBadge status={rf.status} />
                 </div>
               ))}
             </div>
