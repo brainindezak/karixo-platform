@@ -1180,6 +1180,32 @@ export const rolePermissions = pgTable(
   ]
 );
 
+// ─── USER ROLES (APP-FACING RBAC) ───────────────────────────────────────────
+// Maps platform users (users table) to roles (roles table). The users.role
+// enum remains the primary role for the marketplace flows; this table is the
+// enterprise RBAC layer used for permission evaluation and audit.
+
+export const userRoles = pgTable(
+  "user_roles",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    roleId: uuid("role_id")
+      .notNull()
+      .references(() => roles.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_user_roles_user_role_unique").on(table.userId, table.roleId),
+    index("idx_user_roles_user_id").on(table.userId),
+    index("idx_user_roles_role_id").on(table.roleId),
+  ]
+);
+
 // ─── INTERNAL SYSTEM USERS (STAFF) ─────────────────────────────────────────
 
 export const systemUsers = pgTable("system_users", {
@@ -1214,7 +1240,9 @@ export const systemUsers = pgTable("system_users", {
 
 export const adminActivityLogs = pgTable("admin_activity_logs", {
   id: uuid("id").primaryKey().defaultRandom(),
-  systemUserId: uuid("system_user_id").references(() => systemUsers.id, {
+  // Actor id — the platform user performing the action. Text so it can
+  // reference the app users table (usr_admin_1 etc.).
+  systemUserId: text("system_user_id").references(() => users.id, {
     onDelete: "set null",
   }),
   userName: varchar("user_name", { length: 200 }).notNull(),
@@ -1223,6 +1251,8 @@ export const adminActivityLogs = pgTable("admin_activity_logs", {
   module: varchar("module", { length: 50 }).notNull(),
   ipAddress: varchar("ip_address", { length: 50 }),
   userAgent: text("user_agent"),
+  entityType: varchar("entity_type", { length: 50 }),
+  entityId: text("entity_id"),
   browser: varchar("browser", { length: 60 }),
   os: varchar("os", { length: 60 }),
   result: varchar("result", { length: 20 }).notNull().default("success"),

@@ -23,7 +23,12 @@ import {
   offers,
   conversations,
   messages,
+  roles,
+  permissions,
+  rolePermissions,
+  userRoles,
 } from "./schema";
+import { RBAC_DEFAULT_PERMISSIONS, RBAC_DEFAULT_ROLES } from "./rbacSeed";
 
 type NewUser = typeof users.$inferInsert;
 type NewRequest = typeof requests.$inferInsert;
@@ -255,6 +260,60 @@ async function main() {
   ];
   await db.insert(messages).values(messageRows).onConflictDoNothing();
   console.log(`seeded ${messageRows.length} demo messages`);
+
+  // ── Enterprise RBAC: bootstrap roles + permissions, then grant demo users ──
+  // The admin panel normally bootstraps these lazily; seeding them makes the
+  // database reproducible without a prior admin/roles call.
+  const permRows = await db
+    .insert(permissions)
+    .values(RBAC_DEFAULT_PERMISSIONS)
+    .onConflictDoNothing()
+    .returning({ id: permissions.id, key: permissions.key });
+  const permIdByKey = new Map(permRows.map((p) => [p.key, p.id]));
+
+  for (const seedRole of RBAC_DEFAULT_ROLES) {
+    const [role] = await db
+      .insert(roles)
+      .values({
+        key: seedRole.key,
+        name: seedRole.name,
+        description: seedRole.description,
+        isSystem: seedRole.isSystem,
+      })
+      .onConflictDoNothing()
+      .returning({ id: roles.id });
+    if (role) {
+      const links = seedRole.permissionKeys
+        .map((k) => permIdByKey.get(k))
+        .filter((id): id is string => !!id)
+        .map((permissionId) => ({ roleId: role.id, permissionId }));
+      if (links.length > 0) {
+        await db.insert(rolePermissions).values(links).onConflictDoNothing();
+      }
+    }
+  }
+  console.log(`seeded ${RBAC_DEFAULT_PERMISSIONS.length} permissions, ${RBAC_DEFAULT_ROLES.length} roles`);
+
+  // Maps the app's demo users to the seeded role records so permission
+  // evaluation has concrete data (built-in enum-role permissions still apply).
+  const allRoles = await db.select({ id: roles.id, key: roles.key }).from(roles);
+  const roleByKey = new Map(allRoles.map((r) => [r.key, r.id]));
+  const userRoleGrants: Array<{ userId: string; roleKey: string }> = [
+    { userId: "usr_client_1", roleKey: "client" },
+    { userId: "usr_specialist_1", roleKey: "specialist" },
+    { userId: "usr_admin_1", roleKey: "admin" },
+    { userId: "usr_superadmin_1", roleKey: "super_admin" },
+    { userId: "usr_support_1", roleKey: "support_agent" },
+    { userId: "usr_moderator_1", roleKey: "moderator" },
+    { userId: "usr_finance_1", roleKey: "financial_manager" },
+  ];
+  const grants = userRoleGrants
+    .map((g) => ({ userId: g.userId, roleId: roleByKey.get(g.roleKey) }))
+    .filter((g): g is { userId: string; roleId: string } => !!g.roleId);
+  if (grants.length > 0) {
+    await db.insert(userRoles).values(grants).onConflictDoNothing();
+    console.log(`seeded ${grants.length} user_roles grants`);
+  }
 
   console.log("DB seed complete.");
   process.exit(0);

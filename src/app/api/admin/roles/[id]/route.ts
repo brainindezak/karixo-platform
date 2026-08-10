@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../../../_lib/authorization";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { roles, permissions, rolePermissions } from "@/db/schema";
 
-export async function PATCH(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }
 ) {
+  const auth = await requireStaffAccess(req, "staff.roles.manage");
+  if (!auth.ok) return auth.res;
+
   const { id } = await params;
   try {
     const body = await req.json();
@@ -44,10 +46,11 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }
 ) {
+  const auth = await requireStaffAccess(req, "staff.roles.manage");
+  if (!auth.ok) return auth.res;
+
   const { id } = await params;
 
   const [existing] = await db.select().from(roles).where(eq(roles.id, id)).limit(1);

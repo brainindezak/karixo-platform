@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../../_lib/authorization";
 import { db } from "@/db";
 import { adminActivityLogs } from "@/db/schema";
 import { desc } from "drizzle-orm";
 
 export async function GET(req: NextRequest) {
+  const auth = await requireStaffAccess(req, "audit.view");
+  if (!auth.ok) return auth.res;
+
   const url = new URL(req.url);
   const search = url.searchParams.get("search")?.toLowerCase();
   const moduleFilter = url.searchParams.get("module");

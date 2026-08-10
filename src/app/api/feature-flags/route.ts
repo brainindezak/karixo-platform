@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../_lib/authorization";
 import { SEED_FEATURE_FLAGS } from "@/db/seed";
 
 interface FlagState {
@@ -22,6 +23,8 @@ export async function GET() {
 }
 
 export async function PATCH(req: NextRequest) {
+  const auth = await requireStaffAccess(req, "system.features.manage");
+  if (!auth.ok) return auth.res;
   try {
     const { key, enabled, rolloutPercent } = await req.json();
     const flag = flags.find((f) => f.key === key);

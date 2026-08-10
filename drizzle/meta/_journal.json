@@ -22,6 +22,27 @@
       "when": 1786356726055,
       "tag": "0002_communication_persistence",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1786357819224,
+      "tag": "0003_rbac_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1786357862706,
+      "tag": "0004_audit_entity_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1786358266708,
+      "tag": "0005_audit_actor_fk",
+      "breakpoints": true
     }
   ]
 }
