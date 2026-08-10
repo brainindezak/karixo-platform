@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { offers, requests, conversations, specialistProfiles, users } from "@/db/schema";
 import { createNotification } from "../../../_lib/notify";
@@ -70,6 +70,22 @@ export async function POST(
         .update(offers)
         .set({ status: "accepted", updatedAt: now })
         .where(eq(offers.id, id));
+
+      // M14.1: when a specialist is chosen, every OTHER pending offer on the
+      // same request is REJECTED atomically (the customer's decision). The
+      // `expired` status is reserved for offers whose request left the
+      // marketplace without a decision (cancelled, closed, …).
+      await tx
+        .update(offers)
+        .set({ status: "rejected", updatedAt: now })
+        .where(
+          and(
+            eq(offers.requestId, offer.requestId),
+            eq(offers.status, "pending"),
+            ne(offers.id, id)
+          )
+        );
+
       await tx
         .update(requests)
         .set({

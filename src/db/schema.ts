@@ -775,6 +775,43 @@ export const specialistBankCards = pgTable(
   ]
 );
 
+// ─── CUSTOMER PAYMENT METHODS (M14.1) ──────────────────────────────────────
+// Database-backed saved cards for customers. Only the masked PAN + a
+// SHA-256 hash are stored — the raw PAN is never persisted (same pattern as
+// specialist bank cards / session tokens). Verification is checksum-based
+// (Luhn) until a real payment gateway is connected.
+
+export const paymentMethods = pgTable(
+  "payment_methods",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    bankName: varchar("bank_name", { length: 100 }).notNull(),
+    cardHolderName: varchar("card_holder_name", { length: 150 }).notNull(),
+    maskedPan: varchar("masked_pan", { length: 20 }).notNull(),
+    panHash: varchar("pan_hash", { length: 64 }).notNull(),
+    verificationStatus: verificationStatusEnum("verification_status")
+      .notNull()
+      .default("approved"),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_payment_methods_user_pan_unique").on(
+      table.userId,
+      table.panHash
+    ),
+    index("idx_payment_methods_user_id").on(table.userId),
+  ]
+);
+
 // ─── USER BLOCKS (CHAT SAFETY) ──────────────────────────────────────────────
 // One-directional block: blockerId can no longer receive messages from
 // blockedId (and vice versa, the block applies to the pair). Chat send is

@@ -51,6 +51,7 @@ interface Summary {
   activeProjects: number;
   monthlyEarnings: number;
   availableBalance: number;
+  profileCompletionScore: number;
 }
 
 interface Opportunity {
@@ -309,6 +310,34 @@ export default function SpecialistDashboard() {
               </Link>
             ))}
           </div>
+        )}
+
+        {/* Profile completion CTA (M14.1) */}
+        {summary && summary.profileCompletionScore < 100 && (
+          <Link
+            href="/specialist/profile"
+            className="block bg-gradient-to-l from-accent/15 to-accent/5 border border-accent/20 rounded-3xl p-5 mb-8 hover:border-accent/40 transition-colors"
+          >
+            <div className="flex items-center justify-between gap-4 flex-wrap">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-accent/15 flex items-center justify-center text-accent">
+                  <UserRound size={20} />
+                </div>
+                <div>
+                  <div className="font-bold text-sm">پروفایل شما {summary.profileCompletionScore.toLocaleString("fa-IR")}٪ تکمیل است</div>
+                  <div className="text-xs text-text-secondary mt-0.5">
+                    با تکمیل پروفایل، شانس دریافت پروژه بیشتری داشته باشید
+                  </div>
+                </div>
+              </div>
+              <div className="w-32">
+                <div className="h-2 bg-bg rounded-full overflow-hidden">
+                  <div className="h-full bg-accent rounded-full" style={{ width: `${summary.profileCompletionScore}%` }} />
+                </div>
+              </div>
+              <Button size="sm">تکمیل پروفایل</Button>
+            </div>
+          </Link>
         )}
 
         {/* Quick actions */}

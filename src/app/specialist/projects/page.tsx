@@ -13,6 +13,7 @@ import {
   Lock,
   Send,
   AlertCircle,
+  FileText,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -39,6 +40,62 @@ interface Project {
   requestStatus: string | null;
   categoryName: string | null;
   clientName: string | null;
+  // M14.1 timeline anchors.
+  requestCreatedAt: string | null;
+  paymentPaidAt: string | null;
+  updatedAt: string;
+}
+
+// M14.1: project lifecycle order for timeline step rendering.
+const PROJECT_STEP_ORDER: Record<string, number> = {
+  specialist_selected: 1,
+  waiting_payment: 2,
+  payment_confirmed: 3,
+  contact_unlocked: 3,
+  service_started: 4,
+  service_completed: 5,
+  customer_confirmed: 6,
+  waiting_settlement: 6,
+  settled: 7,
+  disputed: 7,
+  cancelled: 7,
+};
+
+function ProjectTimeline({ project }: { project: Project }) {
+  const order = PROJECT_STEP_ORDER[project.requestStatus ?? ""] ?? 0;
+  const steps = [
+    { label: "ثبت درخواست", done: true, time: project.requestCreatedAt },
+    { label: "پذیرش پیشنهاد", done: true, time: project.updatedAt },
+    { label: "پرداخت", done: Boolean(project.paymentPaidAt), time: project.paymentPaidAt },
+    { label: "شروع کار", done: order >= 4, time: null },
+    { label: "تکمیل کار", done: order >= 5, time: null },
+    { label: "تایید مشتری", done: order >= 6, time: null },
+    { label: "تسویه", done: project.requestStatus === "settled", time: null },
+  ];
+  return (
+    <div className="space-y-2">
+      {steps.map((step, i) => (
+        <div key={step.label} className="flex items-start gap-3">
+          <div className="flex flex-col items-center">
+            <div
+              className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
+                step.done ? "bg-success/20 text-success" : "bg-surface-hover text-text-faint"
+              }`}
+            >
+              {step.done ? <CheckCircle size={11} aria-hidden="true" /> : <span className="text-[9px]">{i + 1}</span>}
+            </div>
+            {i < steps.length - 1 && (
+              <div className={`w-0.5 h-4 ${step.done ? "bg-success/40" : "bg-surface-hover"}`} />
+            )}
+          </div>
+          <div className="text-xs">
+            <span className={step.done ? "font-medium" : "text-text-muted"}>{step.label}</span>
+            {step.time && <span className="text-text-faint mr-2 font-mono text-[10px]">{formatJalaliDate(step.time)}</span>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 const PROJECT_STATUS_LABELS: Record<string, { label: string; variant: "default" | "success" | "warning" | "danger" | "info" }> = {
@@ -246,6 +303,17 @@ export default function SpecialistProjectsPage() {
                         </Button>
                       </Link>
                     </div>
+                  </div>
+                  {/* M14.1: project timeline + contract placeholder */}
+                  <div className="mt-4 pt-4 border-t border-border">
+                    <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+                      <h4 className="text-xs font-bold text-text-secondary">خط زمانی پروژه</h4>
+                      <span className="flex items-center gap-1.5 text-[10px] text-text-muted">
+                        <FileText size={11} />
+                        قرارداد کاریکسو — پس از تایید پرداخت فعال می‌شود
+                      </span>
+                    </div>
+                    <ProjectTimeline project={project} />
                   </div>
                   {canRequestRelease(project) && (
                     <div className="mt-4 pt-4 border-t border-border flex items-center justify-between gap-3 flex-wrap">

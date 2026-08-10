@@ -87,6 +87,21 @@ export async function POST(req: NextRequest) {
     // is never trusted. Only a whitelist of request fields is persisted.
     const clientId = await ensureClientProfile(auth.callerUser.user.id);
 
+    // Optional attachments (M14.1): URLs produced by the global upload
+    // pipeline — the raw files never reach this endpoint. Only safe
+    // locations are accepted, max 10 items.
+    const attachments = Array.isArray(body.attachments)
+      ? body.attachments
+          .map((a: unknown) => String(a).trim())
+          .filter(
+            (a: string) =>
+              a.startsWith("/mock-storage/") ||
+              a.startsWith("https://") ||
+              a.startsWith("http://")
+          )
+          .slice(0, 10)
+      : [];
+
     const newRequest = {
       id: `req_${Date.now()}`,
       clientId,
@@ -101,6 +116,7 @@ export async function POST(req: NextRequest) {
       ...(body.budgetMin ? { budgetMin: String(body.budgetMin) } : {}),
       ...(body.budgetMax ? { budgetMax: String(body.budgetMax) } : {}),
       ...(body.isUrgent ? { isUrgent: Boolean(body.isUrgent) } : {}),
+      attachments,
       status: "created" as const,
       offerCount: 0,
       createdAt: new Date(),

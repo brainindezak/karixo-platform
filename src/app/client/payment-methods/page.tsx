@@ -1,16 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { ArrowRight, CreditCard, Plus, Trash2, Star, CheckCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { authHeaders } from "@/components/auth/session";
+import { luhnValid } from "@/core/utils/bankCard";
 
-// ─── KARIXO CUSTOMER PAYMENT METHODS ───────────────────────────────────────
-// Saved cards are stored MASKED (only the last 4 digits + a display name are
-// kept — the full PAN is never persisted client-side or server-side).
+// ─── KARIXO CUSTOMER PAYMENT METHODS (M14.1) ───────────────────────────────
+// Database-backed saved cards (payment_methods table). Only the masked PAN
+// (+ SHA-256 hash) is stored server-side — the full PAN is never persisted.
 
 interface SavedCard {
   id: string;
@@ -22,53 +24,38 @@ interface SavedCard {
   addedAt: string;
 }
 
-const STORAGE_KEY = "karixo_payment_methods";
-
-function loadCards(): SavedCard[] {
-  if (typeof window === "undefined") return [];
-  try {
-    return JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "[]") as SavedCard[];
-  } catch {
-    return [];
-  }
-}
-
-function saveCards(cards: SavedCard[]) {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cards));
-}
-
-function maskNumber(raw: string): string {
-  const digits = raw.replace(/\D/g, "");
-  const last4 = digits.slice(-4);
-  return `**** **** **** ${last4}`;
-}
-
-function luhnValid(cardNumber: string): boolean {
-  const digits = cardNumber.replace(/\s/g, "");
-  if (!/^\d{16}$/.test(digits)) return false;
-  let sum = 0;
-  for (let i = 0; i < 16; i++) {
-    let d = parseInt(digits[15 - i], 10);
-    if (i % 2 === 1) {
-      d *= 2;
-      if (d > 9) d -= 9;
-    }
-    sum += d;
-  }
-  return sum % 10 === 0;
-}
-
 export default function ClientPaymentMethodsPage() {
-  // Hydration-safe lazy init: loadCards() returns [] on the server; on the
-  // client the first render reads localStorage once.
-  const [cards, setCards] = useState<SavedCard[]>(() => {
-    if (typeof window === "undefined") return [];
-    return loadCards();
-  });
+  const [cards, setCards] = useState<SavedCard[]>([]);
+  const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ number: "", holderName: "", bankName: "" });
 
-  const addCard = () => {
+  const loadCards = () => {
+    fetch("/api/users/payment-methods", { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success) {
+          setCards(
+            (d.data || []).map((c: { id: string; maskedPan: string; cardHolderName: string; bankName: string; isDefault: boolean; createdAt: string }) => ({
+              id: c.id,
+              maskedNumber: c.maskedPan,
+              holderName: c.cardHolderName,
+              bankName: c.bankName,
+              isDefault: c.isDefault,
+              addedAt: c.createdAt,
+            }))
+          );
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadCards();
+  }, []);
+
+  const addCard = async () => {
     if (!luhnValid(form.number)) {
       showToast("error", "شماره کارت معتبر نیست");
       return;
@@ -77,37 +64,65 @@ export default function ClientPaymentMethodsPage() {
       showToast("error", "نام دارنده کارت الزامی است");
       return;
     }
-    const next: SavedCard = {
-      id: `card_${Date.now()}`,
-      maskedNumber: maskNumber(form.number),
-      holderName: form.holderName.trim(),
-      bankName: form.bankName.trim() || "بانک",
-      isDefault: cards.length === 0,
-      addedAt: new Date().toISOString(),
-    };
-    const updated = [...cards, next];
-    saveCards(updated);
-    setCards(updated);
-    setShowForm(false);
-    setForm({ number: "", holderName: "", bankName: "" });
-    showToast("success", "کارت با موفقیت افزوده شد");
-  };
-
-  const removeCard = (id: string) => {
-    const updated = cards.filter((c) => c.id !== id);
-    if (updated.length > 0 && !updated.some((c) => c.isDefault)) {
-      updated[0].isDefault = true;
+    try {
+      const res = await fetch("/api/users/payment-methods", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({
+          cardNumber: form.number,
+          holderName: form.holderName.trim(),
+          bankName: form.bankName.trim() || "بانک",
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showToast("success", "کارت با موفقیت افزوده شد");
+        setShowForm(false);
+        setForm({ number: "", holderName: "", bankName: "" });
+        loadCards();
+      } else {
+        showToast("error", data.message || "خطا در افزودن کارت");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
     }
-    saveCards(updated);
-    setCards(updated);
-    showToast("info", "کارت حذف شد");
   };
 
-  const setDefault = (id: string) => {
-    const updated = cards.map((c) => ({ ...c, isDefault: c.id === id }));
-    saveCards(updated);
-    setCards(updated);
-    showToast("success", "کارت پیش‌فرض تغییر کرد");
+  const removeCard = async (id: string) => {
+    try {
+      const res = await fetch(`/api/users/payment-methods/${id}`, {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showToast("info", "کارت حذف شد");
+        loadCards();
+      } else {
+        showToast("error", data.message || "خطا در حذف کارت");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    }
+  };
+
+  const setDefault = async (id: string) => {
+    try {
+      const res = await fetch(`/api/users/payment-methods/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ isDefault: true }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showToast("success", "کارت پیش‌فرض تغییر کرد");
+        loadCards();
+      } else {
+        showToast("error", data.message || "خطا در تغییر کارت پیش‌فرض");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    }
   };
 
   return (
@@ -130,7 +145,9 @@ export default function ClientPaymentMethodsPage() {
           شماره کامل کارت هرگز ذخیره نمی‌شود — فقط ۴ رقم آخر برای شناسایی نگهداری می‌شود.
         </div>
 
-        {cards.length === 0 && !showForm ? (
+        {loading ? (
+          <div className="text-sm text-text-muted py-8 text-center">در حال بارگذاری...</div>
+        ) : cards.length === 0 && !showForm ? (
           <div className="bg-surface border border-border rounded-3xl">
             <EmptyState
               icon={<CreditCard size={40} />}

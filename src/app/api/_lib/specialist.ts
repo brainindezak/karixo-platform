@@ -45,6 +45,82 @@ export function computeTrustScore(
   );
 }
 
+// ─── Profile completion score (M14.1) ───────────────────────────────────────
+
+export interface CompletionItem {
+  key: string;
+  label: string;
+  done: boolean;
+}
+
+export interface ProfileCompletion {
+  score: number;
+  items: CompletionItem[];
+}
+
+export function computeProfileCompletion(input: {
+  hasAvatar: boolean;
+  hasBio: boolean;
+  hasSkills: boolean;
+  hasPortfolio: boolean;
+  hasCertificates: boolean;
+  hasPricing: boolean;
+  hasWorkHours: boolean;
+  isVerified: boolean;
+}): ProfileCompletion {
+  const items: CompletionItem[] = [
+    { key: "avatar", label: "تصویر پروفایل", done: input.hasAvatar },
+    { key: "bio", label: "درباره من", done: input.hasBio },
+    { key: "skills", label: "مهارت‌ها", done: input.hasSkills },
+    { key: "portfolio", label: "نمونه‌کار", done: input.hasPortfolio },
+    { key: "certificates", label: "گواهینامه", done: input.hasCertificates },
+    { key: "pricing", label: "قیمت‌گذاری", done: input.hasPricing },
+    { key: "workHours", label: "ساعات کاری", done: input.hasWorkHours },
+    { key: "verification", label: "احراز هویت", done: input.isVerified },
+  ];
+  const done = items.filter((i) => i.done).length;
+  return { score: Math.round((done / items.length) * 100), items };
+}
+
+// ─── Verification levels (M14.1) ────────────────────────────────────────────
+
+export type VerificationLevel = "basic" | "verified" | "professional";
+
+export interface VerificationLevelInfo {
+  level: VerificationLevel;
+  label: string;
+  /** Progress toward the next level (0-100). */
+  progress: number;
+  requirements: Array<{ label: string; done: boolean }>;
+}
+
+/** Graduated identity levels — no external services, derived from the DB. */
+export function computeVerificationLevel(input: {
+  verificationStatus: string;
+  nationalCardApproved: boolean;
+  selfieApproved: boolean;
+  licenseOrCertificateApproved: boolean;
+}): VerificationLevelInfo {
+  const approved = input.verificationStatus === "approved";
+  const verified = approved && input.nationalCardApproved && input.selfieApproved;
+  const professional =
+    verified && input.licenseOrCertificateApproved;
+
+  const requirements = [
+    { label: "تایید هویت (کارت ملی)", done: input.nationalCardApproved },
+    { label: "عکس سلفی تاییدشده", done: input.selfieApproved },
+    { label: "گواهینامه یا مجوز تاییدشده", done: input.licenseOrCertificateApproved },
+  ];
+
+  if (professional) {
+    return { level: "professional", label: "حرفه‌ای", progress: 100, requirements };
+  }
+  if (verified) {
+    return { level: "verified", label: "تایید شده", progress: 66, requirements };
+  }
+  return { level: "basic", label: "پایه", progress: 33, requirements };
+}
+
 // ─── Context resolution ─────────────────────────────────────────────────────
 
 export interface SpecialistContext {
@@ -144,6 +220,9 @@ export interface SpecialistProfileOutput {
     acceptedOffers: number;
     activeProjects: number;
   };
+  // M14.1: profile completion + graduated verification level.
+  profileCompletion: ProfileCompletion;
+  verificationLevel: VerificationLevelInfo;
   portfolio: Array<{
     id: string;
     title: string;
@@ -251,6 +330,33 @@ export async function fetchSpecialistProfile(
       )
     );
 
+  const docsByType = new Map<string, string>();
+  for (const d of docRows) {
+    if (!docsByType.has(d.documentType) || d.status === "approved") {
+      docsByType.set(d.documentType, d.status);
+    }
+  }
+  const docApproved = (type: string) => docsByType.get(type) === "approved";
+  const portfolioCount = portfolioRows.length;
+
+  const profileCompletion = computeProfileCompletion({
+    hasAvatar: Boolean(user.avatarUrl),
+    hasBio: Boolean(profile.bio && profile.bio.trim().length > 0),
+    hasSkills: (profile.skills ?? []).length > 0,
+    hasPortfolio: portfolioCount > 0,
+    hasCertificates: docApproved("certificate") || docApproved("license"),
+    hasPricing: profile.minProjectPrice != null || profile.hourlyRate != null,
+    hasWorkHours: Boolean(profile.workHours?.days?.length),
+    isVerified: profile.verificationStatus === "approved",
+  });
+
+  const verificationLevel = computeVerificationLevel({
+    verificationStatus: profile.verificationStatus,
+    nationalCardApproved: docApproved("national_card"),
+    selfieApproved: docApproved("selfie"),
+    licenseOrCertificateApproved: docApproved("license") || docApproved("certificate"),
+  });
+
   return {
     id: profile.id,
     firstName: user.firstName,
@@ -284,6 +390,8 @@ export async function fetchSpecialistProfile(
       acceptedOffers: Number(acceptedRow[0]?.value ?? 0),
       activeProjects: activeRows.length,
     },
+    profileCompletion,
+    verificationLevel,
     portfolio: portfolioRows.map((row) => ({
       id: row.item.id,
       title: row.item.title,
@@ -475,6 +583,8 @@ export async function fetchSpecialistSummary(
   activeProjects: number;
   monthlyEarnings: number;
   availableBalance: number;
+  /** M14.1: profile completion score (0-100) for the dashboard CTA. */
+  profileCompletionScore: number;
 }> {
   const profile = ctx.profile;
   await expireStaleOffers(profile.id);
@@ -510,6 +620,33 @@ export async function fetchSpecialistSummary(
       )
     );
 
+  // M14.1: completion score (same 8 items as the profile endpoint).
+  const [portfolioRow] = await db
+    .select({ value: count() })
+    .from(specialistPortfolio)
+    .where(eq(specialistPortfolio.specialistId, profile.id));
+  const [certRow] = await db
+    .select({ value: count() })
+    .from(verificationDocuments)
+    .where(
+      and(
+        eq(verificationDocuments.specialistId, profile.id),
+        eq(verificationDocuments.status, "approved"),
+        inArray(verificationDocuments.documentType, ["certificate", "license"])
+      )
+    );
+
+  const profileCompletionScore = computeProfileCompletion({
+    hasAvatar: Boolean(ctx.user.avatarUrl),
+    hasBio: Boolean(profile.bio && profile.bio.trim().length > 0),
+    hasSkills: (profile.skills ?? []).length > 0,
+    hasPortfolio: Number(portfolioRow?.value ?? 0) > 0,
+    hasCertificates: Number(certRow?.value ?? 0) > 0,
+    hasPricing: profile.minProjectPrice != null || profile.hourlyRate != null,
+    hasWorkHours: Boolean(profile.workHours?.days?.length),
+    isVerified: profile.verificationStatus === "approved",
+  }).score;
+
   return {
     id: profile.id,
     name: `${ctx.user.firstName ?? ""} ${ctx.user.lastName ?? ""}`.trim() || null,
@@ -526,5 +663,6 @@ export async function fetchSpecialistSummary(
     activeProjects: activeRows.length,
     monthlyEarnings: earnings.totals.monthlyEarnings,
     availableBalance: earnings.wallet.availableBalance,
+    profileCompletionScore,
   };
 }

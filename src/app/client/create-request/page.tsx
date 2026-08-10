@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, Suspense } from "react";
+import { useState, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, Save, MapPin, Calendar, Image as ImageIcon, X } from "lucide-react";
+import { ArrowRight, Save, MapPin, Calendar, Paperclip, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { SearchPicker } from "@/components/ui/SearchPicker";
@@ -11,11 +11,50 @@ import { LocationPicker } from "@/components/ui/LocationPicker";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { CATEGORIES, getSubcategoriesByCategory } from "@/db/taxonomy";
+import { processImage, uploadImage } from "@/core/utils/image";
 
 function CreateRequestForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [loading, setLoading] = useState(false);
+  // M14.1: attachments (images via the shared WebP pipeline, PDF raw).
+  const [attachments, setAttachments] = useState<string[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const uploadAttachment = async (file: File) => {
+    setUploading(true);
+    try {
+      let url: string | null = null;
+      if (file.type.startsWith("image/")) {
+        // Shared pipeline: validate → compress → WebP → upload → URL.
+        const processed = await processImage(file, { maxDimension: 1280, quality: 0.82 });
+        url = await uploadImage(processed.blob, "requests", authHeaders);
+      } else {
+        const form = new FormData();
+        form.append("file", file);
+        form.append("folder", "requests");
+        const res = await fetch("/api/files/upload", {
+          method: "POST",
+          headers: authHeaders(),
+          body: form,
+        });
+        const data = await res.json();
+        if (res.ok && data.success) url = data.data.url;
+      }
+      if (url) {
+        setAttachments((prev) => (prev.includes(url) ? prev : [...prev, url]));
+        showToast("success", "فایل با موفقیت پیوست شد");
+      } else {
+        showToast("error", "خطا در بارگذاری فایل");
+      }
+    } catch {
+      showToast("error", "فایل نامعتبر است");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
 
   const [form, setForm] = useState({
     title: searchParams.get("q") || "",
@@ -81,6 +120,7 @@ function CreateRequestForm() {
           provinceId: form.provinceId,
           cityId: form.cityId,
           isUrgent: form.isUrgent,
+          attachments,
         }),
       });
       const data = await res.json();
@@ -256,6 +296,56 @@ function CreateRequestForm() {
                 <p className="text-xs text-text-muted mt-0.5">درخواست شما با اولویت بالاتر به متخصصین نمایش داده می‌شود</p>
               </div>
             </label>
+          </div>
+
+          {/* Attachments (M14.1) */}
+          <div className="bg-surface border border-border rounded-3xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-sm text-text-secondary">تصاویر و پیوست‌ها (اختیاری)</h2>
+              <label className="flex items-center gap-1.5 text-xs text-accent cursor-pointer hover:underline">
+                <Paperclip size={12} />
+                {uploading ? "در حال بارگذاری..." : "افزودن فایل"}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,.pdf"
+                  className="hidden"
+                  disabled={uploading}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void uploadAttachment(file);
+                  }}
+                />
+              </label>
+            </div>
+            {attachments.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {attachments.map((url) => (
+                  <div key={url} className="relative group bg-bg border border-border rounded-2xl overflow-hidden">
+                    {url.toLowerCase().endsWith(".pdf") ? (
+                      <a href={url} target="_blank" rel="noreferrer" className="flex flex-col items-center justify-center h-24 gap-1 text-text-secondary hover:text-accent">
+                        <Paperclip size={20} />
+                        <span className="text-[10px]" dir="ltr">PDF</span>
+                      </a>
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={url} alt="پیوست درخواست" className="w-full h-24 object-cover" />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setAttachments((prev) => prev.filter((a) => a !== url))}
+                      aria-label="حذف پیوست"
+                      className="absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="text-[10px] text-text-muted">
+              تصویر یا PDF — حداکثر ۵ مگابایت؛ تصاویر به WebP فشرده می‌شوند
+            </p>
           </div>
 
           {/* Submit */}

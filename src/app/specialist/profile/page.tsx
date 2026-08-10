@@ -16,6 +16,7 @@ import {
   Camera,
   MessageSquare,
   ShieldCheck,
+  XCircle,
   Clock,
   Award,
   DollarSign,
@@ -73,6 +74,17 @@ interface SpecialistProfile {
     pendingOffers: number;
     acceptedOffers: number;
     activeProjects: number;
+  };
+  // M14.1: profile completion + graduated verification level.
+  profileCompletion: {
+    score: number;
+    items: Array<{ key: string; label: string; done: boolean }>;
+  };
+  verificationLevel: {
+    level: "basic" | "verified" | "professional";
+    label: string;
+    progress: number;
+    requirements: Array<{ label: string; done: boolean }>;
   };
   portfolio: Array<{
     id: string;
@@ -486,6 +498,19 @@ export default function SpecialistProfilePage() {
                     متخصص تایید شده
                   </Badge>
                 )}
+                {/* M14.1: graduated verification level */}
+                <Badge
+                  variant={
+                    profile.verificationLevel.level === "professional"
+                      ? "success"
+                      : profile.verificationLevel.level === "verified"
+                      ? "info"
+                      : "default"
+                  }
+                >
+                  <ShieldCheck size={12} className="ml-1" />
+                  سطح {profile.verificationLevel.label}
+                </Badge>
               </div>
               <div className="flex items-center gap-4 justify-center sm:justify-start text-sm text-text-secondary flex-wrap">
                 <span className="flex items-center gap-1">
@@ -579,6 +604,47 @@ export default function SpecialistProfilePage() {
               <div className="text-xs text-text-muted mt-0.5">{s.label}</div>
             </div>
           ))}
+        </div>
+
+        {/* ── Profile completion (M14.1) ─────────────────────────────────── */}
+        <div className="bg-surface border border-border rounded-3xl p-6">
+          <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+            <h3 className="font-bold text-sm text-text-secondary">تکمیل پروفایل حرفه‌ای</h3>
+            <span className="font-black text-lg text-accent" dir="ltr">
+              {profile.profileCompletion.score.toLocaleString("fa-IR")}٪
+            </span>
+          </div>
+          <div className="h-2.5 bg-bg rounded-full overflow-hidden mb-4">
+            <div
+              className="h-full bg-gradient-to-l from-accent to-[#1d4ed8] transition-all"
+              style={{ width: `${profile.profileCompletion.score}%` }}
+            />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {profile.profileCompletion.items.map((item) => (
+              <span
+                key={item.key}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border ${
+                  item.done
+                    ? "bg-success/10 text-success border-success/25"
+                    : "bg-bg text-text-muted border-border"
+                }`}
+              >
+                {item.done ? <CheckCircle size={12} /> : <XCircle size={12} />}
+                {item.label}
+              </span>
+            ))}
+          </div>
+          {profile.profileCompletion.score < 100 && (
+            <div className="mt-4 flex items-center justify-between gap-3 flex-wrap bg-bg border border-border rounded-2xl p-3">
+              <p className="text-xs text-text-secondary">
+                با تکمیل موارد باقیمانده، شانس انتخاب شما در بازار افزایش می‌یابد.
+              </p>
+              <Button size="sm" onClick={() => setEditing(true)}>
+                تکمیل پروفایل
+              </Button>
+            </div>
+          )}
         </div>
 
         {/* ── About me ───────────────────────────────────────────────────── */}

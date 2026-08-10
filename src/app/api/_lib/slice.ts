@@ -20,11 +20,15 @@ import {
   provinces,
   cities,
   services,
+  payments,
 } from "@/db/schema";
 import { getCaller, type Caller } from "./session";
 
 // Second join onto users for the request owner (customer) display name.
 const clientUsers = alias(users, "client_users");
+
+// Paid payments alias — the first paid payment anchors the project timeline.
+const paidPayments = alias(payments, "paid_payments");
 
 // ─── Caller resolution (DB-authoritative) ───────────────────────────────────
 
@@ -391,6 +395,9 @@ export interface OfferOutput {
   categoryName: string | null;
   /** Customer display name — only revealed once the offer is accepted. */
   clientName: string | null;
+  /** M14.1 project timeline anchors. */
+  requestCreatedAt: string | null;
+  paymentPaidAt: string | null;
 }
 
 /** Statuses that mean a request is no longer open for new offers. */
@@ -477,6 +484,8 @@ export async function fetchOffersForCaller(
       requestTitle: requests.title,
       requestStatus: requests.status,
       requestUserId: requests.userId,
+      requestCreatedAt: requests.createdAt,
+      paymentPaidAt: paidPayments.paidAt,
       categoryName: categories.name,
       clientFirstName: clientUsers.firstName,
       clientLastName: clientUsers.lastName,
@@ -488,6 +497,8 @@ export async function fetchOffersForCaller(
     .leftJoin(categories, eq(requests.categoryId, categories.id))
     .leftJoin(clientProfiles, eq(requests.clientId, clientProfiles.id))
     .leftJoin(clientUsers, eq(clientProfiles.userId, clientUsers.id))
+    // First paid payment of the request (timeline anchor).
+    .leftJoin(paidPayments, eq(paidPayments.requestId, requests.id))
     .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(desc(offers.createdAt));
 
@@ -517,6 +528,8 @@ export async function fetchOffersForCaller(
         requestStatus: row.requestStatus,
         categoryName: row.categoryName,
         clientName,
+        requestCreatedAt: row.requestCreatedAt?.toISOString() ?? null,
+        paymentPaidAt: row.paymentPaidAt?.toISOString() ?? null,
       };
     }),
   };

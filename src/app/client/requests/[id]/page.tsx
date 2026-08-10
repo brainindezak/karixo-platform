@@ -16,6 +16,7 @@ import {
   Clock,
   ShieldCheck,
   AlertCircle,
+  FileText,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -58,6 +59,7 @@ interface RequestData {
   budgetMax?: number;
   status: string;
   offerCount: number;
+  attachments?: string[];
   isUrgent: boolean;
   createdAt: string;
   selectedSpecialistId?: string;
@@ -244,6 +246,31 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
               </div>
               <h1 className="text-xl font-bold mb-2">{request.title}</h1>
               <p className="text-sm text-text-secondary leading-relaxed">{request.description}</p>
+
+              {/* Attachments (M14.1) — uploaded via the shared WebP pipeline */}
+              {request.attachments && request.attachments.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4">
+                  {request.attachments.map((url: string) => (
+                    <a
+                      key={url}
+                      href={url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block bg-bg border border-border rounded-2xl overflow-hidden hover:border-border-light transition-colors"
+                    >
+                      {url.toLowerCase().endsWith(".pdf") ? (
+                        <div className="flex items-center justify-center h-20 gap-1 text-text-secondary text-xs">
+                          <FileText size={16} />
+                          PDF
+                        </div>
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={url} alt="پیوست درخواست" className="w-full h-20 object-cover" />
+                      )}
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

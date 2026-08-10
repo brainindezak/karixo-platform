@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useRef, useState, useCallback } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Search,
   MapPin,
@@ -16,13 +16,43 @@ import {
   Briefcase,
   Zap,
   AlertCircle,
+  Handshake,
+  X,
 } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { formatRelativeTime } from "@/core/utils/jalali";
+import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { authHeaders } from "@/components/auth/session";
+import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
+
+// M14.1: request-selection mode — /explore?request=<id> lets the customer
+// pick a specialist for their own request directly from the marketplace.
+interface SelectionOffer {
+  id: string;
+  requestId: string;
+  specialistId: string;
+  specialistName: string;
+  specialistRating?: number;
+  price: number;
+  estimatedDays: number | null;
+  description: string | null;
+  status: string;
+  createdAt: string;
+}
+
+interface SelectionRequest {
+  id: string;
+  title: string;
+  status: string;
+  categoryId: string | null;
+  categoryName: string | null;
+  provinceId: string | null;
+  budgetMin?: number;
+  budgetMax?: number;
+}
 
 interface ExploreRequest {
   id: string;
@@ -73,6 +103,7 @@ function formatBudget(min: number | null, max: number | null): string {
 }
 
 function ExplorePageContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const [query, setQuery] = useState(searchParams.get("q") || "");
   const [category, setCategory] = useState(searchParams.get("category") || "");
@@ -93,6 +124,75 @@ function ExplorePageContent() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+
+  // ── M14.1: request-context selection mode (/explore?request=<id>) ──────
+  const selectionRequestId = searchParams.get("request");
+  const [selection, setSelection] = useState<{
+    request: SelectionRequest | null;
+    offers: SelectionOffer[];
+    relatedSpecialists: ExploreSpecialist[];
+    loadingSelection: boolean;
+  }>({ request: null, offers: [], relatedSpecialists: [], loadingSelection: false });
+  const [acceptingOffer, setAcceptingOffer] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!selectionRequestId) return;
+    let active = true;
+    (async () => {
+      setSelection((prev) => ({ ...prev, loadingSelection: true }));
+      try {
+        const [reqRes, offRes] = await Promise.all([
+          fetch(`/api/requests/${selectionRequestId}`, { headers: authHeaders() }).then((r) => r.json()),
+          fetch(`/api/offers?requestId=${selectionRequestId}`, { headers: authHeaders() }).then((r) => r.json()),
+        ]);
+        if (!active) return;
+        const request: SelectionRequest | null = reqRes.success ? reqRes.data : null;
+        const offers: SelectionOffer[] = offRes.success ? offRes.data.offers || [] : [];
+        setSelection({ request, offers, relatedSpecialists: [], loadingSelection: false });
+
+        // Related specialists: same category + province as the request.
+        if (request) {
+          const params = new URLSearchParams();
+          if (request.categoryId) params.set("category", request.categoryId);
+          if (request.provinceId) params.set("province", request.provinceId);
+          const specRes = await fetch(`/api/explore/specialists?${params.toString()}`);
+          const specData = await specRes.json();
+          if (active && specData.success) {
+            setSelection((prev) => ({ ...prev, relatedSpecialists: specData.data.items || [] }));
+          }
+        }
+      } catch {
+        if (active) setSelection((prev) => ({ ...prev, loadingSelection: false }));
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [selectionRequestId]);
+
+  const acceptOffer = async (offer: SelectionOffer) => {
+    if (acceptingOffer) return;
+    setAcceptingOffer(offer.id);
+    try {
+      const res = await fetch(`/api/offers/${offer.id}/accept`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showToast("success", data.message || "متخصص انتخاب شد");
+        setTimeout(() => {
+          router.push(`/client/payment?request=${offer.requestId}&offer=${offer.id}&amount=${offer.price}`);
+        }, 800);
+      } else {
+        showToast("error", data.message || "خطا در انتخاب متخصص");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    } finally {
+      setAcceptingOffer(null);
+    }
+  };
 
   // Pure fetcher (no setState) — shared by the debounce handler and the effect.
   const fetchRequests = useCallback(async (q: string, cat: string, prov: string, urg: string, srt: string, pg: number) => {
@@ -215,6 +315,121 @@ function ExplorePageContent() {
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
+      <ToastContainer />
+
+      {/* M14.1: request-context selection mode — the customer picks a
+          specialist for their own request from the marketplace. */}
+      {selectionRequestId && (
+        <section className="border-b border-surface bg-accent/5">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5">
+            <div className="flex items-center justify-between gap-4 flex-wrap">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-accent/15 flex items-center justify-center text-accent">
+                  <Handshake size={20} />
+                </div>
+                <div>
+                  <h2 className="font-bold">
+                    {selection.loadingSelection
+                      ? "در حال بارگذاری درخواست..."
+                      : selection.request
+                      ? `انتخاب متخصص برای: ${selection.request.title}`
+                      : "درخواست یافت نشد یا به آن دسترسی ندارید"}
+                  </h2>
+                  {selection.request && (
+                    <p className="text-xs text-text-secondary mt-0.5">
+                      وضعیت: {selection.request.status === "waiting_for_offers" || selection.request.status === "offers_received"
+                        ? "در انتظار انتخاب متخصص"
+                        : selection.request.status}
+                      {" • "}دسته: {selection.request.categoryName || "—"}
+                      {selection.request.budgetMax != null && ` • بودجه تا ${formatToman(selection.request.budgetMax)}`}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <Link
+                href={`/client/requests/${selectionRequestId}`}
+                className="flex items-center gap-1.5 text-sm text-text-secondary hover:text-text"
+              >
+                <X size={16} />
+                بازگشت به درخواست
+              </Link>
+            </div>
+
+            {/* Offers of this request */}
+            {selection.request && (
+              <div className="mt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {selection.offers.length === 0 && !selection.loadingSelection ? (
+                  <p className="text-sm text-text-muted md:col-span-3">
+                    هنوز پیشنهادی برای این درخواست ثبت نشده است. از متخصص‌های مرتبط زیر بازدید کنید.
+                  </p>
+                ) : (
+                  selection.offers
+                    .filter((o) => o.status === "pending")
+                    .map((offer) => (
+                      <div key={offer.id} className="bg-surface border border-border rounded-2xl p-4 flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div className="w-9 h-9 rounded-full bg-accent/15 flex items-center justify-center text-accent font-bold text-sm shrink-0">
+                              {offer.specialistName[0]}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-bold text-sm truncate">{offer.specialistName}</div>
+                              <div className="text-[10px] text-text-muted">
+                                {offer.specialistRating != null
+                                  ? `امتیاز ${offer.specialistRating.toLocaleString("fa-IR", { maximumFractionDigits: 1 })}`
+                                  : "متخصص کاریکسو"}
+                              </div>
+                            </div>
+                          </div>
+                          <Badge variant="info" size="sm">{formatToman(offer.price)}</Badge>
+                        </div>
+                        <p className="text-xs text-text-secondary line-clamp-2">{offer.description}</p>
+                        <div className="flex items-center justify-between text-[10px] text-text-muted">
+                          <span>{offer.estimatedDays?.toLocaleString("fa-IR")} روز</span>
+                          <span>{formatRelativeTime(offer.createdAt)}</span>
+                        </div>
+                        <Button
+                          size="sm"
+                          loading={acceptingOffer === offer.id}
+                          disabled={acceptingOffer !== null}
+                          onClick={() => void acceptOffer(offer)}
+                        >
+                          <CheckCircle size={14} />
+                          انتخاب این متخصص
+                        </Button>
+                      </div>
+                    ))
+                )}
+              </div>
+            )}
+
+            {/* Related specialists (same category / province) */}
+            {selection.request && selection.relatedSpecialists.length > 0 && (
+              <div className="mt-4">
+                <p className="text-xs text-text-muted mb-2">متخصص‌های مرتبط با این درخواست:</p>
+                <div className="flex gap-2 flex-wrap">
+                  {selection.relatedSpecialists.slice(0, 6).map((s) => (
+                    <Link
+                      key={s.id}
+                      href={`/specialists/${s.id}`}
+                      className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface border border-border hover:border-border-light transition-colors text-sm"
+                    >
+                      <span className="w-6 h-6 rounded-full bg-accent/15 flex items-center justify-center text-accent text-[10px] font-bold">
+                        {s.name[0]}
+                      </span>
+                      <span className="font-medium">{s.name}</span>
+                      <span className="flex items-center gap-0.5 text-[10px] text-warning">
+                        <Star size={10} className="fill-warning" />
+                        {s.rating != null ? s.rating.toLocaleString("fa-IR", { maximumFractionDigits: 1 }) : "—"}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Header */}
       <section className="border-b border-surface bg-gradient-to-b from-accent/5 to-transparent">

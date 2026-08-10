@@ -107,7 +107,15 @@ export function RequestWorkflowActions({ requestId, status, role, onTransitioned
             key={action}
             variant={destructiveActions.includes(action) ? "danger" : "secondary"}
             className="justify-between"
-            onClick={() => setPending(action)}
+            onClick={() => {
+              // M14.1: selecting a specialist is a single click straight into
+              // the marketplace — no unnecessary confirmation modal.
+              if (action === "select_specialist") {
+                handleSelectSpecialist();
+                return;
+              }
+              setPending(action);
+            }}
           >
             {actionLabels[action]}
             <ChevronLeft size={16} />
