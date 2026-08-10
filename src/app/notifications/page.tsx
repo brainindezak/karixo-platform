@@ -21,15 +21,6 @@ interface Notification {
   createdAt: string;
 }
 
-const MOCK_NOTIFICATIONS: Notification[] = [
-  { id: "n1", type: "offer", title: "پیشنهاد جدید دریافت شد", body: "متخصص مهدی کریمی برای درخواست نظافت منزل پیشنهاد ارسال کرد", isRead: false, link: "/client/requests/req_002", createdAt: new Date(Date.now() - 300000).toISOString() },
-  { id: "n2", type: "payment", title: "پرداخت با موفقیت انجام شد", body: "مبلغ ۹۵۰,۰۰۰ تومان در صندوق امانت ذخیره شد", isRead: false, link: "/client/requests/req_003", createdAt: new Date(Date.now() - 3600000).toISOString() },
-  { id: "n3", type: "chat", title: "پیام جدید دارید", body: "حسین رضایی: بله، فردا ساعت ۱۰ صبح خدمتتون میرسم", isRead: true, link: "/chat", createdAt: new Date(Date.now() - 7200000).toISOString() },
-  { id: "n4", type: "verification", title: "احراز هویت تایید شد", body: "مدارک شما توسط تیم کاریکسو تایید شد", isRead: true, link: "/specialist/verification", createdAt: new Date(Date.now() - 86400000).toISOString() },
-  { id: "n5", type: "review", title: "نظر جدید ثبت شد", body: "علی محمدی برای شما نظر ۵ ستاره ثبت کرد", isRead: true, link: "/specialist/profile", createdAt: new Date(Date.now() - 172800000).toISOString() },
-  { id: "n6", type: "dispute", title: "اختلاف جدید ثبت شد", body: "مشتری برای درخواست شما اختلاف ثبت کرده است", isRead: false, link: "/admin/disputes", createdAt: new Date(Date.now() - 259200000).toISOString() },
-];
-
 const typeIcons: Record<string, { icon: React.ReactNode; color: string }> = {
   offer: { icon: <FileText size={18} />, color: "text-accent" },
   payment: { icon: <CreditCard size={18} />, color: "text-success" },
@@ -50,7 +41,7 @@ export default function NotificationsPage() {
     fetch("/api/notifications", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => { if (d.success) setNotifications(d.data); })
-      .catch(() => setNotifications(MOCK_NOTIFICATIONS))
+      .catch(() => setNotifications([]))
       .finally(() => setLoading(false));
   }, []);
 

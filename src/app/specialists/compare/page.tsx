@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { ArrowRight, Check, X, Star, Award, Clock, Briefcase } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -9,6 +9,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { formatToman } from "@/core/utils/jalali";
 
+// Real data from the public explore API — the same source as /specialists.
 interface Specialist {
   id: string;
   firstName: string;
@@ -25,17 +26,57 @@ interface Specialist {
   basePrice: number;
 }
 
-const MOCK_SPECIALISTS: Specialist[] = [
-  { id: "spc_001", firstName: "حسین", lastName: "رضایی", avatarUrl: null, rating: 4.7, totalReviews: 128, completedJobs: 230, skills: ["تعمیر کولر گازی", "تعمیر کولر آبی"], provinceName: "تهران", isVerified: true, experienceYears: 10, responseTimeMinutes: 15, basePrice: 350000 },
-  { id: "spc_002", firstName: "مهدی", lastName: "کریمی", avatarUrl: null, rating: 4.9, totalReviews: 340, completedJobs: 560, skills: ["نظافت منزل", "قالیشویی"], provinceName: "البرز", isVerified: true, experienceYears: 8, responseTimeMinutes: 10, basePrice: 450000 },
-  { id: "spc_003", firstName: "رضا", lastName: "احمدی", avatarUrl: null, rating: 4.5, totalReviews: 85, completedJobs: 142, skills: ["تعمیر موبایل"], provinceName: "تهران", isVerified: true, experienceYears: 6, responseTimeMinutes: 30, basePrice: 500000 },
-  { id: "spc_004", firstName: "علی", lastName: "کاظمی", avatarUrl: null, rating: 4.8, totalReviews: 210, completedJobs: 380, skills: ["مکانیک خودرو"], provinceName: "اصفهان", isVerified: true, experienceYears: 15, responseTimeMinutes: 20, basePrice: 400000 },
-];
+function mapApiSpecialist(s: {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+  rating?: number | null;
+  totalReviews?: number;
+  completedJobs?: number;
+  skills?: string[];
+  isVerified?: boolean;
+  experienceYears?: number | null;
+  responseTimeMinutes?: number | null;
+  startingPrice?: number | null;
+}): Specialist {
+  const parts = (s.name || "متخصص").split(" ");
+  return {
+    id: s.id,
+    firstName: parts[0] || "متخصص",
+    lastName: parts.slice(1).join(" "),
+    avatarUrl: s.avatarUrl ?? null,
+    rating: Number(s.rating ?? 0),
+    totalReviews: Number(s.totalReviews ?? 0),
+    completedJobs: Number(s.completedJobs ?? 0),
+    skills: s.skills ?? [],
+    provinceName: "—",
+    isVerified: Boolean(s.isVerified),
+    experienceYears: Number(s.experienceYears ?? 0),
+    responseTimeMinutes: Number(s.responseTimeMinutes ?? 0),
+    basePrice: Number(s.startingPrice ?? 0),
+  };
+}
 
 export default function CompareSpecialistsPage() {
   const [selected, setSelected] = useState<string[]>([]);
-  // Static seed list — initialize state directly instead of syncing from an effect.
-  const [specialists] = useState<Specialist[]>(MOCK_SPECIALISTS);
+  const [specialists, setSpecialists] = useState<Specialist[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/explore/specialists")
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d.success) setSpecialists((d.data.items || []).map(mapApiSpecialist));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => {
@@ -65,6 +106,14 @@ export default function CompareSpecialistsPage() {
         <section>
           <h2 className="text-xl font-bold mb-4">انتخاب متخصصین برای مقایسه (حداکثر ۳)</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {loading && (
+              <p className="text-sm text-text-muted sm:col-span-2 lg:col-span-4">در حال بارگذاری متخصصین...</p>
+            )}
+            {!loading && specialists.length === 0 && (
+              <p className="text-sm text-text-muted sm:col-span-2 lg:col-span-4">
+                متخصص تاییدشده‌ای برای مقایسه یافت نشد.
+              </p>
+            )}
             {specialists.map((spc) => (
               <button
                 key={spc.id}

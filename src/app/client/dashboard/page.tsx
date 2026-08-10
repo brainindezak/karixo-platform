@@ -271,7 +271,7 @@ export default function ClientDashboard() {
                   <Link
                     key={req.id}
                     href={`/client/requests/${req.id}`}
-                    className="block bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
+                    className="block bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all card-lift"
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex-1 min-w-0">
@@ -316,7 +316,7 @@ export default function ClientDashboard() {
               <Link
                 key={sp.id}
                 href={`/specialists/${sp.id}`}
-                className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
+                className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all card-lift"
               >
                 <div className="flex items-center gap-3 mb-3">
                   <div className="w-11 h-11 rounded-full bg-accent/20 flex items-center justify-center text-accent font-bold shrink-0">

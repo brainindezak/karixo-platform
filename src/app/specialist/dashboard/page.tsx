@@ -301,7 +301,7 @@ export default function SpecialistDashboard() {
               <Link
                 key={i}
                 href={stat.href}
-                className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all block"
+                className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all card-lift block"
               >
                 <div className={`${stat.color} mb-2`}>{stat.icon}</div>
                 <div className="text-lg font-bold truncate" dir="ltr">{stat.value}</div>
@@ -347,7 +347,7 @@ export default function SpecialistDashboard() {
             <Link
               key={action.title}
               href={action.href}
-              className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all flex items-center gap-4"
+              className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all card-lift flex items-center gap-4"
             >
               <div className={`w-12 h-12 rounded-2xl ${action.color} flex items-center justify-center shrink-0`}>
                 {action.icon}
