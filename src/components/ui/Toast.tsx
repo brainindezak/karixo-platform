@@ -26,17 +26,17 @@ const icons: Record<ToastType, typeof CheckCircle> = {
 };
 
 const colors: Record<ToastType, string> = {
-  success: "border-[#22c55e]/40 bg-[#22c55e]/10",
-  error: "border-[#ef4444]/40 bg-[#ef4444]/10",
-  warning: "border-[#f59e0b]/40 bg-[#f59e0b]/10",
-  info: "border-[#3b82f6]/40 bg-[#3b82f6]/10",
+  success: "border-success/40 bg-success/10",
+  error: "border-danger/40 bg-danger/10",
+  warning: "border-warning/40 bg-warning/10",
+  info: "border-accent/40 bg-accent/10",
 };
 
 const iconColors: Record<ToastType, string> = {
-  success: "text-[#22c55e]",
-  error: "text-[#ef4444]",
-  warning: "text-[#f59e0b]",
-  info: "text-[#3b82f6]",
+  success: "text-success",
+  error: "text-danger",
+  warning: "text-warning",
+  info: "text-accent",
 };
 
 export function ToastContainer() {
@@ -65,22 +65,28 @@ export function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed top-4 left-4 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="false"
+      className="fixed top-4 left-4 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none"
+    >
       {toasts.map((toast) => {
         const Icon = icons[toast.type];
         return (
           <div
             key={toast.id}
-            className={`toast-enter pointer-events-auto flex items-start gap-3 p-4 rounded-2xl border 
+            className={`toast-enter pointer-events-auto flex items-start gap-3 p-4 rounded-2xl border
               backdrop-blur-md shadow-lg ${colors[toast.type]}`}
           >
-            <Icon size={20} className={`shrink-0 mt-0.5 ${iconColors[toast.type]}`} />
-            <p className="text-sm text-[#fafafa] flex-1">{toast.message}</p>
+            <Icon size={20} className={`shrink-0 mt-0.5 ${iconColors[toast.type]}`} aria-hidden="true" />
+            <p className="text-sm text-text flex-1">{toast.message}</p>
             <button
               onClick={() => removeToast(toast.id)}
-              className="shrink-0 p-0.5 rounded-lg hover:bg-white/10 text-[#a1a1aa] transition-colors"
+              className="shrink-0 p-0.5 rounded-lg hover:bg-white/10 text-text-secondary transition-colors"
+              aria-label="بستن اعلان"
             >
-              <X size={14} />
+              <X size={14} aria-hidden="true" />
             </button>
           </div>
         );

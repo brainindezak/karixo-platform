@@ -1,37 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { EscrowStatus } from "@/core/workflows/escrowStateMachine";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { escrows } from "@/db/schema";
+import { requireCallerUser } from "../../../_lib/slice";
 
-interface EscrowRecord {
-  status: EscrowStatus;
-  amount: number;
-  commissionAmount: number;
-  settlementAmount: number;
-  updatedAt: string;
-}
-
-const MOCK_ESCROW: Record<string, EscrowRecord> = {
-  req_001: {
-    status: "held_in_escrow",
-    amount: 350000,
-    commissionAmount: 35000,
-    settlementAmount: 315000,
-    updatedAt: new Date(Date.now() - 3600000).toISOString(),
-  },
-  req_003: {
-    status: "paid",
-    amount: 950000,
-    commissionAmount: 95000,
-    settlementAmount: 855000,
-    updatedAt: new Date(Date.now() - 172800000).toISOString(),
-  },
-};
+// Escrow is now read from PostgreSQL (the source of truth). The mock escrow
+// store is gone — a request with no escrow record returns data:null, which
+// the UI already handles ("no escrow recorded for this request").
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ requestId: string }> }
 ) {
   const { requestId } = await params;
-  const escrow = MOCK_ESCROW[requestId];
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
+  const [escrow] = await db
+    .select()
+    .from(escrows)
+    .where(eq(escrows.requestId, requestId))
+    .limit(1);
 
   if (!escrow) {
     return NextResponse.json({
@@ -41,5 +30,14 @@ export async function GET(
     });
   }
 
-  return NextResponse.json({ success: true, data: escrow });
+  return NextResponse.json({
+    success: true,
+    data: {
+      status: escrow.status,
+      amount: Number(escrow.amount),
+      commissionAmount: Number(escrow.commissionAmount),
+      settlementAmount: Number(escrow.settlementAmount),
+      updatedAt: escrow.updatedAt.toISOString(),
+    },
+  });
 }

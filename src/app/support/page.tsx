@@ -84,12 +84,12 @@ export default function SupportPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
+    <div className="min-h-screen bg-bg">
       <ToastContainer />
 
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -105,32 +105,32 @@ export default function SupportPage() {
         {isSupportAgent && (
           <Link
             href="/support/desk"
-            className="flex items-center justify-between gap-3 rounded-2xl border border-[#3b82f6]/30 bg-[#3b82f6]/10 p-4 transition-colors hover:bg-[#3b82f6]/15"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-accent/30 bg-accent/10 p-4 transition-colors hover:bg-accent/15"
           >
-            <span className="text-sm text-[#a1a1aa]">
-              شما با نقش <strong className="text-[#fafafa]">پشتیبان</strong> وارد شده‌اید. برای پاسخگویی به تیکت‌ها وارد میز کار شوید.
+            <span className="text-sm text-text-secondary">
+              شما با نقش <strong className="text-text">پشتیبان</strong> وارد شده‌اید. برای پاسخگویی به تیکت‌ها وارد میز کار شوید.
             </span>
-            <span className="shrink-0 rounded-xl bg-[#3b82f6] px-4 py-2 text-xs font-medium text-white">
+            <span className="shrink-0 rounded-xl bg-accent px-4 py-2 text-xs font-medium text-white">
               ورود به میز کار
             </span>
           </Link>
         )}
         {/* Contact channels */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <a href="tel:02112345678" className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all">
-            <Phone size={24} className="text-[#3b82f6] mb-3" />
+          <a href="tel:02112345678" className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all">
+            <Phone size={24} className="text-accent mb-3" />
             <h3 className="font-bold text-sm mb-1">تماس تلفنی</h3>
-            <p className="text-xs text-[#71717a]" dir="ltr">021-12345678</p>
+            <p className="text-xs text-text-muted" dir="ltr">021-12345678</p>
           </a>
-          <a href="mailto:support@karixo.ir" className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all">
-            <Mail size={24} className="text-[#22c55e] mb-3" />
+          <a href="mailto:support@karixo.ir" className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all">
+            <Mail size={24} className="text-success mb-3" />
             <h3 className="font-bold text-sm mb-1">ایمیل</h3>
-            <p className="text-xs text-[#71717a]" dir="ltr">support@karixo.ir</p>
+            <p className="text-xs text-text-muted" dir="ltr">support@karixo.ir</p>
           </a>
-          <Link href="/faq" className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all">
-            <HelpCircle size={24} className="text-[#f59e0b] mb-3" />
+          <Link href="/faq" className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all">
+            <HelpCircle size={24} className="text-warning mb-3" />
             <h3 className="font-bold text-sm mb-1">سوالات متداول</h3>
-            <p className="text-xs text-[#71717a]">پاسخ به رایج‌ترین سوالات</p>
+            <p className="text-xs text-text-muted">پاسخ به رایج‌ترین سوالات</p>
           </Link>
         </div>
 
@@ -141,7 +141,7 @@ export default function SupportPage() {
             تیکت‌های شما
           </h2>
           {loading ? (
-            <div className="text-center text-[#a1a1aa]">در حال بارگذاری...</div>
+            <div className="text-center text-text-secondary">در حال بارگذاری...</div>
           ) : tickets.length === 0 ? (
             <EmptyState
               icon="🎫"
@@ -157,16 +157,16 @@ export default function SupportPage() {
                   <Link
                     key={t.id}
                     href={`/support/${t.id}`}
-                    className="block bg-[#18181b] border border-[#27272a] rounded-2xl p-4 hover:border-[#3f3f46] transition-all"
+                    className="block bg-surface border border-border rounded-2xl p-4 hover:border-border-light transition-all"
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1">
-                          <span className="font-mono text-xs text-[#71717a]">{t.id}</span>
+                          <span className="font-mono text-xs text-text-muted">{t.id}</span>
                           <Badge variant={status.variant} size="sm">{status.label}</Badge>
                         </div>
                         <h3 className="font-bold text-sm truncate">{t.subject}</h3>
-                        <p className="text-xs text-[#71717a] mt-1">
+                        <p className="text-xs text-text-muted mt-1">
                           {formatJalaliDate(t.createdAt)}
                         </p>
                       </div>

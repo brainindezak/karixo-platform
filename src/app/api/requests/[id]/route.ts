@@ -1,79 +1,43 @@
 import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { requests } from "@/db/schema";
+import { fetchRequestDetail, requireCallerUser } from "../../_lib/slice";
 
-const MOCK_DETAILS: Record<string, unknown> = {
-  req_001: {
-    id: "req_001",
-    title: "تعمیر کولر گازی در تهران",
-    description: "کولر گازی ال‌جی ۲۴۰۰۰ سرمایش ندارد. نیاز به شارژ گاز و سرویس کامل دارد. کولر روی دیوار طبقه دوم نصب شده و دسترسی از پشت‌بام امکان‌پذیر است.",
-    categoryName: "تاسیسات",
-    serviceName: "تعمیر کولر گازی",
-    provinceName: "تهران",
-    cityName: "تهران",
-    address: "تهران، خیابان ولیعصر، پلاک ۱۲۳",
-    budgetMin: 200000,
-    budgetMax: 500000,
-    status: "waiting_for_offers",
-    offerCount: 3,
-    isUrgent: true,
-    attachments: [],
-    createdAt: new Date(Date.now() - 3600000).toISOString(),
-    preferredDate: new Date(Date.now() + 86400000).toISOString(),
-  },
-  req_002: {
-    id: "req_002",
-    title: "نظافت منزل ۱۲۰ متری در کرج",
-    description: "نظافت کامل منزل شامل اتاق‌ها، آشپزخانه، حمام و سرویس بهداشتی. ترجیحا با مواد شوینده باکیفیت.",
-    categoryName: "نظافت و بهداشت",
-    serviceName: "نظافت منزل",
-    provinceName: "البرز",
-    cityName: "کرج",
-    address: "کرج، فردیس، خیابان اصلی",
-    budgetMin: 300000,
-    budgetMax: 600000,
-    status: "offers_received",
-    offerCount: 5,
-    isUrgent: false,
-    attachments: [],
-    createdAt: new Date(Date.now() - 86400000).toISOString(),
-  },
-  req_003: {
-    id: "req_003",
-    title: "تعمیر موبایل شیائومی",
-    description: "صفحه نمایش گوشی شکسته و نیاز به تعویض دارد. مدل Redmi Note 12.",
-    categoryName: "دیجیتال و کامپیوتر",
-    serviceName: "تعمیر موبایل",
-    provinceName: "تهران",
-    cityName: "تهران",
-    budgetMin: 800000,
-    budgetMax: 1500000,
-    status: "specialist_selected",
-    offerCount: 4,
-    isUrgent: false,
-    attachments: [],
-    selectedSpecialistId: "spc_001",
-    selectedOfferId: "off_001",
-    selectedOffer: {
-      id: "off_001",
-      price: 950000,
-      estimatedDays: 2,
-      specialistName: "رضا احمدی",
-      specialistPhone: "09123456780",
-    },
-    createdAt: new Date(Date.now() - 172800000).toISOString(),
-  },
-};
+// Statuses a specialist may read from the marketplace.
+const PUBLIC_MARKETPLACE_STATUSES = ["waiting_for_offers", "offers_received"];
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const request = MOCK_DETAILS[id];
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
 
+  const request = await fetchRequestDetail(id);
   if (!request) {
     return NextResponse.json(
       { error: "NOT_FOUND", message: "درخواست یافت نشد" },
       { status: 404 }
+    );
+  }
+
+  // Ownership / visibility:
+  //   - clients: only their own requests
+  //   - specialists: only marketplace-eligible requests
+  //   - staff: everything
+  const role = auth.callerUser.user.role;
+  if (role === "client" && request.userId !== auth.callerUser.user.id) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "دسترسی به این درخواست مجاز نیست" },
+      { status: 403 }
+    );
+  }
+  if (role === "specialist" && !PUBLIC_MARKETPLACE_STATUSES.includes(request.status)) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "این درخواست دیگر در بازار آزاد نیست" },
+      { status: 403 }
     );
   }
 
@@ -85,9 +49,16 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const body = await req.json();
-  const existing = MOCK_DETAILS[id] as Record<string, unknown> | undefined;
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
 
+  const body = await req.json();
+
+  const [existing] = await db
+    .select()
+    .from(requests)
+    .where(eq(requests.id, id))
+    .limit(1);
   if (!existing) {
     return NextResponse.json(
       { error: "NOT_FOUND", message: "درخواست یافت نشد" },
@@ -95,11 +66,45 @@ export async function PATCH(
     );
   }
 
-  MOCK_DETAILS[id] = { ...existing, ...body, updatedAt: new Date().toISOString() };
+  // Only the request owner (or staff) may mutate a request.
+  const isStaff = ["admin", "super_admin"].includes(auth.callerUser.user.role);
+  if (!isStaff && existing.userId !== auth.callerUser.user.id) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "شما اجازه ویرایش این درخواست را ندارید" },
+      { status: 403 }
+    );
+  }
+
+  // Whitelist of editable fields. Status/id/ownership can never be changed
+  // through PATCH — status transitions go through the workflow engine only.
+  const allowedFields = [
+    "title",
+    "description",
+    "address",
+    "budgetMin",
+    "budgetMax",
+    "preferredDate",
+    "isUrgent",
+    "categoryId",
+    "provinceId",
+    "cityId",
+  ] as const;
+
+  const patch: Record<string, unknown> = {};
+  for (const field of allowedFields) {
+    if (body[field] !== undefined) patch[field] = body[field];
+  }
+  patch.updatedAt = new Date();
+
+  const [updated] = await db
+    .update(requests)
+    .set(patch)
+    .where(eq(requests.id, id))
+    .returning();
 
   return NextResponse.json({
     success: true,
     message: "درخواست با موفقیت به‌روز شد",
-    data: MOCK_DETAILS[id],
+    data: updated,
   });
 }

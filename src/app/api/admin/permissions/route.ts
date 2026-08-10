@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../../_lib/authorization";
 import { db } from "@/db";
 import { permissions } from "@/db/schema";
 import { RBAC_DEFAULT_PERMISSIONS } from "@/db/rbacSeed";
@@ -11,6 +12,9 @@ async function bootstrapPermsIfEmpty() {
 }
 
 export async function GET(req: NextRequest) {
+  const auth = await requireStaffAccess(req, "staff.roles.manage");
+  if (!auth.ok) return auth.res;
+
   await bootstrapPermsIfEmpty();
   const url = new URL(req.url);
   const search = url.searchParams.get("search")?.toLowerCase();

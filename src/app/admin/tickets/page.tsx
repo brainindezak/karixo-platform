@@ -96,15 +96,15 @@ export default function AdminTicketsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold">مدیریت تیکت‌ها</h1>
           </div>
         </div>
@@ -113,15 +113,15 @@ export default function AdminTicketsPage() {
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-6">
           {[
-            { label: "باز", value: MOCK_TICKETS.filter((t) => t.status === "open").length, icon: <MessageCircle size={18} />, color: "text-[#3b82f6]" },
-            { label: "در حال بررسی", value: MOCK_TICKETS.filter((t) => t.status === "in_progress").length, icon: <Clock size={18} />, color: "text-[#f59e0b]" },
-            { label: "حل شده", value: MOCK_TICKETS.filter((t) => t.status === "resolved").length, icon: <CheckCircle size={18} />, color: "text-[#22c55e]" },
-            { label: "اختصاص یافته", value: MOCK_TICKETS.filter((t) => t.assignedTo).length, icon: <UserCheck size={18} />, color: "text-[#a1a1aa]" },
+            { label: "باز", value: MOCK_TICKETS.filter((t) => t.status === "open").length, icon: <MessageCircle size={18} />, color: "text-accent" },
+            { label: "در حال بررسی", value: MOCK_TICKETS.filter((t) => t.status === "in_progress").length, icon: <Clock size={18} />, color: "text-warning" },
+            { label: "حل شده", value: MOCK_TICKETS.filter((t) => t.status === "resolved").length, icon: <CheckCircle size={18} />, color: "text-success" },
+            { label: "اختصاص یافته", value: MOCK_TICKETS.filter((t) => t.assignedTo).length, icon: <UserCheck size={18} />, color: "text-text-secondary" },
           ].map((s) => (
-            <div key={s.label} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
+            <div key={s.label} className="bg-surface border border-border rounded-3xl p-5">
               <div className={`${s.color} mb-2`}>{s.icon}</div>
               <div className="text-2xl font-bold">{s.value.toLocaleString("fa-IR")}</div>
-              <div className="text-xs text-[#71717a] mt-1">{s.label}</div>
+              <div className="text-xs text-text-muted mt-1">{s.label}</div>
             </div>
           ))}
         </div>
@@ -148,19 +148,19 @@ export default function AdminTicketsPage() {
                 <button
                   key={ticket.id}
                   onClick={() => setSelected(ticket)}
-                  className="w-full bg-[#18181b] border border-[#27272a] rounded-3xl p-5 text-right hover:border-[#3f3f46] transition-all"
+                  className="w-full bg-surface border border-border rounded-3xl p-5 text-right hover:border-border-light transition-all"
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap mb-2">
-                        <span className="font-mono text-xs text-[#71717a]">{ticket.id}</span>
+                        <span className="font-mono text-xs text-text-muted">{ticket.id}</span>
                         <Badge variant={status.variant}>{status.label}</Badge>
                         <Badge variant={priority.variant}>اولویت {priority.label}</Badge>
                       </div>
                       <h3 className="font-bold text-sm mb-1">{ticket.subject}</h3>
-                      <p className="text-xs text-[#a1a1aa] line-clamp-1">{ticket.description}</p>
+                      <p className="text-xs text-text-secondary line-clamp-1">{ticket.description}</p>
                     </div>
-                    <div className="text-xs text-[#71717a] shrink-0">
+                    <div className="text-xs text-text-muted shrink-0">
                       <div>{ticket.user}</div>
                       <div className="mt-1 font-mono">{ticket.createdAt}</div>
                     </div>
@@ -183,14 +183,14 @@ export default function AdminTicketsPage() {
               </div>
             </div>
 
-            <div className="bg-[#09090b] border border-[#27272a] rounded-2xl p-4">
-              <div className="text-xs text-[#71717a] mb-2">کاربر</div>
+            <div className="bg-bg border border-border rounded-2xl p-4">
+              <div className="text-xs text-text-muted mb-2">کاربر</div>
               <div className="font-medium">{selected.user}</div>
-              <div className="text-xs text-[#71717a] mt-1 font-mono">{selected.phone}</div>
+              <div className="text-xs text-text-muted mt-1 font-mono">{selected.phone}</div>
             </div>
 
-            <div className="bg-[#09090b] border border-[#27272a] rounded-2xl p-4">
-              <div className="text-xs text-[#71717a] mb-2">شرح تیکت</div>
+            <div className="bg-bg border border-border rounded-2xl p-4">
+              <div className="text-xs text-text-muted mb-2">شرح تیکت</div>
               <p className="text-sm leading-relaxed">{selected.description}</p>
             </div>
 

@@ -47,16 +47,16 @@ export default function FAQPage() {
     <div className="min-h-screen flex flex-col">
       <Navbar />
 
-      <section className="border-b border-[#18181b] bg-gradient-to-b from-[#3b82f6]/5 to-transparent">
+      <section className="border-b border-surface bg-gradient-to-b from-accent/5 to-transparent">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 py-16 text-center">
           <h1 className="text-3xl sm:text-4xl font-black mb-3">سوالات متداول</h1>
-          <p className="text-[#a1a1aa]">پاسخ به رایج‌ترین سوالات درباره کاریکسو</p>
+          <p className="text-text-secondary">پاسخ به رایج‌ترین سوالات درباره کاریکسو</p>
         </div>
       </section>
 
       <section className="flex-1 max-w-3xl mx-auto w-full px-4 sm:px-6 py-12 space-y-3">
         {FAQ_ITEMS.map((item, i) => (
-          <div key={i} className="bg-[#18181b] border border-[#27272a] rounded-2xl overflow-hidden">
+          <div key={i} className="bg-surface border border-border rounded-2xl overflow-hidden">
             <button
               onClick={() => setOpenIndex(openIndex === i ? null : i)}
               className="w-full flex items-center justify-between p-5 text-right hover:bg-[#1c1c1f] transition-colors"
@@ -64,11 +64,11 @@ export default function FAQPage() {
               <span className="font-bold text-sm sm:text-base">{item.q}</span>
               <ChevronDown
                 size={18}
-                className={`text-[#71717a] transition-transform shrink-0 ${openIndex === i ? "rotate-180" : ""}`}
+                className={`text-text-muted transition-transform shrink-0 ${openIndex === i ? "rotate-180" : ""}`}
               />
             </button>
             {openIndex === i && (
-              <div className="px-5 pb-5 pt-0 text-sm text-[#a1a1aa] leading-relaxed animate-fade-in">
+              <div className="px-5 pb-5 pt-0 text-sm text-text-secondary leading-relaxed animate-fade-in">
                 {item.a}
               </div>
             )}

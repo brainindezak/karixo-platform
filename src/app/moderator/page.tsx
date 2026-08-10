@@ -89,7 +89,7 @@ export default function ModeratorPanel() {
             <FileCheck size={18} className="text-[#a855f7]" />
             متخصصان منتظر تایید
           </h2>
-          <Link href="/admin/specialists" className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1">
+          <Link href="/admin/specialists" className="text-xs text-accent hover:underline flex items-center gap-1">
             همه متخصصان
             <ChevronLeft size={13} />
           </Link>
@@ -97,7 +97,7 @@ export default function ModeratorPanel() {
 
         <div className="space-y-3">
           {pendingSpecialists.map((spc) => (
-            <div key={spc.id} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all">
+            <div key={spc.id} className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-11 h-11 rounded-full bg-[#a855f7]/15 text-[#a855f7] flex items-center justify-center font-bold shrink-0">
@@ -108,7 +108,7 @@ export default function ModeratorPanel() {
                       <span className="font-bold text-sm">{spc.name}</span>
                       <Badge variant="warning" size="sm">در انتظار بررسی</Badge>
                     </div>
-                    <div className="text-xs text-[#71717a] mt-0.5">
+                    <div className="text-xs text-text-muted mt-0.5">
                       {spc.skill} • {spc.docs.toLocaleString("fa-IR")} مدرک • {formatRelativeTime(spc.at)}
                     </div>
                   </div>
@@ -137,16 +137,16 @@ export default function ModeratorPanel() {
       {/* Content reports */}
       <section>
         <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
-          <MessageSquareWarning size={18} className="text-[#ef4444]" />
+          <MessageSquareWarning size={18} className="text-danger" />
           گزارش‌های تخلف محتوا
         </h2>
 
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl overflow-hidden">
+        <div className="bg-surface border border-border rounded-3xl overflow-hidden">
           {contentReports.map((report, i) => (
             <div
               key={report.id}
               className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 ${
-                i < contentReports.length - 1 ? "border-b border-[#27272a]" : ""
+                i < contentReports.length - 1 ? "border-b border-border" : ""
               } hover:bg-[#1c1c1f] transition-colors`}
             >
               <div className="min-w-0">
@@ -156,8 +156,8 @@ export default function ModeratorPanel() {
                     {report.reason}
                   </Badge>
                 </div>
-                <div className="text-xs text-[#a1a1aa] mt-1.5">{report.target}</div>
-                <div className="text-[10px] text-[#52525b] mt-0.5">{formatRelativeTime(report.at)}</div>
+                <div className="text-xs text-text-secondary mt-1.5">{report.target}</div>
+                <div className="text-[10px] text-text-faint mt-0.5">{formatRelativeTime(report.at)}</div>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">

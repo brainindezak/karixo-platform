@@ -73,11 +73,11 @@ export function FavoriteButton({ specialistId, variant = "icon", className = "" 
         className={`w-full flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm
           font-medium transition-all disabled:opacity-50 ${
             saved
-              ? "border-[#ef4444]/40 bg-[#ef4444]/10 text-[#ef4444]"
-              : "border-[#27272a] text-[#a1a1aa] hover:border-[#3f3f46] hover:text-[#fafafa]"
+              ? "border-danger/40 bg-danger/10 text-danger"
+              : "border-border text-text-secondary hover:border-border-light hover:text-text"
           } ${className}`}
       >
-        <Heart size={16} className={saved ? "fill-[#ef4444]" : ""} />
+        <Heart size={16} className={saved ? "fill-danger" : ""} />
         {saved ? "ذخیره شده" : "افزودن به علاقه‌مندی‌ها"}
       </button>
     );
@@ -90,10 +90,10 @@ export function FavoriteButton({ specialistId, variant = "icon", className = "" 
       aria-label={saved ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها"}
       aria-pressed={saved}
       className={`p-2 rounded-xl transition-all disabled:opacity-50 ${
-        saved ? "text-[#ef4444] bg-[#ef4444]/10" : "text-[#71717a] hover:text-[#ef4444] hover:bg-[#18181b]"
+        saved ? "text-danger bg-danger/10" : "text-text-muted hover:text-danger hover:bg-surface"
       } ${className}`}
     >
-      <Heart size={18} className={saved ? "fill-[#ef4444]" : ""} />
+      <Heart size={18} className={saved ? "fill-danger" : ""} />
     </button>
   );
 }

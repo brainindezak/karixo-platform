@@ -16,6 +16,7 @@ import {
   LifeBuoy,
 } from "lucide-react";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { authHeaders } from "@/components/auth/session";
 import type { Role } from "@/core/auth/rbac";
 
 interface NavItem {
@@ -101,7 +102,7 @@ export function BottomNav() {
     if (!isAuthenticated || hiddenByRoute) return;
 
     let active = true;
-    fetch("/api/notifications")
+    fetch("/api/notifications", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => {
         if (!active || !d?.success) return;
@@ -128,7 +129,7 @@ export function BottomNav() {
 
       <nav
         aria-label="ناوبری اصلی موبایل"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#18181b] bg-[#09090b]/95 backdrop-blur-xl
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-surface bg-bg/95 backdrop-blur-xl
           pb-[env(safe-area-inset-bottom)]"
       >
       <div className="flex items-stretch justify-around px-1 py-1.5">
@@ -144,15 +145,15 @@ export function BottomNav() {
               className={`relative flex flex-1 flex-col items-center justify-center gap-1 rounded-xl py-2
                 transition-colors ${
                   active
-                    ? "text-[#3b82f6]"
-                    : "text-[#71717a] hover:text-[#a1a1aa] active:bg-[#18181b]"
+                    ? "text-accent"
+                    : "text-text-muted hover:text-text-secondary active:bg-surface"
                 }`}
             >
               <span className="relative">
                 {item.icon}
                 {badge > 0 && (
                   <span
-                    className="absolute -top-1.5 -left-2 min-w-[16px] h-4 px-1 rounded-full bg-[#ef4444]
+                    className="absolute -top-1.5 -left-2 min-w-[16px] h-4 px-1 rounded-full bg-danger
                       text-[9px] font-bold text-white flex items-center justify-center"
                   >
                     {badge > 9 ? "۹+" : badge.toLocaleString("fa-IR")}
@@ -163,7 +164,7 @@ export function BottomNav() {
               <span className="text-[10px] leading-none">{item.label}</span>
 
                 {active && (
-                  <span className="absolute top-0 h-0.5 w-8 rounded-full bg-[#3b82f6]" />
+                  <span className="absolute top-0 h-0.5 w-8 rounded-full bg-accent" />
                 )}
               </Link>
             );

@@ -79,7 +79,7 @@ function RegisterForm() {
       });
       const data = await res.json();
       if (res.ok && data.data?.token) {
-        localStorage.setItem("karixo_token", data.data.token);
+        // Session is an HttpOnly cookie — the raw token is never stored client-side.
         localStorage.setItem(
           "karixo_user",
           JSON.stringify({ ...data.data.user, firstName: form.firstName, lastName: form.lastName, role })
@@ -141,7 +141,7 @@ function RegisterForm() {
             <h2 className="text-2xl font-bold mb-2">
               {step === "info" ? "ایجاد حساب کاربری" : "تایید شماره موبایل"}
             </h2>
-            <p className="text-sm text-[#a1a1aa]">
+            <p className="text-sm text-text-secondary">
               {step === "info" ? "نوع حساب و اطلاعات خود را وارد کنید" : `کد ۶ رقمی ارسال شده به ${form.phone}`}
             </p>
           </div>
@@ -150,7 +150,7 @@ function RegisterForm() {
             <div className="space-y-5">
               {/* Role selection */}
               <div className="mb-8">
-                <label className="block text-sm font-medium text-[#a1a1aa] mb-3">نوع حساب</label>
+                <label className="block text-sm font-medium text-text-secondary mb-3">نوع حساب</label>
                 <div className="grid grid-cols-2 gap-3">
                   {([
                     { key: "client" as const, icon: User, title: "مشتری", desc: "دریافت خدمات" },
@@ -166,11 +166,11 @@ function RegisterForm() {
                         onClick={() => setRole(option.key)}
                         className={`group relative min-h-[132px] rounded-2xl border-2 p-6 text-right
                           transition-all duration-200 ease-out outline-none
-                          focus-visible:ring-2 focus-visible:ring-[#3b82f6]/40 focus-visible:ring-offset-2
+                          focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2
                           focus-visible:ring-offset-[#0a1226] active:scale-[0.985] ${
                             selected
-                              ? "border-[#3b82f6] bg-[#3b82f6]/12 shadow-lg shadow-[#3b82f6]/10"
-                              : "border-[#27272a] bg-white/[0.02] hover:border-[#3f3f46] hover:bg-white/[0.04]"
+                              ? "border-accent bg-accent/12 shadow-lg shadow-accent/10"
+                              : "border-border bg-white/[0.02] hover:border-border-light hover:bg-white/[0.04]"
                           }`}
                       >
                         {/* Clear selected indicator */}
@@ -178,7 +178,7 @@ function RegisterForm() {
                           className={`absolute left-4 top-4 flex h-5 w-5 items-center justify-center rounded-full
                             transition-all duration-200 ${
                               selected
-                                ? "scale-100 bg-[#3b82f6] opacity-100"
+                                ? "scale-100 bg-accent opacity-100"
                                 : "scale-75 bg-transparent opacity-0"
                             }`}
                         >
@@ -188,11 +188,11 @@ function RegisterForm() {
                         <OptionIcon
                           size={30}
                           className={`transition-colors duration-200 ${
-                            selected ? "text-[#3b82f6]" : "text-[#71717a] group-hover:text-[#a1a1aa]"
+                            selected ? "text-accent" : "text-text-muted group-hover:text-text-secondary"
                           }`}
                         />
                         <div className="mt-3 text-base font-bold">{option.title}</div>
-                        <div className="mt-1 text-xs text-[#71717a]">{option.desc}</div>
+                        <div className="mt-1 text-xs text-text-muted">{option.desc}</div>
                       </button>
                     );
                   })}
@@ -228,8 +228,8 @@ function RegisterForm() {
               />
 
               <Button
-                className="mt-2 w-full py-[1.125rem] shadow-lg shadow-[#3b82f6]/20 transition-all
-                  duration-200 ease-out hover:shadow-xl hover:shadow-[#3b82f6]/25 active:scale-[0.99]"
+                className="mt-2 w-full py-[1.125rem] shadow-lg shadow-accent/20 transition-all
+                  duration-200 ease-out hover:shadow-xl hover:shadow-accent/25 active:scale-[0.99]"
                 size="lg"
                 loading={loading}
                 onClick={handleRegister}
@@ -251,8 +251,8 @@ function RegisterForm() {
                 className="text-center text-2xl font-bold tracking-widest"
               />
               <Button
-                className="w-full py-[1.125rem] shadow-lg shadow-[#3b82f6]/20 transition-all
-                  duration-200 ease-out hover:shadow-xl hover:shadow-[#3b82f6]/25 active:scale-[0.99]"
+                className="w-full py-[1.125rem] shadow-lg shadow-accent/20 transition-all
+                  duration-200 ease-out hover:shadow-xl hover:shadow-accent/25 active:scale-[0.99]"
                 size="lg"
                 loading={loading}
                 onClick={handleVerify}
@@ -262,7 +262,7 @@ function RegisterForm() {
               </Button>
               <button
                 onClick={() => setStep("info")}
-                className="w-full text-sm text-[#a1a1aa] hover:text-[#fafafa] transition-colors"
+                className="w-full text-sm text-text-secondary hover:text-text transition-colors"
               >
                 اصلاح اطلاعات
               </button>
@@ -270,7 +270,7 @@ function RegisterForm() {
           )}
 
           <div className="mt-10 border-t border-white/[0.07] pt-6">
-            <p className="flex items-center justify-center gap-1.5 text-sm text-[#71717a]">
+            <p className="flex items-center justify-center gap-1.5 text-sm text-text-muted">
               <span>حساب کاربری دارید؟</span>
               <Link
                 href="/login"
@@ -289,7 +289,7 @@ function RegisterForm() {
 
 export default function RegisterPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#09090b]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-bg" />}>
       <RegisterForm />
     </Suspense>
   );

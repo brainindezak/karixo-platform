@@ -38,13 +38,13 @@ const moduleLabels: Record<string, string> = {
 };
 
 const moduleColors: Record<string, string> = {
-  users: "bg-[#3b82f6]/10 text-[#3b82f6]",
-  specialists: "bg-[#22c55e]/10 text-[#22c55e]",
-  finance: "bg-[#f59e0b]/10 text-[#f59e0b]",
+  users: "bg-accent/10 text-accent",
+  specialists: "bg-success/10 text-success",
+  finance: "bg-warning/10 text-warning",
   requests: "bg-[#a855f7]/10 text-[#a855f7]",
   support: "bg-[#14b8a6]/10 text-[#14b8a6]",
-  system: "bg-[#71717a]/10 text-[#a1a1aa]",
-  staff: "bg-[#ef4444]/10 text-[#ef4444]",
+  system: "bg-text-muted/10 text-text-secondary",
+  staff: "bg-danger/10 text-danger",
 };
 
 export default function PermissionsPage() {
@@ -128,15 +128,15 @@ export default function PermissionsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold">مدیریت مجوزها</h1>
           </div>
         </div>
@@ -156,33 +156,33 @@ export default function PermissionsPage() {
         {loading ? (
           <div className="space-y-3">{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-32 w-full rounded-3xl" />)}</div>
         ) : Object.keys(grouped).length === 0 ? (
-          <EmptyState icon="🔐" title="مجوزی یافت نشد" description="فیلترها را تغییر دهید" />
+          <EmptyState icon={<Lock size={40} />} title="مجوزی یافت نشد" description="فیلترها را تغییر دهید" />
         ) : (
           <div className="space-y-6">
             {Object.entries(grouped).map(([module, perms]) => (
               <section key={module}>
                 <div className="flex items-center gap-2 mb-3">
-                  <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${moduleColors[module] || "bg-[#27272a]"}`}>
+                  <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${moduleColors[module] || "bg-surface-hover"}`}>
                     <Lock size={15} />
                   </div>
                   <h2 className="font-bold">{moduleLabels[module] || module}</h2>
                   <Badge variant="default" size="sm">{perms.length.toLocaleString("fa-IR")} مجوز</Badge>
                 </div>
 
-                <div className="bg-[#18181b] border border-[#27272a] rounded-3xl overflow-hidden">
+                <div className="bg-surface border border-border rounded-3xl overflow-hidden">
                   {perms.map((perm, i) => {
                     const assigned = roles.filter((r) => r.permissionKeys.includes(perm.key));
                     return (
                       <div
                         key={perm.id}
                         className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 ${
-                          i < perms.length - 1 ? "border-b border-[#27272a]" : ""
+                          i < perms.length - 1 ? "border-b border-border" : ""
                         } hover:bg-[#1c1c1f] transition-colors`}
                       >
                         <div className="flex-1 min-w-0">
                           <div className="font-bold text-sm">{perm.name}</div>
-                          <code className="text-[10px] text-[#71717a] font-mono">{perm.key}</code>
-                          {perm.description && <p className="text-xs text-[#71717a] mt-1">{perm.description}</p>}
+                          <code className="text-[10px] text-text-muted font-mono">{perm.key}</code>
+                          {perm.description && <p className="text-xs text-text-muted mt-1">{perm.description}</p>}
                         </div>
                         <div className="flex items-center gap-2 flex-wrap shrink-0">
                           <div className="flex flex-wrap gap-1.5">
@@ -213,9 +213,9 @@ export default function PermissionsPage() {
       <Drawer open={!!assignTarget} onClose={() => setAssignTarget(null)} title={assignTarget ? `تخصیص «${assignTarget.name}» به نقش‌ها` : ""} side="left">
         {assignTarget && (
           <div className="space-y-4">
-            <div className="bg-[#09090b] border border-[#27272a] rounded-2xl p-4">
+            <div className="bg-bg border border-border rounded-2xl p-4">
               <div className="font-bold text-sm">{assignTarget.name}</div>
-              <code className="text-[10px] text-[#71717a] font-mono">{assignTarget.key}</code>
+              <code className="text-[10px] text-text-muted font-mono">{assignTarget.key}</code>
             </div>
 
             <div className="space-y-1.5">
@@ -227,10 +227,10 @@ export default function PermissionsPage() {
                     type="button"
                     onClick={() => toggleRole(role.id)}
                     className={`w-full flex items-center gap-3 p-3 rounded-xl border text-right transition-all ${
-                      checked ? "border-[#3b82f6]/40 bg-[#3b82f6]/10" : "border-[#27272a] hover:border-[#3f3f46]"
+                      checked ? "border-accent/40 bg-accent/10" : "border-border hover:border-border-light"
                     }`}
                   >
-                    <span className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 ${checked ? "border-[#3b82f6] bg-[#3b82f6]" : "border-[#3f3f46]"}`}>
+                    <span className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 ${checked ? "border-accent bg-accent" : "border-border-light"}`}>
                       {checked && <Check size={12} className="text-white" />}
                     </span>
                     <span className="text-sm font-medium">{role.name}</span>

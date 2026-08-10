@@ -1,0 +1,85 @@
+// ─── KARIXO STORAGE SERVICE ────────────────────────────────────────────────
+// The ONLY entry point for file storage operations. Routes never touch a
+// storage provider directly. Environment-driven selection (STORAGE_PROVIDER).
+
+import type {
+  StorageProvider,
+  UploadInput,
+  UploadResult,
+  StorageErrorCode,
+} from "./storage-provider";
+import { MockStorageProvider } from "./storage-provider";
+
+const STORAGE_TIMEOUT_MS = 15000;
+
+function resolveProvider(): StorageProvider {
+  const configured = process.env.STORAGE_PROVIDER;
+  switch (configured) {
+    // case "cloudflare-r2": return new R2Provider({ accountId: ..., accessKeyId: ..., secretAccessKey: ... });
+    // case "s3": return new S3Provider({ region: ..., bucket: ..., credentials: ... });
+    default:
+      return new MockStorageProvider();
+  }
+}
+
+class StorageService {
+  private provider: StorageProvider | null = null;
+
+  private getProvider(): StorageProvider {
+    if (!this.provider) this.provider = resolveProvider();
+    return this.provider;
+  }
+
+  private async withTimeout<T>(fn: () => Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`storage_timeout after ${STORAGE_TIMEOUT_MS}ms`)),
+        STORAGE_TIMEOUT_MS
+      );
+    });
+    try {
+      return await Promise.race([fn(), timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async upload(input: UploadInput): Promise<UploadResult> {
+    try {
+      return await this.withTimeout(() => this.getProvider().upload(input));
+    } catch (err) {
+      return {
+        success: false,
+        key: input.key,
+        errorCode: (err instanceof Error && /timeout/i.test(err.message)
+          ? "provider_timeout"
+          : "provider_unavailable") as StorageErrorCode,
+      };
+    }
+  }
+
+  async delete(key: string): Promise<{ success: boolean; errorCode?: StorageErrorCode }> {
+    try {
+      return await this.withTimeout(() => this.getProvider().delete(key));
+    } catch {
+      return { success: false, errorCode: "provider_unavailable" };
+    }
+  }
+
+  async getSignedUrl(key: string, expiresInSeconds?: number): Promise<string | null> {
+    const provider = this.getProvider();
+    if (!provider.getSignedUrl) return null;
+    try {
+      return await this.withTimeout(() => provider.getSignedUrl!(key, expiresInSeconds));
+    } catch {
+      return null;
+    }
+  }
+
+  getPublicUrl(key: string): string | null {
+    return this.getProvider().getPublicUrl?.(key) ?? null;
+  }
+}
+
+export const storageService = new StorageService();

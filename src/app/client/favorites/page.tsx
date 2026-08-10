@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Star, MapPin, Briefcase, CheckCircle, ChevronLeft } from "lucide-react";
+import {ArrowRight, Briefcase, CheckCircle, ChevronLeft, Heart, MapPin, Star} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Avatar } from "@/components/ui/Avatar";
@@ -28,36 +28,37 @@ export default function ClientFavoritesPage() {
   const [specialists, setSpecialists] = useState<Specialist[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      const [favRes, spcRes] = await Promise.all([
-        fetch("/api/favorites").then((r) => r.json()),
-        fetch("/api/specialists").then((r) => r.json()),
-      ]);
-
-      if (favRes.success && spcRes.success) {
-        const ids: string[] = favRes.data.specialistIds;
-        setSpecialists((spcRes.data as Specialist[]).filter((s) => ids.includes(s.id)));
-      }
-    } catch {
-      setSpecialists([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    load();
+    let active = true;
+    (async () => {
+      try {
+        const [favRes, spcRes] = await Promise.all([
+          fetch("/api/favorites").then((r) => r.json()),
+          fetch("/api/specialists").then((r) => r.json()),
+        ]);
+        if (!active) return;
+        if (favRes.success && spcRes.success) {
+          const ids: string[] = favRes.data.specialistIds;
+          setSpecialists((spcRes.data as Specialist[]).filter((s) => ids.includes(s.id)));
+        }
+      } catch {
+        if (active) setSpecialists([]);
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <Link
             href="/client/dashboard"
-            className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]"
+            className="flex items-center gap-2 text-sm text-text-secondary hover:text-text"
           >
             <ArrowRight size={18} />
             بازگشت
@@ -75,8 +76,7 @@ export default function ClientFavoritesPage() {
             ))}
           </div>
         ) : specialists.length === 0 ? (
-          <EmptyState
-            icon="❤️"
+          <EmptyState icon={<Heart size={40} />}
             title="هنوز متخصصی ذخیره نکرده‌اید"
             description="متخصصین مورد علاقه خود را ذخیره کنید تا سریع‌تر به آن‌ها دسترسی داشته باشید"
             action={
@@ -87,14 +87,14 @@ export default function ClientFavoritesPage() {
           />
         ) : (
           <div className="space-y-3">
-            <p className="text-sm text-[#a1a1aa] mb-2">
+            <p className="text-sm text-text-secondary mb-2">
               {specialists.length.toLocaleString("fa-IR")} متخصص ذخیره شده
             </p>
 
             {specialists.map((spc) => (
               <div
                 key={spc.id}
-                className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all"
+                className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
               >
                 <div className="flex items-start gap-4">
                   <Avatar
@@ -108,10 +108,10 @@ export default function ClientFavoritesPage() {
                       <h3 className="font-bold text-sm">
                         {spc.firstName} {spc.lastName}
                       </h3>
-                      {spc.isVerified && <CheckCircle size={14} className="text-[#22c55e]" />}
+                      {spc.isVerified && <CheckCircle size={14} className="text-success" />}
                     </div>
 
-                    <p className="text-xs text-[#a1a1aa] line-clamp-2 mb-2 leading-relaxed">
+                    <p className="text-xs text-text-secondary line-clamp-2 mb-2 leading-relaxed">
                       {spc.bio}
                     </p>
 
@@ -123,9 +123,9 @@ export default function ClientFavoritesPage() {
                       ))}
                     </div>
 
-                    <div className="flex items-center gap-4 text-xs text-[#71717a] flex-wrap">
+                    <div className="flex items-center gap-4 text-xs text-text-muted flex-wrap">
                       <span className="flex items-center gap-1">
-                        <Star size={12} className="fill-[#f59e0b] text-[#f59e0b]" />
+                        <Star size={12} className="fill-warning text-warning" />
                         {spc.rating.toFixed(1)} ({spc.totalReviews.toLocaleString("fa-IR")})
                       </span>
                       <span className="flex items-center gap-1">
@@ -143,7 +143,7 @@ export default function ClientFavoritesPage() {
                     <FavoriteButton specialistId={spc.id} />
                     <Link
                       href={`/specialists/${spc.id}`}
-                      className="p-2 rounded-xl text-[#52525b] hover:text-[#3b82f6] hover:bg-[#09090b] transition-colors"
+                      className="p-2 rounded-xl text-text-faint hover:text-accent hover:bg-bg transition-colors"
                       aria-label="مشاهده پروفایل"
                     >
                       <ChevronLeft size={18} />

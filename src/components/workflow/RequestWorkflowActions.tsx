@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { showToast } from "@/components/ui/Toast";
+import { authHeaders } from "@/components/auth/session";
 import {
   getAllowedRequestActions,
   type RequestAction,
@@ -54,8 +55,8 @@ export function RequestWorkflowActions({ requestId, status, role, onTransitioned
     try {
       const res = await fetch("/api/workflows/request-transition", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId, currentStatus: status, action: pending, actorRole: role }),
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ requestId, currentStatus: status, action: pending }),
       });
       const data = await res.json();
 
@@ -74,9 +75,9 @@ export function RequestWorkflowActions({ requestId, status, role, onTransitioned
   };
 
   return (
-    <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+    <div className="bg-surface border border-border rounded-3xl p-6">
       <div className="flex items-center gap-2 mb-4">
-        <Workflow size={18} className="text-[#3b82f6]" />
+        <Workflow size={18} className="text-accent" />
         <h3 className="font-bold">اقدامات مجاز در این مرحله</h3>
         <Badge variant="default" size="sm">{actions.length.toLocaleString("fa-IR")} عملیات</Badge>
       </div>
@@ -95,7 +96,7 @@ export function RequestWorkflowActions({ requestId, status, role, onTransitioned
         ))}
       </div>
 
-      <p className="text-xs text-[#71717a] mt-4 leading-relaxed">
+      <p className="text-xs text-text-muted mt-4 leading-relaxed">
         تمام تغییرات وضعیت با بررسی نقش کاربری و مجوزها انجام و در گزارش حسابرسی ثبت می‌شود.
       </p>
 

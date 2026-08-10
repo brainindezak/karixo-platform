@@ -70,7 +70,7 @@ export function DropdownPanel({
       role={role}
       aria-label={ariaLabel}
       className="fixed z-[1000] flex flex-col overflow-hidden rounded-2xl border
-        border-[#27272a] bg-[#18181b] shadow-2xl animate-fade-in"
+        border-border bg-surface shadow-2xl animate-fade-in"
       style={{
         left: position.left,
         width: position.width,

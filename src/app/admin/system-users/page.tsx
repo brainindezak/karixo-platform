@@ -2,21 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import {
-  ArrowRight,
-  UserPlus,
-  Search,
-  KeyRound,
-  LogOut as LogOutIcon,
-  Ban,
-  CheckCircle,
-  Pencil,
-  ShieldCheck,
-  PauseCircle,
-  PlayCircle,
-  Trash2,
-  History,
-} from "lucide-react";
+import {ArrowRight, Ban, CheckCircle, History, KeyRound, LogOut as LogOutIcon, PauseCircle, Pencil, PlayCircle, ScrollText, Search, ShieldCheck, Trash2, UserPlus, Users} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
@@ -72,13 +58,19 @@ export default function SystemUsersPage() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
 
+  const fetchUsersData = async () => {
+    const [usersRes, rolesRes] = await Promise.all([
+      fetch("/api/admin/system-users").then((r) => r.json()),
+      fetch("/api/admin/roles").then((r) => r.json()),
+    ]);
+    return { usersRes, rolesRes };
+  };
+
+  // Refresh entry point for user actions (create / toggle / delete).
   const load = async () => {
     setLoading(true);
     try {
-      const [usersRes, rolesRes] = await Promise.all([
-        fetch("/api/admin/system-users").then((r) => r.json()),
-        fetch("/api/admin/roles").then((r) => r.json()),
-      ]);
+      const { usersRes, rolesRes } = await fetchUsersData();
       if (usersRes.success) setUsers(usersRes.data);
       if (rolesRes.success) setRoles(rolesRes.data);
     } finally {
@@ -87,7 +79,20 @@ export default function SystemUsersPage() {
   };
 
   useEffect(() => {
-    load();
+    let active = true;
+    fetchUsersData()
+      .then(({ usersRes, rolesRes }) => {
+        if (!active) return;
+        if (usersRes.success) setUsers(usersRes.data);
+        if (rolesRes.success) setRoles(rolesRes.data);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const filtered = users.filter((u) => {
@@ -200,15 +205,15 @@ export default function SystemUsersPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold">کاربران داخلی سیستم</h1>
           </div>
           <Button size="sm" onClick={() => setCreateOpen(true)}>
@@ -232,8 +237,7 @@ export default function SystemUsersPage() {
         {loading ? (
           <div className="space-y-3">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-24 w-full rounded-3xl" />)}</div>
         ) : filtered.length === 0 ? (
-          <EmptyState
-            icon="👥"
+          <EmptyState icon={<Users size={40} />}
             title="کاربری یافت نشد"
             description="کاربر داخلی جدیدی اضافه کنید"
             action={<Button onClick={() => setCreateOpen(true)}>افزودن کاربر</Button>}
@@ -241,10 +245,10 @@ export default function SystemUsersPage() {
         ) : (
           <div className="space-y-3">
             {filtered.map((user) => (
-              <div key={user.id} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all">
+              <div key={user.id} className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all">
                 <div className="flex flex-col lg:flex-row lg:items-center gap-4">
                   <div className="flex items-center gap-3 flex-1 min-w-0">
-                    <div className="w-12 h-12 rounded-full bg-[#3b82f6]/20 flex items-center justify-center text-[#3b82f6] font-bold shrink-0">
+                    <div className="w-12 h-12 rounded-full bg-accent/20 flex items-center justify-center text-accent font-bold shrink-0">
                       {user.firstName[0]}
                     </div>
                     <div className="min-w-0">
@@ -257,10 +261,10 @@ export default function SystemUsersPage() {
                         {user.status === "suspended" && <Badge variant="danger" size="sm">تعلیق‌شده</Badge>}
                         {user.mustResetPassword && <Badge variant="warning" size="sm">در انتظار تغییر رمز</Badge>}
                       </div>
-                      <div className="text-xs text-[#71717a] mt-1 font-mono" dir="ltr">
+                      <div className="text-xs text-text-muted mt-1 font-mono" dir="ltr">
                         {user.phone}{user.email ? ` • ${user.email}` : ""}
                       </div>
-                      <div className="text-[10px] text-[#52525b] mt-0.5">
+                      <div className="text-[10px] text-text-faint mt-0.5">
                         آخرین ورود: {user.lastLoginAt ? formatRelativeTime(user.lastLoginAt) : "هرگز"}
                         {user.lastLoginIp ? ` • IP: ${user.lastLoginIp}` : ""}
                       </div>
@@ -339,7 +343,7 @@ export default function SystemUsersPage() {
             </Button>
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>انصراف</Button>
           </div>
-          <p className="text-xs text-[#71717a]">رمز موقت به شماره کاربر ارسال و تغییر در اولین ورود اجباری می‌شود.</p>
+          <p className="text-xs text-text-muted">رمز موقت به شماره کاربر ارسال و تغییر در اولین ورود اجباری می‌شود.</p>
         </div>
       </Modal>
 
@@ -377,18 +381,18 @@ export default function SystemUsersPage() {
             ))}
           </div>
         ) : historyLogs.length === 0 ? (
-          <EmptyState icon="📜" title="فعالیتی ثبت نشده است" description="هنوز عملیاتی توسط این کارمند انجام نشده" />
+          <EmptyState icon={<ScrollText size={40} />} title="فعالیتی ثبت نشده است" description="هنوز عملیاتی توسط این کارمند انجام نشده" />
         ) : (
           <div className="space-y-2">
             {historyLogs.map((log) => (
-              <div key={log.id} className="bg-[#09090b] border border-[#27272a] rounded-2xl p-3">
+              <div key={log.id} className="bg-bg border border-border rounded-2xl p-3">
                 <div className="flex items-start justify-between gap-2 mb-1">
                   <span className="text-sm font-medium">{log.action}</span>
                   <Badge variant={log.result === "success" ? "success" : "danger"} size="sm">
                     {log.result === "success" ? "موفق" : "ناموفق"}
                   </Badge>
                 </div>
-                <div className="text-[10px] text-[#52525b] font-mono flex flex-wrap gap-2">
+                <div className="text-[10px] text-text-faint font-mono flex flex-wrap gap-2">
                   <span>{log.ipAddress || "IP نامشخص"}</span>
                   <span>{log.browser || "-"}</span>
                   <span>{log.os || "-"}</span>

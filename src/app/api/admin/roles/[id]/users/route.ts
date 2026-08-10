@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../../../../_lib/authorization";
 import { eq, isNull, and } from "drizzle-orm";
 import { db } from "@/db";
 import { systemUsers, roles } from "@/db/schema";
 
 /** Lists every staff member currently assigned to a role. */
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }
 ) {
+  const auth = await requireStaffAccess(req, "staff.roles.manage");
+  if (!auth.ok) return auth.res;
+
   const { id } = await params;
 
   const [role] = await db.select().from(roles).where(eq(roles.id, id)).limit(1);

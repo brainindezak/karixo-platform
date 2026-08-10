@@ -102,10 +102,10 @@ function LoginForm() {
       });
       const data = await res.json();
       if (res.ok && data.data?.token) {
-        localStorage.setItem("karixo_token", data.data.token);
+        // Session is an HttpOnly cookie — the raw token is never stored client-side.
         localStorage.setItem("karixo_user", JSON.stringify(data.data.user));
         broadcastAuthChange();
-        showToast("success", "خوش آمدید! 👋");
+        showToast("success", "خوش آمدید!");
 
         const role = data.data.user.role;
         if (nextUrl) {
@@ -155,7 +155,7 @@ function LoginForm() {
             <h2 className="text-2xl font-bold mb-2">
               {step === "phone" ? "ورود به حساب" : "تایید کد"}
             </h2>
-            <p className="text-sm text-[#a1a1aa]">
+            <p className="text-sm text-text-secondary">
               {step === "phone"
                 ? "شماره موبایل خود را وارد کنید"
                 : `کد ۶ رقمی ارسال شده به ${phone} را وارد کنید`}
@@ -195,8 +195,11 @@ function LoginForm() {
                     onChange={(e) => handleOtpChange(i, e.target.value)}
                     onKeyDown={(e) => handleKeyDown(i, e)}
                     maxLength={1}
-                    className="w-12 h-14 bg-[#18181b] border border-[#27272a] rounded-2xl text-center text-xl 
-                      font-bold text-[#fafafa] outline-none focus:border-[#3b82f6] focus:ring-2 focus:ring-[#3b82f6]/20
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    aria-label={`رقم ${i + 1} کد تایید`}
+                    className="w-12 h-14 bg-surface border border-border rounded-2xl text-center text-xl 
+                      font-bold text-text outline-none focus:border-accent focus:ring-2 focus:ring-accent/20
                       transition-all"
                   />
                 ))}
@@ -215,13 +218,15 @@ function LoginForm() {
 
               <div className="text-center">
                 {timer > 0 ? (
-                  <p className="text-sm text-[#71717a]">
-                    ارسال مجدد کد تا {Math.floor(timer / 60)}:{String(timer % 60).padStart(2, "0")}
+                  <p className="text-sm text-text-muted">
+                    ارسال مجدد کد تا{" "}
+                    {(Math.floor(timer / 60)).toLocaleString("fa-IR")}:
+                    {(timer % 60).toLocaleString("fa-IR", { minimumIntegerDigits: 2 })}
                   </p>
                 ) : (
                   <button
                     onClick={handleRequestOtp}
-                    className="text-sm text-[#3b82f6] hover:underline"
+                    className="text-sm text-accent hover:underline"
                   >
                     ارسال مجدد کد
                   </button>
@@ -230,17 +235,17 @@ function LoginForm() {
 
               <button
                 onClick={() => setStep("phone")}
-                className="w-full text-sm text-[#a1a1aa] hover:text-[#fafafa] transition-colors"
+                className="w-full text-sm text-text-secondary hover:text-text transition-colors"
               >
                 اصلاح شماره موبایل
               </button>
             </div>
           )}
 
-          <div className="mt-8 pt-8 border-t border-[#27272a] text-center">
-            <p className="text-sm text-[#71717a]">
+          <div className="mt-8 pt-8 border-t border-border text-center">
+            <p className="text-sm text-text-muted">
               حساب کاربری ندارید؟{" "}
-              <Link href="/register" className="text-[#3b82f6] hover:underline font-medium">
+              <Link href="/register" className="text-accent hover:underline font-medium">
                 ثبت‌نام کنید
               </Link>
             </p>
@@ -258,7 +263,7 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#09090b]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-bg" />}>
       <LoginForm />
     </Suspense>
   );

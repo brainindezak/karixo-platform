@@ -65,10 +65,10 @@ export default function FinancePanel() {
       {/* Exports */}
       <section>
         <h2 className="text-lg font-bold mb-4">خروجی گزارش‌ها</h2>
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="bg-surface border border-border rounded-3xl p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
             <h3 className="font-bold text-sm mb-1">دریافت گزارش تراکنش‌ها</h3>
-            <p className="text-xs text-[#a1a1aa]">شامل مبلغ، کمیسیون، وضعیت و تاریخ شمسی هر تراکنش</p>
+            <p className="text-xs text-text-secondary">شامل مبلغ، کمیسیون، وضعیت و تاریخ شمسی هر تراکنش</p>
           </div>
           <div className="flex gap-2 shrink-0">
             <Button variant="outline" size="sm" onClick={() => exportReport("csv")}>
@@ -87,34 +87,34 @@ export default function FinancePanel() {
       <section>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-bold flex items-center gap-2">
-            <ShieldCheck size={18} className="text-[#22c55e]" />
+            <ShieldCheck size={18} className="text-success" />
             صندوق امانت (Escrow)
           </h2>
-          <Link href="/admin/finance" className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1">
+          <Link href="/admin/finance" className="text-xs text-accent hover:underline flex items-center gap-1">
             همه تراکنش‌ها
             <ChevronLeft size={13} />
           </Link>
         </div>
 
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl overflow-hidden">
+        <div className="bg-surface border border-border rounded-3xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-[#27272a]">
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">شناسه</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">مشتری</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">متخصص</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">مبلغ</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">وضعیت</th>
+                <tr className="border-b border-border">
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">شناسه</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">مشتری</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">متخصص</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">مبلغ</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">وضعیت</th>
                 </tr>
               </thead>
               <tbody>
                 {escrowRows.map((row) => (
-                  <tr key={row.id} className="border-b border-[#27272a] last:border-0 hover:bg-[#1c1c1f]">
+                  <tr key={row.id} className="border-b border-border last:border-0 hover:bg-[#1c1c1f]">
                     <td className="px-4 py-3 font-mono text-xs">{row.id}</td>
                     <td className="px-4 py-3">{row.client}</td>
                     <td className="px-4 py-3">{row.specialist}</td>
-                    <td className="px-4 py-3 font-bold text-[#3b82f6]">{formatToman(row.amount)}</td>
+                    <td className="px-4 py-3 font-bold text-accent">{formatToman(row.amount)}</td>
                     <td className="px-4 py-3">
                       <Badge variant={row.status === "release" ? "warning" : "success"} size="sm">
                         {row.statusLabel}
@@ -130,20 +130,20 @@ export default function FinancePanel() {
 
       {/* Settlements + Refunds */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+        <div className="bg-surface border border-border rounded-3xl p-6">
           <h3 className="font-bold mb-4 flex items-center gap-2">
-            <Wallet size={17} className="text-[#f59e0b]" />
+            <Wallet size={17} className="text-warning" />
             تسویه‌های در انتظار
           </h3>
           <div className="space-y-3">
             {settlementRows.map((row) => (
-              <div key={row.id} className="flex items-center justify-between gap-3 bg-[#09090b] border border-[#27272a] rounded-2xl p-3">
+              <div key={row.id} className="flex items-center justify-between gap-3 bg-bg border border-border rounded-2xl p-3">
                 <div className="min-w-0">
                   <div className="text-sm font-medium truncate">{row.specialist}</div>
-                  <div className="text-[10px] text-[#71717a] font-mono">{row.id} • {row.days.toLocaleString("fa-IR")} روز در صف</div>
+                  <div className="text-[10px] text-text-muted font-mono">{row.id} • {row.days.toLocaleString("fa-IR")} روز در صف</div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-sm font-bold text-[#22c55e]">{formatToman(row.amount)}</span>
+                  <span className="text-sm font-bold text-success">{formatToman(row.amount)}</span>
                   <Button size="sm" variant="success" onClick={() => showToast("success", `تسویه ${row.id} تایید شد`)}>
                     تایید
                   </Button>
@@ -153,28 +153,28 @@ export default function FinancePanel() {
           </div>
         </div>
 
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+        <div className="bg-surface border border-border rounded-3xl p-6">
           <h3 className="font-bold mb-4 flex items-center gap-2">
-            <Percent size={17} className="text-[#3b82f6]" />
+            <Percent size={17} className="text-accent" />
             کمیسیون و بازگشت وجه
           </h3>
           <div className="space-y-3">
-            <div className="flex items-center justify-between bg-[#09090b] border border-[#27272a] rounded-2xl p-4">
+            <div className="flex items-center justify-between bg-bg border border-border rounded-2xl p-4">
               <div>
-                <div className="text-xs text-[#71717a]">نرخ کمیسیون پیش‌فرض</div>
-                <div className="text-lg font-bold text-[#3b82f6]">۱۰٪</div>
+                <div className="text-xs text-text-muted">نرخ کمیسیون پیش‌فرض</div>
+                <div className="text-lg font-bold text-accent">۱۰٪</div>
               </div>
               <Link href="/admin/finance">
                 <Button variant="outline" size="sm">تنظیم نرخ</Button>
               </Link>
             </div>
-            <div className="flex items-center justify-between bg-[#09090b] border border-[#27272a] rounded-2xl p-4">
+            <div className="flex items-center justify-between bg-bg border border-border rounded-2xl p-4">
               <div>
-                <div className="text-xs text-[#71717a] flex items-center gap-1">
+                <div className="text-xs text-text-muted flex items-center gap-1">
                   <RotateCcw size={11} />
                   بازگشت وجه در انتظار
                 </div>
-                <div className="text-lg font-bold text-[#ef4444]">۳ درخواست</div>
+                <div className="text-lg font-bold text-danger">۳ درخواست</div>
               </div>
               <Button variant="outline" size="sm" onClick={() => showToast("info", "لیست درخواست‌های بازگشت وجه باز شد")}>
                 بررسی
@@ -190,25 +190,25 @@ export default function FinancePanel() {
           <TicketPercent size={18} className="text-[#a855f7]" />
           کدهای تخفیف
         </h2>
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl overflow-hidden">
+        <div className="bg-surface border border-border rounded-3xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-[#27272a]">
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">کد</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">نوع</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">مقدار</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">استفاده</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">وضعیت</th>
+                <tr className="border-b border-border">
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">کد</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">نوع</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">مقدار</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">استفاده</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">وضعیت</th>
                 </tr>
               </thead>
               <tbody>
                 {discountCodes.map((code) => (
-                  <tr key={code.code} className="border-b border-[#27272a] last:border-0 hover:bg-[#1c1c1f]">
+                  <tr key={code.code} className="border-b border-border last:border-0 hover:bg-[#1c1c1f]">
                     <td className="px-4 py-3 font-mono text-xs font-bold">{code.code}</td>
-                    <td className="px-4 py-3 text-[#a1a1aa]">{code.type}</td>
+                    <td className="px-4 py-3 text-text-secondary">{code.type}</td>
                     <td className="px-4 py-3">{code.value}</td>
-                    <td className="px-4 py-3 text-[#a1a1aa]">
+                    <td className="px-4 py-3 text-text-secondary">
                       {code.used.toLocaleString("fa-IR")} / {code.limit.toLocaleString("fa-IR")}
                     </td>
                     <td className="px-4 py-3">

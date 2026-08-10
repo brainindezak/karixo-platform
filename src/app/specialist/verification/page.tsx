@@ -104,12 +104,12 @@ export default function VerificationPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
+    <div className="min-h-screen bg-bg">
       <ToastContainer />
 
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -120,36 +120,36 @@ export default function VerificationPage() {
 
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {/* Status Overview */}
-        <div className={`rounded-3xl p-6 border ${isVerified ? "bg-[#22c55e]/10 border-[#22c55e]/20" : "bg-[#f59e0b]/10 border-[#f59e0b]/20"}`}>
+        <div className={`rounded-3xl p-6 border ${isVerified ? "bg-success/10 border-success/20" : "bg-warning/10 border-warning/20"}`}>
           <div className="flex items-center gap-4">
-            <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${isVerified ? "bg-[#22c55e]/20 text-[#22c55e]" : "bg-[#f59e0b]/20 text-[#f59e0b]"}`}>
+            <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${isVerified ? "bg-success/20 text-success" : "bg-warning/20 text-warning"}`}>
               {isVerified ? <CheckCircle size={26} /> : <Clock size={26} />}
             </div>
             <div className="flex-1">
               <h2 className="font-bold text-lg mb-1">
                 {isVerified ? "حساب شما احراز هویت شده است" : "احراز هویت در جریان است"}
               </h2>
-              <p className="text-sm text-[#a1a1aa]">
+              <p className="text-sm text-text-secondary">
                 {isVerified
                   ? "شما می‌توانید به تمام امکانات پلتفرم دسترسی داشته باشید"
                   : `${requiredApproved} از ${requiredTotal} مدرک ضروری تایید شده است`}
               </p>
             </div>
           </div>
-          <div className="mt-4 h-2 bg-[#09090b] rounded-full overflow-hidden">
+          <div className="mt-4 h-2 bg-bg rounded-full overflow-hidden">
             <div
-              className={`h-full transition-all ${isVerified ? "bg-[#22c55e]" : "bg-[#f59e0b]"}`}
+              className={`h-full transition-all ${isVerified ? "bg-success" : "bg-warning"}`}
               style={{ width: `${(approvedCount / docs.length) * 100}%` }}
             />
           </div>
         </div>
 
         {/* Info */}
-        <div className="bg-[#3b82f6]/10 border border-[#3b82f6]/20 rounded-2xl p-4">
+        <div className="bg-accent/10 border border-accent/20 rounded-2xl p-4">
           <div className="flex items-start gap-3">
-            <AlertCircle size={18} className="text-[#3b82f6] shrink-0 mt-0.5" />
-            <div className="text-sm text-[#a1a1aa]">
-              <p className="font-medium text-[#fafafa] mb-1">چرا احراز هویت مهم است؟</p>
+            <AlertCircle size={18} className="text-accent shrink-0 mt-0.5" />
+            <div className="text-sm text-text-secondary">
+              <p className="font-medium text-text mb-1">چرا احراز هویت مهم است؟</p>
               <p>احراز هویت اعتماد مشتریان را جلب می‌کند، امکان دریافت درخواست‌های بیشتر را فراهم می‌آورد و
                 نشان دهنده تعهد شما به کیفیت خدمات است.</p>
             </div>
@@ -158,14 +158,14 @@ export default function VerificationPage() {
 
         {/* Documents */}
         <div className="space-y-3">
-          <h3 className="font-bold text-sm text-[#a1a1aa]">مدارک ارسالی</h3>
+          <h3 className="font-bold text-sm text-text-secondary">مدارک ارسالی</h3>
           {docs.map((doc) => {
             const status = statusMap[doc.status];
             return (
-              <div key={doc.id} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
+              <div key={doc.id} className="bg-surface border border-border rounded-3xl p-5">
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex items-start gap-3 flex-1">
-                    <div className="w-12 h-12 rounded-2xl bg-[#09090b] flex items-center justify-center text-[#3b82f6] shrink-0">
+                    <div className="w-12 h-12 rounded-2xl bg-bg flex items-center justify-center text-accent shrink-0">
                       {doc.icon}
                     </div>
                     <div className="flex-1">
@@ -174,14 +174,14 @@ export default function VerificationPage() {
                         {doc.required && <Badge variant="danger" size="sm">ضروری</Badge>}
                         <Badge variant={status.variant} size="sm">{status.label}</Badge>
                       </div>
-                      <p className="text-xs text-[#71717a] mb-2">{doc.description}</p>
+                      <p className="text-xs text-text-muted mb-2">{doc.description}</p>
                       {doc.uploadedAt && (
-                        <p className="text-[10px] text-[#71717a]">
+                        <p className="text-[10px] text-text-muted">
                           آخرین بارگذاری: {formatJalaliDate(doc.uploadedAt)}
                         </p>
                       )}
                       {doc.reviewNote && (
-                        <div className="mt-2 p-2 bg-[#ef4444]/10 border border-[#ef4444]/20 rounded-lg text-xs text-[#ef4444]">
+                        <div className="mt-2 p-2 bg-danger/10 border border-danger/20 rounded-lg text-xs text-danger">
                           {doc.reviewNote}
                         </div>
                       )}

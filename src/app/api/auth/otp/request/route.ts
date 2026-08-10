@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import { otpService } from "@/services/otp/otp-service";
 
 export async function POST(req: NextRequest) {
   try {
@@ -30,14 +31,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Mock OTP: always 123456 in dev
+    // OTP is generated and delivered through the OTP service → provider.
+    // In dev, the mock provider uses a fixed code; in production it would
+    // generate a real random code and send it via SMS.
     const otp = process.env.NODE_ENV === "production"
       ? String(Math.floor(100000 + Math.random() * 900000))
       : "123456";
 
+    const result = await otpService.sendOTP(cleaned, otp);
+
     return NextResponse.json({
-      success: true,
-      message: "کد تایید به شماره شما ارسال شد",
+      success: result.success,
+      message: result.message,
       data: { expiresIn: 120 },
       // In dev mode, include OTP for testing
       ...(process.env.NODE_ENV !== "production" && { _dev_otp: otp }),

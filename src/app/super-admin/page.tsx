@@ -80,13 +80,13 @@ export default function SuperAdminPanel() {
       <section>
         <h2 className="text-lg font-bold mb-4">پشتیبان‌گیری و بازیابی</h2>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
-            <div className="w-11 h-11 rounded-2xl bg-[#22c55e]/10 text-[#22c55e] flex items-center justify-center mb-4">
+          <div className="bg-surface border border-border rounded-3xl p-6">
+            <div className="w-11 h-11 rounded-2xl bg-success/10 text-success flex items-center justify-center mb-4">
               <DatabaseBackup size={20} />
             </div>
             <h3 className="font-bold mb-1">پشتیبان‌گیری دیتابیس</h3>
-            <p className="text-xs text-[#a1a1aa] leading-relaxed mb-4">
-              آخرین نسخه پشتیبان: <span className="text-[#fafafa]">۶ ساعت پیش</span> — زمان‌بندی خودکار: روزانه ۰۳:۰۰
+            <p className="text-xs text-text-secondary leading-relaxed mb-4">
+              آخرین نسخه پشتیبان: <span className="text-text">۶ ساعت پیش</span> — زمان‌بندی خودکار: روزانه ۰۳:۰۰
             </p>
             <Button size="sm" onClick={() => setConfirm("backup")}>
               <Download size={14} />
@@ -94,12 +94,12 @@ export default function SuperAdminPanel() {
             </Button>
           </div>
 
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
-            <div className="w-11 h-11 rounded-2xl bg-[#f59e0b]/10 text-[#f59e0b] flex items-center justify-center mb-4">
+          <div className="bg-surface border border-border rounded-3xl p-6">
+            <div className="w-11 h-11 rounded-2xl bg-warning/10 text-warning flex items-center justify-center mb-4">
               <Upload size={20} />
             </div>
             <h3 className="font-bold mb-1">بازیابی از نسخه پشتیبان</h3>
-            <p className="text-xs text-[#a1a1aa] leading-relaxed mb-4">
+            <p className="text-xs text-text-secondary leading-relaxed mb-4">
               بازیابی، داده‌های فعلی را جایگزین می‌کند. این عملیات فقط برای مدیر ارشد در دسترس است.
             </p>
             <Button variant="danger" size="sm" onClick={() => setConfirm("restore")}>
@@ -114,23 +114,23 @@ export default function SuperAdminPanel() {
       <section>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-bold flex items-center gap-2">
-            <ShieldAlert size={18} className="text-[#ef4444]" />
+            <ShieldAlert size={18} className="text-danger" />
             گزارش امنیت
           </h2>
-          <Link href="/admin/activity-log" className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1">
+          <Link href="/admin/activity-log" className="text-xs text-accent hover:underline flex items-center gap-1">
             گزارش کامل
             <ChevronLeft size={13} />
           </Link>
         </div>
 
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl overflow-hidden">
+        <div className="bg-surface border border-border rounded-3xl overflow-hidden">
           {securityEvents.map((event, i) => {
             const style = severityStyles[event.severity];
             return (
               <div
                 key={event.id}
                 className={`flex items-center justify-between gap-4 px-5 py-4 ${
-                  i < securityEvents.length - 1 ? "border-b border-[#27272a]" : ""
+                  i < securityEvents.length - 1 ? "border-b border-border" : ""
                 }`}
               >
                 <div className="min-w-0">
@@ -138,9 +138,9 @@ export default function SuperAdminPanel() {
                     <span className="font-bold text-sm">{event.title}</span>
                     <Badge variant={style.badge} size="sm">{style.label}</Badge>
                   </div>
-                  <p className="text-xs text-[#71717a] mt-1">{event.detail}</p>
+                  <p className="text-xs text-text-muted mt-1">{event.detail}</p>
                 </div>
-                <span className="text-[10px] text-[#52525b] shrink-0">{formatRelativeTime(event.at)}</span>
+                <span className="text-[10px] text-text-faint shrink-0">{formatRelativeTime(event.at)}</span>
               </div>
             );
           })}

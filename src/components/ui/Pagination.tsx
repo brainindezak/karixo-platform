@@ -27,26 +27,27 @@ export function Pagination({ current, total, perPage, onChange }: PaginationProp
       <button
         onClick={() => onChange(current - 1)}
         disabled={current <= 1}
-        className="p-2 rounded-xl hover:bg-[#27272a] disabled:opacity-30 disabled:cursor-not-allowed text-[#a1a1aa] transition-colors"
+        className="p-2 rounded-xl hover:bg-surface-hover disabled:opacity-30 disabled:cursor-not-allowed text-text-secondary transition-colors"
         aria-label="صفحه قبل"
       >
-        <ChevronRight size={18} />
+        <ChevronRight size={18} aria-hidden="true" />
       </button>
 
       {pages.map((page, idx) =>
         page === "..." ? (
-          <span key={`dots_${idx}`} className="px-2 text-[#71717a] text-sm">
+          <span key={`dots_${idx}`} className="px-2 text-text-muted text-sm">
             ...
           </span>
         ) : (
           <button
             key={page}
             onClick={() => onChange(page)}
+            aria-current={page === current ? "page" : undefined}
             className={`min-w-[36px] h-9 rounded-xl text-sm font-medium transition-all duration-200
               ${
                 page === current
-                  ? "bg-[#3b82f6] text-white shadow-md"
-                  : "text-[#a1a1aa] hover:text-[#fafafa] hover:bg-[#27272a]"
+                  ? "bg-accent text-white shadow-md"
+                  : "text-text-secondary hover:text-text hover:bg-surface-hover"
               }`}
           >
             {page.toLocaleString("fa-IR")}
@@ -57,10 +58,10 @@ export function Pagination({ current, total, perPage, onChange }: PaginationProp
       <button
         onClick={() => onChange(current + 1)}
         disabled={current >= totalPages}
-        className="p-2 rounded-xl hover:bg-[#27272a] disabled:opacity-30 disabled:cursor-not-allowed text-[#a1a1aa] transition-colors"
+        className="p-2 rounded-xl hover:bg-surface-hover disabled:opacity-30 disabled:cursor-not-allowed text-text-secondary transition-colors"
         aria-label="صفحه بعد"
       >
-        <ChevronLeft size={18} />
+        <ChevronLeft size={18} aria-hidden="true" />
       </button>
     </nav>
   );

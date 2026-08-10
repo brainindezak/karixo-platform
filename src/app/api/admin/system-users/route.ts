@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../../_lib/authorization";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { systemUsers, roles } from "@/db/schema";
@@ -45,6 +46,9 @@ async function bootstrapStaffIfEmpty(allRoles: Array<{ id: string; key: string }
 }
 
 export async function GET(req: NextRequest) {
+  const auth = await requireStaffAccess(req, "staff.manage");
+  if (!auth.ok) return auth.res;
+
   const url = new URL(req.url);
   const search = url.searchParams.get("search")?.toLowerCase();
   const roleKey = url.searchParams.get("role");
@@ -78,6 +82,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireStaffAccess(req, "staff.manage");
+  if (!auth.ok) return auth.res;
+
   try {
     const { phone, email, firstName, lastName, roleId } = await req.json();
 

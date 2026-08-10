@@ -70,16 +70,19 @@ class PaymentService {
     };
   }
 
-  async createPrePayment(requestId: string, amount: number): Promise<{
+  async createPrePayment(requestId: string, amount?: number): Promise<{
     success: boolean;
     transaction?: PaymentTransaction;
     gatewayUrl?: string;
     message: string;
   }> {
+    // The amount is NOT sent to the server — the payable amount is derived
+    // server-side from the persisted accepted offer. The optional param is
+    // kept only for backward-compatible call sites; it is never trusted.
     const res = await apiService.post<{
       transaction: PaymentTransaction;
       gatewayUrl: string;
-    }>("/payments/create", { requestId, amount, type: "payment" });
+    }>("/payments/create", { requestId, type: "payment" });
 
     if (res.success && res.data) {
       loggerService.info("Payment created", { requestId, amount, transactionId: res.data.transaction.id });

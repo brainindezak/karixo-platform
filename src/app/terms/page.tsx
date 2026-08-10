@@ -12,10 +12,10 @@ export default function TermsPage() {
     <div className="min-h-screen flex flex-col">
       <Navbar />
 
-      <section className="border-b border-[#18181b] bg-gradient-to-b from-[#3b82f6]/5 to-transparent">
+      <section className="border-b border-surface bg-gradient-to-b from-accent/5 to-transparent">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 py-16 text-center">
           <h1 className="text-3xl sm:text-4xl font-black mb-3">قوانین و مقررات</h1>
-          <p className="text-[#a1a1aa]">آخرین به‌روزرسانی: بهار ۱۴۰۴</p>
+          <p className="text-text-secondary">آخرین به‌روزرسانی: بهار ۱۴۰۴</p>
         </div>
       </section>
 
@@ -58,9 +58,9 @@ export default function TermsPage() {
             content: "کاریکسو حق تغییر این قوانین را در هر زمان محفوظ می‌دارد. کاربران از طریق اعلان‌ها از تغییرات مطلع خواهند شد.",
           },
         ].map((section, i) => (
-          <div key={i} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+          <div key={i} className="bg-surface border border-border rounded-3xl p-6">
             <h2 className="font-bold text-lg mb-3">{section.title}</h2>
-            <p className="text-sm text-[#a1a1aa] leading-relaxed">{section.content}</p>
+            <p className="text-sm text-text-secondary leading-relaxed">{section.content}</p>
           </div>
         ))}
       </section>

@@ -2,25 +2,16 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import {
-  Plus,
-  FileText,
-  MessageSquare,
-  Star,
-  Clock,
-  CheckCircle,
-  XCircle,
-  AlertCircle,
-  ChevronLeft,
-  Search,
-  Filter,
-} from "lucide-react";
+import { useRouter } from "next/navigation";
+import {AlertCircle, CheckCircle, ChevronLeft, ClipboardList, Clock, FileText, Filter, MessageSquare, Plus, Search, Star, XCircle} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { ToastContainer } from "@/components/ui/Toast";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { authHeaders } from "@/components/auth/session";
 
 interface Request {
   id: string;
@@ -54,29 +45,34 @@ const statusMap: Record<string, { label: string; variant: StatusVariant }> = {
 };
 
 export default function ClientDashboard() {
+  const router = useRouter();
+  const session = useCurrentUser();
   const [requests, setRequests] = useState<Request[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("all");
-  const [user, setUser] = useState<{ firstName?: string; lastName?: string }>({});
+
+  const handleLogout = () => {
+    session.logout();
+    router.push("/login");
+  };
 
   useEffect(() => {
-    const stored = localStorage.getItem("karixo_user");
-    if (stored) setUser(JSON.parse(stored));
-    fetchRequests();
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/requests", { headers: authHeaders() });
+        const data = await res.json();
+        if (active && data.success) setRequests(data.data.requests);
+      } catch {
+        // Use mock data silently
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
-
-  const fetchRequests = async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/requests");
-      const data = await res.json();
-      if (data.success) setRequests(data.data.requests);
-    } catch {
-      // Use mock data silently
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const filteredRequests = activeTab === "all"
     ? requests
@@ -87,23 +83,23 @@ export default function ClientDashboard() {
   ).length;
 
   const stats = [
-    { label: "درخواست‌های فعال", value: activeCount, icon: <Clock size={20} />, color: "text-[#3b82f6]" },
-    { label: "تکمیل شده", value: requests.filter((r) => r.status === "settled").length, icon: <CheckCircle size={20} />, color: "text-[#22c55e]" },
-    { label: "پیشنهادات", value: requests.reduce((sum, r) => sum + r.offerCount, 0), icon: <FileText size={20} />, color: "text-[#f59e0b]" },
-    { label: "لغو شده", value: requests.filter((r) => r.status === "cancelled").length, icon: <XCircle size={20} />, color: "text-[#ef4444]" },
+    { label: "درخواست‌های فعال", value: activeCount, icon: <Clock size={20} />, color: "text-accent" },
+    { label: "تکمیل شده", value: requests.filter((r) => r.status === "settled").length, icon: <CheckCircle size={20} />, color: "text-success" },
+    { label: "پیشنهادات", value: requests.reduce((sum, r) => sum + r.offerCount, 0), icon: <FileText size={20} />, color: "text-warning" },
+    { label: "لغو شده", value: requests.filter((r) => r.status === "cancelled").length, icon: <XCircle size={20} />, color: "text-danger" },
   ];
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
+    <div className="min-h-screen bg-bg">
       <ToastContainer />
 
       {/* Header */}
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/" className="text-[#3b82f6] text-xl font-black">کاریکسو</Link>
-            <span className="text-[#52525b]">|</span>
-            <span className="text-sm text-[#a1a1aa]">داشبورد مشتری</span>
+            <Link href="/" className="text-accent text-xl font-black">کاریکسو</Link>
+            <span className="text-text-faint">|</span>
+            <span className="text-sm text-text-secondary">داشبورد مشتری</span>
           </div>
           <div className="flex items-center gap-3">
             <Link href="/chat">
@@ -112,9 +108,9 @@ export default function ClientDashboard() {
                 پیام‌ها
               </Button>
             </Link>
-            <Link href="/login">
-              <Button variant="ghost" size="sm">خروج</Button>
-            </Link>
+            <Button variant="ghost" size="sm" onClick={handleLogout}>
+              خروج
+            </Button>
           </div>
         </div>
       </header>
@@ -124,9 +120,9 @@ export default function ClientDashboard() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
           <div>
             <h1 className="text-2xl font-bold">
-              سلام، {user.firstName || "کاربر"} {user.lastName || ""} 👋
+              سلام، {session.user?.firstName || "کاربر"} {session.user?.lastName || ""}
             </h1>
-            <p className="text-sm text-[#a1a1aa] mt-1">درخواست‌های خدمات خود را مدیریت کنید</p>
+            <p className="text-sm text-text-secondary mt-1">درخواست‌های خدمات خود را مدیریت کنید</p>
           </div>
           <div className="flex items-center gap-2">
             <Link href="/client/favorites">
@@ -147,10 +143,10 @@ export default function ClientDashboard() {
         {/* Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
           {stats.map((stat, i) => (
-            <div key={i} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
+            <div key={i} className="bg-surface border border-border rounded-3xl p-5">
               <div className={`${stat.color} mb-2`}>{stat.icon}</div>
               <div className="text-2xl font-bold">{stat.value.toLocaleString("fa-IR")}</div>
-              <div className="text-xs text-[#71717a] mt-1">{stat.label}</div>
+              <div className="text-xs text-text-muted mt-1">{stat.label}</div>
             </div>
           ))}
         </div>
@@ -173,8 +169,7 @@ export default function ClientDashboard() {
               ))}
             </div>
           ) : filteredRequests.length === 0 ? (
-            <EmptyState
-              icon="📋"
+            <EmptyState icon={<ClipboardList size={40} />}
               title="درخواستی یافت نشد"
               description="هنوز هیچ درخواستی ثبت نکرده‌اید. اولین درخواست خود را ایجاد کنید."
               action={
@@ -191,7 +186,7 @@ export default function ClientDashboard() {
                   <Link
                     key={req.id}
                     href={`/client/requests/${req.id}`}
-                    className="block bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all duration-200"
+                    className="block bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all duration-200"
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex-1 min-w-0">
@@ -201,21 +196,21 @@ export default function ClientDashboard() {
                             <Badge variant="danger" size="sm">فوری</Badge>
                           )}
                         </div>
-                        <p className="text-xs text-[#a1a1aa] line-clamp-1 mb-3">{req.description}</p>
+                        <p className="text-xs text-text-secondary line-clamp-1 mb-3">{req.description}</p>
                         <div className="flex items-center gap-3 flex-wrap">
                           <Badge variant={status.variant} size="sm">
                             {status.label}
                           </Badge>
-                          <span className="text-xs text-[#71717a] flex items-center gap-1">
+                          <span className="text-xs text-text-muted flex items-center gap-1">
                             <FileText size={12} />
                             {req.offerCount.toLocaleString("fa-IR")} پیشنهاد
                           </span>
-                          <span className="text-xs text-[#71717a]">
+                          <span className="text-xs text-text-muted">
                             {req.budgetMin?.toLocaleString("fa-IR")} - {req.budgetMax?.toLocaleString("fa-IR")} تومان
                           </span>
                         </div>
                       </div>
-                      <ChevronLeft size={18} className="text-[#52525b] shrink-0 mt-1" />
+                      <ChevronLeft size={18} className="text-text-faint shrink-0 mt-1" />
                     </div>
                   </Link>
                 );

@@ -1,7 +1,15 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../../_lib/authorization";
+import { guardAdminDashboard } from "../../_lib/guards";
 import { pool } from "@/db";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const auth = await requireStaffAccess(req, "admin.users.view");
+  if (!auth.ok) return auth.res;
+
+  const guard = await guardAdminDashboard(req);
+  if (!guard.ok) return guard.res;
+
   let database = { ok: false, latencyMs: 0 };
   try {
     const start = Date.now();

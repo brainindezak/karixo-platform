@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 
 interface DrawerProps {
@@ -20,6 +20,7 @@ const sizes = {
 
 export function Drawer({ open, onClose, title, children, side = "right", size = "md" }: DrawerProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
 
   useEffect(() => {
     if (open) {
@@ -43,18 +44,25 @@ export function Drawer({ open, onClose, title, children, side = "right", size = 
     >
       <div className="absolute inset-0 bg-black/70 backdrop-blur-sm animate-fade-in" />
       <div
-        className={`absolute top-0 ${side === "right" ? "right-0 animate-slide-in-right" : "left-0 animate-slide-in-left"} 
-          h-full w-full ${sizes[size]} bg-[#18181b] border-l border-[#27272a] shadow-2xl overflow-hidden flex flex-col`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        className={`absolute top-0 ${
+          side === "right" ? "right-0 animate-slide-in-right" : "left-0 animate-slide-in-left"
+        }
+          h-full w-full ${sizes[size]} bg-surface border-l border-border shadow-2xl overflow-hidden flex flex-col`}
       >
         {title && (
-          <div className="flex items-center justify-between px-5 py-4 border-b border-[#27272a] shrink-0">
-            <h3 className="font-bold">{title}</h3>
+          <div className="flex items-center justify-between px-5 py-4 border-b border-border shrink-0">
+            <h3 id={titleId} className="font-bold">
+              {title}
+            </h3>
             <button
               onClick={onClose}
-              className="p-1.5 rounded-xl hover:bg-[#27272a] text-[#a1a1aa]"
+              className="p-1.5 rounded-xl hover:bg-surface-hover text-text-secondary"
               aria-label="بستن"
             >
-              <X size={18} />
+              <X size={18} aria-hidden="true" />
             </button>
           </div>
         )}

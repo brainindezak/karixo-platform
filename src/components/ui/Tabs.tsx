@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 
 interface Tab {
   id: string;
@@ -19,6 +19,7 @@ interface TabsProps {
 export function Tabs({ tabs, activeTab: controlledTab, onChange, children }: TabsProps) {
   const [internalTab, setInternalTab] = useState(tabs[0]?.id || "");
   const active = controlledTab ?? internalTab;
+  const panelId = useId();
 
   const handleChange = (tabId: string) => {
     setInternalTab(tabId);
@@ -27,34 +28,47 @@ export function Tabs({ tabs, activeTab: controlledTab, onChange, children }: Tab
 
   return (
     <div>
-      <div className="flex gap-1 p-1 bg-[#09090b] rounded-2xl border border-[#27272a] overflow-x-auto">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => handleChange(tab.id)}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap
-              transition-all duration-200 flex-shrink-0
-              ${
-                active === tab.id
-                  ? "bg-[#3b82f6] text-white shadow-md"
-                  : "text-[#a1a1aa] hover:text-[#fafafa] hover:bg-[#27272a]"
-              }`}
-          >
-            {tab.icon}
-            {tab.label}
-            {tab.count !== undefined && (
-              <span
-                className={`text-xs px-1.5 py-0.5 rounded-full ${
-                  active === tab.id ? "bg-white/20" : "bg-[#27272a]"
+      <div
+        role="tablist"
+        aria-label="فیلترها"
+        className="flex gap-1 p-1 bg-bg rounded-2xl border border-border overflow-x-auto"
+      >
+        {tabs.map((tab) => {
+          const selected = active === tab.id;
+          return (
+            <button
+              key={tab.id}
+              role="tab"
+              id={`${panelId}-tab-${tab.id}`}
+              aria-selected={selected}
+              aria-controls={panelId}
+              onClick={() => handleChange(tab.id)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap
+                transition-all duration-200 flex-shrink-0
+                ${
+                  selected
+                    ? "bg-accent text-white shadow-md"
+                    : "text-text-secondary hover:text-text hover:bg-surface-hover"
                 }`}
-              >
-                {tab.count}
-              </span>
-            )}
-          </button>
-        ))}
+            >
+              {tab.icon}
+              {tab.label}
+              {tab.count !== undefined && (
+                <span
+                  className={`text-xs px-1.5 py-0.5 rounded-full ${
+                    selected ? "bg-white/20" : "bg-surface-hover"
+                  }`}
+                >
+                  {tab.count.toLocaleString("fa-IR")}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
-      <div className="mt-4">{children}</div>
+      <div id={panelId} role="tabpanel" className="mt-4">
+        {children}
+      </div>
     </div>
   );
 }

@@ -2,10 +2,11 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Menu, X, Search, Bell, User, LogOut, Settings, MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { authHeaders } from "@/components/auth/session";
 import { notificationService } from "@/core/services/notificationService";
 
 interface NavbarUser {
@@ -24,7 +25,9 @@ interface NavbarProps {
 export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const router = useRouter();
+  const pathname = usePathname();
   const session = useCurrentUser();
 
   // Boot notification polling when a user is authenticated.
@@ -37,6 +40,25 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
       notificationService.stopPolling();
     };
   }, [session.isAuthenticated, session.user?.id]);
+
+
+
+  // Real unread count for the notification bell (same source as BottomNav).
+  useEffect(() => {
+    if (!session.isAuthenticated) return;
+    let active = true;
+    fetch("/api/notifications", { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!active || !d?.success) return;
+        const unread = (d.data as Array<{ isRead: boolean }>).filter((n) => !n.isRead).length;
+        setUnreadNotifications(unread);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [session.isAuthenticated]);
 
   // Live session drives the UI unless a caller explicitly overrides it.
   const user: NavbarUser | null =
@@ -60,33 +82,45 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
   };
 
   return (
-    <nav className="sticky top-0 z-40 bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b]">
+    <nav className="sticky top-0 z-40 bg-bg/80 backdrop-blur-xl border-b border-surface">
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="flex items-center justify-between h-16">
           {/* Logo */}
           <div className="flex items-center gap-8">
-            <Link href="/" className="flex items-center gap-2 font-black text-xl text-[#fafafa]">
-              <span className="text-[#3b82f6] text-2xl">✦</span>
+            <Link href="/" onClick={() => setMobileOpen(false)} className="flex items-center gap-2 font-black text-xl text-text">
+              <span className="text-accent text-2xl">✦</span>
               کاریکسو
             </Link>
 
             {/* Desktop Nav */}
             <div className="hidden md:flex items-center gap-1">
               <Link
+                href="/explore"
+                className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
+              >
+                بازار
+              </Link>
+              <Link
                 href="/services"
-                className="px-4 py-2 text-sm text-[#a1a1aa] hover:text-[#fafafa] hover:bg-[#18181b] rounded-xl transition-colors"
+                className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
               >
                 خدمات
               </Link>
               <Link
                 href="/specialists"
-                className="px-4 py-2 text-sm text-[#a1a1aa] hover:text-[#fafafa] hover:bg-[#18181b] rounded-xl transition-colors"
+                className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
               >
                 متخصصین
               </Link>
               <Link
+                href="/client/create-request"
+                className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
+              >
+                ثبت درخواست
+              </Link>
+              <Link
                 href="/about"
-                className="px-4 py-2 text-sm text-[#a1a1aa] hover:text-[#fafafa] hover:bg-[#18181b] rounded-xl transition-colors"
+                className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
               >
                 درباره ما
               </Link>
@@ -97,10 +131,10 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
           <Link
             href="/search"
             aria-label="جستجوی سراسری"
-            className="hidden md:flex items-center gap-2 px-4 py-2 mx-4 flex-1 max-w-xs rounded-xl border border-[#27272a]
-              bg-[#18181b] text-sm text-[#71717a] transition-colors hover:border-[#3f3f46] hover:text-[#a1a1aa]"
+            className="hidden md:flex items-center gap-2 px-4 py-2 mx-4 flex-1 max-w-xs rounded-xl border border-border
+              bg-surface text-sm text-text-muted transition-colors hover:border-border-light hover:text-text-secondary"
           >
-            <Search size={16} />
+            <Search size={16} aria-hidden="true" />
             جستجو در کاریکسو...
           </Link>
 
@@ -109,38 +143,54 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
             {user?.isAuthenticated ? (
               <>
                 {/* Notifications */}
-                <button className="relative p-2 rounded-xl hover:bg-[#18181b] text-[#a1a1aa] hover:text-[#fafafa] transition-colors">
-                  <Bell size={20} />
-                  <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-[#ef4444] rounded-full" />
-                </button>
+                <Link
+                  href="/notifications"
+                  aria-label={
+                    unreadNotifications > 0
+                      ? `اعلان‌ها (${unreadNotifications.toLocaleString("fa-IR")} خوانده نشده)`
+                      : "اعلان‌ها"
+                  }
+                  className="relative p-2 rounded-xl hover:bg-surface text-text-secondary hover:text-text transition-colors"
+                >
+                  <Bell size={20} aria-hidden="true" />
+                  {unreadNotifications > 0 && (
+                    <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-danger
+                      text-[9px] font-bold text-white flex items-center justify-center">
+                      {unreadNotifications > 9 ? "۹+" : unreadNotifications.toLocaleString("fa-IR")}
+                    </span>
+                  )}
+                </Link>
 
                 {/* Messages */}
                 <Link
                   href="/chat"
-                  className="p-2 rounded-xl hover:bg-[#18181b] text-[#a1a1aa] hover:text-[#fafafa] transition-colors"
+                  aria-label="پیام‌ها"
+                  className="p-2 rounded-xl hover:bg-surface text-text-secondary hover:text-text transition-colors"
                 >
-                  <MessageSquare size={20} />
+                  <MessageSquare size={20} aria-hidden="true" />
                 </Link>
 
                 {/* User menu */}
                 <div className="relative">
                   <button
                     onClick={() => setUserMenuOpen(!userMenuOpen)}
-                    className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-[#18181b] transition-colors"
+                    aria-label="منوی حساب کاربری"
+                    aria-expanded={userMenuOpen}
+                    className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-surface transition-colors"
                   >
-                    <div className="w-8 h-8 rounded-full bg-[#3b82f6]/20 flex items-center justify-center text-[#3b82f6] font-bold text-sm">
+                    <div className="w-8 h-8 rounded-full bg-accent/20 flex items-center justify-center text-accent font-bold text-sm">
                       {user.firstName?.[0] || "ک"}
                     </div>
-                    <span className="hidden sm:block text-sm text-[#fafafa]">{user.firstName || "کاربر"}</span>
+                    <span className="hidden sm:block text-sm text-text">{user.firstName || "کاربر"}</span>
                   </button>
 
                   {userMenuOpen && (
                     <>
                       <div className="fixed inset-0 z-10" onClick={() => setUserMenuOpen(false)} />
-                      <div className="absolute left-0 top-full mt-2 w-56 bg-[#18181b] border border-[#27272a] rounded-2xl shadow-2xl z-20 overflow-hidden">
-                        <div className="p-3 border-b border-[#27272a]">
+                      <div className="absolute left-0 top-full mt-2 w-56 bg-surface border border-border rounded-2xl shadow-2xl z-20 overflow-hidden">
+                        <div className="p-3 border-b border-border">
                           <p className="text-sm font-medium">{user.firstName || "کاربر"}</p>
-                          <p className="text-xs text-[#71717a] mt-0.5">
+                          <p className="text-xs text-text-muted mt-0.5">
                             {user.role === "client"
                               ? "مشتری"
                               : user.role === "specialist"
@@ -155,9 +205,9 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                             <Link
                               href="/client/dashboard"
                               onClick={() => setUserMenuOpen(false)}
-                              className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm hover:bg-[#27272a] transition-colors"
+                              className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm hover:bg-surface-hover transition-colors"
                             >
-                              <User size={16} />
+                              <User size={16} aria-hidden="true" />
                               داشبورد
                             </Link>
                           )}
@@ -165,9 +215,9 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                             <Link
                               href="/specialist/dashboard"
                               onClick={() => setUserMenuOpen(false)}
-                              className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm hover:bg-[#27272a] transition-colors"
+                              className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm hover:bg-surface-hover transition-colors"
                             >
-                              <User size={16} />
+                              <User size={16} aria-hidden="true" />
                               داشبورد متخصص
                             </Link>
                           )}
@@ -175,18 +225,18 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                             <Link
                               href="/admin/dashboard"
                               onClick={() => setUserMenuOpen(false)}
-                              className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm hover:bg-[#27272a] transition-colors"
+                              className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm hover:bg-surface-hover transition-colors"
                             >
-                              <Settings size={16} />
+                              <Settings size={16} aria-hidden="true" />
                               پنل مدیریت
                             </Link>
                           )}
                           <Link
                             href="/profile"
                             onClick={() => setUserMenuOpen(false)}
-                            className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm hover:bg-[#27272a] transition-colors"
+                            className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm hover:bg-surface-hover transition-colors"
                           >
-                            <User size={16} />
+                            <User size={16} aria-hidden="true" />
                             پروفایل
                           </Link>
                           <button
@@ -194,9 +244,9 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                               setUserMenuOpen(false);
                               handleLogout();
                             }}
-                            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-[#ef4444] hover:bg-[#27272a] transition-colors"
+                            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-danger hover:bg-surface-hover transition-colors"
                           >
-                            <LogOut size={16} />
+                            <LogOut size={16} aria-hidden="true" />
                             خروج
                           </button>
                         </div>
@@ -221,9 +271,11 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
             {/* Mobile menu button */}
             <button
               onClick={() => setMobileOpen(!mobileOpen)}
-              className="md:hidden p-2 rounded-xl hover:bg-[#18181b] text-[#a1a1aa]"
+              aria-label={mobileOpen ? "بستن منو" : "باز کردن منو"}
+              aria-expanded={mobileOpen}
+              className="md:hidden p-2 rounded-xl hover:bg-surface text-text-secondary"
             >
-              {mobileOpen ? <X size={20} /> : <Menu size={20} />}
+              {mobileOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
             </button>
           </div>
         </div>
@@ -231,14 +283,20 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
 
       {/* Mobile menu */}
       {mobileOpen && (
-        <div className="md:hidden border-t border-[#18181b] bg-[#09090b] p-4 space-y-2">
-          <Link href="/services" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-[#18181b] text-sm">
+        <div className="md:hidden border-t border-surface bg-bg p-4 space-y-2">
+          <Link href="/explore" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-surface text-sm">
+            بازار
+          </Link>
+          <Link href="/services" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-surface text-sm">
             خدمات
           </Link>
-          <Link href="/specialists" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-[#18181b] text-sm">
+          <Link href="/specialists" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-surface text-sm">
             متخصصین
           </Link>
-          <Link href="/about" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-[#18181b] text-sm">
+          <Link href="/client/create-request" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-surface text-sm">
+            ثبت درخواست
+          </Link>
+          <Link href="/about" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-surface text-sm">
             درباره ما
           </Link>
         </div>

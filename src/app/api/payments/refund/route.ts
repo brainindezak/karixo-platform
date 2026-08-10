@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireCallerUser } from "../../_lib/slice";
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireCallerUser(req);
+    if (!auth.ok) return auth.res;
     const { requestId, reason, description } = await req.json();
 
     if (!requestId || !reason) {

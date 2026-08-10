@@ -2,13 +2,14 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { ArrowRight, ChevronLeft, Clock, CheckCircle, XCircle, FileText } from "lucide-react";
+import {ArrowRight, CheckCircle, ChevronLeft, Clock, FileText, Send, XCircle} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
+import { authHeaders } from "@/components/auth/session";
 
 interface Offer {
   id: string;
@@ -34,7 +35,7 @@ export default function SpecialistOffersPage() {
   const [activeTab, setActiveTab] = useState("all");
 
   useEffect(() => {
-    fetch("/api/offers?specialistId=spc_001")
+    fetch("/api/offers?specialistId=spc_001", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => {
         if (d.success) setOffers(d.data.offers || []);
@@ -49,10 +50,10 @@ export default function SpecialistOffersPage() {
     .reduce((sum, o) => sum + Number(o.price || 0), 0);
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -66,14 +67,14 @@ export default function SpecialistOffersPage() {
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           {[
-            { label: "کل پیشنهادها", value: offers.length.toLocaleString("fa-IR"), color: "text-[#3b82f6]" },
-            { label: "در انتظار", value: offers.filter((o) => o.status === "pending").length.toLocaleString("fa-IR"), color: "text-[#f59e0b]" },
-            { label: "پذیرفته شده", value: offers.filter((o) => o.status === "accepted").length.toLocaleString("fa-IR"), color: "text-[#22c55e]" },
-            { label: "ارزش موفق", value: formatToman(totalValue), color: "text-[#22c55e]" },
+            { label: "کل پیشنهادها", value: offers.length.toLocaleString("fa-IR"), color: "text-accent" },
+            { label: "در انتظار", value: offers.filter((o) => o.status === "pending").length.toLocaleString("fa-IR"), color: "text-warning" },
+            { label: "پذیرفته شده", value: offers.filter((o) => o.status === "accepted").length.toLocaleString("fa-IR"), color: "text-success" },
+            { label: "ارزش موفق", value: formatToman(totalValue), color: "text-success" },
           ].map((stat) => (
-            <div key={stat.label} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
+            <div key={stat.label} className="bg-surface border border-border rounded-3xl p-5">
               <div className={`text-lg font-bold ${stat.color}`}>{stat.value}</div>
-              <div className="text-xs text-[#71717a] mt-1">{stat.label}</div>
+              <div className="text-xs text-text-muted mt-1">{stat.label}</div>
             </div>
           ))}
         </div>
@@ -93,8 +94,7 @@ export default function SpecialistOffersPage() {
               {Array.from({ length: 3 }).map((_, i) => <CardSkeleton key={i} />)}
             </div>
           ) : filtered.length === 0 ? (
-            <EmptyState
-              icon="📨"
+            <EmptyState icon={<Send size={40} />}
               title="پیشنهادی یافت نشد"
               description="از بخش فرصت‌ها برای درخواست‌های جدید پیشنهاد ارسال کنید"
               action={
@@ -111,7 +111,7 @@ export default function SpecialistOffersPage() {
                   <Link
                     key={offer.id}
                     href={`/specialist/opportunities/${offer.requestId}`}
-                    className="block bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all"
+                    className="block bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex-1 min-w-0">
@@ -119,12 +119,12 @@ export default function SpecialistOffersPage() {
                           <Badge variant={status.variant} size="sm">
                             <span className="flex items-center gap-1">{status.icon}{status.label}</span>
                           </Badge>
-                          <span className="text-xs text-[#71717a] font-mono">{offer.requestId}</span>
+                          <span className="text-xs text-text-muted font-mono">{offer.requestId}</span>
                         </div>
-                        <p className="text-sm text-[#a1a1aa] line-clamp-2 leading-relaxed mb-3">
+                        <p className="text-sm text-text-secondary line-clamp-2 leading-relaxed mb-3">
                           {offer.description}
                         </p>
-                        <div className="flex items-center gap-4 text-xs text-[#71717a] flex-wrap">
+                        <div className="flex items-center gap-4 text-xs text-text-muted flex-wrap">
                           <span className="flex items-center gap-1">
                             <FileText size={12} />
                             {formatToman(offer.price)}
@@ -136,7 +136,7 @@ export default function SpecialistOffersPage() {
                           <span>{formatRelativeTime(offer.createdAt)}</span>
                         </div>
                       </div>
-                      <ChevronLeft size={18} className="text-[#52525b] shrink-0 mt-1" />
+                      <ChevronLeft size={18} className="text-text-faint shrink-0 mt-1" />
                     </div>
                   </Link>
                 );

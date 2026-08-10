@@ -36,15 +36,15 @@ export default function AdminUsersPage() {
   );
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+    <div className="min-h-screen bg-bg">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold">مدیریت کاربران</h1>
           </div>
         </div>
@@ -62,31 +62,31 @@ export default function AdminUsersPage() {
           </div>
         </div>
 
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl overflow-hidden">
+        <div className="bg-surface border border-border rounded-3xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-[#27272a]">
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">کاربر</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">شماره</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">نقش</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">وضعیت</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">تاریخ ثبت‌نام</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">عملیات</th>
+                <tr className="border-b border-border">
+                  <th className="text-right px-4 py-4 font-medium text-text-secondary">کاربر</th>
+                  <th className="text-right px-4 py-4 font-medium text-text-secondary">شماره</th>
+                  <th className="text-right px-4 py-4 font-medium text-text-secondary">نقش</th>
+                  <th className="text-right px-4 py-4 font-medium text-text-secondary">وضعیت</th>
+                  <th className="text-right px-4 py-4 font-medium text-text-secondary">تاریخ ثبت‌نام</th>
+                  <th className="text-right px-4 py-4 font-medium text-text-secondary">عملیات</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((user) => (
-                  <tr key={user.id} className="border-b border-[#27272a] hover:bg-[#1c1c1f] transition-colors">
+                  <tr key={user.id} className="border-b border-border hover:bg-[#1c1c1f] transition-colors">
                     <td className="px-4 py-4">
                       <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-[#3b82f6]/20 flex items-center justify-center text-[#3b82f6] text-xs font-bold">
+                        <div className="w-8 h-8 rounded-full bg-accent/20 flex items-center justify-center text-accent text-xs font-bold">
                           {user.name[0]}
                         </div>
                         <span className="font-medium">{user.name}</span>
                       </div>
                     </td>
-                    <td className="px-4 py-4 text-[#a1a1aa]">{user.phone}</td>
+                    <td className="px-4 py-4 text-text-secondary">{user.phone}</td>
                     <td className="px-4 py-4">
                       <Badge variant={user.role === "admin" ? "danger" : user.role === "specialist" ? "info" : "default"}>
                         {roleLabels[user.role] || user.role}
@@ -101,17 +101,17 @@ export default function AdminUsersPage() {
                         {user.status === "active" ? "فعال" : user.status === "blocked" ? "مسدود" : "در انتظار"}
                       </Badge>
                     </td>
-                    <td className="px-4 py-4 text-[#a1a1aa]">{user.registeredAt}</td>
+                    <td className="px-4 py-4 text-text-secondary">{user.registeredAt}</td>
                     <td className="px-4 py-4">
                       <div className="flex items-center gap-1">
                         <Link
                           href={`/admin/users/${user.id}`}
-                          className="p-1.5 rounded-lg hover:bg-[#27272a] text-[#a1a1aa] hover:text-[#fafafa] transition-colors"
+                          className="p-1.5 rounded-lg hover:bg-surface-hover text-text-secondary hover:text-text transition-colors"
                           title="مشاهده و مدیریت"
                         >
                           <Search size={14} />
                         </Link>
-                        <button className="p-1.5 rounded-lg hover:bg-[#27272a] text-[#a1a1aa] hover:text-[#ef4444] transition-colors" title="مسدود">
+                        <button className="p-1.5 rounded-lg hover:bg-surface-hover text-text-secondary hover:text-danger transition-colors" title="مسدود">
                           <Ban size={14} />
                         </button>
                       </div>

@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../../_lib/authorization";
+import { logAdminAction, clientIp } from "../../_lib/audit";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { roles, permissions, rolePermissions } from "@/db/schema";
@@ -33,7 +35,10 @@ async function bootstrapIfEmpty() {
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest, ) {
+  const auth = await requireStaffAccess(req, "staff.roles.manage");
+  if (!auth.ok) return auth.res;
+
   await bootstrapIfEmpty();
 
   const allRoles = await db.select().from(roles).orderBy(roles.createdAt);
@@ -51,6 +56,9 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireStaffAccess(req, "staff.roles.manage");
+  if (!auth.ok) return auth.res;
+
   await bootstrapIfEmpty();
   try {
     const { name, description, permissionKeys = [], sourceRoleId } = await req.json();
@@ -94,12 +102,34 @@ export async function POST(req: NextRequest) {
       if (links.length) await db.insert(rolePermissions).values(links).onConflictDoNothing();
     }
 
+    void logAdminAction({
+      actorId: auth.ctx.user.id,
+      actorName: `${auth.ctx.user.firstName ?? ""} ${auth.ctx.user.lastName ?? ""}`.trim(),
+      roleName: auth.ctx.user.role,
+      action: "role_create",
+      module: "staff",
+      entityType: "role",
+      entityId: role.id,
+      ip: clientIp(req),
+    });
+
     return NextResponse.json({
       success: true,
       message: sourceRoleId ? "کپی نقش ایجاد شد" : "نقش جدید ایجاد شد",
       data: role,
     });
   } catch (err) {
+    void logAdminAction({
+      actorId: auth.ctx.user.id,
+      actorName: `${auth.ctx.user.firstName ?? ""} ${auth.ctx.user.lastName ?? ""}`.trim(),
+      roleName: auth.ctx.user.role,
+      action: "role_create_failed",
+      module: "staff",
+      entityType: "role",
+      ip: clientIp(req),
+      metadata: { error: err instanceof Error ? err.message : "unknown" },
+      result: "failed",
+    });
     return NextResponse.json(
       { error: "ROLE_ERROR", message: err instanceof Error ? err.message : "خطا در ایجاد نقش" },
       { status: 500 }

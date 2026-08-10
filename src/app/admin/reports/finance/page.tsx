@@ -1,13 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useMemo } from "react";
 import Link from "next/link";
 import { ArrowRight, Download, Search, Calendar, Filter, DollarSign, TrendingUp, TrendingDown } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { SearchPicker } from "@/components/ui/SearchPicker";
-import { Skeleton } from "@/components/ui/Skeleton";
 import { formatToman, formatJalaliDate } from "@/core/utils/jalali";
 
 interface ReportRow {
@@ -31,9 +30,9 @@ const MOCK_REPORTS: ReportRow[] = [
 ];
 
 const typeMap: Record<string, { label: string; color: string }> = {
-  payment: { label: "پرداخت", color: "text-[#22c55e]" },
-  settlement: { label: "تسویه", color: "text-[#3b82f6]" },
-  refund: { label: "بازگشت وجه", color: "text-[#ef4444]" },
+  payment: { label: "پرداخت", color: "text-success" },
+  settlement: { label: "تسویه", color: "text-accent" },
+  refund: { label: "بازگشت وجه", color: "text-danger" },
 };
 
 const statusMap: Record<string, { label: string; variant: "success" | "default" | "warning" }> = {
@@ -43,23 +42,21 @@ const statusMap: Record<string, { label: string; variant: "success" | "default" 
 };
 
 export default function AdminFinanceReportsPage() {
-  const [reports, setReports] = useState<ReportRow[]>([]);
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | "payment" | "settlement" | "refund">("all");
   const [dateRange, setDateRange] = useState<"today" | "week" | "month" | "year">("week");
 
-  useEffect(() => {
-    setLoading(true);
-    // Simulate fetch with filters
-    const filtered = MOCK_REPORTS.filter((r) => {
-      if (typeFilter !== "all" && r.type !== typeFilter) return false;
-      if (search && !r.user.includes(search) && !r.requestId.includes(search)) return false;
-      return true;
-    });
-    setReports(filtered);
-    setLoading(false);
-  }, [typeFilter, search]);
+  // Mock reports are filtered synchronously — derive during render instead of
+  // syncing state from an effect (no async work, so no loading state needed).
+  const reports = useMemo(
+    () =>
+      MOCK_REPORTS.filter((r) => {
+        if (typeFilter !== "all" && r.type !== typeFilter) return false;
+        if (search && !r.user.includes(search) && !r.requestId.includes(search)) return false;
+        return true;
+      }),
+    [typeFilter, search]
+  );
 
   const totalAmount = reports.reduce((s, r) => s + Math.max(0, r.amount), 0);
   const totalFee = reports.reduce((s, r) => s + Math.max(0, r.fee), 0);
@@ -81,15 +78,15 @@ export default function AdminFinanceReportsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold">گزارش مالی</h1>
           </div>
           <Button size="sm" onClick={exportCSV}>
@@ -102,31 +99,31 @@ export default function AdminFinanceReportsPage() {
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {/* Summary */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
-            <div className="w-10 h-10 rounded-xl bg-[#22c55e]/10 flex items-center justify-center text-[#22c55e] mb-3">
+          <div className="bg-surface border border-border rounded-3xl p-5">
+            <div className="w-10 h-10 rounded-xl bg-success/10 flex items-center justify-center text-success mb-3">
               <TrendingUp size={20} />
             </div>
             <div className="text-xl font-bold">{formatToman(totalAmount)}</div>
-            <div className="text-xs text-[#71717a] mt-1">کل پرداخت‌ها</div>
+            <div className="text-xs text-text-muted mt-1">کل پرداخت‌ها</div>
           </div>
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
-            <div className="w-10 h-10 rounded-xl bg-[#ef4444]/10 flex items-center justify-center text-[#ef4444] mb-3">
+          <div className="bg-surface border border-border rounded-3xl p-5">
+            <div className="w-10 h-10 rounded-xl bg-danger/10 flex items-center justify-center text-danger mb-3">
               <TrendingDown size={20} />
             </div>
             <div className="text-xl font-bold">{formatToman(totalFee)}</div>
-            <div className="text-xs text-[#71717a] mt-1">کمیسیون‌ها</div>
+            <div className="text-xs text-text-muted mt-1">کمیسیون‌ها</div>
           </div>
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
-            <div className="w-10 h-10 rounded-xl bg-[#3b82f6]/10 flex items-center justify-center text-[#3b82f6] mb-3">
+          <div className="bg-surface border border-border rounded-3xl p-5">
+            <div className="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center text-accent mb-3">
               <DollarSign size={20} />
             </div>
             <div className="text-xl font-bold">{formatToman(totalNet)}</div>
-            <div className="text-xs text-[#71717a] mt-1">خالص (پلتفرم)</div>
+            <div className="text-xs text-text-muted mt-1">خالص (پلتفرم)</div>
           </div>
         </div>
 
         {/* Filters */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-surface border border-border rounded-3xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
           <Input
             placeholder="جستجوی کاربر یا درخواست..."
             value={search}
@@ -160,23 +157,21 @@ export default function AdminFinanceReportsPage() {
         </div>
 
         {/* Table */}
-        {loading ? (
-          <Skeleton className="h-64 w-full rounded-3xl" />
-        ) : reports.length === 0 ? (
-          <div className="text-center text-[#a1a1aa]">هیچ تراکنشی یافت نشد</div>
+        {reports.length === 0 ? (
+          <div className="text-center text-text-secondary">هیچ تراکنشی یافت نشد</div>
         ) : (
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl overflow-hidden">
+          <div className="bg-surface border border-border rounded-3xl overflow-hidden">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-[#27272a]">
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">تاریخ</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">نوع</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">مبلغ</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">کارمزد</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">خالص</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">کاربر</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">درخواست</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">وضعیت</th>
+                <tr className="border-b border-border">
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">تاریخ</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">نوع</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">مبلغ</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">کارمزد</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">خالص</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">کاربر</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">درخواست</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">وضعیت</th>
                 </tr>
               </thead>
               <tbody>
@@ -184,7 +179,7 @@ export default function AdminFinanceReportsPage() {
                   const meta = typeMap[r.type];
                   const status = statusMap[r.status] || { label: r.status, variant: "default" as const };
                   return (
-                    <tr key={r.id} className="border-b border-[#27272a] hover:bg-[#1c1c1f]">
+                    <tr key={r.id} className="border-b border-border hover:bg-[#1c1c1f]">
                       <td className="px-4 py-3">{formatJalaliDate(r.date)}</td>
                       <td className={meta.color}>{meta.label}</td>
                       <td className="px-4 py-3">{formatToman(r.amount)}</td>

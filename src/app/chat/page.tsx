@@ -6,7 +6,9 @@ import { ArrowRight, Send, Paperclip, Search, MessageSquare, Phone, MoreVertical
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { ToastContainer } from "@/components/ui/Toast";
+import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { authHeaders } from "@/components/auth/session";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { formatJalaliDate, formatJalaliTime } from "@/core/utils/jalali";
 
 interface Conversation {
@@ -37,48 +39,53 @@ export default function ChatWorkspace() {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
-  const [currentUser, setCurrentUser] = useState<{ id?: string; firstName?: string }>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const session = useCurrentUser();
+  // Derived from the shared session store (same shape as the old local state).
+  const currentUser = { id: session.user?.id, firstName: session.user?.firstName };
 
   useEffect(() => {
-    const stored = localStorage.getItem("karixo_user");
-    if (stored) setCurrentUser(JSON.parse(stored));
-    fetchConversations();
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/chat/conversations", { headers: authHeaders() });
+        const data = await res.json();
+        if (!active) return;
+        if (data.success) {
+          setConversations(data.data);
+          if (data.data.length > 0) setActiveId(data.data[0].id);
+        }
+      } catch {
+        /* silent */
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
-    if (activeId) fetchMessages(activeId);
+    if (!activeId) return;
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch(`/api/chat/messages?conversationId=${activeId}`, { headers: authHeaders() });
+        const data = await res.json();
+        if (active && data.success) setMessages(data.data);
+      } catch {
+        /* silent */
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, [activeId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
-
-  const fetchConversations = async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/chat/conversations");
-      const data = await res.json();
-      if (data.success) {
-        setConversations(data.data);
-        if (data.data.length > 0) setActiveId(data.data[0].id);
-      }
-    } catch {
-      /* silent */
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchMessages = async (convId: string) => {
-    try {
-      const res = await fetch(`/api/chat/messages?conversationId=${convId}`);
-      const data = await res.json();
-      if (data.success) setMessages(data.data);
-    } catch {
-      /* silent */
-    }
-  };
 
   const handleSend = async () => {
     if (!newMessage.trim() || !activeId) return;
@@ -93,15 +100,24 @@ export default function ChatWorkspace() {
     setMessages((prev) => [...prev, optimistic]);
     setNewMessage("");
     try {
-      await fetch("/api/chat/messages", {
+      const res = await fetch("/api/chat/messages", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({
           conversationId: activeId,
           content: optimistic.content,
-          senderId: currentUser.id || "usr_client_1",
         }),
       });
+      if (!res.ok) {
+        // Roll back the optimistic message and surface the real error
+        // (e.g. 401 unauthenticated / 403 not a conversation participant).
+        const data = await res.json().catch(() => null);
+        setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
+        showToast("error", data?.message || "خطا در ارسال پیام");
+      }
+    } catch {
+      setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
+      showToast("error", "خطا در ارتباط با سرور");
     } finally {
       setSending(false);
     }
@@ -123,17 +139,17 @@ export default function ChatWorkspace() {
   };
 
   return (
-    <div className="h-screen flex flex-col bg-[#09090b] overflow-hidden">
+    <div className="h-screen flex flex-col bg-bg overflow-hidden">
       <ToastContainer />
 
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] shrink-0">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface shrink-0">
         <div className="px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/client/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/client/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold text-sm flex items-center gap-2">
               <MessageSquare size={16} />
               پیام‌ها
@@ -144,38 +160,38 @@ export default function ChatWorkspace() {
 
       <div className="flex-1 flex overflow-hidden">
         {/* Conversation list */}
-        <aside className={`${activeId ? "hidden md:flex" : "flex"} flex-col w-full md:w-80 border-l border-[#18181b] shrink-0`}>
-          <div className="p-4 border-b border-[#18181b]">
+        <aside className={`${activeId ? "hidden md:flex" : "flex"} flex-col w-full md:w-80 border-l border-surface shrink-0`}>
+          <div className="p-4 border-b border-surface">
             <div className="relative">
-              <Search size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#71717a]" />
+              <Search size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="جستجوی مکالمات..."
-                className="w-full bg-[#18181b] border border-[#27272a] rounded-xl pr-9 pl-3 py-2 text-sm outline-none focus:border-[#3b82f6]"
+                className="w-full bg-surface border border-border rounded-xl pr-9 pl-3 py-2 text-sm outline-none focus:border-accent"
               />
             </div>
           </div>
 
           <div className="flex-1 overflow-y-auto">
             {loading ? (
-              <div className="p-4 text-center text-sm text-[#71717a]">در حال بارگذاری...</div>
+              <div className="p-4 text-center text-sm text-text-muted">در حال بارگذاری...</div>
             ) : filteredConvs.length === 0 ? (
-              <EmptyState icon="💬" title="مکالمه‌ای یافت نشد" />
+              <EmptyState icon={<MessageSquare size={40} />} title="مکالمه‌ای یافت نشد" />
             ) : (
               filteredConvs.map((conv) => (
                 <button
                   key={conv.id}
                   onClick={() => setActiveId(conv.id)}
-                  className={`w-full flex items-start gap-3 p-4 text-right border-b border-[#18181b] transition-colors
-                    ${activeId === conv.id ? "bg-[#18181b]" : "hover:bg-[#18181b]/60"}`}
+                  className={`w-full flex items-start gap-3 p-4 text-right border-b border-surface transition-colors
+                    ${activeId === conv.id ? "bg-surface" : "hover:bg-surface/60"}`}
                 >
                   <div className="relative shrink-0">
-                    <div className="w-11 h-11 rounded-full bg-[#3b82f6]/20 flex items-center justify-center text-[#3b82f6] font-bold">
+                    <div className="w-11 h-11 rounded-full bg-accent/20 flex items-center justify-center text-accent font-bold">
                       {conv.participantName[0]}
                     </div>
                     {conv.unreadCount > 0 && (
-                      <span className="absolute -top-1 -left-1 w-5 h-5 rounded-full bg-[#ef4444] text-white text-[10px] font-bold flex items-center justify-center">
+                      <span className="absolute -top-1 -left-1 w-5 h-5 rounded-full bg-danger text-white text-[10px] font-bold flex items-center justify-center">
                         {conv.unreadCount.toLocaleString("fa-IR")}
                       </span>
                     )}
@@ -183,11 +199,11 @@ export default function ChatWorkspace() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between mb-0.5">
                       <span className="font-bold text-sm truncate">{conv.participantName}</span>
-                      <span className="text-[10px] text-[#71717a] shrink-0 mr-2">
+                      <span className="text-[10px] text-text-muted shrink-0 mr-2">
                         {formatTime(conv.lastMessageAt)}
                       </span>
                     </div>
-                    <p className="text-xs text-[#a1a1aa] truncate">{conv.lastMessagePreview}</p>
+                    <p className="text-xs text-text-secondary truncate">{conv.lastMessagePreview}</p>
                     {conv.relatedRequestTitle && (
                       <Badge variant="default" size="sm" className="mt-1.5">
                         {conv.relatedRequestTitle}
@@ -204,8 +220,7 @@ export default function ChatWorkspace() {
         <main className={`${activeId ? "flex" : "hidden md:flex"} flex-col flex-1 min-w-0`}>
           {!activeConv ? (
             <div className="flex-1 flex items-center justify-center">
-              <EmptyState
-                icon="💬"
+              <EmptyState icon={<MessageSquare size={40} />}
                 title="مکالمه‌ای انتخاب نشده"
                 description="یک مکالمه از لیست کناری انتخاب کنید"
               />
@@ -213,29 +228,29 @@ export default function ChatWorkspace() {
           ) : (
             <>
               {/* Chat header */}
-              <div className="flex items-center justify-between px-4 py-3 border-b border-[#18181b] bg-[#09090b]">
+              <div className="flex items-center justify-between px-4 py-3 border-b border-surface bg-bg">
                 <div className="flex items-center gap-3">
                   <button
                     onClick={() => setActiveId(null)}
-                    className="md:hidden p-1.5 rounded-lg hover:bg-[#18181b]"
+                    className="md:hidden p-1.5 rounded-lg hover:bg-surface"
                   >
                     <ArrowRight size={18} />
                   </button>
-                  <div className="w-10 h-10 rounded-full bg-[#3b82f6]/20 flex items-center justify-center text-[#3b82f6] font-bold">
+                  <div className="w-10 h-10 rounded-full bg-accent/20 flex items-center justify-center text-accent font-bold">
                     {activeConv.participantName[0]}
                   </div>
                   <div>
                     <div className="font-bold text-sm">{activeConv.participantName}</div>
-                    <div className="text-xs text-[#71717a]">
+                    <div className="text-xs text-text-muted">
                       {activeConv.participantRole === "specialist" ? "متخصص" : "مشتری"} • آنلاین
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
-                  <button className="p-2 rounded-xl hover:bg-[#18181b] text-[#a1a1aa]">
+                  <button className="p-2 rounded-xl hover:bg-surface text-text-secondary">
                     <Phone size={18} />
                   </button>
-                  <button className="p-2 rounded-xl hover:bg-[#18181b] text-[#a1a1aa]">
+                  <button className="p-2 rounded-xl hover:bg-surface text-text-secondary">
                     <MoreVertical size={18} />
                   </button>
                 </div>
@@ -250,8 +265,8 @@ export default function ChatWorkspace() {
                       <div
                         className={`max-w-[75%] rounded-2xl px-4 py-2.5 ${
                           isMine
-                            ? "bg-[#3b82f6] text-white rounded-tl-md"
-                            : "bg-[#18181b] border border-[#27272a] rounded-tr-md"
+                            ? "bg-accent text-white rounded-tl-md"
+                            : "bg-surface border border-border rounded-tr-md"
                         }`}
                       >
                         <p className="text-sm leading-relaxed">{msg.content}</p>
@@ -269,9 +284,9 @@ export default function ChatWorkspace() {
               </div>
 
               {/* Input */}
-              <div className="border-t border-[#18181b] p-4 bg-[#09090b]">
+              <div className="border-t border-surface p-4 bg-bg">
                 <div className="flex items-end gap-2">
-                  <button className="p-2.5 rounded-xl hover:bg-[#18181b] text-[#a1a1aa] shrink-0">
+                  <button className="p-2.5 rounded-xl hover:bg-surface text-text-secondary shrink-0">
                     <Paperclip size={18} />
                   </button>
                   <textarea
@@ -285,7 +300,7 @@ export default function ChatWorkspace() {
                     }}
                     rows={1}
                     placeholder="پیام خود را بنویسید..."
-                    className="flex-1 bg-[#18181b] border border-[#27272a] rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#3b82f6] resize-none max-h-32"
+                    className="flex-1 bg-surface border border-border rounded-xl px-4 py-2.5 text-sm outline-none focus:border-accent resize-none max-h-32"
                   />
                   <Button onClick={handleSend} loading={sending} disabled={!newMessage.trim()} size="md">
                     <Send size={16} />

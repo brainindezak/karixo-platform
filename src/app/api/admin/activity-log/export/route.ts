@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../../../_lib/authorization";
 import { desc } from "drizzle-orm";
 import { db } from "@/db";
 import { adminActivityLogs } from "@/db/schema";
@@ -17,7 +18,10 @@ const MODULE_LABELS: Record<string, string> = {
 };
 
 /** Streams the staff activity log as a Persian-friendly CSV (Excel-safe). */
-export async function GET() {
+export async function GET(req: NextRequest, ) {
+  const auth = await requireStaffAccess(req, "audit.view");
+  if (!auth.ok) return auth.res;
+
   const rows = await db
     .select()
     .from(adminActivityLogs)

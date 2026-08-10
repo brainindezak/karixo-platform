@@ -3,6 +3,8 @@
 import { useState, useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { authHeaders } from "@/components/auth/session";
 import {
   ArrowRight,
   MapPin,
@@ -36,6 +38,7 @@ interface OpportunityData {
 export default function OpportunityDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
+  const { user } = useCurrentUser();
 
   const [opportunity, setOpportunity] = useState<OpportunityData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -47,7 +50,7 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
   });
 
   useEffect(() => {
-    fetch(`/api/requests/${id}`)
+    fetch(`/api/requests/${id}`, { headers: authHeaders() })
       .then((r) => r.json())
       .then((data) => {
         if (data.success) setOpportunity(data.data);
@@ -66,13 +69,13 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
     try {
       const res = await fetch("/api/offers", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({
           requestId: id,
           price: Number(offer.price),
           estimatedDays: Number(offer.estimatedDays) || 1,
           description: offer.description,
-          specialistName: "حسین رضایی",
+          specialistName: user?.firstName ? `${user.firstName} ${user.lastName || ""}`.trim() : "متخصص",
           specialistRating: 4.7,
         }),
       });
@@ -92,17 +95,17 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#09090b] flex items-center justify-center">
-        <div className="text-[#a1a1aa]">در حال بارگذاری...</div>
+      <div className="min-h-screen bg-bg flex items-center justify-center">
+        <div className="text-text-secondary">در حال بارگذاری...</div>
       </div>
     );
   }
 
   if (!opportunity) {
     return (
-      <div className="min-h-screen bg-[#09090b] flex items-center justify-center flex-col gap-4">
+      <div className="min-h-screen bg-bg flex items-center justify-center flex-col gap-4">
         <span className="text-6xl">❌</span>
-        <p className="text-[#a1a1aa]">فرصت یافت نشد</p>
+        <p className="text-text-secondary">فرصت یافت نشد</p>
         <Link href="/specialist/dashboard">
           <Button>بازگشت به داشبورد</Button>
         </Link>
@@ -111,12 +114,12 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
   }
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
+    <div className="min-h-screen bg-bg">
       <ToastContainer />
 
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -128,66 +131,66 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Details */}
         <div className="lg:col-span-2 space-y-6">
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+          <div className="bg-surface border border-border rounded-3xl p-6">
             <div className="flex items-center gap-2 flex-wrap mb-3">
               <Badge variant="info">{opportunity.categoryName}</Badge>
               {opportunity.isUrgent && <Badge variant="danger">فوری</Badge>}
               <Badge variant="default">{opportunity.offerCount.toLocaleString("fa-IR")} پیشنهاد دیگر</Badge>
             </div>
             <h1 className="text-xl font-bold mb-3">{opportunity.title}</h1>
-            <p className="text-sm text-[#a1a1aa] leading-relaxed">{opportunity.description}</p>
+            <p className="text-sm text-text-secondary leading-relaxed">{opportunity.description}</p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6 pt-6 border-t border-[#27272a]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6 pt-6 border-t border-border">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#09090b] flex items-center justify-center text-[#3b82f6]">
+                <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-accent">
                   <MapPin size={18} />
                 </div>
                 <div>
-                  <div className="text-xs text-[#71717a]">موقعیت</div>
+                  <div className="text-xs text-text-muted">موقعیت</div>
                   <div className="text-sm font-medium">
                     {opportunity.provinceName} {opportunity.cityName && `- ${opportunity.cityName}`}
                   </div>
                 </div>
               </div>
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#09090b] flex items-center justify-center text-[#22c55e]">
+                <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-success">
                   <DollarSign size={18} />
                 </div>
                 <div>
-                  <div className="text-xs text-[#71717a]">بودجه پیشنهادی</div>
+                  <div className="text-xs text-text-muted">بودجه پیشنهادی</div>
                   <div className="text-sm font-medium">
                     {opportunity.budgetMin?.toLocaleString("fa-IR")} - {opportunity.budgetMax?.toLocaleString("fa-IR")} تومان
                   </div>
                 </div>
               </div>
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#09090b] flex items-center justify-center text-[#f59e0b]">
+                <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-warning">
                   <Clock size={18} />
                 </div>
                 <div>
-                  <div className="text-xs text-[#71717a]">تاریخ ثبت</div>
+                  <div className="text-xs text-text-muted">تاریخ ثبت</div>
                   <div className="text-sm font-medium">
                     {formatJalaliDate(opportunity.createdAt)}
                   </div>
                 </div>
               </div>
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#f59e0b]/10 flex items-center justify-center text-[#f59e0b]">
+                <div className="w-10 h-10 rounded-xl bg-warning/10 flex items-center justify-center text-warning">
                   <Lock size={18} />
                 </div>
                 <div>
-                  <div className="text-xs text-[#71717a]">اطلاعات تماس</div>
-                  <div className="text-sm font-medium text-[#71717a]">پس از پذیرش پیشنهاد</div>
+                  <div className="text-xs text-text-muted">اطلاعات تماس</div>
+                  <div className="text-sm font-medium text-text-muted">پس از پذیرش پیشنهاد</div>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="bg-[#3b82f6]/10 border border-[#3b82f6]/20 rounded-3xl p-5">
+          <div className="bg-accent/10 border border-accent/20 rounded-3xl p-5">
             <div className="flex items-start gap-3">
-              <AlertCircle size={20} className="text-[#3b82f6] shrink-0 mt-0.5" />
-              <div className="text-sm text-[#a1a1aa]">
-                <p className="font-medium text-[#fafafa] mb-1">راهنمای ثبت پیشنهاد موفق</p>
+              <AlertCircle size={20} className="text-accent shrink-0 mt-0.5" />
+              <div className="text-sm text-text-secondary">
+                <p className="font-medium text-text mb-1">راهنمای ثبت پیشنهاد موفق</p>
                 <ul className="space-y-1 text-xs">
                   <li>✓ قیمت رقابتی و متناسب با بودجه مشتری پیشنهاد دهید</li>
                   <li>✓ توضیحات شامل: کیفیت خدمات، گارانتی، و ابزار مورد استفاده</li>
@@ -201,7 +204,7 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
 
         {/* Offer Form */}
         <div className="lg:sticky lg:top-24 h-fit">
-          <form onSubmit={handleSubmit} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 space-y-4">
+          <form onSubmit={handleSubmit} className="bg-surface border border-border rounded-3xl p-6 space-y-4">
             <h3 className="font-bold text-lg mb-2">ثبت پیشنهاد</h3>
 
             <Input
@@ -225,15 +228,15 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
             />
 
             <div>
-              <label className="block text-sm font-medium text-[#a1a1aa] mb-1.5">
-                توضیحات پیشنهاد <span className="text-[#ef4444]">*</span>
+              <label className="block text-sm font-medium text-text-secondary mb-1.5">
+                توضیحات پیشنهاد <span className="text-danger">*</span>
               </label>
               <textarea
                 value={offer.description}
                 onChange={(e) => setOffer({ ...offer, description: e.target.value })}
                 rows={5}
                 placeholder="توضیح دهید چه خدماتی ارائه می‌دهید، چه گارانتی می‌دهید، و چرا مشتری باید شما را انتخاب کند..."
-                className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-4 py-3 text-sm outline-none focus:border-[#3b82f6] resize-none"
+                className="w-full bg-bg border border-border rounded-xl px-4 py-3 text-sm outline-none focus:border-accent resize-none"
                 required
               />
             </div>
@@ -243,7 +246,7 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
               ارسال پیشنهاد
             </Button>
 
-            <p className="text-xs text-[#71717a] text-center">
+            <p className="text-xs text-text-muted text-center">
               با ارسال پیشنهاد، قوانین کاریکسو را می‌پذیرید
             </p>
           </form>

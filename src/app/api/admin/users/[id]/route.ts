@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../../../_lib/authorization";
 import type { Role } from "@/core/auth/rbac";
 
 interface AdminUser {
@@ -96,10 +97,11 @@ const USERS: Record<string, AdminUser> = {
   },
 };
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }
 ) {
+  const auth = await requireStaffAccess(req, "admin.users.view");
+  if (!auth.ok) return auth.res;
+
   const { id } = await params;
   const user = USERS[id];
   if (!user) {
@@ -108,10 +110,11 @@ export async function GET(
   return NextResponse.json({ success: true, data: user });
 }
 
-export async function PATCH(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }
 ) {
+  const auth = await requireStaffAccess(req, "admin.users.view");
+  if (!auth.ok) return auth.res;
+
   const { id } = await params;
   const body = await req.json();
   const user = USERS[id];

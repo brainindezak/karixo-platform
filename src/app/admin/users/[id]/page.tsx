@@ -2,7 +2,7 @@
 
 import { useState, useEffect, use } from "react";
 import Link from "next/link";
-import { ArrowRight, Ban, CheckCircle, Shield, Save } from "lucide-react";
+import { ArrowRight, Ban, CheckCircle, Shield, Save, Search } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { SearchPicker } from "@/components/ui/SearchPicker";
@@ -107,7 +107,7 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#09090b] p-6 max-w-4xl mx-auto">
+      <div className="min-h-screen bg-bg p-6 max-w-4xl mx-auto">
         <Skeleton className="h-40 w-full rounded-3xl mb-6" />
         <Skeleton className="h-64 w-full rounded-3xl" />
       </div>
@@ -116,19 +116,19 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-[#09090b] flex items-center justify-center flex-col gap-4">
-        <span className="text-6xl">🔍</span>
-        <p className="text-[#a1a1aa]">کاربر یافت نشد</p>
+      <div className="min-h-screen bg-bg flex items-center justify-center flex-col gap-4">
+        <Search size={48} className="text-text-muted" aria-hidden="true" />
+        <p className="text-text-secondary">کاربر یافت نشد</p>
         <Link href="/admin/users"><Button>بازگشت</Button></Link>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/admin/users" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/admin/users" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -139,9 +139,9 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {/* Profile header */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+        <div className="bg-surface border border-border rounded-3xl p-6">
           <div className="flex flex-col sm:flex-row items-center gap-5">
-            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#3b82f6] to-[#1d4ed8] flex items-center justify-center text-white text-2xl font-bold shrink-0">
+            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-accent to-[#1d4ed8] flex items-center justify-center text-white text-2xl font-bold shrink-0">
               {user.firstName[0]}
             </div>
             <div className="flex-1 text-center sm:text-right">
@@ -152,8 +152,8 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
                 </Badge>
                 <Badge variant="info">{roleLabels[user.role]}</Badge>
               </div>
-              <p className="text-sm text-[#71717a] font-mono" dir="ltr">{user.phone}</p>
-              <p className="text-xs text-[#52525b] mt-1">آخرین ورود: {formatRelativeTime(user.lastLoginAt)}</p>
+              <p className="text-sm text-text-muted font-mono" dir="ltr">{user.phone}</p>
+              <p className="text-xs text-text-faint mt-1">آخرین ورود: {formatRelativeTime(user.lastLoginAt)}</p>
             </div>
             <Button
               variant={user.isActive ? "danger" : "success"}
@@ -166,24 +166,24 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
 
         {/* Stats */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
-            <div className="text-xs text-[#71717a] mb-1">تاریخ ثبت‌نام</div>
+          <div className="bg-surface border border-border rounded-3xl p-5">
+            <div className="text-xs text-text-muted mb-1">تاریخ ثبت‌نام</div>
             <div className="font-bold">{user.registeredAt}</div>
           </div>
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
-            <div className="text-xs text-[#71717a] mb-1">تعداد درخواست‌ها</div>
+          <div className="bg-surface border border-border rounded-3xl p-5">
+            <div className="text-xs text-text-muted mb-1">تعداد درخواست‌ها</div>
             <div className="font-bold">{user.totalRequests.toLocaleString("fa-IR")}</div>
           </div>
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
-            <div className="text-xs text-[#71717a] mb-1">مجموع پرداخت</div>
-            <div className="font-bold text-[#22c55e]">{formatToman(user.totalSpent)}</div>
+          <div className="bg-surface border border-border rounded-3xl p-5">
+            <div className="text-xs text-text-muted mb-1">مجموع پرداخت</div>
+            <div className="font-bold text-success">{formatToman(user.totalSpent)}</div>
           </div>
         </div>
 
         {/* Role management */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+        <div className="bg-surface border border-border rounded-3xl p-6">
           <div className="flex items-center gap-2 mb-4">
-            <Shield size={18} className="text-[#3b82f6]" />
+            <Shield size={18} className="text-accent" />
             <h3 className="font-bold">تغییر نقش کاربری</h3>
           </div>
           <div className="max-w-sm">
@@ -201,7 +201,7 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
               ذخیره تغییر نقش
             </Button>
           </div>
-          <p className="text-xs text-[#71717a] mt-3 leading-relaxed">
+          <p className="text-xs text-text-muted mt-3 leading-relaxed">
             تغییر نقش بلافاصله روی دسترسی‌های کاربر (RBAC) اثر می‌گذارد و در گزارش حسابرسی ثبت می‌شود.
           </p>
         </div>
