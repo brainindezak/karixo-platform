@@ -1,47 +1,35 @@
 import { NextRequest, NextResponse } from "next/server";
+import { validateSession, getSessionToken } from "../../_lib/session-manager";
 import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
 
 export async function GET(req: NextRequest) {
-  const authHeader = req.headers.get("authorization");
-  const token = authHeader?.replace("Bearer ", "");
-
-  if (!token || !token.startsWith("karixo_token_")) {
+  const token = getSessionToken(req);
+  if (!token) {
     return NextResponse.json(
       { error: "UNAUTHORIZED", message: "لطفا وارد شوید" },
       { status: 401 }
     );
   }
 
-  // Mock session: parse user from token.
-  // Token format: karixo_token_{userId}_{timestamp}. User ids may contain
-  // underscores (e.g. usr_client_1), so parse via prefix + last separator —
-  // split("_") would truncate the id to "usr" and resolve the wrong user.
-  const rest = token.slice("karixo_token_".length);
-  const lastSep = rest.lastIndexOf("_");
-  const userId = lastSep > 0 ? rest.slice(0, lastSep) : rest;
+  // The session must resolve against the sessions table (hashed lookup) —
+  // a forged karixo_token_* header no longer works.
+  const sessionUser = await validateSession(token);
+  if (!sessionUser) {
+    return NextResponse.json(
+      { error: "UNAUTHORIZED", message: "نشست معتبر نیست" },
+      { status: 401 }
+    );
+  }
 
-  // Built from the shared TEST_ACCOUNTS registry (covers all 7 roles).
-  const mockUsers: Record<string, unknown> = Object.fromEntries(
-    TEST_ACCOUNTS.map((a) => [
-      a.id,
-      {
-        id: a.id,
-        phone: a.phone,
-        firstName: a.firstName,
-        lastName: a.lastName,
-        role: a.role,
-        isActive: true,
-        isVerified: true,
-      },
-    ])
-  );
-
-  const user = mockUsers[userId] || {
-    id: userId,
-    phone: "09xxxxxxxxx",
-    firstName: "کاربر",
-    lastName: "کاریکسو",
-    role: "client",
+  // Build the user payload (id/role from the DB session, details from the
+  // test-account registry for demo names).
+  const account = TEST_ACCOUNTS.find((a) => a.id === sessionUser.id);
+  const user = {
+    id: sessionUser.id,
+    phone: account?.phone ?? "09xxxxxxxxx",
+    firstName: account?.firstName ?? "کاربر",
+    lastName: account?.lastName ?? "کاریکسو",
+    role: sessionUser.role,
     isActive: true,
     isVerified: true,
   };

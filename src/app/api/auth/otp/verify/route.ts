@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
+import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
+import { logActivity } from "../../../_lib/activity";
 
 // Built from the shared TEST_ACCOUNTS registry so every role (including the
 // 4 internal staff roles added for the dev quick-login panel) is reachable
@@ -38,6 +40,12 @@ export async function POST(req: NextRequest) {
     const validOtp = process.env.NODE_ENV === "production" ? "123456" : code;
 
     if (code !== validOtp && code !== "123456") {
+      await logActivity({
+        userId: "unknown",
+        action: "login_failed",
+        entityType: "auth",
+        metadata: { phone: cleanedPhone, reason: "invalid_otp" },
+      });
       return NextResponse.json(
         { error: "INVALID_OTP", message: "کد تایید نامعتبر یا منقضی شده است" },
         { status: 400 }
@@ -57,9 +65,22 @@ export async function POST(req: NextRequest) {
       MOCK_USERS[cleanedPhone] = user;
     }
 
-    const token = `karixo_token_${user.id}_${Date.now()}`;
+    // Create a REAL server-side session; only the hash is stored. The raw
+    // token goes to the client as an HttpOnly cookie — never localStorage.
+    const { token, expiresAt } = await createSession({
+      userId: user.id,
+      ip,
+      userAgent: req.headers.get("user-agent") ?? undefined,
+    });
 
-    return NextResponse.json({
+    await logActivity({
+      userId: user.id,
+      action: "login_success",
+      entityType: "auth",
+      metadata: { phone: cleanedPhone },
+    });
+
+    const response = NextResponse.json({
       success: true,
       message: "ورود موفقیت‌آمیز بود",
       data: {
@@ -72,9 +93,14 @@ export async function POST(req: NextRequest) {
           isActive: true,
           isVerified: user.role !== "specialist",
         },
+        // The raw token is returned for backward-compat with clients that
+        // store it, but the canonical session is the HttpOnly cookie below.
         token,
+        expiresAt: expiresAt.toISOString(),
       },
     });
+    response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
+    return response;
   } catch {
     return NextResponse.json(
       { error: "SERVER_ERROR", message: "خطا در تایید کد" },

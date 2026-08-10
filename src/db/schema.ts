@@ -804,6 +804,37 @@ export const userActivityLogs = pgTable(
   ]
 );
 
+// ─── AUTH SESSIONS ─────────────────────────────────────────────────────────
+// Server-side session store. Only a SHA-256 hash of the session token is
+// persisted — raw tokens are never stored. Sessions have an expiry, support
+// revocation (logout / forced logout), rotation and last-used tracking.
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: varchar("token_hash", { length: 64 }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    ipAddress: varchar("ip_address", { length: 50 }),
+    userAgent: text("user_agent"),
+  },
+  (table) => [
+    uniqueIndex("idx_sessions_token_hash_unique").on(table.tokenHash),
+    index("idx_sessions_user_id").on(table.userId),
+    index("idx_sessions_expires_at").on(table.expiresAt),
+  ]
+);
+
 // ─── SYSTEM SETTINGS ────────────────────────────────────────────────────────
 
 export const systemSettings = pgTable("system_settings", {

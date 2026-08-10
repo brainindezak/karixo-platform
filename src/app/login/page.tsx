@@ -102,7 +102,7 @@ function LoginForm() {
       });
       const data = await res.json();
       if (res.ok && data.data?.token) {
-        localStorage.setItem("karixo_token", data.data.token);
+        // Session is an HttpOnly cookie — the raw token is never stored client-side.
         localStorage.setItem("karixo_user", JSON.stringify(data.data.user));
         broadcastAuthChange();
         showToast("success", "خوش آمدید!");

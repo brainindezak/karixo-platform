@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const body = await req.json();
 
-  const caller = getCaller(req);
+  const caller = await getCaller(req);
   if (!caller) {
     return NextResponse.json(
       { error: "UNAUTHORIZED", message: "لطفا وارد شوید" },

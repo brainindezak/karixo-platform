@@ -33,7 +33,7 @@ export interface CallerUser {
 export async function requireCallerUser(
   req: NextRequest
 ): Promise<{ ok: true; callerUser: CallerUser } | { ok: false; res: NextResponse }> {
-  const caller = getCaller(req);
+  const caller = await getCaller(req);
   if (!caller) {
     return {
       ok: false,

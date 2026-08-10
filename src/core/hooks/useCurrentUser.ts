@@ -39,6 +39,8 @@ export function useCurrentUser(): CurrentUserState {
 
   const logout = useCallback(() => {
     if (typeof window === "undefined") return;
+    // Revoke the server-side session (cookie) and clear the local identity.
+    fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
     window.localStorage.removeItem(TOKEN_KEY);
     window.localStorage.removeItem(STORAGE_KEY);
     // Notify the shared store (same-tab subscribers update immediately).

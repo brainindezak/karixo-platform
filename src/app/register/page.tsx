@@ -79,7 +79,7 @@ function RegisterForm() {
       });
       const data = await res.json();
       if (res.ok && data.data?.token) {
-        localStorage.setItem("karixo_token", data.data.token);
+        // Session is an HttpOnly cookie — the raw token is never stored client-side.
         localStorage.setItem(
           "karixo_user",
           JSON.stringify({ ...data.data.user, firstName: form.firstName, lastName: form.lastName, role })

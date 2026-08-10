@@ -37,7 +37,6 @@ export interface SessionSnapshot {
 }
 
 const STORAGE_KEY = "karixo_user";
-const TOKEN_KEY = "karixo_token";
 export const SYNC_EVENT = "karixo:auth-change";
 
 /** Deterministic server snapshot: anonymous, unresolved. */
@@ -74,8 +73,10 @@ function parseUser(raw: string | null): SessionUser | null {
 /** Re-reads storage. Returns true only when the session actually changed. */
 function refreshCache(): boolean {
   if (typeof window === "undefined") return false;
-  const token = window.localStorage.getItem(TOKEN_KEY);
-  const raw = token ? window.localStorage.getItem(STORAGE_KEY) : null;
+  // The HttpOnly cookie is the authoritative credential; karixo_user only
+  // carries the UI identity. Presence of a stored user implies an active
+  // session (the server re-validates on every API call).
+  const raw = window.localStorage.getItem(STORAGE_KEY);
   if (raw === cachedRaw) return false;
   cachedRaw = raw;
   cachedUser = parseUser(raw);
