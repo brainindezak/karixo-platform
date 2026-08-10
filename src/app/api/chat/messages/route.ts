@@ -1,83 +1,199 @@
 import { NextRequest, NextResponse } from "next/server";
-import { MOCK_CONVERSATIONS } from "../conversations/route";
-import { getCaller } from "../../_lib/session";
+import { asc, eq, or } from "drizzle-orm";
+import { db } from "@/db";
+import { conversations, messages, specialistProfiles } from "@/db/schema";
+import { requireCallerUser } from "../../_lib/slice";
+import { createNotification } from "../../_lib/notify";
+import { logActivity } from "../../_lib/activity";
 
-const MOCK_MESSAGES: Record<string, Array<{ id: string; senderId: string; content: string; createdAt: string; isRead: boolean }>> = {
-  conv_001: [
-    { id: "m1", senderId: "usr_specialist_1", content: "سلام، درخواست شما رو دیدم. چند سوال دارم.", createdAt: new Date(Date.now() - 7200000).toISOString(), isRead: true },
-    { id: "m2", senderId: "usr_client_1", content: "سلام، بفرمایید", createdAt: new Date(Date.now() - 7000000).toISOString(), isRead: true },
-    { id: "m3", senderId: "usr_specialist_1", content: "کولر شما چند سال کار کرده؟", createdAt: new Date(Date.now() - 6900000).toISOString(), isRead: true },
-    { id: "m4", senderId: "usr_client_1", content: "حدود ۵ سال میشه", createdAt: new Date(Date.now() - 6800000).toISOString(), isRead: true },
-    { id: "m5", senderId: "usr_specialist_1", content: "خب، احتمالا نیاز به شارژ گاز و سرویس کامل داره. ۳۵۰ تومن تمام شده و ۶ ماه گارانتی دارم", createdAt: new Date(Date.now() - 6700000).toISOString(), isRead: true },
-    { id: "m6", senderId: "usr_client_1", content: "خیلی خوبه. کی می‌تونید بیایید؟", createdAt: new Date(Date.now() - 900000).toISOString(), isRead: true },
-    { id: "m7", senderId: "usr_specialist_1", content: "بله، فردا ساعت ۱۰ صبح خدمتتون میرسم", createdAt: new Date(Date.now() - 300000).toISOString(), isRead: false },
-  ],
-  conv_002: [
-    { id: "m8", senderId: "usr_spc_2", content: "سلام، متراژ منزل چقدر بود؟", createdAt: new Date(Date.now() - 10000000).toISOString(), isRead: true },
-    { id: "m9", senderId: "usr_client_1", content: "۱۲۰ متر", createdAt: new Date(Date.now() - 9000000).toISOString(), isRead: true },
-    { id: "m10", senderId: "usr_spc_2", content: "قیمت نهایی چقدر میشه؟", createdAt: new Date(Date.now() - 3600000).toISOString(), isRead: true },
-  ],
-  conv_003: [
-    { id: "m11", senderId: "usr_spc_3", content: "گوشی شما آماده تحویل هست", createdAt: new Date(Date.now() - 172800000).toISOString(), isRead: true },
-    { id: "m12", senderId: "usr_client_1", content: "ممنون، الان میام", createdAt: new Date(Date.now() - 90000000).toISOString(), isRead: true },
-    { id: "m13", senderId: "usr_spc_3", content: "گوشی رو تحویل دادم. با تشکر", createdAt: new Date(Date.now() - 86400000).toISOString(), isRead: true },
-  ],
-};
+export interface MessageOutput {
+  id: string;
+  senderId: string;
+  content: string;
+  createdAt: string;
+  isRead: boolean;
+}
+
+/** Resolves the conversation's counterpart user id for notifications. */
+async function getCounterpartUserId(conversationId: string, callerUserId: string): Promise<string | null> {
+  const [conv] = await db
+    .select()
+    .from(conversations)
+    .where(eq(conversations.id, conversationId))
+    .limit(1);
+  if (!conv) return null;
+  if (conv.customerId === callerUserId) {
+    const [spec] = await db
+      .select({ userId: specialistProfiles.userId })
+      .from(specialistProfiles)
+      .where(eq(specialistProfiles.id, conv.specialistId ?? ""))
+      .limit(1);
+    return spec?.userId ?? null;
+  }
+  return conv.customerId;
+}
 
 export async function GET(req: NextRequest) {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
   const url = new URL(req.url);
   const conversationId = url.searchParams.get("conversationId");
   if (!conversationId) {
     return NextResponse.json({ success: true, data: [] });
   }
-  return NextResponse.json({
-    success: true,
-    data: MOCK_MESSAGES[conversationId] || [],
-  });
-}
 
-export async function POST(req: NextRequest) {
-  const caller = getCaller(req);
-  if (!caller) {
-    return NextResponse.json(
-      { error: "UNAUTHORIZED", message: "لطفا وارد شوید" },
-      { status: 401 }
-    );
-  }
-
-  const { conversationId, content } = await req.json();
-  if (!conversationId || !content || !String(content).trim()) {
-    return NextResponse.json(
-      { error: "VALIDATION_ERROR", message: "شناسه گفتگو و متن پیام الزامی هستند" },
-      { status: 400 }
-    );
-  }
-
-  // A user may only send into a conversation they are a participant of —
-  // a client-supplied senderId/conversationId is never trusted.
-  const conversation = MOCK_CONVERSATIONS.find((c) => c.id === conversationId);
-  if (!conversation) {
+  // Membership check: caller must belong to the conversation.
+  const [conv] = await db
+    .select()
+    .from(conversations)
+    .where(eq(conversations.id, conversationId))
+    .limit(1);
+  if (!conv) {
     return NextResponse.json(
       { error: "NOT_FOUND", message: "گفتگو یافت نشد" },
       { status: 404 }
     );
   }
-  if (!conversation.participantIds.includes(caller.id)) {
+
+  // Resolve the caller's specialist profile id if they are a specialist.
+  let callerProfileId: string | null = null;
+  if (auth.callerUser.user.role === "specialist") {
+    const [profile] = await db
+      .select({ id: specialistProfiles.id })
+      .from(specialistProfiles)
+      .where(eq(specialistProfiles.userId, auth.callerUser.user.id))
+      .limit(1);
+    callerProfileId = profile?.id ?? null;
+  }
+
+  const isCustomer = conv.customerId === auth.callerUser.user.id;
+  const isSpecialist = callerProfileId !== null && conv.specialistId === callerProfileId;
+  if (!isCustomer && !isSpecialist) {
     return NextResponse.json(
       { error: "FORBIDDEN", message: "شما عضو این گفتگو نیستید" },
       { status: 403 }
     );
   }
 
-  const newMsg = {
-    id: `m_${Date.now()}`,
-    // Sender identity always comes from the session, never the body.
-    senderId: caller.id,
-    content: String(content),
-    createdAt: new Date().toISOString(),
-    isRead: false,
-  };
-  if (!MOCK_MESSAGES[conversationId]) MOCK_MESSAGES[conversationId] = [];
-  MOCK_MESSAGES[conversationId].push(newMsg);
-  return NextResponse.json({ success: true, data: newMsg });
+  const rows = await db
+    .select()
+    .from(messages)
+    .where(eq(messages.conversationId, conversationId))
+    .orderBy(asc(messages.createdAt));
+
+  return NextResponse.json({
+    success: true,
+    data: rows.map((m): MessageOutput => ({
+      id: m.id,
+      senderId: m.senderId,
+      content: m.content ?? "",
+      createdAt: m.createdAt.toISOString(),
+      isRead: m.isRead,
+    })),
+  });
+}
+
+export async function POST(req: NextRequest) {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
+  try {
+    const body = await req.json();
+    const conversationId = String(body.conversationId ?? "");
+    const content = String(body.content ?? "").trim();
+
+    if (!conversationId || !content) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "شناسه گفتگو و متن پیام الزامی هستند" },
+        { status: 400 }
+      );
+    }
+
+    // Membership check.
+    const [conv] = await db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, conversationId))
+      .limit(1);
+    if (!conv) {
+      return NextResponse.json(
+        { error: "NOT_FOUND", message: "گفتگو یافت نشد" },
+        { status: 404 }
+      );
+    }
+
+    let callerProfileId: string | null = null;
+    if (auth.callerUser.user.role === "specialist") {
+      const [profile] = await db
+        .select({ id: specialistProfiles.id })
+        .from(specialistProfiles)
+        .where(eq(specialistProfiles.userId, auth.callerUser.user.id))
+        .limit(1);
+      callerProfileId = profile?.id ?? null;
+    }
+    const isCustomer = conv.customerId === auth.callerUser.user.id;
+    const isSpecialist = callerProfileId !== null && conv.specialistId === callerProfileId;
+    if (!isCustomer && !isSpecialist) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: "شما عضو این گفتگو نیستید" },
+        { status: 403 }
+      );
+    }
+
+    const now = new Date();
+    const [msg] = await db
+      .insert(messages)
+      .values({
+        conversationId: conv.id,
+        // Sender identity ALWAYS comes from the session — a body senderId is
+        // never trusted.
+        senderId: auth.callerUser.user.id,
+        content,
+        messageType: "text",
+        createdAt: now,
+      })
+      .returning();
+
+    // Update the conversation preview.
+    await db
+      .update(conversations)
+      .set({ lastMessagePreview: content.slice(0, 120), lastMessageAt: now, updatedAt: now })
+      .where(eq(conversations.id, conv.id));
+
+    // Notify the counterpart + activity log (non-fatal).
+    const counterpart = await getCounterpartUserId(conv.id, auth.callerUser.user.id);
+    if (counterpart && counterpart !== auth.callerUser.user.id) {
+      await createNotification({
+        userId: counterpart,
+        type: "chat",
+        title: "پیام جدید دارید",
+        body: content.slice(0, 100),
+        link: "/chat",
+      });
+    }
+    await logActivity({
+      userId: auth.callerUser.user.id,
+      action: "message_sent",
+      entityType: "conversation",
+      entityId: conv.id,
+      metadata: { conversationId: conv.id },
+    });
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        id: msg.id,
+        senderId: msg.senderId,
+        content: msg.content ?? "",
+        createdAt: msg.createdAt.toISOString(),
+        isRead: msg.isRead,
+      } satisfies MessageOutput,
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "MESSAGE_ERROR", message: "خطا در ارسال پیام" },
+      { status: 400 }
+    );
+  }
 }

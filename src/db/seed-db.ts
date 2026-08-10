@@ -21,6 +21,8 @@ import {
   services,
   requests,
   offers,
+  conversations,
+  messages,
 } from "./schema";
 
 type NewUser = typeof users.$inferInsert;
@@ -225,6 +227,34 @@ async function main() {
   ];
   await db.insert(offers).values(offerRows).onConflictDoNothing();
   console.log(`seeded ${offerRows.length} demo offers`);
+
+  // ── Demo conversations (one per demo request, participants from lifecycle) ──
+  const conversationRows = [
+    { id: "conv_req_001", requestId: "req_001", customerId: "usr_client_1", specialistId: "spc_001", status: "active", participantIds: ["usr_client_1", "usr_specialist_1"] },
+    { id: "conv_req_002", requestId: "req_002", customerId: "usr_client_1", specialistId: "spc_002", status: "active", participantIds: ["usr_client_1", "usr_spc_2"] },
+    { id: "conv_req_003", requestId: "req_003", customerId: "usr_client_1", specialistId: "spc_001", status: "active", participantIds: ["usr_client_1", "usr_specialist_1"] },
+  ];
+  await db.insert(conversations).values(conversationRows).onConflictDoNothing();
+  console.log(`seeded ${conversationRows.length} demo conversations`);
+
+  // ── Demo messages (same content as the former in-memory chat) ──
+  const messageRows = [
+    { conversationId: "conv_req_001", senderId: "usr_specialist_1", content: "سلام، درخواست شما رو دیدم. چند سوال دارم.", isRead: true, createdAt: new Date(Date.now() - 7200000) },
+    { conversationId: "conv_req_001", senderId: "usr_client_1", content: "سلام، بفرمایید", isRead: true, createdAt: new Date(Date.now() - 7000000) },
+    { conversationId: "conv_req_001", senderId: "usr_specialist_1", content: "کولر شما چند سال کار کرده؟", isRead: true, createdAt: new Date(Date.now() - 6900000) },
+    { conversationId: "conv_req_001", senderId: "usr_client_1", content: "حدود ۵ سال میشه", isRead: true, createdAt: new Date(Date.now() - 6800000) },
+    { conversationId: "conv_req_001", senderId: "usr_specialist_1", content: "خب، احتمالا نیاز به شارژ گاز و سرویس کامل داره. ۳۵۰ تومن تمام شده و ۶ ماه گارانتی دارم", isRead: true, createdAt: new Date(Date.now() - 6700000) },
+    { conversationId: "conv_req_001", senderId: "usr_client_1", content: "خیلی خوبه. کی می‌تونید بیایید؟", isRead: true, createdAt: new Date(Date.now() - 900000) },
+    { conversationId: "conv_req_001", senderId: "usr_specialist_1", content: "بله، فردا ساعت ۱۰ صبح خدمتتون میرسم", isRead: false, createdAt: new Date(Date.now() - 300000) },
+    { conversationId: "conv_req_002", senderId: "usr_spc_2", content: "سلام، متراژ منزل چقدر بود؟", isRead: true, createdAt: new Date(Date.now() - 10000000) },
+    { conversationId: "conv_req_002", senderId: "usr_client_1", content: "۱۲۰ متر", isRead: true, createdAt: new Date(Date.now() - 9000000) },
+    { conversationId: "conv_req_002", senderId: "usr_spc_2", content: "قیمت نهایی چقدر میشه؟", isRead: true, createdAt: new Date(Date.now() - 3600000) },
+    { conversationId: "conv_req_003", senderId: "usr_specialist_1", content: "گوشی شما آماده تحویل هست", isRead: true, createdAt: new Date(Date.now() - 172800000) },
+    { conversationId: "conv_req_003", senderId: "usr_client_1", content: "ممنون، الان میام", isRead: true, createdAt: new Date(Date.now() - 90000000) },
+    { conversationId: "conv_req_003", senderId: "usr_specialist_1", content: "گوشی رو تحویل دادم. با تشکر", isRead: true, createdAt: new Date(Date.now() - 86400000) },
+  ];
+  await db.insert(messages).values(messageRows).onConflictDoNothing();
+  console.log(`seeded ${messageRows.length} demo messages`);
 
   console.log("DB seed complete.");
   process.exit(0);

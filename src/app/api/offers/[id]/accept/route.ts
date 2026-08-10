@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { offers, requests } from "@/db/schema";
+import { offers, requests, conversations, specialistProfiles, users } from "@/db/schema";
+import { createNotification } from "../../../_lib/notify";
+import { logActivity } from "../../../_lib/activity";
 import { requireCallerUser } from "../../../_lib/slice";
 
 export async function POST(
@@ -78,7 +80,21 @@ export async function POST(
         })
         .where(eq(requests.id, offer.requestId));
 
-      return { kind: "ok" as const, offerId: id };
+      // Open the conversation channel as part of the same atomic operation:
+      // request lifecycle (specialist_selected) → communication channel.
+      await tx
+        .insert(conversations)
+        .values({
+          id: `conv_${offer.requestId}`,
+          requestId: offer.requestId,
+          customerId: request.userId,
+          specialistId: offer.specialistId,
+          status: "active",
+          participantIds: [request.userId, auth.callerUser.user.id].filter(Boolean),
+        })
+        .onConflictDoNothing();
+
+      return { kind: "ok" as const, offerId: id, specialistId: offer.specialistId };
     });
 
     switch (result.kind) {
@@ -114,6 +130,27 @@ export async function POST(
           { status: 409 }
         );
       case "ok":
+        // Notify the accepted specialist (non-fatal).
+        const [specProfile] = await db
+          .select({ userId: specialistProfiles.userId })
+          .from(specialistProfiles)
+          .where(eq(specialistProfiles.id, result.specialistId))
+          .limit(1);
+        if (specProfile) {
+          await createNotification({
+            userId: specProfile.userId,
+            type: "offer",
+            title: "پیشنهاد شما پذیرفته شد",
+            body: "مشتری پیشنهاد شما را پذیرفت. اطلاعات تماس به‌زودی آزاد می‌شود.",
+            link: `/specialist/offers`,
+          });
+        }
+        await logActivity({
+          userId: auth.callerUser.user.id,
+          action: "offer_accepted",
+          entityType: "offer",
+          entityId: result.offerId,
+        });
         return NextResponse.json({
           success: true,
           message: "پیشنهاد پذیرفته شد. برای ادامه، پرداخت را انجام دهید.",

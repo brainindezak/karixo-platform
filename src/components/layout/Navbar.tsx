@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Menu, X, Search, Bell, User, LogOut, Settings, MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { authHeaders } from "@/components/auth/session";
 import { notificationService } from "@/core/services/notificationService";
 
 interface NavbarUser {
@@ -46,7 +47,7 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
   useEffect(() => {
     if (!session.isAuthenticated) return;
     let active = true;
-    fetch("/api/notifications")
+    fetch("/api/notifications", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => {
         if (!active || !d?.success) return;

@@ -16,6 +16,7 @@ import {
   LifeBuoy,
 } from "lucide-react";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { authHeaders } from "@/components/auth/session";
 import type { Role } from "@/core/auth/rbac";
 
 interface NavItem {
@@ -101,7 +102,7 @@ export function BottomNav() {
     if (!isAuthenticated || hiddenByRoute) return;
 
     let active = true;
-    fetch("/api/notifications")
+    fetch("/api/notifications", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => {
         if (!active || !d?.success) return;

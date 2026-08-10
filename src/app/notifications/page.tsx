@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { authHeaders } from "@/components/auth/session";
 import { formatRelativeTime } from "@/core/utils/jalali";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 
@@ -46,7 +47,7 @@ export default function NotificationsPage() {
   const [filter, setFilter] = useState<"all" | "unread" | "read">("all");
 
   useEffect(() => {
-    fetch("/api/notifications")
+    fetch("/api/notifications", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => { if (d.success) setNotifications(d.data); })
       .catch(() => setNotifications(MOCK_NOTIFICATIONS))
@@ -54,13 +55,13 @@ export default function NotificationsPage() {
   }, []);
 
   const markAllRead = async () => {
-    await fetch("/api/notifications/read-all", { method: "PATCH" }).catch(() => {});
+    await fetch("/api/notifications/read-all", { method: "PATCH", headers: authHeaders() }).catch(() => {});
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
     showToast("success", "تمام اعلان‌ها خوانده شدند");
   };
 
   const markRead = async (id: string) => {
-    await fetch(`/api/notifications/${id}/read`, { method: "PATCH" }).catch(() => {});
+    await fetch(`/api/notifications/${id}/read`, { method: "PATCH", headers: authHeaders() }).catch(() => {});
     setNotifications((prev) => prev.map((n) => n.id === id ? { ...n, isRead: true } : n));
   };
 

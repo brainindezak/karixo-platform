@@ -48,7 +48,7 @@ export default function ChatWorkspace() {
     let active = true;
     (async () => {
       try {
-        const res = await fetch("/api/chat/conversations");
+        const res = await fetch("/api/chat/conversations", { headers: authHeaders() });
         const data = await res.json();
         if (!active) return;
         if (data.success) {
@@ -71,7 +71,7 @@ export default function ChatWorkspace() {
     let active = true;
     (async () => {
       try {
-        const res = await fetch(`/api/chat/messages?conversationId=${activeId}`);
+        const res = await fetch(`/api/chat/messages?conversationId=${activeId}`, { headers: authHeaders() });
         const data = await res.json();
         if (active && data.success) setMessages(data.data);
       } catch {

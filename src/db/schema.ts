@@ -391,45 +391,69 @@ export const offers = pgTable("offers", {
 
 // ─── CONVERSATIONS ──────────────────────────────────────────────────────────
 
-export const conversations = pgTable("conversations", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  requestId: text("request_id").references(() => requests.id, {
-    onDelete: "set null",
-  }),
-  participantIds: jsonb("participant_ids")
-    .$type<string[]>()
-    .notNull()
-    .default([]),
-  lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
-  lastMessagePreview: text("last_message_preview"),
-  isActive: boolean("is_active").notNull().default(true),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id").references(() => requests.id, {
+      onDelete: "set null",
+    }),
+    // The two participants, resolved from the request lifecycle:
+    // customer = request owner (users.id), specialist = selected
+    // specialist profile (specialist_profiles.id).
+    customerId: text("customer_id").references(() => users.id),
+    specialistId: text("specialist_id").references(() => specialistProfiles.id),
+    status: varchar("status", { length: 20 }).notNull().default("active"),
+    participantIds: jsonb("participant_ids")
+      .$type<string[]>()
+      .notNull()
+      .default([]),
+    lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
+    lastMessagePreview: text("last_message_preview"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    // One conversation per request (unique request conversation).
+    uniqueIndex("idx_conversations_request_id_unique").on(table.requestId),
+    index("idx_conversations_customer_id").on(table.customerId),
+    index("idx_conversations_specialist_id").on(table.specialistId),
+  ]
+);
 
 // ─── MESSAGES ───────────────────────────────────────────────────────────────
 
-export const messages = pgTable("messages", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  conversationId: uuid("conversation_id")
-    .notNull()
-    .references(() => conversations.id, { onDelete: "cascade" }),
-  senderId: text("sender_id")
-    .notNull()
-    .references(() => users.id, { onDelete: "cascade" }),
-  content: text("content"),
-  attachmentUrl: text("attachment_url"),
-  attachmentType: varchar("attachment_type", { length: 50 }),
-  isRead: boolean("is_read").notNull().default(false),
-  readAt: timestamp("read_at", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const messages = pgTable(
+  "messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    senderId: text("sender_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    content: text("content"),
+    messageType: varchar("message_type", { length: 50 }).notNull().default("text"),
+    attachmentUrl: text("attachment_url"),
+    attachmentType: varchar("attachment_type", { length: 50 }),
+    isRead: boolean("is_read").notNull().default(false),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_messages_conversation_id").on(table.conversationId),
+    index("idx_messages_sender_id").on(table.senderId),
+    index("idx_messages_created_at").on(table.createdAt),
+  ]
+);
 
 // ─── PAYMENTS ───────────────────────────────────────────────────────────────
 // Payment records: one per request payment attempt. The payable amount is
@@ -729,22 +753,56 @@ export const disputes = pgTable("disputes", {
 
 // ─── NOTIFICATIONS ──────────────────────────────────────────────────────────
 
-export const notifications = pgTable("notifications", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: text("user_id")
-    .notNull()
-    .references(() => users.id, { onDelete: "cascade" }),
-  type: notificationTypeEnum("type").notNull().default("info"),
-  title: varchar("title", { length: 500 }).notNull(),
-  body: text("body"),
-  link: text("link"),
-  isRead: boolean("is_read").notNull().default(false),
-  readAt: timestamp("read_at", { withTimezone: true }),
-  metadata: jsonb("metadata").$type<Record<string, any>>().default({}),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    type: notificationTypeEnum("type").notNull().default("info"),
+    title: varchar("title", { length: 500 }).notNull(),
+    body: text("body"),
+    link: text("link"),
+    isRead: boolean("is_read").notNull().default(false),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    metadata: jsonb("metadata").$type<Record<string, any>>().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_notifications_user_id").on(table.userId),
+    index("idx_notifications_created_at").on(table.createdAt),
+    index("idx_notifications_is_read").on(table.isRead),
+  ]
+);
+
+// ─── USER ACTIVITY LOGS ────────────────────────────────────────────────────
+// Append-only audit trail of important user actions (foundation for activity
+// feeds and admin audit). Written by the activity service on key events.
+
+export const userActivityLogs = pgTable(
+  "user_activity_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    action: varchar("action", { length: 200 }).notNull(),
+    entityType: varchar("entity_type", { length: 50 }).notNull(),
+    entityId: text("entity_id"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_activity_user_id").on(table.userId),
+    index("idx_activity_created_at").on(table.createdAt),
+    index("idx_activity_entity").on(table.entityType, table.entityId),
+  ]
+);
 
 // ─── SYSTEM SETTINGS ────────────────────────────────────────────────────────
 

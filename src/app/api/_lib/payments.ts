@@ -22,6 +22,8 @@ import {
   specialistProfiles,
 } from "@/db/schema";
 import type { CallerUser } from "./slice";
+import { createNotification } from "./notify";
+import { logActivity } from "./activity";
 
 export interface PaymentOutput {
   id: string;
@@ -157,7 +159,15 @@ export async function confirmPaymentForRequest(
   paymentId: string,
   gatewayRef: string
 ): Promise<
-  | { ok: true; idempotent: boolean; message: string; payment: PaymentOutput }
+  | {
+      ok: true;
+      idempotent: boolean;
+      message: string;
+      payment: PaymentOutput;
+      specialistUserId?: string | null;
+      requestId?: string;
+      requestTitle?: string | null;
+    }
   | { ok: false; status: number; error: string; message: string }
 > {
   try {
@@ -185,6 +195,9 @@ export async function confirmPaymentForRequest(
           idempotent: true,
           message: "این پرداخت قبلاً تایید شده است",
           payment: serializePayment(payment),
+          specialistUserId: null,
+          requestId: payment.requestId,
+          requestTitle: null,
         };
       }
       if (payment.status !== "created") {
@@ -317,6 +330,8 @@ export async function confirmPaymentForRequest(
         idempotent: false,
         message: "پرداخت با موفقیت تایید شد. اطلاعات تماس متخصص اکنون قابل مشاهده است.",
         payment: serializePayment(fresh),
+        specialistUserId: specialistProfile?.userId ?? null,
+        requestTitle: request.title,
       };
     });
   } catch (err) {
@@ -344,4 +359,37 @@ export async function confirmPaymentForRequest(
       message: "خطا در تایید پرداخت",
     };
   }
+}
+
+/** Post-commit notifications for a confirmed payment (non-fatal). */
+export async function notifyPaymentConfirmed(input: {
+  paymentId: string;
+  customerUserId: string;
+  specialistUserId: string | null;
+  requestId: string;
+  requestTitle: string;
+}) {
+  await createNotification({
+    userId: input.customerUserId,
+    type: "payment",
+    title: "پرداخت با موفقیت انجام شد",
+    body: `مبلغ در صندوق امانت برای درخواست «${input.requestTitle}» ذخیره شد`,
+    link: `/client/requests/${input.requestId}`,
+  });
+  if (input.specialistUserId) {
+    await createNotification({
+      userId: input.specialistUserId,
+      type: "payment",
+      title: "پرداخت تایید شد",
+      body: "مشتری پرداخت را انجام داد. اطلاعات تماس آزاد شد.",
+      link: `/specialist/offers`,
+    });
+  }
+  await logActivity({
+    userId: input.customerUserId,
+    action: "payment_confirmed",
+    entityType: "payment",
+    entityId: input.paymentId,
+    metadata: { requestId: input.requestId },
+  });
 }

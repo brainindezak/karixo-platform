@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { offers, requests } from "@/db/schema";
+import { createNotification } from "../_lib/notify";
+import { logActivity } from "../_lib/activity";
 import {
   fetchOffersForCaller,
   getSpecialistProfileForUser,
@@ -115,6 +117,23 @@ export async function POST(req: NextRequest) {
 
     try {
       const [inserted] = await db.insert(offers).values(newOffer).returning();
+
+      // Notify the request owner that a new offer arrived.
+      await createNotification({
+        userId: request.userId,
+        type: "offer",
+        title: "پیشنهاد جدید دریافت شد",
+        body: `متخصص ${auth.callerUser.user.firstName ?? ""} ${auth.callerUser.user.lastName ?? ""} برای درخواست «${request.title}» پیشنهاد ارسال کرد`,
+        link: `/client/requests/${request.id}`,
+      });
+      await logActivity({
+        userId: auth.callerUser.user.id,
+        action: "offer_created",
+        entityType: "offer",
+        entityId: inserted.id,
+        metadata: { requestId: request.id, price },
+      });
+
       return NextResponse.json({
         success: true,
         message: "پیشنهاد شما با موفقیت ثبت شد",

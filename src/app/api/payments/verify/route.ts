@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCallerUser } from "../../_lib/slice";
-import { confirmPaymentForRequest } from "../../_lib/payments";
+import { confirmPaymentForRequest, notifyPaymentConfirmed } from "../../_lib/payments";
 
 export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
@@ -24,6 +24,17 @@ export async function POST(req: NextRequest) {
         { error: result.error, message: result.message },
         { status: result.status }
       );
+    }
+
+    if (!result.idempotent && result.specialistUserId !== undefined) {
+      // Fire-and-forget notifications (never block the confirm response).
+      void notifyPaymentConfirmed({
+        paymentId,
+        customerUserId: auth.callerUser.user.id,
+        specialistUserId: result.specialistUserId ?? null,
+        requestId: result.requestId ?? "",
+        requestTitle: result.requestTitle ?? "",
+      });
     }
 
     return NextResponse.json({
