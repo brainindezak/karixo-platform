@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Search, ArrowLeft, Star, ShieldCheck, Users, CreditCard } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Badge";
+import { KarixoLogo } from "@/components/ui/KarixoLogo";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { HeroVisual } from "@/components/landing/HeroVisual";
@@ -92,9 +92,15 @@ export default function HomePage() {
           <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_1fr] gap-12 lg:gap-8 items-center">
             {/* Text column */}
             <div className="text-center lg:text-right">
-              <Badge variant="accent" className="mb-6 text-sm px-4 py-1.5">
-                ✦ بازار هوشمند خدمات — کاریکسو
-              </Badge>
+              <div className="flex justify-center lg:justify-start mb-6">
+                <span
+                  className="inline-flex items-center gap-2 rounded-full border border-accent/25 bg-accent/10
+                    pl-4 pr-2 py-1.5 text-sm font-medium text-accent"
+                >
+                  <KarixoLogo size={22} withWordmark={false} />
+                  بازار هوشمند خدمات — کاریکسو
+                </span>
+              </div>
 
               <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black leading-tight mb-6">
                 هر کاری،

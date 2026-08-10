@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { showToast } from "@/components/ui/Toast";
 import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
+import { KarixoLogo } from "@/components/ui/KarixoLogo";
 import { LoginHeroPanel, LoginPageBackground } from "@/components/auth/LoginHeroPanel";
 import { DevQuickLoginPanel } from "@/components/dev/DevQuickLoginPanel";
 import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
@@ -139,16 +140,8 @@ function LoginForm() {
       {/* Left (desktop) / full-width (mobile) - Login form */}
       <div className="relative z-10 flex-1 flex items-center justify-center p-6 sm:p-12">
         <div className="w-full max-w-md">
-          <div className="lg:hidden text-center mb-10">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/images/karixo-logo.png"
-              alt="کاریکسو"
-              width={72}
-              height={72}
-              className="mx-auto mb-3 h-16 w-16 object-contain"
-            />
-            <h1 className="text-3xl font-black">کاریکسو</h1>
+          <div className="lg:hidden flex justify-center mb-10">
+            <KarixoLogo size={48} />
           </div>
 
           <div className="mb-8">

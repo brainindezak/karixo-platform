@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { SearchPicker } from "@/components/ui/SearchPicker";
+import { authHeaders } from "@/components/auth/session";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { formatJalaliDateTime, formatRelativeTime } from "@/core/utils/jalali";
@@ -35,17 +36,6 @@ const moduleLabels: Record<string, string> = {
   roles: "نقش‌ها",
 };
 
-const MOCK_LOGS: ActivityLog[] = [
-  { id: "1", userName: "مدیر ارشد", roleName: "مدیر ارشد", action: "تغییر درصد کمیسیون از ۸٪ به ۱۰٪", module: "finance", ipAddress: "185.143.72.10", browser: "Chrome", os: "Windows 10/11", result: "success", createdAt: new Date(Date.now() - 1800000).toISOString() },
-  { id: "2", userName: "پشتیبان علی", roleName: "پشتیبان", action: "بستن تیکت TIC-003 بعد از پاسخ", module: "support", ipAddress: "185.143.72.22", browser: "Firefox", os: "Linux", result: "success", createdAt: new Date(Date.now() - 3600000).toISOString() },
-  { id: "3", userName: "مدیر مالی", roleName: "مدیر مالی", action: "تایید تسویه SET-045 به مبلغ ۴۰۵,۰۰۰ تومان", module: "finance", ipAddress: "185.143.72.31", browser: "Safari", os: "macOS", result: "success", createdAt: new Date(Date.now() - 7200000).toISOString() },
-  { id: "4", userName: "ناظر سیستم", roleName: "ناظر", action: "تلاش برای دسترسی به مدیریت کارکنان", module: "staff", ipAddress: "185.143.72.45", browser: "Chrome", os: "Android", result: "failure", createdAt: new Date(Date.now() - 10800000).toISOString() },
-  { id: "5", userName: "مدیر ارشد", roleName: "مدیر ارشد", action: "تایید احراز هویت متخصص «سارا احمدی»", module: "specialists", ipAddress: "185.143.72.10", browser: "Chrome", os: "Windows 10/11", result: "success", createdAt: new Date(Date.now() - 14400000).toISOString() },
-  { id: "6", userName: "پشتیبان علی", roleName: "پشتیبان", action: "پاسخ به اختلاف DSP-002 و درخواست مدارک تکمیلی", module: "requests", ipAddress: "185.143.72.22", browser: "Firefox", os: "Linux", result: "success", createdAt: new Date(Date.now() - 21600000).toISOString() },
-  { id: "7", userName: "مدیر ارشد", roleName: "مدیر ارشد", action: "ایجاد نقش سفارشی «حسابرس داخلی»", module: "roles", ipAddress: "185.143.72.10", browser: "Edge", os: "Windows 10/11", result: "success", createdAt: new Date(Date.now() - 86400000).toISOString() },
-  { id: "8", userName: "مدیر مالی", roleName: "مدیر مالی", action: "صدور خروجی CSV تراکنش‌های مرداد", module: "finance", ipAddress: "185.143.72.31", browser: "Safari", os: "macOS", result: "success", createdAt: new Date(Date.now() - 90000000).toISOString() },
-];
-
 export default function ActivityLogPage() {
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [loading, setLoading] = useState(true);
@@ -53,14 +43,20 @@ export default function ActivityLogPage() {
   const [moduleFilter, setModuleFilter] = useState("");
 
   useEffect(() => {
-    fetch("/api/admin/activity-log")
+    let active = true;
+    fetch("/api/admin/activity-log", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => {
-        if (d.success && d.data.logs.length > 0) setLogs(d.data.logs);
-        else setLogs(MOCK_LOGS);
+        // Real activity only — no mock fallback (final completion).
+        if (active && d.success) setLogs(d.data.logs || []);
       })
-      .catch(() => setLogs(MOCK_LOGS))
-      .finally(() => setLoading(false));
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const modules = Array.from(new Set(logs.map((l) => l.module)));

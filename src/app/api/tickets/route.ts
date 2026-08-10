@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { tickets, ticketMessages } from "@/db/schema";
+import { tickets, ticketMessages, users } from "@/db/schema";
 import { requireCallerUser } from "../_lib/slice";
 import { logActivity } from "../_lib/activity";
 
 // ─── KARIXO TICKETS API (PostgreSQL-backed) ─────────────────────────────────
 // Tickets live in the `tickets` table; replies in `ticket_messages`.
-// Used by users (support requests) and by the chat "گزارش مشکل" flow.
+//   - customers/specialists → their own tickets
+//   - staff → ALL tickets (support desk / admin monitoring)
 
 export interface TicketOutput {
   id: string;
@@ -21,21 +22,44 @@ export interface TicketOutput {
   updatedAt: string;
   lastReplyAt: string | null;
   unreadReplies: number;
+  userName?: string | null;
 }
+
+const STAFF_ROLES = ["moderator", "support_agent", "financial_manager", "admin", "super_admin"];
 
 export async function GET(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
 
-  const rows = await db
-    .select()
-    .from(tickets)
-    .where(eq(tickets.userId, auth.callerUser.user.id))
-    .orderBy(desc(tickets.updatedAt));
+  const isStaff = STAFF_ROLES.includes(auth.callerUser.user.role);
+
+  const rows = isStaff
+    ? await db
+        .select({
+          ticket: tickets,
+          firstName: users.firstName,
+          lastName: users.lastName,
+        })
+        .from(tickets)
+        .leftJoin(users, eq(tickets.userId, users.id))
+        .orderBy(desc(tickets.updatedAt))
+        .limit(200)
+    : await db
+        .select({
+          ticket: tickets,
+          firstName: users.firstName,
+          lastName: users.lastName,
+        })
+        .from(tickets)
+        .leftJoin(users, eq(tickets.userId, users.id))
+        .where(eq(tickets.userId, auth.callerUser.user.id))
+        .orderBy(desc(tickets.updatedAt))
+        .limit(200);
 
   // Last reply time + unread count (messages not written by the caller).
   const outputs: TicketOutput[] = [];
-  for (const t of rows) {
+  for (const row of rows) {
+    const t = row.ticket;
     const [last] = await db
       .select({ createdAt: ticketMessages.createdAt })
       .from(ticketMessages)
@@ -43,6 +67,8 @@ export async function GET(req: NextRequest) {
       .orderBy(desc(ticketMessages.createdAt))
       .limit(1);
     outputs.push({
+      userName:
+        `${row.firstName ?? ""} ${row.lastName ?? ""}`.trim() || null,
       id: t.id,
       subject: t.subject,
       description: t.description,
