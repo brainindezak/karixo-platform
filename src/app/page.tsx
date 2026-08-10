@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useMemo, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Search, ArrowLeft, Star, ShieldCheck, Users, CreditCard, ChevronLeft } from "lucide-react";
+import { Search, ArrowLeft, Star, ShieldCheck, Users, CreditCard } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Navbar } from "@/components/layout/Navbar";
@@ -11,94 +11,68 @@ import { Footer } from "@/components/layout/Footer";
 import { HeroVisual } from "@/components/landing/HeroVisual";
 import { RevealOnScroll } from "@/components/landing/RevealOnScroll";
 import { CountUp } from "@/components/landing/CountUp";
-import { DropdownPanel } from "@/components/ui/DropdownPanel";
-import { HighlightMatch } from "@/components/ui/HighlightMatch";
-import { matchesQuery } from "@/core/utils/persianSearch";
 import { SEED_CATEGORIES } from "@/db/seed";
 
-interface HeroSearchResult {
-  key: string;
-  categorySlug: string;
-  categoryName: string;
-  categoryIcon: string;
-  service: string;
-  href: string;
+interface FeaturedSpecialist {
+  id: string;
+  name: string;
+  rating: string;
+  reviews: number;
+  jobs: number;
+  bio: string;
+  skill: string;
 }
+
+const DEFAULT_FEATURED: FeaturedSpecialist[] = [
+  { id: "spc_001", name: "حسین رضایی", rating: "۴.۷", reviews: 128, jobs: 230, bio: "متخصص تعمیر و نصب کولر گازی و آبی", skill: "تاسیسات" },
+  { id: "spc_002", name: "مهدی کریمی", rating: "۴.۹", reviews: 210, jobs: 560, bio: "خدمات نظافتی حرفه‌ای منزل و اداری", skill: "نظافت" },
+  { id: "spc_004", name: "امیر حسینی", rating: "۴.۳", reviews: 95, jobs: 142, bio: "تعمیرات موبایل و لپ‌تاپ با گارانتی", skill: "دیجیتال" },
+  { id: "spc_005", name: "سعید مرادی", rating: "۴.۲", reviews: 60, jobs: 45, bio: "نقاشی ساختمان و بازسازی با ضمانت", skill: "ساختمان" },
+];
 
 export default function HomePage() {
   const router = useRouter();
   const [searchValue, setSearchValue] = useState("");
   const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [featuredSpecialists, setFeaturedSpecialists] = useState<FeaturedSpecialist[]>(DEFAULT_FEATURED);
   const searchBarRef = useRef<HTMLDivElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
 
-  // Real-time, Persian-robust matching against category names/keywords and
-  // individual services — same matching engine used by every picker.
-  const heroResults = useMemo<HeroSearchResult[]>(() => {
-    if (!searchValue.trim()) return [];
-    const results: HeroSearchResult[] = [];
-    for (const cat of SEED_CATEGORIES) {
-      const categoryMatches =
-        matchesQuery(cat.name, searchValue) ||
-        (cat.keywords ?? []).some((k) => matchesQuery(k, searchValue));
-      const matchingServices = cat.services.filter((s) => matchesQuery(s, searchValue));
-      const servicesToShow = matchingServices.length > 0 ? matchingServices : categoryMatches ? cat.services : [];
+  // Featured specialists come from the public explore API (PostgreSQL-backed);
+  // the static list is only the SSR/initial fallback.
+  useEffect(() => {
+    fetch("/api/explore/specialists")
+      .then((r) => r.json())
+      .then((d) => {
+        if (!d.success || !d.data?.items?.length) return;
+        setFeaturedSpecialists(
+          d.data.items.map((s: { id: string; name: string; rating: number | null; totalReviews: number; completedJobs: number; bio: string | null; skills: string[] }) => ({
+            id: s.id,
+            name: s.name,
+            rating: (s.rating ?? 0).toLocaleString("fa-IR", { maximumFractionDigits: 1 }),
+            reviews: s.totalReviews,
+            jobs: s.completedJobs,
+            bio: s.bio ?? "",
+            skill: s.skills?.[0] ?? "متخصص",
+          }))
+        );
+      })
+      .catch(() => undefined);
+  }, []);
 
-      servicesToShow.slice(0, 4).forEach((service) => {
-        results.push({
-          key: `${cat.slug}__${service}`,
-          categorySlug: cat.slug,
-          categoryName: cat.name,
-          categoryIcon: cat.icon,
-          service,
-          href: `/client/create-request?service=${encodeURIComponent(service)}`,
-        });
-      });
-    }
-    return results.slice(0, 24);
-  }, [searchValue]);
-
-  const heroGroups = useMemo(() => {
-    const map = new Map<string, { name: string; icon: string; items: HeroSearchResult[] }>();
-    heroResults.forEach((r) => {
-      if (!map.has(r.categorySlug)) {
-        map.set(r.categorySlug, { name: r.categoryName, icon: r.categoryIcon, items: [] });
-      }
-      map.get(r.categorySlug)!.items.push(r);
-    });
-    return Array.from(map.values());
-  }, [heroResults]);
-
-  const panelOpen = open && searchValue.trim().length > 0;
-  const heroListboxId = "hero-search-results";
-
-  const goToResult = (result: HeroSearchResult) => {
+  // Public marketplace search — routes to /explore with the query.
+  const goToExplore = (value: string) => {
     setOpen(false);
-    router.push(result.href as never);
+    router.push(
+      (value.trim()
+        ? `/explore?q=${encodeURIComponent(value.trim())}`
+        : "/explore") as never
+    );
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!panelOpen) return;
-    if (e.key === "ArrowDown") {
+    if (e.key === "Enter") {
       e.preventDefault();
-      setActiveIndex((i) => Math.min(i + 1, Math.max(heroResults.length - 1, 0)));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActiveIndex((i) => Math.max(i - 1, 0));
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      const result = heroResults[activeIndex];
-      if (result) {
-        goToResult(result);
-      } else {
-        setOpen(false);
-        router.push(
-          (searchValue
-            ? `/client/create-request?q=${encodeURIComponent(searchValue)}`
-            : "/client/create-request") as never
-        );
-      }
+      goToExplore(searchValue);
     } else if (e.key === "Escape") {
       setOpen(false);
     }
@@ -119,18 +93,18 @@ export default function HomePage() {
             {/* Text column */}
             <div className="text-center lg:text-right">
               <Badge variant="accent" className="mb-6 text-sm px-4 py-1.5">
-                ✦ پلتفرم حرفه‌ای خدمات در ایران
+                ✦ بازار هوشمند خدمات — کاریکسو
               </Badge>
 
               <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black leading-tight mb-6">
-                بهترین متخصصین،
+                پیدا کردن متخصص
                 <br />
-                <span className="text-accent">مطمئن‌ترین خدمات</span>
+                برای <span className="text-accent">هر کاری</span>
               </h1>
 
               <p className="text-lg text-text-secondary max-w-2xl mx-auto lg:mx-0 mb-10 leading-relaxed">
-                خدمات مورد نیاز خود را جستجو کنید، درخواست ثبت کنید و از بین پیشنهادات
-                بهترین متخصصین انتخاب کنید. پرداخت امن در صندوق امانت کاریکسو.
+                در بازار کاریکسو هزاران درخواست واقعی و متخصصین تایید شده منتظر شماست.
+                جستجو کنید، مقایسه کنید و با پرداخت امن، کارتان را بسپارید.
               </p>
 
               {/* Main Search — autocomplete built on the same shared DropdownPanel
@@ -146,77 +120,20 @@ export default function HomePage() {
                     value={searchValue}
                     onChange={(e) => {
                       setSearchValue(e.target.value);
-                      setActiveIndex(0);
                       setOpen(true);
                     }}
                     onFocus={() => setOpen(true)}
                     onKeyDown={handleSearchKeyDown}
-                    role="combobox"
-                    aria-expanded={panelOpen}
-                    aria-controls={panelOpen ? heroListboxId : undefined}
-                    aria-autocomplete="list"
-                    placeholder="چه خدمتی نیاز دارید؟ مثلا: تعمیر کولر گازی..."
+                    role="searchbox"
+                    aria-label="جستجوی عمومی بازار خدمات"
+                    placeholder="جستجو در خدمات، متخصصین و درخواست‌ها..."
                     className="flex-1 bg-transparent py-3.5 text-sm text-text placeholder:text-text-faint outline-none"
                   />
-                  <Link
-                    href={
-                      searchValue
-                        ? `/client/create-request?q=${encodeURIComponent(searchValue)}`
-                        : "/client/create-request"
-                    }
-                  >
-                    <Button className="cta-shine ml-2 rounded-xl" size="sm">
-                      ثبت درخواست
-                      <ArrowLeft size={16} className="mr-1" />
-                    </Button>
-                  </Link>
+                  <Button className="cta-shine ml-2 rounded-xl" size="sm" onClick={() => goToExplore(searchValue)}>
+                    جستجو در بازار
+                    <ArrowLeft size={16} className="mr-1" aria-hidden="true" />
+                  </Button>
                 </div>
-
-                <DropdownPanel
-                  open={panelOpen}
-                  id={heroListboxId}
-                  anchorRef={searchBarRef}
-                  panelRef={panelRef}
-                  onClose={() => setOpen(false)}
-                  ariaLabel="نتایج جستجوی خدمات"
-                >
-                  <div className="flex-1 overflow-y-auto p-2">
-                    {heroResults.length === 0 ? (
-                      <div className="p-6 text-center text-sm text-text-muted">
-                        نتیجه‌ای یافت نشد. درخواست خود را ثبت کنید تا متخصصین پیشنهاد دهند.
-                      </div>
-                    ) : (
-                      heroGroups.map((group) => (
-                        <div key={group.name}>
-                          <div className="px-4 py-2 text-xs text-text-muted font-medium">
-                            {group.icon} {group.name}
-                          </div>
-                          {group.items.map((result) => {
-                            const index = heroResults.indexOf(result);
-                            const isActive = index === activeIndex;
-                            return (
-                              <button
-                                key={result.key}
-                                type="button"
-                                role="option"
-                                aria-selected={isActive}
-                                onMouseEnter={() => setActiveIndex(index)}
-                                onClick={() => goToResult(result)}
-                                className={`flex w-full items-center justify-between rounded-xl px-4 py-2.5
-                                  text-sm text-right transition-colors ${isActive ? "bg-surface-hover" : ""}`}
-                              >
-                                <span className="truncate">
-                                  <HighlightMatch text={result.service} query={searchValue} />
-                                </span>
-                                <ChevronLeft size={16} className="shrink-0 text-text-muted" />
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </DropdownPanel>
               </div>
 
               {/* Quick links */}
@@ -336,6 +253,45 @@ export default function HomePage() {
         </div>
       </section>
 
+      {/* How it Works */}
+      <section className="py-20 px-4 sm:px-6 border-t border-surface">
+        <div className="max-w-6xl mx-auto">
+          <RevealOnScroll variant="fade">
+            <h2 className="text-2xl sm:text-3xl font-bold text-center mb-4">
+              چگونه <span className="text-accent">کاریکسو</span> کار می‌کند؟
+            </h2>
+            <p className="text-text-muted text-center mb-12 max-w-lg mx-auto">
+              از نیاز تا انجام پروژه در چهار قدم ساده
+            </p>
+          </RevealOnScroll>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            {[
+              { step: "۱", title: "ثبت درخواست", desc: "نیاز خود را به‌صورت رایگان در بازار کاریکسو ثبت کنید", icon: "📝" },
+              { step: "۲", title: "دریافت پیشنهاد", desc: "متخصصین برای درخواست شما پیشنهاد قیمت و زمان ارسال می‌کنند", icon: "💬" },
+              { step: "۳", title: "انتخاب متخصص", desc: "پیشنهادها را مقایسه کنید و بهترین را انتخاب کنید", icon: "⭐" },
+              { step: "۴", title: "انجام پروژه", desc: "پرداخت امن در صندوق امانت و انجام کار با ضمانت", icon: "✅" },
+            ].map((item, i) => (
+              <RevealOnScroll key={item.title} variant="slideUp" delay={i * 100}>
+                <div className="relative bg-surface border border-border rounded-3xl p-6 h-full">
+                  <div className="w-12 h-12 rounded-2xl bg-accent/10 flex items-center justify-center text-xl mb-4">
+                    {item.icon}
+                  </div>
+                  <div className="absolute top-4 left-4 w-8 h-8 rounded-full bg-bg border border-border flex items-center justify-center text-xs font-bold text-accent">
+                    {item.step}
+                  </div>
+                  <h3 className="font-bold mb-2">{item.title}</h3>
+                  <p className="text-sm text-text-secondary leading-relaxed">{item.desc}</p>
+                  {i < 3 && (
+                    <span className="hidden lg:block absolute -left-4 top-1/2 text-text-faint" aria-hidden="true">←</span>
+                  )}
+                </div>
+              </RevealOnScroll>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* Categories Grid */}
       <section className="py-20 px-4 sm:px-6 bg-bg">
         <div className="max-w-6xl mx-auto">
@@ -373,6 +329,51 @@ export default function HomePage() {
         </div>
       </section>
 
+      {/* Featured Specialists */}
+      <section className="py-20 px-4 sm:px-6 bg-bg">
+        <div className="max-w-6xl mx-auto">
+          <RevealOnScroll variant="fade">
+            <div className="flex items-center justify-between mb-12">
+              <h2 className="text-2xl sm:text-3xl font-bold">
+                متخصص‌های <span className="text-accent">برتر</span>
+              </h2>
+              <Link href="/explore" className="text-sm text-accent hover:underline shrink-0 mr-4">
+                مشاهده همه در بازار ←
+              </Link>
+            </div>
+          </RevealOnScroll>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {featuredSpecialists.map((sp) => (
+              <Link
+                key={sp.id}
+                href={`/specialists/${sp.id}`}
+                className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
+              >
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="w-12 h-12 rounded-full bg-accent/20 flex items-center justify-center text-accent font-bold shrink-0">
+                    {sp.name[0]}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm truncate">{sp.name}</div>
+                    <div className="flex items-center gap-1 text-xs text-text-muted">
+                      <Star size={11} className="fill-warning text-warning" aria-hidden="true" />
+                      {sp.rating}
+                      <span>({sp.reviews} نظر)</span>
+                    </div>
+                  </div>
+                </div>
+                <p className="text-xs text-text-muted line-clamp-2 mb-3">{sp.bio}</p>
+                <div className="flex items-center justify-between text-xs text-text-muted">
+                  <span>{sp.jobs.toLocaleString("fa-IR")} پروژه</span>
+                  <span className="text-success">{sp.skill}</span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* CTA */}
       <section className="py-20 px-4 sm:px-6">
         <div className="max-w-3xl mx-auto text-center">
@@ -391,12 +392,19 @@ export default function HomePage() {
                   به خانواده کاریکسو بپیوندید، پروفایل حرفه‌ای خود را بسازید و درخواست‌های
                   مرتبط با تخصص خود را دریافت کنید.
                 </p>
-                <Link href="/register?role=specialist">
-                  <Button size="lg" className="cta-shine">
-                    ثبت‌نام متخصصین
-                    <ArrowLeft size={18} className="mr-1" />
-                  </Button>
-                </Link>
+                <div className="flex flex-col sm:flex-row gap-3 justify-center">
+                  <Link href="/explore">
+                    <Button size="lg" variant="outline">
+                      مشاهده بازار خدمات
+                    </Button>
+                  </Link>
+                  <Link href="/register?role=specialist">
+                    <Button size="lg" className="cta-shine">
+                      ثبت‌نام متخصصین
+                      <ArrowLeft size={18} className="mr-1" aria-hidden="true" />
+                    </Button>
+                  </Link>
+                </div>
               </div>
             </div>
           </RevealOnScroll>

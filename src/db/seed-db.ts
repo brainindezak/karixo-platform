@@ -11,6 +11,7 @@
 // services the demo requests reference.
 
 import { db } from "./index";
+import { sql } from "drizzle-orm";
 import {
   users,
   clientProfiles,
@@ -67,12 +68,76 @@ async function main() {
 
   // ── Specialist profiles (spc_001 is the demo specialist bound to the demo user) ──
   const specRows = [
-    { id: "spc_001", userId: "usr_specialist_1", verificationStatus: "approved" as const, isAvailable: true },
-    { id: "spc_002", userId: "usr_spc_2", verificationStatus: "approved" as const, isAvailable: true },
-    { id: "spc_004", userId: "usr_spc_4", verificationStatus: "approved" as const, isAvailable: true },
-    { id: "spc_005", userId: "usr_spc_5", verificationStatus: "approved" as const, isAvailable: true },
+    {
+      id: "spc_001",
+      userId: "usr_specialist_1",
+      verificationStatus: "approved" as const,
+      isAvailable: true,
+      bio: "متخصص با تجربه در تعمیر و نصب انواع کولر گازی و آبی، دارای گارانتی معتبر.",
+      experienceYears: 10,
+      rating: "4.7",
+      totalReviews: 128,
+      completedJobs: 230,
+      responseTimeMinutes: 15,
+      skills: ["تعمیر کولر گازی", "تعمیر کولر آبی", "نصب کولر", "شارژ گاز", "سرویس دوره‌ای"],
+    },
+    {
+      id: "spc_002",
+      userId: "usr_spc_2",
+      verificationStatus: "approved" as const,
+      isAvailable: true,
+      bio: "خدمات نظافتی حرفه‌ای منزل و اداری با تیم مجرب و تجهیزات کامل.",
+      experienceYears: 8,
+      rating: "4.9",
+      totalReviews: 210,
+      completedJobs: 560,
+      responseTimeMinutes: 20,
+      skills: ["نظافت منزل", "نظافت اداری", "قالیشویی", "پرده‌شویی"],
+    },
+    {
+      id: "spc_004",
+      userId: "usr_spc_4",
+      verificationStatus: "approved" as const,
+      isAvailable: true,
+      bio: "متخصص تعمیرات موبایل و لپ‌تاپ با قطعات اورجینال و گارانتی.",
+      experienceYears: 6,
+      rating: "4.3",
+      totalReviews: 95,
+      completedJobs: 142,
+      responseTimeMinutes: 30,
+      skills: ["تعمیر موبایل", "تعمیر لپ‌تاپ", "تعویض صفحه", "تعویض باتری"],
+    },
+    {
+      id: "spc_005",
+      userId: "usr_spc_5",
+      verificationStatus: "approved" as const,
+      isAvailable: true,
+      bio: "نقاشی ساختمان و بازسازی با کیفیت بالا و ضمانت کتبی.",
+      experienceYears: 12,
+      rating: "4.2",
+      totalReviews: 60,
+      completedJobs: 45,
+      responseTimeMinutes: 45,
+      skills: ["نقاشی ساختمان", "بازسازی", "کاغذ دیواری", "آب‌بندی"],
+    },
   ];
-  await db.insert(specialistProfiles).values(specRows).onConflictDoNothing();
+  await db
+    .insert(specialistProfiles)
+    .values(specRows)
+    .onConflictDoUpdate({
+      target: specialistProfiles.id,
+      set: {
+        bio: sql`excluded.bio`,
+        experienceYears: sql`excluded.experience_years`,
+        rating: sql`excluded.rating`,
+        totalReviews: sql`excluded.total_reviews`,
+        completedJobs: sql`excluded.completed_jobs`,
+        responseTimeMinutes: sql`excluded.response_time_minutes`,
+        skills: sql`excluded.skills`,
+        verificationStatus: sql`excluded.verification_status`,
+        isAvailable: sql`excluded.is_available`,
+      },
+    });
   console.log(`seeded ${specRows.length} specialist profiles`);
 
   // ── Geography (slug ids) ───────────────────────────────────────────────────

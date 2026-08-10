@@ -1,0 +1,89 @@
+import { NextRequest, NextResponse } from "next/server";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { db } from "@/db";
+import { specialistProfiles, users } from "@/db/schema";
+
+// ─── KARIXO EXPLORE SPECIALISTS (PUBLIC) ───────────────────────────────────
+// Public specialist discovery: verified + available specialists only.
+// Exposes public profile data (name, bio, rating, completed jobs, skills) —
+// no contact info, no private account data.
+
+const PAGE_SIZE = 8;
+
+export async function GET(req: NextRequest) {
+  const url = new URL(req.url);
+  const page = Math.max(1, Number(url.searchParams.get("page") || 1));
+  const search = url.searchParams.get("q")?.trim() || "";
+  const sort = url.searchParams.get("sort") || "rating";
+
+  const conditions = [
+    eq(specialistProfiles.verificationStatus, "approved"),
+    eq(specialistProfiles.isAvailable, true),
+  ];
+  if (search) {
+    conditions.push(
+      sql`(${users.firstName} ilike ${`%${search}%`} or ${users.lastName} ilike ${`%${search}%`} or ${specialistProfiles.bio} ilike ${`%${search}%`})`
+    );
+  }
+
+  const orderBy =
+    sort === "jobs"
+      ? desc(specialistProfiles.completedJobs)
+      : sort === "reviews"
+      ? desc(specialistProfiles.totalReviews)
+      : desc(specialistProfiles.rating);
+
+  const totalRows = await db
+    .select({ value: sql<number>`count(*)` })
+    .from(specialistProfiles)
+    .innerJoin(users, eq(specialistProfiles.userId, users.id))
+    .where(and(...conditions));
+
+  const rows = await db
+    .select({
+      id: specialistProfiles.id,
+      firstName: users.firstName,
+      lastName: users.lastName,
+      bio: specialistProfiles.bio,
+      rating: specialistProfiles.rating,
+      totalReviews: specialistProfiles.totalReviews,
+      completedJobs: specialistProfiles.completedJobs,
+      experienceYears: specialistProfiles.experienceYears,
+      responseTimeMinutes: specialistProfiles.responseTimeMinutes,
+      skills: specialistProfiles.skills,
+    })
+    .from(specialistProfiles)
+    .innerJoin(users, eq(specialistProfiles.userId, users.id))
+    .where(and(...conditions))
+    .orderBy(orderBy)
+    .limit(PAGE_SIZE)
+    .offset((page - 1) * PAGE_SIZE);
+
+  const items = rows.map((r) => ({
+    id: r.id,
+    name: `${r.firstName ?? ""} ${r.lastName ?? ""}`.trim() || "متخصص",
+    bio: r.bio,
+    rating: r.rating == null ? null : Number(r.rating),
+    totalReviews: r.totalReviews,
+    completedJobs: r.completedJobs,
+    experienceYears: r.experienceYears,
+    responseTimeMinutes: r.responseTimeMinutes,
+    skills: r.skills,
+    // Trust score: derived from rating + completed jobs + review volume.
+    trustScore: Math.min(
+      100,
+      Math.round(Number(r.rating ?? 0) * 15 + Math.min(r.completedJobs, 200) / 2 + Math.min(r.totalReviews, 100) / 2)
+    ),
+  }));
+
+  return NextResponse.json({
+    success: true,
+    data: {
+      items,
+      total: Number(totalRows[0]?.value ?? 0),
+      page,
+      pageSize: PAGE_SIZE,
+      hasMore: page * PAGE_SIZE < Number(totalRows[0]?.value ?? 0),
+    },
+  });
+}

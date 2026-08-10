@@ -3,6 +3,7 @@ import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
 import { logActivity } from "../../../_lib/activity";
+import { otpService } from "@/services/otp/otp-service";
 
 // Built from the shared TEST_ACCOUNTS registry so every role (including the
 // 4 internal staff roles added for the dev quick-login panel) is reachable
@@ -36,10 +37,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Accept any OTP in dev, "123456" in production mock
-    const validOtp = process.env.NODE_ENV === "production" ? "123456" : code;
-
-    if (code !== validOtp && code !== "123456") {
+    // OTP verification goes through the OTP service → provider.
+    const otpResult = await otpService.verifyOTP(cleanedPhone, code);
+    if (!otpResult.success) {
       await logActivity({
         userId: "unknown",
         action: "login_failed",

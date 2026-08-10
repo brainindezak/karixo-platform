@@ -15,7 +15,6 @@ import {
   payments,
   transactions,
   escrows,
-  wallets,
   offers,
   requests,
   clientProfiles,
@@ -24,6 +23,7 @@ import {
 import type { CallerUser } from "./slice";
 import { createNotification } from "./notify";
 import { logActivity } from "./activity";
+import { walletService } from "@/services/wallet/wallet-service";
 
 export interface PaymentOutput {
   id: string;
@@ -294,23 +294,10 @@ export async function confirmPaymentForRequest(
           .onConflictDoNothing();
       }
 
-      // Wallet: credit the specialist's locked balance (held in escrow).
+      // Wallet: credit the specialist's locked balance (held in escrow) via
+      // the wallet service — no direct SQL in the payment layer.
       if (specialistProfile) {
-        await tx
-          .insert(wallets)
-          .values({
-            id: `wal_${specialistProfile.userId}`,
-            userId: specialistProfile.userId,
-            availableBalance: "0",
-            lockedBalance: payment.settlementAmount,
-          })
-          .onConflictDoUpdate({
-            target: wallets.userId,
-            set: {
-              lockedBalance: sql`${wallets.lockedBalance} + ${payment.settlementAmount}`,
-              updatedAt: now,
-            },
-          });
+        await walletService.creditLocked(specialistProfile.userId, Number(payment.settlementAmount), tx as never);
       }
 
       // Request workflow state.

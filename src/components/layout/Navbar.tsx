@@ -95,6 +95,12 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
             {/* Desktop Nav */}
             <div className="hidden md:flex items-center gap-1">
               <Link
+                href="/explore"
+                className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
+              >
+                بازار
+              </Link>
+              <Link
                 href="/services"
                 className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
               >
@@ -272,6 +278,9 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
       {/* Mobile menu */}
       {mobileOpen && (
         <div className="md:hidden border-t border-surface bg-bg p-4 space-y-2">
+          <Link href="/explore" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-surface text-sm">
+            بازار
+          </Link>
           <Link href="/services" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-surface text-sm">
             خدمات
           </Link>
