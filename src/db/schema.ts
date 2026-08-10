@@ -431,6 +431,52 @@ export const messages = pgTable("messages", {
     .defaultNow(),
 });
 
+// ─── PAYMENTS ───────────────────────────────────────────────────────────────
+// Payment records: one per request payment attempt. The payable amount is
+// server-derived from the accepted offer at creation time and never accepted
+// from the client. `gatewayRef` is the idempotency boundary — confirmation
+// is guarded by a unique constraint so repeated/parallel confirms can never
+// create duplicate financial effects.
+
+export const payments = pgTable(
+  "payments",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id")
+      .notNull()
+      .references(() => requests.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+    commissionAmount: decimal("commission_amount", {
+      precision: 15,
+      scale: 2,
+    }).notNull().default("0"),
+    settlementAmount: decimal("settlement_amount", {
+      precision: 15,
+      scale: 2,
+    }).notNull().default("0"),
+    status: paymentStatusEnum("status").notNull().default("created"),
+    gatewayRef: varchar("gateway_ref", { length: 255 }),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_payments_request_id").on(table.requestId),
+    index("idx_payments_user_id").on(table.userId),
+    // Idempotency boundary: one gateway confirmation per payment. The unique
+    // constraint makes repeated/parallel confirmations harmless at the DB
+    // level (a second confirm cannot create a second financial effect).
+    uniqueIndex("idx_payments_gateway_ref_unique").on(table.gatewayRef),
+  ]
+);
+
 // ─── TRANSACTIONS ───────────────────────────────────────────────────────────
 
 export const transactions = pgTable("transactions", {
@@ -440,6 +486,7 @@ export const transactions = pgTable("transactions", {
     .references(() => users.id),
   requestId: text("request_id").references(() => requests.id),
   offerId: text("offer_id").references(() => offers.id),
+  paymentId: text("payment_id"),
   amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
   commissionAmount: decimal("commission_amount", {
     precision: 15,
@@ -469,7 +516,9 @@ export const transactions = pgTable("transactions", {
 
 // ─── ESCROW ─────────────────────────────────────────────────────────────────
 
-export const escrows = pgTable("escrows", {
+export const escrows = pgTable(
+  "escrows",
+  {
   id: uuid("id").primaryKey().defaultRandom(),
   transactionId: uuid("transaction_id")
     .notNull()
@@ -503,6 +552,35 @@ export const escrows = pgTable("escrows", {
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  },
+  (table) => [
+    index("idx_escrows_request_id").on(table.requestId),
+    index("idx_escrows_specialist_id").on(table.specialistId),
+  ]
+);
+
+// ─── WALLETS (BALANCES) ─────────────────────────────────────────────────────
+// Per-user balance ledger. `available_balance` is spendable; `locked_balance`
+// is the sum held in escrow. Balances are only ever mutated server-side inside
+// a DB transaction paired with a ledger row — never from the client.
+
+export const wallets = pgTable("wallets", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .unique()
+    .references(() => users.id, { onDelete: "cascade" }),
+  availableBalance: decimal("available_balance", {
+    precision: 15,
+    scale: 2,
+  }).notNull().default("0"),
+  lockedBalance: decimal("locked_balance", {
+    precision: 15,
+    scale: 2,
+  }).notNull().default("0"),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),

@@ -1,18 +1,40 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireCallerUser } from "../../_lib/slice";
+import { confirmPaymentForRequest } from "../../_lib/payments";
 
 export async function POST(req: NextRequest) {
-  try {
-    const { transactionId, gatewayRef } = await req.json();
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
 
-    // Mock: always succeed
+  try {
+    const body = await req.json();
+    const paymentId = String(body.transactionId ?? body.paymentId ?? "");
+    const gatewayRef = String(body.gatewayRef ?? `GW_${Date.now()}`);
+
+    if (!paymentId) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "شناسه تراکنش الزامی است" },
+        { status: 400 }
+      );
+    }
+
+    const result = await confirmPaymentForRequest(auth.callerUser, paymentId, gatewayRef);
+    if (!result.ok) {
+      return NextResponse.json(
+        { error: result.error, message: result.message },
+        { status: result.status }
+      );
+    }
+
     return NextResponse.json({
       success: true,
-      message: "پرداخت با موفقیت تایید شد. اطلاعات تماس متخصص اکنون قابل مشاهده است.",
+      message: result.message,
       data: {
-        transactionId,
+        transactionId: paymentId,
         gatewayRef,
         status: "paid",
         paidAt: new Date().toISOString(),
+        idempotent: result.idempotent,
       },
     });
   } catch {

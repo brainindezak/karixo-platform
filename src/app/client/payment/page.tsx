@@ -21,11 +21,14 @@ function PaymentFlow() {
   const searchParams = useSearchParams();
   const requestId = searchParams.get("request") || "";
   const offerId = searchParams.get("offer") || "";
-  const amount = Number(searchParams.get("amount") || 0);
 
   const [step, setStep] = useState<"review" | "gateway" | "success">("review");
   const [processing, setProcessing] = useState(false);
   const [transactionId, setTransactionId] = useState<string>("");
+  // The payable amount is SERVER-derived from the accepted offer — the
+  // query-param amount is only used as an initial display value; the real
+  // amount comes back from /api/payments/create.
+  const [amount, setAmount] = useState(Number(searchParams.get("amount") || 0));
 
   const commission = Math.round(amount * 0.1);
   const specialistShare = amount - commission;
@@ -33,9 +36,11 @@ function PaymentFlow() {
   const handlePay = async () => {
     setProcessing(true);
     try {
-      const result = await paymentService.createPrePayment(requestId, amount);
+      const result = await paymentService.createPrePayment(requestId);
       if (result.success && result.transaction && result.gatewayUrl) {
         setTransactionId(result.transaction.id);
+        // Adopt the server-authoritative amount.
+        if (result.transaction.amount) setAmount(Number(result.transaction.amount));
         setStep("gateway");
         showToast("info", "در حال انتقال به درگاه پرداخت...");
         // Real redirect to the (simulated) payment gateway.

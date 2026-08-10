@@ -65,7 +65,7 @@ function GatewayForm() {
     try {
       const res = await fetch("/api/payments/verify", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ transactionId: txn, gatewayRef: `GW_${Date.now()}` }),
       });
       const data = await res.json();
