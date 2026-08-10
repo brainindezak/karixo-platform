@@ -50,6 +50,13 @@
       "when": 1786359076647,
       "tag": "0006_auth_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1786380255519,
+      "tag": "0007_customer_confirmed_status",
+      "breakpoints": true
     }
   ]
 }

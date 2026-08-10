@@ -1,14 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, User, Phone, Mail, MapPin, Save, LogOut } from "lucide-react";
+import { ArrowRight, User, Phone, Mail, MapPin, Save, LogOut, Camera, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { LocationPicker } from "@/components/ui/LocationPicker";
 import { broadcastAuthChange, useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { authHeaders } from "@/components/auth/session";
+import { processImage, uploadImage } from "@/core/utils/image";
 
 interface ProfileForm {
   firstName: string;
@@ -27,6 +29,9 @@ export default function ProfilePage() {
   // from the shared session store (no effect-based state sync needed).
   const [draft, setDraft] = useState<ProfileForm | null>(null);
   const [saving, setSaving] = useState(false);
+  const [avatar, setAvatar] = useState<string | null>(user?.avatarUrl ?? null);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const form: ProfileForm = draft ?? {
     firstName: user?.firstName ?? "",
@@ -40,6 +45,32 @@ export default function ProfilePage() {
   };
   const setForm = setDraft;
   const role = user?.role ?? "client";
+
+  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAvatarUploading(true);
+    try {
+      const processed = await processImage(file, { maxDimension: 512, quality: 0.82 });
+      const url = await uploadImage(processed.blob, "avatars", authHeaders);
+      if (url) {
+        setAvatar(url);
+        showToast("success", "تصویر پروفایل آپدیت شد");
+      } else {
+        showToast("error", "خطا در بارگذاری تصویر");
+      }
+    } catch {
+      showToast("error", "فایل تصویر معتبر نیست");
+    } finally {
+      setAvatarUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const handleAvatarRemove = () => {
+    setAvatar(null);
+    showToast("info", "تصویر پروفایل حذف شد");
+  };
 
   const save = () => {
     setSaving(true);
@@ -86,8 +117,41 @@ export default function ProfilePage() {
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {/* Profile Header */}
         <div className="bg-surface border border-border rounded-3xl p-6 flex items-center gap-4">
-          <div className="w-20 h-20 rounded-full bg-gradient-to-br from-accent to-[#1d4ed8] flex items-center justify-center text-white text-2xl font-bold">
-            {form.firstName?.[0] || "ک"}
+          <div className="relative shrink-0">
+            {avatar ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={avatar} alt="تصویر پروفایل" className="w-20 h-20 rounded-full object-cover border border-border" />
+            ) : (
+              <div className="w-20 h-20 rounded-full bg-gradient-to-br from-accent to-[#1d4ed8] flex items-center justify-center text-white text-2xl font-bold">
+                {form.firstName?.[0] || "ک"}
+              </div>
+            )}
+            <div className="absolute -bottom-1 -left-1 flex gap-1">
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={avatarUploading}
+                aria-label="تغییر تصویر پروفایل"
+                className="w-7 h-7 rounded-full bg-accent flex items-center justify-center text-white shadow-lg hover:bg-accent-hover transition-colors disabled:opacity-50"
+              >
+                <Camera size={12} aria-hidden="true" />
+              </button>
+              {avatar && (
+                <button
+                  onClick={handleAvatarRemove}
+                  aria-label="حذف تصویر پروفایل"
+                  className="w-7 h-7 rounded-full bg-danger flex items-center justify-center text-white shadow-lg hover:bg-[#dc2626] transition-colors"
+                >
+                  <Trash2 size={12} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handleAvatarChange}
+            />
           </div>
           <div className="flex-1">
             <div className="flex items-center gap-2 mb-1">

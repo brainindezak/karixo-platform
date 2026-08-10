@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Workflow, ChevronLeft } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -23,6 +24,7 @@ const actionLabels: Record<RequestAction, string> = {
   unlock_contact: "آزادسازی اطلاعات تماس",
   start_service: "شروع خدمات",
   complete_service: "اعلام تکمیل خدمات",
+  confirm_completion: "تایید پایان کار",
   request_settlement: "درخواست تسویه",
   settle: "تسویه نهایی",
   open_dispute: "ثبت اختلاف",
@@ -39,18 +41,35 @@ interface Props {
 }
 
 export function RequestWorkflowActions({ requestId, status, role, onTransitioned }: Props) {
+  const router = useRouter();
   const [pending, setPending] = useState<RequestAction | null>(null);
   const [loading, setLoading] = useState(false);
 
+  // Payment is fully system-driven: manual request_payment/confirm_payment
+  // actions are removed for customers (payment page + gateway handle it).
   const actions = useMemo(
-    () => getAllowedRequestActions(status, role).filter((a) => a !== "receive_offer"),
+    () =>
+      getAllowedRequestActions(status, role).filter(
+        (a) =>
+          a !== "receive_offer" &&
+          !(role === "client" && (a === "request_payment" || a === "confirm_payment"))
+      ),
     [status, role]
   );
 
   if (actions.length === 0) return null;
 
+  const handleSelectSpecialist = () => {
+    router.push(`/explore?request=${encodeURIComponent(requestId)}`);
+  };
+
   const runAction = async () => {
     if (!pending) return;
+    if (pending === "select_specialist") {
+      handleSelectSpecialist();
+      setPending(null);
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch("/api/workflows/request-transition", {
@@ -105,7 +124,7 @@ export function RequestWorkflowActions({ requestId, status, role, onTransitioned
         onClose={() => setPending(null)}
         onConfirm={runAction}
         title={pending ? `${actionLabels[pending]}؟` : ""}
-        description="این عملیات وضعیت درخواست را تغییر می‌دهد و ممکن است بر روند مالی اثر بگذارد."
+        description="این عملیات وضعیت درخواست را تغییر می‌دهد."
         confirmText="تایید و اجرا"
         variant={pending && destructiveActions.includes(pending) ? "danger" : "warning"}
         loading={loading}

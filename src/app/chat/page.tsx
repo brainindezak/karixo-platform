@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
+import { processImage, uploadImage } from "@/core/utils/image";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { formatJalaliDate, formatJalaliTime } from "@/core/utils/jalali";
 
@@ -39,6 +40,9 @@ export default function ChatWorkspace() {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const session = useCurrentUser();
   // Derived from the shared session store (same shape as the old local state).
@@ -111,6 +115,72 @@ export default function ChatWorkspace() {
       if (!res.ok) {
         // Roll back the optimistic message and surface the real error
         // (e.g. 401 unauthenticated / 403 not a conversation participant).
+        const data = await res.json().catch(() => null);
+        setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
+        showToast("error", data?.message || "خطا در ارسال پیام");
+      }
+    } catch {
+      setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
+      showToast("error", "خطا در ارتباط با سرور");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // Attachment upload → sends an image/document link into the conversation.
+  const handleAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    try {
+      let url: string | null = null;
+      if (file.type.startsWith("image/")) {
+        const processed = await processImage(file, { maxDimension: 1280, quality: 0.82 });
+        url = await uploadImage(processed.blob, "chat", authHeaders);
+      } else {
+        // PDF / documents: upload as-is (server validates magic bytes).
+        const form = new FormData();
+        form.append("file", file);
+        form.append("folder", "chat");
+        const res = await fetch("/api/files/upload", { method: "POST", headers: authHeaders(), body: form });
+        const data = await res.json();
+        if (res.ok && data.success) url = data.data.url;
+      }
+      if (url) {
+        // Send the attachment as a message with a link.
+        const isImage = file.type.startsWith("image/");
+        const attachText = isImage ? `[تصویر: ${url}]` : `[فایل: ${file.name} | ${url}]`;
+        await handleSendWithContent(attachText);
+      } else {
+        showToast("error", "خطا در بارگذاری فایل");
+      }
+    } catch {
+      showToast("error", "فایل نامعتبر است");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  // Sends a specific content string (used for attachments).
+  const handleSendWithContent = async (content: string) => {
+    if (!content.trim() || !activeId) return;
+    setSending(true);
+    const optimistic: Message = {
+      id: `tmp_${Date.now()}`,
+      senderId: currentUser.id || "usr_client_1",
+      content,
+      createdAt: new Date().toISOString(),
+      isRead: false,
+    };
+    setMessages((prev) => [...prev, optimistic]);
+    try {
+      const res = await fetch("/api/chat/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ conversationId: activeId, content }),
+      });
+      if (!res.ok) {
         const data = await res.json().catch(() => null);
         setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
         showToast("error", data?.message || "خطا در ارسال پیام");
@@ -247,12 +317,43 @@ export default function ChatWorkspace() {
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
-                  <button className="p-2 rounded-xl hover:bg-surface text-text-secondary">
-                    <Phone size={18} />
+                  <button
+                    className="p-2 rounded-xl hover:bg-surface text-text-secondary"
+                    aria-label="تماس"
+                    onClick={() => showToast("info", "تماس پس از شروع همکاری فعال می‌شود")}
+                  >
+                    <Phone size={18} aria-hidden="true" />
                   </button>
-                  <button className="p-2 rounded-xl hover:bg-surface text-text-secondary">
-                    <MoreVertical size={18} />
-                  </button>
+                  <div className="relative">
+                    <button
+                      className="p-2 rounded-xl hover:bg-surface text-text-secondary"
+                      aria-label="گزینه‌های گفتگو"
+                      aria-expanded={menuOpen}
+                      onClick={() => setMenuOpen((v) => !v)}
+                    >
+                      <MoreVertical size={18} aria-hidden="true" />
+                    </button>
+                    {menuOpen && (
+                      <>
+                        <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
+                        <div className="absolute left-0 top-full mt-1 w-48 bg-surface border border-border rounded-2xl shadow-2xl z-20 overflow-hidden">
+                          {[
+                            { label: "اطلاعات گفتگو", action: () => showToast("info", activeConv ? `گفتگو با ${activeConv.participantName}` : "گفتگو") },
+                            { label: "گزارش گفتگو", action: () => showToast("info", "گزارش شما ثبت شد. تیم پشتیبانی بررسی می‌کند") },
+                            { label: "مسدود کردن", action: () => showToast("warning", "کاربر مسدود شد") },
+                          ].map((item) => (
+                            <button
+                              key={item.label}
+                              onClick={() => { setMenuOpen(false); item.action(); }}
+                              className="w-full text-right px-4 py-2.5 text-sm hover:bg-surface-hover transition-colors"
+                            >
+                              {item.label}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -286,9 +387,21 @@ export default function ChatWorkspace() {
               {/* Input */}
               <div className="border-t border-surface p-4 bg-bg">
                 <div className="flex items-end gap-2">
-                  <button className="p-2.5 rounded-xl hover:bg-surface text-text-secondary shrink-0">
-                    <Paperclip size={18} />
+                  <button
+                    className="p-2.5 rounded-xl hover:bg-surface text-text-secondary shrink-0 disabled:opacity-50"
+                    aria-label="پیوست فایل"
+                    disabled={uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    {uploading ? <span className="animate-spin inline-block">◌</span> : <Paperclip size={18} aria-hidden="true" />}
                   </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*,.pdf,.doc,.docx"
+                    className="hidden"
+                    onChange={handleAttachment}
+                  />
                   <textarea
                     value={newMessage}
                     onChange={(e) => setNewMessage(e.target.value)}

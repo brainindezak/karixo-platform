@@ -14,6 +14,7 @@ export type RequestStatus =
   | "contact_unlocked"
   | "service_started"
   | "service_completed"
+  | "customer_confirmed"
   | "waiting_settlement"
   | "settled"
   | "disputed"
@@ -31,6 +32,7 @@ export type RequestAction =
   | "request_settlement"
   | "settle"
   | "open_dispute"
+  | "confirm_completion"
   | "cancel";
 
 interface TransitionRule {
@@ -98,8 +100,15 @@ export const requestTransitions: Record<RequestAction, TransitionRule> = {
     allowedRoles: ["specialist", "client", "admin", "super_admin"],
     message: "خدمات تکمیل شد",
   },
-  request_settlement: {
+  confirm_completion: {
     from: ["service_completed"],
+    to: "customer_confirmed",
+    permission: "request.update_own",
+    allowedRoles: ["client", "admin", "super_admin"],
+    message: "پایان کار توسط شما تایید شد",
+  },
+  request_settlement: {
+    from: ["service_completed", "customer_confirmed"],
     to: "waiting_settlement",
     permission: "settlement.request",
     allowedRoles: ["specialist", "financial_manager", "admin", "super_admin"],

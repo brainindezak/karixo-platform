@@ -43,6 +43,7 @@ export const requestStatusEnum = pgEnum("request_status", [
   "contact_unlocked",
   "service_started",
   "service_completed",
+  "customer_confirmed",
   "waiting_settlement",
   "settled",
   "disputed",

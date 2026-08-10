@@ -38,6 +38,7 @@ const statusMap: Record<string, { label: string; variant: StatusVariant }> = {
   contact_unlocked: { label: "اطلاعات تماس آزاد", variant: "success" },
   service_started: { label: "خدمات آغاز شد", variant: "info" },
   service_completed: { label: "خدمات تکمیل شد", variant: "success" },
+  customer_confirmed: { label: "تایید نهایی مشتری", variant: "success" },
   waiting_settlement: { label: "در انتظار تسویه", variant: "warning" },
   settled: { label: "تسویه شد", variant: "success" },
   disputed: { label: "مورد اختلاف", variant: "danger" },
@@ -90,6 +91,45 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
   const [selectedOfferId, setSelectedOfferId] = useState<string | null>(null);
   const [confirmModal, setConfirmModal] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [completing, setCompleting] = useState(false);
+
+  // Customer confirms the work is done → customer_confirmed.
+  const handleConfirmCompletion = async () => {
+    setCompleting(true);
+    try {
+      const res = await fetch("/api/workflows/request-transition", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({
+          requestId: id,
+          currentStatus: request?.status,
+          action: "confirm_completion",
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast("success", "پایان کار تایید شد");
+        setRequest((prev) => (prev ? { ...prev, status: "customer_confirmed" } : prev));
+      } else {
+        showToast("error", data.message || "خطا در تایید");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    } finally {
+      setCompleting(false);
+    }
+  };
+
+  // Locally persisted refund record for this request (hydration-safe lazy init).
+  const refundRecord = (() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const stored = JSON.parse(window.localStorage.getItem("karixo_refunds") || "[]");
+      return stored.find((r: { requestId: string }) => r.requestId === id) || null;
+    } catch {
+      return null;
+    }
+  })();
 
   useEffect(() => {
     Promise.all([
@@ -168,7 +208,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
   }
 
   const status = statusMap[request.status];
-  const isPaid = ["payment_confirmed", "contact_unlocked", "service_started", "service_completed", "waiting_settlement", "settled"].includes(request.status);
+  const isPaid = ["payment_confirmed", "contact_unlocked", "service_started", "service_completed", "customer_confirmed", "waiting_settlement", "settled"].includes(request.status);
   const canAcceptOffer = ["waiting_for_offers", "offers_received"].includes(request.status);
 
   return (
@@ -271,7 +311,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
         </div>
 
         {/* Refund option while funds are still in escrow */}
-        {["payment_confirmed", "contact_unlocked", "service_started", "service_completed", "waiting_settlement"].includes(
+        {["payment_confirmed", "contact_unlocked", "service_started", "service_completed", "customer_confirmed", "waiting_settlement"].includes(
           request.status
         ) && (
           <div className="bg-surface border border-border rounded-3xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -284,6 +324,36 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
             <Link href={`/client/requests/${request.id}/refund`} className="shrink-0">
               <Button variant="outline">درخواست بازگشت وجه</Button>
             </Link>
+          </div>
+        )}
+
+        {/* Refund timeline — shows the locally persisted refund request */}
+        {refundRecord && (
+          <div className="bg-surface border border-border rounded-3xl p-5">
+            <h3 className="font-bold text-sm mb-4">روند درخواست بازگشت وجه</h3>
+            <div className="space-y-3">
+              {[
+                { label: "درخواست ثبت شد", done: true, time: refundRecord.createdAt },
+                { label: "در حال بررسی", done: refundRecord.status === "under_review", time: refundRecord.createdAt },
+                { label: "تایید / رد", done: false },
+                { label: "بازگشت وجه انجام شد", done: false },
+              ].map((step, i) => (
+                <div key={step.label} className="flex items-start gap-3">
+                  <div className="flex flex-col items-center">
+                    <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                      step.done ? "bg-success/20 text-success" : "bg-surface-hover text-text-faint"
+                    }`}>
+                      {step.done ? <CheckCircle size={13} aria-hidden="true" /> : <span className="text-[10px]">{i + 1}</span>}
+                    </div>
+                    {i < 3 && <div className={`w-0.5 h-6 ${step.done ? "bg-success/40" : "bg-surface-hover"}`} />}
+                  </div>
+                  <div className="text-sm">
+                    <div className={step.done ? "font-medium" : "text-text-muted"}>{step.label}</div>
+                    {step.time && <div className="text-[10px] text-text-faint">{formatJalaliDate(step.time)}</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -423,6 +493,26 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
         {request.status === "service_completed" && (
           <div className="bg-surface border border-border rounded-3xl p-6 text-center">
             <h3 className="font-bold mb-2">خدمات به پایان رسید</h3>
+            <p className="text-sm text-text-secondary mb-4">
+              اگر از انجام کار راضی هستید، پایان کار را تایید کنید تا مراحل پایانی انجام شود
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2 justify-center">
+              <Button className="w-full sm:w-auto" onClick={handleConfirmCompletion} loading={completing}>
+                <CheckCircle size={16} aria-hidden="true" />
+                تایید پایان کار
+              </Button>
+              <Link href={`/client/requests/${request.id}/dispute`}>
+                <Button variant="danger" className="w-full sm:w-auto">
+                  ثبت شکایت
+                </Button>
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {request.status === "customer_confirmed" && (
+          <div className="bg-surface border border-border rounded-3xl p-6 text-center">
+            <h3 className="font-bold mb-2">پایان کار تایید شد</h3>
             <p className="text-sm text-text-secondary mb-4">لطفا نظر خود را ثبت کنید و به متخصص امتیاز دهید</p>
             <div className="flex flex-col sm:flex-row gap-2 justify-center">
               <Link href={`/client/requests/${request.id}/review`}>

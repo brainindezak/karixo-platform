@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { specialistProfiles, users } from "@/db/schema";
 
@@ -15,11 +15,17 @@ export async function GET(req: NextRequest) {
   const page = Math.max(1, Number(url.searchParams.get("page") || 1));
   const search = url.searchParams.get("q")?.trim() || "";
   const sort = url.searchParams.get("sort") || "rating";
+  const minRating = Number(url.searchParams.get("minRating") || 0);
+  const province = url.searchParams.get("province") || "";
+  const city = url.searchParams.get("city") || "";
 
   const conditions = [
     eq(specialistProfiles.verificationStatus, "approved"),
     eq(specialistProfiles.isAvailable, true),
   ];
+  if (minRating > 0) conditions.push(gte(specialistProfiles.rating, String(minRating)));
+  if (province) conditions.push(eq(specialistProfiles.provinceId, province));
+  if (city) conditions.push(eq(specialistProfiles.cityId, city));
   if (search) {
     conditions.push(
       sql`(${users.firstName} ilike ${`%${search}%`} or ${users.lastName} ilike ${`%${search}%`} or ${specialistProfiles.bio} ilike ${`%${search}%`})`

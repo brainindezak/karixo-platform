@@ -86,6 +86,9 @@ function ExplorePageContent() {
 
   const [requests, setRequests] = useState<ExploreRequest[]>([]);
   const [specialists, setSpecialists] = useState<ExploreSpecialist[]>([]);
+  const [specSearch, setSpecSearch] = useState("");
+  const [specMinRating, setSpecMinRating] = useState("");
+  const [specSort, setSpecSort] = useState("rating");
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -163,17 +166,49 @@ function ExplorePageContent() {
     window.history.replaceState(null, "", qs ? `/explore?${qs}` : "/explore");
   }, [query, category, province, city, minBudget, maxBudget, urgent, sort]);
 
+  // Initial specialists + categories load (inline async IIFE — state only
+  // updates after await, guarded against unmount).
   useEffect(() => {
-    fetch("/api/explore/specialists")
-      .then((r) => r.json())
-      .then((d) => d.success && setSpecialists(d.data.items))
-      .catch(() => undefined);
-
-    fetch("/api/explore/categories")
-      .then((r) => r.json())
-      .then((d) => d.success && setCategories(d.data))
-      .catch(() => undefined);
+    let active = true;
+    (async () => {
+      try {
+        const [specRes, catRes] = await Promise.all([
+          fetch("/api/explore/specialists"),
+          fetch("/api/explore/categories"),
+        ]);
+        const specData = await specRes.json();
+        const catData = await catRes.json();
+        if (active && specData.success) setSpecialists(specData.data.items);
+        if (active && catData.success) setCategories(catData.data);
+      } catch {
+        /* keep previous state */
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
+
+  // Specialist filter changes re-fetch (event-driven, not effect-driven).
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const params = new URLSearchParams();
+      if (specSearch) params.set("q", specSearch);
+      if (specMinRating) params.set("minRating", specMinRating);
+      if (specSort) params.set("sort", specSort);
+      try {
+        const res = await fetch(`/api/explore/specialists?${params.toString()}`);
+        const data = await res.json();
+        if (active && data.success) setSpecialists(data.data.items);
+      } catch {
+        /* keep previous state */
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [specSearch, specMinRating, specSort]);
 
   const totalPages = Math.max(1, Math.ceil(total / 12));
 
@@ -459,6 +494,35 @@ function ExplorePageContent() {
               <Star size={20} className="text-warning" aria-hidden="true" />
               متخصص‌های برتر
             </h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              <input
+                value={specSearch}
+                onChange={(e) => setSpecSearch(e.target.value)}
+                placeholder="جستجوی متخصص..."
+                className="bg-surface border border-border rounded-xl px-3 py-1.5 text-xs outline-none focus:border-accent placeholder:text-text-faint w-36"
+              />
+              <select
+                value={specMinRating}
+                onChange={(e) => setSpecMinRating(e.target.value)}
+                className="bg-surface border border-border rounded-xl px-2 py-1.5 text-xs outline-none focus:border-accent"
+                aria-label="حداقل امتیاز"
+              >
+                <option value="">همه امتیازها</option>
+                <option value="4.5">۴.۵+</option>
+                <option value="4">۴+</option>
+                <option value="3.5">۳.۵+</option>
+              </select>
+              <select
+                value={specSort}
+                onChange={(e) => setSpecSort(e.target.value)}
+                className="bg-surface border border-border rounded-xl px-2 py-1.5 text-xs outline-none focus:border-accent"
+                aria-label="مرتب‌سازی متخصص‌ها"
+              >
+                <option value="rating">برترین امتیاز</option>
+                <option value="jobs">بیشترین پروژه</option>
+                <option value="reviews">بیشترین نظر</option>
+              </select>
+            </div>
             <Link href="/specialists" className="text-sm text-accent hover:underline">
               مشاهده همه متخصصین ←
             </Link>

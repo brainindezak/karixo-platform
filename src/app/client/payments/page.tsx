@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import {ArrowDownLeft, ArrowRight, ArrowUpRight, CheckCircle, Clock, CreditCard, DollarSign, ShieldCheck, XCircle} from "lucide-react";
+import {ArrowDownLeft, ArrowRight, ArrowUpRight, CheckCircle, ChevronLeft, Clock, CreditCard, DollarSign, ShieldCheck, XCircle} from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -69,6 +69,20 @@ export default function ClientPaymentsPage() {
             <div className="text-xs text-text-muted mt-1">بازگشت داده شده</div>
           </div>
         </div>
+
+        {/* Payment methods link */}
+        <Link
+          href="/client/payment-methods"
+          className="block bg-surface border border-border rounded-2xl p-4 text-sm hover:border-border-light transition-all"
+        >
+          <span className="flex items-center justify-between">
+            <span className="flex items-center gap-2">
+              <CreditCard size={16} className="text-accent" aria-hidden="true" />
+              روش‌های پرداخت
+            </span>
+            <ChevronLeft size={16} className="text-text-faint" aria-hidden="true" />
+          </span>
+        </Link>
 
         {/* Transactions */}
         <Tabs

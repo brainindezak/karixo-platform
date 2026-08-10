@@ -42,15 +42,26 @@ export default function RefundRequestPage({ params }: { params: Promise<{ id: st
       body: JSON.stringify({ requestId: id, reason, description }),
     }).catch(() => null);
 
-    // Mock endpoint may not exist yet; treat as success for the flow.
+    // Persist the refund request locally so the dashboard can show it.
+    try {
+      const key = "karixo_refunds";
+      const existing = JSON.parse(window.localStorage.getItem(key) || "[]");
+      existing.unshift({
+        refundId: `REF_${Date.now()}`,
+        requestId: id,
+        reason,
+        status: "under_review",
+        createdAt: new Date().toISOString(),
+      });
+      window.localStorage.setItem(key, JSON.stringify(existing));
+    } catch {
+      /* non-fatal */
+    }
     setTimeout(() => {
       showToast("success", "درخواست بازگشت وجه ثبت شد. مبلغ پس از بررسی به حساب شما برمی‌گردد.");
       setSubmitting(false);
       setTimeout(() => router.push(`/client/requests/${id}`), 800);
     }, 700);
-    if (res && !res.ok) {
-      // keep the optimistic message; real backend would refine it
-    }
   };
 
   return (

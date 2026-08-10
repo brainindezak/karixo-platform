@@ -34,6 +34,7 @@ const statusMap: Record<string, { label: string; variant: StatusVariant }> = {
   contact_unlocked: { label: "اطلاعات تماس آزاد", variant: "success" },
   service_started: { label: "خدمات آغاز شد", variant: "info" },
   service_completed: { label: "خدمات تکمیل شد", variant: "success" },
+  customer_confirmed: { label: "تایید نهایی مشتری", variant: "success" },
   waiting_settlement: { label: "در انتظار تسویه", variant: "warning" },
   settled: { label: "تسویه شد", variant: "success" },
   cancelled: { label: "لغو شد", variant: "danger" },

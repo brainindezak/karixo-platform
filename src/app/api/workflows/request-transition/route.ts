@@ -5,6 +5,7 @@ import { requests } from "@/db/schema";
 import { analyticsService } from "@/core/services/analyticsService";
 import { transitionRequest, type RequestAction, type RequestStatus } from "@/core/workflows/requestStateMachine";
 import { requireCallerUser } from "../../_lib/slice";
+import { notificationService } from "@/services/notification/notification-service";
 
 export async function POST(req: NextRequest) {
   try {
@@ -49,6 +50,31 @@ export async function POST(req: NextRequest) {
     if (action === "select_specialist") analyticsService.trackOfferAccepted("", reqId);
     if (action === "confirm_payment") analyticsService.trackPaymentCompleted("", 0);
     if (action === "complete_service") analyticsService.trackServiceCompleted(reqId);
+
+    // Customer notifications for lifecycle events (non-fatal).
+    if (reqId) {
+      const [req] = await db.select().from(requests).where(eq(requests.id, reqId)).limit(1);
+      if (req) {
+        if (action === "start_service") {
+          await notificationService.send({
+            userId: req.userId,
+            type: "request",
+            title: "پروژه شما آغاز شد",
+            body: "متخصص کار روی پروژه شما را شروع کرد",
+            link: `/client/requests/${reqId}`,
+          });
+        }
+        if (action === "complete_service") {
+          await notificationService.send({
+            userId: req.userId,
+            type: "request",
+            title: "پروژه تکمیل شد",
+            body: "متخصص پایان کار را اعلام کرد. لطفا تایید کنید و نظر بدهید.",
+            link: `/client/requests/${reqId}`,
+          });
+        }
+      }
+    }
 
     return NextResponse.json({
       success: true,
