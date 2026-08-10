@@ -113,6 +113,12 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                 متخصصین
               </Link>
               <Link
+                href="/client/create-request"
+                className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
+              >
+                ثبت درخواست
+              </Link>
+              <Link
                 href="/about"
                 className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
               >
@@ -286,6 +292,9 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
           </Link>
           <Link href="/specialists" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-surface text-sm">
             متخصصین
+          </Link>
+          <Link href="/client/create-request" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-surface text-sm">
+            ثبت درخواست
           </Link>
           <Link href="/about" onClick={() => setMobileOpen(false)} className="block px-4 py-3 rounded-xl hover:bg-surface text-sm">
             درباره ما

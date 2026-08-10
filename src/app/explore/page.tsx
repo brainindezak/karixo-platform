@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { Suspense, useEffect, useRef, useState, useCallback } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   Search,
   MapPin,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   Briefcase,
   Zap,
+  AlertCircle,
 } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
@@ -70,10 +72,14 @@ function formatBudget(min: number | null, max: number | null): string {
   return `${lo.toLocaleString("fa-IR")} - ${hi.toLocaleString("fa-IR")} تومان`;
 }
 
-export default function ExplorePage() {
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("");
-  const [province, setProvince] = useState("");
+function ExplorePageContent() {
+  const searchParams = useSearchParams();
+  const [query, setQuery] = useState(searchParams.get("q") || "");
+  const [category, setCategory] = useState(searchParams.get("category") || "");
+  const [province, setProvince] = useState(searchParams.get("province") || "");
+  const [city, setCity] = useState(searchParams.get("city") || "");
+  const [minBudget, setMinBudget] = useState(searchParams.get("minBudget") || "");
+  const [maxBudget, setMaxBudget] = useState(searchParams.get("maxBudget") || "");
   const [urgent, setUrgent] = useState("");
   const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
@@ -83,6 +89,7 @@ export default function ExplorePage() {
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
   // Pure fetcher (no setState) — shared by the debounce handler and the effect.
   const fetchRequests = useCallback(async (q: string, cat: string, prov: string, urg: string, srt: string, pg: number) => {
@@ -90,13 +97,16 @@ export default function ExplorePage() {
     if (q) params.set("q", q);
     if (cat) params.set("category", cat);
     if (prov) params.set("province", prov);
+    if (city) params.set("city", city);
+    if (minBudget) params.set("minBudget", minBudget);
+    if (maxBudget) params.set("maxBudget", maxBudget);
     if (urg) params.set("urgent", urg);
     if (srt) params.set("sort", srt);
     params.set("page", String(pg));
     const res = await fetch(`/api/explore/requests?${params.toString()}`);
     const data = await res.json();
     return data.success ? data.data : null;
-  }, []);
+  }, [city, minBudget, maxBudget]);
 
   // Debounced search input (timer lives in the handler, not an effect).
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,7 +138,7 @@ export default function ExplorePage() {
           setTotal(data.total);
         }
       } catch {
-        /* keep previous state */
+        if (active) setError(true);
       } finally {
         if (active) setLoading(false);
       }
@@ -136,7 +146,22 @@ export default function ExplorePage() {
     return () => {
       active = false;
     };
-  }, [query, category, province, urgent, sort, page, fetchRequests]);
+  }, [query, category, province, city, minBudget, maxBudget, urgent, sort, page, fetchRequests]);
+
+  // Keep the URL in sync with the active filters (deep-linkable marketplace).
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (query) params.set("q", query);
+    if (category) params.set("category", category);
+    if (province) params.set("province", province);
+    if (city) params.set("city", city);
+    if (minBudget) params.set("minBudget", minBudget);
+    if (maxBudget) params.set("maxBudget", maxBudget);
+    if (urgent) params.set("urgent", urgent);
+    if (sort !== "newest") params.set("sort", sort);
+    const qs = params.toString();
+    window.history.replaceState(null, "", qs ? `/explore?${qs}` : "/explore");
+  }, [query, category, province, city, minBudget, maxBudget, urgent, sort]);
 
   useEffect(() => {
     fetch("/api/explore/specialists")
@@ -233,7 +258,7 @@ export default function ExplorePage() {
                 <label className="block text-xs text-text-muted mb-1.5">استان</label>
                 <select
                   value={province}
-                  onChange={(e) => setProvince(e.target.value)}
+                  onChange={(e) => { setProvince(e.target.value); setCity(""); setPage(1); }}
                   className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm outline-none focus:border-accent"
                 >
                   <option value="">همه استان‌ها</option>
@@ -247,6 +272,49 @@ export default function ExplorePage() {
                   <option value="mazandaran">مازندران</option>
                   <option value="gilan">گیلان</option>
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-text-muted mb-1.5">شهر</label>
+                <select
+                  value={city}
+                  onChange={(e) => { setCity(e.target.value); setPage(1); }}
+                  className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm outline-none focus:border-accent"
+                >
+                  <option value="">همه شهرها</option>
+                  <option value="tehran-city-0">تهران</option>
+                  <option value="karaj-0">کرج</option>
+                  <option value="isfahan-city-0">اصفهان</option>
+                  <option value="shiraz-city-0">شیراز</option>
+                  <option value="mashhad-city-0">مشهد</option>
+                  <option value="tabriz-city-0">تبریز</option>
+                  <option value="rasht-city-0">رشت</option>
+                  <option value="sari-city-0">ساری</option>
+                  <option value="ahvaz-city-0">اهواز</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-text-muted mb-1.5">بودجه (تومان)</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    value={minBudget}
+                    onChange={(e) => { setMinBudget(e.target.value); setPage(1); }}
+                    placeholder="از"
+                    dir="ltr"
+                    className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm outline-none focus:border-accent placeholder:text-text-faint"
+                  />
+                  <span className="text-text-muted text-xs">تا</span>
+                  <input
+                    type="number"
+                    value={maxBudget}
+                    onChange={(e) => { setMaxBudget(e.target.value); setPage(1); }}
+                    placeholder="تا"
+                    dir="ltr"
+                    className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm outline-none focus:border-accent placeholder:text-text-faint"
+                  />
+                </div>
               </div>
 
               <div>
@@ -293,6 +361,15 @@ export default function ExplorePage() {
                 {Array.from({ length: 4 }).map((_, i) => (
                   <Skeleton key={i} className="h-28 w-full rounded-3xl" />
                 ))}
+              </div>
+            ) : error ? (
+              <div className="bg-surface border border-danger/30 rounded-3xl p-10 text-center">
+                <AlertCircle size={40} className="mx-auto text-danger mb-4" aria-hidden="true" />
+                <h3 className="font-bold mb-1">خطا در دریافت درخواست‌ها</h3>
+                <p className="text-sm text-text-muted mb-4">لطفا دوباره تلاش کنید</p>
+                <Button variant="outline" size="sm" onClick={() => { setError(false); setPage(1); }}>
+                  تلاش مجدد
+                </Button>
               </div>
             ) : requests.length === 0 ? (
               <div className="bg-surface border border-border rounded-3xl p-12 text-center">
@@ -460,5 +537,13 @@ export default function ExplorePage() {
 
       <Footer />
     </div>
+  );
+}
+
+export default function ExplorePage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-bg" />}>
+      <ExplorePageContent />
+    </Suspense>
   );
 }

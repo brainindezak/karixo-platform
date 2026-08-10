@@ -97,15 +97,30 @@ export default function HomePage() {
               </Badge>
 
               <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black leading-tight mb-6">
-                پیدا کردن متخصص
+                هر کاری،
                 <br />
-                برای <span className="text-accent">هر کاری</span>
+                <span className="text-accent">متخصص خودش را دارد.</span>
               </h1>
 
-              <p className="text-lg text-text-secondary max-w-2xl mx-auto lg:mx-0 mb-10 leading-relaxed">
-                در بازار کاریکسو هزاران درخواست واقعی و متخصصین تایید شده منتظر شماست.
-                جستجو کنید، مقایسه کنید و با پرداخت امن، کارتان را بسپارید.
+              <p className="text-lg text-text-secondary max-w-2xl mx-auto lg:mx-0 mb-8 leading-relaxed">
+                در کاریکسو خدمات مورد نیازتان را پیدا کنید، متخصص مناسب را انتخاب کنید
+                و پروژه را امن انجام دهید.
               </p>
+
+              {/* Primary + secondary CTAs */}
+              <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3 mb-8">
+                <Link href="/explore" className="w-full sm:w-auto">
+                  <Button size="lg" className="w-full sm:w-auto cta-shine">
+                    مشاهده بازار خدمات
+                    <ArrowLeft size={18} className="mr-1" aria-hidden="true" />
+                  </Button>
+                </Link>
+                <Link href="/client/create-request" className="w-full sm:w-auto">
+                  <Button size="lg" variant="outline" className="w-full sm:w-auto">
+                    ثبت درخواست
+                  </Button>
+                </Link>
+              </div>
 
               {/* Main Search — autocomplete built on the same shared DropdownPanel
                   primitive as every other picker in the project. */}
@@ -389,8 +404,8 @@ export default function HomePage() {
               <div className="relative">
                 <h2 className="text-2xl sm:text-3xl font-bold mb-4">متخصص هستید؟</h2>
                 <p className="text-text-secondary mb-8 max-w-lg mx-auto">
-                  به خانواده کاریکسو بپیوندید، پروفایل حرفه‌ای خود را بسازید و درخواست‌های
-                  مرتبط با تخصص خود را دریافت کنید.
+                  پروژههای جدید پیدا کنید، پیشنهاد بدهید و با ضمانت کاریکسو
+                  درآمد حرفهای داشته باشید.
                 </p>
                 <div className="flex flex-col sm:flex-row gap-3 justify-center">
                   <Link href="/explore">
@@ -400,7 +415,7 @@ export default function HomePage() {
                   </Link>
                   <Link href="/register?role=specialist">
                     <Button size="lg" className="cta-shine">
-                      ثبت‌نام متخصصین
+                      ورود متخصصین
                       <ArrowLeft size={18} className="mr-1" aria-hidden="true" />
                     </Button>
                   </Link>
