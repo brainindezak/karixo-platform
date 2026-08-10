@@ -10,11 +10,11 @@ import { requests, offers, categories, cities, provinces } from "@/db/schema";
 
 export const PUBLIC_REQUEST_STATUSES = ["waiting_for_offers", "offers_received"] as const;
 
-const PAGE_SIZE = 12;
 
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const page = Math.max(1, Number(url.searchParams.get("page") || 1));
+  const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 12)));
   const search = url.searchParams.get("q")?.trim() || "";
   const category = url.searchParams.get("category") || "";
   const province = url.searchParams.get("province") || "";
@@ -77,8 +77,8 @@ export async function GET(req: NextRequest) {
     .leftJoin(cities, eq(requests.cityId, cities.id))
     .where(and(...conditions))
     .orderBy(orderBy)
-    .limit(PAGE_SIZE)
-    .offset((page - 1) * PAGE_SIZE);
+    .limit(limit)
+    .offset((page - 1) * limit);
 
   const items = rows.map((r) => ({
     id: r.id,
@@ -103,8 +103,8 @@ export async function GET(req: NextRequest) {
       items,
       total: Number(totalRows[0]?.value ?? 0),
       page,
-      pageSize: PAGE_SIZE,
-      hasMore: page * PAGE_SIZE < Number(totalRows[0]?.value ?? 0),
+      pageSize: limit,
+      hasMore: page * limit < Number(totalRows[0]?.value ?? 0),
     },
   });
 }

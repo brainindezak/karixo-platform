@@ -305,7 +305,7 @@ export default function ExplorePage() {
                 {requests.map((r) => (
                   <Link
                     key={r.id}
-                    href={`/client/requests/${r.id}`}
+                    href={`/requests/${r.id}`}
                     className="block bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
                   >
                     <div className="flex items-start justify-between gap-4">
@@ -421,6 +421,13 @@ export default function ExplorePage() {
                     <ShieldCheck size={12} aria-hidden="true" />
                     {sp.trustScore} امتیاز اعتماد
                   </span>
+                </div>
+                <div className="mt-3 flex items-center justify-between">
+                  <span className="text-[11px] text-success flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true" />
+                    آماده همکاری
+                  </span>
+                  <span className="text-accent text-xs font-medium">مشاهده پروفایل</span>
                 </div>
               </Link>
             ))}
