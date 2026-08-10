@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const MOCK_CONVERSATIONS = [
+export const MOCK_CONVERSATIONS = [
   {
     id: "conv_001",
     participantIds: ["usr_client_1", "usr_specialist_1"],

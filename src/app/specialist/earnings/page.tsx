@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowRight, DollarSign, TrendingUp, Clock, CheckCircle, Download, CreditCard } from "lucide-react";
+import {ArrowRight, CheckCircle, Clock, CreditCard, DollarSign, Download, TrendingUp, Wallet} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Tabs } from "@/components/ui/Tabs";
@@ -34,12 +34,12 @@ export default function EarningsPage() {
   const filtered = activeTab === "all" ? MOCK_TRANSACTIONS : MOCK_TRANSACTIONS.filter((t) => t.status === activeTab);
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
+    <div className="min-h-screen bg-bg">
       <ToastContainer />
 
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -51,14 +51,14 @@ export default function EarningsPage() {
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {/* Overview */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-          <div className="sm:col-span-2 bg-gradient-to-br from-[#3b82f6]/20 to-[#3b82f6]/5 border border-[#3b82f6]/20 rounded-3xl p-6">
+          <div className="sm:col-span-2 bg-gradient-to-br from-accent/20 to-accent/5 border border-accent/20 rounded-3xl p-6">
             <div className="flex items-center gap-3 mb-3">
-              <div className="w-12 h-12 rounded-2xl bg-[#3b82f6]/20 flex items-center justify-center text-[#3b82f6]">
+              <div className="w-12 h-12 rounded-2xl bg-accent/20 flex items-center justify-center text-accent">
                 <DollarSign size={22} />
               </div>
               <div>
-                <div className="text-xs text-[#a1a1aa]">درآمد کل</div>
-                <div className="text-2xl font-bold">{totalEarnings.toLocaleString("fa-IR")} <span className="text-sm font-normal text-[#a1a1aa]">تومان</span></div>
+                <div className="text-xs text-text-secondary">درآمد کل</div>
+                <div className="text-2xl font-bold">{totalEarnings.toLocaleString("fa-IR")} <span className="text-sm font-normal text-text-secondary">تومان</span></div>
               </div>
             </div>
             <Button className="w-full" size="sm" onClick={() => showToast("success", "درخواست تسویه ثبت شد")}>
@@ -68,14 +68,14 @@ export default function EarningsPage() {
           </div>
 
           {[
-            { label: "تسویه شده", value: settledEarnings, icon: <CheckCircle size={20} />, color: "text-[#22c55e]" },
-            { label: "در انتظار", value: pendingEarnings, icon: <Clock size={20} />, color: "text-[#f59e0b]" },
-            { label: "کمیسیون", value: totalCommission, icon: <TrendingUp size={20} />, color: "text-[#ef4444]" },
+            { label: "تسویه شده", value: settledEarnings, icon: <CheckCircle size={20} />, color: "text-success" },
+            { label: "در انتظار", value: pendingEarnings, icon: <Clock size={20} />, color: "text-warning" },
+            { label: "کمیسیون", value: totalCommission, icon: <TrendingUp size={20} />, color: "text-danger" },
           ].map((s, i) => (
-            <div key={i} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
+            <div key={i} className="bg-surface border border-border rounded-3xl p-5">
               <div className={`${s.color} mb-2`}>{s.icon}</div>
               <div className="text-lg font-bold">{s.value.toLocaleString("fa-IR")}</div>
-              <div className="text-xs text-[#71717a] mt-1">{s.label} (تومان)</div>
+              <div className="text-xs text-text-muted mt-1">{s.label} (تومان)</div>
             </div>
           ))}
         </div>
@@ -92,40 +92,40 @@ export default function EarningsPage() {
           onChange={setActiveTab}
         >
           {filtered.length === 0 ? (
-            <EmptyState icon="💰" title="تراکنشی یافت نشد" />
+            <EmptyState icon={<Wallet size={40} />} title="تراکنشی یافت نشد" />
           ) : (
-            <div className="bg-[#18181b] border border-[#27272a] rounded-3xl overflow-hidden">
+            <div className="bg-surface border border-border rounded-3xl overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-[#27272a]">
-                      <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">شناسه</th>
-                      <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">درخواست</th>
-                      <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">مشتری</th>
-                      <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">مبلغ</th>
-                      <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">کمیسیون</th>
-                      <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">وضعیت</th>
-                      <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">تاریخ</th>
+                    <tr className="border-b border-border">
+                      <th className="text-right px-4 py-3 font-medium text-text-secondary">شناسه</th>
+                      <th className="text-right px-4 py-3 font-medium text-text-secondary">درخواست</th>
+                      <th className="text-right px-4 py-3 font-medium text-text-secondary">مشتری</th>
+                      <th className="text-right px-4 py-3 font-medium text-text-secondary">مبلغ</th>
+                      <th className="text-right px-4 py-3 font-medium text-text-secondary">کمیسیون</th>
+                      <th className="text-right px-4 py-3 font-medium text-text-secondary">وضعیت</th>
+                      <th className="text-right px-4 py-3 font-medium text-text-secondary">تاریخ</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filtered.map((t) => {
                       const status = statusMap[t.status] || { label: t.status, variant: "default" as const };
                       return (
-                        <tr key={t.id} className="border-b border-[#27272a] hover:bg-[#1c1c1f]">
-                          <td className="px-4 py-3 font-mono text-xs text-[#71717a]">{t.id}</td>
+                        <tr key={t.id} className="border-b border-border hover:bg-[#1c1c1f]">
+                          <td className="px-4 py-3 font-mono text-xs text-text-muted">{t.id}</td>
                           <td className="px-4 py-3">{t.requestTitle}</td>
-                          <td className="px-4 py-3 text-[#a1a1aa]">{t.client}</td>
-                          <td className="px-4 py-3 font-bold text-[#22c55e]">
+                          <td className="px-4 py-3 text-text-secondary">{t.client}</td>
+                          <td className="px-4 py-3 font-bold text-success">
                             +{t.amount.toLocaleString("fa-IR")}
                           </td>
-                          <td className="px-4 py-3 text-[#ef4444]">
+                          <td className="px-4 py-3 text-danger">
                             -{t.commission.toLocaleString("fa-IR")}
                           </td>
                           <td className="px-4 py-3">
                             <Badge variant={status.variant} size="sm">{status.label}</Badge>
                           </td>
-                          <td className="px-4 py-3 text-[#a1a1aa] font-mono text-xs">{t.date}</td>
+                          <td className="px-4 py-3 text-text-secondary font-mono text-xs">{t.date}</td>
                         </tr>
                       );
                     })}

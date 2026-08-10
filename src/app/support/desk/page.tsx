@@ -124,10 +124,10 @@ export default function SupportDeskPanel() {
       <section>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-bold flex items-center gap-2">
-            <Ticket size={18} className="text-[#3b82f6]" />
+            <Ticket size={18} className="text-accent" />
             صف تیکت‌های من
           </h2>
-          <Link href="/admin/tickets" className="text-xs text-[#3b82f6] hover:underline flex items-center gap-1">
+          <Link href="/admin/tickets" className="text-xs text-accent hover:underline flex items-center gap-1">
             همه تیکت‌ها
             <ChevronLeft size={13} />
           </Link>
@@ -141,27 +141,27 @@ export default function SupportDeskPanel() {
               <button
                 key={ticket.id}
                 onClick={() => setActive(ticket)}
-                className="w-full text-right bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all"
+                className="w-full text-right bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
               >
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <span className="font-mono text-xs text-[#71717a]">{ticket.id}</span>
+                      <span className="font-mono text-xs text-text-muted">{ticket.id}</span>
                       <Badge variant={status.variant} size="sm">{status.label}</Badge>
                       <Badge variant={priority.variant} size="sm">{priority.label}</Badge>
                     </div>
                     <h3 className="font-bold text-sm">{ticket.subject}</h3>
-                    <div className="text-xs text-[#71717a] mt-1">
+                    <div className="text-xs text-text-muted mt-1">
                       {ticket.user} • {formatRelativeTime(ticket.at)}
                     </div>
                     {ticket.order && (
-                      <div className="mt-2 inline-flex items-center gap-2 text-[10px] text-[#a1a1aa] bg-[#09090b] border border-[#27272a] rounded-lg px-2 py-1">
+                      <div className="mt-2 inline-flex items-center gap-2 text-[10px] text-text-secondary bg-bg border border-border rounded-lg px-2 py-1">
                         <PackageSearch size={11} />
                         {ticket.order.id} — {ticket.order.title} — {formatToman(ticket.order.amount)}
                       </div>
                     )}
                   </div>
-                  <ChevronLeft size={17} className="text-[#52525b] shrink-0 mt-1" />
+                  <ChevronLeft size={17} className="text-text-faint shrink-0 mt-1" />
                 </div>
               </button>
             );
@@ -175,13 +175,13 @@ export default function SupportDeskPanel() {
           <div className="space-y-5">
             {/* Order context */}
             {active.order && (
-              <div className="bg-[#09090b] border border-[#27272a] rounded-2xl p-4">
-                <div className="text-xs text-[#71717a] mb-2 flex items-center gap-1.5">
+              <div className="bg-bg border border-border rounded-2xl p-4">
+                <div className="text-xs text-text-muted mb-2 flex items-center gap-1.5">
                   <PackageSearch size={13} />
                   اطلاعات سفارش مرتبط
                 </div>
                 <div className="text-sm font-medium">{active.order.title}</div>
-                <div className="text-xs text-[#a1a1aa] mt-1 font-mono">
+                <div className="text-xs text-text-secondary mt-1 font-mono">
                   {active.order.id} • {formatToman(active.order.amount)}
                 </div>
               </div>
@@ -189,8 +189,8 @@ export default function SupportDeskPanel() {
 
             {/* Canned replies */}
             <div>
-              <div className="flex items-center gap-1.5 text-sm font-medium text-[#a1a1aa] mb-2">
-                <Zap size={14} className="text-[#f59e0b]" />
+              <div className="flex items-center gap-1.5 text-sm font-medium text-text-secondary mb-2">
+                <Zap size={14} className="text-warning" />
                 پاسخ‌های آماده
               </div>
               <div className="flex flex-wrap gap-2">
@@ -198,7 +198,7 @@ export default function SupportDeskPanel() {
                   <button
                     key={c.id}
                     onClick={() => setReply(c.text)}
-                    className="px-3 py-1.5 rounded-full border border-[#27272a] text-xs text-[#a1a1aa] hover:border-[#3b82f6]/50 hover:text-[#3b82f6] transition-all"
+                    className="px-3 py-1.5 rounded-full border border-border text-xs text-text-secondary hover:border-accent/50 hover:text-accent transition-all"
                   >
                     {c.label}
                   </button>
@@ -219,7 +219,7 @@ export default function SupportDeskPanel() {
             </Button>
 
             {/* Internal note */}
-            <div className="pt-4 border-t border-[#27272a]">
+            <div className="pt-4 border-t border-border">
               <Textarea
                 label="یادداشت داخلی (فقط کارکنان)"
                 value={note}

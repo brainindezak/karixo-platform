@@ -8,9 +8,9 @@ interface CardProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 const variants = {
-  default: "bg-[#18181b]",
-  bordered: "bg-[#18181b] border border-[#27272a]",
-  elevated: "bg-[#18181b] border border-[#27272a] shadow-xl",
+  default: "bg-surface",
+  bordered: "bg-surface border border-border",
+  elevated: "bg-surface border border-border shadow-xl",
 };
 
 const paddings = {

@@ -135,10 +135,10 @@ function SpecialistsContent() {
     <div className="min-h-screen flex flex-col">
       <Navbar />
 
-      <section className="border-b border-[#18181b] bg-gradient-to-b from-[#3b82f6]/5 to-transparent">
+      <section className="border-b border-surface bg-gradient-to-b from-accent/5 to-transparent">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12">
           <h1 className="text-3xl font-black mb-3">متخصصین کاریکسو</h1>
-          <p className="text-[#a1a1aa] mb-8">
+          <p className="text-text-secondary mb-8">
             جستجو در میان متخصصین احراز هویت شده بر اساس تخصص، استان و شهر
           </p>
 
@@ -230,8 +230,7 @@ function SpecialistsContent() {
             ))}
           </div>
         ) : specialists.length === 0 ? (
-          <EmptyState
-            icon="🔍"
+          <EmptyState icon={<Search size={40} />}
             title="متخصصی یافت نشد"
             description="عبارت جستجو یا فیلترها را تغییر دهید"
             action={
@@ -242,17 +241,17 @@ function SpecialistsContent() {
           />
         ) : (
           <>
-            <p className="text-sm text-[#a1a1aa] mb-4">
+            <p className="text-sm text-text-secondary mb-4">
               {specialists.length.toLocaleString("fa-IR")} متخصص یافت شد
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {specialists.map((spc) => (
                 <div
                   key={spc.id}
-                  className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all"
+                  className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
                 >
                   <div className="flex items-start gap-3 mb-3">
-                    <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[#3b82f6] to-[#1d4ed8] flex items-center justify-center text-white text-xl font-bold shrink-0">
+                    <div className="w-14 h-14 rounded-full bg-gradient-to-br from-accent to-[#1d4ed8] flex items-center justify-center text-white text-xl font-bold shrink-0">
                       {spc.firstName[0]}
                     </div>
                     <div className="flex-1 min-w-0">
@@ -261,20 +260,20 @@ function SpecialistsContent() {
                           <HighlightMatch text={spc.fullName} query={search} />
                         </h3>
                         {spc.isVerified && (
-                          <CheckCircle size={14} className="text-[#22c55e]" />
+                          <CheckCircle size={14} className="text-success" />
                         )}
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-[#a1a1aa] mt-1">
-                        <Star size={12} className="fill-[#f59e0b] text-[#f59e0b]" />
+                      <div className="flex items-center gap-2 text-xs text-text-secondary mt-1">
+                        <Star size={12} className="fill-warning text-warning" />
                         {spc.rating.toFixed(1)}
-                        <span className="text-[#71717a]">
+                        <span className="text-text-muted">
                           ({spc.totalReviews.toLocaleString("fa-IR")} نظر)
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <p className="text-xs text-[#a1a1aa] line-clamp-2 mb-3 leading-relaxed">
+                  <p className="text-xs text-text-secondary line-clamp-2 mb-3 leading-relaxed">
                     {spc.bio}
                   </p>
 
@@ -286,7 +285,7 @@ function SpecialistsContent() {
                     ))}
                   </div>
 
-                  <div className="flex items-center justify-between pt-3 border-t border-[#27272a] text-xs text-[#71717a]">
+                  <div className="flex items-center justify-between pt-3 border-t border-border text-xs text-text-muted">
                     <span className="flex items-center gap-1">
                       <MapPin size={12} />
                       <HighlightMatch
@@ -303,7 +302,7 @@ function SpecialistsContent() {
                   <div className="mt-4 flex items-center gap-2">
                     <Link
                       href={`/specialists/${spc.id}`}
-                      className="flex-1 flex items-center justify-center rounded-xl border border-[#27272a] px-4 py-2 text-sm font-medium text-[#a1a1aa] transition-all hover:border-[#3b82f6]/50 hover:text-[#3b82f6]"
+                      className="flex-1 flex items-center justify-center rounded-xl border border-border px-4 py-2 text-sm font-medium text-text-secondary transition-all hover:border-accent/50 hover:text-accent"
                     >
                       مشاهده پروفایل
                     </Link>
@@ -323,7 +322,7 @@ function SpecialistsContent() {
 
 export default function SpecialistsPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#09090b]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-bg" />}>
       <SpecialistsContent />
     </Suspense>
   );

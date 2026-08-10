@@ -12,9 +12,13 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // Mock session: parse user from token
-  const parts = token.split("_");
-  const userId = parts[2];
+  // Mock session: parse user from token.
+  // Token format: karixo_token_{userId}_{timestamp}. User ids may contain
+  // underscores (e.g. usr_client_1), so parse via prefix + last separator —
+  // split("_") would truncate the id to "usr" and resolve the wrong user.
+  const rest = token.slice("karixo_token_".length);
+  const lastSep = rest.lastIndexOf("_");
+  const userId = lastSep > 0 ? rest.slice(0, lastSep) : rest;
 
   // Built from the shared TEST_ACCOUNTS registry (covers all 7 roles).
   const mockUsers: Record<string, unknown> = Object.fromEntries(

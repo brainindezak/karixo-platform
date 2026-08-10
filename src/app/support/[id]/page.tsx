@@ -100,7 +100,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#09090b] p-6 max-w-3xl mx-auto space-y-4">
+      <div className="min-h-screen bg-bg p-6 max-w-3xl mx-auto space-y-4">
         <Skeleton className="h-28 w-full rounded-3xl" />
         <Skeleton className="h-72 w-full rounded-3xl" />
       </div>
@@ -109,9 +109,9 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
 
   if (!ticket) {
     return (
-      <div className="min-h-screen bg-[#09090b] flex items-center justify-center flex-col gap-4">
+      <div className="min-h-screen bg-bg flex items-center justify-center flex-col gap-4">
         <span className="text-6xl">🎫</span>
-        <p className="text-[#a1a1aa]">تیکت یافت نشد</p>
+        <p className="text-text-secondary">تیکت یافت نشد</p>
         <Link href="/support">
           <Button>بازگشت به پشتیبانی</Button>
         </Link>
@@ -123,10 +123,10 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
   const isClosed = ticket.status === "closed";
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/support" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/support" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -137,21 +137,21 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
 
       <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {/* Ticket header */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+        <div className="bg-surface border border-border rounded-3xl p-6">
           <div className="flex items-center gap-2 flex-wrap mb-3">
             <Badge variant={status.variant}>{status.label}</Badge>
             <Badge variant="default">{categoryLabels[ticket.category] || ticket.category}</Badge>
           </div>
           <h2 className="text-xl font-bold mb-2">{ticket.subject}</h2>
-          <p className="text-sm text-[#a1a1aa] leading-relaxed">{ticket.description}</p>
-          <p className="text-xs text-[#52525b] mt-4">
+          <p className="text-sm text-text-secondary leading-relaxed">{ticket.description}</p>
+          <p className="text-xs text-text-faint mt-4">
             ایجاد شده در {formatJalaliDateTime(ticket.createdAt)}
           </p>
         </div>
 
         {/* Conversation */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 space-y-4">
-          <h3 className="font-bold text-sm text-[#a1a1aa] mb-2">گفتگو</h3>
+        <div className="bg-surface border border-border rounded-3xl p-5 space-y-4">
+          <h3 className="font-bold text-sm text-text-secondary mb-2">گفتگو</h3>
 
           {ticket.messages.map((msg) => {
             const isSupport = msg.senderRole === "support";
@@ -159,7 +159,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
               <div key={msg.id} className={`flex gap-3 ${isSupport ? "" : "flex-row-reverse"}`}>
                 <div
                   className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
-                    isSupport ? "bg-[#3b82f6]/15 text-[#3b82f6]" : "bg-[#22c55e]/15 text-[#22c55e]"
+                    isSupport ? "bg-accent/15 text-accent" : "bg-success/15 text-success"
                   }`}
                 >
                   {isSupport ? <Headphones size={16} /> : <UserIcon size={16} />}
@@ -169,15 +169,15 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
                   <div
                     className={`rounded-2xl px-4 py-3 ${
                       isSupport
-                        ? "bg-[#09090b] border border-[#27272a] rounded-tr-md"
-                        : "bg-[#3b82f6] text-white rounded-tl-md"
+                        ? "bg-bg border border-border rounded-tr-md"
+                        : "bg-accent text-white rounded-tl-md"
                     }`}
                   >
                     <p className="text-sm leading-relaxed text-right">{msg.content}</p>
                   </div>
                   <div className="flex items-center gap-2 mt-1 px-1">
-                    <span className="text-[10px] text-[#71717a]">{msg.senderName}</span>
-                    <span className="text-[10px] text-[#52525b]">{formatRelativeTime(msg.createdAt)}</span>
+                    <span className="text-[10px] text-text-muted">{msg.senderName}</span>
+                    <span className="text-[10px] text-text-faint">{formatRelativeTime(msg.createdAt)}</span>
                   </div>
                 </div>
               </div>
@@ -188,11 +188,11 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
 
         {/* Reply */}
         {isClosed ? (
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 text-center text-sm text-[#71717a]">
+          <div className="bg-surface border border-border rounded-3xl p-5 text-center text-sm text-text-muted">
             این تیکت بسته شده است. برای موضوع جدید، تیکت تازه ایجاد کنید.
           </div>
         ) : (
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
+          <div className="bg-surface border border-border rounded-3xl p-5">
             <div className="flex items-end gap-2">
               <textarea
                 value={reply}
@@ -205,8 +205,8 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
                 }}
                 rows={2}
                 placeholder="پاسخ خود را بنویسید..."
-                className="flex-1 bg-[#09090b] border border-[#27272a] rounded-xl px-4 py-3 text-sm outline-none
-                  focus:border-[#3b82f6] focus:ring-2 focus:ring-[#3b82f6]/20 resize-none transition-all"
+                className="flex-1 bg-bg border border-border rounded-xl px-4 py-3 text-sm outline-none
+                  focus:border-accent focus:ring-2 focus:ring-accent/20 resize-none transition-all"
               />
               <Button onClick={send} loading={sending} disabled={!reply.trim()} size="lg">
                 <Send size={16} />

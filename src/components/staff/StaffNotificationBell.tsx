@@ -19,9 +19,9 @@ interface StaffNotification {
 }
 
 const severityMeta: Record<string, { icon: React.ReactNode; color: string }> = {
-  info: { icon: <Info size={15} />, color: "text-[#3b82f6]" },
-  warning: { icon: <AlertTriangle size={15} />, color: "text-[#f59e0b]" },
-  error: { icon: <XCircle size={15} />, color: "text-[#ef4444]" },
+  info: { icon: <Info size={15} />, color: "text-accent" },
+  warning: { icon: <AlertTriangle size={15} />, color: "text-warning" },
+  error: { icon: <XCircle size={15} />, color: "text-danger" },
 };
 
 /** Role-scoped internal notification centre for staff panels. */
@@ -30,23 +30,32 @@ export function StaffNotificationBell({ roleKey }: { roleKey: string }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/staff/notifications?role=${roleKey}`, { cache: "no-store" });
-      const data = await res.json();
-      if (data.success) setItems(data.data.notifications);
-    } catch {
-      /* non-blocking */
-    } finally {
-      setLoading(false);
-    }
+  const fetchNotifications = useCallback(async () => {
+    const res = await fetch(`/api/staff/notifications?role=${roleKey}`, { cache: "no-store" });
+    return res.json();
   }, [roleKey]);
 
   useEffect(() => {
-    load();
-    const timer = setInterval(load, 60000);
-    return () => clearInterval(timer);
-  }, [load]);
+    let active = true;
+    // Poll once on mount, then every 60s. State updates happen only inside
+    // async callbacks and are guarded against unmounted writes.
+    const poll = async () => {
+      try {
+        const data = await fetchNotifications();
+        if (active && data.success) setItems(data.data.notifications);
+      } catch {
+        /* non-blocking */
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    poll();
+    const timer = setInterval(poll, 60000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [fetchNotifications]);
 
   const unread = items.filter((n) => !n.isRead).length;
 
@@ -74,11 +83,11 @@ export function StaffNotificationBell({ roleKey }: { roleKey: string }) {
       <button
         onClick={() => setOpen((v) => !v)}
         aria-label="اعلان‌های کارکنان"
-        className="relative p-2 rounded-xl text-[#a1a1aa] hover:text-[#fafafa] hover:bg-[#18181b] transition-colors"
+        className="relative p-2 rounded-xl text-text-secondary hover:text-text hover:bg-surface transition-colors"
       >
         <Bell size={18} />
         {unread > 0 && (
-          <span className="absolute -top-0.5 -left-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#ef4444] text-[9px] font-bold text-white flex items-center justify-center">
+          <span className="absolute -top-0.5 -left-0.5 min-w-[16px] h-4 px-1 rounded-full bg-danger text-[9px] font-bold text-white flex items-center justify-center">
             {unread > 9 ? "۹+" : unread.toLocaleString("fa-IR")}
           </span>
         )}
@@ -87,11 +96,11 @@ export function StaffNotificationBell({ roleKey }: { roleKey: string }) {
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 top-full mt-2 w-80 bg-[#18181b] border border-[#27272a] rounded-2xl shadow-2xl z-40 overflow-hidden animate-fade-in">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-[#27272a]">
+          <div className="absolute left-0 top-full mt-2 w-80 bg-surface border border-border rounded-2xl shadow-2xl z-40 overflow-hidden animate-fade-in">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-border">
               <span className="text-sm font-bold">اعلان‌های داخلی</span>
               {unread > 0 && (
-                <button onClick={markAll} className="text-[10px] text-[#3b82f6] hover:underline flex items-center gap-1">
+                <button onClick={markAll} className="text-[10px] text-accent hover:underline flex items-center gap-1">
                   <CheckCheck size={12} />
                   خواندن همه
                 </button>
@@ -100,27 +109,27 @@ export function StaffNotificationBell({ roleKey }: { roleKey: string }) {
 
             <div className="max-h-80 overflow-y-auto">
               {loading ? (
-                <div className="p-6 text-center text-xs text-[#71717a]">در حال بارگذاری...</div>
+                <div className="p-6 text-center text-xs text-text-muted">در حال بارگذاری...</div>
               ) : items.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[#71717a]">اعلانی برای نقش شما نیست</div>
+                <div className="p-6 text-center text-xs text-text-muted">اعلانی برای نقش شما نیست</div>
               ) : (
                 items.map((n) => {
                   const meta = severityMeta[n.severity] || severityMeta.info;
                   const inner = (
                     <div
                       onClick={() => !n.isRead && markOne(n.id)}
-                      className={`flex items-start gap-3 px-4 py-3 border-b border-[#27272a] last:border-0 transition-colors cursor-pointer ${
-                        n.isRead ? "hover:bg-[#1c1c1f]" : "bg-[#3b82f6]/5 hover:bg-[#3b82f6]/10"
+                      className={`flex items-start gap-3 px-4 py-3 border-b border-border last:border-0 transition-colors cursor-pointer ${
+                        n.isRead ? "hover:bg-[#1c1c1f]" : "bg-accent/5 hover:bg-accent/10"
                       }`}
                     >
                       <span className={`shrink-0 mt-0.5 ${meta.color}`}>{meta.icon}</span>
                       <div className="flex-1 min-w-0">
                         <div className="text-xs font-bold flex items-center gap-1.5">
                           {n.title}
-                          {!n.isRead && <span className="w-1.5 h-1.5 rounded-full bg-[#3b82f6]" />}
+                          {!n.isRead && <span className="w-1.5 h-1.5 rounded-full bg-accent" />}
                         </div>
-                        {n.body && <p className="text-[11px] text-[#a1a1aa] mt-0.5 leading-relaxed">{n.body}</p>}
-                        <div className="text-[9px] text-[#52525b] mt-1">{formatRelativeTime(n.createdAt)}</div>
+                        {n.body && <p className="text-[11px] text-text-secondary mt-0.5 leading-relaxed">{n.body}</p>}
+                        <div className="text-[9px] text-text-faint mt-1">{formatRelativeTime(n.createdAt)}</div>
                       </div>
                     </div>
                   );

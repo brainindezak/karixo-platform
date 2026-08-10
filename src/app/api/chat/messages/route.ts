@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { MOCK_CONVERSATIONS } from "../conversations/route";
+import { getCaller } from "../../_lib/session";
 
 const MOCK_MESSAGES: Record<string, Array<{ id: string; senderId: string; content: string; createdAt: string; isRead: boolean }>> = {
   conv_001: [
@@ -35,11 +37,43 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { conversationId, content, senderId } = await req.json();
+  const caller = getCaller(req);
+  if (!caller) {
+    return NextResponse.json(
+      { error: "UNAUTHORIZED", message: "لطفا وارد شوید" },
+      { status: 401 }
+    );
+  }
+
+  const { conversationId, content } = await req.json();
+  if (!conversationId || !content || !String(content).trim()) {
+    return NextResponse.json(
+      { error: "VALIDATION_ERROR", message: "شناسه گفتگو و متن پیام الزامی هستند" },
+      { status: 400 }
+    );
+  }
+
+  // A user may only send into a conversation they are a participant of —
+  // a client-supplied senderId/conversationId is never trusted.
+  const conversation = MOCK_CONVERSATIONS.find((c) => c.id === conversationId);
+  if (!conversation) {
+    return NextResponse.json(
+      { error: "NOT_FOUND", message: "گفتگو یافت نشد" },
+      { status: 404 }
+    );
+  }
+  if (!conversation.participantIds.includes(caller.id)) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "شما عضو این گفتگو نیستید" },
+      { status: 403 }
+    );
+  }
+
   const newMsg = {
     id: `m_${Date.now()}`,
-    senderId: senderId || "usr_client_1",
-    content,
+    // Sender identity always comes from the session, never the body.
+    senderId: caller.id,
+    content: String(content),
     createdAt: new Date().toISOString(),
     isRead: false,
   };

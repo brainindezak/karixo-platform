@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { RequestWorkflowActions } from "@/components/workflow/RequestWorkflowActions";
+import { authHeaders } from "@/components/auth/session";
 import { EscrowTracker } from "@/components/workflow/EscrowTracker";
 import type { RequestStatus } from "@/core/workflows/requestStateMachine";
 import { formatJalaliDate } from "@/core/utils/jalali";
@@ -92,8 +93,8 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
   useEffect(() => {
     Promise.all([
-      fetch(`/api/requests/${id}`).then((r) => r.json()),
-      fetch(`/api/offers?requestId=${id}`).then((r) => r.json()),
+      fetch(`/api/requests/${id}`, { headers: authHeaders() }).then((r) => r.json()),
+      fetch(`/api/offers?requestId=${id}`, { headers: authHeaders() }).then((r) => r.json()),
     ])
       .then(([reqData, offData]) => {
         if (reqData.success) setRequest(reqData.data);
@@ -107,11 +108,30 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
     if (!selectedOfferId) return;
     setProcessing(true);
     try {
-      const res = await fetch(`/api/offers/${selectedOfferId}/accept`, { method: "POST" });
+      const res = await fetch(`/api/offers/${selectedOfferId}/accept`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
       const data = await res.json();
       if (res.ok) {
         showToast("success", data.message);
         setConfirmModal(false);
+        // Advance the request to `specialist_selected` so the payment step is
+        // reachable in the workflow (previously the request stayed in
+        // waiting_for_offers/offers_received forever). Non-fatal on failure.
+        try {
+          await fetch("/api/workflows/request-transition", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeaders() },
+            body: JSON.stringify({
+              requestId: id,
+              currentStatus: request?.status,
+              action: "select_specialist",
+            }),
+          });
+        } catch {
+          /* transition failure does not block the payment navigation */
+        }
         // Navigate to payment
         const offer = offers.find((o) => o.id === selectedOfferId);
         setTimeout(() => {
@@ -129,17 +149,17 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#09090b] flex items-center justify-center">
-        <div className="text-[#a1a1aa]">در حال بارگذاری...</div>
+      <div className="min-h-screen bg-bg flex items-center justify-center">
+        <div className="text-text-secondary">در حال بارگذاری...</div>
       </div>
     );
   }
 
   if (!request) {
     return (
-      <div className="min-h-screen bg-[#09090b] flex items-center justify-center flex-col gap-4">
+      <div className="min-h-screen bg-bg flex items-center justify-center flex-col gap-4">
         <span className="text-6xl">❌</span>
-        <p className="text-[#a1a1aa]">درخواست یافت نشد</p>
+        <p className="text-text-secondary">درخواست یافت نشد</p>
         <Link href="/client/dashboard">
           <Button>بازگشت به داشبورد</Button>
         </Link>
@@ -152,12 +172,12 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
   const canAcceptOffer = ["waiting_for_offers", "offers_received"].includes(request.status);
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
+    <div className="min-h-screen bg-bg">
       <ToastContainer />
 
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/client/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/client/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -168,7 +188,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {/* Request Card */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+        <div className="bg-surface border border-border rounded-3xl p-6">
           <div className="flex items-start justify-between gap-4 mb-4">
             <div className="flex-1">
               <div className="flex items-center gap-2 flex-wrap mb-2">
@@ -177,40 +197,40 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                 <Badge variant="default">{request.categoryName}</Badge>
               </div>
               <h1 className="text-xl font-bold mb-2">{request.title}</h1>
-              <p className="text-sm text-[#a1a1aa] leading-relaxed">{request.description}</p>
+              <p className="text-sm text-text-secondary leading-relaxed">{request.description}</p>
             </div>
           </div>
 
           {/* Meta info */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-[#27272a]">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-border">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#09090b] flex items-center justify-center text-[#3b82f6]">
+              <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-accent">
                 <MapPin size={18} />
               </div>
               <div>
-                <div className="text-xs text-[#71717a]">موقعیت</div>
+                <div className="text-xs text-text-muted">موقعیت</div>
                 <div className="text-sm font-medium">
                   {request.provinceName} {request.cityName && `- ${request.cityName}`}
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#09090b] flex items-center justify-center text-[#22c55e]">
+              <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-success">
                 <DollarSign size={18} />
               </div>
               <div>
-                <div className="text-xs text-[#71717a]">بودجه</div>
+                <div className="text-xs text-text-muted">بودجه</div>
                 <div className="text-sm font-medium">
                   {request.budgetMin?.toLocaleString("fa-IR")} - {request.budgetMax?.toLocaleString("fa-IR")} تومان
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#09090b] flex items-center justify-center text-[#f59e0b]">
+              <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-warning">
                 <Clock size={18} />
               </div>
               <div>
-                <div className="text-xs text-[#71717a]">تاریخ ثبت</div>
+                <div className="text-xs text-text-muted">تاریخ ثبت</div>
                 <div className="text-sm font-medium">
                   {formatJalaliDate(request.createdAt)}
                 </div>
@@ -220,26 +240,26 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
           {/* Contact info (locked/unlocked) */}
           {request.address && (
-            <div className="mt-4 pt-4 border-t border-[#27272a]">
+            <div className="mt-4 pt-4 border-t border-border">
               <div className="flex items-center gap-3">
                 {isPaid ? (
                   <>
-                    <div className="w-10 h-10 rounded-xl bg-[#22c55e]/10 flex items-center justify-center text-[#22c55e]">
+                    <div className="w-10 h-10 rounded-xl bg-success/10 flex items-center justify-center text-success">
                       <CheckCircle size={18} />
                     </div>
                     <div>
-                      <div className="text-xs text-[#71717a]">آدرس کامل (بعد از پرداخت)</div>
+                      <div className="text-xs text-text-muted">آدرس کامل (بعد از پرداخت)</div>
                       <div className="text-sm font-medium">{request.address}</div>
                     </div>
                   </>
                 ) : (
                   <>
-                    <div className="w-10 h-10 rounded-xl bg-[#f59e0b]/10 flex items-center justify-center text-[#f59e0b]">
+                    <div className="w-10 h-10 rounded-xl bg-warning/10 flex items-center justify-center text-warning">
                       <Lock size={18} />
                     </div>
                     <div>
-                      <div className="text-xs text-[#71717a]">آدرس کامل</div>
-                      <div className="text-sm font-medium text-[#71717a]">
+                      <div className="text-xs text-text-muted">آدرس کامل</div>
+                      <div className="text-sm font-medium text-text-muted">
                         🔒 پس از پرداخت نمایش داده می‌شود
                       </div>
                     </div>
@@ -254,10 +274,10 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
         {["payment_confirmed", "contact_unlocked", "service_started", "service_completed", "waiting_settlement"].includes(
           request.status
         ) && (
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="bg-surface border border-border rounded-3xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div>
               <h3 className="font-bold text-sm mb-1">از خدمات ناراضی هستید؟</h3>
-              <p className="text-xs text-[#a1a1aa]">
+              <p className="text-xs text-text-secondary">
                 تا قبل از تسویه نهایی می‌توانید درخواست بازگشت وجه ثبت کنید.
               </p>
             </div>
@@ -269,39 +289,39 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
         {/* Selected Specialist (if paid) */}
         {isPaid && request.selectedOffer && (
-          <div className="bg-gradient-to-br from-[#22c55e]/10 to-transparent border border-[#22c55e]/20 rounded-3xl p-6">
+          <div className="bg-gradient-to-br from-success/10 to-transparent border border-success/20 rounded-3xl p-6">
             <div className="flex items-center gap-3 mb-4">
-              <ShieldCheck size={24} className="text-[#22c55e]" />
+              <ShieldCheck size={24} className="text-success" />
               <div>
                 <h2 className="font-bold">پرداخت انجام شد - اطلاعات تماس آزاد شد</h2>
-                <p className="text-xs text-[#a1a1aa] mt-0.5">با متخصص در ارتباط باشید</p>
+                <p className="text-xs text-text-secondary mt-0.5">با متخصص در ارتباط باشید</p>
               </div>
             </div>
-            <div className="bg-[#18181b] rounded-2xl p-4">
+            <div className="bg-surface rounded-2xl p-4">
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <div className="font-bold">{request.selectedOffer.specialistName}</div>
-                  <div className="text-xs text-[#71717a]">متخصص انتخاب شده</div>
+                  <div className="text-xs text-text-muted">متخصص انتخاب شده</div>
                 </div>
                 <div className="text-left">
-                  <div className="font-bold text-[#3b82f6]">
+                  <div className="font-bold text-accent">
                     {request.selectedOffer.price.toLocaleString("fa-IR")} تومان
                   </div>
-                  <div className="text-xs text-[#71717a]">مبلغ پرداختی</div>
+                  <div className="text-xs text-text-muted">مبلغ پرداختی</div>
                 </div>
               </div>
               {request.selectedOffer.specialistPhone && (
-                <div className="grid grid-cols-2 gap-2 pt-3 border-t border-[#27272a]">
+                <div className="grid grid-cols-2 gap-2 pt-3 border-t border-border">
                   <a
                     href={`tel:${request.selectedOffer.specialistPhone}`}
-                    className="flex items-center justify-center gap-2 px-4 py-2 bg-[#22c55e] hover:bg-[#16a34a] rounded-xl text-white text-sm font-medium transition-colors"
+                    className="flex items-center justify-center gap-2 px-4 py-2 bg-success hover:bg-[#16a34a] rounded-xl text-white text-sm font-medium transition-colors"
                   >
                     <Phone size={16} />
                     تماس
                   </a>
                   <Link
                     href={`/chat?with=${request.selectedSpecialistId}`}
-                    className="flex items-center justify-center gap-2 px-4 py-2 bg-[#3b82f6] hover:bg-[#2563eb] rounded-xl text-white text-sm font-medium transition-colors"
+                    className="flex items-center justify-center gap-2 px-4 py-2 bg-accent hover:bg-accent-hover rounded-xl text-white text-sm font-medium transition-colors"
                   >
                     <MessageSquare size={16} />
                     چت
@@ -319,49 +339,49 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
               <h2 className="font-bold">
                 پیشنهادات دریافت شده ({offers.length.toLocaleString("fa-IR")})
               </h2>
-              <div className="text-xs text-[#71717a] flex items-center gap-1">
+              <div className="text-xs text-text-muted flex items-center gap-1">
                 <Lock size={12} />
                 اطلاعات تماس پس از پرداخت
               </div>
             </div>
 
             {offers.length === 0 ? (
-              <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-10 text-center">
+              <div className="bg-surface border border-border rounded-3xl p-10 text-center">
                 <span className="text-4xl block mb-3">⏳</span>
                 <h3 className="font-bold mb-1">در انتظار پیشنهاد متخصصین</h3>
-                <p className="text-sm text-[#71717a]">به محض دریافت پیشنهاد به شما اطلاع می‌دهیم</p>
+                <p className="text-sm text-text-muted">به محض دریافت پیشنهاد به شما اطلاع می‌دهیم</p>
               </div>
             ) : (
               <div className="space-y-3">
                 {offers.map((offer) => (
                   <div
                     key={offer.id}
-                    className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all"
+                    className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
                   >
                     <div className="flex items-start justify-between gap-4 mb-3">
                       <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-full bg-[#3b82f6]/20 flex items-center justify-center text-[#3b82f6] font-bold">
+                        <div className="w-12 h-12 rounded-full bg-accent/20 flex items-center justify-center text-accent font-bold">
                           {offer.specialistName?.[0] || "م"}
                         </div>
                         <div>
                           <div className="font-bold text-sm">{offer.specialistName}</div>
-                          <div className="flex items-center gap-1 text-xs text-[#a1a1aa]">
-                            <Star size={12} className="fill-[#f59e0b] text-[#f59e0b]" />
+                          <div className="flex items-center gap-1 text-xs text-text-secondary">
+                            <Star size={12} className="fill-warning text-warning" />
                             {offer.specialistRating.toFixed(1)}
-                            <span className="text-[#71717a] mr-2">• متخصص تایید شده</span>
+                            <span className="text-text-muted mr-2">• متخصص تایید شده</span>
                           </div>
                         </div>
                       </div>
                       <div className="text-left">
-                        <div className="text-lg font-bold text-[#3b82f6]">
+                        <div className="text-lg font-bold text-accent">
                           {offer.price.toLocaleString("fa-IR")}
                         </div>
-                        <div className="text-xs text-[#71717a]">تومان</div>
+                        <div className="text-xs text-text-muted">تومان</div>
                       </div>
                     </div>
-                    <p className="text-sm text-[#a1a1aa] mb-4 leading-relaxed">{offer.description}</p>
-                    <div className="flex items-center justify-between pt-3 border-t border-[#27272a]">
-                      <div className="text-xs text-[#71717a] flex items-center gap-1">
+                    <p className="text-sm text-text-secondary mb-4 leading-relaxed">{offer.description}</p>
+                    <div className="flex items-center justify-between pt-3 border-t border-border">
+                      <div className="text-xs text-text-muted flex items-center gap-1">
                         <Clock size={12} />
                         زمان انجام: {offer.estimatedDays.toLocaleString("fa-IR")} روز
                       </div>
@@ -401,9 +421,9 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
         {/* Action buttons for completed/in-progress states */}
         {request.status === "service_completed" && (
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 text-center">
+          <div className="bg-surface border border-border rounded-3xl p-6 text-center">
             <h3 className="font-bold mb-2">خدمات به پایان رسید</h3>
-            <p className="text-sm text-[#a1a1aa] mb-4">لطفا نظر خود را ثبت کنید و به متخصص امتیاز دهید</p>
+            <p className="text-sm text-text-secondary mb-4">لطفا نظر خود را ثبت کنید و به متخصص امتیاز دهید</p>
             <div className="flex flex-col sm:flex-row gap-2 justify-center">
               <Link href={`/client/requests/${request.id}/review`}>
                 <Button className="w-full sm:w-auto">ثبت نظر و امتیاز</Button>
@@ -425,9 +445,9 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
         title="تایید پذیرش پیشنهاد"
       >
         <div className="space-y-4">
-          <div className="flex items-start gap-3 p-4 bg-[#f59e0b]/10 border border-[#f59e0b]/20 rounded-2xl">
-            <AlertCircle size={20} className="text-[#f59e0b] shrink-0 mt-0.5" />
-            <div className="text-sm text-[#a1a1aa]">
+          <div className="flex items-start gap-3 p-4 bg-warning/10 border border-warning/20 rounded-2xl">
+            <AlertCircle size={20} className="text-warning shrink-0 mt-0.5" />
+            <div className="text-sm text-text-secondary">
               با پذیرش این پیشنهاد، سایر پیشنهادات به‌طور خودکار رد می‌شوند. پس از پرداخت،
               اطلاعات تماس متخصص برای شما نمایش داده می‌شود.
             </div>
@@ -438,19 +458,19 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
               const offer = offers.find((o) => o.id === selectedOfferId);
               if (!offer) return null;
               return (
-                <div className="bg-[#09090b] rounded-2xl p-4 space-y-2">
+                <div className="bg-bg rounded-2xl p-4 space-y-2">
                   <div className="flex justify-between text-sm">
-                    <span className="text-[#a1a1aa]">متخصص:</span>
+                    <span className="text-text-secondary">متخصص:</span>
                     <span className="font-medium">{offer.specialistName}</span>
                   </div>
                   <div className="flex justify-between text-sm">
-                    <span className="text-[#a1a1aa]">مبلغ:</span>
-                    <span className="font-bold text-[#3b82f6]">
+                    <span className="text-text-secondary">مبلغ:</span>
+                    <span className="font-bold text-accent">
                       {offer.price.toLocaleString("fa-IR")} تومان
                     </span>
                   </div>
                   <div className="flex justify-between text-sm">
-                    <span className="text-[#a1a1aa]">زمان انجام:</span>
+                    <span className="text-text-secondary">زمان انجام:</span>
                     <span className="font-medium">{offer.estimatedDays} روز</span>
                   </div>
                 </div>

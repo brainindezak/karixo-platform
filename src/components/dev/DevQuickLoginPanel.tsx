@@ -61,18 +61,18 @@ export function DevQuickLoginPanel() {
   };
 
   return (
-    <div className="mt-6 rounded-2xl border border-[#f59e0b]/25 bg-[#f59e0b]/5 p-4">
+    <div className="mt-6 rounded-2xl border border-warning/25 bg-warning/5 p-4">
       <div className="mb-3 flex items-center gap-2">
-        <FlaskConical size={16} className="text-[#f59e0b]" />
-        <p className="text-xs font-bold text-[#f59e0b]">
+        <FlaskConical size={16} className="text-warning" />
+        <p className="text-xs font-bold text-warning">
           پنل ورود سریع توسعه‌دهنده
         </p>
-        <span className="rounded-full bg-[#f59e0b]/15 px-2 py-0.5 text-[9px] text-[#f59e0b]">
+        <span className="rounded-full bg-warning/15 px-2 py-0.5 text-[9px] text-warning">
           فقط محیط توسعه
         </span>
       </div>
 
-      <p className="mb-3 text-[10px] leading-relaxed text-[#a1a1aa]">
+      <p className="mb-3 text-[10px] leading-relaxed text-text-secondary">
         این بخش فقط زمانی نمایش داده می‌شود که <code className="font-mono">NODE_ENV=development</code> یا{" "}
         <code className="font-mono">NEXT_PUBLIC_USE_MOCK_API=true</code> باشد و در نسخه نهایی محصول برای
         کاربران عادی هرگز نمایش داده نمی‌شود.
@@ -82,26 +82,26 @@ export function DevQuickLoginPanel() {
         {TEST_ACCOUNTS.map((account) => (
           <div
             key={account.id}
-            className="flex items-center gap-2.5 rounded-xl border border-[#27272a] bg-[#18181b] p-2.5"
+            className="flex items-center gap-2.5 rounded-xl border border-border bg-surface p-2.5"
           >
             <span className="shrink-0 text-lg">{account.emoji}</span>
 
             <div className="min-w-0 flex-1">
-              <div className="text-[11px] font-bold text-[#fafafa]">{account.roleLabel}</div>
+              <div className="text-[11px] font-bold text-text">{account.roleLabel}</div>
               <button
                 onClick={() => copyPhone(account.phone)}
-                className="flex items-center gap-1 text-[10px] font-mono text-[#71717a] hover:text-[#a1a1aa] transition-colors"
+                className="flex items-center gap-1 text-[10px] font-mono text-text-muted hover:text-text-secondary transition-colors"
                 dir="ltr"
                 title="کپی شماره"
               >
                 {copied === account.phone ? (
-                  <Check size={10} className="text-[#22c55e]" />
+                  <Check size={10} className="text-success" />
                 ) : (
                   <Copy size={10} />
                 )}
                 {account.phone}
               </button>
-              <div className="text-[9px] text-[#52525b]">
+              <div className="text-[9px] text-text-faint">
                 OTP: {toPersianNumber(account.otp)}
               </div>
             </div>
@@ -109,8 +109,8 @@ export function DevQuickLoginPanel() {
             <button
               onClick={() => directLogin(account.phone)}
               disabled={loadingPhone !== null}
-              className="flex shrink-0 items-center gap-1 rounded-lg bg-[#3b82f6] px-2.5 py-1.5 text-[10px]
-                font-medium text-white transition-colors hover:bg-[#2563eb] disabled:opacity-50"
+              className="flex shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-[10px]
+                font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
             >
               {loadingPhone === account.phone ? (
                 <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-white/40 border-t-white" />

@@ -39,17 +39,17 @@ export default function AdminSpecialistsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
+    <div className="min-h-screen bg-bg">
       <ToastContainer />
 
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold">مدیریت متخصصین</h1>
           </div>
         </div>
@@ -81,10 +81,10 @@ export default function AdminSpecialistsPage() {
             {filtered.map((spc) => {
               const status = statusMap[spc.verificationStatus];
               return (
-                <div key={spc.id} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all">
+                <div key={spc.id} className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex items-start gap-3 flex-1">
-                      <div className="w-12 h-12 rounded-full bg-[#3b82f6]/20 flex items-center justify-center text-[#3b82f6] font-bold">
+                      <div className="w-12 h-12 rounded-full bg-accent/20 flex items-center justify-center text-accent font-bold">
                         {spc.name[0]}
                       </div>
                       <div className="flex-1">
@@ -92,16 +92,16 @@ export default function AdminSpecialistsPage() {
                           <h3 className="font-bold text-sm">{spc.name}</h3>
                           <Badge variant={status.variant} size="sm">{status.label}</Badge>
                         </div>
-                        <p className="text-xs text-[#71717a] mb-2">📱 {spc.phone} • ثبت‌نام: {spc.registeredAt}</p>
+                        <p className="text-xs text-text-muted mb-2">📱 {spc.phone} • ثبت‌نام: {spc.registeredAt}</p>
                         <div className="flex flex-wrap gap-1.5 mb-2">
                           {spc.skills.map((skill) => (
                             <Badge key={skill} variant="default" size="sm">{skill}</Badge>
                           ))}
                         </div>
                         {spc.jobs > 0 && (
-                          <div className="flex items-center gap-3 text-xs text-[#71717a]">
+                          <div className="flex items-center gap-3 text-xs text-text-muted">
                             <span className="flex items-center gap-1">
-                              <Star size={12} className="fill-[#f59e0b] text-[#f59e0b]" />
+                              <Star size={12} className="fill-warning text-warning" />
                               {spc.rating.toFixed(1)}
                             </span>
                             <span>{spc.jobs.toLocaleString("fa-IR")} کار موفق</span>

@@ -27,7 +27,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <meta name="color-scheme" content="dark" />
         <meta name="theme-color" content="#09090b" />
       </head>
-      <body className="min-h-screen bg-[#09090b] text-[#fafafa] antialiased font-sans">
+      <body className="min-h-screen bg-bg text-text antialiased font-sans">
         {children}
         <ToastContainer />
         <CommandPalette />

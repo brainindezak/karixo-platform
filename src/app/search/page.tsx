@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { Search as SearchIcon, ChevronLeft } from "lucide-react";
+import { ChevronLeft, Search as SearchIcon } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/Badge";
@@ -35,36 +35,67 @@ function SearchContent() {
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState("");
+  // Derived from the URL query at init: a valid initial query starts in the
+  // loading state; a too-short one starts with the validation message.
+  const [loading, setLoading] = useState(initialQuery.trim().length >= 2);
+  const [message, setMessage] = useState(
+    initialQuery.trim().length < 2 ? "برای جستجو حداقل ۲ کاراکتر وارد کنید" : ""
+  );
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const runSearch = useCallback(async (value: string) => {
-    if (value.trim().length < 2) {
-      setResults([]);
-      setTotal(0);
-      setMessage("برای جستجو حداقل ۲ کاراکتر وارد کنید");
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(value)}`);
-      const data = await res.json();
-      if (data.success) {
-        setResults(data.data.results);
-        setTotal(data.data.total);
-        setMessage(data.message || "");
-      }
-    } catch {
-      setMessage("خطا در ارتباط با سرور");
-    } finally {
-      setLoading(false);
-    }
+  const searchApi = useCallback(async (value: string) => {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(value)}`);
+    return res.json();
   }, []);
 
+  const runSearch = useCallback(
+    async (value: string) => {
+      if (value.trim().length < 2) {
+        setResults([]);
+        setTotal(0);
+        setMessage("برای جستجو حداقل ۲ کاراکتر وارد کنید");
+        return;
+      }
+      setLoading(true);
+      try {
+        const data = await searchApi(value);
+        if (data.success) {
+          setResults(data.data.results);
+          setTotal(data.data.total);
+          setMessage(data.message || "");
+        }
+      } catch {
+        setMessage("خطا در ارتباط با سرور");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [searchApi]
+  );
+
+  // Initial query from the URL — same fetch path as typing, race-guarded.
   useEffect(() => {
-    if (initialQuery) runSearch(initialQuery);
-  }, [initialQuery, runSearch]);
+    if (!initialQuery || initialQuery.trim().length < 2) return;
+    let active = true;
+    searchApi(initialQuery)
+      .then((data) => {
+        if (!active) return;
+        if (data.success) {
+          setResults(data.data.results);
+          setTotal(data.data.total);
+          setMessage(data.message || "");
+        }
+      })
+      .catch(() => {
+        if (active) setMessage("خطا در ارتباط با سرور");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialQuery, searchApi]);
 
   const handleChange = (value: string) => {
     setQuery(value);
@@ -81,19 +112,19 @@ function SearchContent() {
     <div className="min-h-screen flex flex-col">
       <Navbar />
 
-      <section className="border-b border-[#18181b] bg-gradient-to-b from-[#3b82f6]/5 to-transparent">
+      <section className="border-b border-surface bg-gradient-to-b from-accent/5 to-transparent">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
           <h1 className="text-3xl font-black mb-6 text-center">جستجو در کاریکسو</h1>
           <div className="relative">
-            <SearchIcon size={20} className="absolute right-4 top-1/2 -translate-y-1/2 text-[#71717a]" />
+            <SearchIcon size={20} className="absolute right-4 top-1/2 -translate-y-1/2 text-text-muted" />
             <input
               autoFocus
               value={query}
               onChange={(e) => handleChange(e.target.value)}
               placeholder="خدمات، متخصص، دسته‌بندی یا شهر..."
               aria-label="جستجو"
-              className="w-full bg-[#18181b] border border-[#27272a] rounded-2xl pr-12 pl-4 py-4 text-sm outline-none
-                focus:border-[#3b82f6] focus:ring-4 focus:ring-[#3b82f6]/10 transition-all"
+              className="w-full bg-surface border border-border rounded-2xl pr-12 pl-4 py-4 text-sm outline-none
+                focus:border-accent focus:ring-4 focus:ring-accent/10 transition-all"
             />
           </div>
         </div>
@@ -107,14 +138,13 @@ function SearchContent() {
             ))}
           </div>
         ) : results.length === 0 ? (
-          <EmptyState
-            icon="🔍"
+          <EmptyState icon={<SearchIcon size={40} />}
             title={query.length < 2 ? "جستجوی خود را آغاز کنید" : "نتیجه‌ای یافت نشد"}
             description={message || "عبارت دیگری را امتحان کنید یا درخواست خود را ثبت کنید"}
           />
         ) : (
           <>
-            <p className="text-sm text-[#a1a1aa] mb-4">
+            <p className="text-sm text-text-secondary mb-4">
               {total.toLocaleString("fa-IR")} نتیجه یافت شد
             </p>
             <div className="space-y-2">
@@ -122,22 +152,22 @@ function SearchContent() {
                 <Link
                   key={result.id}
                   href={result.href as never}
-                  className="flex items-center gap-4 bg-[#18181b] border border-[#27272a] rounded-2xl p-4
-                    hover:border-[#3b82f6]/40 transition-all group"
+                  className="flex items-center gap-4 bg-surface border border-border rounded-2xl p-4
+                    hover:border-accent/40 transition-all group"
                 >
                   <span className="text-2xl shrink-0">{result.icon}</span>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-sm group-hover:text-[#3b82f6] transition-colors">
+                      <span className="font-bold text-sm group-hover:text-accent transition-colors">
                         <HighlightMatch text={result.title} query={query} />
                       </span>
                       <Badge variant="default" size="sm">{typeLabels[result.type]}</Badge>
                     </div>
                     {result.subtitle && (
-                      <p className="text-xs text-[#71717a] mt-1">{result.subtitle}</p>
+                      <p className="text-xs text-text-muted mt-1">{result.subtitle}</p>
                     )}
                   </div>
-                  <ChevronLeft size={18} className="text-[#52525b] shrink-0" />
+                  <ChevronLeft size={18} className="text-text-faint shrink-0" />
                 </Link>
               ))}
             </div>
@@ -152,7 +182,7 @@ function SearchContent() {
 
 export default function SearchPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#09090b]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-bg" />}>
       <SearchContent />
     </Suspense>
   );

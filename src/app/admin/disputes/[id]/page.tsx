@@ -54,10 +54,10 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/admin/disputes" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/admin/disputes" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -68,9 +68,9 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-3 gap-6">
         <section className="lg:col-span-2 space-y-6">
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+          <div className="bg-surface border border-border rounded-3xl p-6">
             <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-[#ef4444]/10 flex items-center justify-center text-[#ef4444] shrink-0">
+              <div className="w-12 h-12 rounded-2xl bg-danger/10 flex items-center justify-center text-danger shrink-0">
                 <AlertTriangle size={24} />
               </div>
               <div className="flex-1">
@@ -79,40 +79,40 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
                   <Badge variant="warning">در حال بررسی</Badge>
                 </div>
                 <h2 className="font-bold text-xl mb-2">{mockDispute.reason}</h2>
-                <p className="text-sm text-[#a1a1aa] leading-relaxed">{mockDispute.description}</p>
+                <p className="text-sm text-text-secondary leading-relaxed">{mockDispute.description}</p>
               </div>
             </div>
           </div>
 
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+          <div className="bg-surface border border-border rounded-3xl p-6">
             <h3 className="font-bold mb-4 flex items-center gap-2">
               <FileText size={18} />
               مدارک و شواهد
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {mockDispute.evidence.map((item) => (
-                <div key={item} className="bg-[#09090b] border border-[#27272a] rounded-2xl p-4 flex items-center gap-3">
-                  <FileText size={18} className="text-[#3b82f6]" />
+                <div key={item} className="bg-bg border border-border rounded-2xl p-4 flex items-center gap-3">
+                  <FileText size={18} className="text-accent" />
                   <span className="text-sm">{item}</span>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+          <div className="bg-surface border border-border rounded-3xl p-6">
             <h3 className="font-bold mb-4">خط زمانی پرونده</h3>
             <div className="space-y-4">
               {mockDispute.timeline.map((item, index) => (
                 <div key={index} className="flex gap-3">
                   <div className="flex flex-col items-center">
-                    <div className="w-8 h-8 rounded-full bg-[#3b82f6]/10 border border-[#3b82f6]/30 flex items-center justify-center text-[#3b82f6] text-xs font-bold">
+                    <div className="w-8 h-8 rounded-full bg-accent/10 border border-accent/30 flex items-center justify-center text-accent text-xs font-bold">
                       {(index + 1).toLocaleString("fa-IR")}
                     </div>
-                    {index < mockDispute.timeline.length - 1 && <div className="w-px h-8 bg-[#27272a] mt-2" />}
+                    {index < mockDispute.timeline.length - 1 && <div className="w-px h-8 bg-surface-hover mt-2" />}
                   </div>
                   <div>
                     <div className="font-medium text-sm">{item.title}</div>
-                    <div className="text-xs text-[#71717a] mt-1">{item.actor} • {item.at}</div>
+                    <div className="text-xs text-text-muted mt-1">{item.actor} • {item.at}</div>
                   </div>
                 </div>
               ))}
@@ -121,24 +121,24 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
         </section>
 
         <aside className="space-y-6">
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 sticky top-24">
+          <div className="bg-surface border border-border rounded-3xl p-6 sticky top-24">
             <h3 className="font-bold mb-4">تصمیم داوری</h3>
             <div className="space-y-3 mb-4 text-sm">
               <div className="flex justify-between">
-                <span className="text-[#a1a1aa]">درخواست</span>
+                <span className="text-text-secondary">درخواست</span>
                 <span className="font-medium text-left">{mockDispute.requestTitle}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#a1a1aa]">مشتری</span>
+                <span className="text-text-secondary">مشتری</span>
                 <span>{mockDispute.client}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#a1a1aa]">متخصص</span>
+                <span className="text-text-secondary">متخصص</span>
                 <span>{mockDispute.specialist}</span>
               </div>
-              <div className="flex justify-between pt-3 border-t border-[#27272a]">
-                <span className="text-[#a1a1aa]">مبلغ Escrow</span>
-                <span className="font-bold text-[#3b82f6]">{mockDispute.amount.toLocaleString("fa-IR")} تومان</span>
+              <div className="flex justify-between pt-3 border-t border-border">
+                <span className="text-text-secondary">مبلغ Escrow</span>
+                <span className="font-bold text-accent">{mockDispute.amount.toLocaleString("fa-IR")} تومان</span>
               </div>
             </div>
 

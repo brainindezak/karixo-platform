@@ -25,15 +25,15 @@ export default function AdminFinancePage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+    <div className="min-h-screen bg-bg">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold">مدیریت مالی</h1>
           </div>
         </div>
@@ -43,54 +43,54 @@ export default function AdminFinancePage() {
         {/* Financial Summary */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
           {[
-            { label: "کل تراکنش‌ها", value: "۴۵۰M", icon: <DollarSign size={20} />, color: "text-[#3b82f6]" },
-            { label: "کمیسیون کل", value: "۴۵M", icon: <TrendingUp size={20} />, color: "text-[#22c55e]" },
-            { label: "در صندوق امانت", value: "۸۵M", icon: <CreditCard size={20} />, color: "text-[#f59e0b]" },
-            { label: "در انتظار تسویه", value: "۱۲M", icon: <Clock size={20} />, color: "text-[#ef4444]" },
+            { label: "کل تراکنش‌ها", value: "۴۵۰M", icon: <DollarSign size={20} />, color: "text-accent" },
+            { label: "کمیسیون کل", value: "۴۵M", icon: <TrendingUp size={20} />, color: "text-success" },
+            { label: "در صندوق امانت", value: "۸۵M", icon: <CreditCard size={20} />, color: "text-warning" },
+            { label: "در انتظار تسویه", value: "۱۲M", icon: <Clock size={20} />, color: "text-danger" },
           ].map((s, i) => (
-            <div key={i} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
+            <div key={i} className="bg-surface border border-border rounded-3xl p-5">
               <div className={`${s.color} mb-2`}>{s.icon}</div>
               <div className="text-xl font-bold">{s.value} تومان</div>
-              <div className="text-xs text-[#71717a] mt-1">{s.label}</div>
+              <div className="text-xs text-text-muted mt-1">{s.label}</div>
             </div>
           ))}
         </div>
 
         {/* Commission Settings */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 mb-8">
+        <div className="bg-surface border border-border rounded-3xl p-6 mb-8">
           <h2 className="font-bold text-lg mb-4">تنظیمات کمیسیون</h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
             <div>
-              <label className="block text-sm text-[#a1a1aa] mb-2">درصد کمیسیون پیش‌فرض</label>
+              <label className="block text-sm text-text-secondary mb-2">درصد کمیسیون پیش‌فرض</label>
               <div className="flex items-center gap-2">
                 <input
                   type="number"
                   defaultValue={10}
-                  className="w-20 bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-sm text-center"
+                  className="w-20 bg-bg border border-border rounded-xl px-3 py-2 text-sm text-center"
                 />
-                <span className="text-sm text-[#71717a]">%</span>
+                <span className="text-sm text-text-muted">%</span>
               </div>
             </div>
             <div>
-              <label className="block text-sm text-[#a1a1aa] mb-2">حداقل مبلغ تراکنش</label>
+              <label className="block text-sm text-text-secondary mb-2">حداقل مبلغ تراکنش</label>
               <div className="flex items-center gap-2">
                 <input
                   type="number"
                   defaultValue={50000}
-                  className="w-32 bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-sm"
+                  className="w-32 bg-bg border border-border rounded-xl px-3 py-2 text-sm"
                 />
-                <span className="text-sm text-[#71717a]">تومان</span>
+                <span className="text-sm text-text-muted">تومان</span>
               </div>
             </div>
             <div>
-              <label className="block text-sm text-[#a1a1aa] mb-2">تاخیر تسویه</label>
+              <label className="block text-sm text-text-secondary mb-2">تاخیر تسویه</label>
               <div className="flex items-center gap-2">
                 <input
                   type="number"
                   defaultValue={24}
-                  className="w-20 bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-sm text-center"
+                  className="w-20 bg-bg border border-border rounded-xl px-3 py-2 text-sm text-center"
                 />
-                <span className="text-sm text-[#71717a]">ساعت</span>
+                <span className="text-sm text-text-muted">ساعت</span>
               </div>
             </div>
           </div>
@@ -100,8 +100,8 @@ export default function AdminFinancePage() {
         </div>
 
         {/* Transactions */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl overflow-hidden">
-          <div className="p-6 border-b border-[#27272a] flex items-center justify-between">
+        <div className="bg-surface border border-border rounded-3xl overflow-hidden">
+          <div className="p-6 border-b border-border flex items-center justify-between">
             <h2 className="font-bold text-lg">تراکنش‌های اخیر</h2>
             <a href="/api/finance/export">
               <Button variant="outline" size="sm">
@@ -113,21 +113,21 @@ export default function AdminFinancePage() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-[#27272a]">
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">شناسه</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">کاربر</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">نوع</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">مبلغ</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">کمیسیون</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">وضعیت</th>
-                  <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">تاریخ</th>
+                <tr className="border-b border-border">
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">شناسه</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">کاربر</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">نوع</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">مبلغ</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">کمیسیون</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">وضعیت</th>
+                  <th className="text-right px-4 py-3 font-medium text-text-secondary">تاریخ</th>
                 </tr>
               </thead>
               <tbody>
                 {transactions.map((txn) => {
                   const status = statusLabels[txn.status] || { label: txn.status, variant: "default" as const };
                   return (
-                    <tr key={txn.id} className="border-b border-[#27272a] hover:bg-[#1c1c1f]">
+                    <tr key={txn.id} className="border-b border-border hover:bg-[#1c1c1f]">
                       <td className="px-4 py-3 font-mono text-xs">{txn.id}</td>
                       <td className="px-4 py-3">{txn.user}</td>
                       <td className="px-4 py-3">
@@ -138,7 +138,7 @@ export default function AdminFinancePage() {
                       <td className="px-4 py-3">
                         <Badge variant={status.variant}>{status.label}</Badge>
                       </td>
-                      <td className="px-4 py-3 text-[#a1a1aa]">{txn.date}</td>
+                      <td className="px-4 py-3 text-text-secondary">{txn.date}</td>
                     </tr>
                   );
                 })}

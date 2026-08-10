@@ -1,6 +1,6 @@
 "use client";
 
-import { InputHTMLAttributes, forwardRef, useState } from "react";
+import { InputHTMLAttributes, forwardRef, useId, useState } from "react";
 
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   label?: string;
@@ -15,21 +15,25 @@ interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 const Input = forwardRef<HTMLInputElement, InputProps>(
   ({ label, error, hint, icon, leftIcon, success, loading, className = "", ...props }, ref) => {
     const [focused, setFocused] = useState(false);
+    const labelId = useId();
 
     return (
       <div className="w-full">
         {label && (
-          <label className="block text-sm font-medium text-[#a1a1aa] mb-1.5">
+          <label htmlFor={labelId} className="block text-sm font-medium text-text-secondary mb-1.5">
             {label}
-            {props.required && <span className="text-[#ef4444] mr-1">*</span>}
+            {props.required && <span className="text-danger mr-1">*</span>}
           </label>
         )}
         <div className="relative">
           {icon && (
-            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[#71717a]">{icon}</span>
+            <span aria-hidden="true" className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted">
+              {icon}
+            </span>
           )}
           <input
             ref={ref}
+            id={label ? labelId : undefined}
             dir="auto"
             onFocus={(e) => {
               setFocused(true);
@@ -39,35 +43,41 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
               setFocused(false);
               props.onBlur?.(e);
             }}
-            className={`w-full bg-[#18181b] border rounded-xl px-4 py-2.5 text-sm text-[#fafafa]
-              placeholder:text-[#52525b] transition-all duration-200 outline-none
+            className={`w-full bg-surface border rounded-xl px-4 py-2.5 text-sm text-text
+              placeholder:text-text-faint transition-all duration-200 outline-none
               ${icon ? "pr-10" : ""} ${leftIcon ? "pl-10" : ""}
               ${
                 error
-                  ? "border-[#ef4444] focus:border-[#ef4444] focus:ring-2 focus:ring-[#ef4444]/20"
+                  ? "border-danger focus:border-danger focus:ring-2 focus:ring-danger/20"
                   : success
-                  ? "border-[#22c55e] focus:border-[#22c55e] focus:ring-2 focus:ring-[#22c55e]/20"
+                  ? "border-success focus:border-success focus:ring-2 focus:ring-success/20"
                   : focused
-                  ? "border-[#3b82f6] focus:ring-2 focus:ring-[#3b82f6]/20"
-                  : "border-[#27272a] hover:border-[#3f3f46]"
+                  ? "border-accent focus:ring-2 focus:ring-accent/20"
+                  : "border-border hover:border-border-light"
               }
               ${className}`}
             {...props}
           />
           {leftIcon && (
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#71717a]">{leftIcon}</span>
+            <span aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted">
+              {leftIcon}
+            </span>
           )}
           {loading && (
             <span className="absolute left-3 top-1/2 -translate-y-1/2">
-              <svg className="animate-spin h-4 w-4 text-[#3b82f6]" viewBox="0 0 24 24" fill="none">
+              <svg className="animate-spin h-4 w-4 text-accent" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
               </svg>
             </span>
           )}
         </div>
-        {error && <p className="mt-1.5 text-xs text-[#ef4444]">{error}</p>}
-        {hint && !error && <p className="mt-1.5 text-xs text-[#71717a]">{hint}</p>}
+        {error && (
+          <p id={`${labelId}-error`} className="mt-1.5 text-xs text-danger">
+            {error}
+          </p>
+        )}
+        {hint && !error && <p className="mt-1.5 text-xs text-text-muted">{hint}</p>}
       </div>
     );
   }

@@ -31,10 +31,10 @@ export default function ContactPage() {
       <ToastContainer />
       <Navbar />
 
-      <section className="border-b border-[#18181b] bg-gradient-to-b from-[#3b82f6]/5 to-transparent">
+      <section className="border-b border-surface bg-gradient-to-b from-accent/5 to-transparent">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 py-16 text-center">
           <h1 className="text-3xl sm:text-4xl font-black mb-3">تماس با ما</h1>
-          <p className="text-[#a1a1aa]">تیم پشتیبانی کاریکسو در خدمت شماست</p>
+          <p className="text-text-secondary">تیم پشتیبانی کاریکسو در خدمت شماست</p>
         </div>
       </section>
 
@@ -43,39 +43,39 @@ export default function ContactPage() {
         <div className="space-y-4">
           <h2 className="text-xl font-bold mb-4">راه‌های ارتباطی</h2>
 
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-[#3b82f6]/10 flex items-center justify-center text-[#3b82f6]">
+          <div className="bg-surface border border-border rounded-3xl p-5 flex items-center gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-accent/10 flex items-center justify-center text-accent">
               <Phone size={22} />
             </div>
             <div>
-              <div className="text-xs text-[#71717a] mb-1">تلفن پشتیبانی</div>
-              <a href="tel:02112345678" className="font-bold hover:text-[#3b82f6]" dir="ltr">021-12345678</a>
+              <div className="text-xs text-text-muted mb-1">تلفن پشتیبانی</div>
+              <a href="tel:02112345678" className="font-bold hover:text-accent" dir="ltr">021-12345678</a>
             </div>
           </div>
 
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-[#22c55e]/10 flex items-center justify-center text-[#22c55e]">
+          <div className="bg-surface border border-border rounded-3xl p-5 flex items-center gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-success/10 flex items-center justify-center text-success">
               <Mail size={22} />
             </div>
             <div>
-              <div className="text-xs text-[#71717a] mb-1">ایمیل</div>
-              <a href="mailto:support@karixo.ir" className="font-bold hover:text-[#22c55e]" dir="ltr">support@karixo.ir</a>
+              <div className="text-xs text-text-muted mb-1">ایمیل</div>
+              <a href="mailto:support@karixo.ir" className="font-bold hover:text-success" dir="ltr">support@karixo.ir</a>
             </div>
           </div>
 
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-[#f59e0b]/10 flex items-center justify-center text-[#f59e0b]">
+          <div className="bg-surface border border-border rounded-3xl p-5 flex items-center gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-warning/10 flex items-center justify-center text-warning">
               <MapPin size={22} />
             </div>
             <div>
-              <div className="text-xs text-[#71717a] mb-1">آدرس دفتر مرکزی</div>
+              <div className="text-xs text-text-muted mb-1">آدرس دفتر مرکزی</div>
               <p className="font-bold text-sm">تهران، خیابان ولیعصر، پلاک ۱۲۳</p>
             </div>
           </div>
 
-          <div className="bg-[#3b82f6]/10 border border-[#3b82f6]/20 rounded-3xl p-5">
-            <p className="text-sm text-[#a1a1aa]">
-              <strong className="text-[#fafafa]">ساعات پاسخگویی:</strong>
+          <div className="bg-accent/10 border border-accent/20 rounded-3xl p-5">
+            <p className="text-sm text-text-secondary">
+              <strong className="text-text">ساعات پاسخگویی:</strong>
               <br />
               شنبه تا پنجشنبه: ۹ صبح الی ۶ عصر
               <br />
@@ -85,9 +85,9 @@ export default function ContactPage() {
         </div>
 
         {/* Form */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 space-y-4">
+        <div className="bg-surface border border-border rounded-3xl p-6 space-y-4">
           <div className="flex items-center gap-3 mb-2">
-            <MessageSquare size={20} className="text-[#3b82f6]" />
+            <MessageSquare size={20} className="text-accent" />
             <h2 className="text-xl font-bold">پیام به ما</h2>
           </div>
           <Input

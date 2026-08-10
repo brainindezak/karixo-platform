@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { ArrowRight, Plus, Pencil, Copy, Trash2, ShieldCheck, Check, Users } from "lucide-react";
+import {ArrowRight, Check, Copy, Pencil, Plus, Shield, ShieldCheck, Trash2, User, Users} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
@@ -73,13 +73,19 @@ export default function RolesPage() {
     }
   };
 
+  const fetchRolesData = async () => {
+    const [rolesRes, permsRes] = await Promise.all([
+      fetch("/api/admin/roles").then((r) => r.json()),
+      fetch("/api/admin/permissions").then((r) => r.json()),
+    ]);
+    return { rolesRes, permsRes };
+  };
+
+  // Refresh entry point for user actions (create / update / delete).
   const load = async () => {
     setLoading(true);
     try {
-      const [rolesRes, permsRes] = await Promise.all([
-        fetch("/api/admin/roles").then((r) => r.json()),
-        fetch("/api/admin/permissions").then((r) => r.json()),
-      ]);
+      const { rolesRes, permsRes } = await fetchRolesData();
       if (rolesRes.success) setRoles(rolesRes.data);
       if (permsRes.success) setPermissions(permsRes.data.permissions);
     } finally {
@@ -88,7 +94,20 @@ export default function RolesPage() {
   };
 
   useEffect(() => {
-    load();
+    let active = true;
+    fetchRolesData()
+      .then(({ rolesRes, permsRes }) => {
+        if (!active) return;
+        if (rolesRes.success) setRoles(rolesRes.data);
+        if (permsRes.success) setPermissions(permsRes.data.permissions);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const toggleEditKey = (key: string) => {
@@ -173,15 +192,15 @@ export default function RolesPage() {
   }, {});
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold">مدیریت نقش‌ها</h1>
           </div>
           <Button size="sm" onClick={() => { setModalMode("create"); setModalOpen(true); }}>
@@ -195,14 +214,14 @@ export default function RolesPage() {
         {loading ? (
           <div className="space-y-3">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-28 w-full rounded-3xl" />)}</div>
         ) : roles.length === 0 ? (
-          <EmptyState icon="🛡️" title="نقشی ثبت نشده است" action={<Button onClick={() => { setModalMode("create"); setModalOpen(true); }}>ایجاد نقش</Button>} />
+          <EmptyState icon={<Shield size={40} />} title="نقشی ثبت نشده است" action={<Button onClick={() => { setModalMode("create"); setModalOpen(true); }}>ایجاد نقش</Button>} />
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {roles.map((role) => (
-              <div key={role.id} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 hover:border-[#3f3f46] transition-all">
+              <div key={role.id} className="bg-surface border border-border rounded-3xl p-6 hover:border-border-light transition-all">
                 <div className="flex items-start justify-between gap-4 mb-3">
                   <div className="flex items-start gap-3">
-                    <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${role.isSystem ? "bg-[#3b82f6]/10 text-[#3b82f6]" : "bg-[#a855f7]/10 text-[#a855f7]"}`}>
+                    <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${role.isSystem ? "bg-accent/10 text-accent" : "bg-[#a855f7]/10 text-[#a855f7]"}`}>
                       <ShieldCheck size={20} />
                     </div>
                     <div>
@@ -213,12 +232,12 @@ export default function RolesPage() {
                         </Badge>
                         {!role.isActive && <Badge variant="danger" size="sm">غیرفعال</Badge>}
                       </div>
-                      {role.description && <p className="text-xs text-[#71717a] mt-1">{role.description}</p>}
+                      {role.description && <p className="text-xs text-text-muted mt-1">{role.description}</p>}
                     </div>
                   </div>
                 </div>
 
-                <div className="text-xs text-[#a1a1aa] mb-4">
+                <div className="text-xs text-text-secondary mb-4">
                   {role.permissionKeys.length.toLocaleString("fa-IR")} مجوز اختصاص‌یافته
                 </div>
 
@@ -231,7 +250,7 @@ export default function RolesPage() {
                   )}
                 </div>
 
-                <div className="flex gap-2 pt-4 border-t border-[#27272a]">
+                <div className="flex gap-2 pt-4 border-t border-border">
                   <Button
                     variant="outline"
                     size="sm"
@@ -271,7 +290,7 @@ export default function RolesPage() {
           <Input label="نام نقش" value={name} onChange={(e) => setName(e.target.value)} required />
           <Textarea label="توضیحات" value={description} onChange={(e) => setDescription(e.target.value)} rows={3} />
           {modalMode === "copy" && (
-            <p className="text-xs text-[#a1a1aa] bg-[#3b82f6]/10 border border-[#3b82f6]/20 rounded-xl p-3">
+            <p className="text-xs text-text-secondary bg-accent/10 border border-accent/20 rounded-xl p-3">
               تمام مجوزهای نقش «{sourceRole?.name}» به نقش جدید منتقل می‌شود و پس از ایجاد قابل ویرایش است.
             </p>
           )}
@@ -286,12 +305,12 @@ export default function RolesPage() {
       <Drawer open={!!editTarget} onClose={() => setEditTarget(null)} title={editTarget ? `مجوزهای «${editTarget.name}»` : ""} side="left" size="lg">
         {editTarget && (
           <div className="space-y-5">
-            <p className="text-xs text-[#71717a]">
+            <p className="text-xs text-text-muted">
               {editKeys.length.toLocaleString("fa-IR")} مجوز انتخاب شده
             </p>
             {Object.entries(groupedPermissions).map(([module, perms]) => (
               <div key={module}>
-                <h4 className="font-bold text-sm text-[#a1a1aa] mb-2">{moduleLabels[module] || module}</h4>
+                <h4 className="font-bold text-sm text-text-secondary mb-2">{moduleLabels[module] || module}</h4>
                 <div className="space-y-1.5">
                   {perms.map((p) => {
                     const checked = editKeys.includes(p.key);
@@ -301,15 +320,15 @@ export default function RolesPage() {
                         type="button"
                         onClick={() => toggleEditKey(p.key)}
                         className={`w-full flex items-center gap-3 p-3 rounded-xl border text-right transition-all ${
-                          checked ? "border-[#3b82f6]/40 bg-[#3b82f6]/10" : "border-[#27272a] hover:border-[#3f3f46]"
+                          checked ? "border-accent/40 bg-accent/10" : "border-border hover:border-border-light"
                         }`}
                       >
-                        <span className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 ${checked ? "border-[#3b82f6] bg-[#3b82f6]" : "border-[#3f3f46]"}`}>
+                        <span className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 ${checked ? "border-accent bg-accent" : "border-border-light"}`}>
                           {checked && <Check size={12} className="text-white" />}
                         </span>
                         <span className="flex-1">
                           <span className="block text-sm font-medium">{p.name}</span>
-                          <span className="block text-[10px] text-[#71717a] font-mono mt-0.5">{p.key}</span>
+                          <span className="block text-[10px] text-text-muted font-mono mt-0.5">{p.key}</span>
                         </span>
                       </button>
                     );
@@ -334,17 +353,17 @@ export default function RolesPage() {
             {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-16 w-full rounded-2xl" />)}
           </div>
         ) : members.length === 0 ? (
-          <EmptyState icon="👤" title="کاربری با این نقش نیست" description="می‌توانید از بخش کاربران داخلی، این نقش را تخصیص دهید" />
+          <EmptyState icon={<User size={40} />} title="کاربری با این نقش نیست" description="می‌توانید از بخش کاربران داخلی، این نقش را تخصیص دهید" />
         ) : (
           <div className="space-y-2">
             {members.map((m) => (
-              <div key={m.id} className="flex items-center gap-3 bg-[#09090b] border border-[#27272a] rounded-2xl p-3">
-                <div className="w-9 h-9 rounded-full bg-[#3b82f6]/15 text-[#3b82f6] flex items-center justify-center text-sm font-bold shrink-0">
+              <div key={m.id} className="flex items-center gap-3 bg-bg border border-border rounded-2xl p-3">
+                <div className="w-9 h-9 rounded-full bg-accent/15 text-accent flex items-center justify-center text-sm font-bold shrink-0">
                   {m.firstName[0]}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium truncate">{m.firstName} {m.lastName}</div>
-                  <div className="text-[10px] text-[#71717a] font-mono" dir="ltr">{m.phone}</div>
+                  <div className="text-[10px] text-text-muted font-mono" dir="ltr">{m.phone}</div>
                 </div>
                 <Badge variant={m.status === "active" ? "success" : m.status === "suspended" ? "danger" : "default"} size="sm">
                   {m.status === "active" ? "فعال" : m.status === "suspended" ? "تعلیق" : "غیرفعال"}

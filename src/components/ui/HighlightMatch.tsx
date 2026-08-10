@@ -26,7 +26,7 @@ export function HighlightMatch({ text, query, className }: HighlightMatchProps) 
       <mark
         key={`m-${i}`}
         className={
-          className ?? "rounded-[3px] bg-[#3b82f6]/15 px-0.5 font-semibold text-[#3b82f6]"
+          className ?? "rounded-[3px] bg-accent/15 px-0.5 font-semibold text-accent"
         }
       >
         {text.slice(start, end)}

@@ -82,15 +82,21 @@ export function SearchPicker({
     );
   }, [options, search]);
 
+  // Keyboard selection is clamped to the visible list during render, so a
+  // stale index can never escape bounds (previously enforced by an effect).
+  const resolvedIndex =
+    activeIndex >= filtered.length || activeIndex < 0
+      ? filtered.length > 0
+        ? 0
+        : -1
+      : activeIndex;
+
   const close = () => {
     setOpen(false);
     setSearch("");
   };
 
-  // Reset keyboard focus whenever the visible list changes.
-  useEffect(() => {
-    setActiveIndex(filtered.length > 0 ? 0 : -1);
-  }, [filtered.length, search]);
+
 
   // Focus the search field the moment the panel opens.
   useEffect(() => {
@@ -102,10 +108,10 @@ export function SearchPicker({
 
   // Keep the keyboard-active row visible while navigating.
   useEffect(() => {
-    if (activeIndex >= 0) {
-      optionRefs.current[activeIndex]?.scrollIntoView({ block: "nearest" });
+    if (resolvedIndex >= 0) {
+      optionRefs.current[resolvedIndex]?.scrollIntoView({ block: "nearest" });
     }
-  }, [activeIndex]);
+  }, [resolvedIndex]);
 
   const toggleOpen = () => {
     if (disabled) return;
@@ -141,13 +147,13 @@ export function SearchPicker({
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActiveIndex((i) => Math.min(i + 1, filtered.length - 1));
+      setActiveIndex(Math.min(resolvedIndex + 1, filtered.length - 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActiveIndex((i) => Math.max(i - 1, 0));
+      setActiveIndex(Math.max(resolvedIndex - 1, 0));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const option = filtered[activeIndex];
+      const option = filtered[resolvedIndex];
       if (option) handleSelect(option);
     } else if (e.key === "Escape") {
       e.preventDefault();
@@ -159,9 +165,9 @@ export function SearchPicker({
   return (
     <div className={`w-full ${className}`}>
       {label && (
-        <label className="mb-1.5 block text-sm font-medium text-[#a1a1aa]">
+        <label className="mb-1.5 block text-sm font-medium text-text-secondary">
           {label}
-          {required && <span className="mr-1 text-[#ef4444]">*</span>}
+          {required && <span className="mr-1 text-danger">*</span>}
         </label>
       )}
 
@@ -175,18 +181,18 @@ export function SearchPicker({
         aria-disabled={disabled}
         onClick={toggleOpen}
         onKeyDown={handleTriggerKeyDown}
-        className={`flex w-full cursor-pointer items-center justify-between rounded-xl border bg-[#18181b]
+        className={`flex w-full cursor-pointer items-center justify-between rounded-xl border bg-surface
           px-4 py-2.5 text-sm outline-none transition-all duration-200
           ${disabled ? "cursor-not-allowed opacity-50" : ""}
           ${
             error
-              ? "border-[#ef4444]"
+              ? "border-danger"
               : open
-              ? "border-[#3b82f6] ring-2 ring-[#3b82f6]/20"
-              : "border-[#27272a] hover:border-[#3f3f46]"
+              ? "border-accent ring-2 ring-accent/20"
+              : "border-border hover:border-border-light"
           }`}
       >
-        <span className={`truncate ${selected ? "text-[#fafafa]" : "text-[#52525b]"}`}>
+        <span className={`truncate ${selected ? "text-text" : "text-text-faint"}`}>
           {selected ? (
             <span className="flex items-center gap-2">
               {selected.icon && <span>{selected.icon}</span>}
@@ -202,19 +208,19 @@ export function SearchPicker({
               type="button"
               onClick={handleClear}
               aria-label="پاک کردن انتخاب"
-              className="rounded-lg p-0.5 text-[#71717a] hover:bg-[#3f3f46]"
+              className="rounded-lg p-0.5 text-text-muted hover:bg-surface-active"
             >
               <X size={14} />
             </button>
           )}
           <ChevronDown
             size={16}
-            className={`text-[#71717a] transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+            className={`text-text-muted transition-transform duration-200 ${open ? "rotate-180" : ""}`}
           />
         </div>
       </div>
 
-      {error && <p className="mt-1.5 text-xs text-[#ef4444]">{error}</p>}
+      {error && <p className="mt-1.5 text-xs text-danger">{error}</p>}
 
       <DropdownPanel
         open={open}
@@ -224,19 +230,22 @@ export function SearchPicker({
         id={listboxId}
         ariaLabel={label || placeholder}
       >
-        <div className="shrink-0 border-b border-[#27272a] p-3">
+        <div className="shrink-0 border-b border-border p-3">
           <div className="relative">
-            <Search size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#71717a]" />
+            <Search size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted" />
             <input
               ref={inputRef}
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setActiveIndex(filtered.length > 0 ? 0 : -1);
+              }}
               onKeyDown={handleSearchKeyDown}
               placeholder={searchPlaceholder}
               role="searchbox"
               aria-autocomplete="list"
-              className="w-full rounded-xl border border-[#27272a] bg-[#09090b] py-2 pr-9 pl-3 text-sm
-                text-[#fafafa] outline-none placeholder:text-[#52525b] focus:border-[#3b82f6]"
+              className="w-full rounded-xl border border-border bg-bg py-2 pr-9 pl-3 text-sm
+                text-text outline-none placeholder:text-text-faint focus:border-accent"
             />
           </div>
         </div>
@@ -248,13 +257,13 @@ export function SearchPicker({
             </div>
           ) : filtered.length === 0 ? (
             <div className="flex flex-col items-center gap-2 p-6 text-center">
-              <Search size={20} className="text-[#3f3f46]" />
-              <p className="text-sm text-[#71717a]">{emptyMessage}</p>
+              <Search size={20} className="text-surface-active" />
+              <p className="text-sm text-text-muted">{emptyMessage}</p>
             </div>
           ) : (
             filtered.map((option, index) => {
               const isSelected = option.id === value;
-              const isActive = index === activeIndex;
+              const isActive = index === resolvedIndex;
               return (
                 <button
                   key={option.id}
@@ -269,8 +278,8 @@ export function SearchPicker({
                   onClick={() => handleSelect(option)}
                   className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-right text-sm
                     transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40
-                    ${isSelected ? "bg-[#3b82f6]/10 text-[#3b82f6]" : "text-[#fafafa]"}
-                    ${!isSelected && isActive ? "bg-[#27272a]" : ""}`}
+                    ${isSelected ? "bg-accent/10 text-accent" : "text-text"}
+                    ${!isSelected && isActive ? "bg-surface-hover" : ""}`}
                 >
                   {option.icon && <span className="shrink-0 text-lg">{option.icon}</span>}
                   <span className="min-w-0 flex-1">
@@ -278,12 +287,12 @@ export function SearchPicker({
                       <HighlightMatch text={option.label} query={search} />
                     </span>
                     {option.sublabel && (
-                      <span className="block truncate text-xs text-[#71717a]">
+                      <span className="block truncate text-xs text-text-muted">
                         <HighlightMatch text={option.sublabel} query={search} />
                       </span>
                     )}
                   </span>
-                  {isSelected && <Check size={16} className="shrink-0 text-[#3b82f6]" />}
+                  {isSelected && <Check size={16} className="shrink-0 text-accent" />}
                 </button>
               );
             })

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import Image from "next/image";
 import { Upload, X, Image as ImageIcon, File as FileIcon, AlertCircle } from "lucide-react";
 import { Button } from "./Button";
 
@@ -48,15 +49,29 @@ export function FileUploadWithPreview({
       setFiles(updated);
       onChange?.(updated.map((f) => f.file));
     },
-    [files.length, maxFiles, maxSizeMB, onChange]
+    [files, maxFiles, maxSizeMB, onChange]
   );
 
+  // Latest file list for unmount cleanup (avoids a stale closure in the effect).
+  const filesRef = useRef(files);
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
+
+  // Revoke every object URL on unmount so previews never leak.
+  useEffect(() => {
+    return () => {
+      filesRef.current.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
+    };
+  }, []);
+
   const removeFile = (id: string) => {
+    const removed = files.find((f) => f.id === id);
+    // Revoke only the removed file's preview — the remaining thumbnails stay intact.
+    removed?.preview && URL.revokeObjectURL(removed.preview);
     const updated = files.filter((f) => f.id !== id);
     setFiles(updated);
     onChange?.(updated.map((f) => f.file));
-    // Revoke preview URLs
-    files.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
   };
 
   const handleDrop = useCallback(
@@ -80,7 +95,7 @@ export function FileUploadWithPreview({
 
   return (
     <div className="w-full">
-      {label && <label className="block text-sm font-medium text-[#a1a1aa] mb-1.5">{label}</label>}
+      {label && <label className="block text-sm font-medium text-text-secondary mb-1.5">{label}</label>}
 
       <div
         onClick={() => inputRef.current?.click()}
@@ -88,7 +103,7 @@ export function FileUploadWithPreview({
         onDragOver={(e) => e.preventDefault()}
         onPaste={handlePaste}
         className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all ${
-          error ? "border-[#ef4444] bg-[#ef4444]/5" : "border-[#27272a] hover:border-[#3f3f46] bg-[#09090b]"
+          error ? "border-danger bg-danger/5" : "border-border hover:border-border-light bg-bg"
         }`}
       >
         <input
@@ -99,32 +114,39 @@ export function FileUploadWithPreview({
           onChange={(e) => e.target.files && handleFiles(e.target.files)}
           className="hidden"
         />
-        <Upload size={28} className="mx-auto text-[#71717a] mb-2" />
+        <Upload size={28} className="mx-auto text-text-muted mb-2" />
         <p className="text-sm font-medium">فایل را اینجا رها کنید یا کلیک کنید</p>
-        <p className="text-xs text-[#71717a] mt-1">
+        <p className="text-xs text-text-muted mt-1">
           حداکثر {maxSizeMB} مگابایت • حداکثر {maxFiles} فایل
           {hint && ` • ${hint}`}
         </p>
       </div>
 
-      {error && <p className="mt-2 text-xs text-[#ef4444]">{error}</p>}
+      {error && <p className="mt-2 text-xs text-danger">{error}</p>}
 
       {files.length > 0 && (
         <div className="mt-3 space-y-2">
           {files.map((f) => {
             const isImage = f.file.type.startsWith("image/");
             return (
-              <div key={f.id} className="flex items-center gap-2 bg-[#18181b] border border-[#27272a] rounded-xl p-3">
-                <div className="w-12 h-12 rounded-lg bg-[#09090b] flex items-center justify-center shrink-0 overflow-hidden">
+              <div key={f.id} className="flex items-center gap-2 bg-surface border border-border rounded-xl p-3">
+                <div className="relative w-12 h-12 rounded-lg bg-bg flex items-center justify-center shrink-0 overflow-hidden">
                   {isImage && f.preview ? (
-                    <img src={f.preview} alt={f.file.name} className="w-full h-full object-cover" />
+                    <Image
+                      src={f.preview}
+                      alt={f.file.name}
+                      fill
+                      sizes="3rem"
+                      unoptimized
+                      className="object-cover"
+                    />
                   ) : (
-                    <FileIcon size={20} className="text-[#71717a]" />
+                    <FileIcon size={20} className="text-text-muted" />
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-xs font-medium truncate">{f.file.name}</div>
-                  <div className="text-[10px] text-[#71717a]">
+                  <div className="text-[10px] text-text-muted">
                     {(f.file.size / 1024).toFixed(1)} کیلوبایت
                   </div>
                 </div>
@@ -133,7 +155,7 @@ export function FileUploadWithPreview({
                     e.stopPropagation();
                     removeFile(f.id);
                   }}
-                  className="p-1 rounded-lg hover:bg-[#27272a] text-[#71717a] hover:text-[#ef4444] transition-colors shrink-0"
+                  className="p-1 rounded-lg hover:bg-surface-hover text-text-muted hover:text-danger transition-colors shrink-0"
                   aria-label="حذف"
                 >
                   <X size={14} />
@@ -145,7 +167,7 @@ export function FileUploadWithPreview({
       )}
 
       {files.length === maxFiles && (
-        <p className="text-xs text-[#f59e0b] mt-2">حداکثر تعداد فایل‌ها انتخاب شد</p>
+        <p className="text-xs text-warning mt-2">حداکثر تعداد فایل‌ها انتخاب شد</p>
       )}
     </div>
   );

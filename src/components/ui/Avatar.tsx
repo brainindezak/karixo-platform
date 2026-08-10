@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 
 interface AvatarProps {
   src?: string | null;
@@ -27,15 +28,17 @@ export function Avatar({ src, alt, size = "md", fallback, className = "" }: Avat
 
   return (
     <div
-      className={`rounded-full bg-[#3b82f6]/20 flex items-center justify-center font-bold shrink-0 overflow-hidden ${
+      className={`relative rounded-full bg-accent/20 flex items-center justify-center font-bold shrink-0 overflow-hidden ${
         sizes[size]
       } ${className}`}
     >
       {showImage ? (
-        <img
+        <Image
           src={src}
           alt={alt || "آواتار"}
-          className="w-full h-full object-cover"
+          fill
+          sizes="4rem"
+          className="object-cover"
           onError={() => setError(true)}
         />
       ) : (

@@ -1,14 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { requests } from "@/db/schema";
 import { analyticsService } from "@/core/services/analyticsService";
 import { transitionRequest, type RequestAction, type RequestStatus } from "@/core/workflows/requestStateMachine";
-import type { Role } from "@/core/auth/rbac";
+import { requireCallerUser } from "../../_lib/slice";
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireCallerUser(req);
+    if (!auth.ok) return auth.res;
+
     const body = await req.json();
     const currentStatus = body.currentStatus as RequestStatus;
     const action = body.action as RequestAction;
-    const actorRole = (body.actorRole || "client") as Role;
 
     if (!currentStatus || !action) {
       return NextResponse.json(
@@ -17,7 +22,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const result = transitionRequest(currentStatus, action, actorRole);
+    // The actor role comes from the database user — never from the request
+    // body (M4 guarantee: no actor-role spoofing).
+    const result = transitionRequest(currentStatus, action, auth.callerUser.user.role);
 
     if (!result.allowed) {
       return NextResponse.json(
@@ -27,6 +34,16 @@ export async function POST(req: NextRequest) {
     }
 
     const reqId: string = body.requestId || "";
+
+    // Persist the new status in PostgreSQL so refreshes and other users see
+    // it (the source of truth for the request slice).
+    if (reqId) {
+      await db
+        .update(requests)
+        .set({ status: result.nextStatus, updatedAt: new Date() })
+        .where(eq(requests.id, reqId));
+    }
+
     // Track analytics for key transitions
     if (action === "publish") analyticsService.trackRequestCreated(reqId, body.categoryId || "");
     if (action === "select_specialist") analyticsService.trackOfferAccepted("", reqId);

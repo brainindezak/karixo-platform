@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 
 interface ModalProps {
   open: boolean;
   onClose: () => void;
   title?: string;
+  /** Accessible name when there is no visible title (e.g. ConfirmDialog). */
+  ariaLabel?: string;
   children: ReactNode;
   size?: "sm" | "md" | "lg" | "xl";
   showClose?: boolean;
@@ -19,8 +21,9 @@ const sizeClasses = {
   xl: "max-w-xl",
 };
 
-export function Modal({ open, onClose, title, children, size = "md", showClose = true }: ModalProps) {
+export function Modal({ open, onClose, title, ariaLabel, children, size = "md", showClose = true }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
 
   useEffect(() => {
     if (open) {
@@ -51,19 +54,25 @@ export function Modal({ open, onClose, title, children, size = "md", showClose =
 
       {/* Panel */}
       <div
-        className={`relative w-full ${sizeClasses[size]} bg-[#18181b] border border-[#27272a] rounded-3xl 
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        aria-label={!title ? ariaLabel : undefined}
+        className={`relative w-full ${sizeClasses[size]} bg-surface border border-border rounded-3xl
           shadow-2xl animate-fade-in overflow-hidden`}
       >
         {title && (
-          <div className="flex items-center justify-between px-6 py-4 border-b border-[#27272a]">
-            <h3 className="text-lg font-bold">{title}</h3>
+          <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+            <h3 id={titleId} className="text-lg font-bold">
+              {title}
+            </h3>
             {showClose && (
               <button
                 onClick={onClose}
-                className="p-1.5 rounded-xl hover:bg-[#27272a] text-[#a1a1aa] hover:text-[#fafafa] transition-colors"
+                className="p-1.5 rounded-xl hover:bg-surface-hover text-text-secondary hover:text-text transition-colors"
                 aria-label="بستن"
               >
-                <X size={18} />
+                <X size={18} aria-hidden="true" />
               </button>
             )}
           </div>

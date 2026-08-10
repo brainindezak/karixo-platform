@@ -47,7 +47,7 @@ export function FileUploader({
 
   return (
     <div className="w-full">
-      {label && <label className="block text-sm font-medium text-[#a1a1aa] mb-1.5">{label}</label>}
+      {label && <label className="block text-sm font-medium text-text-secondary mb-1.5">{label}</label>}
 
       <div
         onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
@@ -59,7 +59,7 @@ export function FileUploader({
         }}
         onClick={() => inputRef.current?.click()}
         className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all ${
-          dragging ? "border-[#3b82f6] bg-[#3b82f6]/5" : "border-[#27272a] hover:border-[#3f3f46] bg-[#09090b]"
+          dragging ? "border-accent bg-accent/5" : "border-border hover:border-border-light bg-bg"
         }`}
       >
         <input
@@ -70,32 +70,32 @@ export function FileUploader({
           onChange={(e) => handleFiles(e.target.files)}
           className="hidden"
         />
-        <Upload size={28} className="mx-auto text-[#71717a] mb-2" />
+        <Upload size={28} className="mx-auto text-text-muted mb-2" />
         <p className="text-sm font-medium">فایل را اینجا رها کنید یا کلیک کنید</p>
-        <p className="text-xs text-[#71717a] mt-1">
+        <p className="text-xs text-text-muted mt-1">
           حداکثر {maxSizeMB.toLocaleString("fa-IR")} مگابایت
           {hint && ` • ${hint}`}
         </p>
       </div>
 
-      {error && <p className="mt-2 text-xs text-[#ef4444]">{error}</p>}
+      {error && <p className="mt-2 text-xs text-danger">{error}</p>}
 
       {files.length > 0 && (
         <div className="mt-3 space-y-2">
           {files.map((file, i) => (
-            <div key={i} className="flex items-center gap-2 bg-[#18181b] border border-[#27272a] rounded-xl p-3">
-              <div className="w-8 h-8 rounded-lg bg-[#3b82f6]/10 flex items-center justify-center text-[#3b82f6]">
+            <div key={i} className="flex items-center gap-2 bg-surface border border-border rounded-xl p-3">
+              <div className="w-8 h-8 rounded-lg bg-accent/10 flex items-center justify-center text-accent">
                 {file.type.startsWith("image/") ? <ImageIcon size={16} /> : <FileIcon size={16} />}
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-medium truncate">{file.name}</div>
-                <div className="text-[10px] text-[#71717a]">
+                <div className="text-[10px] text-text-muted">
                   {(file.size / 1024).toFixed(1)} کیلوبایت
                 </div>
               </div>
               <button
                 onClick={(e) => { e.stopPropagation(); remove(i); }}
-                className="p-1 rounded-lg hover:bg-[#27272a] text-[#71717a] hover:text-[#ef4444] transition-colors"
+                className="p-1 rounded-lg hover:bg-surface-hover text-text-muted hover:text-danger transition-colors"
               >
                 <X size={14} />
               </button>

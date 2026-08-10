@@ -1,84 +1,143 @@
 import { NextRequest, NextResponse } from "next/server";
-
-const MOCK_OFFERS = [
-  {
-    id: "off_001",
-    requestId: "req_001",
-    specialistId: "spc_001",
-    specialistName: "حسین رضایی",
-    specialistRating: 4.7,
-    price: 350000,
-    estimatedDays: 1,
-    description: "سرویس کامل کولر گازی شامل شارژ گاز، شستشوی پنل و کندانسور، بررسی کامل فنی. ۶ ماه گارانتی.",
-    status: "pending",
-    createdAt: new Date(Date.now() - 1800000).toISOString(),
-  },
-  {
-    id: "off_002",
-    requestId: "req_001",
-    specialistId: "spc_004",
-    specialistName: "امیر حسینی",
-    specialistRating: 4.3,
-    price: 280000,
-    estimatedDays: 1,
-    description: "شارژ گاز و سرویس کولر گازی. یک سال گارانتی تعویض قطعات.",
-    status: "pending",
-    createdAt: new Date(Date.now() - 900000).toISOString(),
-  },
-  {
-    id: "off_003",
-    requestId: "req_001",
-    specialistId: "spc_005",
-    specialistName: "سعید مرادی",
-    specialistRating: 4.8,
-    price: 420000,
-    estimatedDays: 1,
-    description: "سرویس تخصصی کولر گازی با قطعات اصلی. شامل تست کامل، شارژ گاز، شستشوی کامل. ارسال سریع.",
-    status: "pending",
-    createdAt: new Date(Date.now() - 600000).toISOString(),
-  },
-  {
-    id: "off_004",
-    requestId: "req_002",
-    specialistId: "spc_002",
-    specialistName: "مهدی کریمی",
-    specialistRating: 4.9,
-    price: 450000,
-    estimatedDays: 1,
-    description: "نظافت کامل منزل با مواد شوینده باکیفیت. تیم ۲ نفره. شامل نظافت آشپزخانه، سرویس‌ها، اتاق‌ها و پذیرایی.",
-    status: "pending",
-    createdAt: new Date(Date.now() - 3600000).toISOString(),
-  },
-];
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { offers, requests } from "@/db/schema";
+import {
+  fetchOffersForCaller,
+  getSpecialistProfileForUser,
+  requireCallerUser,
+} from "../_lib/slice";
 
 export async function GET(req: NextRequest) {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
   const url = new URL(req.url);
-  const requestId = url.searchParams.get("requestId");
-  const specialistId = url.searchParams.get("specialistId");
+  const result = await fetchOffersForCaller(auth.callerUser, {
+    requestId: url.searchParams.get("requestId") ?? undefined,
+    specialistId: url.searchParams.get("specialistId") ?? undefined,
+  });
 
-  let results = [...MOCK_OFFERS];
-  if (requestId) results = results.filter((o) => o.requestId === requestId);
-  if (specialistId) results = results.filter((o) => o.specialistId === specialistId);
+  if ("error" in result) {
+    return NextResponse.json(
+      { error: result.error, message: result.message },
+      { status: result.status }
+    );
+  }
 
-  return NextResponse.json({ success: true, data: { offers: results } });
+  return NextResponse.json({ success: true, data: { offers: result.offers } });
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
   try {
     const body = await req.json();
+
+    // Only specialists can create offers.
+    if (auth.callerUser.user.role !== "specialist") {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: "فقط متخصصین می‌توانند پیشنهاد ثبت کنند" },
+        { status: 403 }
+      );
+    }
+
+    // Specialist identity is resolved from the session's DB record — a
+    // client-supplied specialistId is never trusted.
+    const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
+    if (!profile) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: "حساب شما به پروفایل متخصص متصل نیست" },
+        { status: 403 }
+      );
+    }
+
+    // Input validation (same rules as the previous layer).
+    const price = Number(body.price);
+    const estimatedDays = Number(body.estimatedDays) || 1;
+    if (!Number.isFinite(price) || price < 10000 || price > 1000000000) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "قیمت پیشنهاد نامعتبر است" },
+        { status: 400 }
+      );
+    }
+    if (!Number.isFinite(estimatedDays) || estimatedDays < 1 || estimatedDays > 365) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "زمان انجام باید بین ۱ تا ۳۶۵ روز باشد" },
+        { status: 400 }
+      );
+    }
+    if (!body.description || String(body.description).trim().length < 10) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "توضیحات پیشنهاد باید حداقل ۱۰ کاراکتر باشد" },
+        { status: 400 }
+      );
+    }
+    if (!body.requestId) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "شناسه درخواست الزامی است" },
+        { status: 400 }
+      );
+    }
+
+    // The request must exist and be open for offers.
+    const [request] = await db
+      .select()
+      .from(requests)
+      .where(eq(requests.id, String(body.requestId)))
+      .limit(1);
+    if (!request) {
+      return NextResponse.json(
+        { error: "NOT_FOUND", message: "درخواست یافت نشد" },
+        { status: 404 }
+      );
+    }
+    if (!["waiting_for_offers", "offers_received"].includes(request.status)) {
+      return NextResponse.json(
+        { error: "REQUEST_CLOSED", message: "این درخواست دیگر امکان دریافت پیشنهاد ندارد" },
+        { status: 409 }
+      );
+    }
+
     const newOffer = {
       id: `off_${Date.now()}`,
-      ...body,
-      status: "pending",
-      createdAt: new Date().toISOString(),
+      requestId: request.id,
+      specialistId: profile.id,
+      userId: auth.callerUser.user.id,
+      price: price.toFixed(2),
+      estimatedDays,
+      description: String(body.description).trim(),
+      status: "pending" as const,
+      createdAt: new Date(),
+      updatedAt: new Date(),
     };
-    MOCK_OFFERS.unshift(newOffer);
 
-    return NextResponse.json({
-      success: true,
-      message: "پیشنهاد شما با موفقیت ثبت شد",
-      data: newOffer,
-    });
+    try {
+      const [inserted] = await db.insert(offers).values(newOffer).returning();
+      return NextResponse.json({
+        success: true,
+        message: "پیشنهاد شما با موفقیت ثبت شد",
+        data: {
+          ...inserted,
+          price: Number(inserted.price),
+          specialistName: `${auth.callerUser.user.firstName ?? ""} ${auth.callerUser.user.lastName ?? ""}`.trim(),
+        },
+      });
+    } catch (err) {
+      // The DB partial unique index backstops the application-level duplicate
+      // check (race-safe): one active offer per specialist per request.
+      // Drizzle wraps pg errors — the SQLSTATE code lives on err.cause.
+      const dbErr = err as { code?: string; cause?: { code?: string } };
+      const isUniqueViolation = dbErr.code === "23505" || dbErr.cause?.code === "23505";
+      if (isUniqueViolation) {
+        return NextResponse.json(
+          { error: "DUPLICATE_OFFER", message: "شما قبلاً برای این درخواست پیشنهاد ثبت کرده‌اید" },
+          { status: 409 }
+        );
+      }
+      throw err;
+    }
   } catch {
     return NextResponse.json(
       { error: "VALIDATION_ERROR", message: "اطلاعات پیشنهاد معتبر نیست" },

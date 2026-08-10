@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { ArrowRight, User, Phone, Mail, MapPin, Save, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -8,36 +8,38 @@ import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { LocationPicker } from "@/components/ui/LocationPicker";
-import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
+import { broadcastAuthChange, useCurrentUser } from "@/core/hooks/useCurrentUser";
+
+interface ProfileForm {
+  firstName: string;
+  lastName: string;
+  phone: string;
+  email: string;
+  provinceId: string;
+  citySlug: string;
+  address: string;
+  nationalCode: string;
+}
 
 export default function ProfilePage() {
-  const [form, setForm] = useState({
-    firstName: "",
-    lastName: "",
-    phone: "",
-    email: "",
+  const { user } = useCurrentUser();
+  // User edits live in `draft`; until the user edits, the form is DERIVED
+  // from the shared session store (no effect-based state sync needed).
+  const [draft, setDraft] = useState<ProfileForm | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const form: ProfileForm = draft ?? {
+    firstName: user?.firstName ?? "",
+    lastName: user?.lastName ?? "",
+    phone: user?.phone ?? "",
+    email: user?.email ?? "",
     provinceId: "",
     citySlug: "",
     address: "",
     nationalCode: "",
-  });
-  const [saving, setSaving] = useState(false);
-  const [role, setRole] = useState("client");
-
-  useEffect(() => {
-    const stored = localStorage.getItem("karixo_user");
-    if (stored) {
-      const user = JSON.parse(stored);
-      setForm((prev) => ({
-        ...prev,
-        firstName: user.firstName || "",
-        lastName: user.lastName || "",
-        phone: user.phone || "",
-        email: user.email || "",
-      }));
-      setRole(user.role || "client");
-    }
-  }, []);
+  };
+  const setForm = setDraft;
+  const role = user?.role ?? "client";
 
   const save = () => {
     setSaving(true);
@@ -67,12 +69,12 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
+    <div className="min-h-screen bg-bg">
       <ToastContainer />
 
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -83,8 +85,8 @@ export default function ProfilePage() {
 
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {/* Profile Header */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 flex items-center gap-4">
-          <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#3b82f6] to-[#1d4ed8] flex items-center justify-center text-white text-2xl font-bold">
+        <div className="bg-surface border border-border rounded-3xl p-6 flex items-center gap-4">
+          <div className="w-20 h-20 rounded-full bg-gradient-to-br from-accent to-[#1d4ed8] flex items-center justify-center text-white text-2xl font-bold">
             {form.firstName?.[0] || "ک"}
           </div>
           <div className="flex-1">
@@ -94,13 +96,13 @@ export default function ProfilePage() {
                 {roleLabels[role]}
               </Badge>
             </div>
-            <p className="text-sm text-[#71717a]" dir="ltr">{form.phone}</p>
+            <p className="text-sm text-text-muted" dir="ltr">{form.phone}</p>
           </div>
         </div>
 
         {/* Form */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 space-y-4">
-          <h3 className="font-bold text-sm text-[#a1a1aa] mb-2">اطلاعات شخصی</h3>
+        <div className="bg-surface border border-border rounded-3xl p-6 space-y-4">
+          <h3 className="font-bold text-sm text-text-secondary mb-2">اطلاعات شخصی</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input
               label="نام"
@@ -162,11 +164,11 @@ export default function ProfilePage() {
         </div>
 
         {/* Logout */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+        <div className="bg-surface border border-border rounded-3xl p-6">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="font-bold text-sm mb-1">خروج از حساب کاربری</h3>
-              <p className="text-xs text-[#71717a]">با خروج، به صفحه ورود منتقل می‌شوید</p>
+              <p className="text-xs text-text-muted">با خروج، به صفحه ورود منتقل می‌شوید</p>
             </div>
             <Button variant="danger" onClick={logout}>
               <LogOut size={16} />

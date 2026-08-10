@@ -39,11 +39,16 @@ export default function AdminSystemPage() {
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const fetchStatus = async () => {
+    const res = await fetch("/api/system/status", { cache: "no-store" });
+    return res.json();
+  };
+
+  // Refresh entry point for the manual refresh button.
   const load = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/system/status", { cache: "no-store" });
-      const data = await res.json();
+      const data = await fetchStatus();
       if (data.success) setStatus(data.data);
     } finally {
       setLoading(false);
@@ -51,19 +56,30 @@ export default function AdminSystemPage() {
   };
 
   useEffect(() => {
-    load();
+    let active = true;
+    fetchStatus()
+      .then((data) => {
+        if (active && data.success) setStatus(data.data);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold">وضعیت سیستم</h1>
           </div>
           <Button variant="outline" size="sm" onClick={load} loading={loading}>
@@ -75,10 +91,10 @@ export default function AdminSystemPage() {
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
         {loading && !status ? (
-          <div className="text-center text-[#a1a1aa]">در حال بررسی وضعیت...</div>
+          <div className="text-center text-text-secondary">در حال بررسی وضعیت...</div>
         ) : status ? (
           <div className="space-y-6">
-            <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="bg-surface border border-border rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2 mb-2">
                   <h2 className="text-xl font-bold">وضعیت کلی پلتفرم</h2>
@@ -86,12 +102,12 @@ export default function AdminSystemPage() {
                     {status.status === "operational" ? "عملیاتی" : "کاهش کیفیت"}
                   </Badge>
                 </div>
-                <p className="text-sm text-[#71717a]">
+                <p className="text-sm text-text-muted">
                   آخرین بررسی: {new Date(status.checkedAt).toLocaleString("fa-IR")}
                 </p>
               </div>
-              <div className="text-sm text-[#a1a1aa]">
-                زمان کارکرد: <span className="font-bold text-[#fafafa]">{formatUptime(status.uptimeSeconds)}</span>
+              <div className="text-sm text-text-secondary">
+                زمان کارکرد: <span className="font-bold text-text">{formatUptime(status.uptimeSeconds)}</span>
               </div>
             </div>
 
@@ -99,17 +115,17 @@ export default function AdminSystemPage() {
               {Object.entries(status.services).map(([key, service]) => {
                 const meta = serviceMeta[key] || { label: key, icon: <Activity size={20} /> };
                 return (
-                  <div key={key} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
+                  <div key={key} className="bg-surface border border-border rounded-3xl p-5">
                     <div className="flex items-start justify-between mb-4">
-                      <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${service.ok ? "bg-[#22c55e]/10 text-[#22c55e]" : "bg-[#ef4444]/10 text-[#ef4444]"}`}>
+                      <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${service.ok ? "bg-success/10 text-success" : "bg-danger/10 text-danger"}`}>
                         {meta.icon}
                       </div>
                       <Badge variant={service.ok ? "success" : "danger"}>{service.ok ? "سالم" : "خطا"}</Badge>
                     </div>
                     <h3 className="font-bold mb-1">{meta.label}</h3>
-                    <p className="text-xs text-[#71717a] leading-relaxed mb-3">{service.message}</p>
+                    <p className="text-xs text-text-muted leading-relaxed mb-3">{service.message}</p>
                     {typeof service.latencyMs === "number" && (
-                      <div className="text-xs text-[#a1a1aa]">
+                      <div className="text-xs text-text-secondary">
                         تاخیر: {service.latencyMs.toLocaleString("fa-IR")}ms
                       </div>
                     )}
@@ -119,7 +135,7 @@ export default function AdminSystemPage() {
             </div>
           </div>
         ) : (
-          <div className="text-center text-[#ef4444]">امکان دریافت وضعیت سیستم وجود ندارد</div>
+          <div className="text-center text-danger">امکان دریافت وضعیت سیستم وجود ندارد</div>
         )}
       </main>
     </div>

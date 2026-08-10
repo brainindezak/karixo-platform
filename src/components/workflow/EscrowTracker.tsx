@@ -58,10 +58,10 @@ export function EscrowTracker({ requestId }: { requestId: string }) {
   const isTerminal = ["settled", "refunded", "disputed", "cancelled"].includes(escrow.status);
 
   return (
-    <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+    <div className="bg-surface border border-border rounded-3xl p-6">
       <div className="flex items-center justify-between mb-5">
         <div className="flex items-center gap-2">
-          <ShieldCheck size={18} className="text-[#22c55e]" />
+          <ShieldCheck size={18} className="text-success" />
           <h3 className="font-bold">صندوق امانت</h3>
         </div>
         <Badge variant={isTerminal ? "default" : "success"} size="sm">
@@ -80,15 +80,15 @@ export function EscrowTracker({ requestId }: { requestId: string }) {
                 <div
                   className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold border transition-all ${
                     done
-                      ? "bg-[#22c55e] border-[#22c55e] text-[#09090b]"
-                      : "bg-[#09090b] border-[#3f3f46] text-[#71717a]"
-                  } ${isCurrent ? "ring-4 ring-[#22c55e]/20" : ""}`}
+                      ? "bg-success border-success text-bg"
+                      : "bg-bg border-border-light text-text-muted"
+                  } ${isCurrent ? "ring-4 ring-success/20" : ""}`}
                 >
                   {done ? <Check size={14} /> : (index + 1).toLocaleString("fa-IR")}
                 </div>
                 <span
                   className={`text-[9px] mt-1.5 whitespace-nowrap ${
-                    done ? "text-[#22c55e]" : "text-[#52525b]"
+                    done ? "text-success" : "text-text-faint"
                   }`}
                 >
                   {step.label}
@@ -97,7 +97,7 @@ export function EscrowTracker({ requestId }: { requestId: string }) {
               {index < ESCROW_STEPS.length - 1 && (
                 <div
                   className={`flex-1 h-0.5 mx-1 mb-5 ${
-                    !isTerminal && index < currentIndex ? "bg-[#22c55e]" : "bg-[#27272a]"
+                    !isTerminal && index < currentIndex ? "bg-success" : "bg-surface-hover"
                   }`}
                 />
               )}
@@ -108,22 +108,22 @@ export function EscrowTracker({ requestId }: { requestId: string }) {
 
       {/* Financial breakdown */}
       <div className="grid grid-cols-3 gap-3 text-center">
-        <div className="bg-[#09090b] border border-[#27272a] rounded-2xl p-3">
-          <div className="text-xs text-[#71717a] mb-1">مبلغ کل</div>
-          <div className="font-bold text-sm text-[#3b82f6]">{formatToman(escrow.amount)}</div>
+        <div className="bg-bg border border-border rounded-2xl p-3">
+          <div className="text-xs text-text-muted mb-1">مبلغ کل</div>
+          <div className="font-bold text-sm text-accent">{formatToman(escrow.amount)}</div>
         </div>
-        <div className="bg-[#09090b] border border-[#27272a] rounded-2xl p-3">
-          <div className="text-xs text-[#71717a] mb-1">کمیسیون</div>
-          <div className="font-bold text-sm text-[#f59e0b]">{formatToman(escrow.commissionAmount)}</div>
+        <div className="bg-bg border border-border rounded-2xl p-3">
+          <div className="text-xs text-text-muted mb-1">کمیسیون</div>
+          <div className="font-bold text-sm text-warning">{formatToman(escrow.commissionAmount)}</div>
         </div>
-        <div className="bg-[#09090b] border border-[#27272a] rounded-2xl p-3">
-          <div className="text-xs text-[#71717a] mb-1">سهم متخصص</div>
-          <div className="font-bold text-sm text-[#22c55e]">{formatToman(escrow.settlementAmount)}</div>
+        <div className="bg-bg border border-border rounded-2xl p-3">
+          <div className="text-xs text-text-muted mb-1">سهم متخصص</div>
+          <div className="font-bold text-sm text-success">{formatToman(escrow.settlementAmount)}</div>
         </div>
       </div>
 
       {checked && (
-        <p className="text-[10px] text-[#52525b] mt-4 leading-relaxed">
+        <p className="text-[10px] text-text-faint mt-4 leading-relaxed">
           مبلغ تا زمان تایید تکمیل خدمات، نزد کاریکسو امانت است و به متخصص پرداخت نمی‌شود.
         </p>
       )}

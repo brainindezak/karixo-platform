@@ -200,7 +200,7 @@ export function HeroVisual() {
         {/* Soft ambient glow behind the whole network */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-[18%] rounded-full bg-[#3b82f6]/10 blur-3xl"
+          className="pointer-events-none absolute inset-[18%] rounded-full bg-accent/10 blur-3xl"
         />
 
         {/* ── The network itself ─────────────────────────────────────── */}
@@ -375,8 +375,8 @@ export function HeroVisual() {
               transition={{ delay: 0.3 + i * 0.12, duration: 0.5 }}
             >
               <span
-                className="whitespace-nowrap rounded-full border border-[#27272a] bg-[#18181b]/90
-                  px-2.5 py-1 text-[10px] font-medium text-[#a1a1aa] backdrop-blur-sm"
+                className="whitespace-nowrap rounded-full border border-border bg-surface/90
+                  px-2.5 py-1 text-[10px] font-medium text-text-secondary backdrop-blur-sm"
               >
                 {node.label}
               </span>
@@ -395,7 +395,7 @@ export function HeroVisual() {
           {/* Soft glow behind the mark */}
           <motion.div
             aria-hidden="true"
-            className="absolute inset-0 rounded-full bg-[#3b82f6]/20 blur-2xl"
+            className="absolute inset-0 rounded-full bg-accent/20 blur-2xl"
             animate={
               prefersReducedMotion
                 ? undefined
@@ -406,7 +406,7 @@ export function HeroVisual() {
 
           <motion.div
             className="relative flex h-full w-full items-center justify-center rounded-full
-              border border-[#27272a] bg-[#18181b] shadow-[0_0_60px_rgba(59,130,246,0.15)]"
+              border border-border bg-surface shadow-[0_0_60px_rgba(59,130,246,0.15)]"
             animate={prefersReducedMotion ? undefined : { scale: [0.98, 1.02, 0.98] }}
             transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
           >
@@ -425,12 +425,12 @@ export function HeroVisual() {
       {/* ── Live activity ticker — minimal, sits under the network ───── */}
       <div className="absolute inset-x-0 -bottom-2 flex justify-center">
         <div
-          className="flex h-8 items-center gap-2 rounded-full border border-[#27272a]
-            bg-[#18181b]/90 px-3 backdrop-blur-sm"
+          className="flex h-8 items-center gap-2 rounded-full border border-border
+            bg-surface/90 px-3 backdrop-blur-sm"
         >
           <span className="relative flex h-1.5 w-1.5 shrink-0">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#22c55e] opacity-60" />
-            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#22c55e]" />
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />
+            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-success" />
           </span>
 
           <AnimatePresence mode="wait">
@@ -440,7 +440,7 @@ export function HeroVisual() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.45, ease: "easeInOut" }}
-              className="whitespace-nowrap text-[11px] text-[#a1a1aa]"
+              className="whitespace-nowrap text-[11px] text-text-secondary"
               style={{ color: activeEvent.color }}
             >
               {activeEvent.text}

@@ -30,9 +30,9 @@ export default async function ServiceCategoryPage({ params }: { params: Promise<
       <Navbar />
 
       {/* Hero */}
-      <section className="border-b border-[#18181b] bg-gradient-to-b from-[#3b82f6]/5 to-transparent">
+      <section className="border-b border-surface bg-gradient-to-b from-accent/5 to-transparent">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12">
-          <Link href="/" className="inline-flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa] mb-6">
+          <Link href="/" className="inline-flex items-center gap-2 text-sm text-text-secondary hover:text-text mb-6">
             <ArrowRight size={16} />
             بازگشت به خانه
           </Link>
@@ -40,12 +40,12 @@ export default async function ServiceCategoryPage({ params }: { params: Promise<
             <span className="text-5xl">{category.icon}</span>
             <div>
               <h1 className="text-3xl font-black">{category.name}</h1>
-              <p className="text-sm text-[#a1a1aa] mt-1">
+              <p className="text-sm text-text-secondary mt-1">
                 {category.services.length.toLocaleString("fa-IR")} خدمت در این دسته‌بندی
               </p>
             </div>
           </div>
-          <p className="text-[#a1a1aa] max-w-2xl">
+          <p className="text-text-secondary max-w-2xl">
             بهترین متخصصین در حوزه {category.name} در کاریکسو در دسترس شما هستند.
             درخواست خود را ثبت کنید و از بین پیشنهادات متخصصین انتخاب کنید.
           </p>
@@ -60,19 +60,19 @@ export default async function ServiceCategoryPage({ params }: { params: Promise<
             <Link
               key={service}
               href={`/client/create-request?category=${category.slug}&service=${encodeURIComponent(service)}`}
-              className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3b82f6]/40 hover:bg-[#1c1c1f] transition-all group"
+              className="bg-surface border border-border rounded-3xl p-5 hover:border-accent/40 hover:bg-[#1c1c1f] transition-all group"
             >
               <div className="flex items-center justify-between mb-2">
                 <span className="text-2xl">{category.icon}</span>
-                <ChevronLeft size={16} className="text-[#71717a] group-hover:text-[#3b82f6] transition-colors" />
+                <ChevronLeft size={16} className="text-text-muted group-hover:text-accent transition-colors" />
               </div>
-              <h3 className="font-bold group-hover:text-[#3b82f6] transition-colors">{service}</h3>
-              <p className="text-xs text-[#71717a] mt-2">
+              <h3 className="font-bold group-hover:text-accent transition-colors">{service}</h3>
+              <p className="text-xs text-text-muted mt-2">
                 درخواست از متخصصین محلی
               </p>
-              <div className="mt-4 pt-4 border-t border-[#27272a] flex items-center justify-between">
+              <div className="mt-4 pt-4 border-t border-border flex items-center justify-between">
                 <Badge variant="info" size="sm">پرداخت امن</Badge>
-                <span className="text-xs text-[#22c55e]">✓ ضمانت کیفیت</span>
+                <span className="text-xs text-success">✓ ضمانت کیفیت</span>
               </div>
             </Link>
           ))}

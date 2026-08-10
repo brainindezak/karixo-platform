@@ -23,7 +23,6 @@ export default function AdminFeatureFlagsPage() {
   const [updating, setUpdating] = useState<string | null>(null);
 
   const load = async () => {
-    setLoading(true);
     try {
       const res = await fetch("/api/feature-flags", { cache: "no-store" });
       const data = await res.json();
@@ -69,15 +68,15 @@ export default function AdminFeatureFlagsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold">مدیریت قابلیت‌ها</h1>
           </div>
           <Button variant="outline" size="sm" onClick={load} loading={loading}>
@@ -88,9 +87,9 @@ export default function AdminFeatureFlagsPage() {
       </header>
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
-        <div className="bg-[#3b82f6]/10 border border-[#3b82f6]/20 rounded-2xl p-4 mb-6">
-          <p className="text-sm text-[#a1a1aa] leading-relaxed">
-            <strong className="text-[#fafafa]">Feature Flags</strong> امکان فعال یا غیرفعال کردن قابلیت‌های
+        <div className="bg-accent/10 border border-accent/20 rounded-2xl p-4 mb-6">
+          <p className="text-sm text-text-secondary leading-relaxed">
+            <strong className="text-text">Feature Flags</strong> امکان فعال یا غیرفعال کردن قابلیت‌های
             پلتفرم را بدون تغییر کد فراهم می‌کند. تغییرات بلافاصله روی کل سیستم اعمال می‌شود.
           </p>
         </div>
@@ -104,11 +103,11 @@ export default function AdminFeatureFlagsPage() {
         ) : (
           <div className="space-y-3">
             {flags.map((flag) => (
-              <div key={flag.key} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
+              <div key={flag.key} className="bg-surface border border-border rounded-3xl p-5">
                 <div className="flex items-start justify-between gap-4 mb-4">
                   <div className="flex items-start gap-3 flex-1 min-w-0">
                     <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                      flag.enabled ? "bg-[#22c55e]/10 text-[#22c55e]" : "bg-[#27272a] text-[#71717a]"
+                      flag.enabled ? "bg-success/10 text-success" : "bg-surface-hover text-text-muted"
                     }`}>
                       <ToggleLeft size={20} />
                     </div>
@@ -119,8 +118,8 @@ export default function AdminFeatureFlagsPage() {
                           {flag.enabled ? "فعال" : "غیرفعال"}
                         </Badge>
                       </div>
-                      <code className="text-xs text-[#71717a] font-mono">{flag.key}</code>
-                      <p className="text-[10px] text-[#52525b] mt-1">
+                      <code className="text-xs text-text-muted font-mono">{flag.key}</code>
+                      <p className="text-[10px] text-text-faint mt-1">
                         آخرین تغییر: {formatJalaliDateTime(flag.updatedAt)}
                       </p>
                     </div>
@@ -131,7 +130,7 @@ export default function AdminFeatureFlagsPage() {
                     disabled={updating === flag.key}
                     aria-label={`تغییر وضعیت ${flag.description}`}
                     className={`relative w-12 h-6 rounded-full transition-colors shrink-0 disabled:opacity-50 ${
-                      flag.enabled ? "bg-[#22c55e]" : "bg-[#3f3f46]"
+                      flag.enabled ? "bg-success" : "bg-surface-active"
                     }`}
                   >
                     <span
@@ -142,10 +141,10 @@ export default function AdminFeatureFlagsPage() {
                   </button>
                 </div>
 
-                <div className="pt-4 border-t border-[#27272a]">
+                <div className="pt-4 border-t border-border">
                   <div className="flex items-center justify-between mb-2">
-                    <label className="text-xs text-[#a1a1aa]">درصد انتشار تدریجی</label>
-                    <span className="text-xs font-bold text-[#3b82f6]">
+                    <label className="text-xs text-text-secondary">درصد انتشار تدریجی</label>
+                    <span className="text-xs font-bold text-accent">
                       {flag.rolloutPercent.toLocaleString("fa-IR")}٪
                     </span>
                   </div>
@@ -157,7 +156,7 @@ export default function AdminFeatureFlagsPage() {
                     value={flag.rolloutPercent}
                     onChange={(e) => updateRollout(flag, Number(e.target.value))}
                     disabled={!flag.enabled}
-                    className="w-full accent-[#3b82f6] disabled:opacity-40"
+                    className="w-full accent-accent disabled:opacity-40"
                   />
                 </div>
               </div>

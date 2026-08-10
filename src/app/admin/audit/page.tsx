@@ -17,12 +17,12 @@ const MOCK_LOGS = [
 ];
 
 const entityIcons: Record<string, { icon: React.ReactNode; color: string }> = {
-  settings: { icon: <Settings size={14} />, color: "text-[#3b82f6]" },
-  specialist: { icon: <User size={14} />, color: "text-[#22c55e]" },
-  user: { icon: <User size={14} />, color: "text-[#f59e0b]" },
-  transaction: { icon: <DollarSign size={14} />, color: "text-[#f59e0b]" },
-  ticket: { icon: <Shield size={14} />, color: "text-[#a1a1aa]" },
-  feature_flag: { icon: <Settings size={14} />, color: "text-[#3b82f6]" },
+  settings: { icon: <Settings size={14} />, color: "text-accent" },
+  specialist: { icon: <User size={14} />, color: "text-success" },
+  user: { icon: <User size={14} />, color: "text-warning" },
+  transaction: { icon: <DollarSign size={14} />, color: "text-warning" },
+  ticket: { icon: <Shield size={14} />, color: "text-text-secondary" },
+  feature_flag: { icon: <Settings size={14} />, color: "text-accent" },
 };
 
 export default function AuditLogPage() {
@@ -32,15 +32,15 @@ export default function AuditLogPage() {
   const filtered = MOCK_LOGS.filter((l) => l.user.includes(search) || l.action.includes(search));
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+    <div className="min-h-screen bg-bg">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold">گزارش رویدادها</h1>
           </div>
         </div>
@@ -57,24 +57,24 @@ export default function AuditLogPage() {
           />
         </div>
 
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl overflow-hidden">
+        <div className="bg-surface border border-border rounded-3xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-[#27272a]">
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">کاربر</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">اقدام</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">مقدار قبلی</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">مقدار جدید</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">IP</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">زمان</th>
+                <tr className="border-b border-border">
+                  <th className="text-right px-4 py-4 font-medium text-text-secondary">کاربر</th>
+                  <th className="text-right px-4 py-4 font-medium text-text-secondary">اقدام</th>
+                  <th className="text-right px-4 py-4 font-medium text-text-secondary">مقدار قبلی</th>
+                  <th className="text-right px-4 py-4 font-medium text-text-secondary">مقدار جدید</th>
+                  <th className="text-right px-4 py-4 font-medium text-text-secondary">IP</th>
+                  <th className="text-right px-4 py-4 font-medium text-text-secondary">زمان</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((log) => {
-                  const entity = entityIcons[log.entityType] || { icon: <Shield size={14} />, color: "text-[#a1a1aa]" };
+                  const entity = entityIcons[log.entityType] || { icon: <Shield size={14} />, color: "text-text-secondary" };
                   return (
-                    <tr key={log.id} className="border-b border-[#27272a] hover:bg-[#1c1c1f]">
+                    <tr key={log.id} className="border-b border-border hover:bg-[#1c1c1f]">
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
                           <span className={entity.color}>{entity.icon}</span>
@@ -82,10 +82,10 @@ export default function AuditLogPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3">{log.action}</td>
-                      <td className="px-4 py-3 text-xs text-[#71717a] font-mono">{log.oldValue || "-"}</td>
-                      <td className="px-4 py-3 text-xs font-mono text-[#22c55e]">{log.newValue || "-"}</td>
-                      <td className="px-4 py-3 text-xs text-[#71717a] font-mono">{log.ip}</td>
-                      <td className="px-4 py-3 text-xs text-[#a1a1aa] font-mono">{log.date}</td>
+                      <td className="px-4 py-3 text-xs text-text-muted font-mono">{log.oldValue || "-"}</td>
+                      <td className="px-4 py-3 text-xs font-mono text-success">{log.newValue || "-"}</td>
+                      <td className="px-4 py-3 text-xs text-text-muted font-mono">{log.ip}</td>
+                      <td className="px-4 py-3 text-xs text-text-secondary font-mono">{log.date}</td>
                     </tr>
                   );
                 })}
