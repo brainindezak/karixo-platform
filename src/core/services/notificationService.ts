@@ -14,6 +14,29 @@ export interface Notification {
 
 type NotificationCallback = (notifications: Notification[]) => void;
 
+/**
+ * Normalizes every possible API response shape into a plain array:
+ *   - array                       → as-is
+ *   - { notifications: [...] }    → .notifications
+ *   - { data: [...] }             → .data
+ *   - { data: { notifications } } → nested
+ *   - null / undefined / invalid  → []
+ * The service layer never crashes on a non-array response.
+ */
+export function normalizeNotifications(payload: unknown): Notification[] {
+  if (Array.isArray(payload)) return payload as Notification[];
+  if (payload && typeof payload === "object") {
+    const obj = payload as Record<string, unknown>;
+    if (Array.isArray(obj.notifications)) return obj.notifications as Notification[];
+    if (Array.isArray(obj.data)) return obj.data as Notification[];
+    if (obj.data && typeof obj.data === "object") {
+      const inner = obj.data as Record<string, unknown>;
+      if (Array.isArray(inner.notifications)) return inner.notifications as Notification[];
+    }
+  }
+  return [];
+}
+
 class NotificationService {
   private notifications: Notification[] = [];
   private unreadCount = 0;
@@ -38,10 +61,14 @@ class NotificationService {
   }
 
   async fetchNotifications(): Promise<void> {
-    const res = await apiService.get<Notification[]>("/notifications");
-    if (res.success && res.data) {
-      this.notifications = res.data;
-      this.notify();
+    try {
+      const res = await apiService.get<Notification[]>("/notifications");
+      if (res.success) {
+        this.notifications = normalizeNotifications(res.data);
+        this.notify();
+      }
+    } catch {
+      // Network/parse failures are non-fatal: keep the previous snapshot.
     }
   }
 

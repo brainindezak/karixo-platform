@@ -15,10 +15,10 @@ export default function ServicesListPage() {
     <div className="min-h-screen flex flex-col">
       <Navbar />
 
-      <section className="border-b border-[#18181b] bg-gradient-to-b from-[#3b82f6]/5 to-transparent">
+      <section className="border-b border-surface bg-gradient-to-b from-accent/5 to-transparent">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12">
           <h1 className="text-3xl font-black mb-3">همه خدمات کاریکسو</h1>
-          <p className="text-[#a1a1aa]">
+          <p className="text-text-secondary">
             {SEED_CATEGORIES.reduce((sum, c) => sum + c.services.length, 0).toLocaleString("fa-IR")} خدمت در{" "}
             {SEED_CATEGORIES.length.toLocaleString("fa-IR")} دسته‌بندی
           </p>
@@ -27,18 +27,18 @@ export default function ServicesListPage() {
 
       <section className="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-12 space-y-8">
         {SEED_CATEGORIES.map((cat) => (
-          <div key={cat.slug} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+          <div key={cat.slug} className="bg-surface border border-border rounded-3xl p-6">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-3">
                 <span className="text-3xl">{cat.icon}</span>
                 <div>
                   <h2 className="font-bold text-lg">{cat.name}</h2>
-                  <p className="text-xs text-[#71717a]">{cat.services.length} خدمت</p>
+                  <p className="text-xs text-text-muted">{cat.services.length} خدمت</p>
                 </div>
               </div>
               <Link
                 href={`/services/${cat.slug}` as any}
-                className="text-sm text-[#3b82f6] hover:underline flex items-center gap-1"
+                className="text-sm text-accent hover:underline flex items-center gap-1"
               >
                 مشاهده کامل
                 <ChevronLeft size={14} />
@@ -49,7 +49,7 @@ export default function ServicesListPage() {
                 <Link
                   key={service}
                   href={`/client/create-request?category=${cat.slug}&service=${encodeURIComponent(service)}`}
-                  className="px-3 py-2 bg-[#09090b] border border-[#27272a] rounded-xl text-xs hover:border-[#3b82f6]/40 hover:text-[#3b82f6] transition-all"
+                  className="px-3 py-2 bg-bg border border-border rounded-xl text-xs hover:border-accent/40 hover:text-accent transition-all"
                 >
                   {service}
                 </Link>

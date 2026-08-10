@@ -2,12 +2,13 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { ArrowRight, Plus, Search, ChevronLeft, FileText } from "lucide-react";
+import {ArrowRight, ChevronLeft, ClipboardList, FileText, Plus, Search} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { authHeaders } from "@/components/auth/session";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 
 interface Request {
@@ -33,6 +34,7 @@ const statusMap: Record<string, { label: string; variant: StatusVariant }> = {
   contact_unlocked: { label: "اطلاعات تماس آزاد", variant: "success" },
   service_started: { label: "خدمات آغاز شد", variant: "info" },
   service_completed: { label: "خدمات تکمیل شد", variant: "success" },
+  customer_confirmed: { label: "تایید نهایی مشتری", variant: "success" },
   waiting_settlement: { label: "در انتظار تسویه", variant: "warning" },
   settled: { label: "تسویه شد", variant: "success" },
   cancelled: { label: "لغو شد", variant: "danger" },
@@ -45,7 +47,7 @@ export default function ClientRequestsPage() {
   const [activeTab, setActiveTab] = useState("all");
 
   useEffect(() => {
-    fetch("/api/requests")
+    fetch("/api/requests", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => {
         if (d.success) setRequests(d.data.requests);
@@ -60,10 +62,10 @@ export default function ClientRequestsPage() {
   });
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+    <div className="min-h-screen bg-bg">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/client/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/client/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -103,8 +105,7 @@ export default function ClientRequestsPage() {
               {Array.from({ length: 3 }).map((_, i) => <CardSkeleton key={i} />)}
             </div>
           ) : filtered.length === 0 ? (
-            <EmptyState
-              icon="📋"
+            <EmptyState icon={<ClipboardList size={40} />}
               title="درخواستی یافت نشد"
               description="فیلترها را تغییر دهید یا درخواست جدید ثبت کنید"
               action={
@@ -121,7 +122,7 @@ export default function ClientRequestsPage() {
                   <Link
                     key={req.id}
                     href={`/client/requests/${req.id}`}
-                    className="block bg-[#18181b] border border-[#27272a] rounded-3xl p-5 hover:border-[#3f3f46] transition-all"
+                    className="block bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex-1 min-w-0">
@@ -129,16 +130,16 @@ export default function ClientRequestsPage() {
                           <h3 className="font-bold text-sm">{req.title}</h3>
                           {req.isUrgent && <Badge variant="danger" size="sm">فوری</Badge>}
                         </div>
-                        <p className="text-xs text-[#a1a1aa] line-clamp-1 mb-3">{req.description}</p>
+                        <p className="text-xs text-text-secondary line-clamp-1 mb-3">{req.description}</p>
                         <div className="flex items-center gap-3 flex-wrap">
                           <Badge variant={status.variant} size="sm">{status.label}</Badge>
-                          <span className="text-xs text-[#71717a] flex items-center gap-1">
+                          <span className="text-xs text-text-muted flex items-center gap-1">
                             <FileText size={12} />
                             {req.offerCount.toLocaleString("fa-IR")} پیشنهاد
                           </span>
                         </div>
                       </div>
-                      <ChevronLeft size={18} className="text-[#52525b] shrink-0 mt-1" />
+                      <ChevronLeft size={18} className="text-text-faint shrink-0 mt-1" />
                     </div>
                   </Link>
                 );

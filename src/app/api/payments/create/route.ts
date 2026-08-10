@@ -1,27 +1,38 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireCallerUser } from "../../_lib/slice";
+import { createPaymentForRequest } from "../../_lib/payments";
 
 export async function POST(req: NextRequest) {
-  try {
-    const { requestId, amount } = await req.json();
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
 
-    const transaction = {
-      id: `txn_${Date.now()}`,
-      requestId,
-      amount,
-      commissionAmount: Math.round(amount * 0.1),
-      settlementAmount: Math.round(amount * 0.9),
-      type: "payment",
-      method: "online_gateway",
-      status: "created",
-      createdAt: new Date().toISOString(),
-    };
+  try {
+    const body = await req.json();
+    const requestId = String(body.requestId ?? "");
+
+    if (!requestId) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "شناسه درخواست الزامی است" },
+        { status: 400 }
+      );
+    }
+
+    // Amount is NEVER accepted from the client — the server derives it from
+    // the persisted accepted offer.
+    const result = await createPaymentForRequest(auth.callerUser, requestId);
+    if (!result.ok) {
+      return NextResponse.json(
+        { error: result.error, message: result.message },
+        { status: result.status }
+      );
+    }
 
     return NextResponse.json({
       success: true,
       message: "پرداخت ایجاد شد",
       data: {
-        transaction,
-        gatewayUrl: `/payment-gateway?txn=${transaction.id}&amount=${amount}`,
+        transaction: result.payment,
+        gatewayUrl: result.gatewayUrl,
       },
     });
   } catch {

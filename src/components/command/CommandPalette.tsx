@@ -43,10 +43,22 @@ export function CommandPalette() {
     );
   }, [query]);
 
+  // Tracks the latest `open` value inside the persistent keydown listener.
+  const openRef = useRef(false);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        if (!openRef.current) {
+          // Reset + focus on the open transition (previously an effect).
+          setQuery("");
+          setActiveIndex(0);
+          setTimeout(() => inputRef.current?.focus(), 50);
+        }
         setOpen((v) => !v);
       }
       if (e.key === "Escape") setOpen(false);
@@ -54,18 +66,6 @@ export function CommandPalette() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-
-  useEffect(() => {
-    if (open) {
-      setQuery("");
-      setActiveIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
-  }, [open]);
-
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [query]);
 
   const navigate = (href: string) => {
     setOpen(false);
@@ -94,27 +94,30 @@ export function CommandPalette() {
     >
       <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" />
       <div
-        className="relative w-full max-w-lg bg-[#18181b] border border-[#27272a] rounded-3xl shadow-2xl overflow-hidden animate-fade-in"
+        className="relative w-full max-w-lg bg-surface border border-border rounded-3xl shadow-2xl overflow-hidden animate-fade-in"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-label="جستجوی سریع"
       >
-        <div className="flex items-center gap-3 px-4 border-b border-[#27272a]">
-          <Search size={18} className="text-[#71717a]" />
+        <div className="flex items-center gap-3 px-4 border-b border-border">
+          <Search size={18} className="text-text-muted" />
           <input
             ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(0);
+            }}
             onKeyDown={handleKeyDown}
             placeholder="دستور یا صفحه مورد نظر را تایپ کنید..."
-            className="flex-1 bg-transparent py-4 text-sm outline-none placeholder:text-[#52525b]"
+            className="flex-1 bg-transparent py-4 text-sm outline-none placeholder:text-text-faint"
           />
-          <kbd className="text-[10px] text-[#71717a] border border-[#3f3f46] rounded-lg px-1.5 py-0.5">ESC</kbd>
+          <kbd className="text-[10px] text-text-muted border border-border-light rounded-lg px-1.5 py-0.5">ESC</kbd>
         </div>
 
         <div className="max-h-80 overflow-y-auto p-2">
           {filtered.length === 0 ? (
-            <div className="p-6 text-center text-sm text-[#71717a]">نتیجه‌ای یافت نشد</div>
+            <div className="p-6 text-center text-sm text-text-muted">نتیجه‌ای یافت نشد</div>
           ) : (
             filtered.map((cmd, index) => (
               <button
@@ -122,7 +125,7 @@ export function CommandPalette() {
                 onClick={() => navigate(cmd.href)}
                 onMouseEnter={() => setActiveIndex(index)}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors ${
-                  index === activeIndex ? "bg-[#3b82f6]/15 text-[#3b82f6]" : "text-[#a1a1aa] hover:bg-[#27272a]"
+                  index === activeIndex ? "bg-accent/15 text-accent" : "text-text-secondary hover:bg-surface-hover"
                 }`}
               >
                 <span className="shrink-0">{cmd.icon}</span>
@@ -133,7 +136,7 @@ export function CommandPalette() {
           )}
         </div>
 
-        <div className="flex items-center justify-between px-4 py-2.5 border-t border-[#27272a] text-[10px] text-[#71717a]">
+        <div className="flex items-center justify-between px-4 py-2.5 border-t border-border text-[10px] text-text-muted">
           <span>↑↓ برای حرکت • Enter برای انتخاب</span>
           <span>Ctrl + K</span>
         </div>

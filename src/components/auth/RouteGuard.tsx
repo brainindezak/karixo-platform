@@ -23,10 +23,10 @@ interface RouteGuardProps {
 
 function LoadingScreen() {
   return (
-    <div className="min-h-screen bg-[#09090b] flex items-center justify-center">
+    <div className="min-h-screen bg-bg flex items-center justify-center">
       <div className="flex flex-col items-center gap-3">
-        <div className="w-10 h-10 rounded-full border-2 border-[#27272a] border-t-[#3b82f6] animate-spin" />
-        <p className="text-sm text-[#71717a]">در حال بررسی دسترسی...</p>
+        <div className="w-10 h-10 rounded-full border-2 border-border border-t-accent animate-spin" />
+        <p className="text-sm text-text-muted">در حال بررسی دسترسی...</p>
       </div>
     </div>
   );
@@ -64,13 +64,13 @@ export function RouteGuard({ children, allow, fallbackHref }: RouteGuardProps) {
     const target = fallbackHref || homeByRole[user.role] || "/";
 
     return (
-      <div className="min-h-screen bg-[#09090b] flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-[#18181b] border border-[#27272a] rounded-3xl p-8 text-center">
-          <div className="w-16 h-16 mx-auto rounded-2xl bg-[#ef4444]/10 flex items-center justify-center text-[#ef4444] mb-5">
+      <div className="min-h-screen bg-bg flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-surface border border-border rounded-3xl p-8 text-center">
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-danger/10 flex items-center justify-center text-danger mb-5">
             <ShieldAlert size={30} />
           </div>
           <h1 className="text-xl font-bold mb-2">دسترسی غیرمجاز</h1>
-          <p className="text-sm text-[#a1a1aa] leading-relaxed mb-6">
+          <p className="text-sm text-text-secondary leading-relaxed mb-6">
             شما با نقش فعلی خود اجازه مشاهده این صفحه را ندارید.
             در صورت نیاز با پشتیبانی تماس بگیرید.
           </p>

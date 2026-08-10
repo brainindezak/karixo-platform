@@ -1,4 +1,5 @@
 import { ShieldCheck, Star, Zap } from "lucide-react";
+import { KarixoLogo } from "@/components/ui/KarixoLogo";
 
 // Deterministic particle field (fixed values, not Math.random) so the
 // server-rendered markup always matches the client — avoids hydration
@@ -193,14 +194,7 @@ export function LoginHeroPanel({
       <div className="relative flex flex-col items-center text-center">
         <div className="animate-hero-float">
           <div className="animate-hero-logo">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/images/karixo-logo.png"
-              alt="کاریکسو"
-              width={280}
-              height={280}
-              className="h-56 w-56 select-none object-contain sm:h-64 sm:w-64"
-            />
+            <KarixoLogo size={150} withWordmark={false} className="h-56 w-56 justify-center sm:h-64 sm:w-64 [&_svg]:h-full [&_svg]:w-full" />
           </div>
         </div>
 

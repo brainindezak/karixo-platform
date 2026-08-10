@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../../_lib/authorization";
 import { desc, eq, or } from "drizzle-orm";
 import { db } from "@/db";
 import { staffNotifications } from "@/db/schema";
@@ -25,6 +26,9 @@ async function bootstrapIfEmpty() {
 }
 
 export async function GET(req: NextRequest) {
+  const auth = await requireStaffAccess(req, "system.status.view");
+  if (!auth.ok) return auth.res;
+
   await bootstrapIfEmpty();
 
   const url = new URL(req.url);
@@ -52,6 +56,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  const auth = await requireStaffAccess(req, "system.status.view");
+  if (!auth.ok) return auth.res;
+
   try {
     const { id, markAll, roleKey } = await req.json();
 

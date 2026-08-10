@@ -1,49 +1,56 @@
 import { NextRequest, NextResponse } from "next/server";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { favorites, specialistProfiles } from "@/db/schema";
+import { requireCallerUser } from "../_lib/slice";
+import { logActivity } from "../_lib/activity";
 
-interface FavoriteRecord {
-  id: string;
-  userId: string;
-  specialistId: string;
-  createdAt: string;
-}
-
-// In-memory store for the mock layer.
-const favorites: FavoriteRecord[] = [
-  {
-    id: "fav_1",
-    userId: "usr_client_1",
-    specialistId: "spc_001",
-    createdAt: new Date(Date.now() - 86400000).toISOString(),
-  },
-  {
-    id: "fav_2",
-    userId: "usr_client_1",
-    specialistId: "spc_002",
-    createdAt: new Date(Date.now() - 172800000).toISOString(),
-  },
-];
-
-function resolveUserId(req: NextRequest): string {
-  const token = req.headers.get("authorization")?.replace("Bearer ", "");
-  if (token?.startsWith("karixo_token_")) {
-    const parts = token.split("_");
-    if (parts[2]) return parts.slice(2, parts.length - 1).join("_") || parts[2];
-  }
-  return "usr_client_1";
-}
+// ─── KARIXO FAVORITES (stability pass) ──────────────────────────────────────
+// Database-backed specialist favorites. Identity comes from the SESSION —
+// never from a client-supplied token/header (the old in-memory mock resolved
+// the user from a raw Bearer string and fell back to usr_client_1 for
+// everyone, which let any visitor read another user's favorites).
+//
+// Contract preserved: GET { favorites, specialistIds }, POST { specialistId },
+// DELETE ?specialistId=.
 
 export async function GET(req: NextRequest) {
-  const userId = resolveUserId(req);
-  const items = favorites.filter((f) => f.userId === userId);
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
+  const rows = await db
+    .select({
+      id: favorites.id,
+      userId: favorites.userId,
+      specialistId: favorites.specialistId,
+      createdAt: favorites.createdAt,
+    })
+    .from(favorites)
+    .where(eq(favorites.userId, auth.callerUser.user.id))
+    .orderBy(favorites.createdAt);
+
   return NextResponse.json({
     success: true,
-    data: { favorites: items, specialistIds: items.map((f) => f.specialistId) },
+    data: {
+      favorites: rows.map((r) => ({
+        id: r.id,
+        userId: r.userId,
+        specialistId: r.specialistId,
+        createdAt: r.createdAt.toISOString(),
+      })),
+      specialistIds: rows.map((r) => r.specialistId),
+    },
   });
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
   try {
-    const { specialistId } = await req.json();
+    const body = await req.json();
+    const specialistId = String(body.specialistId ?? "").trim();
+
     if (!specialistId) {
       return NextResponse.json(
         { error: "VALIDATION_ERROR", message: "شناسه متخصص الزامی است" },
@@ -51,32 +58,57 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const userId = resolveUserId(req);
-    const existing = favorites.find(
-      (f) => f.userId === userId && f.specialistId === specialistId
-    );
-
-    if (existing) {
-      return NextResponse.json({
-        success: true,
-        message: "این متخصص از قبل در علاقه‌مندی‌ها بود",
-        data: existing,
-      });
+    // The specialist must exist (FK safety + no dead links).
+    const [specialist] = await db
+      .select({ id: specialistProfiles.id })
+      .from(specialistProfiles)
+      .where(eq(specialistProfiles.id, specialistId))
+      .limit(1);
+    if (!specialist) {
+      return NextResponse.json(
+        { error: "NOT_FOUND", message: "متخصص یافت نشد" },
+        { status: 404 }
+      );
     }
 
-    const record: FavoriteRecord = {
-      id: `fav_${Date.now()}`,
-      userId,
-      specialistId,
-      createdAt: new Date().toISOString(),
-    };
-    favorites.push(record);
+    try {
+      const [inserted] = await db
+        .insert(favorites)
+        .values({
+          userId: auth.callerUser.user.id,
+          specialistId,
+        })
+        .returning();
 
-    return NextResponse.json({
-      success: true,
-      message: "به علاقه‌مندی‌ها اضافه شد",
-      data: record,
-    });
+      await logActivity({
+        userId: auth.callerUser.user.id,
+        action: "favorite_added",
+        entityType: "specialist",
+        entityId: specialistId,
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: "به علاقه‌مندی‌ها اضافه شد",
+        data: {
+          id: inserted.id,
+          userId: inserted.userId,
+          specialistId: inserted.specialistId,
+          createdAt: inserted.createdAt.toISOString(),
+        },
+      });
+    } catch (err) {
+      const dbErr = err as { code?: string; cause?: { code?: string } };
+      // 23505 = idx_favorites_user_specialist_unique (already favorited).
+      if (dbErr.code === "23505" || dbErr.cause?.code === "23505") {
+        return NextResponse.json({
+          success: true,
+          message: "این متخصص از قبل در علاقه‌مندی‌ها بود",
+          data: { specialistId },
+        });
+      }
+      throw err;
+    }
   } catch {
     return NextResponse.json(
       { error: "FAVORITE_ERROR", message: "خطا در افزودن به علاقه‌مندی‌ها" },
@@ -86,6 +118,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
   const url = new URL(req.url);
   const specialistId = url.searchParams.get("specialistId");
 
@@ -96,19 +131,29 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
-  const userId = resolveUserId(req);
-  const index = favorites.findIndex(
-    (f) => f.userId === userId && f.specialistId === specialistId
-  );
+  const deleted = await db
+    .delete(favorites)
+    .where(
+      and(
+        eq(favorites.userId, auth.callerUser.user.id),
+        eq(favorites.specialistId, specialistId)
+      )
+    )
+    .returning({ id: favorites.id });
 
-  if (index === -1) {
+  if (deleted.length === 0) {
     return NextResponse.json(
       { error: "NOT_FOUND", message: "این متخصص در علاقه‌مندی‌ها نبود" },
       { status: 404 }
     );
   }
 
-  favorites.splice(index, 1);
+  await logActivity({
+    userId: auth.callerUser.user.id,
+    action: "favorite_removed",
+    entityType: "specialist",
+    entityId: specialistId,
+  });
 
   return NextResponse.json({
     success: true,

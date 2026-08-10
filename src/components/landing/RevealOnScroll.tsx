@@ -49,13 +49,8 @@ export function RevealOnScroll({
     const el = ref.current;
     if (!el) return;
 
-    // Respect the user's motion preference — show instantly without animation.
-    if (typeof window !== "undefined" &&
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setVisible(true);
-      return;
-    }
-
+    // Reduced-motion users see content immediately via the CSS
+    // `reveal-hidden` override (globals.css) — no JS state sync needed.
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
@@ -78,7 +73,7 @@ export function RevealOnScroll({
     <div
       ref={ref}
       className={`transition-all duration-700 ease-out ${
-        visible ? styles.visible : styles.hidden
+        visible ? styles.visible : `${styles.hidden} reveal-hidden`
       } ${className}`}
     >
       {children}

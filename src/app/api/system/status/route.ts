@@ -1,7 +1,11 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { guardSystemStatus } from "../../_lib/guards";
 import { pool } from "@/db";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const guard = await guardSystemStatus(req);
+  if (!guard.ok) return guard.res;
+
   const startedAt = Date.now();
   let database = { ok: false, latencyMs: 0, message: "اتصال برقرار نشد" };
 

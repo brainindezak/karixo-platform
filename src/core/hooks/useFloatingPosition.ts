@@ -66,10 +66,7 @@ export function useFloatingPosition(
   }, [triggerRef]);
 
   useLayoutEffect(() => {
-    if (!open) {
-      setPosition(null);
-      return;
-    }
+    if (!open) return;
 
     recalculate();
     window.addEventListener("resize", recalculate);

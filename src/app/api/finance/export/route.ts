@@ -1,19 +1,48 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { desc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { payments, requests, users } from "@/db/schema";
+import { requireStaffAccess } from "../../_lib/authorization";
 
-const rows = [
-  { id: "TXN-001", user: "علی محمدی", type: "payment", amount: 450000, commission: 45000, status: "settled", date: "1404/02/10" },
-  { id: "TXN-002", user: "مریم حسینی", type: "payment", amount: 1200000, commission: 120000, status: "held_in_escrow", date: "1404/02/09" },
-  { id: "TXN-003", user: "حسین رضایی", type: "settlement", amount: 405000, commission: 0, status: "completed", date: "1404/02/08" },
-  { id: "TXN-004", user: "سارا احمدی", type: "refund", amount: 300000, commission: 0, status: "refunded", date: "1404/02/07" },
-];
+// ─── KARIXO FINANCE EXPORT (stability pass) ─────────────────────────────────
+// GET /api/finance/export — real payment ledger as Persian-friendly CSV.
+// Replaces the former mock export (fake TXN rows, no auth). Staff-only
+// (finance.transactions.view). No client-supplied filters — the export is a
+// complete, deterministic snapshot of the payments table.
 
-export async function GET() {
-  // Persian-friendly CSV with BOM so Excel renders RTL text correctly.
-  const header = "شناسه,کاربر,نوع,مبلغ (تومان),کمیسیون (تومان),وضعیت,تاریخ";
-  const body = rows
-    .map((r) => [r.id, r.user, r.type, r.amount, r.commission, r.status, r.date].join(","))
-    .join("\n");
-  const csv = "\uFEFF" + header + "\n" + body;
+export async function GET(req: NextRequest) {
+  const staff = await requireStaffAccess(req, "finance.transactions.view");
+  if (!staff.ok) return staff.res;
+
+  const rows = await db
+    .select({
+      payment: payments,
+      requestTitle: requests.title,
+      customerFirstName: users.firstName,
+      customerLastName: users.lastName,
+    })
+    .from(payments)
+    .leftJoin(requests, eq(payments.requestId, requests.id))
+    .leftJoin(users, eq(payments.userId, users.id))
+    .orderBy(desc(payments.createdAt))
+    .limit(5000);
+
+  const header = "شناسه,درخواست,مشتری,مبلغ (تومان),کمیسیون (تومان),خالص (تومان),وضعیت,ارجاع درگاه,تاریخ";
+  const body = rows.map((r) =>
+    [
+      r.payment.id,
+      `"${(r.requestTitle ?? r.payment.requestId).replace(/"/g, '""')}"`,
+      `"${`${r.customerFirstName ?? ""} ${r.customerLastName ?? ""}`.trim().replace(/"/g, '""')}"`,
+      Number(r.payment.amount),
+      Number(r.payment.commissionAmount),
+      Number(r.payment.amount) - Number(r.payment.commissionAmount),
+      r.payment.status,
+      r.payment.gatewayRef ?? "",
+      r.payment.paidAt?.toISOString() ?? r.payment.createdAt.toISOString(),
+    ].join(",")
+  );
+
+  const csv = "\uFEFF" + header + "\n" + body.join("\n");
 
   return new NextResponse(csv, {
     status: 200,

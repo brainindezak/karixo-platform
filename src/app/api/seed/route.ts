@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
 import { db } from "@/db";
 import {
   provinces,
@@ -18,7 +19,15 @@ import {
 import { sql } from "drizzle-orm";
 
 // Seeds initial data. Call GET /api/seed to populate the DB.
+// Security pass: only reachable in development / explicit mock mode — a
+// public re-seed must never be possible in production.
 export async function GET() {
+  if (!DEV_TOOLS_ENABLED) {
+    return NextResponse.json(
+      { error: "NOT_FOUND", message: "یافت نشد" },
+      { status: 404 }
+    );
+  }
   try {
     const results: Record<string, number> = {};
 
@@ -27,16 +36,25 @@ export async function GET() {
     if (existingProvinces.length === 0) {
       const insertedProvinces = await db
         .insert(provinces)
-        .values(SEED_PROVINCES.map((p) => ({ name: p.name, slug: p.slug, sortOrder: p.sortOrder })))
+        .values(
+          SEED_PROVINCES.map((p) => ({
+            // id = slug: the app's geography identity domain is slug-based.
+            id: p.slug,
+            name: p.name,
+            slug: p.slug,
+            sortOrder: p.sortOrder,
+          }))
+        )
         .returning({ id: provinces.id, slug: provinces.slug });
       results.provinces = insertedProvinces.length;
 
       // Insert cities
-      const cityRows: Array<{ provinceId: string; name: string; slug: string; sortOrder: number }> = [];
+      const cityRows: Array<{ id: string; provinceId: string; name: string; slug: string; sortOrder: number }> = [];
       insertedProvinces.forEach((p, pi) => {
         const cityList = SEED_CITIES[p.slug] || [];
         cityList.forEach((cityName, ci) => {
           cityRows.push({
+            id: `${p.slug}-${ci}`,
             provinceId: p.id,
             name: cityName,
             slug: `${p.slug}-${ci}`,
@@ -57,6 +75,8 @@ export async function GET() {
         .insert(categories)
         .values(
           SEED_CATEGORIES.map((c, i) => ({
+            // id = slug: the app's category identity domain is slug-based.
+            id: c.slug,
             name: c.name,
             slug: c.slug,
             icon: c.icon,
@@ -67,12 +87,13 @@ export async function GET() {
       results.categories = insertedCats.length;
 
       // Insert services
-      const serviceRows: Array<{ categoryId: string; name: string; slug: string; sortOrder: number }> = [];
+      const serviceRows: Array<{ id: string; categoryId: string; name: string; slug: string; sortOrder: number }> = [];
       insertedCats.forEach((cat, ci) => {
         const seedCat = SEED_CATEGORIES.find((sc) => sc.slug === cat.slug);
         if (seedCat) {
           seedCat.services.forEach((service, si) => {
             serviceRows.push({
+              id: `${cat.slug}-${si}`,
               categoryId: cat.id,
               name: service,
               slug: `${cat.slug}-${si}`,

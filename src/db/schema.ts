@@ -12,7 +12,7 @@ import {
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 
 // ─── ENUMS ──────────────────────────────────────────────────────────────────
 
@@ -43,6 +43,7 @@ export const requestStatusEnum = pgEnum("request_status", [
   "contact_unlocked",
   "service_started",
   "service_completed",
+  "customer_confirmed",
   "waiting_settlement",
   "settled",
   "disputed",
@@ -54,6 +55,7 @@ export const offerStatusEnum = pgEnum("offer_status", [
   "accepted",
   "rejected",
   "withdrawn",
+  "expired",
 ]);
 
 export const paymentStatusEnum = pgEnum("payment_status", [
@@ -98,6 +100,14 @@ export const settlementStatusEnum = pgEnum("settlement_status", [
   "failed",
 ]);
 
+export const refundStatusEnum = pgEnum("refund_status", [
+  "requested",
+  "under_review",
+  "approved",
+  "rejected",
+  "completed",
+]);
+
 export const notificationTypeEnum = pgEnum("notification_type", [
   "info",
   "success",
@@ -116,7 +126,7 @@ export const notificationTypeEnum = pgEnum("notification_type", [
 export const users = pgTable(
   "users",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
+    id: text("id").primaryKey(),
     phone: varchar("phone", { length: 15 }).notNull().unique(),
     email: varchar("email", { length: 255 }),
     passwordHash: varchar("password_hash", { length: 255 }),
@@ -149,15 +159,15 @@ export const users = pgTable(
 // ─── CLIENT PROFILES ────────────────────────────────────────────────────────
 
 export const clientProfiles = pgTable("client_profiles", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id")
+  id: text("id").primaryKey(),
+  userId: text("user_id")
     .notNull()
     .unique()
     .references(() => users.id, { onDelete: "cascade" }),
   nationalCode: varchar("national_code", { length: 10 }),
   birthDate: timestamp("birth_date", { withTimezone: true }),
-  provinceId: uuid("province_id").references(() => provinces.id),
-  cityId: uuid("city_id").references(() => cities.id),
+  provinceId: text("province_id").references(() => provinces.id),
+  cityId: text("city_id").references(() => cities.id),
   address: text("address"),
   postalCode: varchar("postal_code", { length: 10 }),
   totalRequests: integer("total_requests").notNull().default(0),
@@ -175,15 +185,15 @@ export const clientProfiles = pgTable("client_profiles", {
 // ─── SPECIALIST PROFILES ────────────────────────────────────────────────────
 
 export const specialistProfiles = pgTable("specialist_profiles", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id")
+  id: text("id").primaryKey(),
+  userId: text("user_id")
     .notNull()
     .unique()
     .references(() => users.id, { onDelete: "cascade" }),
   nationalCode: varchar("national_code", { length: 10 }),
   birthDate: timestamp("birth_date", { withTimezone: true }),
-  provinceId: uuid("province_id").references(() => provinces.id),
-  cityId: uuid("city_id").references(() => cities.id),
+  provinceId: text("province_id").references(() => provinces.id),
+  cityId: text("city_id").references(() => cities.id),
   address: text("address"),
   bio: text("bio"),
   experienceYears: integer("experience_years").notNull().default(0),
@@ -199,6 +209,22 @@ export const specialistProfiles = pgTable("specialist_profiles", {
   isAvailable: boolean("is_available").notNull().default(true),
   commissionRate: decimal("commission_rate", { precision: 5, scale: 2 }),
   maxTravelDistance: integer("max_travel_distance"),
+  // Professional pricing (Toman).
+  minProjectPrice: decimal("min_project_price", { precision: 15, scale: 2 }),
+  hourlyRate: decimal("hourly_rate", { precision: 15, scale: 2 }),
+  // Working hours availability: e.g. { days: ["saturday", ...], start: "09:00", end: "18:00" }.
+  workHours: jsonb("work_hours").$type<{
+    days: string[];
+    start: string;
+    end: string;
+  } | null>(),
+  // Previous work history entries: { title, period, description }[].
+  workHistory: jsonb("work_history")
+    .$type<Array<{ title: string; period: string; description: string }>>()
+    .notNull()
+    .default([]),
+  // Derived trust score (0-100), recomputed server-side on profile updates.
+  trustScore: integer("trust_score").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -210,7 +236,7 @@ export const specialistProfiles = pgTable("specialist_profiles", {
 // ─── PROVINCES ─────────────────────────────────────────────────────────────
 
 export const provinces = pgTable("provinces", {
-  id: uuid("id").primaryKey().defaultRandom(),
+  id: text("id").primaryKey(),
   name: varchar("name", { length: 100 }).notNull(),
   slug: varchar("slug", { length: 100 }).notNull().unique(),
   isActive: boolean("is_active").notNull().default(true),
@@ -223,8 +249,8 @@ export const provinces = pgTable("provinces", {
 // ─── CITIES ─────────────────────────────────────────────────────────────────
 
 export const cities = pgTable("cities", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  provinceId: uuid("province_id")
+  id: text("id").primaryKey(),
+  provinceId: text("province_id")
     .notNull()
     .references(() => provinces.id, { onDelete: "cascade" }),
   name: varchar("name", { length: 100 }).notNull(),
@@ -239,13 +265,13 @@ export const cities = pgTable("cities", {
 // ─── CATEGORIES ─────────────────────────────────────────────────────────────
 
 export const categories = pgTable("categories", {
-  id: uuid("id").primaryKey().defaultRandom(),
+  id: text("id").primaryKey(),
   name: varchar("name", { length: 200 }).notNull(),
   slug: varchar("slug", { length: 200 }).notNull().unique(),
   description: text("description"),
   icon: varchar("icon", { length: 100 }),
   imageUrl: text("image_url"),
-  parentId: uuid("parent_id").references((): any => categories.id),
+  parentId: text("parent_id").references((): any => categories.id),
   isActive: boolean("is_active").notNull().default(true),
   sortOrder: integer("sort_order").notNull().default(0),
   commissionRate: decimal("commission_rate", { precision: 5, scale: 2 }),
@@ -260,8 +286,8 @@ export const categories = pgTable("categories", {
 // ─── SERVICES ───────────────────────────────────────────────────────────────
 
 export const services = pgTable("services", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  categoryId: uuid("category_id")
+  id: text("id").primaryKey(),
+  categoryId: text("category_id")
     .notNull()
     .references(() => categories.id, { onDelete: "cascade" }),
   name: varchar("name", { length: 300 }).notNull(),
@@ -287,10 +313,10 @@ export const specialistServices = pgTable(
   "specialist_services",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    specialistId: uuid("specialist_id")
+    specialistId: text("specialist_id")
       .notNull()
       .references(() => specialistProfiles.id, { onDelete: "cascade" }),
-    serviceId: uuid("service_id")
+    serviceId: text("service_id")
       .notNull()
       .references(() => services.id, { onDelete: "cascade" }),
     price: decimal("price", { precision: 15, scale: 2 }),
@@ -310,30 +336,30 @@ export const specialistServices = pgTable(
 // ─── REQUESTS ───────────────────────────────────────────────────────────────
 
 export const requests = pgTable("requests", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  clientId: uuid("client_id")
+  id: text("id").primaryKey(),
+  clientId: text("client_id")
     .notNull()
     .references(() => clientProfiles.id, { onDelete: "cascade" }),
-  userId: uuid("user_id")
+  userId: text("user_id")
     .notNull()
     .references(() => users.id),
-  categoryId: uuid("category_id")
+  categoryId: text("category_id")
     .notNull()
     .references(() => categories.id),
-  serviceId: uuid("service_id").references(() => services.id),
+  serviceId: text("service_id").references(() => services.id),
   title: varchar("title", { length: 500 }).notNull(),
   description: text("description").notNull(),
-  provinceId: uuid("province_id").references(() => provinces.id),
-  cityId: uuid("city_id").references(() => cities.id),
+  provinceId: text("province_id").references(() => provinces.id),
+  cityId: text("city_id").references(() => cities.id),
   address: text("address"),
   budgetMin: decimal("budget_min", { precision: 15, scale: 2 }),
   budgetMax: decimal("budget_max", { precision: 15, scale: 2 }),
   preferredDate: timestamp("preferred_date", { withTimezone: true }),
   status: requestStatusEnum("status").notNull().default("created"),
-  selectedSpecialistId: uuid("selected_specialist_id").references(
+  selectedSpecialistId: text("selected_specialist_id").references(
     () => specialistProfiles.id
   ),
-  selectedOfferId: uuid("selected_offer_id"),
+  selectedOfferId: text("selected_offer_id"),
   attachments: jsonb("attachments").$type<string[]>().notNull().default([]),
   isUrgent: boolean("is_urgent").notNull().default(false),
   offerCount: integer("offer_count").notNull().default(0),
@@ -344,19 +370,25 @@ export const requests = pgTable("requests", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+  },
+  (table) => [
+    index("idx_requests_user_id").on(table.userId),
+    index("idx_requests_status").on(table.status),
+    index("idx_requests_created_at").on(table.createdAt),
+  ]
+);
 
 // ─── OFFERS ─────────────────────────────────────────────────────────────────
 
 export const offers = pgTable("offers", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  requestId: uuid("request_id")
+  id: text("id").primaryKey(),
+  requestId: text("request_id")
     .notNull()
     .references(() => requests.id, { onDelete: "cascade" }),
-  specialistId: uuid("specialist_id")
+  specialistId: text("specialist_id")
     .notNull()
     .references(() => specialistProfiles.id, { onDelete: "cascade" }),
-  userId: uuid("user_id")
+  userId: text("user_id")
     .notNull()
     .references(() => users.id),
   price: decimal("price", { precision: 15, scale: 2 }).notNull(),
@@ -370,59 +402,141 @@ export const offers = pgTable("offers", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+  },
+  (table) => [
+    // DB-level duplicate-offer prevention: one active (pending/accepted)
+    // offer per specialist per request. Application-level checks remain,
+    // but concurrent submissions cannot bypass this constraint.
+    uniqueIndex("idx_offers_one_active_per_specialist")
+      .on(table.requestId, table.specialistId)
+      .where(sql`${table.status} in ('pending', 'accepted')`),
+    index("idx_offers_request_id").on(table.requestId),
+    index("idx_offers_specialist_id").on(table.specialistId),
+  ]
+);
 
 // ─── CONVERSATIONS ──────────────────────────────────────────────────────────
 
-export const conversations = pgTable("conversations", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  requestId: uuid("request_id").references(() => requests.id, {
-    onDelete: "set null",
-  }),
-  participantIds: jsonb("participant_ids")
-    .$type<string[]>()
-    .notNull()
-    .default([]),
-  lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
-  lastMessagePreview: text("last_message_preview"),
-  isActive: boolean("is_active").notNull().default(true),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id").references(() => requests.id, {
+      onDelete: "set null",
+    }),
+    // The two participants, resolved from the request lifecycle:
+    // customer = request owner (users.id), specialist = selected
+    // specialist profile (specialist_profiles.id).
+    customerId: text("customer_id").references(() => users.id),
+    specialistId: text("specialist_id").references(() => specialistProfiles.id),
+    status: varchar("status", { length: 20 }).notNull().default("active"),
+    participantIds: jsonb("participant_ids")
+      .$type<string[]>()
+      .notNull()
+      .default([]),
+    lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
+    lastMessagePreview: text("last_message_preview"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    // One conversation per request (unique request conversation).
+    uniqueIndex("idx_conversations_request_id_unique").on(table.requestId),
+    index("idx_conversations_customer_id").on(table.customerId),
+    index("idx_conversations_specialist_id").on(table.specialistId),
+  ]
+);
 
 // ─── MESSAGES ───────────────────────────────────────────────────────────────
 
-export const messages = pgTable("messages", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  conversationId: uuid("conversation_id")
-    .notNull()
-    .references(() => conversations.id, { onDelete: "cascade" }),
-  senderId: uuid("sender_id")
-    .notNull()
-    .references(() => users.id, { onDelete: "cascade" }),
-  content: text("content"),
-  attachmentUrl: text("attachment_url"),
-  attachmentType: varchar("attachment_type", { length: 50 }),
-  isRead: boolean("is_read").notNull().default(false),
-  readAt: timestamp("read_at", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const messages = pgTable(
+  "messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    senderId: text("sender_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    content: text("content"),
+    messageType: varchar("message_type", { length: 50 }).notNull().default("text"),
+    attachmentUrl: text("attachment_url"),
+    attachmentType: varchar("attachment_type", { length: 50 }),
+    isRead: boolean("is_read").notNull().default(false),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_messages_conversation_id").on(table.conversationId),
+    index("idx_messages_sender_id").on(table.senderId),
+    index("idx_messages_created_at").on(table.createdAt),
+  ]
+);
+
+// ─── PAYMENTS ───────────────────────────────────────────────────────────────
+// Payment records: one per request payment attempt. The payable amount is
+// server-derived from the accepted offer at creation time and never accepted
+// from the client. `gatewayRef` is the idempotency boundary — confirmation
+// is guarded by a unique constraint so repeated/parallel confirms can never
+// create duplicate financial effects.
+
+export const payments = pgTable(
+  "payments",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id")
+      .notNull()
+      .references(() => requests.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+    commissionAmount: decimal("commission_amount", {
+      precision: 15,
+      scale: 2,
+    }).notNull().default("0"),
+    settlementAmount: decimal("settlement_amount", {
+      precision: 15,
+      scale: 2,
+    }).notNull().default("0"),
+    status: paymentStatusEnum("status").notNull().default("created"),
+    gatewayRef: varchar("gateway_ref", { length: 255 }),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_payments_request_id").on(table.requestId),
+    index("idx_payments_user_id").on(table.userId),
+    // Idempotency boundary: one gateway confirmation per payment. The unique
+    // constraint makes repeated/parallel confirmations harmless at the DB
+    // level (a second confirm cannot create a second financial effect).
+    uniqueIndex("idx_payments_gateway_ref_unique").on(table.gatewayRef),
+  ]
+);
 
 // ─── TRANSACTIONS ───────────────────────────────────────────────────────────
 
 export const transactions = pgTable("transactions", {
   id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id")
+  userId: text("user_id")
     .notNull()
     .references(() => users.id),
-  requestId: uuid("request_id").references(() => requests.id),
-  offerId: uuid("offer_id").references(() => offers.id),
+  requestId: text("request_id").references(() => requests.id),
+  offerId: text("offer_id").references(() => offers.id),
+  paymentId: text("payment_id"),
   amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
   commissionAmount: decimal("commission_amount", {
     precision: 15,
@@ -452,19 +566,21 @@ export const transactions = pgTable("transactions", {
 
 // ─── ESCROW ─────────────────────────────────────────────────────────────────
 
-export const escrows = pgTable("escrows", {
+export const escrows = pgTable(
+  "escrows",
+  {
   id: uuid("id").primaryKey().defaultRandom(),
   transactionId: uuid("transaction_id")
     .notNull()
     .unique()
     .references(() => transactions.id, { onDelete: "cascade" }),
-  requestId: uuid("request_id")
+  requestId: text("request_id")
     .notNull()
     .references(() => requests.id),
-  clientId: uuid("client_id")
+  clientId: text("client_id")
     .notNull()
     .references(() => clientProfiles.id),
-  specialistId: uuid("specialist_id")
+  specialistId: text("specialist_id")
     .notNull()
     .references(() => specialistProfiles.id),
   amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
@@ -489,13 +605,91 @@ export const escrows = pgTable("escrows", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
+  },
+  (table) => [
+    index("idx_escrows_request_id").on(table.requestId),
+    index("idx_escrows_specialist_id").on(table.specialistId),
+  ]
+);
+
+// ─── WALLETS (BALANCES) ─────────────────────────────────────────────────────
+// Per-user balance ledger. `available_balance` is spendable; `locked_balance`
+// is the sum held in escrow. Balances are only ever mutated server-side inside
+// a DB transaction paired with a ledger row — never from the client.
+
+export const wallets = pgTable("wallets", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .unique()
+    .references(() => users.id, { onDelete: "cascade" }),
+  availableBalance: decimal("available_balance", {
+    precision: 15,
+    scale: 2,
+  }).notNull().default("0"),
+  lockedBalance: decimal("locked_balance", {
+    precision: 15,
+    scale: 2,
+  }).notNull().default("0"),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
 });
+
+// ─── REFUNDS ────────────────────────────────────────────────────────────────
+// Real, database-backed refund requests (M14 hardening). Every refund is a
+// persisted record with a server-driven lifecycle:
+//   requested → under_review → approved → completed
+//   requested → under_review → rejected
+// The amount is derived server-side from the paid payment — never from the
+// client. One active refund per request is enforced by a partial unique
+// index (a rejected/completed refund frees the slot for a new request).
+
+export const refunds = pgTable(
+  "refunds",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestId: text("request_id")
+      .notNull()
+      .references(() => requests.id, { onDelete: "cascade" }),
+    paymentId: text("payment_id").references(() => payments.id, {
+      onDelete: "set null",
+    }),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+    reason: varchar("reason", { length: 200 }).notNull(),
+    description: text("description"),
+    status: refundStatusEnum("status").notNull().default("requested"),
+    reviewedBy: text("reviewed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    reviewNote: text("review_note"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_refunds_one_active_per_request")
+      .on(table.requestId)
+      .where(sql`${table.status} in ('requested', 'under_review', 'approved')`),
+    index("idx_refunds_request_id").on(table.requestId),
+    index("idx_refunds_customer_id").on(table.customerId),
+    index("idx_refunds_status").on(table.status),
+  ]
+);
 
 // ─── SETTLEMENTS ────────────────────────────────────────────────────────────
 
 export const settlements = pgTable("settlements", {
   id: uuid("id").primaryKey().defaultRandom(),
-  specialistId: uuid("specialist_id")
+  specialistId: text("specialist_id")
     .notNull()
     .references(() => specialistProfiles.id),
   transactionId: uuid("transaction_id")
@@ -513,19 +707,185 @@ export const settlements = pgTable("settlements", {
     .defaultNow(),
 });
 
+// ─── SPECIALIST PORTFOLIO ───────────────────────────────────────────────────
+// Professional portfolio items (images + description + category + date).
+// Created by the specialist through the profile management API.
+
+export const specialistPortfolio = pgTable(
+  "specialist_portfolio",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    specialistId: text("specialist_id")
+      .notNull()
+      .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+    title: varchar("title", { length: 200 }).notNull(),
+    description: text("description"),
+    categoryId: text("category_id").references(() => categories.id),
+    imageUrl: text("image_url"),
+    projectDate: timestamp("project_date", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_portfolio_specialist_id").on(table.specialistId),
+  ]
+);
+
+// ─── SPECIALIST BANK CARDS ──────────────────────────────────────────────────
+// Withdrawal destination cards. Only the masked PAN + a SHA-256 hash of the
+// full PAN are stored (the raw PAN is never persisted, mirroring the session
+// token-hash pattern). Cards are verified through the bank service (mock
+// provider today; real bank lookup later) before they become withdrawal
+// destinations.
+
+export const specialistBankCards = pgTable(
+  "specialist_bank_cards",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    specialistId: text("specialist_id")
+      .notNull()
+      .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+    bankName: varchar("bank_name", { length: 100 }).notNull(),
+    cardHolderName: varchar("card_holder_name", { length: 150 }).notNull(),
+    maskedPan: varchar("masked_pan", { length: 20 }).notNull(),
+    panHash: varchar("pan_hash", { length: 64 }).notNull(),
+    iban: varchar("iban", { length: 34 }).notNull(),
+    verificationStatus: verificationStatusEnum("verification_status")
+      .notNull()
+      .default("pending"),
+    isDefault: boolean("is_default").notNull().default(false),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_bank_cards_specialist_pan_unique").on(
+      table.specialistId,
+      table.panHash
+    ),
+    index("idx_bank_cards_specialist_id").on(table.specialistId),
+  ]
+);
+
+// ─── FAVORITES (stability pass) ────────────────────────────────────────────
+// Database-backed specialist favorites. Replaces the former in-memory mock
+// store: persisted across restarts, ownership-scoped to the session user,
+// and unique per (user, specialist).
+
+export const favorites = pgTable(
+  "favorites",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    specialistId: text("specialist_id")
+      .notNull()
+      .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_favorites_user_specialist_unique").on(
+      table.userId,
+      table.specialistId
+    ),
+    index("idx_favorites_user_id").on(table.userId),
+  ]
+);
+
+// ─── CUSTOMER PAYMENT METHODS (M14.1) ──────────────────────────────────────
+// Database-backed saved cards for customers. Only the masked PAN + a
+// SHA-256 hash are stored — the raw PAN is never persisted (same pattern as
+// specialist bank cards / session tokens). Verification is checksum-based
+// (Luhn) until a real payment gateway is connected.
+
+export const paymentMethods = pgTable(
+  "payment_methods",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    bankName: varchar("bank_name", { length: 100 }).notNull(),
+    cardHolderName: varchar("card_holder_name", { length: 150 }).notNull(),
+    maskedPan: varchar("masked_pan", { length: 20 }).notNull(),
+    panHash: varchar("pan_hash", { length: 64 }).notNull(),
+    verificationStatus: verificationStatusEnum("verification_status")
+      .notNull()
+      .default("approved"),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_payment_methods_user_pan_unique").on(
+      table.userId,
+      table.panHash
+    ),
+    index("idx_payment_methods_user_id").on(table.userId),
+  ]
+);
+
+// ─── USER BLOCKS (CHAT SAFETY) ──────────────────────────────────────────────
+// One-directional block: blockerId can no longer receive messages from
+// blockedId (and vice versa, the block applies to the pair). Chat send is
+// rejected while a block exists in either direction.
+
+export const userBlocks = pgTable(
+  "user_blocks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    blockerId: text("blocker_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    blockedId: text("blocked_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id").references(
+      () => conversations.id,
+      { onDelete: "cascade" }
+    ),
+    reason: varchar("reason", { length: 200 }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_user_blocks_pair_unique").on(
+      table.blockerId,
+      table.blockedId
+    ),
+    index("idx_user_blocks_blocked_id").on(table.blockedId),
+  ]
+);
+
 // ─── REVIEWS ────────────────────────────────────────────────────────────────
 
 export const reviews = pgTable(
   "reviews",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    requestId: uuid("request_id")
+    requestId: text("request_id")
       .notNull()
       .references(() => requests.id, { onDelete: "cascade" }),
-    reviewerId: uuid("reviewer_id")
+    reviewerId: text("reviewer_id")
       .notNull()
       .references(() => users.id),
-    specialistId: uuid("specialist_id")
+    specialistId: text("specialist_id")
       .notNull()
       .references(() => specialistProfiles.id),
     rating: integer("rating").notNull(), // 1-5
@@ -551,13 +911,13 @@ export const reviews = pgTable(
 
 export const verificationDocuments = pgTable("verification_documents", {
   id: uuid("id").primaryKey().defaultRandom(),
-  specialistId: uuid("specialist_id")
+  specialistId: text("specialist_id")
     .notNull()
     .references(() => specialistProfiles.id, { onDelete: "cascade" }),
   documentType: varchar("document_type", { length: 50 }).notNull(), // national_card, license, certificate, selfie
   fileUrl: text("file_url").notNull(),
   status: verificationStatusEnum("status").notNull().default("pending"),
-  reviewedBy: uuid("reviewed_by").references(() => users.id),
+  reviewedBy: text("reviewed_by").references(() => users.id),
   reviewNote: text("review_note"),
   reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true })
@@ -569,16 +929,16 @@ export const verificationDocuments = pgTable("verification_documents", {
 
 export const tickets = pgTable("tickets", {
   id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id")
+  userId: text("user_id")
     .notNull()
     .references(() => users.id),
-  assignedTo: uuid("assigned_to").references(() => users.id),
+  assignedTo: text("assigned_to").references(() => users.id),
   subject: varchar("subject", { length: 500 }).notNull(),
   description: text("description"),
   status: ticketStatusEnum("status").notNull().default("open"),
   priority: varchar("priority", { length: 20 }).notNull().default("normal"), // low, normal, high, urgent
   category: varchar("category", { length: 50 }), // dispute, technical, financial, verification, other
-  relatedRequestId: uuid("related_request_id").references(() => requests.id),
+  relatedRequestId: text("related_request_id").references(() => requests.id),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -594,7 +954,7 @@ export const ticketMessages = pgTable("ticket_messages", {
   ticketId: uuid("ticket_id")
     .notNull()
     .references(() => tickets.id, { onDelete: "cascade" }),
-  senderId: uuid("sender_id")
+  senderId: text("sender_id")
     .notNull()
     .references(() => users.id),
   content: text("content").notNull(),
@@ -608,11 +968,11 @@ export const ticketMessages = pgTable("ticket_messages", {
 
 export const disputes = pgTable("disputes", {
   id: uuid("id").primaryKey().defaultRandom(),
-  requestId: uuid("request_id")
+  requestId: text("request_id")
     .notNull()
     .references(() => requests.id),
   transactionId: uuid("transaction_id").references(() => transactions.id),
-  filedById: uuid("filed_by_id")
+  filedById: text("filed_by_id")
     .notNull()
     .references(() => users.id),
   filedByRole: varchar("filed_by_role", { length: 20 }).notNull(), // client, specialist
@@ -621,7 +981,7 @@ export const disputes = pgTable("disputes", {
   evidence: jsonb("evidence").$type<string[]>().notNull().default([]),
   status: disputeStatusEnum("status").notNull().default("opened"),
   decision: text("decision"),
-  decidedBy: uuid("decided_by").references(() => users.id),
+  decidedBy: text("decided_by").references(() => users.id),
   decidedAt: timestamp("decided_at", { withTimezone: true }),
   resolution: varchar("resolution", { length: 50 }), // release_payment, refund_client, penalize_specialist, close
   createdAt: timestamp("created_at", { withTimezone: true })
@@ -634,22 +994,87 @@ export const disputes = pgTable("disputes", {
 
 // ─── NOTIFICATIONS ──────────────────────────────────────────────────────────
 
-export const notifications = pgTable("notifications", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id")
-    .notNull()
-    .references(() => users.id, { onDelete: "cascade" }),
-  type: notificationTypeEnum("type").notNull().default("info"),
-  title: varchar("title", { length: 500 }).notNull(),
-  body: text("body"),
-  link: text("link"),
-  isRead: boolean("is_read").notNull().default(false),
-  readAt: timestamp("read_at", { withTimezone: true }),
-  metadata: jsonb("metadata").$type<Record<string, any>>().default({}),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    type: notificationTypeEnum("type").notNull().default("info"),
+    title: varchar("title", { length: 500 }).notNull(),
+    body: text("body"),
+    link: text("link"),
+    isRead: boolean("is_read").notNull().default(false),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    metadata: jsonb("metadata").$type<Record<string, any>>().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_notifications_user_id").on(table.userId),
+    index("idx_notifications_created_at").on(table.createdAt),
+    index("idx_notifications_is_read").on(table.isRead),
+  ]
+);
+
+// ─── USER ACTIVITY LOGS ────────────────────────────────────────────────────
+// Append-only audit trail of important user actions (foundation for activity
+// feeds and admin audit). Written by the activity service on key events.
+
+export const userActivityLogs = pgTable(
+  "user_activity_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    action: varchar("action", { length: 200 }).notNull(),
+    entityType: varchar("entity_type", { length: 50 }).notNull(),
+    entityId: text("entity_id"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_activity_user_id").on(table.userId),
+    index("idx_activity_created_at").on(table.createdAt),
+    index("idx_activity_entity").on(table.entityType, table.entityId),
+  ]
+);
+
+// ─── AUTH SESSIONS ─────────────────────────────────────────────────────────
+// Server-side session store. Only a SHA-256 hash of the session token is
+// persisted — raw tokens are never stored. Sessions have an expiry, support
+// revocation (logout / forced logout), rotation and last-used tracking.
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: varchar("token_hash", { length: 64 }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    ipAddress: varchar("ip_address", { length: 50 }),
+    userAgent: text("user_agent"),
+  },
+  (table) => [
+    uniqueIndex("idx_sessions_token_hash_unique").on(table.tokenHash),
+    index("idx_sessions_user_id").on(table.userId),
+    index("idx_sessions_expires_at").on(table.expiresAt),
+  ]
+);
 
 // ─── SYSTEM SETTINGS ────────────────────────────────────────────────────────
 
@@ -660,7 +1085,7 @@ export const systemSettings = pgTable("system_settings", {
   description: text("description"),
   category: varchar("category", { length: 50 }).notNull().default("general"),
   // general, business, financial, content, verification
-  updatedBy: uuid("updated_by").references(() => users.id),
+  updatedBy: text("updated_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -678,7 +1103,7 @@ export const featureFlags = pgTable("feature_flags", {
   description: text("description"),
   rolloutPercent: integer("rollout_percent").notNull().default(100),
   targetRoles: jsonb("target_roles").$type<string[]>().default([]),
-  updatedBy: uuid("updated_by").references(() => users.id),
+  updatedBy: text("updated_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -691,7 +1116,7 @@ export const featureFlags = pgTable("feature_flags", {
 
 export const auditLogs = pgTable("audit_logs", {
   id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
   action: varchar("action", { length: 200 }).notNull(),
   entityType: varchar("entity_type", { length: 50 }).notNull(),
   entityId: uuid("entity_id"),
@@ -762,8 +1187,49 @@ export const specialistProfilesRelations = relations(
     reviews: many(reviews),
     verificationDocuments: many(verificationDocuments),
     settlements: many(settlements),
+    portfolio: many(specialistPortfolio),
+    bankCards: many(specialistBankCards),
   })
 );
+
+export const specialistPortfolioRelations = relations(
+  specialistPortfolio,
+  ({ one }) => ({
+    specialist: one(specialistProfiles, {
+      fields: [specialistPortfolio.specialistId],
+      references: [specialistProfiles.id],
+    }),
+    category: one(categories, {
+      fields: [specialistPortfolio.categoryId],
+      references: [categories.id],
+    }),
+  })
+);
+
+export const specialistBankCardsRelations = relations(
+  specialistBankCards,
+  ({ one }) => ({
+    specialist: one(specialistProfiles, {
+      fields: [specialistBankCards.specialistId],
+      references: [specialistProfiles.id],
+    }),
+  })
+);
+
+export const userBlocksRelations = relations(userBlocks, ({ one }) => ({
+  blocker: one(users, {
+    fields: [userBlocks.blockerId],
+    references: [users.id],
+  }),
+  blocked: one(users, {
+    fields: [userBlocks.blockedId],
+    references: [users.id],
+  }),
+  conversation: one(conversations, {
+    fields: [userBlocks.conversationId],
+    references: [conversations.id],
+  }),
+}));
 
 export const provincesRelations = relations(provinces, ({ many }) => ({
   cities: many(cities),
@@ -955,6 +1421,25 @@ export const notificationsRelations = relations(notifications, ({ one }) => ({
   }),
 }));
 
+export const refundsRelations = relations(refunds, ({ one }) => ({
+  request: one(requests, {
+    fields: [refunds.requestId],
+    references: [requests.id],
+  }),
+  payment: one(payments, {
+    fields: [refunds.paymentId],
+    references: [payments.id],
+  }),
+  customer: one(users, {
+    fields: [refunds.customerId],
+    references: [users.id],
+  }),
+  reviewer: one(users, {
+    fields: [refunds.reviewedBy],
+    references: [users.id],
+  }),
+}));
+
 export const ticketsRelations = relations(tickets, ({ one, many }) => ({
   user: one(users, {
     fields: [tickets.userId],
@@ -1027,6 +1512,32 @@ export const rolePermissions = pgTable(
   ]
 );
 
+// ─── USER ROLES (APP-FACING RBAC) ───────────────────────────────────────────
+// Maps platform users (users table) to roles (roles table). The users.role
+// enum remains the primary role for the marketplace flows; this table is the
+// enterprise RBAC layer used for permission evaluation and audit.
+
+export const userRoles = pgTable(
+  "user_roles",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    roleId: uuid("role_id")
+      .notNull()
+      .references(() => roles.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_user_roles_user_role_unique").on(table.userId, table.roleId),
+    index("idx_user_roles_user_id").on(table.userId),
+    index("idx_user_roles_role_id").on(table.roleId),
+  ]
+);
+
 // ─── INTERNAL SYSTEM USERS (STAFF) ─────────────────────────────────────────
 
 export const systemUsers = pgTable("system_users", {
@@ -1061,7 +1572,9 @@ export const systemUsers = pgTable("system_users", {
 
 export const adminActivityLogs = pgTable("admin_activity_logs", {
   id: uuid("id").primaryKey().defaultRandom(),
-  systemUserId: uuid("system_user_id").references(() => systemUsers.id, {
+  // Actor id — the platform user performing the action. Text so it can
+  // reference the app users table (usr_admin_1 etc.).
+  systemUserId: text("system_user_id").references(() => users.id, {
     onDelete: "set null",
   }),
   userName: varchar("user_name", { length: 200 }).notNull(),
@@ -1070,6 +1583,8 @@ export const adminActivityLogs = pgTable("admin_activity_logs", {
   module: varchar("module", { length: 50 }).notNull(),
   ipAddress: varchar("ip_address", { length: 50 }),
   userAgent: text("user_agent"),
+  entityType: varchar("entity_type", { length: 50 }),
+  entityId: text("entity_id"),
   browser: varchar("browser", { length: 60 }),
   os: varchar("os", { length: 60 }),
   result: varchar("result", { length: 20 }).notNull().default("success"),

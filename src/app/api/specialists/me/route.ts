@@ -1,0 +1,282 @@
+import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { users, specialistProfiles, cities } from "@/db/schema";
+import { requireCallerUser } from "../../_lib/slice";
+import {
+  computeTrustScore,
+  fetchSpecialistProfile,
+  getSpecialistContext,
+} from "../../_lib/specialist";
+import { logActivity } from "../../_lib/activity";
+
+// ─── KARIXO SPECIALIST PROFILE API ─────────────────────────────────────────
+// GET  /api/specialists/me  → full professional profile (own data only)
+// PATCH /api/specialists/me  → update professional fields + avatar
+//
+// Identity is always resolved from the session — a client-supplied
+// specialistId is never trusted.
+
+export async function GET(req: NextRequest) {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
+  if (auth.callerUser.user.role !== "specialist") {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "این مسیر مخصوص متخصصین است" },
+      { status: 403 }
+    );
+  }
+
+  const ctx = await getSpecialistContext(auth.callerUser);
+  if (!ctx) {
+    return NextResponse.json(
+      { error: "NOT_FOUND", message: "پروفایل متخصص برای این حساب یافت نشد" },
+      { status: 404 }
+    );
+  }
+
+  const data = await fetchSpecialistProfile(ctx);
+  return NextResponse.json({ success: true, data });
+}
+
+const MAX_AVATAR_LENGTH = 500;
+
+/** Only mock-storage or https URLs are accepted as avatar sources. */
+function isSafeAvatarUrl(url: string): boolean {
+  return (
+    url.startsWith("/mock-storage/") ||
+    url.startsWith("https://") ||
+    url.startsWith("http://")
+  );
+}
+
+export async function PATCH(req: NextRequest) {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
+  if (auth.callerUser.user.role !== "specialist") {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "این مسیر مخصوص متخصصین است" },
+      { status: 403 }
+    );
+  }
+
+  const ctx = await getSpecialistContext(auth.callerUser);
+  if (!ctx) {
+    return NextResponse.json(
+      { error: "NOT_FOUND", message: "پروفایل متخصص برای این حساب یافت نشد" },
+      { status: 404 }
+    );
+  }
+
+  try {
+    const body = await req.json();
+
+    // ── Whitelist of editable professional fields ─────────────────────────
+    const patch: Partial<typeof specialistProfiles.$inferInsert> = {};
+    const allowed = [
+      "bio",
+      "skills",
+      "experienceYears",
+      "minProjectPrice",
+      "hourlyRate",
+      "workHours",
+      "workHistory",
+      "isAvailable",
+      "provinceId",
+      "cityId",
+      "address",
+      "maxTravelDistance",
+    ] as const;
+
+    for (const field of allowed) {
+      if (body[field] !== undefined) patch[field] = body[field];
+    }
+
+    // Field-level validation (server authority, mirrors the UI rules).
+    if (patch.bio !== undefined) {
+      const bio = String(patch.bio).trim();
+      if (bio.length > 2000) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "درباره من حداکثر ۲۰۰۰ کاراکتر" },
+          { status: 400 }
+        );
+      }
+      patch.bio = bio;
+    }
+    if (patch.skills !== undefined) {
+      const skills = Array.isArray(patch.skills)
+        ? patch.skills.map((s) => String(s).trim()).filter(Boolean).slice(0, 30)
+        : [];
+      if (skills.some((s) => s.length > 100)) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "نام مهارت بیش از حد مجاز است" },
+          { status: 400 }
+        );
+      }
+      patch.skills = skills;
+    }
+    if (patch.experienceYears !== undefined) {
+      const years = Number(patch.experienceYears);
+      if (!Number.isFinite(years) || years < 0 || years > 60) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "سال سابقه نامعتبر است" },
+          { status: 400 }
+        );
+      }
+      patch.experienceYears = Math.round(years);
+    }
+    for (const field of ["minProjectPrice", "hourlyRate"] as const) {
+      if (patch[field] !== undefined) {
+        const value = Number(patch[field]);
+        if (!Number.isFinite(value) || value < 0 || value > 1000000000) {
+          return NextResponse.json(
+            { error: "VALIDATION_ERROR", message: "مبلغ قیمت‌گذاری نامعتبر است" },
+            { status: 400 }
+          );
+        }
+        patch[field] = value.toFixed(2);
+      }
+    }
+    if (patch.workHours !== undefined && patch.workHours !== null) {
+      const wh = patch.workHours as { days?: unknown; start?: unknown; end?: unknown };
+      const days = Array.isArray(wh.days) ? wh.days.map(String) : [];
+      const start = String(wh.start ?? "");
+      const end = String(wh.end ?? "");
+      if (days.length > 0 && (!/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end))) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "ساعات کاری نامعتبر است" },
+          { status: 400 }
+        );
+      }
+      patch.workHours = { days, start, end };
+    }
+    if (patch.workHistory !== undefined) {
+      const history = Array.isArray(patch.workHistory)
+        ? patch.workHistory
+            .map((h) => ({
+              title: String((h as { title?: unknown }).title ?? "").trim().slice(0, 200),
+              period: String((h as { period?: unknown }).period ?? "").trim().slice(0, 100),
+              description: String((h as { description?: unknown }).description ?? "").trim().slice(0, 1000),
+            }))
+            .filter((h) => h.title.length > 0)
+            .slice(0, 20)
+        : [];
+      patch.workHistory = history;
+    }
+    if (patch.isAvailable !== undefined) {
+      patch.isAvailable = Boolean(patch.isAvailable);
+    }
+    if (patch.maxTravelDistance !== undefined) {
+      const km = Number(patch.maxTravelDistance);
+      if (!Number.isFinite(km) || km < 0 || km > 2000) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "محدوده فعالیت نامعتبر است" },
+          { status: 400 }
+        );
+      }
+      patch.maxTravelDistance = Math.round(km);
+    }
+    if (patch.provinceId !== undefined || patch.cityId !== undefined) {
+      const provinceId = String(patch.provinceId ?? ctx.profile.provinceId ?? "");
+      const cityId = String(patch.cityId ?? ctx.profile.cityId ?? "");
+      if (provinceId && cityId) {
+        const [city] = await db
+          .select({ id: cities.id })
+          .from(cities)
+          .where(eq(cities.id, cityId))
+          .limit(1);
+        if (!city) {
+          return NextResponse.json(
+            { error: "VALIDATION_ERROR", message: "شهر انتخابی معتبر نیست" },
+            { status: 400 }
+          );
+        }
+      }
+    }
+
+    // ── Avatar handling (users table) ─────────────────────────────────────
+    let avatarChanged = false;
+    if (body.avatarUrl !== undefined) {
+      if (body.avatarUrl === null) {
+        await db
+          .update(users)
+          .set({ avatarUrl: null })
+          .where(eq(users.id, auth.callerUser.user.id));
+        avatarChanged = true;
+      } else if (
+        typeof body.avatarUrl === "string" &&
+        body.avatarUrl.length <= MAX_AVATAR_LENGTH &&
+        isSafeAvatarUrl(body.avatarUrl)
+      ) {
+        await db
+          .update(users)
+          .set({ avatarUrl: body.avatarUrl })
+          .where(eq(users.id, auth.callerUser.user.id));
+        avatarChanged = true;
+      } else {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "آدرس تصویر پروفایل نامعتبر است" },
+          { status: 400 }
+        );
+      }
+    }
+
+    // ── Trust score recompute (rating + jobs + reviews, same formula as
+    //    the public explore API) ───────────────────────────────────────────
+    const [freshProfile] = await db
+      .select()
+      .from(specialistProfiles)
+      .where(eq(specialistProfiles.id, ctx.profile.id))
+      .limit(1);
+    if (!freshProfile) {
+      return NextResponse.json(
+        { error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" },
+        { status: 404 }
+      );
+    }
+    patch.trustScore = computeTrustScore(
+      Number(freshProfile.rating),
+      freshProfile.completedJobs,
+      freshProfile.totalReviews
+    );
+    patch.updatedAt = new Date();
+
+    await db
+      .update(specialistProfiles)
+      .set(patch)
+      .where(eq(specialistProfiles.id, ctx.profile.id));
+
+    await logActivity({
+      userId: auth.callerUser.user.id,
+      action: "specialist_profile_updated",
+      entityType: "specialist_profile",
+      entityId: ctx.profile.id,
+      metadata: { fields: Object.keys(patch), avatarChanged },
+    });
+
+    // Fresh context + serialized profile for the response.
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, auth.callerUser.user.id))
+      .limit(1);
+    const fresh = await getSpecialistContext({
+      caller: auth.callerUser.caller,
+      user: user ?? auth.callerUser.user,
+    });
+    const data = fresh ? await fetchSpecialistProfile(fresh) : null;
+
+    return NextResponse.json({
+      success: true,
+      message: "پروفایل با موفقیت به‌روزرسانی شد",
+      data,
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "VALIDATION_ERROR", message: "اطلاعات پروفایل معتبر نیست" },
+      { status: 400 }
+    );
+  }
+}

@@ -74,6 +74,7 @@ const rolePermissions: Record<Role, Permission[]> = {
     "profile.read",
     "profile.update",
     "request.read_all",
+    "request.transition",
     "offer.create",
     "chat.read",
     "chat.send",

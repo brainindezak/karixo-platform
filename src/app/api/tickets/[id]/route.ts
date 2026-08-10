@@ -1,105 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
+import { asc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { tickets, ticketMessages, users } from "@/db/schema";
+import { requireCallerUser } from "../../_lib/slice";
+import { logActivity } from "../../_lib/activity";
 
-interface TicketMessage {
-  id: string;
-  senderId: string;
-  senderName: string;
-  senderRole: "user" | "support";
-  content: string;
-  createdAt: string;
-}
-
-interface TicketDetail {
-  id: string;
-  subject: string;
-  description: string;
-  status: string;
-  priority: string;
-  category: string;
-  createdAt: string;
-  messages: TicketMessage[];
-}
-
-const TICKETS: Record<string, TicketDetail> = {
-  "TIC-001": {
-    id: "TIC-001",
-    subject: "مشکل در پرداخت",
-    description: "پرداخت انجام شد اما وضعیت درخواست تغییر نکرده است.",
-    status: "resolved",
-    priority: "high",
-    category: "financial",
-    createdAt: new Date(Date.now() - 604800000).toISOString(),
-    messages: [
-      {
-        id: "tm_1",
-        senderId: "usr_client_1",
-        senderName: "علی محمدی",
-        senderRole: "user",
-        content: "سلام، من مبلغ ۴۵۰ هزار تومان پرداخت کردم اما وضعیت درخواستم هنوز «در انتظار پرداخت» است.",
-        createdAt: new Date(Date.now() - 604800000).toISOString(),
-      },
-      {
-        id: "tm_2",
-        senderId: "support_1",
-        senderName: "پشتیبانی کاریکسو",
-        senderRole: "support",
-        content: "سلام وقت بخیر. لطفا شناسه تراکنش را ارسال کنید تا بررسی کنیم.",
-        createdAt: new Date(Date.now() - 590000000).toISOString(),
-      },
-      {
-        id: "tm_3",
-        senderId: "usr_client_1",
-        senderName: "علی محمدی",
-        senderRole: "user",
-        content: "شناسه تراکنش: TXN-001",
-        createdAt: new Date(Date.now() - 580000000).toISOString(),
-      },
-      {
-        id: "tm_4",
-        senderId: "support_1",
-        senderName: "پشتیبانی کاریکسو",
-        senderRole: "support",
-        content: "بررسی شد. مشکل از تاخیر درگاه بود و اکنون وضعیت درخواست به‌روزرسانی شد. با تشکر از صبوری شما.",
-        createdAt: new Date(Date.now() - 259200000).toISOString(),
-      },
-    ],
-  },
-  "TIC-002": {
-    id: "TIC-002",
-    subject: "سوال درباره کمیسیون",
-    description: "کمیسیون کاریکسو چگونه محاسبه می‌شود؟",
-    status: "waiting_user",
-    priority: "normal",
-    category: "financial",
-    createdAt: new Date(Date.now() - 259200000).toISOString(),
-    messages: [
-      {
-        id: "tm_5",
-        senderId: "usr_specialist_1",
-        senderName: "حسین رضایی",
-        senderRole: "user",
-        content: "سلام، کمیسیون از مبلغ کل کسر می‌شود یا از سهم من؟",
-        createdAt: new Date(Date.now() - 259200000).toISOString(),
-      },
-      {
-        id: "tm_6",
-        senderId: "support_1",
-        senderName: "پشتیبانی کاریکسو",
-        senderRole: "support",
-        content: "کمیسیون از مبلغ کل تراکنش محاسبه و از سهم متخصص کسر می‌شود. نرخ پیش‌فرض ۱۰٪ است که بسته به دسته‌بندی متفاوت است.",
-        createdAt: new Date(Date.now() - 86400000).toISOString(),
-      },
-    ],
-  },
-};
+// ─── TICKET DETAIL + REPLIES (PostgreSQL-backed) ────────────────────────────
+// GET  /api/tickets/[id]  → ticket + messages (owner or staff)
+// POST /api/tickets/[id]  → add a reply (owner or staff)
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const ticket = TICKETS[id];
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
 
+  const [ticket] = await db
+    .select()
+    .from(tickets)
+    .where(eq(tickets.id, id))
+    .limit(1);
   if (!ticket) {
     return NextResponse.json(
       { error: "NOT_FOUND", message: "تیکت یافت نشد" },
@@ -107,53 +29,143 @@ export async function GET(
     );
   }
 
-  return NextResponse.json({ success: true, data: ticket });
+  const isStaff = ["moderator", "support_agent", "financial_manager", "admin", "super_admin"].includes(
+    auth.callerUser.user.role
+  );
+  if (!isStaff && ticket.userId !== auth.callerUser.user.id) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "دسترسی به این تیکت مجاز نیست" },
+      { status: 403 }
+    );
+  }
+
+  // Owner display name (staff view consistency with the list API).
+  const [ownerRow] = await db
+    .select({ firstName: users.firstName, lastName: users.lastName })
+    .from(users)
+    .where(eq(users.id, ticket.userId))
+    .limit(1);
+
+  const msgRows = await db
+    .select({
+      message: ticketMessages,
+      senderFirstName: users.firstName,
+      senderLastName: users.lastName,
+    })
+    .from(ticketMessages)
+    .leftJoin(users, eq(ticketMessages.senderId, users.id))
+    .where(eq(ticketMessages.ticketId, ticket.id))
+    .orderBy(asc(ticketMessages.createdAt));
+
+  return NextResponse.json({
+    success: true,
+    data: {
+      id: ticket.id,
+      subject: ticket.subject,
+      description: ticket.description,
+      status: ticket.status,
+      priority: ticket.priority,
+      category: ticket.category,
+      relatedRequestId: ticket.relatedRequestId,
+      userName:
+        `${ownerRow?.firstName ?? ""} ${ownerRow?.lastName ?? ""}`.trim() || null,
+      createdAt: ticket.createdAt.toISOString(),
+      updatedAt: ticket.updatedAt.toISOString(),
+      messages: msgRows.map((m) => ({
+        id: m.message.id,
+        senderId: m.message.senderId,
+        senderName:
+          `${m.senderFirstName ?? ""} ${m.senderLastName ?? ""}`.trim() || "کاربر",
+        content: m.message.content,
+        createdAt: m.message.createdAt.toISOString(),
+      })),
+    },
+  });
 }
 
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params;
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
+  const [ticket] = await db
+    .select()
+    .from(tickets)
+    .where(eq(tickets.id, id))
+    .limit(1);
+  if (!ticket) {
+    return NextResponse.json(
+      { error: "NOT_FOUND", message: "تیکت یافت نشد" },
+      { status: 404 }
+    );
+  }
+
+  const isStaff = ["moderator", "support_agent", "financial_manager", "admin", "super_admin"].includes(
+    auth.callerUser.user.role
+  );
+  if (!isStaff && ticket.userId !== auth.callerUser.user.id) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "دسترسی به این تیکت مجاز نیست" },
+      { status: 403 }
+    );
+  }
+
   try {
-    const { id } = await params;
-    const { content } = await req.json();
-    const ticket = TICKETS[id];
-
-    if (!ticket) {
+    const body = await req.json();
+    const content = String(body.content ?? "").trim();
+    if (!content || content.length < 2) {
       return NextResponse.json(
-        { error: "NOT_FOUND", message: "تیکت یافت نشد" },
-        { status: 404 }
-      );
-    }
-
-    if (!content || String(content).trim().length < 2) {
-      return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "متن پیام نمی‌تواند خالی باشد" },
+        { error: "VALIDATION_ERROR", message: "متن پیام کوتاه است" },
         { status: 400 }
       );
     }
+    const attachments = Array.isArray(body.attachments)
+      ? body.attachments.map((a: unknown) => String(a)).slice(0, 10)
+      : [];
 
-    const message: TicketMessage = {
-      id: `tm_${Date.now()}`,
-      senderId: "usr_client_1",
-      senderName: "شما",
-      senderRole: "user",
-      content: String(content).trim(),
-      createdAt: new Date().toISOString(),
-    };
+    const now = new Date();
+    const [msg] = await db
+      .insert(ticketMessages)
+      .values({
+        ticketId: ticket.id,
+        senderId: auth.callerUser.user.id,
+        content,
+        attachments,
+      })
+      .returning();
 
-    ticket.messages.push(message);
-    ticket.status = "open";
+    await db
+      .update(tickets)
+      .set({
+        status: isStaff ? "waiting_user" : "open",
+        updatedAt: now,
+      })
+      .where(eq(tickets.id, ticket.id));
+
+    await logActivity({
+      userId: auth.callerUser.user.id,
+      action: "ticket_replied",
+      entityType: "ticket",
+      entityId: ticket.id,
+    });
 
     return NextResponse.json({
       success: true,
-      message: "پیام شما ارسال شد",
-      data: message,
+      message: "پاسخ شما ثبت شد",
+      data: {
+        id: msg.id,
+        senderId: msg.senderId,
+        content: msg.content,
+        createdAt: msg.createdAt.toISOString(),
+      },
     });
   } catch {
     return NextResponse.json(
-      { error: "TICKET_ERROR", message: "خطا در ارسال پیام" },
-      { status: 500 }
+      { error: "VALIDATION_ERROR", message: "پیام معتبر نیست" },
+      { status: 400 }
     );
   }
 }

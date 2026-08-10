@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AlertTriangle, RefreshCcw } from "lucide-react";
@@ -64,12 +64,17 @@ export function RolePanelShell({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
+  const fetchDashboard = useCallback(async () => {
+    const res = await fetch(`/api/staff/dashboard?role=${roleKey}`, { cache: "no-store" });
+    return res.json();
+  }, [roleKey]);
+
+  // Refresh entry point for the retry / refresh buttons.
   const loadKpis = async () => {
     setLoading(true);
     setError(false);
     try {
-      const res = await fetch(`/api/staff/dashboard?role=${roleKey}`, { cache: "no-store" });
-      const data = await res.json();
+      const data = await fetchDashboard();
       if (data.success) setKpis(data.data.kpis);
       else setError(true);
     } catch {
@@ -80,18 +85,32 @@ export function RolePanelShell({
   };
 
   useEffect(() => {
-    loadKpis();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roleKey]);
+    let active = true;
+    fetchDashboard()
+      .then((data: { success: boolean; data?: { kpis?: Kpi[] } }) => {
+        if (!active) return;
+        if (data.success) setKpis(data.data?.kpis ?? []);
+        else setError(true);
+      })
+      .catch(() => {
+        if (active) setError(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchDashboard]);
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3 min-w-0">
-            <Link href="/" className="text-[#3b82f6] text-xl font-black shrink-0">کاریکسو</Link>
-            <span className="text-[#52525b]">|</span>
-            <span className="text-sm text-[#a1a1aa] truncate">{title}</span>
+            <Link href="/" className="text-accent text-xl font-black shrink-0">کاریکسو</Link>
+            <span className="text-text-faint">|</span>
+            <span className="text-sm text-text-secondary truncate">{title}</span>
             <Badge variant={accentBadge[accent]} size="sm">{roleLabel}</Badge>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -107,7 +126,7 @@ export function RolePanelShell({
       </header>
 
       <div className="flex">
-        <aside className="hidden lg:block w-60 min-h-[calc(100vh-64px)] border-l border-[#18181b] bg-[#09090b] p-4 shrink-0">
+        <aside className="hidden lg:block w-60 min-h-[calc(100vh-64px)] border-l border-surface bg-bg p-4 shrink-0">
           <nav className="space-y-1">
             {navItems.map((item) => {
               const active = pathname === item.href;
@@ -117,8 +136,8 @@ export function RolePanelShell({
                   href={item.href as never}
                   className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm transition-all ${
                     active
-                      ? "bg-[#18181b] text-[#fafafa]"
-                      : "text-[#a1a1aa] hover:text-[#fafafa] hover:bg-[#18181b]"
+                      ? "bg-surface text-text"
+                      : "text-text-secondary hover:text-text hover:bg-surface"
                   }`}
                 >
                   {item.icon}
@@ -131,12 +150,12 @@ export function RolePanelShell({
 
         <main className="flex-1 min-w-0 px-4 sm:px-6 py-8 space-y-8 max-w-[1200px]">
           {/* Panel header */}
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="bg-surface border border-border rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h1 className="text-2xl font-bold mb-1">{title}</h1>
-              <p className="text-sm text-[#a1a1aa]">{subtitle}</p>
+              <p className="text-sm text-text-secondary">{subtitle}</p>
             </div>
-            <span className="text-xs text-[#71717a]">{formatJalaliLong(new Date())}</span>
+            <span className="text-xs text-text-muted">{formatJalaliLong(new Date())}</span>
           </div>
 
           {/* KPI grid: loading / error / empty / data */}
@@ -156,11 +175,11 @@ export function RolePanelShell({
                 ))}
               </div>
             ) : error ? (
-              <div className="bg-[#ef4444]/10 border border-[#ef4444]/20 rounded-3xl p-6 flex items-center gap-3">
-                <AlertTriangle size={20} className="text-[#ef4444] shrink-0" />
+              <div className="bg-danger/10 border border-danger/20 rounded-3xl p-6 flex items-center gap-3">
+                <AlertTriangle size={20} className="text-danger shrink-0" />
                 <div className="flex-1">
                   <p className="text-sm font-bold">خطا در دریافت شاخص‌ها</p>
-                  <p className="text-xs text-[#a1a1aa] mt-0.5">لطفا دوباره تلاش کنید.</p>
+                  <p className="text-xs text-text-secondary mt-0.5">لطفا دوباره تلاش کنید.</p>
                 </div>
                 <Button variant="outline" size="sm" onClick={loadKpis}>تلاش مجدد</Button>
               </div>

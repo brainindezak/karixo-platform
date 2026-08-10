@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../../../../_lib/authorization";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { adminActivityLogs, systemUsers } from "@/db/schema";
 
 /** Returns the audit trail for a single staff member. */
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }
 ) {
+  const auth = await requireStaffAccess(req, "staff.manage");
+  if (!auth.ok) return auth.res;
+
   const { id } = await params;
 
   const [staff] = await db.select().from(systemUsers).where(eq(systemUsers.id, id)).limit(1);

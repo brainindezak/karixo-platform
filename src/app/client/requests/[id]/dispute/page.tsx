@@ -44,12 +44,12 @@ export default function DisputePage({ params }: { params: Promise<{ id: string }
   };
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
+    <div className="min-h-screen bg-bg">
       <ToastContainer />
 
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-2xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href={`/client/requests/${id}`} className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href={`/client/requests/${id}`} className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -60,12 +60,12 @@ export default function DisputePage({ params }: { params: Promise<{ id: string }
 
       <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {/* Warning */}
-        <div className="bg-[#ef4444]/10 border border-[#ef4444]/20 rounded-2xl p-4">
+        <div className="bg-danger/10 border border-danger/20 rounded-2xl p-4">
           <div className="flex items-start gap-3">
-            <ShieldAlert size={20} className="text-[#ef4444] shrink-0 mt-0.5" />
+            <ShieldAlert size={20} className="text-danger shrink-0 mt-0.5" />
             <div>
               <h3 className="font-bold text-sm mb-1">توجه:</h3>
-              <p className="text-xs text-[#a1a1aa] leading-relaxed">
+              <p className="text-xs text-text-secondary leading-relaxed">
                 ثبت شکایت باعث توقف روند تسویه و بررسی توسط تیم داوری کاریکسو می‌شود.
                 لطفا فقط در صورتی که واقعا مشکل جدی وجود دارد، این فرم را تکمیل کنید.
               </p>
@@ -74,10 +74,10 @@ export default function DisputePage({ params }: { params: Promise<{ id: string }
         </div>
 
         {/* Form */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6 space-y-5">
+        <div className="bg-surface border border-border rounded-3xl p-6 space-y-5">
           <div>
-            <label className="block text-sm font-medium text-[#a1a1aa] mb-3">
-              دلیل شکایت <span className="text-[#ef4444]">*</span>
+            <label className="block text-sm font-medium text-text-secondary mb-3">
+              دلیل شکایت <span className="text-danger">*</span>
             </label>
             <div className="space-y-2">
               {DISPUTE_REASONS.map((r) => (
@@ -86,16 +86,16 @@ export default function DisputePage({ params }: { params: Promise<{ id: string }
                   onClick={() => setReason(r.id)}
                   className={`w-full flex items-center gap-3 p-3 rounded-xl border transition-all text-right ${
                     reason === r.id
-                      ? "border-[#3b82f6] bg-[#3b82f6]/10 text-[#3b82f6]"
-                      : "border-[#27272a] hover:border-[#3f3f46]"
+                      ? "border-accent bg-accent/10 text-accent"
+                      : "border-border hover:border-border-light"
                   }`}
                 >
                   <div
                     className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                      reason === r.id ? "border-[#3b82f6]" : "border-[#3f3f46]"
+                      reason === r.id ? "border-accent" : "border-border-light"
                     }`}
                   >
-                    {reason === r.id && <div className="w-2.5 h-2.5 rounded-full bg-[#3b82f6]" />}
+                    {reason === r.id && <div className="w-2.5 h-2.5 rounded-full bg-accent" />}
                   </div>
                   <span className="text-sm">{r.label}</span>
                 </button>

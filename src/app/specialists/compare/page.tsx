@@ -9,6 +9,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { formatToman } from "@/core/utils/jalali";
 
+// Real data from the public explore API — the same source as /specialists.
 interface Specialist {
   id: string;
   firstName: string;
@@ -25,19 +26,56 @@ interface Specialist {
   basePrice: number;
 }
 
-const MOCK_SPECIALISTS: Specialist[] = [
-  { id: "spc_001", firstName: "حسین", lastName: "رضایی", avatarUrl: null, rating: 4.7, totalReviews: 128, completedJobs: 230, skills: ["تعمیر کولر گازی", "تعمیر کولر آبی"], provinceName: "تهران", isVerified: true, experienceYears: 10, responseTimeMinutes: 15, basePrice: 350000 },
-  { id: "spc_002", firstName: "مهدی", lastName: "کریمی", avatarUrl: null, rating: 4.9, totalReviews: 340, completedJobs: 560, skills: ["نظافت منزل", "قالیشویی"], provinceName: "البرز", isVerified: true, experienceYears: 8, responseTimeMinutes: 10, basePrice: 450000 },
-  { id: "spc_003", firstName: "رضا", lastName: "احمدی", avatarUrl: null, rating: 4.5, totalReviews: 85, completedJobs: 142, skills: ["تعمیر موبایل"], provinceName: "تهران", isVerified: true, experienceYears: 6, responseTimeMinutes: 30, basePrice: 500000 },
-  { id: "spc_004", firstName: "علی", lastName: "کاظمی", avatarUrl: null, rating: 4.8, totalReviews: 210, completedJobs: 380, skills: ["مکانیک خودرو"], provinceName: "اصفهان", isVerified: true, experienceYears: 15, responseTimeMinutes: 20, basePrice: 400000 },
-];
+function mapApiSpecialist(s: {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+  rating?: number | null;
+  totalReviews?: number;
+  completedJobs?: number;
+  skills?: string[];
+  isVerified?: boolean;
+  experienceYears?: number | null;
+  responseTimeMinutes?: number | null;
+  startingPrice?: number | null;
+}): Specialist {
+  const parts = (s.name || "متخصص").split(" ");
+  return {
+    id: s.id,
+    firstName: parts[0] || "متخصص",
+    lastName: parts.slice(1).join(" "),
+    avatarUrl: s.avatarUrl ?? null,
+    rating: Number(s.rating ?? 0),
+    totalReviews: Number(s.totalReviews ?? 0),
+    completedJobs: Number(s.completedJobs ?? 0),
+    skills: s.skills ?? [],
+    provinceName: "—",
+    isVerified: Boolean(s.isVerified),
+    experienceYears: Number(s.experienceYears ?? 0),
+    responseTimeMinutes: Number(s.responseTimeMinutes ?? 0),
+    basePrice: Number(s.startingPrice ?? 0),
+  };
+}
 
 export default function CompareSpecialistsPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [specialists, setSpecialists] = useState<Specialist[]>([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    setSpecialists(MOCK_SPECIALISTS);
+    let active = true;
+    fetch("/api/explore/specialists")
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d.success) setSpecialists((d.data.items || []).map(mapApiSpecialist));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const toggleSelect = (id: string) => {
@@ -51,10 +89,10 @@ export default function CompareSpecialistsPage() {
   const selectedSpecialists = specialists.filter((s) => selected.includes(s.id));
 
   return (
-    <div className="min-h-screen bg-[#09090b] pb-20">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg pb-20">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialists" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/specialists" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -68,27 +106,35 @@ export default function CompareSpecialistsPage() {
         <section>
           <h2 className="text-xl font-bold mb-4">انتخاب متخصصین برای مقایسه (حداکثر ۳)</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {loading && (
+              <p className="text-sm text-text-muted sm:col-span-2 lg:col-span-4">در حال بارگذاری متخصصین...</p>
+            )}
+            {!loading && specialists.length === 0 && (
+              <p className="text-sm text-text-muted sm:col-span-2 lg:col-span-4">
+                متخصص تاییدشده‌ای برای مقایسه یافت نشد.
+              </p>
+            )}
             {specialists.map((spc) => (
               <button
                 key={spc.id}
                 onClick={() => toggleSelect(spc.id)}
-                className={`bg-[#18181b] border rounded-3xl p-5 text-right transition-all ${
+                className={`bg-surface border rounded-3xl p-5 text-right transition-all ${
                   selected.includes(spc.id)
-                    ? "border-[#3b82f6] ring-2 ring-[#3b82f6]/20"
-                    : "border-[#27272a] hover:border-[#3f3f46]"
+                    ? "border-accent ring-2 ring-accent/20"
+                    : "border-border hover:border-border-light"
                 }`}
               >
                 <div className="flex items-center justify-between mb-3">
                   <Avatar src={spc.avatarUrl} alt={`${spc.firstName} ${spc.lastName}`} size="md" />
                   {selected.includes(spc.id) ? (
-                    <Check size={18} className="text-[#22c55e]" />
+                    <Check size={18} className="text-success" />
                   ) : (
-                    <div className="w-5 h-5 rounded-full border-2 border-[#3f3f46]" />
+                    <div className="w-5 h-5 rounded-full border-2 border-border-light" />
                   )}
                 </div>
                 <h3 className="font-bold text-sm mb-1">{spc.firstName} {spc.lastName}</h3>
-                <div className="flex items-center gap-1 text-xs text-[#a1a1aa] mb-2">
-                  <Star size={12} className="fill-[#f59e0b] text-[#f59e0b]" />
+                <div className="flex items-center gap-1 text-xs text-text-secondary mb-2">
+                  <Star size={12} className="fill-warning text-warning" />
                   {spc.rating.toFixed(1)} ({spc.totalReviews})
                 </div>
                 <Badge variant={spc.isVerified ? "success" : "default"} size="sm">
@@ -103,11 +149,11 @@ export default function CompareSpecialistsPage() {
         {selectedSpecialists.length >= 2 ? (
           <section>
             <h2 className="text-xl font-bold mb-4">جدول مقایسه</h2>
-            <div className="bg-[#18181b] border border-[#27272a] rounded-3xl overflow-hidden">
+            <div className="bg-surface border border-border rounded-3xl overflow-hidden">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-[#27272a]">
-                    <th className="text-right px-4 py-3 font-medium text-[#a1a1aa]">ویژگی</th>
+                  <tr className="border-b border-border">
+                    <th className="text-right px-4 py-3 font-medium text-text-secondary">ویژگی</th>
                     {selectedSpecialists.map((spc) => (
                       <th key={spc.id} className="px-4 py-3">
                         <div className="flex flex-col items-center gap-2">
@@ -122,7 +168,7 @@ export default function CompareSpecialistsPage() {
                   {[
                     { label: "امتیاز", render: (s: Specialist) => (
                       <span className="flex items-center gap-1 justify-center">
-                        <Star size={14} className="fill-[#f59e0b] text-[#f59e0b]" />
+                        <Star size={14} className="fill-warning text-warning" />
                         {s.rating.toFixed(1)}
                       </span>
                     )},
@@ -131,10 +177,10 @@ export default function CompareSpecialistsPage() {
                     { label: "سابقه کار", render: (s: Specialist) => `${s.experienceYears.toLocaleString("fa-IR")} سال` },
                     { label: "زمان پاسخ", render: (s: Specialist) => `${s.responseTimeMinutes.toLocaleString("fa-IR")} دقیقه` },
                     { label: "شروع قیمت", render: (s: Specialist) => (
-                      <span className="font-bold text-[#22c55e]">{formatToman(s.basePrice)}</span>
+                      <span className="font-bold text-success">{formatToman(s.basePrice)}</span>
                     )},
                     { label: "احراز هویت", render: (s: Specialist) => (
-                      s.isVerified ? <Check size={18} className="text-[#22c55e]" /> : <X size={18} className="text-[#ef4444]" />
+                      s.isVerified ? <Check size={18} className="text-success" /> : <X size={18} className="text-danger" />
                     )},
                     { label: "مهارت‌ها", render: (s: Specialist) => (
                       <div className="flex flex-wrap gap-1 justify-center">
@@ -144,8 +190,8 @@ export default function CompareSpecialistsPage() {
                       </div>
                     )},
                   ].map((row) => (
-                    <tr key={row.label} className="border-b border-[#27272a] last:border-0">
-                      <td className="px-4 py-3 font-medium text-[#a1a1aa]">{row.label}</td>
+                    <tr key={row.label} className="border-b border-border last:border-0">
+                      <td className="px-4 py-3 font-medium text-text-secondary">{row.label}</td>
                       {selectedSpecialists.map((spc) => (
                         <td key={spc.id} className="px-4 py-3 text-center">
                           {row.render(spc)}

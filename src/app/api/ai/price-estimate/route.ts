@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireCallerUser } from "../../_lib/slice";
 import { aiService } from "@/core/services/aiService";
 
 export async function POST(req: NextRequest) {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
   try {
     const { categoryId, description, city } = await req.json();
     if (!categoryId || !description) {

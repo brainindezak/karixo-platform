@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireStaffAccess } from "../../../_lib/authorization";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { systemUsers, roles } from "@/db/schema";
 import { recordAudit, resolveActor } from "@/core/services/auditService";
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }
 ) {
+  const auth = await requireStaffAccess(req, "staff.manage");
+  if (!auth.ok) return auth.res;
+
   const { id } = await params;
   const [user] = await db.select().from(systemUsers).where(eq(systemUsers.id, id)).limit(1);
 
@@ -23,10 +25,11 @@ export async function GET(
   });
 }
 
-export async function PATCH(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }
 ) {
+  const auth = await requireStaffAccess(req, "staff.manage");
+  if (!auth.ok) return auth.res;
+
   const { id } = await params;
   const actor = resolveActor(req.headers);
 
@@ -133,10 +136,11 @@ export async function PATCH(
 }
 
 /** Soft delete — preserves audit history while removing the staff member. */
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }
 ) {
+  const auth = await requireStaffAccess(req, "staff.manage");
+  if (!auth.ok) return auth.res;
+
   const { id } = await params;
   const actor = resolveActor(req.headers);
 

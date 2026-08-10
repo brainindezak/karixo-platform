@@ -21,7 +21,10 @@ export interface SearchResult {
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const query = (url.searchParams.get("q") || "").trim();
-  const limit = Number(url.searchParams.get("limit") || 20);
+  // Cap the result count (production safety): an unbounded limit param is
+  // meaningless because the sources are bounded, and a cap keeps the payload
+  // predictable for every client.
+  const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 20)));
 
   if (query.length < 2) {
     return NextResponse.json({

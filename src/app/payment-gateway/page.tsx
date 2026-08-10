@@ -4,6 +4,7 @@ import { useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ShieldCheck, CreditCard, Lock, AlertCircle, CheckCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { authHeaders } from "@/components/auth/session";
 import { Input } from "@/components/ui/Input";
 
 function luhnValid(cardNumber: string): boolean {
@@ -64,14 +65,20 @@ function GatewayForm() {
     try {
       const res = await fetch("/api/payments/verify", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ transactionId: txn, gatewayRef: `GW_${Date.now()}` }),
       });
       const data = await res.json();
 
       if (res.ok && data.success) {
+        // NOTE: /api/payments/verify ALREADY advances the request to
+        // payment_confirmed atomically — the redundant follow-up transition
+        // was removed (it always failed silently and is not part of the
+        // flow; the request id rides along in the gateway URL query only
+        // for the success redirect).
+        const requestId = params.get("request") || "";
         setResult("success");
-        setTimeout(() => router.push("/client/dashboard?payment=success"), 1500);
+        setTimeout(() => router.push(`/client/requests/${requestId || ""}?payment=success`), 1500);
       } else {
         setResult("failed");
       }
@@ -88,11 +95,11 @@ function GatewayForm() {
 
   if (result === "success") {
     return (
-      <div className="min-h-screen bg-gradient-to-b from-[#0f2027] to-[#09090b] flex items-center justify-center p-4">
-        <div className="bg-[#18181b] border border-[#22c55e]/30 rounded-3xl p-10 text-center max-w-md w-full">
-          <CheckCircle size={56} className="mx-auto text-[#22c55e] mb-4" />
+      <div className="min-h-screen bg-gradient-to-b from-[#0f2027] to-bg flex items-center justify-center p-4">
+        <div className="bg-surface border border-success/30 rounded-3xl p-10 text-center max-w-md w-full">
+          <CheckCircle size={56} className="mx-auto text-success mb-4" />
           <h1 className="text-2xl font-bold mb-2">پرداخت موفق</h1>
-          <p className="text-sm text-[#a1a1aa]">
+          <p className="text-sm text-text-secondary">
             مبلغ {amount.toLocaleString("fa-IR")} تومان با موفقیت پرداخت شد.
             در حال بازگشت به کاریکسو...
           </p>
@@ -102,7 +109,7 @@ function GatewayForm() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#0f2027] to-[#09090b] flex items-center justify-center p-4">
+    <div className="min-h-screen bg-gradient-to-b from-[#0f2027] to-bg flex items-center justify-center p-4">
       <div className="w-full max-w-md">
         {/* Bank header */}
         <div className="bg-[#1d4ed8] rounded-t-3xl p-5 flex items-center justify-between">
@@ -118,20 +125,20 @@ function GatewayForm() {
           <Lock size={18} className="text-white/80" />
         </div>
 
-        <div className="bg-[#18181b] border border-t-0 border-[#27272a] rounded-b-3xl p-6 space-y-4">
+        <div className="bg-surface border border-t-0 border-border rounded-b-3xl p-6 space-y-4">
           {/* Amount summary */}
-          <div className="bg-[#09090b] border border-[#27272a] rounded-2xl p-4 text-center">
-            <div className="text-xs text-[#71717a] mb-1">مبلغ قابل پرداخت</div>
-            <div className="text-2xl font-bold text-[#3b82f6]">
+          <div className="bg-bg border border-border rounded-2xl p-4 text-center">
+            <div className="text-xs text-text-muted mb-1">مبلغ قابل پرداخت</div>
+            <div className="text-2xl font-bold text-accent">
               {amount.toLocaleString("fa-IR")} <span className="text-sm font-normal">تومان</span>
             </div>
-            <div className="text-[10px] text-[#52525b] mt-1 font-mono">شناسه: {txn}</div>
+            <div className="text-[10px] text-text-faint mt-1 font-mono">شناسه: {txn}</div>
           </div>
 
           {result === "failed" && (
-            <div className="flex items-start gap-2 p-3 bg-[#ef4444]/10 border border-[#ef4444]/30 rounded-xl">
-              <AlertCircle size={16} className="text-[#ef4444] shrink-0 mt-0.5" />
-              <p className="text-xs text-[#ef4444]">پرداخت ناموفق بود. لطفا دوباره تلاش کنید.</p>
+            <div className="flex items-start gap-2 p-3 bg-danger/10 border border-danger/30 rounded-xl">
+              <AlertCircle size={16} className="text-danger shrink-0 mt-0.5" />
+              <p className="text-xs text-danger">پرداخت ناموفق بود. لطفا دوباره تلاش کنید.</p>
             </div>
           )}
 
@@ -191,12 +198,12 @@ function GatewayForm() {
           </Button>
 
           <div className="flex items-center justify-center gap-2 pt-2">
-            <ShieldCheck size={14} className="text-[#22c55e]" />
-            <span className="text-[10px] text-[#71717a]">اتصال امن با رمزنگاری SSL/TLS</span>
+            <ShieldCheck size={14} className="text-success" />
+            <span className="text-[10px] text-text-muted">اتصال امن با رمزنگاری SSL/TLS</span>
           </div>
         </div>
 
-        <p className="text-center text-[10px] text-[#52525b] mt-4">
+        <p className="text-center text-[10px] text-text-faint mt-4">
           این یک درگاه شبیه‌سازی‌شده برای محیط توسعه است. از کارت واقعی استفاده نکنید.
         </p>
       </div>
@@ -206,7 +213,7 @@ function GatewayForm() {
 
 export default function PaymentGatewayPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#09090b]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-bg" />}>
       <GatewayForm />
     </Suspense>
   );

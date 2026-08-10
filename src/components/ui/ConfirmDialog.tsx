@@ -17,10 +17,10 @@ interface ConfirmDialogProps {
 }
 
 const variantIcons = {
-  danger: { icon: <AlertCircle size={22} />, bg: "bg-[#ef4444]/10", color: "text-[#ef4444]" },
-  warning: { icon: <AlertTriangle size={22} />, bg: "bg-[#f59e0b]/10", color: "text-[#f59e0b]" },
-  info: { icon: <Info size={22} />, bg: "bg-[#3b82f6]/10", color: "text-[#3b82f6]" },
-  success: { icon: <Info size={22} />, bg: "bg-[#22c55e]/10", color: "text-[#22c55e]" },
+  danger: { icon: <AlertCircle size={22} />, bg: "bg-danger/10", color: "text-danger" },
+  warning: { icon: <AlertTriangle size={22} />, bg: "bg-warning/10", color: "text-warning" },
+  info: { icon: <Info size={22} />, bg: "bg-accent/10", color: "text-accent" },
+  success: { icon: <Info size={22} />, bg: "bg-success/10", color: "text-success" },
 };
 
 export function ConfirmDialog({
@@ -36,13 +36,13 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const meta = variantIcons[variant];
   return (
-    <Modal open={open} onClose={onClose} title="" showClose={false} size="sm">
+    <Modal open={open} onClose={onClose} title="" ariaLabel={title} showClose={false} size="sm">
       <div className="text-center">
         <div className={`w-14 h-14 mx-auto rounded-full ${meta.bg} ${meta.color} flex items-center justify-center mb-4`}>
           {meta.icon}
         </div>
         <h3 className="text-lg font-bold mb-2">{title}</h3>
-        {description && <p className="text-sm text-[#a1a1aa] mb-6">{description}</p>}
+        {description && <p className="text-sm text-text-secondary mb-6">{description}</p>}
         <div className="flex gap-2">
           <Button
             variant={variant === "danger" ? "danger" : "primary"}

@@ -10,6 +10,7 @@
   --color-bg: #09090b;
   --color-surface: #18181b;
   --color-surface-hover: #27272a;
+  --color-surface-active: #3f3f46;
   --color-border: #27272a;
   --color-border-light: #3f3f46;
   --color-accent: #3b82f6;
@@ -21,6 +22,7 @@
   --color-text: #fafafa;
   --color-text-secondary: #a1a1aa;
   --color-text-muted: #71717a;
+  --color-text-faint: #52525b;
 }
 
 * {
@@ -197,6 +199,17 @@ body {
 /* ── Landing Page: Hero visual & subtle motion ───────────────────────── */
 /* The Karixo Live Network hero drives its own motion through Framer Motion,
    so the previous orbit/breathe/badge keyframes are no longer needed here. */
+
+/* Scroll-reveal: reduced-motion users see content immediately (no JS sync).
+   The hidden classes are overridden so nothing is ever invisible while the
+   IntersectionObserver is waiting to fire. */
+@media (prefers-reduced-motion: reduce) {
+  .reveal-hidden {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}
 
 /* Smooth scroll behavior for anchor links */
 html {

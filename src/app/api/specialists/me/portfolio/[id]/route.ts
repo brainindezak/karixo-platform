@@ -1,0 +1,60 @@
+import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { specialistPortfolio } from "@/db/schema";
+import { requireCallerUser } from "../../../../_lib/slice";
+import { getSpecialistContext } from "../../../../_lib/specialist";
+import { logActivity } from "../../../../_lib/activity";
+
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id } = await params;
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
+  if (auth.callerUser.user.role !== "specialist") {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "این مسیر مخصوص متخصصین است" },
+      { status: 403 }
+    );
+  }
+
+  const ctx = await getSpecialistContext(auth.callerUser);
+  if (!ctx) {
+    return NextResponse.json(
+      { error: "NOT_FOUND", message: "پروفایل متخصص برای این حساب یافت نشد" },
+      { status: 404 }
+    );
+  }
+
+  // Ownership: only the specialist who owns the item may delete it.
+  const [item] = await db
+    .select()
+    .from(specialistPortfolio)
+    .where(eq(specialistPortfolio.id, id))
+    .limit(1);
+  if (!item || item.specialistId !== ctx.profile.id) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "این نمونه‌کار متعلق به شما نیست" },
+      { status: 403 }
+    );
+  }
+
+  await db
+    .delete(specialistPortfolio)
+    .where(eq(specialistPortfolio.id, id));
+
+  await logActivity({
+    userId: auth.callerUser.user.id,
+    action: "portfolio_item_deleted",
+    entityType: "portfolio",
+    entityId: id,
+  });
+
+  return NextResponse.json({
+    success: true,
+    message: "نمونه‌کار حذف شد",
+  });
+}

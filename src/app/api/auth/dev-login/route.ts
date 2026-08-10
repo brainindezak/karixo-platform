@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
 import { findTestAccountByPhone } from "@/core/dev/testAccounts";
 import { loggerService } from "@/core/services/loggerService";
+import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../_lib/session-manager";
 
 /**
  * Dev-only, OTP-less authentication shortcut.
@@ -37,9 +38,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const token = `karixo_token_${account.id}_${Date.now()}`;
+    const { token } = await createSession({
+      userId: account.id,
+      ip: req.headers.get("x-forwarded-for")?.split(",")[0]?.trim(),
+      userAgent: req.headers.get("user-agent") ?? undefined,
+    });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       message: `ورود مستقیم به‌عنوان «${account.roleLabel}» با موفقیت انجام شد`,
       data: {
@@ -56,6 +61,8 @@ export async function POST(req: NextRequest) {
         redirectPath: account.redirectPath,
       },
     });
+    response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
+    return response;
   } catch {
     return NextResponse.json(
       { error: "SERVER_ERROR", message: "خطا در ورود مستقیم" },

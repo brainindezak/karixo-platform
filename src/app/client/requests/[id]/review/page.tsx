@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, use } from "react";
+import { useState, useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowRight, Star, Send } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Textarea } from "@/components/ui/Textarea";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { authHeaders } from "@/components/auth/session";
 
 export default function ReviewPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -15,6 +16,18 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
   const [hoverRating, setHoverRating] = useState(0);
   const [comment, setComment] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [specialistId, setSpecialistId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
+
+  useEffect(() => {
+    fetch(`/api/requests/${id}`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.success) setSpecialistId(data.data.selectedSpecialistId || null);
+        else setLoadError(true);
+      })
+      .catch(() => setLoadError(true));
+  }, [id]);
 
   const handleSubmit = async () => {
     if (rating === 0) {
@@ -25,12 +38,16 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
       showToast("error", "لطفا نظر خود را بنویسید");
       return;
     }
+    if (!specialistId) {
+      showToast("error", "متخصص انتخاب شده‌ای برای این درخواست یافت نشد");
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch("/api/reviews", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId: id, rating, comment, specialistId: "spc_001" }),
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ requestId: id, rating, comment, specialistId }),
       });
       const data = await res.json();
       if (res.ok) {
@@ -49,12 +66,12 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
   const ratingLabels = ["", "خیلی بد", "بد", "متوسط", "خوب", "عالی"];
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
+    <div className="min-h-screen bg-bg">
       <ToastContainer />
 
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
         <div className="max-w-2xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href={`/client/requests/${id}`} className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href={`/client/requests/${id}`} className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -64,9 +81,14 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
       </header>
 
       <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8">
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-8">
+        {loadError && (
+          <div className="bg-danger/10 border border-danger/30 rounded-2xl p-4 mb-6 text-sm text-danger text-center">
+            امکان دریافت اطلاعات درخواست وجود نداشت — مطمئن شوید متخصص انتخاب شده است
+          </div>
+        )}
+        <div className="bg-surface border border-border rounded-3xl p-8">
           <h2 className="text-xl font-bold mb-2 text-center">تجربه خود را با ما به اشتراک بگذارید</h2>
-          <p className="text-sm text-[#a1a1aa] text-center mb-8">
+          <p className="text-sm text-text-secondary text-center mb-8">
             نظر شما به سایر کاربران و متخصص کمک می‌کند
           </p>
 
@@ -85,15 +107,15 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
                     size={40}
                     className={`transition-colors ${
                       (hoverRating || rating) >= star
-                        ? "fill-[#f59e0b] text-[#f59e0b]"
-                        : "text-[#3f3f46]"
+                        ? "fill-warning text-warning"
+                        : "text-surface-active"
                     }`}
                   />
                 </button>
               ))}
             </div>
             {(hoverRating || rating) > 0 && (
-              <p className="text-sm font-medium text-[#f59e0b]">
+              <p className="text-sm font-medium text-warning">
                 {ratingLabels[hoverRating || rating]}
               </p>
             )}

@@ -6,6 +6,8 @@ import { ArrowRight, Bell, CheckCheck, Circle, CreditCard, MessageSquare, Shield
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { authHeaders } from "@/components/auth/session";
 import { formatRelativeTime } from "@/core/utils/jalali";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 
@@ -19,24 +21,15 @@ interface Notification {
   createdAt: string;
 }
 
-const MOCK_NOTIFICATIONS: Notification[] = [
-  { id: "n1", type: "offer", title: "پیشنهاد جدید دریافت شد", body: "متخصص مهدی کریمی برای درخواست نظافت منزل پیشنهاد ارسال کرد", isRead: false, link: "/client/requests/req_002", createdAt: new Date(Date.now() - 300000).toISOString() },
-  { id: "n2", type: "payment", title: "پرداخت با موفقیت انجام شد", body: "مبلغ ۹۵۰,۰۰۰ تومان در صندوق امانت ذخیره شد", isRead: false, link: "/client/requests/req_003", createdAt: new Date(Date.now() - 3600000).toISOString() },
-  { id: "n3", type: "chat", title: "پیام جدید دارید", body: "حسین رضایی: بله، فردا ساعت ۱۰ صبح خدمتتون میرسم", isRead: true, link: "/chat", createdAt: new Date(Date.now() - 7200000).toISOString() },
-  { id: "n4", type: "verification", title: "احراز هویت تایید شد", body: "مدارک شما توسط تیم کاریکسو تایید شد", isRead: true, link: "/specialist/verification", createdAt: new Date(Date.now() - 86400000).toISOString() },
-  { id: "n5", type: "review", title: "نظر جدید ثبت شد", body: "علی محمدی برای شما نظر ۵ ستاره ثبت کرد", isRead: true, link: "/specialist/profile", createdAt: new Date(Date.now() - 172800000).toISOString() },
-  { id: "n6", type: "dispute", title: "اختلاف جدید ثبت شد", body: "مشتری برای درخواست شما اختلاف ثبت کرده است", isRead: false, link: "/admin/disputes", createdAt: new Date(Date.now() - 259200000).toISOString() },
-];
-
 const typeIcons: Record<string, { icon: React.ReactNode; color: string }> = {
-  offer: { icon: <FileText size={18} />, color: "text-[#3b82f6]" },
-  payment: { icon: <CreditCard size={18} />, color: "text-[#22c55e]" },
-  chat: { icon: <MessageSquare size={18} />, color: "text-[#3b82f6]" },
-  verification: { icon: <ShieldCheck size={18} />, color: "text-[#22c55e]" },
-  system: { icon: <Info size={18} />, color: "text-[#a1a1aa]" },
-  request: { icon: <FileText size={18} />, color: "text-[#f59e0b]" },
-  review: { icon: <Star size={18} />, color: "text-[#f59e0b]" },
-  dispute: { icon: <AlertTriangle size={18} />, color: "text-[#ef4444]" },
+  offer: { icon: <FileText size={18} />, color: "text-accent" },
+  payment: { icon: <CreditCard size={18} />, color: "text-success" },
+  chat: { icon: <MessageSquare size={18} />, color: "text-accent" },
+  verification: { icon: <ShieldCheck size={18} />, color: "text-success" },
+  system: { icon: <Info size={18} />, color: "text-text-secondary" },
+  request: { icon: <FileText size={18} />, color: "text-warning" },
+  review: { icon: <Star size={18} />, color: "text-warning" },
+  dispute: { icon: <AlertTriangle size={18} />, color: "text-danger" },
 };
 
 export default function NotificationsPage() {
@@ -45,21 +38,21 @@ export default function NotificationsPage() {
   const [filter, setFilter] = useState<"all" | "unread" | "read">("all");
 
   useEffect(() => {
-    fetch("/api/notifications")
+    fetch("/api/notifications", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => { if (d.success) setNotifications(d.data); })
-      .catch(() => setNotifications(MOCK_NOTIFICATIONS))
+      .catch(() => setNotifications([]))
       .finally(() => setLoading(false));
   }, []);
 
   const markAllRead = async () => {
-    await fetch("/api/notifications/read-all", { method: "PATCH" }).catch(() => {});
+    await fetch("/api/notifications/read-all", { method: "PATCH", headers: authHeaders() }).catch(() => {});
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
     showToast("success", "تمام اعلان‌ها خوانده شدند");
   };
 
   const markRead = async (id: string) => {
-    await fetch(`/api/notifications/${id}/read`, { method: "PATCH" }).catch(() => {});
+    await fetch(`/api/notifications/${id}/read`, { method: "PATCH", headers: authHeaders() }).catch(() => {});
     setNotifications((prev) => prev.map((n) => n.id === id ? { ...n, isRead: true } : n));
   };
 
@@ -72,12 +65,12 @@ export default function NotificationsPage() {
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   return (
-    <div className="min-h-screen bg-[#09090b] pb-20">
+    <div className="min-h-screen bg-bg pb-20">
       <ToastContainer />
 
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+          <Link href="/" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
             <ArrowRight size={18} />
             بازگشت
           </Link>
@@ -109,8 +102,8 @@ export default function NotificationsPage() {
               onClick={() => setFilter(tab.id as typeof filter)}
               className={`px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all ${
                 filter === tab.id
-                  ? "bg-[#3b82f6] text-white"
-                  : "bg-[#18181b] border border-[#27272a] text-[#a1a1aa] hover:text-[#fafafa]"
+                  ? "bg-accent text-white"
+                  : "bg-surface border border-border text-text-secondary hover:text-text"
               }`}
             >
               {tab.label}
@@ -119,38 +112,41 @@ export default function NotificationsPage() {
         </div>
 
         {loading ? (
-          <div className="text-center text-[#a1a1aa]">در حال بارگذاری...</div>
+          <div className="space-y-3">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <Skeleton key={i} className="h-20 w-full rounded-2xl" />
+            ))}
+          </div>
         ) : filtered.length === 0 ? (
-          <EmptyState
-            icon="🔔"
+          <EmptyState icon={<Bell size={40} />}
             title={filter === "unread" ? "اعلان خوانده نشده‌ای ندارید" : "اعلانی ندارید"}
             description={filter === "unread" ? "همه اعلان‌ها را خوانده‌اید" : "هیچ اعلان جدیدی برای شما وجود ندارد"}
           />
         ) : (
           <div className="space-y-2">
             {filtered.map((notif) => {
-              const meta = typeIcons[notif.type] || { icon: <Bell size={18} />, color: "text-[#a1a1aa]" };
+              const meta = typeIcons[notif.type] || { icon: <Bell size={18} />, color: "text-text-secondary" };
               const content = (
                 <div
                   className={`flex items-start gap-3 p-4 rounded-2xl border transition-all cursor-pointer ${
                     notif.isRead
-                      ? "bg-[#18181b] border-[#27272a]"
-                      : "bg-[#3b82f6]/5 border-[#3b82f6]/20"
+                      ? "bg-surface border-border"
+                      : "bg-accent/5 border-accent/20"
                   }`}
                   onClick={() => !notif.isRead && markRead(notif.id)}
                 >
-                  <div className={`w-10 h-10 rounded-xl bg-[#09090b] flex items-center justify-center shrink-0 ${meta.color}`}>
+                  <div className={`w-10 h-10 rounded-xl bg-bg flex items-center justify-center shrink-0 ${meta.color}`}>
                     {meta.icon}
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-2 mb-1">
                       <h4 className="font-bold text-sm flex items-center gap-2">
                         {notif.title}
-                        {!notif.isRead && <Circle size={8} className="fill-[#3b82f6] text-[#3b82f6]" />}
+                        {!notif.isRead && <Circle size={8} className="fill-accent text-accent" />}
                       </h4>
-                      <span className="text-[10px] text-[#71717a] shrink-0">{formatRelativeTime(notif.createdAt)}</span>
+                      <span className="text-[10px] text-text-muted shrink-0">{formatRelativeTime(notif.createdAt)}</span>
                     </div>
-                    {notif.body && <p className="text-xs text-[#a1a1aa] leading-relaxed line-clamp-2">{notif.body}</p>}
+                    {notif.body && <p className="text-xs text-text-secondary leading-relaxed line-clamp-2">{notif.body}</p>}
                   </div>
                 </div>
               );

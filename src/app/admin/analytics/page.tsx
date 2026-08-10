@@ -42,16 +42,16 @@ function BarChart({ data }: { data: RevenuePoint[] }) {
         const height = (point.value / max) * 100;
         return (
           <div key={point.day} className="flex-1 flex flex-col items-center gap-2 group">
-            <span className="text-[9px] text-[#71717a] opacity-0 group-hover:opacity-100 transition-opacity">
+            <span className="text-[9px] text-text-muted opacity-0 group-hover:opacity-100 transition-opacity">
               {(point.value / 1000000).toFixed(1)}M
             </span>
             <div className="w-full flex items-end" style={{ height: "130px" }}>
               <div
-                className="w-full bg-gradient-to-t from-[#3b82f6] to-[#60a5fa] rounded-t-lg transition-all group-hover:from-[#2563eb]"
+                className="w-full bg-gradient-to-t from-accent to-[#60a5fa] rounded-t-lg transition-all group-hover:from-accent-hover"
                 style={{ height: `${height}%` }}
               />
             </div>
-            <span className="text-[9px] text-[#a1a1aa] whitespace-nowrap">{point.day}</span>
+            <span className="text-[9px] text-text-secondary whitespace-nowrap">{point.day}</span>
           </div>
         );
       })}
@@ -63,17 +63,20 @@ function DonutChart({ data }: { data: CategorySlice[] }) {
   const total = data.reduce((s, d) => s + d.value, 0);
   const radius = 60;
   const circumference = 2 * Math.PI * radius;
-  let offset = 0;
 
   return (
     <div className="flex items-center gap-6">
       <div className="relative shrink-0">
         <svg width="160" height="160" viewBox="0 0 160 160" className="-rotate-90">
           <circle cx="80" cy="80" r={radius} fill="none" stroke="#27272a" strokeWidth="20" />
-          {data.map((slice) => {
+          {data.map((slice, index) => {
             const portion = slice.value / total;
             const dash = portion * circumference;
-            const el = (
+            // Running offset is derived from previous slices — no render-time mutation.
+            const sliceOffset = data
+              .slice(0, index)
+              .reduce((sum, s) => sum + (s.value / total) * circumference, 0);
+            return (
               <circle
                 key={slice.label}
                 cx="80"
@@ -83,17 +86,15 @@ function DonutChart({ data }: { data: CategorySlice[] }) {
                 stroke={slice.color}
                 strokeWidth="20"
                 strokeDasharray={`${dash} ${circumference - dash}`}
-                strokeDashoffset={-offset}
+                strokeDashoffset={-sliceOffset}
                 strokeLinecap="butt"
               />
             );
-            offset += dash;
-            return el;
           })}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           <span className="text-xl font-bold">{total.toLocaleString("fa-IR")}</span>
-          <span className="text-[9px] text-[#71717a]">درخواست</span>
+          <span className="text-[9px] text-text-muted">درخواست</span>
         </div>
       </div>
       <div className="flex-1 space-y-2">
@@ -103,7 +104,7 @@ function DonutChart({ data }: { data: CategorySlice[] }) {
               <span className="w-2.5 h-2.5 rounded-sm" style={{ background: slice.color }} />
               {slice.label}
             </span>
-            <span className="text-[#a1a1aa]">{((slice.value / total) * 100).toFixed(0)}٪</span>
+            <span className="text-text-secondary">{((slice.value / total) * 100).toFixed(0)}٪</span>
           </div>
         ))}
       </div>
@@ -122,17 +123,17 @@ function FunnelChart({ data }: { data: FunnelStep[] }) {
         return (
           <div key={step.label}>
             <div className="flex items-center justify-between text-xs mb-1">
-              <span className="text-[#a1a1aa]">{step.label}</span>
-              <span className="text-[#71717a]">
+              <span className="text-text-secondary">{step.label}</span>
+              <span className="text-text-muted">
                 {step.value.toLocaleString("fa-IR")}
                 {index > 0 && (
-                  <span className="text-[#22c55e] mr-2">({conversion.toFixed(0)}٪)</span>
+                  <span className="text-success mr-2">({conversion.toFixed(0)}٪)</span>
                 )}
               </span>
             </div>
-            <div className="h-6 bg-[#09090b] rounded-lg overflow-hidden" dir="rtl">
+            <div className="h-6 bg-bg rounded-lg overflow-hidden" dir="rtl">
               <div
-                className="h-full bg-gradient-to-l from-[#3b82f6] to-[#1d4ed8] rounded-lg transition-all"
+                className="h-full bg-gradient-to-l from-accent to-[#1d4ed8] rounded-lg transition-all"
                 style={{ width: `${width}%` }}
               />
             </div>
@@ -158,7 +159,7 @@ export default function AdminAnalyticsPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#09090b] p-6 max-w-7xl mx-auto">
+      <div className="min-h-screen bg-bg p-6 max-w-7xl mx-auto">
         <Skeleton className="h-24 w-full rounded-3xl mb-6" />
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <Skeleton className="h-72 w-full rounded-3xl" />
@@ -171,22 +172,22 @@ export default function AdminAnalyticsPage() {
   if (!data) return null;
 
   const kpiCards = [
-    { label: "نرخ ثبت‌نام", value: `${data.kpis.registrationRate}٪`, icon: <Percent size={18} />, color: "text-[#3b82f6]" },
-    { label: "نرخ تبدیل پیشنهاد", value: `${data.kpis.offerConversion}٪`, icon: <TrendingUp size={18} />, color: "text-[#22c55e]" },
-    { label: "موفقیت پرداخت", value: `${data.kpis.paymentSuccess}٪`, icon: <Wallet size={18} />, color: "text-[#f59e0b]" },
-    { label: "درآمد ماهانه", value: `${(data.kpis.monthlyRevenue / 1000000).toFixed(0)}M`, icon: <BarChart3 size={18} />, color: "text-[#22c55e]" },
+    { label: "نرخ ثبت‌نام", value: `${data.kpis.registrationRate}٪`, icon: <Percent size={18} />, color: "text-accent" },
+    { label: "نرخ تبدیل پیشنهاد", value: `${data.kpis.offerConversion}٪`, icon: <TrendingUp size={18} />, color: "text-success" },
+    { label: "موفقیت پرداخت", value: `${data.kpis.paymentSuccess}٪`, icon: <Wallet size={18} />, color: "text-warning" },
+    { label: "درآمد ماهانه", value: `${(data.kpis.monthlyRevenue / 1000000).toFixed(0)}M`, icon: <BarChart3 size={18} />, color: "text-success" },
   ];
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="sticky top-0 z-30 border-b border-[#18181b] bg-[#09090b]/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-bg">
+      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
+            <span className="text-text-faint">|</span>
             <h1 className="font-bold">تحلیل کسب‌وکار</h1>
           </div>
           <Badge variant="info" size="sm">۷ روز گذشته</Badge>
@@ -197,17 +198,17 @@ export default function AdminAnalyticsPage() {
         {/* KPI cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {kpiCards.map((kpi) => (
-            <div key={kpi.label} className="bg-[#18181b] border border-[#27272a] rounded-3xl p-5">
+            <div key={kpi.label} className="bg-surface border border-border rounded-3xl p-5">
               <div className={`${kpi.color} mb-2`}>{kpi.icon}</div>
               <div className="text-2xl font-bold">{kpi.value}</div>
-              <div className="text-xs text-[#71717a] mt-1">{kpi.label}</div>
+              <div className="text-xs text-text-muted mt-1">{kpi.label}</div>
             </div>
           ))}
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Revenue bar chart */}
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+          <div className="bg-surface border border-border rounded-3xl p-6">
             <div className="flex items-center justify-between mb-5">
               <h3 className="font-bold">درآمد روزانه</h3>
               <Badge variant="success" size="sm">{formatToman(data.revenueByDay.reduce((s, d) => s + d.value, 0))}</Badge>
@@ -216,17 +217,17 @@ export default function AdminAnalyticsPage() {
           </div>
 
           {/* Category donut */}
-          <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+          <div className="bg-surface border border-border rounded-3xl p-6">
             <h3 className="font-bold mb-5">درخواست بر اساس دسته‌بندی</h3>
             <DonutChart data={data.requestsByCategory} />
           </div>
         </div>
 
         {/* Conversion funnel */}
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl p-6">
+        <div className="bg-surface border border-border rounded-3xl p-6">
           <div className="flex items-center justify-between mb-5">
             <h3 className="font-bold">قیف تبدیل</h3>
-            <span className="text-xs text-[#71717a]">از بازدید تا تکمیل سرویس</span>
+            <span className="text-xs text-text-muted">از بازدید تا تکمیل سرویس</span>
           </div>
           <FunnelChart data={data.funnel} />
         </div>

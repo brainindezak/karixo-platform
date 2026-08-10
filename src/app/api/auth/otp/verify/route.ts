@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
 import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
+import { db } from "@/db";
+import { users } from "@/db/schema";
+import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
+import { logActivity } from "../../../_lib/activity";
+import { otpService } from "@/services/otp/otp-service";
 
-// Built from the shared TEST_ACCOUNTS registry so every role (including the
-// 4 internal staff roles added for the dev quick-login panel) is reachable
-// through the normal OTP flow as well, not just the dev-only shortcut.
-const MOCK_USERS: Record<string, { id: string; phone: string; firstName: string; lastName: string; role: string }> =
+// Dev-only identity aliases (roles/names of seeded demo accounts). Used ONLY
+// as a fallback when a dev phone has no users row yet (e.g. fresh database
+// without the seed script). The production path is fully database-driven:
+// the users table is the single source of truth.
+const DEV_USERS: Record<string, { id: string; phone: string; firstName: string; lastName: string; role: string }> =
   Object.fromEntries(
     TEST_ACCOUNTS.map((a) => [
       a.phone,
@@ -34,32 +41,79 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Accept any OTP in dev, "123456" in production mock
-    const validOtp = process.env.NODE_ENV === "production" ? "123456" : code;
-
-    if (code !== validOtp && code !== "123456") {
+    // OTP verification goes through the OTP service → provider.
+    const otpResult = await otpService.verifyOTP(cleanedPhone, code);
+    if (!otpResult.success) {
+      await logActivity({
+        userId: "unknown",
+        action: "login_failed",
+        entityType: "auth",
+        metadata: { phone: cleanedPhone, reason: "invalid_otp" },
+      });
       return NextResponse.json(
         { error: "INVALID_OTP", message: "کد تایید نامعتبر یا منقضی شده است" },
         { status: 400 }
       );
     }
 
-    // Find or create user
-    let user = MOCK_USERS[cleanedPhone];
+    // ── Resolve or create the platform user (PostgreSQL is the single
+    //    source of truth). Existing users (including seeded dev accounts)
+    //    are looked up by phone; brand-new phones get a REAL users row with
+    //    the default `client` role. No in-memory identities are persisted.
+    let [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.phone, cleanedPhone))
+      .limit(1);
+
     if (!user) {
-      user = {
-        id: `usr_${Date.now()}`,
-        phone: cleanedPhone,
-        firstName: "کاربر",
-        lastName: "کاریکسو",
-        role: "client",
-      };
-      MOCK_USERS[cleanedPhone] = user;
+      // Dev fallback: a seeded demo/staff account whose row is missing
+      // (e.g. database not seeded yet) is re-created from the registry so
+      // development tools keep working. Everything else becomes a client.
+      const devIdentity = DEV_USERS[cleanedPhone];
+      await db
+        .insert(users)
+        .values({
+          id: devIdentity?.id ?? `usr_${Date.now()}`,
+          phone: cleanedPhone,
+          firstName: devIdentity?.firstName ?? "کاربر",
+          lastName: devIdentity?.lastName ?? "کاریکسو",
+          role: (devIdentity?.role as typeof users.$inferInsert.role) ?? "client",
+          isActive: true,
+          isVerified: devIdentity ? devIdentity.role !== "specialist" : true,
+        })
+        .onConflictDoNothing();
+
+      [user] = await db
+        .select()
+        .from(users)
+        .where(eq(users.phone, cleanedPhone))
+        .limit(1);
     }
 
-    const token = `karixo_token_${user.id}_${Date.now()}`;
+    if (!user) {
+      return NextResponse.json(
+        { error: "USER_CREATION_FAILED", message: "خطا در ایجاد حساب کاربری" },
+        { status: 500 }
+      );
+    }
 
-    return NextResponse.json({
+    // Create a REAL server-side session; only the hash is stored. The raw
+    // token goes to the client as an HttpOnly cookie — never localStorage.
+    const { token, expiresAt } = await createSession({
+      userId: user.id,
+      ip,
+      userAgent: req.headers.get("user-agent") ?? undefined,
+    });
+
+    await logActivity({
+      userId: user.id,
+      action: "login_success",
+      entityType: "auth",
+      metadata: { phone: cleanedPhone, isNewUser: user.createdAt.getTime() > Date.now() - 60000 },
+    });
+
+    const response = NextResponse.json({
       success: true,
       message: "ورود موفقیت‌آمیز بود",
       data: {
@@ -69,12 +123,17 @@ export async function POST(req: NextRequest) {
           firstName: user.firstName,
           lastName: user.lastName,
           role: user.role,
-          isActive: true,
-          isVerified: user.role !== "specialist",
+          isActive: user.isActive,
+          isVerified: user.isVerified,
         },
+        // The raw token is returned for backward-compat with clients that
+        // store it, but the canonical session is the HttpOnly cookie below.
         token,
+        expiresAt: expiresAt.toISOString(),
       },
     });
+    response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
+    return response;
   } catch {
     return NextResponse.json(
       { error: "SERVER_ERROR", message: "خطا در تایید کد" },

@@ -1,102 +1,152 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
-import { ArrowRight, Search, Shield, User, DollarSign, Settings } from "lucide-react";
-import { Input } from "@/components/ui/Input";
+import { ArrowRight, Search, ScrollText } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
-import { Pagination } from "@/components/ui/Pagination";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { CardSkeleton } from "@/components/ui/Skeleton";
+import { authHeaders } from "@/components/auth/session";
+import { formatJalaliDate, formatJalaliTime } from "@/core/utils/jalali";
 
-const MOCK_LOGS = [
-  { id: "1", user: "مدیر سیستم", action: "تغییر درصد کمیسیون", oldValue: "8%", newValue: "10%", entityType: "settings", ip: "192.168.1.1", date: "1404/02/10 14:32" },
-  { id: "2", user: "مدیر سیستم", action: "تایید متخصص", oldValue: null, newValue: "spc_004", entityType: "specialist", ip: "192.168.1.1", date: "1404/02/10 13:15" },
-  { id: "3", user: "پشتیبان علی", action: "بستن تیکت", oldValue: "open", newValue: "resolved", entityType: "ticket", ip: "192.168.1.5", date: "1404/02/10 12:00" },
-  { id: "4", user: "مدیر مالی", action: "بازگشت وجه", oldValue: null, newValue: "450,000 تومان", entityType: "transaction", ip: "192.168.1.3", date: "1404/02/09 18:22" },
-  { id: "5", user: "مدیر سیستم", action: "مسدود کاربر", oldValue: "active", newValue: "blocked", entityType: "user", ip: "192.168.1.1", date: "1404/02/09 15:10" },
-  { id: "6", user: "مدیر سیستم", action: "فعال‌سازی قابلیت", oldValue: "false", newValue: "true", entityType: "feature_flag", ip: "192.168.1.1", date: "1404/02/09 10:05" },
-];
+// ─── KARIXO ADMIN AUDIT (final completion) ──────────────────────────────────
+// Real activity trail from the audit API (user_activity_logs table) — the
+// append-only log written by every meaningful platform action.
 
-const entityIcons: Record<string, { icon: React.ReactNode; color: string }> = {
-  settings: { icon: <Settings size={14} />, color: "text-[#3b82f6]" },
-  specialist: { icon: <User size={14} />, color: "text-[#22c55e]" },
-  user: { icon: <User size={14} />, color: "text-[#f59e0b]" },
-  transaction: { icon: <DollarSign size={14} />, color: "text-[#f59e0b]" },
-  ticket: { icon: <Shield size={14} />, color: "text-[#a1a1aa]" },
-  feature_flag: { icon: <Settings size={14} />, color: "text-[#3b82f6]" },
+interface ActivityRow {
+  id: string;
+  userName: string | null;
+  userRole: string | null;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  offer_created: "ثبت پیشنهاد",
+  offer_updated: "ویرایش پیشنهاد",
+  offer_withdrawn: "لغو پیشنهاد",
+  offer_accepted: "پذیرش پیشنهاد",
+  offer_rejected: "رد پیشنهاد",
+  payment_confirmed: "تایید پرداخت",
+  refund_requested: "درخواست بازگشت وجه",
+  refund_approved: "تایید بازگشت وجه",
+  refund_completed: "بازگشت وجه انجام شد",
+  refund_rejected: "رد بازگشت وجه",
+  escrow_settled: "تسویه صندوق امانت",
+  escrow_release_requested: "درخواست آزادسازی وجه",
+  withdrawal_requested: "درخواست برداشت",
+  withdrawal_approved: "تایید برداشت",
+  withdrawal_rejected: "رد برداشت",
+  message_sent: "ارسال پیام",
+  ticket_created: "ثبت تیکت",
+  ticket_replied: "پاسخ تیکت",
+  login_success: "ورود موفق",
+  login_failed: "ورود ناموفق",
+  profile_updated: "به‌روزرسانی پروفایل",
+  specialist_profile_updated: "به‌روزرسانی پروفایل متخصص",
+  portfolio_item_created: "افزودن نمونه‌کار",
+  portfolio_item_deleted: "حذف نمونه‌کار",
+  bank_card_added: "افزودن کارت بانکی",
+  bank_card_deleted: "حذف کارت بانکی",
+  verification_document_uploaded: "بارگذاری مدرک احراز",
+  verification_document_approved: "تایید مدرک احراز",
+  verification_document_rejected: "رد مدرک احراز",
+  user_blocked: "مسدودسازی کاربر",
+  user_unblocked: "رفع مسدودیت",
+  conversation_cleared: "پاک کردن گفتگو",
 };
 
-export default function AuditLogPage() {
+export default function AdminAuditPage() {
+  const [logs, setLogs] = useState<ActivityRow[]>([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
 
-  const filtered = MOCK_LOGS.filter((l) => l.user.includes(search) || l.action.includes(search));
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    fetch(`/api/admin/activity-log?${params.toString()}`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d.success) setLogs(d.data || []);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [search]);
 
   return (
-    <div className="min-h-screen bg-[#09090b]">
-      <header className="bg-[#09090b]/80 backdrop-blur-xl border-b border-[#18181b] sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+    <div className="min-h-screen bg-bg">
+      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-[#a1a1aa] hover:text-[#fafafa]">
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
               <ArrowRight size={18} />
               بازگشت
             </Link>
-            <span className="text-[#52525b]">|</span>
-            <h1 className="font-bold">گزارش رویدادها</h1>
+            <span className="text-text-faint">|</span>
+            <h1 className="font-bold">گزارش حسابرسی</h1>
           </div>
         </div>
       </header>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-        <div className="mb-6">
-          <Input
-            placeholder="جستجو در رویدادها..."
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        <div className="relative max-w-sm">
+          <Search size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted" />
+          <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            icon={<Search size={18} />}
-            className="max-w-md"
+            placeholder="جستجوی عملیات یا کاربر..."
+            className="w-full bg-surface border border-border rounded-xl pr-9 pl-3 py-2 text-sm outline-none focus:border-accent"
           />
         </div>
 
-        <div className="bg-[#18181b] border border-[#27272a] rounded-3xl overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-[#27272a]">
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">کاربر</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">اقدام</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">مقدار قبلی</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">مقدار جدید</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">IP</th>
-                  <th className="text-right px-4 py-4 font-medium text-[#a1a1aa]">زمان</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((log) => {
-                  const entity = entityIcons[log.entityType] || { icon: <Shield size={14} />, color: "text-[#a1a1aa]" };
-                  return (
-                    <tr key={log.id} className="border-b border-[#27272a] hover:bg-[#1c1c1f]">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span className={entity.color}>{entity.icon}</span>
-                          <span className="font-medium">{log.user}</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">{log.action}</td>
-                      <td className="px-4 py-3 text-xs text-[#71717a] font-mono">{log.oldValue || "-"}</td>
-                      <td className="px-4 py-3 text-xs font-mono text-[#22c55e]">{log.newValue || "-"}</td>
-                      <td className="px-4 py-3 text-xs text-[#71717a] font-mono">{log.ip}</td>
-                      <td className="px-4 py-3 text-xs text-[#a1a1aa] font-mono">{log.date}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        {loading ? (
+          <div className="space-y-4">
+            {Array.from({ length: 5 }).map((_, i) => <CardSkeleton key={i} />)}
           </div>
-        </div>
-
-        <div className="mt-6">
-          <Pagination current={page} total={filtered.length} perPage={10} onChange={setPage} />
-        </div>
+        ) : logs.length === 0 ? (
+          <EmptyState
+            icon={<ScrollText size={40} />}
+            title="رویدادی یافت نشد"
+            description="فعالیت‌های مهم کاربران به صورت خودکار در این گزارش ثبت می‌شوند"
+          />
+        ) : (
+          <div className="space-y-2">
+            {logs.map((log) => (
+              <div key={log.id} className="bg-surface border border-border rounded-2xl p-4 flex items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap mb-1">
+                    <span className="font-medium text-sm">{log.userName || "کاربر"}</span>
+                    <Badge variant="default" size="sm">{log.userRole || "—"}</Badge>
+                  </div>
+                  <p className="text-xs text-text-secondary">
+                    {ACTION_LABELS[log.action] || log.action}
+                    <span className="text-text-faint font-mono mr-2" dir="ltr">
+                      {log.entityType}:{log.entityId?.slice(0, 12) || "—"}
+                    </span>
+                  </p>
+                  {log.metadata && Object.keys(log.metadata).length > 0 && (
+                    <p className="text-[10px] text-text-faint font-mono mt-1" dir="ltr">
+                      {JSON.stringify(log.metadata).slice(0, 140)}
+                    </p>
+                  )}
+                </div>
+                <div className="text-[10px] text-text-muted shrink-0 text-left" dir="ltr">
+                  <div>{formatJalaliDate(log.createdAt)}</div>
+                  <div>{formatJalaliTime(new Date(log.createdAt))}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
