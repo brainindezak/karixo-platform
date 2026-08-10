@@ -78,7 +78,8 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
       return;
     }
     session.logout();
-    router.push("/login");
+    // Mission rule: logout always lands on the public landing page.
+    router.push("/");
   };
 
   return (

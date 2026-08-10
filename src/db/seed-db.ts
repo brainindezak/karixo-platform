@@ -11,7 +11,7 @@
 // services the demo requests reference.
 
 import { db } from "./index";
-import { sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import {
   users,
   clientProfiles,
@@ -28,6 +28,12 @@ import {
   permissions,
   rolePermissions,
   userRoles,
+  reviews,
+  verificationDocuments,
+  escrows,
+  wallets,
+  payments,
+  transactions,
 } from "./schema";
 import { RBAC_DEFAULT_PERMISSIONS, RBAC_DEFAULT_ROLES } from "./rbacSeed";
 
@@ -79,6 +85,8 @@ async function main() {
       totalReviews: 128,
       completedJobs: 230,
       responseTimeMinutes: 15,
+      provinceId: "tehran",
+      cityId: "tehran-city-0",
       skills: ["تعمیر کولر گازی", "تعمیر کولر آبی", "نصب کولر", "شارژ گاز", "سرویس دوره‌ای"],
     },
     {
@@ -92,6 +100,8 @@ async function main() {
       totalReviews: 210,
       completedJobs: 560,
       responseTimeMinutes: 20,
+      provinceId: "alborz",
+      cityId: "karaj-0",
       skills: ["نظافت منزل", "نظافت اداری", "قالیشویی", "پرده‌شویی"],
     },
     {
@@ -105,6 +115,8 @@ async function main() {
       totalReviews: 95,
       completedJobs: 142,
       responseTimeMinutes: 30,
+      provinceId: "tehran",
+      cityId: "tehran-city-0",
       skills: ["تعمیر موبایل", "تعمیر لپ‌تاپ", "تعویض صفحه", "تعویض باتری"],
     },
     {
@@ -118,6 +130,8 @@ async function main() {
       totalReviews: 60,
       completedJobs: 45,
       responseTimeMinutes: 45,
+      provinceId: "tehran",
+      cityId: "tehran-city-0",
       skills: ["نقاشی ساختمان", "بازسازی", "کاغذ دیواری", "آب‌بندی"],
     },
   ];
@@ -136,6 +150,8 @@ async function main() {
         skills: sql`excluded.skills`,
         verificationStatus: sql`excluded.verification_status`,
         isAvailable: sql`excluded.is_available`,
+        provinceId: sql`excluded.province_id`,
+        cityId: sql`excluded.city_id`,
       },
     });
   console.log(`seeded ${specRows.length} specialist profiles`);
@@ -325,6 +341,225 @@ async function main() {
   ];
   await db.insert(messages).values(messageRows).onConflictDoNothing();
   console.log(`seeded ${messageRows.length} demo messages`);
+
+  // ── Review history requests (settled demo projects) ──────────────────────
+  // Each review needs its own (requestId, specialistId) pair — the reviews
+  // table enforces one review per request. These settled requests give the
+  // marketplace history without polluting open opportunities.
+  const reviewRequestRows: NewRequest[] = [
+    { id: "req_004", clientId: "cli_001", userId: "usr_client_1", categoryId: "facilities", serviceId: "svc_ac_repair", provinceId: "tehran", cityId: "tehran-city-0", title: "سرویس دوره‌ای کولر گازی", description: "سرویس کامل کولر گازی ویلا.", status: "settled", selectedSpecialistId: "spc_001", selectedOfferId: "off_006", isUrgent: false, createdAt: new Date(Date.now() - 86400000 * 5) },
+    { id: "req_005", clientId: "cli_001", userId: "usr_client_1", categoryId: "facilities", serviceId: "svc_ac_repair", provinceId: "tehran", cityId: "tehran-city-0", title: "نصب کولر گازی جدید", description: "نصب کولر گازی ۱۸۰۰۰ در منزل.", status: "settled", selectedSpecialistId: "spc_001", selectedOfferId: "off_007", isUrgent: false, createdAt: new Date(Date.now() - 86400000 * 20) },
+    { id: "req_006", clientId: "cli_001", userId: "usr_client_1", categoryId: "digital", serviceId: "svc_mobile_repair", provinceId: "tehran", cityId: "tehran-city-0", title: "تعویض باتری موبایل", description: "تعویض باتری سامسونگ.", status: "settled", selectedSpecialistId: "spc_001", selectedOfferId: "off_008", isUrgent: false, createdAt: new Date(Date.now() - 86400000 * 12) },
+    { id: "req_007", clientId: "cli_001", userId: "usr_client_1", categoryId: "digital", serviceId: "svc_mobile_repair", provinceId: "tehran", cityId: "tehran-city-0", title: "تعمیر صفحه نمایش", description: "تعویض شیشه گوشی.", status: "settled", selectedSpecialistId: "spc_001", selectedOfferId: "off_009", isUrgent: false, createdAt: new Date(Date.now() - 86400000 * 30) },
+    { id: "req_008", clientId: "cli_001", userId: "usr_client_1", categoryId: "cleaning", serviceId: "svc_home_cleaning", provinceId: "alborz", cityId: "karaj-0", title: "نظافت اداری", description: "نظافت دفتر کار.", status: "settled", selectedSpecialistId: "spc_002", selectedOfferId: "off_010", isUrgent: false, createdAt: new Date(Date.now() - 86400000 * 3) },
+    { id: "req_009", clientId: "cli_001", userId: "usr_client_1", categoryId: "cleaning", serviceId: "svc_home_cleaning", provinceId: "alborz", cityId: "karaj-0", title: "قالی‌شویی", description: "شستشوی قالی پذیرایی.", status: "settled", selectedSpecialistId: "spc_002", selectedOfferId: "off_011", isUrgent: false, createdAt: new Date(Date.now() - 86400000 * 15) },
+    { id: "req_010", clientId: "cli_001", userId: "usr_client_1", categoryId: "digital", serviceId: "svc_mobile_repair", provinceId: "tehran", cityId: "tehran-city-0", title: "تعمیر لپ‌تاپ", description: "تعویض فن لپ‌تاپ.", status: "settled", selectedSpecialistId: "spc_004", selectedOfferId: "off_012", isUrgent: false, createdAt: new Date(Date.now() - 86400000 * 4) },
+    { id: "req_011", clientId: "cli_001", userId: "usr_client_1", categoryId: "digital", serviceId: "svc_mobile_repair", provinceId: "tehran", cityId: "tehran-city-0", title: "تعویض صفحه موبایل", description: "تعویض شیشه.", status: "settled", selectedSpecialistId: "spc_004", selectedOfferId: "off_013", isUrgent: false, createdAt: new Date(Date.now() - 86400000 * 18) },
+    { id: "req_012", clientId: "cli_001", userId: "usr_client_1", categoryId: "building-repair", provinceId: "tehran", cityId: "tehran-city-0", title: "نقاشی ساختمان", description: "نقاشی یک واحد ۸۰ متری.", status: "settled", selectedSpecialistId: "spc_005", selectedOfferId: "off_014", isUrgent: false, createdAt: new Date(Date.now() - 86400000 * 6) },
+    { id: "req_013", clientId: "cli_001", userId: "usr_client_1", categoryId: "building-repair", provinceId: "tehran", cityId: "tehran-city-0", title: "کاغذ دیواری پذیرایی", description: "نصب کاغذ دیواری پذیرایی.", status: "settled", selectedSpecialistId: "spc_005", selectedOfferId: "off_015", isUrgent: false, createdAt: new Date(Date.now() - 86400000 * 25) },
+  ];
+  await db.insert(requests).values(reviewRequestRows).onConflictDoNothing();
+  const reviewOfferRows: NewOffer[] = [
+    { id: "off_006", requestId: "req_004", specialistId: "spc_001", userId: "usr_specialist_1", price: "280000", estimatedDays: 1, description: "سرویس کامل کولر گازی.", status: "accepted", createdAt: new Date(Date.now() - 86400000 * 6) },
+    { id: "off_007", requestId: "req_005", specialistId: "spc_001", userId: "usr_specialist_1", price: "1500000", estimatedDays: 2, description: "نصب کولر گازی ۱۸۰۰۰.", status: "accepted", createdAt: new Date(Date.now() - 86400000 * 21) },
+    { id: "off_008", requestId: "req_006", specialistId: "spc_001", userId: "usr_specialist_1", price: "650000", estimatedDays: 1, description: "تعویض باتری اورجینال.", status: "accepted", createdAt: new Date(Date.now() - 86400000 * 13) },
+    { id: "off_009", requestId: "req_007", specialistId: "spc_001", userId: "usr_specialist_1", price: "1200000", estimatedDays: 1, description: "تعویض شیشه گوشی.", status: "accepted", createdAt: new Date(Date.now() - 86400000 * 31) },
+    { id: "off_010", requestId: "req_008", specialistId: "spc_002", userId: "usr_spc_2", price: "900000", estimatedDays: 1, description: "نظافت کامل اداری.", status: "accepted", createdAt: new Date(Date.now() - 86400000 * 4) },
+    { id: "off_011", requestId: "req_009", specialistId: "spc_002", userId: "usr_spc_2", price: "350000", estimatedDays: 2, description: "قالی‌شویی پذیرایی.", status: "accepted", createdAt: new Date(Date.now() - 86400000 * 16) },
+    { id: "off_012", requestId: "req_010", specialistId: "spc_004", userId: "usr_spc_4", price: "750000", estimatedDays: 1, description: "تعویض فن لپ‌تاپ.", status: "accepted", createdAt: new Date(Date.now() - 86400000 * 5) },
+    { id: "off_013", requestId: "req_011", specialistId: "spc_004", userId: "usr_spc_4", price: "980000", estimatedDays: 1, description: "تعویض شیشه گوشی.", status: "accepted", createdAt: new Date(Date.now() - 86400000 * 19) },
+    { id: "off_014", requestId: "req_012", specialistId: "spc_005", userId: "usr_spc_5", price: "4500000", estimatedDays: 5, description: "نقاشی کامل واحد مسکونی.", status: "accepted", createdAt: new Date(Date.now() - 86400000 * 7) },
+    { id: "off_015", requestId: "req_013", specialistId: "spc_005", userId: "usr_spc_5", price: "1800000", estimatedDays: 2, description: "نصب کاغذ دیواری پذیرایی.", status: "accepted", createdAt: new Date(Date.now() - 86400000 * 26) },
+  ];
+  await db.insert(offers).values(reviewOfferRows).onConflictDoNothing();
+  console.log(`seeded ${reviewRequestRows.length} settled review requests + ${reviewOfferRows.length} offers`);
+
+  // ── Reviews (PostgreSQL — the reviews API reads/writes this table) ───────
+  // Seeded with ratings that average near each specialist's displayed rating,
+  // then specialist rating/totalReviews are recomputed from these rows (the
+  // DB is the single source of truth).
+  const reviewRows = [
+    // spc_001 — حسین رضایی (avg ≈ 4.7)
+    { requestId: "req_003", reviewerId: "usr_client_1", specialistId: "spc_001", rating: 5, comment: "متخصص بسیار حرفه‌ای. کار در زمان مقرر و با کیفیت بالا انجام شد. حتما دوباره سفارش می‌دم.", createdAt: new Date(Date.now() - 86400000 * 2) },
+    { requestId: "req_001", reviewerId: "usr_client_1", specialistId: "spc_001", rating: 5, comment: "سرویس کامل کولر با دقت انجام شد و گارانتی ارائه دادند.", createdAt: new Date(Date.now() - 86400000 * 5) },
+    { requestId: "req_004", reviewerId: "usr_client_1", specialistId: "spc_001", rating: 4, comment: "خدمات خوب بود، کمی دیرتر از موعد آمدند ولی در کل راضی بودم.", createdAt: new Date(Date.now() - 86400000 * 8) },
+    { requestId: "req_005", reviewerId: "usr_client_1", specialistId: "spc_001", rating: 5, comment: "تعویض صفحه نمایش با قطعه اورجینال، دقیقا همان چیزی که قول داده بودند.", createdAt: new Date(Date.now() - 86400000 * 12) },
+    { requestId: "req_006", reviewerId: "usr_client_1", specialistId: "spc_001", rating: 4, comment: "نصب کولر جدید به صورت اصولی انجام شد و محل کار را تمیز تحویل دادند.", createdAt: new Date(Date.now() - 86400000 * 20) },
+    { requestId: "req_007", reviewerId: "usr_client_1", specialistId: "spc_001", rating: 5, comment: "پاسخگویی سریع و قیمت منصفانه. قطعا به دیگران معرفی می‌کنم.", createdAt: new Date(Date.now() - 86400000 * 30) },
+    // spc_002 — مهدی کریمی (avg ≈ 4.7)
+    { requestId: "req_008", reviewerId: "usr_client_1", specialistId: "spc_002", rating: 5, comment: "تیم بسیار منظم و کاربلد. خانه من مثل روز اول شد!", createdAt: new Date(Date.now() - 86400000 * 3) },
+    { requestId: "req_009", reviewerId: "usr_client_1", specialistId: "spc_002", rating: 5, comment: "نظافت کامل و باکیفیت با مواد شوینده مناسب.", createdAt: new Date(Date.now() - 86400000 * 10) },
+    { requestId: "req_002", reviewerId: "usr_client_1", specialistId: "spc_002", rating: 4, comment: "خیلی خوب بود، فقط زمان‌بندی کمی جابه‌جا شد.", createdAt: new Date(Date.now() - 86400000 * 15) },
+    // spc_004 — امیر حسینی (avg ≈ 4.3)
+    { requestId: "req_010", reviewerId: "usr_client_1", specialistId: "spc_004", rating: 4, comment: "تعمیر موبایل سریع و با قطعه اصلی انجام شد.", createdAt: new Date(Date.now() - 86400000 * 4) },
+    { requestId: "req_011", reviewerId: "usr_client_1", specialistId: "spc_004", rating: 4, comment: "کیفیت خوب، قیمت کمی بالا بود.", createdAt: new Date(Date.now() - 86400000 * 9) },
+    { requestId: "req_002", reviewerId: "usr_client_1", specialistId: "spc_004", rating: 5, comment: "بعد از تعویض باتری، گوشی مثل روز اول شد.", createdAt: new Date(Date.now() - 86400000 * 18) },
+    // spc_005 — سعید مرادی (avg ≈ 4.3)
+    { requestId: "req_012", reviewerId: "usr_client_1", specialistId: "spc_005", rating: 4, comment: "نقاشی ساختمان با کیفیت و تمیز انجام شد.", createdAt: new Date(Date.now() - 86400000 * 6) },
+    { requestId: "req_013", reviewerId: "usr_client_1", specialistId: "spc_005", rating: 4, comment: "کار خوب، کمی طول کشید.", createdAt: new Date(Date.now() - 86400000 * 14) },
+    { requestId: "req_002", reviewerId: "usr_client_1", specialistId: "spc_005", rating: 5, comment: "کاغذ دیواری بسیار تمیز نصب شد. ممنونم.", createdAt: new Date(Date.now() - 86400000 * 25) },
+  ];
+  await db.insert(reviews).values(reviewRows).onConflictDoNothing();
+  console.log(`seeded ${reviewRows.length} reviews`);
+
+  // Recompute rating + totalReviews + trustScore from the real rows (DB truth).
+  const aggRows = await db
+    .select({
+      specialistId: reviews.specialistId,
+      avg: sql<number>`avg(${reviews.rating})`,
+      total: sql<number>`count(*)`,
+    })
+    .from(reviews)
+    .groupBy(reviews.specialistId);
+  for (const agg of aggRows) {
+    const [profile] = await db
+      .select({ completedJobs: specialistProfiles.completedJobs })
+      .from(specialistProfiles)
+      .where(eq(specialistProfiles.id, agg.specialistId))
+      .limit(1);
+    const rating = Number(agg.avg);
+    const completedJobs = profile?.completedJobs ?? 0;
+    const trustScore = Math.min(
+      100,
+      Math.round(rating * 15 + Math.min(completedJobs, 200) / 2 + Math.min(Number(agg.total), 100) / 2)
+    );
+    await db
+      .update(specialistProfiles)
+      .set({
+        rating: rating.toFixed(2),
+        totalReviews: Number(agg.total),
+        trustScore,
+      })
+      .where(eq(specialistProfiles.id, agg.specialistId));
+  }
+  console.log(`recomputed ratings + trust for ${aggRows.length} specialists`);
+
+  // ── Verification documents (spc_001 demo identity) ───────────────────────
+  // The table has no unique constraint, so insert only the missing pairs to
+  // stay idempotent across re-runs.
+  const existingDocs = await db
+    .select({ specialistId: verificationDocuments.specialistId, documentType: verificationDocuments.documentType })
+    .from(verificationDocuments)
+    .where(eq(verificationDocuments.specialistId, "spc_001"));
+  const existingDocKeys = new Set(
+    existingDocs.map((d) => `${d.specialistId}:${d.documentType}`)
+  );
+  const docRows = [
+    {
+      specialistId: "spc_001",
+      documentType: "national_card",
+      fileUrl: "/mock-storage/verification/spc_001_national_card.webp",
+      status: "approved" as const,
+      reviewedAt: new Date(Date.now() - 604800000),
+    },
+    {
+      specialistId: "spc_001",
+      documentType: "selfie",
+      fileUrl: "/mock-storage/verification/spc_001_selfie.webp",
+      status: "approved" as const,
+      reviewedAt: new Date(Date.now() - 604800000),
+    },
+  ].filter((d) => !existingDocKeys.has(`${d.specialistId}:${d.documentType}`));
+  if (docRows.length > 0) {
+    await db.insert(verificationDocuments).values(docRows);
+  }
+  console.log(`seeded ${docRows.length} new verification documents`);
+
+  // ── Escrow + wallet for the accepted demo offer (req_003 / off_005) ──────
+  // Keeps the financial center consistent: the specialist's locked balance
+  // matches the escrow record exactly.
+  const [demoPayment] = await db
+    .select({
+      id: payments.id,
+      requestId: payments.requestId,
+      amount: payments.amount,
+      commissionAmount: payments.commissionAmount,
+      settlementAmount: payments.settlementAmount,
+    })
+    .from(payments)
+    .where(eq(payments.requestId, "req_003"))
+    .limit(1);
+
+  const [existingEscrow] = await db
+    .select({ id: escrows.id })
+    .from(escrows)
+    .where(eq(escrows.requestId, "req_003"))
+    .limit(1);
+
+  if (!existingEscrow) {
+    // Resolve the ledger row for this payment (or create one so the escrow
+    // FK never points nowhere).
+    const [ledger] = demoPayment
+      ? await db
+          .select({ id: transactions.id })
+          .from(transactions)
+          .where(eq(transactions.paymentId, demoPayment.id))
+          .limit(1)
+      : [undefined];
+
+    const escrowAmount = demoPayment?.amount ?? "950000";
+    const escrowCommission = demoPayment?.commissionAmount ?? "95000";
+    const escrowSettlement = demoPayment?.settlementAmount ?? "855000";
+    const ledgerId = ledger?.id ?? (
+      await db
+        .insert(transactions)
+        .values({
+          userId: "usr_specialist_1",
+          requestId: "req_003",
+          amount: escrowAmount,
+          commissionAmount: escrowCommission,
+          settlementAmount: escrowSettlement,
+          type: "payment",
+          method: "online_gateway",
+          status: "held_in_escrow",
+          description: "پرداخت امن صندوق امانت (seed)",
+        })
+        .returning({ id: transactions.id })
+    )[0]?.id;
+
+    if (ledgerId) {
+      await db
+        .insert(escrows)
+        .values({
+          transactionId: ledgerId,
+          requestId: "req_003",
+          clientId: "cli_001",
+          specialistId: "spc_001",
+          amount: escrowAmount,
+          commissionRate: "10",
+          commissionAmount: escrowCommission,
+          settlementAmount: escrowSettlement,
+          status: "held_in_escrow",
+        })
+        .onConflictDoNothing();
+    }
+    console.log(`seeded escrow for req_003 (${escrowSettlement} held)`);
+  }
+
+  // Wallet must mirror the escrow table exactly (single source of truth):
+  // locked balance = Σ settlement amounts of held escrows for the demo
+  // specialist. Never force a number — derive it.
+  const [heldSum] = await db
+    .select({ value: sql<number>`coalesce(sum(${escrows.settlementAmount}), 0)` })
+    .from(escrows)
+    .innerJoin(specialistProfiles, eq(escrows.specialistId, specialistProfiles.id))
+    .where(
+      eq(specialistProfiles.userId, "usr_specialist_1") &&
+        inArray(escrows.status, ["held_in_escrow", "service_completed", "release_requested"])
+    );
+  await db
+    .insert(wallets)
+    .values({
+      id: "wal_usr_specialist_1",
+      userId: "usr_specialist_1",
+      availableBalance: "0",
+      lockedBalance: String(heldSum?.value ?? 0),
+    })
+    .onConflictDoUpdate({
+      target: wallets.userId,
+      set: { lockedBalance: String(heldSum?.value ?? 0) },
+    });
+  console.log(`wallet synced: locked = ${heldSum?.value ?? 0}`);
 
   // ── Enterprise RBAC: bootstrap roles + permissions, then grant demo users ──
   // The admin panel normally bootstraps these lazily; seeding them makes the

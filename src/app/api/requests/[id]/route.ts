@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { requests } from "@/db/schema";
-import { fetchRequestDetail, requireCallerUser } from "../../_lib/slice";
+import { requests, offers } from "@/db/schema";
+import {
+  fetchRequestDetail,
+  getSpecialistProfileForUser,
+  requireCallerUser,
+} from "../../_lib/slice";
 
 // Statuses a specialist may read from the marketplace.
 const PUBLIC_MARKETPLACE_STATUSES = ["waiting_for_offers", "offers_received"];
@@ -35,10 +39,28 @@ export async function GET(
     );
   }
   if (role === "specialist" && !PUBLIC_MARKETPLACE_STATUSES.includes(request.status)) {
-    return NextResponse.json(
-      { error: "FORBIDDEN", message: "این درخواست دیگر در بازار آزاد نیست" },
-      { status: 403 }
-    );
+    // A specialist may still view a request they have an offer on (accepted
+    // projects, pending follow-ups, settled history) — scoped to their own
+    // offers only.
+    const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
+    const [ownOffer] = profile
+      ? await db
+          .select({ id: offers.id })
+          .from(offers)
+          .where(
+            and(
+              eq(offers.requestId, id),
+              eq(offers.specialistId, profile.id)
+            )
+          )
+          .limit(1)
+      : [undefined];
+    if (!ownOffer) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: "این درخواست دیگر در بازار آزاد نیست" },
+        { status: 403 }
+      );
+    }
   }
 
   return NextResponse.json({ success: true, data: request });

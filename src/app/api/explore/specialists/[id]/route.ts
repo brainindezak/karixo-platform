@@ -1,12 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq, sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { specialistProfiles, users, reviews } from "@/db/schema";
+import {
+  specialistProfiles,
+  users,
+  reviews,
+  specialistPortfolio,
+  verificationDocuments,
+} from "@/db/schema";
 
 // ─── KARIXO PUBLIC SPECIALIST PROFILE ──────────────────────────────────────
 // Professional marketplace profile for a specialist. Public data only:
-// identity, headline, bio, skills, performance, derived trust score and a
-// pricing preview (base price). Never exposes contact details.
+// identity, headline, bio, skills, performance, derived trust score, pricing
+// (min project price + hourly rate), portfolio and recent reviews.
+// Never exposes contact details.
 
 export async function GET(
   _req: NextRequest,
@@ -29,8 +36,11 @@ export async function GET(
       skills: specialistProfiles.skills,
       isAvailable: specialistProfiles.isAvailable,
       verificationStatus: specialistProfiles.verificationStatus,
-      basePrice: sql<number | null>`null`, // reserved for pricing preview
-      commissionRate: specialistProfiles.commissionRate,
+      minProjectPrice: specialistProfiles.minProjectPrice,
+      hourlyRate: specialistProfiles.hourlyRate,
+      workHours: specialistProfiles.workHours,
+      workHistory: specialistProfiles.workHistory,
+      trustScore: specialistProfiles.trustScore,
     })
     .from(specialistProfiles)
     .innerJoin(users, eq(specialistProfiles.userId, users.id))
@@ -50,22 +60,43 @@ export async function GET(
       id: reviews.id,
       rating: reviews.rating,
       comment: reviews.comment,
+      reviewerFirstName: users.firstName,
+      reviewerLastName: users.lastName,
       createdAt: reviews.createdAt,
     })
     .from(reviews)
+    .leftJoin(users, eq(reviews.reviewerId, users.id))
     .where(eq(reviews.specialistId, id))
     .orderBy(sql`created_at desc`)
     .limit(10);
 
+  // Public portfolio items.
+  const portfolioRows = await db
+    .select()
+    .from(specialistPortfolio)
+    .where(eq(specialistPortfolio.specialistId, id))
+    .orderBy(desc(specialistPortfolio.createdAt))
+    .limit(20);
+
+  // Approved certification count (public trust signal).
+  const [certCount] = await db
+    .select({ value: sql<number>`count(*)` })
+    .from(verificationDocuments)
+    .where(
+      sql`${verificationDocuments.specialistId} = ${id} and ${verificationDocuments.status} = 'approved' and ${verificationDocuments.documentType} in ('certificate', 'license')`
+    );
+
   const rating = row.rating == null ? null : Number(row.rating);
-  const trustScore = Math.min(
-    100,
-    Math.round(
-      (rating ?? 0) * 15 +
-        Math.min(row.completedJobs, 200) / 2 +
-        Math.min(row.totalReviews, 100) / 2
-    )
-  );
+  const trustScore =
+    row.trustScore ??
+    Math.min(
+      100,
+      Math.round(
+        (rating ?? 0) * 15 +
+          Math.min(row.completedJobs, 200) / 2 +
+          Math.min(row.totalReviews, 100) / 2
+      )
+    );
 
   return NextResponse.json({
     success: true,
@@ -83,14 +114,24 @@ export async function GET(
       isAvailable: row.isAvailable,
       isVerified: row.verificationStatus === "approved",
       trustScore,
-      // Pricing preview (public). basePrice is reserved — the specialist
-      // registry has it, the DB column can be wired later.
-      startingPrice: null,
-      hourlyRate: null,
+      // Pricing preview (public).
+      startingPrice: row.minProjectPrice == null ? null : Number(row.minProjectPrice),
+      hourlyRate: row.hourlyRate == null ? null : Number(row.hourlyRate),
+      workHours: row.workHours,
+      certificationsCount: Number(certCount?.value ?? 0),
+      portfolio: portfolioRows.map((p) => ({
+        id: p.id,
+        title: p.title,
+        description: p.description,
+        imageUrl: p.imageUrl,
+        projectDate: p.projectDate?.toISOString() ?? null,
+      })),
       reviews: reviewRows.map((r) => ({
         id: r.id,
         rating: r.rating,
         comment: r.comment,
+        reviewerName:
+          `${r.reviewerFirstName ?? ""} ${r.reviewerLastName ?? ""}`.trim() || null,
         createdAt: r.createdAt.toISOString(),
       })),
     },

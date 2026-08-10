@@ -55,6 +55,7 @@ export const offerStatusEnum = pgEnum("offer_status", [
   "accepted",
   "rejected",
   "withdrawn",
+  "expired",
 ]);
 
 export const paymentStatusEnum = pgEnum("payment_status", [
@@ -200,6 +201,22 @@ export const specialistProfiles = pgTable("specialist_profiles", {
   isAvailable: boolean("is_available").notNull().default(true),
   commissionRate: decimal("commission_rate", { precision: 5, scale: 2 }),
   maxTravelDistance: integer("max_travel_distance"),
+  // Professional pricing (Toman).
+  minProjectPrice: decimal("min_project_price", { precision: 15, scale: 2 }),
+  hourlyRate: decimal("hourly_rate", { precision: 15, scale: 2 }),
+  // Working hours availability: e.g. { days: ["saturday", ...], start: "09:00", end: "18:00" }.
+  workHours: jsonb("work_hours").$type<{
+    days: string[];
+    start: string;
+    end: string;
+  } | null>(),
+  // Previous work history entries: { title, period, description }[].
+  workHistory: jsonb("work_history")
+    .$type<Array<{ title: string; period: string; description: string }>>()
+    .notNull()
+    .default([]),
+  // Derived trust score (0-100), recomputed server-side on profile updates.
+  trustScore: integer("trust_score").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -633,6 +650,107 @@ export const settlements = pgTable("settlements", {
     .defaultNow(),
 });
 
+// ─── SPECIALIST PORTFOLIO ───────────────────────────────────────────────────
+// Professional portfolio items (images + description + category + date).
+// Created by the specialist through the profile management API.
+
+export const specialistPortfolio = pgTable(
+  "specialist_portfolio",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    specialistId: text("specialist_id")
+      .notNull()
+      .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+    title: varchar("title", { length: 200 }).notNull(),
+    description: text("description"),
+    categoryId: text("category_id").references(() => categories.id),
+    imageUrl: text("image_url"),
+    projectDate: timestamp("project_date", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_portfolio_specialist_id").on(table.specialistId),
+  ]
+);
+
+// ─── SPECIALIST BANK CARDS ──────────────────────────────────────────────────
+// Withdrawal destination cards. Only the masked PAN + a SHA-256 hash of the
+// full PAN are stored (the raw PAN is never persisted, mirroring the session
+// token-hash pattern). Cards are verified through the bank service (mock
+// provider today; real bank lookup later) before they become withdrawal
+// destinations.
+
+export const specialistBankCards = pgTable(
+  "specialist_bank_cards",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    specialistId: text("specialist_id")
+      .notNull()
+      .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+    bankName: varchar("bank_name", { length: 100 }).notNull(),
+    cardHolderName: varchar("card_holder_name", { length: 150 }).notNull(),
+    maskedPan: varchar("masked_pan", { length: 20 }).notNull(),
+    panHash: varchar("pan_hash", { length: 64 }).notNull(),
+    iban: varchar("iban", { length: 34 }).notNull(),
+    verificationStatus: verificationStatusEnum("verification_status")
+      .notNull()
+      .default("pending"),
+    isDefault: boolean("is_default").notNull().default(false),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_bank_cards_specialist_pan_unique").on(
+      table.specialistId,
+      table.panHash
+    ),
+    index("idx_bank_cards_specialist_id").on(table.specialistId),
+  ]
+);
+
+// ─── USER BLOCKS (CHAT SAFETY) ──────────────────────────────────────────────
+// One-directional block: blockerId can no longer receive messages from
+// blockedId (and vice versa, the block applies to the pair). Chat send is
+// rejected while a block exists in either direction.
+
+export const userBlocks = pgTable(
+  "user_blocks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    blockerId: text("blocker_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    blockedId: text("blocked_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id").references(
+      () => conversations.id,
+      { onDelete: "cascade" }
+    ),
+    reason: varchar("reason", { length: 200 }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_user_blocks_pair_unique").on(
+      table.blockerId,
+      table.blockedId
+    ),
+    index("idx_user_blocks_blocked_id").on(table.blockedId),
+  ]
+);
+
 // ─── REVIEWS ────────────────────────────────────────────────────────────────
 
 export const reviews = pgTable(
@@ -947,8 +1065,49 @@ export const specialistProfilesRelations = relations(
     reviews: many(reviews),
     verificationDocuments: many(verificationDocuments),
     settlements: many(settlements),
+    portfolio: many(specialistPortfolio),
+    bankCards: many(specialistBankCards),
   })
 );
+
+export const specialistPortfolioRelations = relations(
+  specialistPortfolio,
+  ({ one }) => ({
+    specialist: one(specialistProfiles, {
+      fields: [specialistPortfolio.specialistId],
+      references: [specialistProfiles.id],
+    }),
+    category: one(categories, {
+      fields: [specialistPortfolio.categoryId],
+      references: [categories.id],
+    }),
+  })
+);
+
+export const specialistBankCardsRelations = relations(
+  specialistBankCards,
+  ({ one }) => ({
+    specialist: one(specialistProfiles, {
+      fields: [specialistBankCards.specialistId],
+      references: [specialistProfiles.id],
+    }),
+  })
+);
+
+export const userBlocksRelations = relations(userBlocks, ({ one }) => ({
+  blocker: one(users, {
+    fields: [userBlocks.blockerId],
+    references: [users.id],
+  }),
+  blocked: one(users, {
+    fields: [userBlocks.blockedId],
+    references: [users.id],
+  }),
+  conversation: one(conversations, {
+    fields: [userBlocks.conversationId],
+    references: [conversations.id],
+  }),
+}));
 
 export const provincesRelations = relations(provinces, ({ many }) => ({
   cities: many(cities),

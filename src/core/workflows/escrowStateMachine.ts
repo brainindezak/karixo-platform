@@ -64,7 +64,10 @@ export const escrowTransitions: Record<EscrowAction, EscrowTransition> = {
     message: "خدمات تکمیل شد",
   },
   request_release: {
-    from: ["service_completed"],
+    // held_in_escrow covers the KARIXO flow, where the escrow row stays in
+    // held_in_escrow through service completion (the release request is the
+    // moment the funds start moving).
+    from: ["service_completed", "held_in_escrow"],
     to: "release_requested",
     permission: "settlement.request",
     roles: ["specialist", "financial_manager", "admin", "super_admin"],

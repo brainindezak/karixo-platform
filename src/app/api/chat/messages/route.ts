@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { asc, eq, or } from "drizzle-orm";
+import { and, asc, eq, or } from "drizzle-orm";
 import { db } from "@/db";
-import { conversations, messages, specialistProfiles } from "@/db/schema";
+import { conversations, messages, specialistProfiles, userBlocks } from "@/db/schema";
 import { requireCallerUser } from "../../_lib/slice";
 import { createNotification } from "../../_lib/notify";
 import { logActivity } from "../../_lib/activity";
@@ -10,6 +10,8 @@ export interface MessageOutput {
   id: string;
   senderId: string;
   content: string;
+  attachmentUrl: string | null;
+  attachmentType: string | null;
   createdAt: string;
   isRead: boolean;
 }
@@ -88,6 +90,8 @@ export async function GET(req: NextRequest) {
       id: m.id,
       senderId: m.senderId,
       content: m.content ?? "",
+      attachmentUrl: m.attachmentUrl,
+      attachmentType: m.attachmentType,
       createdAt: m.createdAt.toISOString(),
       isRead: m.isRead,
     })),
@@ -141,6 +145,41 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Block enforcement: a block in EITHER direction freezes the channel.
+    const counterpartUserId = await getCounterpartUserId(conv.id, auth.callerUser.user.id);
+    if (counterpartUserId) {
+      const [blocked] = await db
+        .select({ id: userBlocks.id })
+        .from(userBlocks)
+        .where(
+          or(
+            and(
+              eq(userBlocks.blockerId, auth.callerUser.user.id),
+              eq(userBlocks.blockedId, counterpartUserId)
+            ),
+            and(
+              eq(userBlocks.blockerId, counterpartUserId),
+              eq(userBlocks.blockedId, auth.callerUser.user.id)
+            )
+          )
+        )
+        .limit(1);
+      if (blocked) {
+        return NextResponse.json(
+          { error: "CONVERSATION_BLOCKED", message: "این گفتگو مسدود شده است و امکان ارسال پیام وجود ندارد" },
+          { status: 403 }
+        );
+      }
+    }
+
+    // Optional attachment metadata (URLs from the global upload endpoint).
+    const attachmentUrl = body.attachmentUrl
+      ? String(body.attachmentUrl).trim().slice(0, 500)
+      : null;
+    const attachmentType = body.attachmentType
+      ? String(body.attachmentType).trim().slice(0, 50)
+      : null;
+
     const now = new Date();
     const [msg] = await db
       .insert(messages)
@@ -150,25 +189,32 @@ export async function POST(req: NextRequest) {
         // never trusted.
         senderId: auth.callerUser.user.id,
         content,
-        messageType: "text",
+        messageType: attachmentUrl ? "attachment" : "text",
+        attachmentUrl,
+        attachmentType,
         createdAt: now,
       })
       .returning();
 
     // Update the conversation preview.
+    const preview = attachmentUrl
+      ? attachmentType?.startsWith("image/")
+        ? "[تصویر]"
+        : "[فایل]"
+      : content.slice(0, 120);
     await db
       .update(conversations)
-      .set({ lastMessagePreview: content.slice(0, 120), lastMessageAt: now, updatedAt: now })
+      .set({ lastMessagePreview: preview, lastMessageAt: now, updatedAt: now })
       .where(eq(conversations.id, conv.id));
 
     // Notify the counterpart + activity log (non-fatal).
-    const counterpart = await getCounterpartUserId(conv.id, auth.callerUser.user.id);
+    const counterpart = counterpartUserId;
     if (counterpart && counterpart !== auth.callerUser.user.id) {
       await createNotification({
         userId: counterpart,
         type: "chat",
         title: "پیام جدید دارید",
-        body: content.slice(0, 100),
+        body: preview.slice(0, 100),
         link: "/chat",
       });
     }
@@ -177,7 +223,7 @@ export async function POST(req: NextRequest) {
       action: "message_sent",
       entityType: "conversation",
       entityId: conv.id,
-      metadata: { conversationId: conv.id },
+      metadata: { conversationId: conv.id, attachment: Boolean(attachmentUrl) },
     });
 
     return NextResponse.json({
@@ -186,6 +232,8 @@ export async function POST(req: NextRequest) {
         id: msg.id,
         senderId: msg.senderId,
         content: msg.content ?? "",
+        attachmentUrl: msg.attachmentUrl,
+        attachmentType: msg.attachmentType,
         createdAt: msg.createdAt.toISOString(),
         isRead: msg.isRead,
       } satisfies MessageOutput,

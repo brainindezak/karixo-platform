@@ -1,0 +1,530 @@
+// ─── KARIXO SPECIALIST DB SLICE HELPERS ────────────────────────────────────
+// Shared query + serialization layer for the PostgreSQL-backed Specialist
+// vertical slice (profile, portfolio, bank cards, earnings, withdrawals).
+//
+// Identity rules (same guarantees as the request/offer slice):
+//   - the caller is resolved against the `users` table (never client input)
+//   - the specialist profile is resolved from the session's user id
+//   - wallet balances are only read here; mutations go through walletService
+//   - financial figures are computed from escrows/transactions/settlements —
+//     never from client-supplied numbers
+
+import { and, count, desc, eq, inArray } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  users,
+  specialistProfiles,
+  requests,
+  offers,
+  escrows,
+  settlements,
+  specialistPortfolio,
+  specialistBankCards,
+  verificationDocuments,
+  clientProfiles,
+  categories,
+  provinces,
+  cities,
+} from "@/db/schema";
+import { walletService } from "@/services/wallet/wallet-service";
+import type { CallerUser } from "./slice";
+
+// ─── Trust score ────────────────────────────────────────────────────────────
+
+/** Same formula as the public explore API (rating + jobs + reviews). */
+export function computeTrustScore(
+  rating: number,
+  completedJobs: number,
+  totalReviews: number
+): number {
+  return Math.min(
+    100,
+    Math.round(
+      rating * 15 + Math.min(completedJobs, 200) / 2 + Math.min(totalReviews, 100) / 2
+    )
+  );
+}
+
+// ─── Context resolution ─────────────────────────────────────────────────────
+
+export interface SpecialistContext {
+  profile: typeof specialistProfiles.$inferSelect;
+  user: typeof users.$inferSelect;
+}
+
+/** Resolves the caller's specialist profile + user row (or null). */
+export async function getSpecialistContext(
+  callerUser: CallerUser
+): Promise<SpecialistContext | null> {
+  const [profile] = await db
+    .select()
+    .from(specialistProfiles)
+    .where(eq(specialistProfiles.userId, callerUser.user.id))
+    .limit(1);
+  if (!profile) return null;
+  return { profile, user: callerUser.user };
+}
+
+// ─── Offer expiry ───────────────────────────────────────────────────────────
+
+/** Statuses that mean a request is no longer open for new offers. */
+export const CLOSED_FOR_OFFERS = [
+  "specialist_selected",
+  "waiting_payment",
+  "payment_confirmed",
+  "contact_unlocked",
+  "service_started",
+  "service_completed",
+  "customer_confirmed",
+  "waiting_settlement",
+  "settled",
+  "disputed",
+  "cancelled",
+];
+
+/**
+ * Lazily marks a specialist's pending offers as `expired` when their request
+ * has left the marketplace (another specialist selected / cancelled / …).
+ * Read-time derivation keeps the DB truthful without a background job.
+ */
+export async function expireStaleOffers(specialistProfileId: string): Promise<void> {
+  const stale = await db
+    .select({ id: offers.id })
+    .from(offers)
+    .innerJoin(requests, eq(offers.requestId, requests.id))
+    .where(
+      and(
+        eq(offers.specialistId, specialistProfileId),
+        eq(offers.status, "pending"),
+        inArray(requests.status, CLOSED_FOR_OFFERS as never[])
+      )
+    );
+  if (stale.length === 0) return;
+  for (const row of stale) {
+    await db
+      .update(offers)
+      .set({ status: "expired", updatedAt: new Date() })
+      .where(eq(offers.id, row.id));
+  }
+}
+
+// ─── Profile serialization ──────────────────────────────────────────────────
+
+export interface SpecialistProfileOutput {
+  id: string;
+  firstName: string | null;
+  lastName: string | null;
+  avatarUrl: string | null;
+  phone: string | null;
+  bio: string | null;
+  skills: string[];
+  experienceYears: number;
+  minProjectPrice: number | null;
+  hourlyRate: number | null;
+  workHours: { days: string[]; start: string; end: string } | null;
+  workHistory: Array<{ title: string; period: string; description: string }>;
+  isAvailable: boolean;
+  verificationStatus: string;
+  rating: number;
+  totalReviews: number;
+  completedJobs: number;
+  responseTimeMinutes: number | null;
+  trustScore: number;
+  provinceId: string | null;
+  provinceName: string | null;
+  cityId: string | null;
+  cityName: string | null;
+  address: string | null;
+  maxTravelDistance: number | null;
+  createdAt: string;
+  // Stats derived live from the DB.
+  stats: {
+    offersCount: number;
+    pendingOffers: number;
+    acceptedOffers: number;
+    activeProjects: number;
+  };
+  portfolio: Array<{
+    id: string;
+    title: string;
+    description: string | null;
+    categoryId: string | null;
+    categoryName: string | null;
+    imageUrl: string | null;
+    projectDate: string | null;
+    createdAt: string;
+  }>;
+  documents: Array<{
+    id: string;
+    documentType: string;
+    fileUrl: string;
+    status: string;
+    reviewNote: string | null;
+    createdAt: string;
+  }>;
+  bankCards: Array<{
+    id: string;
+    bankName: string;
+    cardHolderName: string;
+    maskedPan: string;
+    iban: string;
+    verificationStatus: string;
+    isDefault: boolean;
+    verifiedAt: string | null;
+    createdAt: string;
+  }>;
+}
+
+export async function fetchSpecialistProfile(
+  ctx: SpecialistContext
+): Promise<SpecialistProfileOutput> {
+  const { profile, user } = ctx;
+
+  const [geo] = await db
+    .select({
+      provinceName: provinces.name,
+      cityName: cities.name,
+    })
+    .from(specialistProfiles)
+    .leftJoin(provinces, eq(specialistProfiles.provinceId, provinces.id))
+    .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
+    .where(eq(specialistProfiles.id, profile.id))
+    .limit(1);
+
+  const [portfolioRows, docRows, cardRows] = await Promise.all([
+    db
+      .select({
+        item: specialistPortfolio,
+        categoryName: categories.name,
+      })
+      .from(specialistPortfolio)
+      .leftJoin(categories, eq(specialistPortfolio.categoryId, categories.id))
+      .where(eq(specialistPortfolio.specialistId, profile.id))
+      .orderBy(desc(specialistPortfolio.createdAt)),
+    db
+      .select()
+      .from(verificationDocuments)
+      .where(eq(verificationDocuments.specialistId, profile.id))
+      .orderBy(desc(verificationDocuments.createdAt)),
+    db
+      .select()
+      .from(specialistBankCards)
+      .where(eq(specialistBankCards.specialistId, profile.id))
+      .orderBy(desc(specialistBankCards.isDefault), desc(specialistBankCards.createdAt)),
+  ]);
+
+  // Live offer stats.
+  const [offersCountRow, pendingRow, acceptedRow] = await Promise.all([
+    db
+      .select({ value: count() })
+      .from(offers)
+      .where(eq(offers.specialistId, profile.id)),
+    db
+      .select({ value: count() })
+      .from(offers)
+      .where(and(eq(offers.specialistId, profile.id), eq(offers.status, "pending"))),
+    db
+      .select({ value: count() })
+      .from(offers)
+      .where(and(eq(offers.specialistId, profile.id), eq(offers.status, "accepted"))),
+  ]);
+
+  // Active projects = accepted offers whose request is still in progress.
+  const activeRows = await db
+    .select({ id: requests.id })
+    .from(offers)
+    .innerJoin(requests, eq(offers.requestId, requests.id))
+    .where(
+      and(
+        eq(offers.specialistId, profile.id),
+        eq(offers.status, "accepted"),
+        inArray(requests.status, [
+          "specialist_selected",
+          "waiting_payment",
+          "payment_confirmed",
+          "contact_unlocked",
+          "service_started",
+          "service_completed",
+          "customer_confirmed",
+          "waiting_settlement",
+        ])
+      )
+    );
+
+  return {
+    id: profile.id,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    avatarUrl: user.avatarUrl,
+    phone: user.phone,
+    bio: profile.bio,
+    skills: profile.skills,
+    experienceYears: profile.experienceYears,
+    minProjectPrice: profile.minProjectPrice == null ? null : Number(profile.minProjectPrice),
+    hourlyRate: profile.hourlyRate == null ? null : Number(profile.hourlyRate),
+    workHours: profile.workHours,
+    workHistory: profile.workHistory,
+    isAvailable: profile.isAvailable,
+    verificationStatus: profile.verificationStatus,
+    rating: Number(profile.rating),
+    totalReviews: profile.totalReviews,
+    completedJobs: profile.completedJobs,
+    responseTimeMinutes: profile.responseTimeMinutes,
+    trustScore: profile.trustScore,
+    provinceId: profile.provinceId,
+    provinceName: geo?.provinceName ?? null,
+    cityId: profile.cityId,
+    cityName: geo?.cityName ?? null,
+    address: profile.address,
+    maxTravelDistance: profile.maxTravelDistance,
+    createdAt: profile.createdAt.toISOString(),
+    stats: {
+      offersCount: Number(offersCountRow[0]?.value ?? 0),
+      pendingOffers: Number(pendingRow[0]?.value ?? 0),
+      acceptedOffers: Number(acceptedRow[0]?.value ?? 0),
+      activeProjects: activeRows.length,
+    },
+    portfolio: portfolioRows.map((row) => ({
+      id: row.item.id,
+      title: row.item.title,
+      description: row.item.description,
+      categoryId: row.item.categoryId,
+      categoryName: row.categoryName ?? null,
+      imageUrl: row.item.imageUrl,
+      projectDate: row.item.projectDate?.toISOString() ?? null,
+      createdAt: row.item.createdAt.toISOString(),
+    })),
+    documents: docRows.map((d) => ({
+      id: d.id,
+      documentType: d.documentType,
+      fileUrl: d.fileUrl,
+      status: d.status,
+      reviewNote: d.reviewNote,
+      createdAt: d.createdAt.toISOString(),
+    })),
+    bankCards: cardRows.map((c) => ({
+      id: c.id,
+      bankName: c.bankName,
+      cardHolderName: c.cardHolderName,
+      maskedPan: c.maskedPan,
+      iban: c.iban,
+      verificationStatus: c.verificationStatus,
+      isDefault: c.isDefault,
+      verifiedAt: c.verifiedAt?.toISOString() ?? null,
+      createdAt: c.createdAt.toISOString(),
+    })),
+  };
+}
+
+// ─── Earnings & settlement summary ──────────────────────────────────────────
+
+export interface EarningsOutput {
+  wallet: { availableBalance: number; lockedBalance: number };
+  totals: {
+    /** Net earnings (settlement amounts) across non-cancelled escrows. */
+    totalEarnings: number;
+    /** Funds still held in escrow (not yet released). */
+    escrowBalance: number;
+    /** Withdrawal requests in flight (pending/processing). */
+    pendingWithdrawals: number;
+    /** Sum of completed withdrawals. */
+    withdrawnAmount: number;
+    /** Sum of platform commission on the specialist's escrows. */
+    commissionTotal: number;
+    /** Net earnings released in the last 30 days (dashboard KPI). */
+    monthlyEarnings: number;
+  };
+  escrows: Array<{
+    id: string;
+    requestId: string;
+    requestTitle: string | null;
+    clientName: string | null;
+    amount: number;
+    commissionAmount: number;
+    settlementAmount: number;
+    status: string;
+    releasedAt: string | null;
+    createdAt: string;
+  }>;
+  withdrawals: Array<{
+    id: string;
+    amount: number;
+    status: string;
+    bankInfo: Record<string, unknown>;
+    processedAt: string | null;
+    createdAt: string;
+  }>;
+}
+
+/** Financial center for a specialist, computed from PostgreSQL only. */
+export async function fetchEarningsSummary(
+  ctx: SpecialistContext
+): Promise<EarningsOutput> {
+  const { profile } = ctx;
+
+  const escrowRows = await db
+    .select({
+      escrow: escrows,
+      requestTitle: requests.title,
+      clientFirstName: users.firstName,
+      clientLastName: users.lastName,
+    })
+    .from(escrows)
+    .innerJoin(requests, eq(escrows.requestId, requests.id))
+    .leftJoin(clientProfiles, eq(escrows.clientId, clientProfiles.id))
+    .leftJoin(users, eq(clientProfiles.userId, users.id))
+    .where(eq(escrows.specialistId, profile.id))
+    .orderBy(desc(escrows.createdAt));
+
+  const activeEscrowStatuses = [
+    "held_in_escrow",
+    "service_completed",
+    "release_requested",
+    "settled",
+  ];
+
+  const totalEarnings = escrowRows
+    .filter((r) => activeEscrowStatuses.includes(r.escrow.status))
+    .reduce((sum, r) => sum + Number(r.escrow.settlementAmount), 0);
+  const commissionTotal = escrowRows
+    .filter((r) => activeEscrowStatuses.includes(r.escrow.status))
+    .reduce((sum, r) => sum + Number(r.escrow.commissionAmount), 0);
+  const escrowBalance = escrowRows
+    .filter((r) => ["held_in_escrow", "service_completed", "release_requested"].includes(r.escrow.status))
+    .reduce((sum, r) => sum + Number(r.escrow.settlementAmount), 0);
+
+  // Released funds in the last 30 days (releasedAt set on settlement).
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
+  const monthlyEarnings = escrowRows
+    .filter(
+      (r) =>
+        r.escrow.status === "settled" &&
+        r.escrow.releasedAt &&
+        r.escrow.releasedAt >= thirtyDaysAgo
+    )
+    .reduce((sum, r) => sum + Number(r.escrow.settlementAmount), 0);
+
+  const withdrawalRows = await db
+    .select()
+    .from(settlements)
+    .where(eq(settlements.specialistId, profile.id))
+    .orderBy(desc(settlements.createdAt));
+
+  const pendingWithdrawals = withdrawalRows
+    .filter((s) => ["pending", "processing"].includes(s.status))
+    .reduce((sum, s) => sum + Number(s.amount), 0);
+  const withdrawnAmount = withdrawalRows
+    .filter((s) => s.status === "completed")
+    .reduce((sum, s) => sum + Number(s.amount), 0);
+
+  const wallet = await walletService.getBalance(ctx.user.id);
+
+  return {
+    wallet: {
+      availableBalance: wallet.availableBalance,
+      lockedBalance: wallet.lockedBalance,
+    },
+    totals: {
+      totalEarnings,
+      escrowBalance,
+      pendingWithdrawals,
+      withdrawnAmount,
+      commissionTotal,
+      monthlyEarnings,
+    },
+    escrows: escrowRows.map((r) => ({
+      id: r.escrow.id,
+      requestId: r.escrow.requestId,
+      requestTitle: r.requestTitle,
+      clientName:
+        `${r.clientFirstName ?? ""} ${r.clientLastName ?? ""}`.trim() || null,
+      amount: Number(r.escrow.amount),
+      commissionAmount: Number(r.escrow.commissionAmount),
+      settlementAmount: Number(r.escrow.settlementAmount),
+      status: r.escrow.status,
+      releasedAt: r.escrow.releasedAt?.toISOString() ?? null,
+      createdAt: r.escrow.createdAt.toISOString(),
+    })),
+    withdrawals: withdrawalRows.map((s) => ({
+      id: s.id,
+      amount: Number(s.amount),
+      status: s.status,
+      bankInfo: (s.bankInfo ?? {}) as Record<string, unknown>,
+      processedAt: s.processedAt?.toISOString() ?? null,
+      createdAt: s.createdAt.toISOString(),
+    })),
+  };
+}
+
+/** Dashboard KPI summary — one call for the whole specialist dashboard. */
+export async function fetchSpecialistSummary(
+  ctx: SpecialistContext
+): Promise<{
+  id: string;
+  name: string | null;
+  avatarUrl: string | null;
+  isAvailable: boolean;
+  verificationStatus: string;
+  rating: number;
+  totalReviews: number;
+  completedJobs: number;
+  responseTimeMinutes: number | null;
+  trustScore: number;
+  newOpportunities: number;
+  activeOffers: number;
+  activeProjects: number;
+  monthlyEarnings: number;
+  availableBalance: number;
+}> {
+  const profile = ctx.profile;
+  await expireStaleOffers(profile.id);
+
+  const earnings = await fetchEarningsSummary(ctx);
+
+  const [marketplaceCount] = await db
+    .select({ value: count() })
+    .from(requests)
+    .where(inArray(requests.status, ["waiting_for_offers", "offers_received"]));
+  const [pendingCount] = await db
+    .select({ value: count() })
+    .from(offers)
+    .where(and(eq(offers.specialistId, profile.id), eq(offers.status, "pending")));
+  const activeRows = await db
+    .select({ id: requests.id })
+    .from(offers)
+    .innerJoin(requests, eq(offers.requestId, requests.id))
+    .where(
+      and(
+        eq(offers.specialistId, profile.id),
+        eq(offers.status, "accepted"),
+        inArray(requests.status, [
+          "specialist_selected",
+          "waiting_payment",
+          "payment_confirmed",
+          "contact_unlocked",
+          "service_started",
+          "service_completed",
+          "customer_confirmed",
+          "waiting_settlement",
+        ])
+      )
+    );
+
+  return {
+    id: profile.id,
+    name: `${ctx.user.firstName ?? ""} ${ctx.user.lastName ?? ""}`.trim() || null,
+    avatarUrl: ctx.user.avatarUrl,
+    isAvailable: profile.isAvailable,
+    verificationStatus: profile.verificationStatus,
+    rating: Number(profile.rating),
+    totalReviews: profile.totalReviews,
+    completedJobs: profile.completedJobs,
+    responseTimeMinutes: profile.responseTimeMinutes,
+    trustScore: profile.trustScore,
+    newOpportunities: Number(marketplaceCount?.value ?? 0),
+    activeOffers: Number(pendingCount?.value ?? 0),
+    activeProjects: activeRows.length,
+    monthlyEarnings: earnings.totals.monthlyEarnings,
+    availableBalance: earnings.wallet.availableBalance,
+  };
+}

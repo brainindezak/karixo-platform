@@ -102,7 +102,8 @@ export default function AdminDashboard() {
 
   const handleLogout = () => {
     session.logout();
-    router.push("/login");
+    // Mission rule: logout always lands on the public landing page.
+    router.push("/");
   };
   const [data, setData] = useState<DashboardData | null>(null);
 

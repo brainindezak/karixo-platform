@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, count, desc, eq, ne, or } from "drizzle-orm";
 import { db } from "@/db";
-import { conversations, messages, requests, specialistProfiles, users } from "@/db/schema";
+import { conversations, messages, requests, specialistProfiles, users, userBlocks } from "@/db/schema";
 import { requireCallerUser } from "../../_lib/slice";
 
 export interface ConversationOutput {
@@ -10,12 +10,33 @@ export interface ConversationOutput {
   participantName: string;
   participantRole: string;
   participantAvatar: string | null;
+  /** The counterpart's platform user id (for profile links / blocking). */
+  counterpartUserId: string | null;
+  /** The counterpart's specialist profile id (when they are a specialist). */
+  counterpartProfileId: string | null;
+  /** Contact is revealed once the request payment is confirmed. */
+  contactUnlocked: boolean;
+  /** Counterpart phone — only when contactUnlocked. */
+  counterpartPhone: string | null;
+  isBlocked: boolean;
   lastMessagePreview: string | null;
   lastMessageAt: string | null;
   unreadCount: number;
   relatedRequestId: string | null;
   relatedRequestTitle: string | null;
+  relatedRequestStatus: string | null;
 }
+
+/** Statuses where contact info is revealed to both parties. */
+export const CONTACT_UNLOCKED_STATUSES = [
+  "payment_confirmed",
+  "contact_unlocked",
+  "service_started",
+  "service_completed",
+  "customer_confirmed",
+  "waiting_settlement",
+  "settled",
+];
 
 /** Conversations the caller belongs to, serialized to the UI contract. */
 export async function getConversationsForCaller(userId: string, role: string) {
@@ -35,6 +56,7 @@ export async function getConversationsForCaller(userId: string, role: string) {
     .select({
       conversation: conversations,
       requestTitle: requests.title,
+      requestStatus: requests.status,
     })
     .from(conversations)
     .leftJoin(requests, eq(conversations.requestId, requests.id))
@@ -56,12 +78,13 @@ export async function getConversationsForCaller(userId: string, role: string) {
     .groupBy(messages.conversationId);
   const unreadByConv = new Map(unreadRows.map((r) => [r.conversationId, Number(r.value)]));
 
-  // Resolve display names: customer (users by id) + specialist (profile → user).
+  // Resolve display names + phones: customer (users by id) + specialist
+  // (profile → user).
   const customerIds = [...new Set(convRows.map((r) => r.conversation.customerId).filter(Boolean))];
-  const customerUsers = new Map<string, { firstName: string | null; lastName: string | null }>();
+  const customerUsers = new Map<string, { firstName: string | null; lastName: string | null; phone: string | null }>();
   if (customerIds.length > 0) {
     const rows = await db
-      .select({ id: users.id, firstName: users.firstName, lastName: users.lastName })
+      .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, phone: users.phone })
       .from(users)
       .where(
         or(...customerIds.map((id) => eq(users.id, id as string)))
@@ -70,13 +93,15 @@ export async function getConversationsForCaller(userId: string, role: string) {
   }
 
   const profileIds = [...new Set(convRows.map((r) => r.conversation.specialistId).filter(Boolean))];
-  const specialistUsers = new Map<string, { firstName: string | null; lastName: string | null }>();
+  const specialistUsers = new Map<string, { firstName: string | null; lastName: string | null; phone: string | null; userId: string | null }>();
   if (profileIds.length > 0) {
     const rows = await db
       .select({
         profileId: specialistProfiles.id,
         firstName: users.firstName,
         lastName: users.lastName,
+        phone: users.phone,
+        userId: users.id,
       })
       .from(specialistProfiles)
       .innerJoin(users, eq(specialistProfiles.userId, users.id))
@@ -86,15 +111,40 @@ export async function getConversationsForCaller(userId: string, role: string) {
     rows.forEach((s) => specialistUsers.set(s.profileId, s));
   }
 
+  // Block map: (blockerId, blockedId) pairs touching this caller.
+  const blockedPairs = new Set<string>();
+  const blockRows = await db
+    .select({ blockerId: userBlocks.blockerId, blockedId: userBlocks.blockedId })
+    .from(userBlocks)
+    .where(or(eq(userBlocks.blockerId, userId), eq(userBlocks.blockedId, userId)));
+  blockRows.forEach((b) => blockedPairs.add(`${b.blockerId}:${b.blockedId}`));
+
   return convRows.map((row): ConversationOutput => {
     const conv = row.conversation;
     const isCustomer = conv.customerId === userId;
     const specialistUser = conv.specialistId
-      ? specialistUsers.get(conv.specialistId) ?? { firstName: null, lastName: null }
-      : { firstName: null, lastName: null };
+      ? specialistUsers.get(conv.specialistId) ?? { firstName: null, lastName: null, phone: null, userId: null }
+      : { firstName: null, lastName: null, phone: null, userId: null };
     const customerUser = conv.customerId
-      ? customerUsers.get(conv.customerId) ?? { firstName: null, lastName: null }
-      : { firstName: null, lastName: null };
+      ? customerUsers.get(conv.customerId) ?? { firstName: null, lastName: null, phone: null }
+      : { firstName: null, lastName: null, phone: null };
+
+    const counterpartUserId = isCustomer ? specialistUser.userId : conv.customerId;
+    const counterpartProfileId = isCustomer ? conv.specialistId : null;
+
+    const contactUnlocked =
+      row.requestStatus != null && CONTACT_UNLOCKED_STATUSES.includes(row.requestStatus);
+    const counterpartPhone = contactUnlocked
+      ? isCustomer
+        ? specialistUser.phone
+        : customerUser.phone
+      : null;
+
+    const isBlocked = Boolean(
+      counterpartUserId &&
+        (blockedPairs.has(`${userId}:${counterpartUserId}`) ||
+          blockedPairs.has(`${counterpartUserId}:${userId}`))
+    );
 
     const participantName = isCustomer
       ? `${specialistUser.firstName ?? ""} ${specialistUser.lastName ?? ""}`.trim() || "متخصص"
@@ -107,11 +157,17 @@ export async function getConversationsForCaller(userId: string, role: string) {
       participantName,
       participantRole,
       participantAvatar: null,
+      counterpartUserId,
+      counterpartProfileId,
+      contactUnlocked,
+      counterpartPhone,
+      isBlocked,
       lastMessagePreview: conv.lastMessagePreview,
       lastMessageAt: conv.lastMessageAt?.toISOString() ?? null,
       unreadCount: unreadByConv.get(conv.id) ?? 0,
       relatedRequestId: conv.requestId,
       relatedRequestTitle: row.requestTitle ?? null,
+      relatedRequestStatus: row.requestStatus ?? null,
     };
   });
 }

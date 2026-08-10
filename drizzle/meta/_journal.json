@@ -57,6 +57,13 @@
       "when": 1786380255519,
       "tag": "0007_customer_confirmed_status",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1786381183186,
+      "tag": "0008_specialist_role_pro",
+      "breakpoints": true
     }
   ]
 }

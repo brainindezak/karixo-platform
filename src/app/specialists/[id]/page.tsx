@@ -11,6 +11,14 @@ import { Avatar } from "@/components/ui/Avatar";
 import { FavoriteButton } from "@/components/ui/FavoriteButton";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
 
+interface PortfolioItem {
+  id: string;
+  title: string;
+  description: string | null;
+  imageUrl: string | null;
+  projectDate: string | null;
+}
+
 interface Specialist {
   id: string;
   name: string;
@@ -29,6 +37,9 @@ interface Specialist {
   responseTimeMinutes: number | null;
   startingPrice: number | null;
   hourlyRate: number | null;
+  workHours: { days: string[]; start: string; end: string } | null;
+  certificationsCount: number;
+  portfolio: PortfolioItem[];
 }
 
 interface Review {
@@ -66,6 +77,9 @@ function SpecialistProfileContent({ id }: { id: string }) {
           responseTimeMinutes: d.data.responseTimeMinutes,
           startingPrice: d.data.startingPrice,
           hourlyRate: d.data.hourlyRate,
+          workHours: d.data.workHours,
+          certificationsCount: d.data.certificationsCount,
+          portfolio: d.data.portfolio || [],
         });
         setReviews(
           (d.data.reviews || []).map((r: { id: string; rating: number; comment: string | null; createdAt: string }) => ({
@@ -180,6 +194,22 @@ function SpecialistProfileContent({ id }: { id: string }) {
                     </div>
                   ))}
                 </div>
+                {(specialist.certificationsCount > 0 || specialist.workHours) && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {specialist.certificationsCount > 0 && (
+                      <Badge variant="success">
+                        <Award size={12} className="ml-1" />
+                        {specialist.certificationsCount.toLocaleString("fa-IR")} گواهینامه تایید شده
+                      </Badge>
+                    )}
+                    {specialist.workHours && (
+                      <Badge variant="default">
+                        <Clock size={12} className="ml-1" />
+                        {specialist.workHours.start} تا {specialist.workHours.end}
+                      </Badge>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -213,14 +243,31 @@ function SpecialistProfileContent({ id }: { id: string }) {
             )}
 
             {activeTab === "portfolio" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {["قبل و بعد تعمیر کولر", "سرویس دوره‌ای", "نصب کولر جدید", "تعمیر تخصصی"].map((p, i) => (
-                  <div key={p} className="bg-surface border border-border rounded-3xl overflow-hidden">
-                    <div className="h-40 bg-gradient-to-br from-accent/20 to-surface flex items-center justify-center text-5xl" aria-hidden="true">🛠</div>
-                    <div className="p-4 font-medium text-sm">{p}</div>
-                  </div>
-                ))}
-              </div>
+              specialist.portfolio.length === 0 ? (
+                <EmptyState icon={<Award size={40} />} title="نمونه‌کاری ثبت نشده است" />
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {specialist.portfolio.map((item) => (
+                    <div key={item.id} className="bg-surface border border-border rounded-3xl overflow-hidden">
+                      {item.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={item.imageUrl} alt={item.title} className="h-40 w-full object-cover" />
+                      ) : (
+                        <div className="h-40 bg-gradient-to-br from-accent/20 to-surface flex items-center justify-center text-5xl" aria-hidden="true">🛠</div>
+                      )}
+                      <div className="p-4">
+                        <div className="font-medium text-sm">{item.title}</div>
+                        {item.description && (
+                          <p className="text-xs text-text-secondary mt-1 leading-relaxed">{item.description}</p>
+                        )}
+                        {item.projectDate && (
+                          <p className="text-[10px] text-text-muted mt-1">{formatRelativeTime(item.projectDate)}</p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )
             )}
           </Tabs>
         </section>

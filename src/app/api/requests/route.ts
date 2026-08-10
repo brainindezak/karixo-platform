@@ -17,6 +17,15 @@ export async function GET(req: NextRequest) {
     status: url.searchParams.get("status") ?? undefined,
     categoryId: url.searchParams.get("categoryId") ?? undefined,
     search: url.searchParams.get("search") ?? undefined,
+    provinceId: url.searchParams.get("provinceId") ?? undefined,
+    cityId: url.searchParams.get("cityId") ?? undefined,
+    budgetMin: url.searchParams.get("budgetMin") ?? undefined,
+    budgetMax: url.searchParams.get("budgetMax") ?? undefined,
+    isUrgent: url.searchParams.get("isUrgent") ?? undefined,
+    noOffersOnly: url.searchParams.get("noOffersOnly") ?? undefined,
+    requiredTime: url.searchParams.get("requiredTime") ?? undefined,
+    recommended: url.searchParams.get("recommended") ?? undefined,
+    newOnly: url.searchParams.get("newOnly") ?? undefined,
   });
 
   return NextResponse.json({

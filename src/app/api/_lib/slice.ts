@@ -7,7 +7,8 @@
 //     (decimal → number, timestamps → ISO strings, joined names, offerCount)
 
 import { NextRequest, NextResponse } from "next/server";
-import { and, count, desc, eq, ilike, sql } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
 import {
   users,
@@ -21,6 +22,9 @@ import {
   services,
 } from "@/db/schema";
 import { getCaller, type Caller } from "./session";
+
+// Second join onto users for the request owner (customer) display name.
+const clientUsers = alias(users, "client_users");
 
 // ─── Caller resolution (DB-authoritative) ───────────────────────────────────
 
@@ -206,14 +210,37 @@ export async function fetchRequestDetail(id: string): Promise<RequestOutput | nu
   return output;
 }
 
+export interface RequestListFilters {
+  status?: string;
+  categoryId?: string;
+  search?: string;
+  // Specialist marketplace filters (role-based job search).
+  provinceId?: string;
+  cityId?: string;
+  budgetMin?: string;
+  budgetMax?: string;
+  isUrgent?: string;
+  /** Only requests with zero offers (بدون متخصص). */
+  noOffersOnly?: string;
+  /** urgent | multi_day | long_term — derived from isUrgent + preferredDate. */
+  requiredTime?: string;
+  /** For specialists: requests matching their skills/province first. */
+  recommended?: string;
+  /** Only requests created within the last 24 hours (جدید). */
+  newOnly?: string;
+}
+
 /** Requests the current user is allowed to see (client: own; else marketplace). */
 export async function fetchRequestsForCaller(
   callerUser: CallerUser,
-  filters: { status?: string; categoryId?: string; search?: string } = {}
+  filters: RequestListFilters = {}
 ): Promise<RequestOutput[]> {
   const conditions = [];
   if (callerUser.user.role === "client") {
     conditions.push(eq(requests.userId, callerUser.user.id));
+  } else if (callerUser.user.role === "specialist") {
+    // Specialists only ever see marketplace-eligible requests.
+    conditions.push(inArray(requests.status, ["waiting_for_offers", "offers_received"]));
   }
   if (filters.status) conditions.push(eq(requests.status, filters.status as never));
   if (filters.categoryId) conditions.push(eq(requests.categoryId, filters.categoryId));
@@ -221,6 +248,71 @@ export async function fetchRequestsForCaller(
     conditions.push(
       sql`(${requests.title} ilike ${`%${filters.search}%`} or ${requests.description} ilike ${`%${filters.search}%`})`
     );
+  }
+  if (filters.provinceId) conditions.push(eq(requests.provinceId, filters.provinceId));
+  if (filters.cityId) conditions.push(eq(requests.cityId, filters.cityId));
+  if (filters.budgetMin) {
+    // Overlap rule: request budget range intersects [budgetMin, budgetMax].
+    const min = Number(filters.budgetMin);
+    if (Number.isFinite(min)) {
+      conditions.push(
+        sql`(${requests.budgetMax} is null or ${requests.budgetMax}::numeric >= ${min})`
+      );
+    }
+  }
+  if (filters.budgetMax) {
+    const max = Number(filters.budgetMax);
+    if (Number.isFinite(max)) {
+      conditions.push(
+        sql`(${requests.budgetMin} is null or ${requests.budgetMin}::numeric <= ${max})`
+      );
+    }
+  }
+  if (filters.isUrgent === "1") conditions.push(eq(requests.isUrgent, true));
+  if (filters.isUrgent === "0") conditions.push(eq(requests.isUrgent, false));
+  if (filters.requiredTime === "urgent") conditions.push(eq(requests.isUrgent, true));
+  if (filters.requiredTime === "multi_day") {
+    conditions.push(
+      sql`(${requests.isUrgent} = false and ${requests.preferredDate} is not null and ${requests.preferredDate} <= ${new Date(Date.now() + 7 * 86400000)})`
+    );
+  }
+  if (filters.requiredTime === "long_term") {
+    conditions.push(
+      sql`(${requests.isUrgent} = false and (${requests.preferredDate} is null or ${requests.preferredDate} > ${new Date(Date.now() + 7 * 86400000)}))`
+    );
+  }
+  if (filters.noOffersOnly === "1") {
+    conditions.push(
+      sql`not exists (select 1 from offers where offers.request_id = ${requests.id})`
+    );
+  }
+  if (filters.newOnly === "1") {
+    conditions.push(sql`${requests.createdAt} >= ${new Date(Date.now() - 24 * 3600000)}`);
+  }
+  if (filters.recommended === "1" && callerUser.user.role === "specialist") {
+    // "درخواست‌های مناسب من": requests whose category name matches one of
+    // the specialist's skills, or located in the specialist's province.
+    const profile = await getSpecialistProfileForUser(callerUser.user.id);
+    if (profile) {
+      const skillTerms = (profile.skills ?? [])
+        .filter((s) => s.length >= 2)
+        .slice(0, 10);
+      const skillLike = skillTerms
+        .map((s) => `%${s}%`)
+        .map((p) => sql`${categories.name} ilike ${p}`)
+        .map((expr) => expr);
+      const matchesSkill =
+        skillLike.length > 0
+          ? sql`(${skillLike.reduce((acc, cur) => sql`${acc} or ${cur}`)})`
+          : sql`false`;
+      if (profile.provinceId) {
+        conditions.push(
+          sql`(${matchesSkill} or ${requests.provinceId} = ${profile.provinceId})`
+        );
+      } else {
+        conditions.push(matchesSkill);
+      }
+    }
   }
 
   const rows = await db
@@ -289,14 +381,62 @@ export interface OfferOutput {
   price: number;
   estimatedDays: number | null;
   description: string | null;
+  attachments: string[];
   status: string;
   createdAt: string;
+  updatedAt: string;
+  /** Joined request info (marketplace context for the offers page). */
+  requestTitle: string | null;
+  requestStatus: string | null;
+  categoryName: string | null;
+  /** Customer display name — only revealed once the offer is accepted. */
+  clientName: string | null;
+}
+
+/** Statuses that mean a request is no longer open for new offers. */
+const CLOSED_FOR_OFFERS = [
+  "specialist_selected",
+  "waiting_payment",
+  "payment_confirmed",
+  "contact_unlocked",
+  "service_started",
+  "service_completed",
+  "customer_confirmed",
+  "waiting_settlement",
+  "settled",
+  "disputed",
+  "cancelled",
+];
+
+/**
+ * Lazily marks a specialist's stale pending offers as `expired` when their
+ * request has left the marketplace. Read-time derivation, persisted so the
+ * status column stays truthful for every consumer.
+ */
+async function expireStaleOffersFor(profileId: string): Promise<void> {
+  const stale = await db
+    .select({ id: offers.id })
+    .from(offers)
+    .innerJoin(requests, eq(offers.requestId, requests.id))
+    .where(
+      and(
+        eq(offers.specialistId, profileId),
+        eq(offers.status, "pending"),
+        inArray(requests.status, CLOSED_FOR_OFFERS as never[])
+      )
+    );
+  for (const row of stale) {
+    await db
+      .update(offers)
+      .set({ status: "expired", updatedAt: new Date() })
+      .where(eq(offers.id, row.id));
+  }
 }
 
 /** Fetches offers with specialist display joins, honoring caller scoping. */
 export async function fetchOffersForCaller(
   callerUser: CallerUser,
-  filters: { requestId?: string; specialistId?: string } = {}
+  filters: { requestId?: string; specialistId?: string; status?: string } = {}
 ): Promise<{ offers: OfferOutput[] } | { error: string; message: string; status: number }> {
   const conditions = [];
 
@@ -308,6 +448,8 @@ export async function fetchOffersForCaller(
       return { error: "FORBIDDEN", message: "دسترسی به پیشنهادهای سایر متخصصین مجاز نیست", status: 403 };
     }
     conditions.push(eq(offers.specialistId, profile.id));
+    // Stale pending offers are expired lazily before the list is built.
+    await expireStaleOffersFor(profile.id);
   } else if (callerUser.user.role === "client") {
     // Clients may only view offers on their own requests.
     if (!filters.requestId) return { offers: [] };
@@ -324,6 +466,7 @@ export async function fetchOffersForCaller(
     if (filters.requestId) conditions.push(eq(offers.requestId, filters.requestId));
     if (filters.specialistId) conditions.push(eq(offers.specialistId, filters.specialistId));
   }
+  if (filters.status) conditions.push(eq(offers.status, filters.status as never));
 
   const rows = await db
     .select({
@@ -331,27 +474,51 @@ export async function fetchOffersForCaller(
       specialistFirstName: users.firstName,
       specialistLastName: users.lastName,
       specialistRating: specialistProfiles.rating,
+      requestTitle: requests.title,
+      requestStatus: requests.status,
+      requestUserId: requests.userId,
+      categoryName: categories.name,
+      clientFirstName: clientUsers.firstName,
+      clientLastName: clientUsers.lastName,
     })
     .from(offers)
     .leftJoin(specialistProfiles, eq(offers.specialistId, specialistProfiles.id))
     .leftJoin(users, eq(specialistProfiles.userId, users.id))
+    .leftJoin(requests, eq(offers.requestId, requests.id))
+    .leftJoin(categories, eq(requests.categoryId, categories.id))
+    .leftJoin(clientProfiles, eq(requests.clientId, clientProfiles.id))
+    .leftJoin(clientUsers, eq(clientProfiles.userId, clientUsers.id))
     .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(desc(offers.createdAt));
 
   return {
-    offers: rows.map((row) => ({
-      id: row.offer.id,
-      requestId: row.offer.requestId,
-      specialistId: row.offer.specialistId,
-      specialistName:
-        `${row.specialistFirstName ?? ""} ${row.specialistLastName ?? ""}`.trim() || "متخصص",
-      specialistRating: row.specialistRating == null ? undefined : Number(row.specialistRating),
-      price: Number(row.offer.price),
-      estimatedDays: row.offer.estimatedDays,
-      description: row.offer.description,
-      status: row.offer.status,
-      createdAt: row.offer.createdAt.toISOString(),
-    })),
+    offers: rows.map((row) => {
+      // The customer's identity is revealed only after acceptance (the
+      // same moment chat/contact unlocks).
+      const clientName =
+        row.offer.status === "accepted"
+          ? `${row.clientFirstName ?? ""} ${row.clientLastName ?? ""}`.trim() || null
+          : null;
+      return {
+        id: row.offer.id,
+        requestId: row.offer.requestId,
+        specialistId: row.offer.specialistId,
+        specialistName:
+          `${row.specialistFirstName ?? ""} ${row.specialistLastName ?? ""}`.trim() || "متخصص",
+        specialistRating: row.specialistRating == null ? undefined : Number(row.specialistRating),
+        price: Number(row.offer.price),
+        estimatedDays: row.offer.estimatedDays,
+        description: row.offer.description,
+        attachments: row.offer.attachments ?? [],
+        status: row.offer.status,
+        createdAt: row.offer.createdAt.toISOString(),
+        updatedAt: row.offer.updatedAt.toISOString(),
+        requestTitle: row.requestTitle,
+        requestStatus: row.requestStatus,
+        categoryName: row.categoryName,
+        clientName,
+      };
+    }),
   };
 }
 

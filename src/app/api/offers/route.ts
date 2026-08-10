@@ -18,6 +18,7 @@ export async function GET(req: NextRequest) {
   const result = await fetchOffersForCaller(auth.callerUser, {
     requestId: url.searchParams.get("requestId") ?? undefined,
     specialistId: url.searchParams.get("specialistId") ?? undefined,
+    status: url.searchParams.get("status") ?? undefined,
   });
 
   if ("error" in result) {
@@ -83,6 +84,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Optional attachments: URLs produced by the global upload endpoint.
+    const attachments = Array.isArray(body.attachments)
+      ? body.attachments
+          .map((a: unknown) => String(a).trim())
+          .filter((a: string) => a.startsWith("/mock-storage/") || a.startsWith("https://") || a.startsWith("http://"))
+          .slice(0, 10)
+      : [];
+
     // The request must exist and be open for offers.
     const [request] = await db
       .select()
@@ -110,6 +119,7 @@ export async function POST(req: NextRequest) {
       price: price.toFixed(2),
       estimatedDays,
       description: String(body.description).trim(),
+      attachments,
       status: "pending" as const,
       createdAt: new Date(),
       updatedAt: new Date(),
