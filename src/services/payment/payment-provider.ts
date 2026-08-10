@@ -3,6 +3,23 @@
 // financial operations through a provider; the mock provider preserves the
 // current simulated behavior. Future providers: ZarinPal, IDPay, Stripe,
 // PayPal, NextPay, …
+//
+// The contract supports everything a real gateway needs:
+//   - createPayment / verifyPayment / refundPayment
+//   - callback/webhook parsing + signature verification hook
+//   - provider transaction id propagation
+//   - normalized errors (business code never sees raw gateway exceptions)
+
+export type PaymentErrorCode =
+  | "none"
+  | "provider_unavailable"
+  | "provider_timeout"
+  | "invalid_request"
+  | "verification_failed"
+  | "signature_invalid"
+  | "duplicate"
+  | "refund_failed"
+  | "unknown";
 
 export interface CreatePaymentInput {
   amount: number;
@@ -18,6 +35,7 @@ export interface CreatePaymentResult {
   /** Where the client is redirected to complete payment. */
   redirectUrl: string;
   message: string;
+  errorCode?: PaymentErrorCode;
 }
 
 export interface VerifyPaymentInput {
@@ -30,6 +48,7 @@ export interface VerifyPaymentResult {
   message: string;
   /** Confirmed paid amount as reported by the gateway. */
   paidAmount?: number;
+  errorCode?: PaymentErrorCode;
 }
 
 export interface RefundPaymentInput {
@@ -40,6 +59,20 @@ export interface RefundPaymentInput {
 export interface RefundPaymentResult {
   success: boolean;
   message: string;
+  errorCode?: PaymentErrorCode;
+}
+
+/** Raw payload a gateway callback/webhook delivers (provider-specific shape). */
+export type GatewayCallbackPayload = Record<string, unknown>;
+
+export interface CallbackParsedResult {
+  /** The provider's transaction id extracted from the callback. */
+  gatewayRef: string;
+  /** Whether the gateway reports the payment as successful. */
+  success: boolean;
+  /** Confirmed amount if the gateway reports one. */
+  paidAmount?: number;
+  errorCode?: PaymentErrorCode;
 }
 
 export interface PaymentProvider {
@@ -47,39 +80,83 @@ export interface PaymentProvider {
   createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult>;
   verifyPayment(input: VerifyPaymentInput): Promise<VerifyPaymentResult>;
   refundPayment(input: RefundPaymentInput): Promise<RefundPaymentResult>;
+  /**
+   * Parses a gateway callback/webhook payload into a normalized shape.
+   * Real providers implement signature verification inside this method —
+   * an invalid signature returns errorCode "signature_invalid".
+   */
+  parseCallback?(payload: GatewayCallbackPayload): Promise<CallbackParsedResult>;
 }
 
 /**
  * Mock provider — simulates a successful gateway. The RESULT of the payment
  * is persisted in PostgreSQL by the payment service; only the gateway
  * interaction itself is simulated.
+ * Test hooks: `failNextCreate` / `timeoutNextCreate` / `failNextVerify`.
  */
 export class MockPaymentProvider implements PaymentProvider {
   readonly name = "mock";
 
+  /** Test hooks (used only by the failure test matrix). */
+  failNextCreate = false;
+  timeoutNextCreate = false;
+  failNextVerify = false;
+
   async createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult> {
+    if (this.timeoutNextCreate) {
+      this.timeoutNextCreate = false;
+      throw new Error("mock-gateway: simulated timeout");
+    }
+    if (this.failNextCreate) {
+      this.failNextCreate = false;
+      return {
+        success: false,
+        gatewayRef: "",
+        redirectUrl: "",
+        message: "درگاه پرداخت در دسترس نیست",
+        errorCode: "provider_unavailable",
+      };
+    }
     const gatewayRef = `GW_${Date.now()}`;
     return {
       success: true,
       gatewayRef,
       redirectUrl: `/payment-gateway?txn=${gatewayRef}&amount=${input.amount}`,
       message: "پرداخت ایجاد شد",
+      errorCode: "none",
     };
   }
 
   async verifyPayment(input: VerifyPaymentInput): Promise<VerifyPaymentResult> {
+    if (this.failNextVerify) {
+      this.failNextVerify = false;
+      return {
+        success: false,
+        message: "تایید پرداخت در درگاه ناموفق بود",
+        errorCode: "verification_failed",
+      };
+    }
     // Mock: any created reference verifies successfully with the same amount.
     return {
       success: true,
       message: "پرداخت با موفقیت تایید شد",
       paidAmount: input.amount,
+      errorCode: "none",
     };
   }
 
   async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentResult> {
+    return { success: true, message: "بازگشت وجه انجام شد", errorCode: "none" };
+  }
+
+  async parseCallback(payload: GatewayCallbackPayload): Promise<CallbackParsedResult> {
+    // Mock callback shape mirrors the redirect query params.
+    const gatewayRef = String(payload.txn ?? payload.gatewayRef ?? "");
     return {
-      success: true,
-      message: "بازگشت وجه انجام شد",
+      gatewayRef,
+      success: payload.status !== "failed",
+      paidAmount: payload.amount ? Number(payload.amount) : undefined,
+      errorCode: payload.status === "failed" ? "verification_failed" : "none",
     };
   }
 }
