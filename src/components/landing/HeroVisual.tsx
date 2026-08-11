@@ -7,13 +7,11 @@
 //   مشتری → درخواست → متخصص → پرداخت امن → تکمیل خدمت
 //
 // Implementation notes:
-//   - 100% inline SVG + Framer Motion. No images, no external assets.
-//   - Only Design System tokens are used:
-//       #09090b bg · #18181b surface · #27272a border · #3f3f46 border-light
-//       #3b82f6 accent · #22c55e success · #f59e0b warning
-//       #fafafa text · #a1a1aa text-secondary · #71717a text-muted
-//   - The existing Karixo logo stays at the centre, only gaining a very
-//     gentle float + breathe + soft glow.
+//   - 100% inline SVG + Framer Motion. No external assets.
+//   - Uses the existing KARIXO design-system tokens.
+//   - The existing KarixoLogo remains at the centre.
+//   - The centre logo container intentionally uses a transparent,
+//     softly-tinted surface so it blends naturally with the landing hero.
 //   - Desktop gets a max 5° parallax tilt; disabled on touch / coarse
 //     pointers and when the user prefers reduced motion.
 
@@ -31,7 +29,13 @@ import { KarixoLogo } from "@/components/ui/KarixoLogo";
 /** SVG viewBox is a square so the visual scales cleanly at any size. */
 const VIEW = 400;
 
-type NodeKind = "client" | "request" | "specialist" | "payment" | "done" | "relay";
+type NodeKind =
+  | "client"
+  | "request"
+  | "specialist"
+  | "payment"
+  | "done"
+  | "relay";
 
 interface NetworkNode {
   id: string;
@@ -39,11 +43,10 @@ interface NetworkNode {
   y: number;
   r: number;
   kind: NodeKind;
-  /** Nodes on the main story path get a label chip. */
   label?: string;
 }
 
-/** Accent colour per node kind — all from the Design System. */
+/** Accent colour per node kind — all from the design system. */
 const NODE_COLOR: Record<NodeKind, string> = {
   client: "#3b82f6",
   request: "#3b82f6",
@@ -53,15 +56,34 @@ const NODE_COLOR: Record<NodeKind, string> = {
   relay: "#3f3f46",
 };
 
-// The five story nodes are laid out around the centre logo so the flow
-// visually "orbits" the brand. Relay nodes fill the space and make the
-// structure read as a real network rather than a simple pentagon.
+// The five story nodes are laid out around the centre logo.
 const NODES: NetworkNode[] = [
   { id: "client", x: 72, y: 108, r: 7, kind: "client", label: "مشتری" },
   { id: "request", x: 196, y: 46, r: 6, kind: "request", label: "درخواست" },
-  { id: "specialist", x: 330, y: 122, r: 7, kind: "specialist", label: "متخصص" },
-  { id: "payment", x: 306, y: 288, r: 7, kind: "payment", label: "پرداخت امن" },
-  { id: "done", x: 118, y: 320, r: 7, kind: "done", label: "تکمیل خدمت" },
+  {
+    id: "specialist",
+    x: 330,
+    y: 122,
+    r: 7,
+    kind: "specialist",
+    label: "متخصص",
+  },
+  {
+    id: "payment",
+    x: 306,
+    y: 288,
+    r: 7,
+    kind: "payment",
+    label: "پرداخت امن",
+  },
+  {
+    id: "done",
+    x: 118,
+    y: 320,
+    r: 7,
+    kind: "done",
+    label: "تکمیل خدمت",
+  },
 
   // Ambient relay nodes
   { id: "r1", x: 40, y: 214, r: 3.5, kind: "relay" },
@@ -75,7 +97,7 @@ const NODES: NetworkNode[] = [
 
 const NODE_BY_ID = new Map(NODES.map((n) => [n.id, n]));
 
-/** Static mesh — the calm "infrastructure" layer behind everything. */
+/** Static mesh — the calm infrastructure layer behind everything. */
 const MESH_LINKS: [string, string][] = [
   ["client", "r2"],
   ["r2", "request"],
@@ -94,13 +116,16 @@ const MESH_LINKS: [string, string][] = [
   ["r6", "specialist"],
 ];
 
-/**
- * The repeating service story. Each step lights up its edge and node in
- * sequence, then the cycle restarts — conveying continuous activity.
- */
-const STORY_PATH: string[] = ["client", "request", "specialist", "payment", "done"];
+/** The repeating service story. */
+const STORY_PATH: string[] = [
+  "client",
+  "request",
+  "specialist",
+  "payment",
+  "done",
+];
 
-/** Live activity ticker copy, aligned with the story steps. */
+/** Live activity ticker copy. */
 const ACTIVITY_EVENTS = [
   { text: "درخواست جدید ثبت شد", color: "#3b82f6" },
   { text: "متخصص پیشنهاد ارسال کرد", color: "#f59e0b" },
@@ -110,8 +135,10 @@ const ACTIVITY_EVENTS = [
 
 /** Seconds each story edge stays lit. */
 const STEP_DURATION = 1.5;
+
 /** Pause after the full story before it loops again. */
 const CYCLE_GAP = 1.2;
+
 const CYCLE_LENGTH = STORY_PATH.length * STEP_DURATION + CYCLE_GAP;
 
 function useIsFinePointer() {
@@ -119,10 +146,15 @@ function useIsFinePointer() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+
     const mq = window.matchMedia("(pointer: fine)");
+
     const update = () => setIsFine(mq.matches);
+
     update();
+
     mq.addEventListener("change", update);
+
     return () => mq.removeEventListener("change", update);
   }, []);
 
@@ -139,19 +171,34 @@ export function HeroVisual() {
 
   const pointerX = useMotionValue(0);
   const pointerY = useMotionValue(0);
-  const springConfig = { stiffness: 60, damping: 20, mass: 0.6 };
+
+  const springConfig = {
+    stiffness: 60,
+    damping: 20,
+    mass: 0.6,
+  };
+
   const smoothX = useSpring(pointerX, springConfig);
   const smoothY = useSpring(pointerY, springConfig);
 
-  // Hard-capped at 5 degrees, exactly as specified.
+  // Hard-capped at 5 degrees.
   const rotateY = useTransform(smoothX, [-0.5, 0.5], [-5, 5]);
   const rotateX = useTransform(smoothY, [-0.5, 0.5], [5, -5]);
 
-  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerMove = (
+    event: React.PointerEvent<HTMLDivElement>
+  ) => {
     if (!parallaxEnabled || !containerRef.current) return;
+
     const rect = containerRef.current.getBoundingClientRect();
-    pointerX.set((event.clientX - rect.left) / rect.width - 0.5);
-    pointerY.set((event.clientY - rect.top) / rect.height - 0.5);
+
+    pointerX.set(
+      (event.clientX - rect.left) / rect.width - 0.5
+    );
+
+    pointerY.set(
+      (event.clientY - rect.top) / rect.height - 0.5
+    );
   };
 
   const resetPointer = () => {
@@ -159,17 +206,22 @@ export function HeroVisual() {
     pointerY.set(0);
   };
 
-  // Rotating activity ticker — one event every 7s (inside the 6–8s window).
+  // Rotating activity ticker.
   const [eventIndex, setEventIndex] = useState(0);
+
   useEffect(() => {
     if (prefersReducedMotion) return;
+
     const timer = setInterval(() => {
-      setEventIndex((i) => (i + 1) % ACTIVITY_EVENTS.length);
+      setEventIndex(
+        (i) => (i + 1) % ACTIVITY_EVENTS.length
+      );
     }, 7000);
+
     return () => clearInterval(timer);
   }, [prefersReducedMotion]);
 
-  // Pre-compute the story edges once.
+  // Pre-compute story edges once.
   const storyEdges = useMemo(
     () =>
       STORY_PATH.slice(0, -1).map((from, i) => ({
@@ -194,7 +246,11 @@ export function HeroVisual() {
         className="relative h-full w-full"
         style={
           parallaxEnabled
-            ? { rotateX, rotateY, transformStyle: "preserve-3d" }
+            ? {
+                rotateX,
+                rotateY,
+                transformStyle: "preserve-3d",
+              }
             : undefined
         }
       >
@@ -214,17 +270,30 @@ export function HeroVisual() {
           <defs>
             {/* Gradient used by the travelling pulse */}
             <radialGradient id="karixoPulse">
-              <stop offset="0%" stopColor="#fafafa" stopOpacity="0.9" />
-              <stop offset="60%" stopColor="#3b82f6" stopOpacity="0.5" />
-              <stop offset="100%" stopColor="#3b82f6" stopOpacity="0" />
+              <stop
+                offset="0%"
+                stopColor="#fafafa"
+                stopOpacity="0.9"
+              />
+              <stop
+                offset="60%"
+                stopColor="#3b82f6"
+                stopOpacity="0.5"
+              />
+              <stop
+                offset="100%"
+                stopColor="#3b82f6"
+                stopOpacity="0"
+              />
             </radialGradient>
           </defs>
 
-          {/* Static mesh links — calm infrastructure */}
+          {/* Static mesh links */}
           <g stroke="#27272a" strokeWidth="1">
             {MESH_LINKS.map(([a, b]) => {
               const from = NODE_BY_ID.get(a)!;
               const to = NODE_BY_ID.get(b)!;
+
               return (
                 <line
                   key={`${a}-${b}`}
@@ -237,10 +306,11 @@ export function HeroVisual() {
             })}
           </g>
 
-          {/* Story edges — each lights up in sequence, then loops */}
+          {/* Story edges */}
           <g fill="none" strokeLinecap="round">
             {storyEdges.map(({ from, to, step }) => {
               const delay = step * STEP_DURATION;
+
               return (
                 <motion.line
                   key={`story-${from.id}-${to.id}`}
@@ -250,11 +320,20 @@ export function HeroVisual() {
                   y2={to.y}
                   stroke={NODE_COLOR[to.kind]}
                   strokeWidth="1.75"
-                  initial={{ pathLength: 0, opacity: 0 }}
+                  initial={{
+                    pathLength: 0,
+                    opacity: 0,
+                  }}
                   animate={
                     prefersReducedMotion
-                      ? { pathLength: 1, opacity: 0.35 }
-                      : { pathLength: [0, 1, 1, 0], opacity: [0, 0.75, 0.75, 0] }
+                      ? {
+                          pathLength: 1,
+                          opacity: 0.35,
+                        }
+                      : {
+                          pathLength: [0, 1, 1, 0],
+                          opacity: [0, 0.75, 0.75, 0],
+                        }
                   }
                   transition={
                     prefersReducedMotion
@@ -263,9 +342,15 @@ export function HeroVisual() {
                           duration: CYCLE_LENGTH,
                           times: [
                             delay / CYCLE_LENGTH,
-                            (delay + STEP_DURATION * 0.55) / CYCLE_LENGTH,
-                            (delay + STEP_DURATION * 1.4) / CYCLE_LENGTH,
-                            (delay + STEP_DURATION * 1.9) / CYCLE_LENGTH,
+                            (delay +
+                              STEP_DURATION * 0.55) /
+                              CYCLE_LENGTH,
+                            (delay +
+                              STEP_DURATION * 1.4) /
+                              CYCLE_LENGTH,
+                            (delay +
+                              STEP_DURATION * 1.9) /
+                              CYCLE_LENGTH,
                           ],
                           repeat: Infinity,
                           ease: "easeInOut",
@@ -276,16 +361,21 @@ export function HeroVisual() {
             })}
           </g>
 
-          {/* Travelling pulse that rides each story edge */}
+          {/* Travelling pulse */}
           {!prefersReducedMotion &&
             storyEdges.map(({ from, to, step }) => {
               const delay = step * STEP_DURATION;
+
               return (
                 <motion.circle
                   key={`pulse-${from.id}-${to.id}`}
                   r="7"
                   fill="url(#karixoPulse)"
-                  initial={{ cx: from.x, cy: from.y, opacity: 0 }}
+                  initial={{
+                    cx: from.x,
+                    cy: from.y,
+                    opacity: 0,
+                  }}
                   animate={{
                     cx: [from.x, to.x],
                     cy: [from.y, to.y],
@@ -295,9 +385,12 @@ export function HeroVisual() {
                     duration: STEP_DURATION,
                     delay,
                     repeat: Infinity,
-                    repeatDelay: CYCLE_LENGTH - STEP_DURATION,
+                    repeatDelay:
+                      CYCLE_LENGTH - STEP_DURATION,
                     ease: "easeInOut",
-                    opacity: { times: [0, 0.15, 0.85, 1] },
+                    opacity: {
+                      times: [0, 0.15, 0.85, 1],
+                    },
                   }}
                 />
               );
@@ -308,46 +401,74 @@ export function HeroVisual() {
             {NODES.map((node, i) => {
               const color = NODE_COLOR[node.kind];
               const isStory = node.kind !== "relay";
-              const storyStep = STORY_PATH.indexOf(node.id);
+              const storyStep = STORY_PATH.indexOf(
+                node.id
+              );
 
               return (
                 <g key={node.id}>
-                  {/* Halo that flares when the story reaches this node */}
+                  {/* Halo */}
                   {isStory && !prefersReducedMotion && (
                     <motion.circle
                       cx={node.x}
                       cy={node.y}
                       r={node.r}
                       fill={color}
-                      initial={{ scale: 1, opacity: 0 }}
-                      animate={{ scale: [1, 2.6, 1], opacity: [0, 0.25, 0] }}
-                      style={{ transformOrigin: `${node.x}px ${node.y}px` }}
+                      initial={{
+                        scale: 1,
+                        opacity: 0,
+                      }}
+                      animate={{
+                        scale: [1, 2.6, 1],
+                        opacity: [0, 0.25, 0],
+                      }}
+                      style={{
+                        transformOrigin: `${node.x}px ${node.y}px`,
+                      }}
                       transition={{
-                        duration: STEP_DURATION * 1.2,
-                        delay: Math.max(storyStep, 0) * STEP_DURATION,
+                        duration:
+                          STEP_DURATION * 1.2,
+                        delay:
+                          Math.max(storyStep, 0) *
+                          STEP_DURATION,
                         repeat: Infinity,
-                        repeatDelay: CYCLE_LENGTH - STEP_DURATION * 1.2,
+                        repeatDelay:
+                          CYCLE_LENGTH -
+                          STEP_DURATION * 1.2,
                         ease: "easeOut",
                       }}
                     />
                   )}
 
-                  {/* The node dot — gentle idle pulse */}
+                  {/* Node dot */}
                   <motion.circle
                     cx={node.x}
                     cy={node.y}
                     r={node.r}
-                    fill={isStory ? "#18181b" : color}
+                    fill={
+                      isStory
+                        ? "#18181b"
+                        : color
+                    }
                     stroke={color}
-                    strokeWidth={isStory ? 2 : 1}
-                    initial={{ opacity: isStory ? 1 : 0.5 }}
+                    strokeWidth={
+                      isStory ? 2 : 1
+                    }
+                    initial={{
+                      opacity: isStory ? 1 : 0.5,
+                    }}
                     animate={
                       prefersReducedMotion
                         ? undefined
-                        : { opacity: isStory ? [0.85, 1, 0.85] : [0.35, 0.6, 0.35] }
+                        : {
+                            opacity: isStory
+                              ? [0.85, 1, 0.85]
+                              : [0.35, 0.6, 0.35],
+                          }
                     }
                     transition={{
-                      duration: 3 + (i % 4) * 0.5,
+                      duration:
+                        3 + (i % 4) * 0.5,
                       repeat: Infinity,
                       ease: "easeInOut",
                       delay: i * 0.25,
@@ -359,64 +480,118 @@ export function HeroVisual() {
           </g>
         </svg>
 
-        {/* ── Story labels (HTML for crisp Persian typography) ───────── */}
-        {NODES.filter((n) => n.label).map((node, i) => {
-          const isLeftSide = node.x < VIEW / 2;
-          return (
-            <motion.div
-              key={`label-${node.id}`}
-              className="pointer-events-none absolute"
-              style={{
-                top: `${(node.y / VIEW) * 100}%`,
-                left: `${(node.x / VIEW) * 100}%`,
-                transform: `translate(${isLeftSide ? "-50%" : "-50%"}, -220%)`,
-              }}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.3 + i * 0.12, duration: 0.5 }}
-            >
-              <span
-                className="whitespace-nowrap rounded-full border border-border bg-surface/90
-                  px-2.5 py-1 text-[10px] font-medium text-text-secondary backdrop-blur-sm"
-              >
-                {node.label}
-              </span>
-            </motion.div>
-          );
-        })}
+        {/* ── Story labels ───────────────────────────────────────────── */}
+        {NODES.filter((n) => n.label).map(
+          (node, i) => {
+            const isLeftSide =
+              node.x < VIEW / 2;
 
-        {/* ── Centre logo: gentle float + breathe + soft glow ─────────── */}
+            return (
+              <motion.div
+                key={`label-${node.id}`}
+                className="pointer-events-none absolute"
+                style={{
+                  top: `${(node.y / VIEW) * 100}%`,
+                  left: `${(node.x / VIEW) * 100}%`,
+                  transform: `translate(${
+                    isLeftSide
+                      ? "-50%"
+                      : "-50%"
+                  }, -220%)`,
+                }}
+                initial={{
+                  opacity: 0,
+                  y: 4,
+                }}
+                animate={{
+                  opacity: 1,
+                  y: 0,
+                }}
+                transition={{
+                  delay: 0.3 + i * 0.12,
+                  duration: 0.5,
+                }}
+              >
+                <span
+                  className="whitespace-nowrap rounded-full border border-border
+                    bg-surface/90 px-2.5 py-1 text-[10px]
+                    font-medium text-text-secondary backdrop-blur-sm"
+                >
+                  {node.label}
+                </span>
+              </motion.div>
+            );
+          }
+        )}
+
+        {/* ── Centre logo ────────────────────────────────────────────── */}
         <motion.div
           className="absolute inset-[34%] flex items-center justify-center"
           animate={
-            prefersReducedMotion ? undefined : { y: [0, -6, 0] }
+            prefersReducedMotion
+              ? undefined
+              : { y: [0, -6, 0] }
           }
-          transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
+          transition={{
+            duration: 6,
+            repeat: Infinity,
+            ease: "easeInOut",
+          }}
         >
-          {/* Soft glow behind the mark */}
+          {/* Soft logo glow.
+              Kept subtle so it blends with the landing background. */}
           <motion.div
             aria-hidden="true"
-            className="absolute inset-0 rounded-full bg-accent/20 blur-2xl"
+            className="absolute inset-[-8%] rounded-full bg-accent/10 blur-3xl"
             animate={
               prefersReducedMotion
                 ? undefined
-                : { opacity: [0.5, 0.8, 0.5], scale: [0.98, 1.04, 0.98] }
+                : {
+                    opacity: [0.45, 0.7, 0.45],
+                    scale: [0.98, 1.05, 0.98],
+                  }
             }
-            transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
+            transition={{
+              duration: 5,
+              repeat: Infinity,
+              ease: "easeInOut",
+            }}
           />
 
+          {/* Logo surface.
+              IMPORTANT:
+              No opaque bg-surface here.
+              The transparent/soft surface lets the logo visually merge
+              with the actual landing-page background. */}
           <motion.div
-            className="relative flex h-full w-full items-center justify-center rounded-full
-              border border-border bg-surface shadow-[0_0_60px_rgba(59,130,246,0.15)]"
-            animate={prefersReducedMotion ? undefined : { scale: [0.98, 1.02, 0.98] }}
-            transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
+            className="relative flex h-full w-full items-center justify-center
+              rounded-full border border-white/[0.08]
+              bg-white/[0.025]
+              shadow-[0_0_50px_rgba(59,130,246,0.12)]
+              backdrop-blur-[2px]"
+            animate={
+              prefersReducedMotion
+                ? undefined
+                : {
+                    scale: [0.98, 1.02, 0.98],
+                  }
+            }
+            transition={{
+              duration: 5,
+              repeat: Infinity,
+              ease: "easeInOut",
+            }}
           >
-            <KarixoLogo size={140} withWordmark={false} className="h-[70%] w-[70%] justify-center [&_svg]:h-full [&_svg]:w-full" />
+            <KarixoLogo
+              size={140}
+              withWordmark={false}
+              className="h-[70%] w-[70%] justify-center [&_svg]:h-full [&_svg]:w-full"
+            />
           </motion.div>
         </motion.div>
       </motion.div>
 
-      {/* ── Live activity ticker — minimal, sits under the network ───── */}
+      {/* ── Live activity ticker ────────────────────────────────────── */}
       <div className="absolute inset-x-0 -bottom-2 flex justify-center">
         <div
           className="flex h-8 items-center gap-2 rounded-full border border-border
@@ -433,9 +608,14 @@ export function HeroVisual() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.45, ease: "easeInOut" }}
+              transition={{
+                duration: 0.45,
+                ease: "easeInOut",
+              }}
               className="whitespace-nowrap text-[11px] text-text-secondary"
-              style={{ color: activeEvent.color }}
+              style={{
+                color: activeEvent.color,
+              }}
             >
               {activeEvent.text}
             </motion.span>
