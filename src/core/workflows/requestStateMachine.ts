@@ -97,8 +97,8 @@ export const requestTransitions: Record<RequestAction, TransitionRule> = {
     from: ["service_started", "contact_unlocked"],
     to: "service_completed",
     permission: "request.transition",
-    allowedRoles: ["specialist", "client", "admin", "super_admin"],
-    message: "خدمات تکمیل شد",
+    allowedRoles: ["specialist", "admin", "super_admin"],
+    message: "خدمات توسط متخصص تکمیل شد",
   },
   confirm_completion: {
     from: ["service_completed"],

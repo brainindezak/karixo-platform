@@ -9,6 +9,7 @@ import {
   users,
 } from "@/db/schema";
 import { getCaller } from "../_lib/session";
+import { notificationService } from "@/services/notification/notification-service";
 
 // Second join onto users for the reviewed specialist's display name.
 const specialistUsers = alias(users, "specialist_users");
@@ -229,6 +230,26 @@ export async function POST(req: NextRequest) {
         { error: "DUPLICATE_REVIEW", message: "شما قبلاً برای این درخواست نظر ثبت کرده‌اید" },
         { status: 409 }
       );
+    }
+
+    // Notify specialist about new review (non-fatal)
+    try {
+      const [specialistProfile] = await db
+        .select({ userId: specialistProfiles.userId })
+        .from(specialistProfiles)
+        .where(eq(specialistProfiles.id, selectedSpecialistId))
+        .limit(1);
+      if (specialistProfile) {
+        await notificationService.send({
+          userId: specialistProfile.userId,
+          type: "request",
+          title: "نظر جدید دریافت شد",
+          body: `مشتری برای پروژه امتیاز ${rating} ثبت کرد`,
+          link: `/specialist/projects`,
+        });
+      }
+    } catch {
+      // non-fatal
     }
 
     return NextResponse.json({

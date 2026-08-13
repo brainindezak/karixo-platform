@@ -150,6 +150,14 @@ export default function SpecialistDashboard() {
       href: "/specialist/projects",
     },
     {
+      label: "مدیریت رزرو",
+      value: "رزرو آنلاین",
+      hint: "زمان‌های کاری و رزرو",
+      icon: <Clock size={20} />,
+      color: "text-accent",
+      href: "/specialist/booking",
+    },
+    {
       label: "درآمد ماه جاری",
       value: formatToman(summary?.monthlyEarnings ?? 0),
       hint: "آزادسازی‌شده در ۳۰ روز اخیر",
