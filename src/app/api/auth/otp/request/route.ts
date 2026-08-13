@@ -31,12 +31,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // OTP is generated and delivered through the OTP service → provider.
-    // In dev, the mock provider uses a fixed code; in production it would
-    // generate a real random code and send it via SMS.
-    const otp = process.env.NODE_ENV === "production"
-      ? String(Math.floor(100000 + Math.random() * 900000))
-      : "123456";
+    // OTP is always random - real OTP flow for all users
+    // Development test OTP 603770 is handled in verify layer via allowlist, not here
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
 
     const result = await otpService.sendOTP(cleaned, otp);
 
@@ -44,7 +41,8 @@ export async function POST(req: NextRequest) {
       success: result.success,
       message: result.message,
       data: { expiresIn: 120 },
-      // In dev mode, include OTP for testing
+      // In dev/preview, include OTP for testing convenience (only random, not fixed 603770)
+      // Frontend auto-fill uses this only in dev
       ...(process.env.NODE_ENV !== "production" && { _dev_otp: otp }),
     });
   } catch {

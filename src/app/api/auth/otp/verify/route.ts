@@ -80,27 +80,25 @@ export async function POST(req: NextRequest) {
     // ── Resolve existing user ──────────────────────────────────────────
     let [existingUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
 
-    const isNewRegistrationAttempt = !existingUser || body.register === true;
+    // Terms enforcement only for explicit registration, not for login of existing users
+    // Login existing user should NOT be blocked by terms
+    const isExplicitRegistration = body.register === true;
 
-    // ── Terms enforcement for any new account creation ─────────────────
-    if (isNewRegistrationAttempt) {
-      // For registration, firstName/lastName/role are required.
-      if (body.register) {
-        if (!body.firstName?.trim() || !body.lastName?.trim()) {
-          return NextResponse.json(
-            { error: "VALIDATION_ERROR", message: "نام و نام خانوادگی الزامی است" },
-            { status: 400 }
-          );
-        }
-        if (body.role && !ALLOWED_REGISTER_ROLES.includes(body.role as never)) {
-          return NextResponse.json(
-            { error: "VALIDATION_ERROR", message: "نقش انتخاب‌شده معتبر نیست" },
-            { status: 400 }
-          );
-        }
+    if (isExplicitRegistration) {
+      if (!body.firstName?.trim() || !body.lastName?.trim()) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "نام و نام خانوادگی الزامی است" },
+          { status: 400 }
+        );
+      }
+      if (body.role && !ALLOWED_REGISTER_ROLES.includes(body.role as never)) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "نقش انتخاب‌شده معتبر نیست" },
+          { status: 400 }
+        );
       }
 
-      // Terms must be explicitly accepted with correct version.
+      // Terms must be explicitly accepted with correct version for registration
       if (body.acceptedTerms !== true) {
         return NextResponse.json(
           {

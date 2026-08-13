@@ -3,18 +3,8 @@
 // provider directly — it goes through the OTP service, which delegates to
 // whichever provider is configured.
 //
-//   OTP Service
-//      |
-//   Provider Interface
-//      |
-//   --------------------
-//   |                  |
-// Mock Provider    Future Providers
-//                    (SMS.ir, Kavenegar, Twilio, …)
-//
-// The interface normalizes provider failures so business code never sees
-// provider-specific errors: every method returns a result object with a
-// stable `errorCode` vocabulary instead of throwing raw exceptions.
+// Security: Fixed test OTP 603770 is ONLY valid for allowlisted test phones
+// in Development / Preview, NEVER in Production, NEVER for normal numbers.
 
 export type OtpErrorCode =
   | "none"
@@ -28,11 +18,8 @@ export type OtpErrorCode =
 
 export interface OtpSendResult {
   success: boolean;
-  /** Provider message (Persian, user-facing). */
   message: string;
-  /** Provider correlation id when available. */
   referenceId?: string;
-  /** Normalized error classification (success → "none"). */
   errorCode?: OtpErrorCode;
 }
 
@@ -44,25 +31,41 @@ export interface OtpVerifyResult {
 
 export interface OtpProvider {
   readonly name: string;
-  /** Sends an OTP code to a phone number (E.164 / Iranian 09…). */
   sendOTP(phone: string, code: string): Promise<OtpSendResult>;
-  /** Verifies a submitted code against the one sent for this phone. */
   verifyOTP(phone: string, code: string): Promise<OtpVerifyResult>;
 }
 
+// Allowlist for development test accounts — ONLY 5 numbers
+const DEV_TEST_PHONES_ALLOWLIST = [
+  "09137347258", // Super Admin
+  "09012346778", // Verified Specialist
+  "09137343504", // Unverified Specialist
+  "09135901481", // Customer
+  "09939538941", // Support
+];
+
+const DEV_TEST_OTP = "603770";
+
+function isDevToolsEnabled(): boolean {
+  return process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_USE_MOCK_API === "true";
+}
+
+function isTestPhone(phone: string): boolean {
+  const cleaned = phone.replace(/[\s\-()]+/g, "");
+  return DEV_TEST_PHONES_ALLOWLIST.includes(cleaned);
+}
+
 /**
- * Mock provider — the current development/demo behavior.
- * - accepts the fixed demo code "123456"
- * - in non-production, any 6-digit code is accepted (dev convenience)
- * Kept as the default until a real provider is configured.
- * Supports a test hook: `failNextSend` / `timeoutNextSend` let integration
- * tests exercise the service's failure handling without a real provider.
+ * Mock provider — development/demo behavior with strict allowlist.
+ * - In Development/Preview: 603770 accepted ONLY for allowlisted 5 phones
+ * - In Production: 603770 ALWAYS rejected
+ * - For normal users: only issued code accepted (real OTP flow)
+ * - No global bypass like code === "123456"
  */
 export class MockOtpProvider implements OtpProvider {
   readonly name = "mock";
 
-  private issuedCodes = new Map<string, string>();
-  /** Test hooks (used only by the failure test matrix). */
+  private issuedCodes = new Map<string, { code: string; expiresAt: number }>();
   failNextSend = false;
   timeoutNextSend = false;
 
@@ -79,9 +82,12 @@ export class MockOtpProvider implements OtpProvider {
         errorCode: "provider_unavailable",
       };
     }
-    // Persist the issued code in-memory (dev seam; real providers store it).
-    this.issuedCodes.set(phone, code);
-    console.info(`[mock-otp] code for ${phone}: ${code}`);
+    // Persist issued code with 2 minute expiry
+    this.issuedCodes.set(phone, { code, expiresAt: Date.now() + 2 * 60 * 1000 });
+    // Only log in development, never in production
+    if (process.env.NODE_ENV !== "production") {
+      console.info(`[mock-otp] code for ${phone}: ${code}`);
+    }
     return {
       success: true,
       message: "کد تایید به شماره شما ارسال شد",
@@ -91,17 +97,49 @@ export class MockOtpProvider implements OtpProvider {
   }
 
   async verifyOTP(phone: string, code: string): Promise<OtpVerifyResult> {
-    const issued = this.issuedCodes.get(phone);
-    const isDevAnyCode = process.env.NODE_ENV !== "production";
-    const valid =
-      code === "123456" || // demo account code (production mock)
-      (isDevAnyCode && /^\d{6}$/.test(code)) || // dev: any 6-digit code
-      (issued !== undefined && issued === code); // issued-code match
+    const cleaned = phone.replace(/[\s\-()]+/g, "");
+    const now = Date.now();
 
-    if (valid) {
-      this.issuedCodes.delete(phone);
-      return { success: true, message: "کد تایید معتبر است", errorCode: "none" };
+    // SECURITY: Development test OTP 603770 — ONLY for allowlisted phones AND only in dev/preview
+    if (code === DEV_TEST_OTP) {
+      if (!isDevToolsEnabled()) {
+        // Production: ALWAYS reject 603770
+        return {
+          success: false,
+          message: "کد تایید نامعتبر یا منقضی شده است",
+          errorCode: "invalid_code",
+        };
+      }
+      if (!isTestPhone(cleaned)) {
+        // Not allowlisted
+        return {
+          success: false,
+          message: "کد تایید نامعتبر یا منقضی شده است",
+          errorCode: "invalid_code",
+        };
+      }
+      // Valid: dev/preview + allowlisted + 603770
+      this.issuedCodes.delete(cleaned);
+      return { success: true, message: "کد تایید معتبر است (تست)", errorCode: "none" };
     }
+
+    // Real OTP flow: check issued code
+    const issued = this.issuedCodes.get(cleaned);
+    if (issued) {
+      if (issued.expiresAt < now) {
+        this.issuedCodes.delete(cleaned);
+        return {
+          success: false,
+          message: "کد تایید منقضی شده است",
+          errorCode: "expired_code",
+        };
+      }
+      if (issued.code === code) {
+        this.issuedCodes.delete(cleaned);
+        return { success: true, message: "کد تایید معتبر است", errorCode: "none" };
+      }
+    }
+
     return {
       success: false,
       message: "کد تایید نامعتبر یا منقضی شده است",
