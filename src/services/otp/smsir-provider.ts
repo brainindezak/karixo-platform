@@ -46,7 +46,6 @@ export class SmsIrProvider implements OtpProvider {
 
     // In development/preview without API key, simulate success to allow testing without consuming SMS credits
     const isDev = process.env.NODE_ENV !== "production";
-    const hasRealKey = !!process.env.SMSIR_API_KEY && process.env.SMSIR_API_KEY !== "vykNWm5Px19YaRWrkOIhuL3EteyAyRfaa2cuCv5usXjvfylO";
 
     // If in dev and no real API key configured (using placeholder), simulate
     if (isDev && !process.env.SMSIR_API_KEY) {
@@ -98,12 +97,21 @@ export class SmsIrProvider implements OtpProvider {
         };
       }
 
-      const data = await res.json().catch(() => ({}));
-      // SMS.ir returns { status, message, data: { messageId, cost } }
+      // SMS.ir may respond as JSON or text/plain. Never let parsing throw after a successful HTTP response.
+      const payload = await res.text();
+      let data: { status?: number | boolean; message?: string; data?: { messageId?: string | number } } = {};
+      try {
+        data = payload ? JSON.parse(payload) : {};
+      } catch {
+        console.warn("[sms.ir] successful response was not JSON:", payload.slice(0, 200));
+      }
+      if (data.status === false || data.status === 0) {
+        return { success: false, message: data.message || "خطا در ارسال پیامک از طریق SMS.ir", errorCode: "provider_unavailable" };
+      }
       return {
         success: true,
-        message: "کد تایید به شماره شما ارسال شد",
-        referenceId: String((data as any)?.data?.messageId || `smsir_${Date.now()}`),
+        message: data.message || "کد تایید به شماره شما ارسال شد",
+        referenceId: String(data.data?.messageId || `smsir_${Date.now()}`),
         errorCode: "none",
       };
     } catch (err) {
