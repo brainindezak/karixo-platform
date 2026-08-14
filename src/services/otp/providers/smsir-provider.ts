@@ -1,6 +1,7 @@
 import type { OtpProvider, OtpSendResult, OtpVerifyResult } from "../otp-provider";
 
 export class SmsIrProvider implements OtpProvider {
+  readonly name = "smsir";
   private apiKey: string;
   private templateId: number;
 
