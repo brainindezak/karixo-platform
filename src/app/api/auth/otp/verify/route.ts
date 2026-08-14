@@ -44,7 +44,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const cleanedPhone = phone.replace(/[\s\-()]+/g, "");
+    const rawPhone = phone.replace(/[\s\-()]+/g, "");
+    const cleanedPhone = rawPhone.startsWith("+98") ? `0${rawPhone.slice(3)}` : rawPhone.startsWith("98") ? `0${rawPhone.slice(2)}` : rawPhone;
 
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
     const limit = checkRateLimit(
@@ -62,8 +63,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // OTP verification goes through the OTP service → provider.
-    const otpResult = await otpService.verifyOTP(cleanedPhone, code);
+    // OTP is persisted in PostgreSQL so verification works across serverless instances.
+    const [otpUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
+    const storedOtpIsValid = !!otpUser?.otpCode && otpUser.otpCode === String(code).trim() && !!otpUser.otpExpiresAt && otpUser.otpExpiresAt.getTime() > Date.now();
+    const otpResult = storedOtpIsValid ? { success: true, message: "کد تایید معتبر است" } : await otpService.verifyOTP(cleanedPhone, String(code).trim());
     if (!otpResult.success) {
       await logActivity({
         userId: "unknown",
@@ -77,14 +80,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Consume the OTP once it has been verified.
+    if (otpUser) await db.update(users).set({ otpCode: null, otpExpiresAt: null, phoneVerifiedAt: new Date(), updatedAt: new Date() }).where(eq(users.id, otpUser.id));
+
     // ── Resolve existing user ──────────────────────────────────────────
-    let [existingUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
+    let existingUser = otpUser;
 
     // Terms enforcement only for explicit registration, not for login of existing users
     // Login existing user should NOT be blocked by terms
     const isExplicitRegistration = body.register === true;
 
     if (isExplicitRegistration) {
+      if (existingUser?.isVerified) {
+        return NextResponse.json({ error: "ALREADY_REGISTERED", message: "این شماره قبلاً ثبت‌نام شده است؛ لطفاً وارد شوید" }, { status: 409 });
+      }
       if (!body.firstName?.trim() || !body.lastName?.trim()) {
         return NextResponse.json(
           { error: "VALIDATION_ERROR", message: "نام و نام خانوادگی الزامی است" },
@@ -159,6 +168,23 @@ export async function POST(req: NextRequest) {
 
       [user] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
     } else {
+      // A pending row was created only to persist OTP across serverless requests.
+      if (!existingUser.isVerified) {
+        if (!isExplicitRegistration) {
+          return NextResponse.json({ error: "REGISTRATION_REQUIRED", message: "این شماره هنوز ثبت‌نام نشده است؛ لطفاً ابتدا ثبت‌نام کنید" }, { status: 409 });
+        }
+        await db.update(users).set({
+          firstName: body.firstName!.trim().slice(0, 100),
+          lastName: body.lastName!.trim().slice(0, 100),
+          role: (body.role as typeof users.$inferInsert.role) || "client",
+          isVerified: true,
+          acceptedTerms: true,
+          termsVersion: CURRENT_TERMS_VERSION,
+          termsAcceptedAt: new Date(),
+          updatedAt: new Date(),
+        }).where(eq(users.id, existingUser.id));
+        [user] = await db.select().from(users).where(eq(users.id, existingUser.id)).limit(1);
+      }
       // Existing user re-registering or accepting terms now: update acceptance
       // if they explicitly accepted the current version.
       if (body.acceptedTerms === true && body.termsVersion === CURRENT_TERMS_VERSION) {

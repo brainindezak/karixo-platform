@@ -58,6 +58,7 @@ function LoginForm() {
         },
         body: JSON.stringify({
           phone: cleaned,
+          register: false,
         }),
       });
 

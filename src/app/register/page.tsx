@@ -56,7 +56,7 @@ function RegisterForm() {
       const res = await fetch("/api/auth/otp/request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: cleaned }),
+        body: JSON.stringify({ phone: cleaned, register: true }),
       });
       const data = await res.json();
       if (res.ok) {
