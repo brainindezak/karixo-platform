@@ -7,11 +7,15 @@ import { users } from "@/db/schema";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
 import { logActivity } from "../../../_lib/activity";
 import { otpService } from "@/services/otp/otp-service";
+import crypto from "crypto";
 
-// Dev-only identity aliases (roles/names of seeded demo accounts). Used ONLY
-// as a fallback when a dev phone has no users row yet (e.g. fresh database
-// without the seed script). The production path is fully database-driven:
-// the users table is the single source of truth.
+function toEnglishDigits(str: string): string {
+  if (!str) return "";
+  return str
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+}
+
 const DEV_USERS: Record<string, { id: string; phone: string; firstName: string; lastName: string; role: string }> =
   Object.fromEntries(
     TEST_ACCOUNTS.map((a) => [
@@ -22,8 +26,19 @@ const DEV_USERS: Record<string, { id: string; phone: string; firstName: string; 
 
 export async function POST(req: NextRequest) {
   try {
-    const { phone, code } = await req.json();
-    const cleanedPhone = phone.replace(/[\s\-()]+/g, "");
+    const body = await req.json();
+    const rawPhone = body?.phone || "";
+    const rawCode = body?.code || "";
+
+    const cleanedPhone = toEnglishDigits(rawPhone).replace(/[\s\-()]+/g, "");
+    const cleanedCode = toEnglishDigits(String(rawCode)).trim();
+
+    if (!cleanedPhone || !cleanedCode) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "شماره موبایل و کد تایید الزامی است" },
+        { status: 400 }
+      );
+    }
 
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
     const limit = checkRateLimit(
@@ -35,14 +50,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: "RATE_LIMITED",
-          message: `تلاش‌های شما بیش از حد مجاز است. لطفا ${limit.retryAfterSeconds} ثانیه صبر کنید.`,
+          message: `تلاش‌های شما بیش از حد مجاز است. لطفاً ${limit.retryAfterSeconds} ثانیه صبر کنید.`,
         },
         { status: 429 }
       );
     }
 
-    // OTP verification goes through the OTP service → provider.
-    const otpResult = await otpService.verifyOTP(cleanedPhone, code);
+    const otpResult = await otpService.verifyOTP(cleanedPhone, cleanedCode);
     if (!otpResult.success) {
       await logActivity({
         userId: "unknown",
@@ -51,15 +65,11 @@ export async function POST(req: NextRequest) {
         metadata: { phone: cleanedPhone, reason: "invalid_otp" },
       });
       return NextResponse.json(
-        { error: "INVALID_OTP", message: "کد تایید نامعتبر یا منقضی شده است" },
+        { error: "INVALID_OTP", message: otpResult.message || "کد تایید نامعتبر یا منقضی شده است" },
         { status: 400 }
       );
     }
 
-    // ── Resolve or create the platform user (PostgreSQL is the single
-    //    source of truth). Existing users (including seeded dev accounts)
-    //    are looked up by phone; brand-new phones get a REAL users row with
-    //    the default `client` role. No in-memory identities are persisted.
     let [user] = await db
       .select()
       .from(users)
@@ -67,14 +77,13 @@ export async function POST(req: NextRequest) {
       .limit(1);
 
     if (!user) {
-      // Dev fallback: a seeded demo/staff account whose row is missing
-      // (e.g. database not seeded yet) is re-created from the registry so
-      // development tools keep working. Everything else becomes a client.
       const devIdentity = DEV_USERS[cleanedPhone];
+      const newUserId = devIdentity?.id ?? `usr_${crypto.randomUUID()}`;
+
       await db
         .insert(users)
         .values({
-          id: devIdentity?.id ?? `usr_${Date.now()}`,
+          id: newUserId,
           phone: cleanedPhone,
           firstName: devIdentity?.firstName ?? "کاربر",
           lastName: devIdentity?.lastName ?? "کاریکسو",
@@ -98,8 +107,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Create a REAL server-side session; only the hash is stored. The raw
-    // token goes to the client as an HttpOnly cookie — never localStorage.
     const { token, expiresAt } = await createSession({
       userId: user.id,
       ip,
@@ -126,17 +133,17 @@ export async function POST(req: NextRequest) {
           isActive: user.isActive,
           isVerified: user.isVerified,
         },
-        // The raw token is returned for backward-compat with clients that
-        // store it, but the canonical session is the HttpOnly cookie below.
         token,
         expiresAt: expiresAt.toISOString(),
       },
     });
+
     response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
     return response;
-  } catch {
+  } catch (error) {
+    console.error("OTP Verify Error:", error);
     return NextResponse.json(
-      { error: "SERVER_ERROR", message: "خطا در تایید کد" },
+      { error: "SERVER_ERROR", message: "خطا در تایید کد تایید" },
       { status: 500 }
     );
   }

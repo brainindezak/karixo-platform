@@ -2,21 +2,30 @@ import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { otpService } from "@/services/otp/otp-service";
 
+function toEnglishDigits(str: string): string {
+  if (!str) return "";
+  return str
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const { phone } = await req.json();
+    const body = await req.json();
+    const rawPhone = body?.phone || "";
 
-    if (!phone || !/^09\d{9}$/.test(phone.replace(/[\s\-()]+/g, ""))) {
+    const normalizedPhone = toEnglishDigits(rawPhone).replace(/[\s\-()]+/g, "");
+
+    if (!normalizedPhone || !/^09\d{9}$/.test(normalizedPhone)) {
       return NextResponse.json(
         { error: "VALIDATION_ERROR", message: "شماره موبایل معتبر نیست" },
         { status: 400 }
       );
     }
 
-    const cleaned = phone.replace(/[\s\-()]+/g, "");
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
     const limit = checkRateLimit(
-      `otp:${cleaned}:${ip}`,
+      `otp:${normalizedPhone}:${ip}`,
       RATE_LIMITS.otpRequest.max,
       RATE_LIMITS.otpRequest.windowMs
     );
@@ -25,29 +34,32 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: "RATE_LIMITED",
-          message: `تعداد درخواست‌های شما بیش از حد مجاز است. لطفا ${limit.retryAfterSeconds} ثانیه صبر کنید.`,
+          message: `تعداد درخواست‌های شما بیش از حد مجاز است. لطفاً ${limit.retryAfterSeconds} ثانیه صبر کنید.`,
         },
         { status: 429 }
       );
     }
 
-    // OTP is generated and delivered through the OTP service → provider.
-    // In dev, the mock provider uses a fixed code; in production it would
-    // generate a real random code and send it via SMS.
-    const otp = process.env.NODE_ENV === "production"
-      ? String(Math.floor(100000 + Math.random() * 900000))
-      : "123456";
+    // تولید کد ۶ رقمی
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
 
-    const result = await otpService.sendOTP(cleaned, otp);
+    const result = await otpService.sendOTP(normalizedPhone, otp);
+
+    if (!result.success) {
+      return NextResponse.json(
+        { error: "SMS_SEND_FAILED", message: result.message || "خطا در ارسال پیامک" },
+        { status: 500 }
+      );
+    }
 
     return NextResponse.json({
-      success: result.success,
-      message: result.message,
+      success: true,
+      message: result.message || "کد تأیید با موفقیت ارسال شد",
       data: { expiresIn: 120 },
-      // In dev mode, include OTP for testing
       ...(process.env.NODE_ENV !== "production" && { _dev_otp: otp }),
     });
-  } catch {
+  } catch (error) {
+    console.error("OTP Request Error:", error);
     return NextResponse.json(
       { error: "SERVER_ERROR", message: "خطا در ارسال کد تایید" },
       { status: 500 }

@@ -1,106 +1,108 @@
-// ─── KARIXO OTP SERVICE ────────────────────────────────────────────────────
-// The ONLY entry point auth code uses for OTP. Picks the configured provider
-// (mock by default; real providers plug in here without touching auth code).
-//
-// Hardening provided by this service:
-//   - environment-driven provider selection (OTP_PROVIDER)
-//   - provider timeout handling (AbortController race)
-//   - bounded retry policy (transient failures only)
-//   - error normalization (provider errors → stable result objects)
-//   - per-phone rate limiting (delegated to route-level rateLimiter too)
+// ─── KARIXO OTP SERVICE (ALL-IN-ONE) ───────────────────────────────────────
 
-import type { OtpProvider, OtpSendResult, OtpVerifyResult, OtpErrorCode } from "./otp-provider";
-import { MockOtpProvider } from "./otp-provider";
-
-const OTP_PROVIDER_TIMEOUT_MS = 5000;
-const OTP_SEND_RETRIES = 2;
-
-function resolveProvider(): OtpProvider {
-  const configured = process.env.OTP_PROVIDER;
-  // Future: switch on configured ("kavenegar", "smsir", "twilio", …)
-  // and construct the corresponding provider with its env credentials.
-  switch (configured) {
-    // case "kavenegar": return new KavenegarProvider({ apiKey: process.env.KAVENEGAR_API_KEY });
-    // case "smsir": return new SmsIrProvider({ apiKey: process.env.SMSIR_API_KEY });
-    // case "twilio": return new TwilioProvider({ ... });
-    default:
-      return new MockOtpProvider();
-  }
+export interface OtpSendResult {
+  success: boolean;
+  message?: string;
+  errorCode?: "provider_unavailable" | "provider_timeout" | "unknown";
 }
 
-function toErrorCode(err: unknown): OtpErrorCode {
-  if (err instanceof Error && /timeout|abort/i.test(err.message)) return "provider_timeout";
-  return "unknown";
+export interface OtpVerifyResult {
+  success: boolean;
+  message?: string;
+  errorCode?: "provider_unavailable" | "provider_timeout" | "unknown";
 }
 
-class OtpService {
-  private provider: OtpProvider | null = null;
+// حافظه موقت ذخیره کدها
+const otpStore = new Map<string, { code: string; expiresAt: number }>();
 
-  private getProvider(): OtpProvider {
-    if (!this.provider) this.provider = resolveProvider();
-    return this.provider;
-  }
+// کلاس ارسال پیامک با SMS.ir
+class SmsIrProvider {
+  private apiKey: string;
+  private templateId: number;
 
-  /** Runs a provider call with a timeout race. */
-  private async withTimeout<T>(fn: () => Promise<T>): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`provider_timeout after ${OTP_PROVIDER_TIMEOUT_MS}ms`)),
-        OTP_PROVIDER_TIMEOUT_MS
-      );
-    });
-    try {
-      return await Promise.race([fn(), timeout]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+  constructor() {
+    this.apiKey = process.env.SMSIR_API_KEY || "vykNWm5Px19YaRWrkOIhuL3EteyAyRfaa2cuCv5usXjvfylO";
+    this.templateId = Number(process.env.SMSIR_TEMPLATE_ID || 619781);
   }
 
   async sendOTP(phone: string, code: string): Promise<OtpSendResult> {
-    // Bounded retry for transient provider failures.
-    let lastError: OtpSendResult | null = null;
-    for (let attempt = 0; attempt <= OTP_SEND_RETRIES; attempt++) {
-      try {
-        const result = await this.withTimeout(() => this.getProvider().sendOTP(phone, code));
-        if (result.success) return result;
-        lastError = result;
-        // Retry only transient provider errors, not validation rejections.
-        if (result.errorCode !== "provider_unavailable") return result;
-      } catch (err) {
-        lastError = {
-          success: false,
-          message: "سرویس پیامک در دسترس نیست",
-          errorCode: toErrorCode(err),
-        };
-      }
-    }
-    return (
-      lastError ?? {
-        success: false,
-        message: "سرویس پیامک در دسترس نیست",
-        errorCode: "provider_unavailable" as OtpErrorCode,
-      }
-    );
-  }
-
-  async verifyOTP(phone: string, code: string): Promise<OtpVerifyResult> {
     try {
-      return await this.withTimeout(() => this.getProvider().verifyOTP(phone, code));
-    } catch (err) {
+      const response = await fetch("https://api.sms.ir/v1/send/verify", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-KEY": this.apiKey,
+        },
+        body: JSON.stringify({
+          mobile: phone,
+          templateId: this.templateId,
+          parameters: [{ name: "OTP", value: code }],
+        }),
+      });
+
+      const data = await response.json();
+
+      if (response.ok && data.status === 1) {
+        return { success: true, message: "کد تأیید با موفقیت ارسال شد" };
+      }
+
+      console.error("SMS.ir Error Response:", data);
       return {
         success: false,
-        message: "سرویس پیامک در دسترس نیست",
-        errorCode: toErrorCode(err),
+        message: data.message || "خطا در ارسال پیامک از طریق SMS.ir",
+        errorCode: "provider_unavailable",
+      };
+    } catch (error) {
+      console.error("SMS.ir Network Error:", error);
+      return {
+        success: false,
+        message: "خطا در ارتباط با سرور پیامک",
+        errorCode: "provider_unavailable",
       };
     }
   }
+}
 
-  /** Test hook: expose the mock provider for the failure test matrix. */
-  get mockProvider(): MockOtpProvider | null {
-    return this.getProvider() instanceof MockOtpProvider
-      ? (this.getProvider() as MockOtpProvider)
-      : null;
+class OtpService {
+  private provider = new SmsIrProvider();
+
+  async sendOTP(phone: string, code: string): Promise<OtpSendResult> {
+    // ۱. ذخیره در حافظه موقت (۲ دقیقه)
+    const expiresAt = Date.now() + 2 * 60 * 1000;
+    otpStore.set(phone, { code, expiresAt });
+
+    // ۲. ارسال واقعی با SMS.ir
+    return await this.provider.sendOTP(phone, code);
+  }
+
+  async verifyOTP(phone: string, code: string): Promise<OtpVerifyResult> {
+    const record = otpStore.get(phone);
+
+    if (!record) {
+      return {
+        success: false,
+        message: "کد تایید یافت نشد. لطفاً مجدداً درخواست کد دهید.",
+      };
+    }
+
+    if (Date.now() > record.expiresAt) {
+      otpStore.delete(phone);
+      return {
+        success: false,
+        message: "کد تایید منقضی شده است",
+      };
+    }
+
+    if (record.code !== code) {
+      return {
+        success: false,
+        message: "کد تایید اشتباه است",
+      };
+    }
+
+    // پاکسازی کد پس از ورود موفق
+    otpStore.delete(phone);
+    return { success: true, message: "کد با موفقیت تایید شد" };
   }
 }
 
