@@ -3,7 +3,19 @@
 import { useState, useEffect, useMemo, useCallback, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Search, Star, CheckCircle, MapPin, Briefcase, SlidersHorizontal } from "lucide-react";
+import {
+  Search,
+  Star,
+  CheckCircle,
+  MapPin,
+  Briefcase,
+  SlidersHorizontal,
+  BadgeCheck,
+  Coins,
+  Clock,
+  AlertCircle,
+  X,
+} from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Input } from "@/components/ui/Input";
@@ -16,6 +28,8 @@ import { FavoriteButton } from "@/components/ui/FavoriteButton";
 import { HighlightMatch } from "@/components/ui/HighlightMatch";
 import { CATEGORIES, getSubcategoriesByCategory } from "@/db/taxonomy";
 import { PROVINCES, getCitiesByProvince } from "@/db/geography";
+import { formatToman } from "@/core/utils/jalali";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 
 interface Specialist {
   id: string;
@@ -31,19 +45,59 @@ interface Specialist {
   categoryNames: string[];
   primaryCategoryIcon: string;
   provinceName: string;
+  provinceSlug: string;
   cityName: string;
+  citySlug: string;
   isVerified: boolean;
+  isActive: boolean;
+  isAvailable?: boolean;
+  verificationStatus?: string;
   experienceYears: number;
+  basePrice: number;
+  minProjectPrice?: number | null;
+  hourlyRate?: number | null;
+  trustScore?: number;
 }
+
+const RATING_OPTIONS = [
+  { id: "", label: "همه امتیازها" },
+  { id: "4.5", label: "۴.۵+ ستاره" },
+  { id: "4", label: "۴+ ستاره" },
+  { id: "3.5", label: "۳.۵+ ستاره" },
+  { id: "3", label: "۳+ ستاره" },
+];
+
+const EXPERIENCE_OPTIONS = [
+  { id: "", label: "هر تجربه‌ای" },
+  { id: "1", label: "حداقل ۱ سال" },
+  { id: "3", label: "حداقل ۳ سال" },
+  { id: "5", label: "حداقل ۵ سال" },
+  { id: "10", label: "حداقل ۱۰ سال" },
+];
+
+const VERIFICATION_OPTIONS = [
+  { id: "", label: "همه متخصصین" },
+  { id: "verified", label: "فقط تاییدشده‌ها" },
+  { id: "all", label: "شامل در انتظار تایید (ادمین)" },
+];
+
+const SORT_OPTIONS = [
+  { id: "rating", label: "برترین امتیاز" },
+  { id: "jobs", label: "بیشترین پروژه موفق" },
+  { id: "reviews", label: "بیشترین نظر" },
+  { id: "experience", label: "بیشترین تجربه" },
+  { id: "price", label: "کمترین قیمت پایه" },
+];
 
 function SpecialistsContent() {
   const searchParams = useSearchParams();
+  const { user } = useCurrentUser();
 
   const [specialists, setSpecialists] = useState<Specialist[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
-  // Filters are initialised from the URL so deep links from global search
-  // (e.g. /specialists?province=fars&specialty=water-plumbing) work.
+  // Base filters
   const [search, setSearch] = useState(searchParams.get("q") ?? "");
   const [category, setCategory] = useState(searchParams.get("category") ?? "");
   const [subcategory, setSubcategory] = useState(searchParams.get("subcategory") ?? "");
@@ -51,7 +105,24 @@ function SpecialistsContent() {
   const [province, setProvince] = useState(searchParams.get("province") ?? "");
   const [city, setCity] = useState(searchParams.get("city") ?? "");
 
-  // ── Dependent option lists, all derived from the single sources ──────
+  // Extended filters for Customer Marketplace
+  const [minRating, setMinRating] = useState(searchParams.get("minRating") ?? "");
+  const [minExperience, setMinExperience] = useState(searchParams.get("minExperience") ?? "");
+  const [minPrice, setMinPrice] = useState(searchParams.get("minPrice") ?? "");
+  const [maxPrice, setMaxPrice] = useState(searchParams.get("maxPrice") ?? "");
+  const [verification, setVerification] = useState(searchParams.get("verified") ?? "");
+  const [availableOnly, setAvailableOnly] = useState(searchParams.get("available") === "true");
+  const [sortBy, setSortBy] = useState(searchParams.get("sortBy") ?? "rating");
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">(
+    (searchParams.get("sortOrder") as any) ?? "desc"
+  );
+  const [showFilters, setShowFilters] = useState(false);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const pageSize = 12;
+
+  // Derived options
   const categoryOptions = useMemo(
     () => CATEGORIES.map((c) => ({ id: c.slug, label: c.name, icon: c.icon })),
     []
@@ -92,9 +163,9 @@ function SpecialistsContent() {
     [province]
   );
 
-  // ── Live query against the specialist registry ───────────────────────
   const fetchSpecialists = useCallback(async () => {
     setLoading(true);
+    setError(false);
     try {
       const params = new URLSearchParams();
       if (search.trim()) params.set("search", search.trim());
@@ -103,23 +174,90 @@ function SpecialistsContent() {
       if (specialty) params.set("specialty", specialty);
       if (province) params.set("province", province);
       if (city) params.set("city", city);
+      if (minRating) params.set("minRating", minRating);
+      if (minExperience) params.set("minExperience", minExperience);
+      if (minPrice) params.set("minPrice", minPrice);
+      if (maxPrice) params.set("maxPrice", maxPrice);
+      if (availableOnly) params.set("available", "true");
+      if (verification === "verified") params.set("verified", "true");
+      if (verification === "all") params.set("verified", "false");
+      if (sortBy) params.set("sortBy", sortBy);
+      if (sortOrder) params.set("sortOrder", sortOrder);
+      params.set("page", String(page));
+      params.set("pageSize", String(pageSize));
 
       const res = await fetch(`/api/specialists?${params}`);
       const data = await res.json();
-      if (data.success) setSpecialists(data.data);
+      if (data.success) {
+        // New DB-FIRST contract: data.data = { items, total, page, pageSize, hasMore }
+        // Legacy mock contract: data.data = array
+        if (Array.isArray(data.data)) {
+          setSpecialists(data.data);
+          setTotal(data.total ?? data.data.length);
+          setHasMore(false);
+        } else if (data.data && Array.isArray(data.data.items)) {
+          setSpecialists(data.data.items);
+          setTotal(data.data.total ?? 0);
+          setHasMore(data.data.hasMore ?? false);
+        } else if (Array.isArray(data.data?.items)) {
+          setSpecialists(data.data.items);
+          setTotal(data.data.total ?? 0);
+          setHasMore(data.data.hasMore ?? false);
+        } else {
+          setSpecialists([]);
+          setTotal(0);
+          setHasMore(false);
+        }
+      } else setError(true);
+    } catch {
+      setError(true);
     } finally {
       setLoading(false);
     }
-  }, [search, category, subcategory, specialty, province, city]);
+  }, [
+    search,
+    category,
+    subcategory,
+    specialty,
+    province,
+    city,
+    minRating,
+    minExperience,
+    minPrice,
+    maxPrice,
+    availableOnly,
+    verification,
+    sortBy,
+    sortOrder,
+    page,
+    pageSize,
+  ]);
 
-  // Debounced so typing feels instant without hammering the endpoint.
+  // Reset to page 1 when any filter (except page) changes
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPage(1);
+  }, [search, category, subcategory, specialty, province, city, minRating, minExperience, minPrice, maxPrice, availableOnly, verification, sortBy, sortOrder]);
+
   useEffect(() => {
     const timer = setTimeout(fetchSpecialists, 250);
     return () => clearTimeout(timer);
   }, [fetchSpecialists]);
 
   const hasFilters = Boolean(
-    search || category || subcategory || specialty || province || city
+    search ||
+      category ||
+      subcategory ||
+      specialty ||
+      province ||
+      city ||
+      minRating ||
+      minExperience ||
+      minPrice ||
+      maxPrice ||
+      verification ||
+      availableOnly ||
+      sortBy !== "rating"
   );
 
   const resetFilters = () => {
@@ -129,33 +267,94 @@ function SpecialistsContent() {
     setSpecialty("");
     setProvince("");
     setCity("");
+    setMinRating("");
+    setMinExperience("");
+    setMinPrice("");
+    setMaxPrice("");
+    setVerification("");
+    setAvailableOnly(false);
+    setSortBy("rating");
+    setSortOrder("desc");
   };
 
+  const activeFilterCount = [
+    search,
+    category,
+    specialty,
+    province,
+    city,
+    minRating,
+    minExperience,
+    minPrice,
+    maxPrice,
+    verification,
+    availableOnly ? "1" : "",
+  ].filter(Boolean).length;
+
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-bg">
       <Navbar />
 
-      <section className="border-b border-surface bg-gradient-to-b from-accent/5 to-transparent">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12">
-          <h1 className="text-3xl font-black mb-3">متخصصین کاریکسو</h1>
-          <p className="text-text-secondary mb-8">
-            جستجو در میان متخصصین احراز هویت شده بر اساس تخصص، استان و شهر
-          </p>
+      {/* Header — Customer Marketplace specific */}
+      <section className="border-b border-border bg-gradient-to-b from-accent/10 to-transparent">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div>
+              <h1 className="text-3xl sm:text-4xl font-black mb-3">
+                متخصصین <span className="text-accent">کاریکسو</span>
+                <span className="mr-3 inline-flex items-center rounded-full bg-accent/15 border border-accent/20 px-3 py-1 text-xs font-bold text-accent align-middle">
+                  بازار مشتری
+                </span>
+              </h1>
+              <p className="text-text-secondary text-sm sm:text-base max-w-2xl leading-relaxed">
+                {user?.role === "specialist"
+                  ? "شما به عنوان متخصص وارد شده‌اید؛ این بازار نمای مشتری است برای کشف متخصصین. برای فرصت‌های شغلی به بخش فرصت‌ها بروید."
+                  : "متخصص مورد نیاز خود را بر اساس مهارت، استان، امتیاز، تجربه و قیمت پیدا کنید. تمامی متخصصین احراز هویت شده هستند."}
+              </p>
+              {user?.role === "specialist" && (
+                <div className="mt-4">
+                  <Link href="/specialist/opportunities">
+                    <Button size="sm" variant="outline">
+                      مشاهده فرصت‌های شغلی برای متخصص
+                    </Button>
+                  </Link>
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setShowFilters((v) => !v)}>
+                <SlidersHorizontal size={16} />
+                فیلترها
+                {activeFilterCount > 0 && (
+                  <span className="mr-1 w-5 h-5 rounded-full bg-accent text-white text-[10px] flex items-center justify-center">
+                    {activeFilterCount.toLocaleString("fa-IR")}
+                  </span>
+                )}
+              </Button>
+              {hasFilters && (
+                <Button variant="ghost" size="sm" onClick={resetFilters}>
+                  <X size={14} />
+                  پاک‌سازی
+                </Button>
+              )}
+            </div>
+          </div>
 
-          <div className="space-y-3">
+          {/* Main search & primary filters */}
+          <div className="mt-8 space-y-3">
             <Input
-              placeholder="مثلا: لوله‌کش در شیراز"
+              placeholder="جستجو: مثلا لوله‌کش در شیراز، برقکار تهران..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               icon={<Search size={18} />}
+              className="bg-surface"
             />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <SearchPicker
                 options={categoryOptions}
                 value={category}
                 onChange={(opt) => {
-                  // Changing category invalidates its children.
                   setCategory(opt?.id ?? "");
                   setSubcategory("");
                   setSpecialty("");
@@ -192,63 +391,212 @@ function SpecialistsContent() {
                 options={provinceOptions}
                 value={province}
                 onChange={(opt) => {
-                  // Province drives city — always reset the city.
                   setProvince(opt?.id ?? "");
                   setCity("");
                 }}
-                placeholder="همه استان‌ها"
+                placeholder="همه استان‌ها (۳۱ استان)"
                 searchPlaceholder="جستجوی استان..."
                 emptyMessage="استانی یافت نشد"
               />
-
-              <SearchPicker
-                options={cityOptions}
-                value={city}
-                onChange={(opt) => setCity(opt?.id ?? "")}
-                placeholder={province ? "همه شهرها" : "ابتدا استان"}
-                searchPlaceholder="جستجوی شهر..."
-                emptyMessage="شهری یافت نشد"
-                disabled={!province}
-              />
-
-              {hasFilters && (
-                <Button variant="outline" onClick={resetFilters} className="h-[42px]">
-                  <SlidersHorizontal size={16} />
-                  پاک کردن فیلترها
-                </Button>
-              )}
             </div>
+
+            {/* Extended filters — collapsible */}
+            {showFilters && (
+              <div className="bg-surface border border-border rounded-3xl p-4 sm:p-5 space-y-4 animate-fade-in">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <SearchPicker
+                    options={cityOptions}
+                    value={city}
+                    onChange={(opt) => setCity(opt?.id ?? "")}
+                    placeholder={province ? "همه شهرها" : "ابتدا استان را انتخاب کنید"}
+                    searchPlaceholder="جستجوی شهر..."
+                    emptyMessage="شهری یافت نشد"
+                    disabled={!province}
+                  />
+
+                  <div className="relative">
+                    <label className="block text-[11px] text-text-muted mb-1.5">حداقل امتیاز</label>
+                    <select
+                      value={minRating}
+                      onChange={(e) => setMinRating(e.target.value)}
+                      className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent"
+                    >
+                      {RATING_OPTIONS.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-text-muted mb-1.5">تجربه کاری</label>
+                    <select
+                      value={minExperience}
+                      onChange={(e) => setMinExperience(e.target.value)}
+                      className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent"
+                    >
+                      {EXPERIENCE_OPTIONS.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-text-muted mb-1.5">وضعیت تایید</label>
+                    <select
+                      value={verification}
+                      onChange={(e) => setVerification(e.target.value)}
+                      className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent"
+                    >
+                      {VERIFICATION_OPTIONS.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <div className="flex-1">
+                      <label className="block text-[11px] text-text-muted mb-1.5">حداقل قیمت (تومان)</label>
+                      <input
+                        type="number"
+                        dir="ltr"
+                        value={minPrice}
+                        onChange={(e) => setMinPrice(e.target.value)}
+                        placeholder="از"
+                        className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent placeholder:text-text-faint"
+                      />
+                    </div>
+                    <div className="flex-1">
+                      <label className="block text-[11px] text-text-muted mb-1.5">حداکثر قیمت</label>
+                      <input
+                        type="number"
+                        dir="ltr"
+                        value={maxPrice}
+                        onChange={(e) => setMaxPrice(e.target.value)}
+                        placeholder="تا"
+                        className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent placeholder:text-text-faint"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-text-muted mb-1.5">مرتب‌سازی</label>
+                    <select
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value)}
+                      className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent"
+                    >
+                      {SORT_OPTIONS.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-text-muted mb-1.5">ترتیب</label>
+                    <select
+                      value={sortOrder}
+                      onChange={(e) => setSortOrder(e.target.value as any)}
+                      className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent"
+                    >
+                      <option value="desc">نزولی (بیشترین اول)</option>
+                      <option value="asc">صعودی</option>
+                    </select>
+                  </div>
+
+                  <label className="flex items-center gap-2 cursor-pointer bg-bg border border-border rounded-xl px-3 py-2.5">
+                    <input
+                      type="checkbox"
+                      checked={availableOnly}
+                      onChange={(e) => setAvailableOnly(e.target.checked)}
+                      className="h-4 w-4 rounded border-border"
+                    />
+                    <span className="text-sm text-text-secondary">فقط آماده همکاری</span>
+                  </label>
+                </div>
+
+                {/* Active filters display */}
+                {activeFilterCount > 0 && (
+                  <div className="pt-3 border-t border-border flex flex-wrap gap-2 items-center">
+                    <span className="text-xs text-text-muted">فیلترهای فعال:</span>
+                    {province && (
+                      <Badge variant="info" size="sm">
+                        استان: {PROVINCES.find((p) => p.slug === province)?.name}
+                      </Badge>
+                    )}
+                    {city && (
+                      <Badge variant="info" size="sm">
+                        شهر فعال
+                      </Badge>
+                    )}
+                    {minRating && <Badge variant="warning" size="sm">{minRating}+ امتیاز</Badge>}
+                    {minExperience && <Badge variant="default" size="sm">{minExperience} سال تجربه</Badge>}
+                    {(minPrice || maxPrice) && <Badge variant="default" size="sm">محدوده قیمت</Badge>}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </section>
 
-      <section className="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-12">
-        {loading ? (
+      {/* Results */}
+      <section className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 py-10">
+        {error ? (
+          <div className="bg-surface border border-danger/30 rounded-3xl p-10 text-center">
+            <AlertCircle size={40} className="mx-auto text-danger mb-4" />
+            <h3 className="font-bold mb-1">خطا در دریافت متخصصین</h3>
+            <p className="text-sm text-text-muted mb-4">اتصال را بررسی و دوباره تلاش کنید</p>
+            <Button variant="outline" size="sm" onClick={fetchSpecialists}>
+              تلاش مجدد
+            </Button>
+          </div>
+        ) : loading ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {Array.from({ length: 6 }).map((_, i) => (
               <CardSkeleton key={i} />
             ))}
           </div>
         ) : specialists.length === 0 ? (
-          <EmptyState icon={<Search size={40} />}
+          <EmptyState
+            icon={<Search size={40} />}
             title="متخصصی یافت نشد"
-            description="عبارت جستجو یا فیلترها را تغییر دهید"
+            description="فیلترها را تغییر دهید یا عبارت جستجو را اصلاح کنید. مطمئن شوید استان و شهر به‌درستی انتخاب شده‌اند."
             action={
-              hasFilters ? (
-                <Button onClick={resetFilters}>پاک کردن فیلترها</Button>
-              ) : undefined
+              hasFilters ? <Button onClick={resetFilters}>پاک کردن فیلترها</Button> : undefined
             }
           />
         ) : (
           <>
-            <p className="text-sm text-text-secondary mb-4">
-              {specialists.length.toLocaleString("fa-IR")} متخصص یافت شد
-            </p>
+            <div className="flex items-center justify-between mb-5 flex-wrap gap-2">
+              <p className="text-sm text-text-secondary">
+                <span className="font-bold text-text">{total.toLocaleString("fa-IR")}</span> متخصص یافت شد
+                {province && (
+                  <span className="mr-2">
+                    در {PROVINCES.find((p) => p.slug === province)?.name}
+                    {city ? `، ${city}` : ""}
+                  </span>
+                )}
+                <span className="mr-2 text-xs text-text-faint">(صفحه {page.toLocaleString("fa-IR")})</span>
+              </p>
+              <div className="flex items-center gap-2 text-xs text-text-muted">
+                <BadgeCheck size={14} className="text-success" />
+                فقط متخصصین تایید شده نمایش داده می‌شوند
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {specialists.map((spc) => (
                 <div
                   key={spc.id}
-                  className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
+                  className="group bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all hover:shadow-lg hover:shadow-black/10 flex flex-col"
                 >
                   <div className="flex items-start gap-3 mb-3">
                     <div className="w-14 h-14 rounded-full bg-gradient-to-br from-accent to-[#1d4ed8] flex items-center justify-center text-white text-xl font-bold shrink-0">
@@ -259,21 +607,23 @@ function SpecialistsContent() {
                         <h3 className="font-bold text-sm">
                           <HighlightMatch text={spc.fullName} query={search} />
                         </h3>
-                        {spc.isVerified && (
-                          <CheckCircle size={14} className="text-success" />
-                        )}
+                        {spc.isVerified && <CheckCircle size={14} className="text-success" aria-label="تایید شده" />}
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-text-secondary mt-1">
-                        <Star size={12} className="fill-warning text-warning" />
-                        {spc.rating.toFixed(1)}
-                        <span className="text-text-muted">
-                          ({spc.totalReviews.toLocaleString("fa-IR")} نظر)
+                      <div className="flex items-center gap-2 text-xs text-text-secondary mt-1 flex-wrap">
+                        <span className="flex items-center gap-1">
+                          <Star size={12} className="fill-warning text-warning" />
+                          {spc.rating.toFixed(1)}
+                        </span>
+                        <span className="text-text-muted">({spc.totalReviews.toLocaleString("fa-IR")} نظر)</span>
+                        <span className="flex items-center gap-1">
+                          <Clock size={10} />
+                          {spc.experienceYears} سال تجربه
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <p className="text-xs text-text-secondary line-clamp-2 mb-3 leading-relaxed">
+                  <p className="text-xs text-text-secondary line-clamp-2 mb-3 leading-relaxed min-h-[2.5em]">
                     {spc.bio}
                   </p>
 
@@ -283,34 +633,74 @@ function SpecialistsContent() {
                         <HighlightMatch text={skill} query={search} />
                       </Badge>
                     ))}
+                    {spc.skills.length > 3 && (
+                      <Badge variant="default" size="sm" className="opacity-60">
+                        +{spc.skills.length - 3}
+                      </Badge>
+                    )}
                   </div>
 
-                  <div className="flex items-center justify-between pt-3 border-t border-border text-xs text-text-muted">
-                    <span className="flex items-center gap-1">
-                      <MapPin size={12} />
-                      <HighlightMatch
-                        text={`${spc.cityName}، ${spc.provinceName}`}
-                        query={search}
-                      />
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <Briefcase size={12} />
-                      {spc.completedJobs.toLocaleString("fa-IR")} کار موفق
-                    </span>
-                  </div>
+                  <div className="mt-auto space-y-3">
+                    <div className="flex items-center justify-between pt-3 border-t border-border text-xs text-text-muted">
+                      <span className="flex items-center gap-1 min-w-0 truncate">
+                        <MapPin size={12} />
+                        <HighlightMatch text={`${spc.cityName}، ${spc.provinceName}`} query={search} />
+                      </span>
+                      <span className="flex items-center gap-1 shrink-0">
+                        <Briefcase size={12} />
+                        {spc.completedJobs.toLocaleString("fa-IR")} پروژه
+                      </span>
+                    </div>
 
-                  <div className="mt-4 flex items-center gap-2">
-                    <Link
-                      href={`/specialists/${spc.id}`}
-                      className="flex-1 flex items-center justify-center rounded-xl border border-border px-4 py-2 text-sm font-medium text-text-secondary transition-all hover:border-accent/50 hover:text-accent"
-                    >
-                      مشاهده پروفایل
-                    </Link>
-                    <FavoriteButton specialistId={spc.id} />
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="flex items-center gap-1 text-text-secondary">
+                        <Coins size={12} />
+                        از {formatToman(spc.basePrice)}
+                      </span>
+                      <span className="flex items-center gap-1 text-success">
+                        <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse-soft" />
+                        آماده همکاری
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Link
+                        href={`/specialists/${spc.id}`}
+                        className="flex-1 flex items-center justify-center rounded-xl border border-border px-4 py-2.5 text-sm font-medium text-text-secondary transition-all hover:border-accent/50 hover:text-accent hover:bg-accent/5"
+                      >
+                        مشاهده پروفایل
+                      </Link>
+                      <FavoriteButton specialistId={spc.id} />
+                    </div>
                   </div>
                 </div>
               ))}
             </div>
+
+            {/* Pagination — real DB-level */}
+            {total > pageSize && (
+              <div className="mt-8 flex items-center justify-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1 || loading}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  قبلی
+                </Button>
+                <span className="text-sm text-text-secondary">
+                  صفحه {page.toLocaleString("fa-IR")} از {Math.max(1, Math.ceil(total / pageSize)).toLocaleString("fa-IR")} — {total.toLocaleString("fa-IR")} متخصص
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!hasMore || loading}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  بعدی
+                </Button>
+              </div>
+            )}
           </>
         )}
       </section>

@@ -3,14 +3,34 @@ import { ShieldCheck, Users, Star, TrendingUp } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 
+const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
+
 export const metadata: Metadata = {
   title: "درباره ما | کاریکسو",
-  description: "درباره کاریکسو، پلتفرم حرفه‌ای ارتباط مشتریان و متخصصین در ایران.",
+  description: "درباره کاریکسو، پلتفرم حرفه‌ای ارتباط مشتریان و متخصصین در ایران — پرداخت امن Escrow، متخصصین احراز هویت شده، ۳۱ استان.",
+  alternates: { canonical: `${baseUrl}/about` },
+  openGraph: {
+    title: "درباره کاریکسو",
+    description: "کاریکسو — بازار آنلاین خدمات با پرداخت امن و متخصصین تایید شده",
+    url: `${baseUrl}/about`,
+    type: "website",
+  },
+  robots: { index: true, follow: true },
 };
 
 export default function AboutPage() {
+  const breadcrumbJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "خانه", item: baseUrl },
+      { "@type": "ListItem", position: 2, name: "درباره ما", item: `${baseUrl}/about` },
+    ],
+  };
+
   return (
     <div className="min-h-screen flex flex-col">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }} />
       <Navbar />
 
       <section className="relative overflow-hidden border-b border-surface">

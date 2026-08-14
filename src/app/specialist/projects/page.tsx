@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Modal } from "@/components/ui/Modal";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
@@ -118,6 +119,9 @@ export default function SpecialistProjectsPage() {
   const [loading, setLoading] = useState(true);
   const [releaseTarget, setReleaseTarget] = useState<Project | null>(null);
   const [releasing, setReleasing] = useState(false);
+  const [completeTarget, setCompleteTarget] = useState<Project | null>(null);
+  const [completing, setCompleting] = useState(false);
+  const [completionNote, setCompletionNote] = useState("");
   const [activeTab, setActiveTab] = useState(searchParams.get("tab") || "active");
 
   const loadProjects = () => {
@@ -156,8 +160,67 @@ export default function SpecialistProjectsPage() {
       ? projects.filter((p) => p.requestStatus && finishedStatuses.includes(p.requestStatus))
       : projects.filter((p) => !p.requestStatus || !finishedStatuses.includes(p.requestStatus));
 
+  const canStart = (p: Project) =>
+    ["payment_confirmed", "contact_unlocked"].includes(p.requestStatus ?? "");
+
+  const canComplete = (p: Project) =>
+    ["service_started", "contact_unlocked"].includes(p.requestStatus ?? "");
+
   const canRequestRelease = (p: Project) =>
     ["service_completed", "customer_confirmed"].includes(p.requestStatus ?? "");
+
+  const completeService = async () => {
+    if (!completeTarget) return;
+    setCompleting(true);
+    try {
+      const res = await fetch("/api/workflows/request-transition", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({
+          requestId: completeTarget.requestId,
+          currentStatus: completeTarget.requestStatus,
+          action: "complete_service",
+          completionNote: completionNote.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast("success", data.message || "تکمیل خدمت ثبت شد");
+        setCompleteTarget(null);
+        setCompletionNote("");
+        loadProjects();
+      } else {
+        showToast("error", data.message || "خطا در ثبت تکمیل");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    } finally {
+      setCompleting(false);
+    }
+  };
+
+  const startService = async (project: Project) => {
+    try {
+      const res = await fetch("/api/workflows/request-transition", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({
+          requestId: project.requestId,
+          currentStatus: project.requestStatus,
+          action: "start_service",
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast("success", data.message || "شروع خدمت ثبت شد");
+        loadProjects();
+      } else {
+        showToast("error", data.message || "خطا در ثبت شروع");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    }
+  };
 
   const requestRelease = async () => {
     if (!releaseTarget) return;
@@ -315,6 +378,30 @@ export default function SpecialistProjectsPage() {
                     </div>
                     <ProjectTimeline project={project} />
                   </div>
+                  {canStart(project) && (
+                    <div className="mt-4 pt-4 border-t border-border flex items-center justify-between gap-3 flex-wrap">
+                      <div className="flex items-start gap-2 text-xs text-text-secondary">
+                        <Clock size={14} className="text-info shrink-0 mt-0.5" />
+                        <span>پرداخت انجام شده. شروع کار را ثبت کنید تا مشتری مطلع شود.</span>
+                      </div>
+                      <Button size="sm" variant="outline" onClick={() => startService(project)}>
+                        <Clock size={14} />
+                        شروع خدمت
+                      </Button>
+                    </div>
+                  )}
+                  {canComplete(project) && (
+                    <div className="mt-4 pt-4 border-t border-border flex items-center justify-between gap-3 flex-wrap">
+                      <div className="flex items-start gap-2 text-xs text-text-secondary">
+                        <CheckCircle size={14} className="text-success shrink-0 mt-0.5" />
+                        <span>کار شما به پایان رسیده؟ تکمیل خدمت را ثبت کنید تا مشتری مطلع شود. این عمل برای انواع خدمات حضوری و غیرحضوری یکسان است.</span>
+                      </div>
+                      <Button size="sm" variant="outline" onClick={() => setCompleteTarget(project)}>
+                        <CheckCircle size={14} />
+                        اعلام تکمیل خدمت
+                      </Button>
+                    </div>
+                  )}
                   {canRequestRelease(project) && (
                     <div className="mt-4 pt-4 border-t border-border flex items-center justify-between gap-3 flex-wrap">
                       <div className="flex items-start gap-2 text-xs text-text-secondary">
@@ -365,6 +452,43 @@ export default function SpecialistProjectsPage() {
           </div>
         )}
       </div>
+
+      <Modal
+        open={completeTarget !== null}
+        onClose={() => {
+          setCompleteTarget(null);
+          setCompletionNote("");
+        }}
+        title="اعلام تکمیل خدمت"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-text-secondary">
+            لطفا توضیح کوتاهی درباره انجام کار وارد کنید. این یادداشت برای مشتری نمایش داده می‌شود.
+          </p>
+          <div>
+            <label className="block text-xs text-text-muted mb-1.5">یادداشت تکمیل (اختیاری)</label>
+            <textarea
+              value={completionNote}
+              onChange={(e) => setCompletionNote(e.target.value)}
+              rows={3}
+              placeholder="مثلا: کار با موفقیت انجام شد، تست نهایی انجام گرفت، فاکتور پیوست شد..."
+              className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm outline-none focus:border-accent resize-none"
+            />
+          </div>
+          <div className="flex gap-2">
+            <Button className="flex-1" onClick={completeService} loading={completing}>
+              ثبت تکمیل
+            </Button>
+            <Button variant="secondary" className="flex-1" onClick={() => {
+              setCompleteTarget(null);
+              setCompletionNote("");
+            }}>
+              انصراف
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <ConfirmDialog
         open={releaseTarget !== null}

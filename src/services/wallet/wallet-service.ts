@@ -45,9 +45,16 @@ async function ensureWallet(userId: string, tx?: Tx): Promise<void> {
     .onConflictDoNothing();
 }
 
+function assertPositiveAmount(amount: number) {
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) {
+    throw new Error("INVALID_AMOUNT");
+  }
+}
+
 export class WalletService {
   /** Credits the available balance (e.g. refunds, deposits). */
   async credit(userId: string, amount: number, tx?: Tx): Promise<WalletSnapshot> {
+    assertPositiveAmount(amount);
     await ensureWallet(userId, tx);
     const conn = tx ?? db;
     const [row] = await conn
@@ -63,6 +70,7 @@ export class WalletService {
 
   /** Debits the available balance (must not go negative — check first). */
   async debit(userId: string, amount: number, tx?: Tx): Promise<WalletSnapshot | null> {
+    assertPositiveAmount(amount);
     await ensureWallet(userId, tx);
     const conn = tx ?? db;
     const [row] = await conn
@@ -80,6 +88,7 @@ export class WalletService {
 
   /** Locks funds into escrow (available → locked). */
   async lock(userId: string, amount: number, tx?: Tx): Promise<WalletSnapshot | null> {
+    assertPositiveAmount(amount);
     await ensureWallet(userId, tx);
     const conn = tx ?? db;
     const [row] = await conn
@@ -102,6 +111,7 @@ export class WalletService {
    * credit the specialist's LOCKED balance directly (funds held for them).
    */
   async creditLocked(userId: string, amount: number, tx?: Tx): Promise<WalletSnapshot> {
+    assertPositiveAmount(amount);
     await ensureWallet(userId, tx);
     const conn = tx ?? db;
     const [row] = await conn
@@ -117,6 +127,7 @@ export class WalletService {
 
   /** Releases locked funds (escrow → available, e.g. after completion). */
   async release(userId: string, amount: number, tx?: Tx): Promise<WalletSnapshot> {
+    assertPositiveAmount(amount);
     await ensureWallet(userId, tx);
     const conn = tx ?? db;
     const [row] = await conn
@@ -133,6 +144,7 @@ export class WalletService {
 
   /** Refund path: removes locked funds entirely (escrow → customer). */
   async refund(userId: string, amount: number, tx?: Tx): Promise<WalletSnapshot> {
+    assertPositiveAmount(amount);
     await ensureWallet(userId, tx);
     const conn = tx ?? db;
     const [row] = await conn

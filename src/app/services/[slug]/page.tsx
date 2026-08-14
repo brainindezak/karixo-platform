@@ -1,91 +1,167 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import type { Metadata } from "next";
 import { ArrowRight, ChevronLeft, MapPin, Clock, Star, ShieldCheck, Briefcase } from "lucide-react";
-import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/Badge";
 import { db } from "@/db";
-import { requests, offers, categories, provinces, cities, specialistProfiles, users } from "@/db/schema";
+import { requests, cities, specialistProfiles, users } from "@/db/schema";
 import { SEED_CATEGORIES } from "@/db/seed";
 import { formatRelativeTime } from "@/core/utils/jalali";
+
+const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export async function generateStaticParams() {
   return SEED_CATEGORIES.map((c) => ({ slug: c.slug }));
 }
 
-export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const category = SEED_CATEGORIES.find((c) => c.slug === slug);
-  if (!category) return { title: "دسته یافت نشد | کاریکسو" };
+  if (!category) return { title: "دسته یافت نشد | کاریکسو", robots: { index: false, follow: false } };
+
+  const title = `${category.name} | خدمات ${category.name} در کاریکسو`;
+  const description = `درخواست انواع خدمات ${category.name} از بهترین متخصصین در کاریکسو — ${category.services.slice(0, 5).join("، ")} و بیش از ${category.services.length} خدمت دیگر. پرداخت امن، متخصصین تایید شده.`;
+  const url = `${baseUrl}/services/${category.slug}`;
+
   return {
-    title: `${category.name} | خدمات کاریکسو`,
-    description: `درخواست انواع خدمات ${category.name} از بهترین متخصصین در کاریکسو. پرداخت امن، متخصصین تایید شده و ضمانت کیفیت.`,
+    title,
+    description,
+    alternates: { canonical: url },
+    openGraph: {
+      title,
+      description,
+      url,
+      type: "website",
+      siteName: "کاریکسو",
+      locale: "fa_IR",
+      images: [{ url: "/brand/logo/icon-512x512.png", width: 512, height: 512, alt: category.name }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: ["/brand/logo/icon-512x512.png"],
+    },
+    robots: { index: true, follow: true },
   };
 }
+
+export const dynamic = "force-dynamic";
 
 export default async function ServiceCategoryPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const category = SEED_CATEGORIES.find((c) => c.slug === slug);
   if (!category) notFound();
 
-  // Related open requests in this category (public fields only).
-  const relatedRequestRows = await db
-    .select({
-      id: requests.id,
-      title: requests.title,
-      cityName: cities.name,
-      budgetMin: requests.budgetMin,
-      budgetMax: requests.budgetMax,
-      isUrgent: requests.isUrgent,
-      offerCount: requests.offerCount,
-      createdAt: requests.createdAt,
-    })
-    .from(requests)
-    .leftJoin(cities, eq(requests.cityId, cities.id))
-    .where(
-      and(
-        eq(requests.categoryId, slug),
-        inArray(requests.status, ["waiting_for_offers", "offers_received"])
-      )
-    )
-    .orderBy(desc(requests.createdAt))
-    .limit(6);
+  let relatedRequestRows: Array<{
+    id: string;
+    title: string;
+    cityName: string | null;
+    budgetMin: string | null;
+    budgetMax: string | null;
+    isUrgent: boolean;
+    offerCount: number;
+    createdAt: Date;
+  }> = [];
+  let relatedSpecialistRows: Array<{
+    id: string;
+    firstName: string | null;
+    lastName: string | null;
+    rating: string;
+    completedJobs: number;
+    skills: string[];
+  }> = [];
 
-  // Related specialists in this category (approved + available).
-  const relatedSpecialistRows = await db
-    .select({
-      id: specialistProfiles.id,
-      firstName: users.firstName,
-      lastName: users.lastName,
-      rating: specialistProfiles.rating,
-      completedJobs: specialistProfiles.completedJobs,
-      skills: specialistProfiles.skills,
-    })
-    .from(specialistProfiles)
-    .innerJoin(users, eq(specialistProfiles.userId, users.id))
-    .where(
-      and(
-        eq(specialistProfiles.verificationStatus, "approved"),
-        eq(specialistProfiles.isAvailable, true)
+  try {
+    relatedRequestRows = await db
+      .select({
+        id: requests.id,
+        title: requests.title,
+        cityName: cities.name,
+        budgetMin: requests.budgetMin,
+        budgetMax: requests.budgetMax,
+        isUrgent: requests.isUrgent,
+        offerCount: requests.offerCount,
+        createdAt: requests.createdAt,
+      })
+      .from(requests)
+      .leftJoin(cities, eq(requests.cityId, cities.id))
+      .where(
+        and(
+          eq(requests.categoryId, slug),
+          inArray(requests.status, ["waiting_for_offers", "offers_received"])
+        )
       )
-    )
-    .orderBy(desc(specialistProfiles.rating))
-    .limit(4);
+      .orderBy(desc(requests.createdAt))
+      .limit(6);
+
+    relatedSpecialistRows = await db
+      .select({
+        id: specialistProfiles.id,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        rating: specialistProfiles.rating,
+        completedJobs: specialistProfiles.completedJobs,
+        skills: specialistProfiles.skills,
+      })
+      .from(specialistProfiles)
+      .innerJoin(users, eq(specialistProfiles.userId, users.id))
+      .where(
+        and(
+          eq(specialistProfiles.verificationStatus, "approved"),
+          eq(specialistProfiles.isAvailable, true)
+        )
+      )
+      .orderBy(desc(specialistProfiles.rating))
+      .limit(4);
+  } catch {
+    // Build without DB
+  }
+
+  const breadcrumbJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "خانه", item: baseUrl },
+      { "@type": "ListItem", position: 2, name: "خدمات", item: `${baseUrl}/services` },
+      { "@type": "ListItem", position: 3, name: category.name, item: `${baseUrl}/services/${category.slug}` },
+    ],
+  };
+
+  const serviceJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Service",
+    name: category.name,
+    description: `خدمات ${category.name} در کاریکسو — ${category.services.slice(0, 5).join("، ")}`,
+    provider: {
+      "@type": "Organization",
+      name: "کاریکسو",
+      url: baseUrl,
+    },
+    areaServed: { "@type": "Country", name: "Iran" },
+    serviceType: category.name,
+  };
 
   return (
     <div className="min-h-screen flex flex-col">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceJsonLd) }} />
       <Navbar />
 
-      {/* Hero */}
       <section className="border-b border-surface bg-gradient-to-b from-accent/5 to-transparent">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12">
-          <Link href="/" className="inline-flex items-center gap-2 text-sm text-text-secondary hover:text-text mb-6">
-            <ArrowRight size={16} />
-            بازگشت به خانه
-          </Link>
+          <nav aria-label="breadcrumb" className="flex items-center gap-2 text-xs text-text-muted mb-6">
+            <Link href="/" className="hover:text-text">خانه</Link>
+            <span>/</span>
+            <Link href="/services" className="hover:text-text">خدمات</Link>
+            <span>/</span>
+            <span className="text-text">{category.name}</span>
+          </nav>
           <div className="flex items-center gap-4 mb-4">
-            <span className="text-5xl">{category.icon}</span>
+            <span className="text-5xl" aria-hidden="true">{category.icon}</span>
             <div>
               <h1 className="text-3xl font-black">{category.name}</h1>
               <p className="text-sm text-text-secondary mt-1">
@@ -94,13 +170,11 @@ export default async function ServiceCategoryPage({ params }: { params: Promise<
             </div>
           </div>
           <p className="text-text-secondary max-w-2xl">
-            بهترین متخصصین در حوزه {category.name} در کاریکسو در دسترس شما هستند.
-            درخواست خود را ثبت کنید و از بین پیشنهادات متخصصین انتخاب کنید.
+            بهترین متخصصین در حوزه {category.name} در کاریکسو در دسترس شما هستند. درخواست خود را ثبت کنید و از بین پیشنهادات متخصصین انتخاب کنید.
           </p>
         </div>
       </section>
 
-      {/* Services */}
       <section className="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-12">
         <h2 className="text-xl font-bold mb-6">خدمات موجود</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -111,13 +185,11 @@ export default async function ServiceCategoryPage({ params }: { params: Promise<
               className="bg-surface border border-border rounded-3xl p-5 hover:border-accent/40 hover:bg-[#1c1c1f] transition-all group"
             >
               <div className="flex items-center justify-between mb-2">
-                <span className="text-2xl">{category.icon}</span>
-                <ChevronLeft size={16} className="text-text-muted group-hover:text-accent transition-colors" />
+                <span className="text-2xl" aria-hidden="true">{category.icon}</span>
+                <ChevronLeft size={16} className="text-text-muted group-hover:text-accent transition-colors" aria-hidden="true" />
               </div>
               <h3 className="font-bold group-hover:text-accent transition-colors">{service}</h3>
-              <p className="text-xs text-text-muted mt-2">
-                درخواست از متخصصین محلی
-              </p>
+              <p className="text-xs text-text-muted mt-2">درخواست از متخصصین محلی</p>
               <div className="mt-4 pt-4 border-t border-border flex items-center justify-between">
                 <Badge variant="info" size="sm">پرداخت امن</Badge>
                 <span className="text-xs text-success">✓ ضمانت کیفیت</span>
@@ -127,7 +199,6 @@ export default async function ServiceCategoryPage({ params }: { params: Promise<
         </div>
       </section>
 
-      {/* Related open requests */}
       {relatedRequestRows.length > 0 && (
         <section className="max-w-6xl mx-auto w-full px-4 sm:px-6 pb-12">
           <div className="flex items-center justify-between mb-6">
@@ -149,9 +220,7 @@ export default async function ServiceCategoryPage({ params }: { params: Promise<
                     {r.isUrgent && <Badge variant="danger" size="sm">فوری</Badge>}
                   </div>
                   <div className="flex items-center gap-3 text-xs text-text-muted flex-wrap">
-                    {r.cityName && (
-                      <span className="flex items-center gap-1"><MapPin size={12} aria-hidden="true" />{r.cityName}</span>
-                    )}
+                    {r.cityName && <span className="flex items-center gap-1"><MapPin size={12} aria-hidden="true" />{r.cityName}</span>}
                     <span className="flex items-center gap-1"><Clock size={12} aria-hidden="true" />{formatRelativeTime(r.createdAt)}</span>
                     <span>{r.offerCount.toLocaleString("fa-IR")} پیشنهاد</span>
                   </div>
@@ -167,7 +236,6 @@ export default async function ServiceCategoryPage({ params }: { params: Promise<
         </section>
       )}
 
-      {/* Related specialists */}
       {relatedSpecialistRows.length > 0 && (
         <section className="max-w-6xl mx-auto w-full px-4 sm:px-6 pb-12">
           <div className="flex items-center justify-between mb-6">

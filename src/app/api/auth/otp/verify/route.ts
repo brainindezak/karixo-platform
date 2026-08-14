@@ -7,15 +7,12 @@ import { users } from "@/db/schema";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
 import { logActivity } from "../../../_lib/activity";
 import { otpService } from "@/services/otp/otp-service";
-import crypto from "crypto";
+import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
 
-function toEnglishDigits(str: string): string {
-  if (!str) return "";
-  return str
-    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
-    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
-}
-
+// Dev-only identity aliases (roles/names of seeded demo accounts). Used ONLY
+// as a fallback when a dev phone has no users row yet (e.g. fresh database
+// without the seed script). The production path is fully database-driven:
+// the users table is the single source of truth.
 const DEV_USERS: Record<string, { id: string; phone: string; firstName: string; lastName: string; role: string }> =
   Object.fromEntries(
     TEST_ACCOUNTS.map((a) => [
@@ -24,21 +21,30 @@ const DEV_USERS: Record<string, { id: string; phone: string; firstName: string; 
     ])
   );
 
+const ALLOWED_REGISTER_ROLES = ["client", "specialist"] as const;
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const rawPhone = body?.phone || "";
-    const rawCode = body?.code || "";
+    const { phone, code } = body as {
+      phone: string;
+      code: string;
+      register?: boolean;
+      firstName?: string;
+      lastName?: string;
+      role?: string;
+      acceptedTerms?: boolean;
+      termsVersion?: string;
+    };
 
-    const cleanedPhone = toEnglishDigits(rawPhone).replace(/[\s\-()]+/g, "");
-    const cleanedCode = toEnglishDigits(String(rawCode)).trim();
-
-    if (!cleanedPhone || !cleanedCode) {
+    if (!phone || !code) {
       return NextResponse.json(
         { error: "VALIDATION_ERROR", message: "شماره موبایل و کد تایید الزامی است" },
         { status: 400 }
       );
     }
+
+    const cleanedPhone = phone.replace(/[\s\-()]+/g, "");
 
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
     const limit = checkRateLimit(
@@ -50,13 +56,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: "RATE_LIMITED",
-          message: `تلاش‌های شما بیش از حد مجاز است. لطفاً ${limit.retryAfterSeconds} ثانیه صبر کنید.`,
+          message: `تلاش‌های شما بیش از حد مجاز است. لطفا ${limit.retryAfterSeconds} ثانیه صبر کنید.`,
         },
         { status: 429 }
       );
     }
 
-    const otpResult = await otpService.verifyOTP(cleanedPhone, cleanedCode);
+    // OTP verification goes through the OTP service → provider.
+    const otpResult = await otpService.verifyOTP(cleanedPhone, code);
     if (!otpResult.success) {
       await logActivity({
         userId: "unknown",
@@ -65,39 +72,113 @@ export async function POST(req: NextRequest) {
         metadata: { phone: cleanedPhone, reason: "invalid_otp" },
       });
       return NextResponse.json(
-        { error: "INVALID_OTP", message: otpResult.message || "کد تایید نامعتبر یا منقضی شده است" },
+        { error: "INVALID_OTP", message: "کد تایید نامعتبر یا منقضی شده است" },
         { status: 400 }
       );
     }
 
-    let [user] = await db
-      .select()
-      .from(users)
-      .where(eq(users.phone, cleanedPhone))
-      .limit(1);
+    // ── Resolve existing user ──────────────────────────────────────────
+    let [existingUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
+
+    // Terms enforcement only for explicit registration, not for login of existing users
+    // Login existing user should NOT be blocked by terms
+    const isExplicitRegistration = body.register === true;
+
+    if (isExplicitRegistration) {
+      if (!body.firstName?.trim() || !body.lastName?.trim()) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "نام و نام خانوادگی الزامی است" },
+          { status: 400 }
+        );
+      }
+      if (body.role && !ALLOWED_REGISTER_ROLES.includes(body.role as never)) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "نقش انتخاب‌شده معتبر نیست" },
+          { status: 400 }
+        );
+      }
+
+      // Terms must be explicitly accepted with correct version for registration
+      if (body.acceptedTerms !== true) {
+        return NextResponse.json(
+          {
+            error: "TERMS_NOT_ACCEPTED",
+            message: "برای ثبت‌نام باید شرایط و ضوابط کاریکسو را بپذیرید",
+          },
+          { status: 400 }
+        );
+      }
+      if (body.termsVersion !== CURRENT_TERMS_VERSION) {
+        return NextResponse.json(
+          {
+            error: "TERMS_VERSION_MISMATCH",
+            message: `نسخه شرایط و ضوابط معتبر نیست. لطفا نسخه ${CURRENT_TERMS_VERSION} را بپذیرید`,
+            currentVersion: CURRENT_TERMS_VERSION,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    let user = existingUser;
 
     if (!user) {
+      // Dev fallback: a seeded demo/staff account whose row is missing
+      // (e.g. database not seeded yet) is re-created from the registry so
+      // development tools keep working. Everything else becomes a real user
+      // with data from the registration form.
       const devIdentity = DEV_USERS[cleanedPhone];
-      const newUserId = devIdentity?.id ?? `usr_${crypto.randomUUID()}`;
+
+      const firstName =
+        (body.firstName?.trim() || devIdentity?.firstName || "کاربر").slice(0, 100);
+      const lastName =
+        (body.lastName?.trim() || devIdentity?.lastName || "کاریکسو").slice(0, 100);
+      const requestedRole = body.role as typeof users.$inferInsert.role;
+      const role =
+        requestedRole && ALLOWED_REGISTER_ROLES.includes(requestedRole as never)
+          ? requestedRole
+          : (devIdentity?.role as typeof users.$inferInsert.role) ?? "client";
+
+      const now = new Date();
 
       await db
         .insert(users)
         .values({
-          id: newUserId,
+          id: devIdentity?.id ?? `usr_${Date.now()}`,
           phone: cleanedPhone,
-          firstName: devIdentity?.firstName ?? "کاربر",
-          lastName: devIdentity?.lastName ?? "کاریکسو",
-          role: (devIdentity?.role as typeof users.$inferInsert.role) ?? "client",
+          firstName,
+          lastName,
+          role,
           isActive: true,
           isVerified: devIdentity ? devIdentity.role !== "specialist" : true,
+          acceptedTerms: true,
+          termsVersion: CURRENT_TERMS_VERSION,
+          termsAcceptedAt: now,
         })
         .onConflictDoNothing();
 
-      [user] = await db
-        .select()
-        .from(users)
-        .where(eq(users.phone, cleanedPhone))
-        .limit(1);
+      [user] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
+    } else {
+      // Existing user re-registering or accepting terms now: update acceptance
+      // if they explicitly accepted the current version.
+      if (body.acceptedTerms === true && body.termsVersion === CURRENT_TERMS_VERSION) {
+        if (!user.acceptedTerms || user.termsVersion !== CURRENT_TERMS_VERSION) {
+          await db
+            .update(users)
+            .set({
+              acceptedTerms: true,
+              termsVersion: CURRENT_TERMS_VERSION,
+              termsAcceptedAt: new Date(),
+              updatedAt: new Date(),
+              // If registration form provided updated names/role for a client account,
+              // allow safe profile refresh only for client/specialist roles.
+              ...(body.firstName?.trim() ? { firstName: body.firstName.trim().slice(0, 100) } : {}),
+              ...(body.lastName?.trim() ? { lastName: body.lastName.trim().slice(0, 100) } : {}),
+            })
+            .where(eq(users.id, user.id));
+          [user] = await db.select().from(users).where(eq(users.id, user.id)).limit(1);
+        }
+      }
     }
 
     if (!user) {
@@ -107,6 +188,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Create a REAL server-side session; only the hash is stored. The raw
+    // token goes to the client as an HttpOnly cookie — never localStorage.
     const { token, expiresAt } = await createSession({
       userId: user.id,
       ip,
@@ -115,14 +198,19 @@ export async function POST(req: NextRequest) {
 
     await logActivity({
       userId: user.id,
-      action: "login_success",
+      action: existingUser ? "login_success" : "register_success",
       entityType: "auth",
-      metadata: { phone: cleanedPhone, isNewUser: user.createdAt.getTime() > Date.now() - 60000 },
+      metadata: {
+        phone: cleanedPhone,
+        isNewUser: !existingUser,
+        termsVersion: user.termsVersion,
+        acceptedTerms: user.acceptedTerms,
+      },
     });
 
     const response = NextResponse.json({
       success: true,
-      message: "ورود موفقیت‌آمیز بود",
+      message: existingUser ? "ورود موفقیت‌آمیز بود" : "ثبت‌نام با موفقیت انجام شد",
       data: {
         user: {
           id: user.id,
@@ -132,18 +220,19 @@ export async function POST(req: NextRequest) {
           role: user.role,
           isActive: user.isActive,
           isVerified: user.isVerified,
+          acceptedTerms: user.acceptedTerms,
+          termsVersion: user.termsVersion,
         },
         token,
         expiresAt: expiresAt.toISOString(),
       },
     });
-
     response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
     return response;
-  } catch (error) {
-    console.error("OTP Verify Error:", error);
+  } catch (err) {
+    console.error("[otp/verify] error", err);
     return NextResponse.json(
-      { error: "SERVER_ERROR", message: "خطا در تایید کد تایید" },
+      { error: "SERVER_ERROR", message: "خطا در تایید کد" },
       { status: 500 }
     );
   }

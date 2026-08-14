@@ -9,6 +9,7 @@ import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Avatar } from "@/components/ui/Avatar";
 import { FavoriteButton } from "@/components/ui/FavoriteButton";
+import { BookingWidget } from "@/components/booking/BookingWidget";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
 
 interface PortfolioItem {
@@ -308,6 +309,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
               </Button>
             </Link>
             <FavoriteButton specialistId={specialist.id} variant="full" />
+            <BookingWidget specialistId={specialist.id} services={specialist.skills.map((s,i)=>({id: `skill_${i}`, name: s}))} />
             <div className="pt-4 border-t border-border text-xs text-text-muted leading-relaxed">
               🔒 شماره تماس و آدرس فقط پس از رزرو و پرداخت امن نمایش داده می‌شود.
             </div>

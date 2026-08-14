@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { requests } from "@/db/schema";
+import { requests, escrows } from "@/db/schema";
 import { analyticsService } from "@/core/services/analyticsService";
 import { transitionRequest, type RequestAction, type RequestStatus } from "@/core/workflows/requestStateMachine";
+import { transitionEscrow } from "@/core/workflows/escrowStateMachine";
 import { getSpecialistProfileForUser, requireCallerUser } from "../../_lib/slice";
 import { notificationService } from "@/services/notification/notification-service";
 
@@ -16,6 +17,18 @@ export async function POST(req: NextRequest) {
     const currentStatus = body.currentStatus as RequestStatus;
     const action = body.action as RequestAction;
     const reqId: string = body.requestId || "";
+    const completionNote = typeof body.completionNote === "string" ? body.completionNote.trim().slice(0, 2000) : undefined;
+    const completionEvidence: string[] = Array.isArray(body.completionEvidence)
+      ? body.completionEvidence
+          .map((a: unknown) => String(a).trim())
+          .filter(
+            (a: string) =>
+              a.startsWith("/mock-storage/") ||
+              a.startsWith("https://") ||
+              a.startsWith("http://")
+          )
+          .slice(0, 10)
+      : [];
 
     if (!currentStatus || !action) {
       return NextResponse.json(
@@ -91,12 +104,39 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Persist the new status in PostgreSQL so refreshes and other users see
-    // it (the source of truth for the request slice).
-    await db
-      .update(requests)
-      .set({ status: result.nextStatus, updatedAt: new Date() })
-      .where(eq(requests.id, reqId));
+    // ── Persist the new status + completion metadata (if any) ────────────
+    // For service_completed we store specialist's completion note/evidence and timestamp.
+    // This makes completion auditable and generic for any service type (online/offline/etc).
+    const now = new Date();
+    const updateData: any = { status: result.nextStatus, updatedAt: now };
+
+    if (action === "complete_service") {
+      if (completionNote) updateData.completionNote = completionNote;
+      if (completionEvidence.length > 0) updateData.completionEvidence = completionEvidence;
+      updateData.completedAt = now;
+    }
+
+    await db.update(requests).set(updateData).where(eq(requests.id, reqId));
+
+    // ── Escrow state sync: when request moves to service_completed, move escrow to same ──
+    // This keeps payment/escrow in sync with project lifecycle (held_in_escrow → service_completed)
+    // and is idempotent (escrow may already be service_completed).
+    if (action === "complete_service") {
+      try {
+        const [escrow] = await db.select().from(escrows).where(eq(escrows.requestId, reqId)).limit(1);
+        if (escrow) {
+          const escrowTransition = transitionEscrow(escrow.status as never, "complete_service", auth.callerUser.user.role);
+          if (escrowTransition.allowed && escrowTransition.nextStatus) {
+            await db
+              .update(escrows)
+              .set({ status: escrowTransition.nextStatus, updatedAt: now })
+              .where(eq(escrows.id, escrow.id));
+          }
+        }
+      } catch {
+        // Non-fatal: escrow sync failure shouldn't block request transition
+      }
+    }
 
     // Track analytics for key transitions
     if (action === "publish") analyticsService.trackRequestCreated(reqId, body.categoryId || "");
@@ -119,17 +159,54 @@ export async function POST(req: NextRequest) {
         userId: request.userId,
         type: "request",
         title: "پروژه تکمیل شد",
-        body: "متخصص پایان کار را اعلام کرد. لطفا تایید کنید و نظر بدهید.",
+        body: completionNote
+          ? `متخصص پایان کار را اعلام کرد: ${completionNote.slice(0, 120)}`
+          : "متخصص پایان کار را اعلام کرد. لطفا تایید کنید و نظر بدهید.",
         link: `/client/requests/${reqId}`,
+      });
+    }
+    if (action === "confirm_completion") {
+      // Notify specialist that customer confirmed, and review will be available
+      try {
+        if (request.selectedSpecialistId) {
+          const { specialistProfiles, users } = await import("@/db/schema");
+          const { eq } = await import("drizzle-orm");
+          const { db } = await import("@/db");
+          const [profile] = await db
+            .select({ userId: specialistProfiles.userId })
+            .from(specialistProfiles)
+            .where(eq(specialistProfiles.id, request.selectedSpecialistId))
+            .limit(1);
+          if (profile) {
+            await notificationService.send({
+              userId: profile.userId,
+              type: "request",
+              title: "پایان کار تایید شد",
+              body: "مشتری پایان کار را تایید کرد. پروژه آماده تسویه است.",
+              link: `/specialist/projects`,
+            });
+          }
+        }
+      } catch {
+        // non-fatal
+      }
+      // Also notify customer that review is now available
+      await notificationService.send({
+        userId: request.userId,
+        type: "request",
+        title: "امکان ثبت نظر",
+        body: "پایان کار تایید شد — اکنون می‌توانید امتیاز و نظر خود را ثبت کنید.",
+        link: `/client/requests/${reqId}/review`,
       });
     }
 
     return NextResponse.json({
       success: true,
       message: result.message,
-      data: result,
+      data: { ...result, completionNote, completedAt: now.toISOString() },
     });
-  } catch {
+  } catch (err) {
+    console.error("[request-transition] error", err);
     return NextResponse.json(
       { error: "WORKFLOW_ERROR", message: "خطا در پردازش تغییر وضعیت" },
       { status: 500 }

@@ -60,8 +60,8 @@ export const escrowTransitions: Record<EscrowAction, EscrowTransition> = {
     from: ["held_in_escrow"],
     to: "service_completed",
     permission: "request.transition",
-    roles: ["client", "specialist", "admin", "super_admin"],
-    message: "خدمات تکمیل شد",
+    roles: ["specialist", "admin", "super_admin"],
+    message: "خدمات توسط متخصص تکمیل شد",
   },
   request_release: {
     // held_in_escrow covers the KARIXO flow, where the escrow row stays in

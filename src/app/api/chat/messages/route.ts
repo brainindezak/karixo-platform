@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, asc, eq, or } from "drizzle-orm";
 import { db } from "@/db";
-import { conversations, messages, specialistProfiles, userBlocks } from "@/db/schema";
+import { conversations, messages, specialistProfiles, userBlocks, requests, bookings, chatSecurityLogs } from "@/db/schema";
 import { requireCallerUser } from "../../_lib/slice";
 import { createNotification } from "../../_lib/notify";
 import { logActivity } from "../../_lib/activity";
+import { detectCircumvention, isConversationBeforeContract } from "@/core/booking/antiCircumvention";
 
 export interface MessageOutput {
   id: string;
@@ -172,6 +173,60 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // ── Phase 3: Anti Circumvention Protection ─────────────────────────────
+    // Check if conversation is before contract/payment
+    let isBeforeContract = true;
+    try {
+      if (conv.requestId) {
+        const [reqData] = await db.select({ status: requests.status }).from(requests).where(eq(requests.id, conv.requestId)).limit(1);
+        if (reqData) {
+          isBeforeContract = isConversationBeforeContract(reqData.status, undefined);
+        }
+      }
+      if (conv.bookingId) {
+        const [bookData] = await db.select({ status: bookings.status }).from(bookings).where(eq(bookings.id, conv.bookingId)).limit(1);
+        if (bookData) {
+          isBeforeContract = isBeforeContract && isConversationBeforeContract(undefined, bookData.status);
+        }
+      }
+    } catch {}
+
+    const circumvention = detectCircumvention(content, isBeforeContract);
+    if (circumvention.detected) {
+      // Log to security logs
+      try {
+        await db.insert(chatSecurityLogs).values({
+          conversationId: conv.id,
+          bookingId: conv.bookingId || null,
+          requestId: conv.requestId || null,
+          senderId: auth.callerUser.user.id,
+          messageContent: content.slice(0, 500),
+          detectedType: circumvention.type,
+          detectedValue: circumvention.value?.slice(0, 200) || null,
+          riskLevel: circumvention.riskLevel,
+          actionTaken: circumvention.shouldBlock ? "block" : "flag",
+          isBeforeContract,
+        } as any);
+      } catch (e) {
+        console.warn("Failed to log chat security", e);
+      }
+
+      // If shouldWarn, include warning in response but still allow message (not too strict)
+      // We will add warning to message metadata via activity log
+      await logActivity({
+        userId: auth.callerUser.user.id,
+        action: "chat_circumvention_flagged",
+        entityType: "conversation",
+        entityId: conv.id,
+        metadata: {
+          detectedType: circumvention.type,
+          detectedValue: circumvention.value,
+          riskLevel: circumvention.riskLevel,
+          isBeforeContract,
+        },
+      });
+    }
+
     // Optional attachment metadata (URLs from the global upload endpoint).
     const attachmentUrl = body.attachmentUrl
       ? String(body.attachmentUrl).trim().slice(0, 500)
@@ -226,17 +281,28 @@ export async function POST(req: NextRequest) {
       metadata: { conversationId: conv.id, attachment: Boolean(attachmentUrl) },
     });
 
+    const responseData: any = {
+      id: msg.id,
+      senderId: msg.senderId,
+      content: msg.content ?? "",
+      attachmentUrl: msg.attachmentUrl,
+      attachmentType: msg.attachmentType,
+      createdAt: msg.createdAt.toISOString(),
+      isRead: msg.isRead,
+    };
+
+    // If circumvention detected, add warning (but still deliver message)
+    if (typeof circumvention !== "undefined" && circumvention.detected && circumvention.shouldWarn) {
+      responseData.warning = circumvention.messageFa;
+      responseData.circumventionDetected = {
+        type: circumvention.type,
+        riskLevel: circumvention.riskLevel,
+      };
+    }
+
     return NextResponse.json({
       success: true,
-      data: {
-        id: msg.id,
-        senderId: msg.senderId,
-        content: msg.content ?? "",
-        attachmentUrl: msg.attachmentUrl,
-        attachmentType: msg.attachmentType,
-        createdAt: msg.createdAt.toISOString(),
-        isRead: msg.isRead,
-      } satisfies MessageOutput,
+      data: responseData,
     });
   } catch {
     return NextResponse.json(

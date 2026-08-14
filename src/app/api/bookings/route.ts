@@ -1,0 +1,445 @@
+import { NextRequest, NextResponse } from "next/server";
+import { db } from "@/db";
+import {
+  bookings,
+  bookingEvents,
+  bookingSettings,
+  availabilityRules,
+  availabilityExceptions,
+  specialistBookingStats,
+  customerBookingStats,
+  clientProfiles,
+  services,
+  systemSettings,
+  conversations,
+  specialistProfiles,
+  bookingRiskAssessments,
+} from "@/db/schema";
+import { eq, and, desc, count } from "drizzle-orm";
+import { requireCallerUser, getSpecialistProfileForUser } from "../_lib/slice";
+import { generateAvailableSlots } from "@/core/booking/availabilityEngine";
+import { checkCustomerActiveBookingLimit, detectSpamBooking } from "@/core/booking/bookingReliability";
+import { calculateCustomerReliability, shouldRequireDepositForCustomer, getCustomerBookingLimit } from "@/core/booking/customerReliability";
+import { assessBookingRisk } from "@/core/booking/riskEngine";
+import { shouldRequireDepositByDefault, calculateDeposit } from "@/core/booking/depositSystem";
+import { getSpecialistPermissionLevel } from "@/core/booking/permissionSystem";
+
+function generateBookingId(): string {
+  return `bk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export async function GET(req: NextRequest) {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
+  const url = new URL(req.url);
+  const status = url.searchParams.get("status");
+  const specialistId = url.searchParams.get("specialistId");
+
+  let conditions: any[] = [];
+
+  if (auth.callerUser.user.role === "client") {
+    conditions.push(eq(bookings.userId, auth.callerUser.user.id));
+  } else if (auth.callerUser.user.role === "specialist") {
+    const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
+    if (!profile) return NextResponse.json({ success: true, data: [] });
+    conditions.push(eq(bookings.specialistId, profile.id));
+  } else {
+    if (specialistId) conditions.push(eq(bookings.specialistId, specialistId));
+  }
+
+  if (status) conditions.push(eq(bookings.status, status as any));
+
+  const rows = await db.select().from(bookings)
+    .where(conditions.length ? and(...conditions) : undefined)
+    .orderBy(desc(bookings.createdAt))
+    .limit(50);
+
+  return NextResponse.json({ success: true, data: rows });
+}
+
+export async function POST(req: NextRequest) {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
+  if (auth.callerUser.user.role !== "client" && auth.callerUser.user.role !== "admin" && auth.callerUser.user.role !== "super_admin") {
+    return NextResponse.json({ error: "FORBIDDEN", message: "فقط مشتری می‌تواند رزرو ثبت کند" }, { status: 403 });
+  }
+
+  const body = await req.json().catch(() => ({}));
+  const { specialistId, serviceId, bookingDate, startTime, clientNotes, serviceCategory, bookingMode } = body;
+
+  if (!specialistId || !serviceId || !bookingDate || !startTime) {
+    return NextResponse.json({ error: "VALIDATION", message: "فیلدهای specialistId, serviceId, bookingDate, startTime الزامی هستند" }, { status: 400 });
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(bookingDate)) {
+    return NextResponse.json({ error: "VALIDATION", message: "فرمت تاریخ باید YYYY-MM-DD باشد" }, { status: 400 });
+  }
+  if (!/^\d{2}:\d{2}$/.test(startTime)) {
+    return NextResponse.json({ error: "VALIDATION", message: "فرمت ساعت باید HH:MM باشد" }, { status: 400 });
+  }
+
+  // ── Fetch client profile and customer stats (Phase 4) ──────────────────
+  const [clientProfile] = await db.select().from(clientProfiles).where(eq(clientProfiles.userId, auth.callerUser.user.id)).limit(1);
+  if (!clientProfile) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل کارفرما یافت نشد" }, { status: 404 });
+  }
+
+  let [customerStats] = await db.select().from(customerBookingStats).where(eq(customerBookingStats.clientId, clientProfile.id)).limit(1);
+  if (!customerStats) {
+    // Create default
+    const [inserted] = await db.insert(customerBookingStats).values({
+      id: `cbs_${clientProfile.id}`,
+      clientId: clientProfile.id,
+      userId: auth.callerUser.user.id,
+      totalBookings: 0,
+      reliabilityScore: 85,
+    } as any).returning();
+    customerStats = inserted as any;
+  }
+
+  // Check if customer blocked
+  if (customerStats.isBlocked) {
+    return NextResponse.json({ error: "CUSTOMER_BLOCKED", message: `حساب شما به دلیل ${customerStats.limitedReason || "رفتار غیرعادی"} مسدود است` }, { status: 403 });
+  }
+
+  const customerReliability = calculateCustomerReliability({
+    totalBookings: customerStats.totalBookings,
+    completedBookings: customerStats.completedBookings,
+    cancelledByCustomer: customerStats.cancelledByCustomer,
+    noShowCount: customerStats.noShowCount,
+    fakeBookingsCount: customerStats.fakeBookingsCount,
+    activeBookingsCount: customerStats.activeBookingsCount,
+  });
+
+  // ── Anti-Abuse: active bookings limit (Phase 7) ────────────────────────
+  let maxActive = getCustomerBookingLimit(customerReliability.reliabilityScore);
+  try {
+    const [setting] = await db.select().from(systemSettings).where(eq(systemSettings.key, "booking.max_active_per_customer")).limit(1);
+    if (setting) {
+      const val = setting.value as any;
+      maxActive = Math.min(maxActive, typeof val === "number" ? val : parseInt(val) || 5);
+    }
+  } catch {}
+
+  // Count active bookings (pending, confirmed, payment_pending, paid, in_progress, waiting_confirmation)
+  const activeBookings = await db.select().from(bookings)
+    .where(eq(bookings.userId, auth.callerUser.user.id));
+
+  const activeFiltered = activeBookings.filter(b => ["pending","confirmed","payment_pending","paid","in_progress","waiting_confirmation"].includes(b.status));
+
+  const limitCheck = checkCustomerActiveBookingLimit(activeFiltered.length, maxActive);
+  if (!limitCheck.allowed) {
+    return NextResponse.json({ error: "LIMIT_EXCEEDED", message: limitCheck.message }, { status: 429 });
+  }
+
+  // Spam detection
+  const oneHourAgo = new Date(Date.now() - 60*60*1000);
+  const recent = activeBookings.filter(b => new Date(b.createdAt).getTime() > oneHourAgo.getTime());
+  const spamCheck = detectSpamBooking(recent.length, 1, 3);
+  if (spamCheck.isSpam) {
+    return NextResponse.json({ error: "SPAM_DETECTED", message: spamCheck.message }, { status: 429 });
+  }
+
+  // ── Specialist Permission Check (Phase 1) ───────────────────────────────
+  const [specialistProfile] = await db.select().from(specialistProfiles).where(eq(specialistProfiles.id, specialistId)).limit(1);
+  if (!specialistProfile) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" }, { status: 404 });
+  }
+
+  let [specStats] = await db.select().from(specialistBookingStats).where(eq(specialistBookingStats.specialistId, specialistId)).limit(1);
+
+  const permission = getSpecialistPermissionLevel({
+    verificationStatus: specialistProfile.verificationStatus,
+    trustScore: Number(specialistProfile.trustScore || 0),
+    completedJobs: specialistProfile.completedJobs || 0,
+    totalReviews: specialistProfile.totalReviews || 0,
+    rating: Number(specialistProfile.rating || 0),
+    responseTimeMinutes: specialistProfile.responseTimeMinutes,
+    noShowCount: specStats?.noShowCount || 0,
+    cancelledBySpecialist: specStats?.cancelledBySpecialist || 0,
+    isAvailable: specialistProfile.isAvailable,
+    profileCompletionScore: 70,
+  });
+
+  if (specStats?.isBookingDisabled) {
+    return NextResponse.json({ error: "SPECIALIST_BOOKING_DISABLED", message: `رزرو این متخصص به دلیل ${specStats.limitedReason || "No Show"} غیرفعال است` }, { status: 403 });
+  }
+
+  if (permission.level === "new") {
+    return NextResponse.json({
+      error: "PERMISSION_DENIED",
+      message: "متخصص جدید فقط از طریق درخواست پروژه قابل رزرو است — رزرو مستقیم برای متخصصین تایید شده فعال است",
+      permission,
+    }, { status: 403 });
+  }
+
+  // ── Booking Settings & Availability ─────────────────────────────────────
+  const [settings] = await db.select().from(bookingSettings).where(eq(bookingSettings.specialistId, specialistId)).limit(1);
+  if (!settings || !settings.isBookingEnabled) {
+    return NextResponse.json({ error: "BOOKING_DISABLED", message: "این متخصص رزرو آنلاین را فعال نکرده است" }, { status: 400 });
+  }
+
+  if (settings.dailyCapacity > 30) {
+    return NextResponse.json({ error: "UNREALISTIC_CAPACITY", message: "ظرفیت روزانه متخصص غیرواقعی است — با پشتیبانی تماس بگیرید" }, { status: 400 });
+  }
+
+  const rules = await db.select().from(availabilityRules).where(eq(availabilityRules.specialistId, specialistId));
+  const exceptions = await db.select().from(availabilityExceptions).where(eq(availabilityExceptions.specialistId, specialistId));
+  const existing = await db.select({ bookingDate: bookings.bookingDate, startTime: bookings.startTime, endTime: bookings.endTime, status: bookings.status })
+    .from(bookings)
+    .where(eq(bookings.specialistId, specialistId));
+
+  const slots = generateAvailableSlots({
+    settings: {
+      isBookingEnabled: settings.isBookingEnabled,
+      workingDays: settings.workingDays as string[],
+      startTime: settings.startTime,
+      endTime: settings.endTime,
+      slotDurationMinutes: settings.slotDurationMinutes,
+      breakDurationMinutes: settings.breakDurationMinutes,
+      bufferMinutes: settings.bufferMinutes,
+      dailyCapacity: settings.dailyCapacity,
+      minAdvanceHours: settings.minAdvanceHours,
+      maxAdvanceDays: settings.maxAdvanceDays,
+    },
+    rules: rules.map(r => ({ dayOfWeek: r.dayOfWeek, startTime: r.startTime, endTime: r.endTime, isActive: r.isActive })),
+    exceptions: exceptions.map(e => ({ exceptionDate: e.exceptionDate as any, isClosed: e.isClosed, customStart: e.customStart, customEnd: e.customEnd, reason: e.reason })),
+    existingBookings: existing.map(b => ({ bookingDate: b.bookingDate as any, startTime: b.startTime, endTime: b.endTime, status: b.status })),
+    fromDate: bookingDate,
+    toDate: bookingDate,
+  });
+
+  const targetSlot = slots.find(s => s.date === bookingDate && s.startTime === startTime);
+  if (!targetSlot) {
+    return NextResponse.json({ error: "SLOT_NOT_FOUND", message: "این بازه در برنامه کاری متخصص وجود ندارد" }, { status: 400 });
+  }
+  if (!targetSlot.isAvailable) {
+    return NextResponse.json({ error: "SLOT_UNAVAILABLE", message: targetSlot.reason || "این زمان قابل رزرو نیست" }, { status: 409 });
+  }
+
+  // ── Service Booking Configs (Phase 4 & 5) ───────────────────────────────
+  const { serviceBookingConfigs } = await import("@/db/schema");
+  const [serviceConfig] = await db.select().from(serviceBookingConfigs)
+    .where(and(eq(serviceBookingConfigs.specialistId, specialistId), eq(serviceBookingConfigs.serviceId, serviceId)))
+    .limit(1);
+
+  const bookingType = serviceConfig?.bookingType || "direct";
+  const serviceCat = (serviceConfig as any)?.serviceCategory || serviceCategory || "appointment";
+  const bMode = (serviceConfig as any)?.bookingMode || bookingMode || "direct_booking";
+
+  if (bookingType === "no_booking" || bMode === "disabled") {
+    return NextResponse.json({ error: "NO_BOOKING", message: "این خدمت قابل رزرو مستقیم نیست، لطفا درخواست عادی ثبت کنید" }, { status: 400 });
+  }
+
+  // ── Risk Engine (Phase 5) ───────────────────────────────────────────────
+  const riskAssessment = assessBookingRisk(
+    {
+      totalBookings: customerStats.totalBookings,
+      completedBookings: customerStats.completedBookings,
+      cancelledByCustomer: customerStats.cancelledByCustomer,
+      noShowCount: customerStats.noShowCount,
+      fakeBookingsCount: customerStats.fakeBookingsCount,
+      activeBookingsCount: customerStats.activeBookingsCount,
+    } as any,
+    specStats ? {
+      totalBookings: specStats.totalBookings,
+      completedBookings: specStats.completedBookings,
+      cancelledBySpecialist: specStats.cancelledBySpecialist,
+      noShowCount: specStats.noShowCount,
+      delayedStartCount: (specStats as any).delayedStartCount || 0,
+      avgResponseMinutes: specStats.avgResponseMinutes,
+      rating: Number(specialistProfile.rating || 0),
+    } as any : null
+  );
+
+  // If HIGH risk, block or require review
+  if (riskAssessment.overallRiskLevel === "HIGH") {
+    // Log risk assessment
+    try {
+      await db.insert(bookingRiskAssessments).values({
+        bookingId: `temp_${Date.now()}`,
+        specialistId,
+        clientId: clientProfile.id,
+        customerRiskScore: riskAssessment.customerRiskScore,
+        specialistRiskScore: riskAssessment.specialistRiskScore,
+        overallRiskLevel: riskAssessment.overallRiskLevel,
+        customerReasons: riskAssessment.customerReasons as any,
+        specialistReasons: riskAssessment.specialistReasons as any,
+        actionTaken: riskAssessment.actionTaken,
+      } as any);
+    } catch {}
+    return NextResponse.json({
+      error: "HIGH_RISK",
+      message: riskAssessment.messageFa,
+      risk: riskAssessment,
+    }, { status: 403 });
+  }
+
+  let finalBookingType = bookingType;
+  let finalBookingMode = bMode;
+
+  // If MEDIUM risk, force approval_required
+  if (riskAssessment.overallRiskLevel === "MEDIUM") {
+    if (riskAssessment.actionTaken === "require_approval") {
+      finalBookingType = "approval_required";
+    } else if (riskAssessment.actionTaken === "require_deposit") {
+      // Force deposit required
+    }
+  }
+
+  // ── Deposit System (Phase 2) ────────────────────────────────────────────
+  const [service] = await db.select().from(services).where(eq(services.id, serviceId)).limit(1);
+  const basePrice = serviceConfig?.priceOverride ? Number(serviceConfig.priceOverride) : Number(service?.minPrice || 0);
+
+  let isDepositRequired = (serviceConfig as any)?.isDepositRequired || false;
+  let depositPercentage = (serviceConfig as any)?.depositPercentage || 0;
+  let depositAmountConfig = (serviceConfig as any)?.depositAmount ? Number((serviceConfig as any).depositAmount) : 0;
+
+  // Auto-detect by service name if not configured
+  if (!isDepositRequired && service) {
+    isDepositRequired = shouldRequireDepositByDefault(service.name, serviceCat);
+    if (isDepositRequired) depositPercentage = 30;
+  }
+
+  // Customer low reliability => mandatory deposit
+  if (shouldRequireDepositForCustomer(customerReliability.reliabilityScore)) {
+    isDepositRequired = true;
+    if (depositPercentage === 0) depositPercentage = 30;
+  }
+
+  // Risk MEDIUM with require_deposit action
+  if (riskAssessment.actionTaken === "require_deposit") {
+    isDepositRequired = true;
+    if (depositPercentage === 0) depositPercentage = 50;
+  }
+
+  const depositCalc = calculateDeposit(basePrice, {
+    isDepositRequired,
+    depositPercentage,
+    depositAmount: depositAmountConfig,
+    serviceCategory: serviceCat,
+  });
+
+  const id = generateBookingId();
+  const endTime = targetSlot.endTime;
+
+  try {
+    const [inserted] = await db.insert(bookings).values({
+      id,
+      specialistId,
+      clientId: clientProfile.id,
+      userId: auth.callerUser.user.id,
+      serviceId,
+      bookingDate: bookingDate as any,
+      startTime,
+      endTime,
+      status: finalBookingType === "direct" ? "confirmed" : "pending",
+      bookingType: finalBookingType as any,
+      serviceCategory: serviceCat as any,
+      bookingMode: finalBookingMode as any,
+      price: String(basePrice),
+      depositAmount: String(depositCalc.depositAmount),
+      depositPaid: false,
+      remainingAmount: String(depositCalc.remainingAmount),
+      isDepositRequired: depositCalc.isDepositRequired,
+      riskLevel: riskAssessment.overallRiskLevel as any,
+      riskScore: riskAssessment.overallRiskScore,
+      riskReasons: [...riskAssessment.customerReasons, ...riskAssessment.specialistReasons] as any,
+      clientNotes: clientNotes || null,
+      isPaid: false,
+    } as any).returning();
+
+    await db.insert(bookingEvents).values({
+      bookingId: id,
+      actorId: auth.callerUser.user.id,
+      actorRole: auth.callerUser.user.role,
+      fromStatus: null,
+      toStatus: finalBookingType === "direct" ? "confirmed" as any : "pending" as any,
+      action: "request",
+      description: finalBookingType === "direct" ? "رزرو مستقیم ثبت شد" : "درخواست رزرو ثبت شد",
+      metadata: {
+        bookingDate,
+        startTime,
+        serviceId,
+        serviceCategory: serviceCat,
+        bookingMode: finalBookingMode,
+        deposit: depositCalc,
+        risk: riskAssessment,
+        ip: req.headers.get("x-forwarded-for") || null,
+      },
+    } as any);
+
+    // Risk assessment log
+    await db.insert(bookingRiskAssessments).values({
+      bookingId: id,
+      specialistId,
+      clientId: clientProfile.id,
+      customerRiskScore: riskAssessment.customerRiskScore,
+      specialistRiskScore: riskAssessment.specialistRiskScore,
+      overallRiskLevel: riskAssessment.overallRiskLevel,
+      customerReasons: riskAssessment.customerReasons as any,
+      specialistReasons: riskAssessment.specialistReasons as any,
+      actionTaken: riskAssessment.actionTaken,
+    } as any);
+
+    // Chat integration
+    try {
+      const convId = `conv_${id}`;
+      await db.insert(conversations).values({
+        id: convId,
+        bookingId: id,
+        customerId: auth.callerUser.user.id,
+        specialistId: specialistId,
+        participantIds: [auth.callerUser.user.id, specialistProfile.userId],
+        status: "active",
+        lastMessagePreview: `رزرو جدید: ${bookingDate} ${startTime} — خدمت ${serviceId} — ریسک ${riskAssessment.overallRiskLevel}`,
+      } as any).onConflictDoNothing();
+    } catch (e) {
+      console.warn("Failed to create booking conversation", e);
+    }
+
+    // Update stats
+    if (!specStats) {
+      await db.insert(specialistBookingStats).values({
+        id: specialistId,
+        specialistId,
+        totalBookings: 1,
+        activeBookingsCount: 1,
+        lastBookingAt: new Date(),
+      } as any).onConflictDoNothing();
+    } else {
+      await db.update(specialistBookingStats).set({
+        totalBookings: specStats.totalBookings + 1,
+        activeBookingsCount: (specStats.activeBookingsCount || 0) + 1,
+        lastBookingAt: new Date(),
+        updatedAt: new Date(),
+      }).where(eq(specialistBookingStats.specialistId, specialistId));
+    }
+
+    await db.update(customerBookingStats).set({
+      totalBookings: customerStats.totalBookings + 1,
+      activeBookingsCount: (customerStats.activeBookingsCount || 0) + 1,
+      lastBookingAt: new Date(),
+      updatedAt: new Date(),
+    }).where(eq(customerBookingStats.clientId, clientProfile.id));
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        ...inserted,
+        deposit: depositCalc,
+        risk: riskAssessment,
+        permission,
+      },
+      message: finalBookingType === "direct" ? "رزرو با موفقیت ثبت و تایید شد" : "درخواست رزرو ثبت شد و در انتظار تایید متخصص است",
+    }, { status: 201 });
+  } catch (e: any) {
+    if (e?.code === "23505" || e?.message?.includes("idx_bookings_no_double_booking")) {
+      return NextResponse.json({ error: "DOUBLE_BOOKING", message: "این زمان همزمان توسط کاربر دیگری رزرو شد" }, { status: 409 });
+    }
+    console.error("Booking creation error:", e);
+    return NextResponse.json({ error: "INTERNAL", message: "خطا در ثبت رزرو" }, { status: 500 });
+  }
+}
