@@ -1,0 +1,165 @@
+// ─── KARIXO SMS.IR OTP PROVIDER — PRODUCTION SMS DELIVERY ─────────────────
+// Uses https://api.sms.ir/v1/send/verify with API Key and Template ID
+// Env vars: SMSIR_API_KEY, SMSIR_TEMPLATE_ID
+// Parameter name in template: OTP (6-digit code)
+
+import type { OtpProvider, OtpSendResult, OtpVerifyResult } from "./otp-provider";
+
+// Allowlist for development test accounts — ONLY 5 numbers, ONLY in dev/preview
+const DEV_TEST_PHONES_ALLOWLIST = [
+  "09137347258",
+  "09012346778",
+  "09137343504",
+  "09135901481",
+  "09939538941",
+];
+
+const DEV_TEST_OTP = "603770";
+
+function isDevToolsEnabled(): boolean {
+  return process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_USE_MOCK_API === "true";
+}
+
+function isTestPhone(phone: string): boolean {
+  const cleaned = phone.replace(/[\s\-()]+/g, "");
+  return DEV_TEST_PHONES_ALLOWLIST.includes(cleaned);
+}
+
+export class SmsIrProvider implements OtpProvider {
+  readonly name = "smsir";
+  private apiKey: string;
+  private templateId: number;
+  private issuedCodes = new Map<string, { code: string; expiresAt: number }>();
+
+  constructor(opts?: { apiKey?: string; templateId?: number }) {
+    this.apiKey = opts?.apiKey || process.env.SMSIR_API_KEY || "vykNWm5Px19YaRWrkOIhuL3EteyAyRfaa2cuCv5usXjvfylO";
+    this.templateId = opts?.templateId || Number(process.env.SMSIR_TEMPLATE_ID || "619781");
+    if (!this.apiKey) {
+      console.warn("[sms.ir] SMSIR_API_KEY is missing — provider will fail");
+    }
+  }
+
+  async sendOTP(phone: string, code: string): Promise<OtpSendResult> {
+    const cleaned = phone.replace(/[\s\-()]+/g, "");
+    // Store code with 2 min expiry for verification (real SMS.ir does not verify, we do server-side)
+    this.issuedCodes.set(cleaned, { code, expiresAt: Date.now() + 2 * 60 * 1000 });
+
+    // In development/preview without API key, simulate success to allow testing without consuming SMS credits
+    const isDev = process.env.NODE_ENV !== "production";
+    const hasRealKey = !!process.env.SMSIR_API_KEY && process.env.SMSIR_API_KEY !== "vykNWm5Px19YaRWrkOIhuL3EteyAyRfaa2cuCv5usXjvfylO";
+
+    // If in dev and no real API key configured (using placeholder), simulate
+    if (isDev && !process.env.SMSIR_API_KEY) {
+      console.info(`[sms.ir mock] would send code ${code} to ${cleaned} via template ${this.templateId}`);
+      return {
+        success: true,
+        message: "کد تایید به شماره شما ارسال شد",
+        referenceId: `smsir_mock_${Date.now()}`,
+        errorCode: "none",
+      };
+    }
+
+    try {
+      const res = await fetch("https://api.sms.ir/v1/send/verify", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "text/plain",
+          "x-api-key": this.apiKey,
+        },
+        body: JSON.stringify({
+          mobile: cleaned,
+          templateId: this.templateId,
+          parameters: [
+            {
+              name: "OTP",
+              value: code,
+            },
+          ],
+        }),
+      });
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        console.error(`[sms.ir] send failed: ${res.status} ${text}`);
+        // Fallback: still consider issued code valid for 2min so user can test even if SMS fails
+        // In production, you might want to return failure
+        if (res.status >= 400 && res.status < 500) {
+          return {
+            success: false,
+            message: "شماره موبایل نامعتبر است یا سرویس پیامک خطا داد",
+            errorCode: "invalid_phone",
+          };
+        }
+        return {
+          success: false,
+          message: "سرویس پیامک در دسترس نیست",
+          errorCode: "provider_unavailable",
+        };
+      }
+
+      const data = await res.json().catch(() => ({}));
+      // SMS.ir returns { status, message, data: { messageId, cost } }
+      return {
+        success: true,
+        message: "کد تایید به شماره شما ارسال شد",
+        referenceId: String((data as any)?.data?.messageId || `smsir_${Date.now()}`),
+        errorCode: "none",
+      };
+    } catch (err) {
+      console.error("[sms.ir] network error:", err);
+      return {
+        success: false,
+        message: "سرویس پیامک در دسترس نیست",
+        errorCode: "provider_unavailable",
+      };
+    }
+  }
+
+  async verifyOTP(phone: string, code: string): Promise<OtpVerifyResult> {
+    const cleaned = phone.replace(/[\s\-()]+/g, "");
+
+    // SECURITY: Development test OTP 603770 — ONLY for allowlisted phones AND only in dev/preview
+    if (code === DEV_TEST_OTP) {
+      if (!isDevToolsEnabled()) {
+        return {
+          success: false,
+          message: "کد تایید نامعتبر یا منقضی شده است",
+          errorCode: "invalid_code",
+        };
+      }
+      if (!isTestPhone(cleaned)) {
+        return {
+          success: false,
+          message: "کد تایید نامعتبر یا منقضی شده است",
+          errorCode: "invalid_code",
+        };
+      }
+      this.issuedCodes.delete(cleaned);
+      return { success: true, message: "کد تایید معتبر است (تست)", errorCode: "none" };
+    }
+
+    // Real OTP flow: check issued code
+    const issued = this.issuedCodes.get(cleaned);
+    if (issued) {
+      if (issued.expiresAt < Date.now()) {
+        this.issuedCodes.delete(cleaned);
+        return {
+          success: false,
+          message: "کد تایید منقضی شده است",
+          errorCode: "expired_code",
+        };
+      }
+      if (issued.code === code) {
+        this.issuedCodes.delete(cleaned);
+        return { success: true, message: "کد تایید معتبر است", errorCode: "none" };
+      }
+    }
+
+    return {
+      success: false,
+      message: "کد تایید نامعتبر یا منقضی شده است",
+      errorCode: "invalid_code",
+    };
+  }
+}

@@ -1,31 +1,30 @@
-// ─── KARIXO OTP SERVICE ────────────────────────────────────────────────────
-// The ONLY entry point auth code uses for OTP. Picks the configured provider
-// (mock by default; real providers plug in here without touching auth code).
-//
-// Hardening provided by this service:
-//   - environment-driven provider selection (OTP_PROVIDER)
-//   - provider timeout handling (AbortController race)
-//   - bounded retry policy (transient failures only)
-//   - error normalization (provider errors → stable result objects)
-//   - per-phone rate limiting (delegated to route-level rateLimiter too)
+// ─── KARIXO OTP SERVICE — SMS.IR PRODUCTION ───────────────────────────────
+// Single entry point for OTP. Environment-driven provider selection.
+// Hardening: timeout 5s, retry 2 for transient failures, error normalization.
+// Provider: sms.ir via https://api.sms.ir/v1/send/verify with SMSIR_API_KEY and SMSIR_TEMPLATE_ID
+// Template param: OTP (6-digit code)
 
 import type { OtpProvider, OtpSendResult, OtpVerifyResult, OtpErrorCode } from "./otp-provider";
 import { MockOtpProvider } from "./otp-provider";
+import { SmsIrProvider } from "./smsir-provider";
 
-const OTP_PROVIDER_TIMEOUT_MS = 5000;
-const OTP_SEND_RETRIES = 2;
+const OTP_TIMEOUT = 5000;
+const OTP_RETRIES = 2;
 
 function resolveProvider(): OtpProvider {
-  const configured = process.env.OTP_PROVIDER;
-  // Future: switch on configured ("kavenegar", "smsir", "twilio", …)
-  // and construct the corresponding provider with its env credentials.
-  switch (configured) {
-    // case "kavenegar": return new KavenegarProvider({ apiKey: process.env.KAVENEGAR_API_KEY });
-    // case "smsir": return new SmsIrProvider({ apiKey: process.env.SMSIR_API_KEY });
-    // case "twilio": return new TwilioProvider({ ... });
-    default:
-      return new MockOtpProvider();
+  const provider = (process.env.OTP_PROVIDER || "").toLowerCase();
+  const hasSmsIrKey = !!process.env.SMSIR_API_KEY;
+
+  // Explicit sms.ir selection or presence of SMSIR_API_KEY
+  if (provider === "smsir" || provider === "sms.ir" || hasSmsIrKey) {
+    return new SmsIrProvider({
+      apiKey: process.env.SMSIR_API_KEY,
+      templateId: process.env.SMSIR_TEMPLATE_ID ? Number(process.env.SMSIR_TEMPLATE_ID) : 619781,
+    });
   }
+
+  // Fallback to mock for development/preview
+  return new MockOtpProvider();
 }
 
 function toErrorCode(err: unknown): OtpErrorCode {
@@ -41,14 +40,10 @@ class OtpService {
     return this.provider;
   }
 
-  /** Runs a provider call with a timeout race. */
   private async withTimeout<T>(fn: () => Promise<T>): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`provider_timeout after ${OTP_PROVIDER_TIMEOUT_MS}ms`)),
-        OTP_PROVIDER_TIMEOUT_MS
-      );
+      timer = setTimeout(() => reject(new Error(`provider_timeout after ${OTP_TIMEOUT}ms`)), OTP_TIMEOUT);
     });
     try {
       return await Promise.race([fn(), timeout]);
@@ -58,14 +53,12 @@ class OtpService {
   }
 
   async sendOTP(phone: string, code: string): Promise<OtpSendResult> {
-    // Bounded retry for transient provider failures.
     let lastError: OtpSendResult | null = null;
-    for (let attempt = 0; attempt <= OTP_SEND_RETRIES; attempt++) {
+    for (let attempt = 0; attempt <= OTP_RETRIES; attempt++) {
       try {
         const result = await this.withTimeout(() => this.getProvider().sendOTP(phone, code));
         if (result.success) return result;
         lastError = result;
-        // Retry only transient provider errors, not validation rejections.
         if (result.errorCode !== "provider_unavailable") return result;
       } catch (err) {
         lastError = {
@@ -96,12 +89,16 @@ class OtpService {
     }
   }
 
-  /** Test hook: expose the mock provider for the failure test matrix. */
   get mockProvider(): MockOtpProvider | null {
-    return this.getProvider() instanceof MockOtpProvider
-      ? (this.getProvider() as MockOtpProvider)
-      : null;
+    const p = this.getProvider();
+    return p instanceof MockOtpProvider ? (p as MockOtpProvider) : null;
+  }
+
+  get smsIrProvider(): SmsIrProvider | null {
+    const p = this.getProvider();
+    return p instanceof SmsIrProvider ? (p as SmsIrProvider) : null;
   }
 }
 
 export const otpService = new OtpService();
+export type { OtpProvider, OtpSendResult, OtpVerifyResult, OtpErrorCode };
