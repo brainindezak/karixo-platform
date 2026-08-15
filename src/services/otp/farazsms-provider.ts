@@ -3,7 +3,7 @@
 // apikey header and a verified pattern code.
 // Env vars: FARAZSMS_API_KEY, FARAZSMS_PATTERN_CODE, FARAZSMS_SENDER_NUMBER
 // and optionally FARAZSMS_PATTERN_VARIABLE (pattern variable name holding
-// the 6-digit code, default "verification-code").
+// the 6-digit code, default "OTP").
 //
 // The API key must ONLY ever come from the environment — never hardcode it.
 
@@ -59,7 +59,7 @@ export class FarazSmsProvider implements OtpProvider {
     this.apiKey = opts?.apiKey || process.env.FARAZSMS_API_KEY || "";
     this.patternCode = opts?.patternCode || process.env.FARAZSMS_PATTERN_CODE || "";
     this.senderNumber = opts?.senderNumber || process.env.FARAZSMS_SENDER_NUMBER || "";
-    this.patternVariable = opts?.patternVariable || process.env.FARAZSMS_PATTERN_VARIABLE || "verification-code";
+    this.patternVariable = opts?.patternVariable || process.env.FARAZSMS_PATTERN_VARIABLE || "OTP";
     if (!this.apiKey) {
       console.warn("[farazsms] FARAZSMS_API_KEY is missing — real SMS delivery is disabled");
     }

@@ -3,7 +3,7 @@
 // Hardening: timeout 5s, retry 2 for transient failures, error normalization.
 // Provider: FarazSMS/IPPanel via https://api2.ippanel.com/api/v1/sms/pattern/normal/send
 // with FARAZSMS_API_KEY, FARAZSMS_PATTERN_CODE and FARAZSMS_SENDER_NUMBER
-// Pattern variable: FARAZSMS_PATTERN_VARIABLE (default "verification-code", 6-digit code)
+// Pattern variable: FARAZSMS_PATTERN_VARIABLE (default "OTP", 6-digit code)
 
 import type { OtpProvider, OtpSendResult, OtpVerifyResult, OtpErrorCode } from "./otp-provider";
 import { MockOtpProvider } from "./otp-provider";
