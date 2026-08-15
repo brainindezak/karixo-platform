@@ -59,9 +59,9 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
 
       {/* Section Header with Big Display Typography */}
       <div className="text-center sm:text-right mb-16">
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-mono text-blue-400 mb-4">
+        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-medium text-blue-400 mb-4">
           <Sparkles size={14} />
-          <span>MARKETPLACE SHOWCASE // کاوش در بازار</span>
+          <span>کاوش در بازار خدمات کاریکسو</span>
         </div>
         <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight leading-tight">
           همه خدمات و متخصصان، <br className="hidden sm:block" />
@@ -131,7 +131,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
                 <div className="font-bold text-sm text-zinc-200 group-hover:text-white transition-colors">
                   {cat.name}
                 </div>
-                <div className="text-[11px] text-zinc-400 mt-1 font-mono">
+                <div className="text-[11px] text-zinc-400 mt-1 font-medium">
                   {cat.services.length} زیرخدمت
                 </div>
                 <div className="absolute bottom-2 left-2 opacity-0 group-hover:opacity-100 transition-opacity text-blue-400">
@@ -145,7 +145,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
           <div className="relative bg-gradient-to-r from-blue-950/40 via-zinc-900/70 to-zinc-950 border border-blue-500/30 rounded-3xl p-6 sm:p-8 overflow-hidden">
             <div className="relative z-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2 text-xs font-mono text-cyan-400 mb-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-cyan-400 mb-2">
                   <ShieldCheck size={16} />
                   <span>تضمین ۱۰۰٪ امنیت معامله</span>
                 </div>
@@ -175,7 +175,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
                 <Award size={18} className="text-amber-400" />
                 <span>متخصصان برتر ماه</span>
               </h3>
-              <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+              <span className="text-[11px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
                 احراز شده
               </span>
             </div>
@@ -196,7 +196,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
                         <h5 className="text-sm font-bold text-white truncate group-hover:text-blue-400 transition-colors">
                           {sp.name}
                         </h5>
-                        <div className="flex items-center gap-1 text-xs text-amber-400 font-mono">
+                        <div className="flex items-center gap-1 text-xs text-amber-400 font-bold">
                           <Star size={12} className="fill-amber-400" />
                           <span>{sp.rating}</span>
                         </div>
@@ -206,7 +206,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400 mt-2.5 pt-2 border-t border-zinc-800/60">
+                  <div className="flex items-center justify-between text-[11px] font-medium text-zinc-400 mt-2.5 pt-2 border-t border-zinc-800/60">
                     <span>{sp.jobs} پروژه موفق</span>
                     <span className="text-blue-400">{sp.skill}</span>
                   </div>
@@ -218,7 +218,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
           <Link href="/explore" className="mt-4 block">
             <Button
               variant="outline"
-              className="w-full rounded-xl border-zinc-800 hover:bg-zinc-800 text-zinc-300 text-xs font-mono"
+              className="w-full rounded-xl border-zinc-800 hover:bg-zinc-800 text-zinc-300 text-xs font-bold"
             >
               مشاهده تمامی متخصصین فعال ←
             </Button>

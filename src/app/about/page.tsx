@@ -43,9 +43,9 @@ export default function AboutPage() {
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-4xl h-72 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center relative z-10">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-mono text-blue-400 mb-6">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-bold text-blue-400 mb-6">
             <Sparkles size={14} />
-            <span>ABOUT KARIXO // درباره کاریکسو</span>
+            <span>درباره کاریکسو</span>
           </div>
 
           <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black mb-6 tracking-tight text-white leading-tight">
@@ -78,7 +78,7 @@ export default function AboutPage() {
               <div className="w-12 h-12 mx-auto rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 mb-3 group-hover:scale-110 transition-transform">
                 <s.icon size={22} />
               </div>
-              <div className="text-2xl sm:text-3xl font-black font-mono text-white mb-1">{s.value}</div>
+              <div className="text-2xl sm:text-3xl font-black text-white mb-1">{s.value}</div>
               <div className="text-xs text-zinc-400 font-medium">{s.label}</div>
             </div>
           ))}

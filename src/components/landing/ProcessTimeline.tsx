@@ -35,8 +35,8 @@ export function ProcessTimeline() {
   return (
     <section className="py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-zinc-800/80 relative">
       <div className="text-center mb-16">
-        <span className="inline-block text-xs font-mono text-blue-400 bg-blue-500/10 border border-blue-500/20 px-3 py-1 rounded-full mb-3 uppercase tracking-wider">
-          WORKFLOW // روند اجرای کار
+        <span className="inline-block text-xs font-bold text-blue-400 bg-blue-500/10 border border-blue-500/20 px-3 py-1 rounded-full mb-3 uppercase tracking-wider">
+          روند اجرای پروژه در کاریکسو
         </span>
         <h2 className="text-3xl sm:text-4xl font-black text-white">
           از ایده تا تحویل پروژه در <span className="text-blue-400">۴ گام ساده</span>
@@ -54,7 +54,7 @@ export function ProcessTimeline() {
               <div className="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center group-hover:scale-110 transition-transform">
                 <step.icon size={22} />
               </div>
-              <span className="text-2xl font-mono font-black text-zinc-400 group-hover:text-blue-400 transition-colors">
+              <span className="text-2xl font-black text-zinc-400 group-hover:text-blue-400 transition-colors">
                 {step.num}
               </span>
             </div>

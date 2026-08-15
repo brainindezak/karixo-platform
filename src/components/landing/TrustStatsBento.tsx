@@ -47,7 +47,7 @@ export function TrustStatsBento() {
               <item.icon size={20} />
             </div>
 
-            <div className="text-3xl sm:text-4xl font-black text-white font-mono tracking-tight mb-1">
+            <div className="text-3xl sm:text-4xl font-black text-white tracking-tight mb-1">
               <CountUp end={item.num} suffix={item.suffix} useCommas={item.useCommas ?? true} />
             </div>
 
@@ -55,7 +55,7 @@ export function TrustStatsBento() {
               {item.label}
             </div>
 
-            <div className="text-xs text-zinc-400 mt-1 font-mono">
+            <div className="text-xs text-zinc-400 mt-1">
               {item.sub}
             </div>
           </div>

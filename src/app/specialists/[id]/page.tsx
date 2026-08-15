@@ -95,7 +95,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
   }, [id]);
 
   if (loading) {
-    return <div className="min-h-screen bg-[#050507] flex items-center justify-center text-zinc-400 font-mono text-xs">در حال بارگذاری پروفایل...</div>;
+    return <div className="min-h-screen bg-[#050507] flex items-center justify-center text-zinc-400 text-xs">در حال بارگذاری پروفایل...</div>;
   }
 
   if (!specialist) {
@@ -112,7 +112,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
     <div className="min-h-screen bg-[#050507] text-white pb-20">
       <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialists" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/specialists" className="flex items-center gap-2 text-xs text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
             <span>بازگشت به فهرست متخصصین</span>
           </Link>
@@ -141,8 +141,8 @@ function SpecialistProfileContent({ id }: { id: string }) {
                   )}
                 </div>
                 <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed mb-4">{specialist.bio}</p>
-                <div className="flex items-center gap-4 justify-center sm:justify-start text-xs font-mono text-zinc-400 flex-wrap">
-                  <span className="flex items-center gap-1 text-amber-400">
+                <div className="flex items-center gap-4 justify-center sm:justify-start text-xs text-zinc-400 flex-wrap">
+                  <span className="flex items-center gap-1 text-amber-400 font-bold">
                     <Star size={13} className="fill-amber-400" />
                     {(specialist.rating ?? 4.8).toLocaleString("fa-IR", { maximumFractionDigits: 1 })} ({specialist.totalReviews.toLocaleString("fa-IR")} نظر)
                   </span>
@@ -150,7 +150,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
                     <Briefcase size={13} className="text-blue-400" />
                     {specialist.completedJobs.toLocaleString("fa-IR")} پروژه موفق
                   </span>
-                  <span className="flex items-center gap-1 text-emerald-400">
+                  <span className="flex items-center gap-1 text-emerald-400 font-bold">
                     <ShieldCheck size={13} />
                     {specialist.trustScore} امتیاز اعتماد
                   </span>
@@ -171,7 +171,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
             {activeTab === "about" && (
               <div className="space-y-6">
                 <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
-                  <h3 className="font-bold text-sm text-zinc-300 mb-3 font-mono">مهارت‌ها و تخصص‌ها</h3>
+                  <h3 className="font-bold text-sm text-zinc-300 mb-3">مهارت‌ها و تخصص‌ها</h3>
                   <div className="flex flex-wrap gap-2">
                     {specialist.skills.map((skill) => (
                       <Badge key={skill} variant="info" size="sm">{skill}</Badge>
@@ -188,7 +188,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
                   ].map((s) => (
                     <div key={s.label} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 text-center card-lift">
                       <div className="text-blue-400 flex justify-center mb-1.5">{s.icon}</div>
-                      <div className="font-bold text-white text-sm font-mono">{s.value}</div>
+                      <div className="font-bold text-white text-sm">{s.value}</div>
                       <div className="text-[10px] text-zinc-400 mt-0.5">{s.label}</div>
                     </div>
                   ))}
@@ -199,7 +199,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
             {activeTab === "reviews" && (
               <div className="space-y-3">
                 {reviews.length === 0 ? (
-                  <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center text-zinc-500 text-xs font-mono">
+                  <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center text-zinc-500 text-xs">
                     هنوز نظری برای این متخصص ثبت نشده است.
                   </div>
                 ) : (
@@ -208,7 +208,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
                       <div className="flex items-start justify-between gap-3 mb-2">
                         <div>
                           <div className="font-bold text-sm text-white">{review.reviewerName || "کارفرمای کاریکسو"}</div>
-                          <div className="text-[10px] text-zinc-500 font-mono">{formatRelativeTime(review.createdAt)}</div>
+                          <div className="text-[10px] text-zinc-500">{formatRelativeTime(review.createdAt)}</div>
                         </div>
                         <div className="flex gap-0.5" dir="ltr">
                           {[1, 2, 3, 4, 5].map((s) => (
@@ -229,7 +229,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
 
             {activeTab === "portfolio" && (
               specialist.portfolio.length === 0 ? (
-                <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center text-zinc-500 text-xs font-mono">
+                <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center text-zinc-500 text-xs">
                   نمونه‌کاری برای نمایش موجود نیست.
                 </div>
               ) : (
@@ -260,7 +260,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
         <aside>
           <div className="sticky top-24 bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
             {(specialist.startingPrice != null || specialist.hourlyRate != null) && (
-              <div className="bg-zinc-950/80 border border-zinc-800 rounded-2xl p-4 font-mono">
+              <div className="bg-zinc-950/80 border border-zinc-800 rounded-2xl p-4">
                 <div className="text-[10px] text-zinc-500 mb-2">تعرفه و برآورد قیمت</div>
                 <div className="flex justify-between items-center">
                   {specialist.startingPrice != null && (
@@ -300,7 +300,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
             <FavoriteButton specialistId={specialist.id} variant="full" />
             <BookingWidget specialistId={specialist.id} services={specialist.skills.map((s,i)=>({id: `skill_${i}`, name: s}))} />
 
-            <div className="pt-3 border-t border-zinc-800/80 text-[11px] font-mono text-zinc-500 leading-relaxed flex items-center gap-1.5">
+            <div className="pt-3 border-t border-zinc-800/80 text-[11px] text-zinc-500 leading-relaxed flex items-center gap-1.5">
               <ShieldCheck size={14} className="text-emerald-400 shrink-0" />
               <span>پوشش ۱۰۰٪ صندوق امانت کاریکسو تا رضایت کامل</span>
             </div>

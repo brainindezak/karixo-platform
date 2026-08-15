@@ -36,7 +36,7 @@ export function Footer() {
             <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
               پلتفرم مدرن و امن ارتباط کارفرمایان با برترین متخصصین سراسر کشور. با کاریکسو، هر پروژه‌ای با تضمین مالی و کیفیت تحویل می‌شود.
             </p>
-            <div className="flex items-center gap-2 text-xs font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1 rounded-full w-fit">
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1 rounded-full w-fit">
               <ShieldCheck size={14} />
               <span>پوشش ۳۱ استان کشور</span>
             </div>
@@ -137,8 +137,8 @@ export function Footer() {
 
         {/* Bottom row */}
         <div className="mt-12 pt-6 border-t border-zinc-800/80 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <p className="text-xs text-zinc-400 font-mono">
-            © {currentJalaliYear} KARIXO PLATFORM. تمامی حقوق محفوظ است.
+          <p className="text-xs text-zinc-400">
+            © {currentJalaliYear} کاریکسو. تمامی حقوق محفوظ است.
           </p>
 
           <div className="flex items-center gap-2" aria-label="مجوزهای رسمی">
@@ -146,7 +146,7 @@ export function Footer() {
               <div
                 key={label}
                 title={`${label} — دارای تاییدیه‌های رسمی`}
-                className="h-8 px-3 rounded-lg border border-zinc-800 bg-zinc-900/60 flex items-center justify-center text-[10px] text-zinc-400 font-mono"
+                className="h-8 px-3 rounded-lg border border-zinc-800 bg-zinc-900/60 flex items-center justify-center text-[11px] text-zinc-400 font-medium"
               >
                 {label}
               </div>

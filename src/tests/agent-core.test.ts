@@ -52,7 +52,7 @@ async function runTests() {
     const res = await karixoAgent.handleSupportChat({
       message: "صندوق امانت چطور کار میکنه؟ پولم امنه؟",
     });
-    assert.equal(res.category, "escrow");
+    assert.equal(res.category, "escrow_safety");
     assert.equal(res.reply.includes("صندوق امانت کاریکسو"), true);
     assert.equal(res.suggestedActions.length > 0, true);
   });
@@ -61,15 +61,16 @@ async function runTests() {
     const res = await karixoAgent.handleSupportChat({
       message: "چطور به عنوان متخصص ثبت نام کنم و درآمد داشته باشم؟",
     });
-    assert.equal(res.category, "verification");
+    assert.equal(res.category, "specialist_consult");
     assert.equal(res.reply.includes("متخصص"), true);
   });
 
-  await test("Agent Support: Provides client request creation guide", async () => {
+  await test("Agent Support: Provides technical troubleshoot and diagnostic response", async () => {
     const res = await karixoAgent.handleSupportChat({
-      message: "چطور برای تعمیرات کولر سفارش ثبت کنم؟",
+      message: "کولر گازی باد گرم می‌زنه چیکار کنم؟",
     });
-    assert.equal(res.category, "specialist_hire");
+    assert.equal(res.category, "technical_troubleshoot");
+    assert.equal(res.reply.includes("کولر"), true);
   });
 
   // 3. Pre-Escrow Anti-Fraud & Bypass Guardian

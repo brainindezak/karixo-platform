@@ -45,15 +45,15 @@ export default function ServicesListPage() {
         <div className="absolute top-0 right-1/4 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 relative z-10">
-          <nav aria-label="breadcrumb" className="flex items-center gap-2 text-xs font-mono text-zinc-400 mb-4">
+          <nav aria-label="breadcrumb" className="flex items-center gap-2 text-xs text-zinc-400 mb-4 font-medium">
             <Link href="/" className="hover:text-white transition-colors">خانه</Link>
             <span>/</span>
             <span className="text-blue-400">دسته‌بندی خدمات</span>
           </nav>
 
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-mono text-blue-400 mb-4">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-bold text-blue-400 mb-4">
             <Layers size={14} />
-            <span>CATEGORIES DIRECTORY // فهرست جامع خدمات</span>
+            <span>فهرست جامع دسته‌بندی‌ها</span>
           </div>
 
           <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-white mb-3">
@@ -79,12 +79,12 @@ export default function ServicesListPage() {
                   <span className="text-3xl" aria-hidden="true">{cat.icon}</span>
                   <div>
                     <h2 className="font-bold text-lg text-white">{cat.name}</h2>
-                    <p className="text-xs font-mono text-zinc-400">{cat.services.length} زیرخدمت فعال</p>
+                    <p className="text-xs text-zinc-400 font-medium">{cat.services.length} زیرخدمت فعال</p>
                   </div>
                 </div>
                 <Link
                   href={`/services/${cat.slug}`}
-                  className="text-xs font-mono text-blue-400 hover:text-blue-300 flex items-center gap-1 bg-blue-500/10 hover:bg-blue-500/20 px-3 py-1.5 rounded-xl border border-blue-500/20 transition-all"
+                  className="text-xs font-bold text-blue-400 hover:text-blue-300 flex items-center gap-1 bg-blue-500/10 hover:bg-blue-500/20 px-3 py-1.5 rounded-xl border border-blue-500/20 transition-all"
                 >
                   مشاهده صفحه
                   <ChevronLeft size={14} aria-hidden="true" />

@@ -400,7 +400,7 @@ export function HeroPortalSequence() {
         <div className="absolute inset-0 bg-[#050507]/95 z-30 flex flex-col items-center justify-center">
           <div className="relative mb-6">
             <div className="w-16 h-16 rounded-full border-2 border-blue-500/20 border-t-blue-400 animate-spin" />
-            <div className="absolute inset-0 flex items-center justify-center text-xs font-black tracking-widest text-blue-400 font-mono">
+            <div className="absolute inset-0 flex items-center justify-center text-xs font-black tracking-widest text-blue-400">
               KX
             </div>
           </div>
@@ -419,18 +419,18 @@ export function HeroPortalSequence() {
       {/* HUD Top Bar */}
       <div className="absolute top-6 left-0 right-0 max-w-6xl mx-auto px-4 sm:px-8 flex items-center justify-between z-20 pointer-events-none">
         <div className="flex items-center gap-2 pointer-events-auto">
-          <span className="px-3 py-1 rounded-full bg-zinc-950/80 border border-blue-500/30 text-[11px] font-mono tracking-wider text-blue-400 backdrop-blur-md">
-            KARIXO // NEXT-GEN MARKETPLACE
+          <span className="px-3.5 py-1 rounded-full bg-zinc-950/80 border border-blue-500/30 text-[11px] font-bold tracking-wider text-blue-400 backdrop-blur-md">
+            KARIXO // بازار هوشمند خدمات
           </span>
         </div>
 
         <div className="flex items-center gap-2 pointer-events-auto">
           <button
             onClick={() => setIsPlaying(!isPlaying)}
-            className="flex items-center gap-1.5 text-xs font-mono text-zinc-300 bg-zinc-950/80 border border-zinc-800 px-3 py-1.5 rounded-full backdrop-blur-md hover:border-blue-500/40 transition-all cursor-pointer"
+            className="flex items-center gap-1.5 text-xs font-medium text-zinc-300 bg-zinc-950/80 border border-zinc-800 px-3.5 py-1.5 rounded-full backdrop-blur-md hover:border-blue-500/40 transition-all cursor-pointer"
           >
             {isPlaying ? <Pause size={12} className="text-amber-400" /> : <Play size={12} className="text-emerald-400" />}
-            <span>{isPlaying ? "توقف پخش" : "پخش خودکار"}</span>
+            <span>{isPlaying ? "توقف پخش" : "پخش خودکار سینمایی"}</span>
           </button>
         </div>
       </div>
@@ -454,7 +454,7 @@ export function HeroPortalSequence() {
                 <div className="p-1.5 rounded-lg bg-blue-500/15 text-blue-400">
                   <activeMilestone.icon size={16} />
                 </div>
-                <span className="text-xs font-mono tracking-widest text-blue-400 font-bold uppercase">
+                <span className="text-xs tracking-widest text-blue-400 font-bold uppercase">
                   {activeMilestone.tag}
                 </span>
               </div>
@@ -486,9 +486,9 @@ export function HeroPortalSequence() {
           {/* Scrubber Progress HUD & Frame Indicator */}
           <div className="lg:col-span-5 flex flex-col items-end gap-3 pointer-events-auto">
             <div className="bg-zinc-950/85 border border-zinc-800/90 backdrop-blur-md rounded-2xl p-4 w-full sm:w-72 shadow-xl">
-              <div className="flex items-center justify-between text-xs font-mono text-zinc-400 mb-2">
+              <div className="flex items-center justify-between text-xs text-zinc-400 mb-2">
                 <span>سفر به دنیای خدمات</span>
-                <span className="text-blue-400 font-bold font-mono">
+                <span className="text-blue-400 font-black">
                   {Math.round(displayProgress * 100)}%
                 </span>
               </div>
@@ -500,7 +500,7 @@ export function HeroPortalSequence() {
                 />
               </div>
 
-              <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400 mt-2">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400 mt-2">
                 <span className="text-emerald-400 font-bold">فریم {currentFrameNumber} از ۱۰</span>
                 <span className={isFinished ? "text-cyan-300 font-bold animate-pulse" : "text-zinc-400"}>
                   {isFinished ? "پایان فریم‌ها • اسکرول کنید ↓" : "اسکرول کنید ↓"}
@@ -513,7 +513,7 @@ export function HeroPortalSequence() {
               onClick={unlockAndScrollDown}
               className={`flex items-center gap-2 text-xs px-4 py-2.5 rounded-xl border backdrop-blur-md transition-all group cursor-pointer ${
                 isFinished
-                  ? "bg-blue-600/30 border-blue-500/50 text-white shadow-lg shadow-blue-500/20"
+                  ? "bg-blue-600/30 border-blue-500/50 text-white shadow-lg shadow-blue-500/20 font-bold"
                   : "bg-zinc-900/80 border-zinc-800/80 text-zinc-400 hover:text-white"
               }`}
             >

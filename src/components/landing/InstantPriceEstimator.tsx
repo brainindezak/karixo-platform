@@ -46,9 +46,9 @@ export function InstantPriceEstimator() {
           {/* Left Column: Interactive Controls */}
           <div className="lg:col-span-7 space-y-6">
             <div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-mono text-blue-400 mb-3">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-medium text-blue-400 mb-3">
                 <Calculator size={14} />
-                <span>AI ESTIMATOR // تخمین‌گر هوشمند هزینه پروژه</span>
+                <span>تخمین‌گر هوشمند هزینه پروژه</span>
               </div>
               <h3 className="text-2xl sm:text-4xl font-black text-white leading-tight">
                 تخمین آنی هزینه و زمان‌بندی سفارش
@@ -60,7 +60,7 @@ export function InstantPriceEstimator() {
 
             {/* Service Select Pills */}
             <div>
-              <label className="block text-xs font-mono text-zinc-400 mb-2">
+              <label className="block text-xs font-medium text-zinc-400 mb-2">
                 ۱. انتخاب نوع خدمت:
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -82,7 +82,7 @@ export function InstantPriceEstimator() {
 
             {/* Scale Selector */}
             <div>
-              <label className="block text-xs font-mono text-zinc-400 mb-2">
+              <label className="block text-xs font-medium text-zinc-400 mb-2">
                 ۲. ابعاد و حجم پروژه:
               </label>
               <div className="grid grid-cols-3 gap-2">
@@ -108,7 +108,7 @@ export function InstantPriceEstimator() {
 
             {/* Urgency Selector */}
             <div>
-              <label className="block text-xs font-mono text-zinc-400 mb-2">
+              <label className="block text-xs font-medium text-zinc-400 mb-2">
                 ۳. فوریت اجرا:
               </label>
               <div className="grid grid-cols-2 gap-2">
@@ -136,15 +136,15 @@ export function InstantPriceEstimator() {
           <div className="lg:col-span-5 bg-zinc-950/80 border border-blue-500/30 rounded-3xl p-6 sm:p-8 flex flex-col justify-between shadow-2xl relative">
             <div className="space-y-6">
               <div className="flex items-center justify-between pb-4 border-b border-zinc-800">
-                <span className="text-xs font-mono text-zinc-400">تخمین بازه قیمت</span>
-                <span className="text-xs font-mono text-emerald-400 flex items-center gap-1">
+                <span className="text-xs font-medium text-zinc-400">تخمین بازه قیمت</span>
+                <span className="text-xs font-medium text-emerald-400 flex items-center gap-1">
                   <CheckCircle size={12} />
                   <span>دقت محاسباتی ۹۴٪</span>
                 </span>
               </div>
 
               <div>
-                <div className="text-2xl sm:text-3xl font-black text-white font-mono tracking-tight leading-none mb-1">
+                <div className="text-2xl sm:text-3xl font-black text-white tracking-tight leading-none mb-1">
                   {estimatedMin.toLocaleString("fa-IR")}{" "}
                   <span className="text-zinc-400 text-lg font-normal">تا</span>{" "}
                   {estimatedMax.toLocaleString("fa-IR")}
@@ -161,7 +161,7 @@ export function InstantPriceEstimator() {
                     <Clock size={13} className="text-blue-400" />
                     <span>زمان اولین آفر</span>
                   </div>
-                  <div className="text-sm font-bold text-white font-mono">
+                  <div className="text-sm font-bold text-white">
                     ~ {selectedService.avgTimeMin} دقیقه
                   </div>
                 </div>
@@ -171,7 +171,7 @@ export function InstantPriceEstimator() {
                     <Users size={13} className="text-cyan-400" />
                     <span>میانگین آفرها</span>
                   </div>
-                  <div className="text-sm font-bold text-white font-mono">
+                  <div className="text-sm font-bold text-white">
                     {selectedService.avgOffers} پیشنهاد
                   </div>
                 </div>
