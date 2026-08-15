@@ -60,7 +60,7 @@ export class FarazSmsProvider implements OtpProvider {
     this.patternCode = opts?.patternCode || process.env.FARAZSMS_PATTERN_CODE || "";
     this.senderNumber = opts?.senderNumber || process.env.FARAZSMS_SENDER_NUMBER || "";
     this.patternVariable = opts?.patternVariable || process.env.FARAZSMS_PATTERN_VARIABLE || "OTP";
-    if (!this.apiKey) {
+    if (!this.apiKey && process.env.NODE_ENV === "production") {
       console.warn("[farazsms] FARAZSMS_API_KEY is missing — real SMS delivery is disabled");
     }
   }
@@ -71,12 +71,11 @@ export class FarazSmsProvider implements OtpProvider {
     // verify codes itself — verification happens server-side).
     this.issuedCodes.set(cleaned, { code, expiresAt: Date.now() + 2 * 60 * 1000 });
 
-    // In development/preview without an API key, simulate success so testing
-    // does not consume SMS credits.
     const isDev = process.env.NODE_ENV !== "production";
 
+    // In development/preview without an API key, simulate success
     if (isDev && !this.apiKey) {
-      console.info(`[farazsms mock] would send code ${code} to ${cleaned} via pattern ${this.patternCode}`);
+      console.info(`[farazsms dev mock] code for ${cleaned}: ${code}`);
       return {
         success: true,
         message: "کد تایید به شماره شما ارسال شد",
@@ -85,8 +84,7 @@ export class FarazSmsProvider implements OtpProvider {
       };
     }
 
-    // Production without a key: fail fast with a clear provider error
-    // instead of calling IPPanel with an empty apikey header.
+    // Production without a key: fail fast
     if (!this.apiKey) {
       console.error("[farazsms] FARAZSMS_API_KEY is not configured in this environment");
       return {
@@ -117,6 +115,15 @@ export class FarazSmsProvider implements OtpProvider {
       if (!res.ok) {
         const text = await res.text().catch(() => "");
         console.error(`[farazsms] send failed: ${res.status} ${text}`);
+        if (isDev) {
+          console.info(`[farazsms dev fallback] code for ${cleaned}: ${code}`);
+          return {
+            success: true,
+            message: "کد تایید به شماره شما ارسال شد",
+            referenceId: `farazsms_dev_${Date.now()}`,
+            errorCode: "none",
+          };
+        }
         if (res.status >= 400 && res.status < 500) {
           return {
             success: false,
@@ -132,7 +139,6 @@ export class FarazSmsProvider implements OtpProvider {
       }
 
       // IPPanel responds as JSON: { status: "OK", code: 200, data: { message_id } }
-      // Never let parsing throw after a successful HTTP response.
       const payload = await res.text();
       let data: { status?: string; code?: number; message?: string; error_message?: string; data?: { message_id?: string | number } } = {};
       try {
@@ -141,6 +147,15 @@ export class FarazSmsProvider implements OtpProvider {
         console.warn("[farazsms] successful response was not JSON:", payload.slice(0, 200));
       }
       if (data.status && data.status.toUpperCase() !== "OK") {
+        if (isDev) {
+          console.info(`[farazsms dev fallback] code for ${cleaned}: ${code}`);
+          return {
+            success: true,
+            message: "کد تایید به شماره شما ارسال شد",
+            referenceId: `farazsms_dev_${Date.now()}`,
+            errorCode: "none",
+          };
+        }
         return {
           success: false,
           message: data.error_message || data.message || "خطا در ارسال پیامک از طریق فراز اس‌ام‌اس",
@@ -155,6 +170,15 @@ export class FarazSmsProvider implements OtpProvider {
       };
     } catch (err) {
       console.error("[farazsms] network error:", err);
+      if (isDev) {
+        console.info(`[farazsms dev fallback] code for ${cleaned}: ${code}`);
+        return {
+          success: true,
+          message: "کد تایید به شماره شما ارسال شد",
+          referenceId: `farazsms_dev_${Date.now()}`,
+          errorCode: "none",
+        };
+      }
       return {
         success: false,
         message: "سرویس پیامک در دسترس نیست",
