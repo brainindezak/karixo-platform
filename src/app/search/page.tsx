@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ChevronLeft, Search as SearchIcon } from "lucide-react";
+import { ChevronLeft, Search as SearchIcon, Sparkles } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/Badge";
@@ -35,8 +35,6 @@ function SearchContent() {
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [total, setTotal] = useState(0);
-  // Derived from the URL query at init: a valid initial query starts in the
-  // loading state; a too-short one starts with the validation message.
   const [loading, setLoading] = useState(initialQuery.trim().length >= 2);
   const [message, setMessage] = useState(
     initialQuery.trim().length < 2 ? "برای جستجو حداقل ۲ کاراکتر وارد کنید" : ""
@@ -73,7 +71,6 @@ function SearchContent() {
     [searchApi]
   );
 
-  // Initial query from the URL — same fetch path as typing, race-guarded.
   useEffect(() => {
     if (!initialQuery || initialQuery.trim().length < 2) return;
     let active = true;
@@ -109,22 +106,29 @@ function SearchContent() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-[#050507] text-white">
       <Navbar />
 
-      <section className="border-b border-surface bg-gradient-to-b from-accent/5 to-transparent">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
-          <h1 className="text-3xl font-black mb-6 text-center">جستجو در کاریکسو</h1>
+      <section className="relative border-b border-zinc-800/80 bg-gradient-to-b from-blue-950/20 to-transparent py-14 overflow-hidden">
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
+
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 relative z-10 text-center">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-mono text-blue-400 mb-4">
+            <Sparkles size={14} />
+            <span>GLOBAL SEARCH // جستجوی هوشمند کاریکسو</span>
+          </div>
+
+          <h1 className="text-3xl sm:text-4xl font-black mb-6 tracking-tight">جستجو در بازار کاریکسو</h1>
           <div className="relative">
-            <SearchIcon size={20} className="absolute right-4 top-1/2 -translate-y-1/2 text-text-muted" />
+            <SearchIcon size={20} className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-400" />
             <input
               autoFocus
               value={query}
               onChange={(e) => handleChange(e.target.value)}
-              placeholder="خدمات، متخصص، دسته‌بندی یا شهر..."
+              placeholder="جستجوی خدمت، نام متخصص، دسته‌بندی یا شهر..."
               aria-label="جستجو"
-              className="w-full bg-surface border border-border rounded-2xl pr-12 pl-4 py-4 text-sm outline-none
-                focus:border-accent focus:ring-4 focus:ring-accent/10 transition-all"
+              className="w-full bg-zinc-900/80 border border-zinc-800 rounded-2xl pr-12 pl-4 py-4 text-sm text-white placeholder:text-zinc-400 outline-none
+                focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 transition-all backdrop-blur-xl"
             />
           </div>
         </div>
@@ -134,40 +138,41 @@ function SearchContent() {
         {loading ? (
           <div className="space-y-3">
             {Array.from({ length: 5 }).map((_, i) => (
-              <Skeleton key={i} className="h-20 w-full rounded-2xl" />
+              <Skeleton key={i} className="h-20 w-full rounded-2xl bg-zinc-900/60" />
             ))}
           </div>
         ) : results.length === 0 ? (
-          <EmptyState icon={<SearchIcon size={40} />}
+          <EmptyState
+            icon={<SearchIcon size={40} className="text-zinc-600" />}
             title={query.length < 2 ? "جستجوی خود را آغاز کنید" : "نتیجه‌ای یافت نشد"}
             description={message || "عبارت دیگری را امتحان کنید یا درخواست خود را ثبت کنید"}
           />
         ) : (
           <>
-            <p className="text-sm text-text-secondary mb-4">
-              {total.toLocaleString("fa-IR")} نتیجه یافت شد
+            <p className="text-xs font-mono text-zinc-400 mb-4">
+              {total.toLocaleString("fa-IR")} نتیجه در کاریکسو یافت شد
             </p>
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {results.map((result) => (
                 <Link
                   key={result.id}
                   href={result.href as never}
-                  className="flex items-center gap-4 bg-surface border border-border rounded-2xl p-4
-                    hover:border-accent/40 transition-all group"
+                  className="flex items-center gap-4 bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4
+                    hover:border-blue-500/40 hover:bg-zinc-900 transition-all group card-lift"
                 >
                   <span className="text-2xl shrink-0">{result.icon}</span>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-sm group-hover:text-accent transition-colors">
+                      <span className="font-bold text-sm text-white group-hover:text-blue-400 transition-colors">
                         <HighlightMatch text={result.title} query={query} />
                       </span>
                       <Badge variant="default" size="sm">{typeLabels[result.type]}</Badge>
                     </div>
                     {result.subtitle && (
-                      <p className="text-xs text-text-muted mt-1">{result.subtitle}</p>
+                      <p className="text-xs text-zinc-400 mt-1">{result.subtitle}</p>
                     )}
                   </div>
-                  <ChevronLeft size={18} className="text-text-faint shrink-0" />
+                  <ChevronLeft size={18} className="text-zinc-500 shrink-0" />
                 </Link>
               ))}
             </div>
@@ -182,7 +187,7 @@ function SearchContent() {
 
 export default function SearchPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-bg" />}>
+    <Suspense fallback={<div className="min-h-screen bg-[#050507]" />}>
       <SearchContent />
     </Suspense>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Phone, Mail, MapPin, MessageSquare, Send } from "lucide-react";
+import { Phone, Mail, MapPin, MessageSquare, Send, Sparkles } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Button } from "@/components/ui/Button";
@@ -23,102 +23,107 @@ export default function ContactPage() {
       showToast("success", "پیام شما دریافت شد. به‌زودی با شما تماس می‌گیریم.");
       setForm({ name: "", email: "", message: "" });
       setSending(false);
-    }, 800);
+    }, 600);
   };
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-[#050507] text-white">
       <ToastContainer />
       <Navbar />
 
-      <section className="border-b border-surface bg-gradient-to-b from-accent/5 to-transparent">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 py-16 text-center">
-          <h1 className="text-3xl sm:text-4xl font-black mb-3">تماس با ما</h1>
-          <p className="text-text-secondary">تیم پشتیبانی کاریکسو در خدمت شماست</p>
+      <section className="relative border-b border-zinc-800/80 bg-gradient-to-b from-blue-950/20 to-transparent py-16 text-center overflow-hidden">
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
+
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 relative z-10">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-mono text-blue-400 mb-4">
+            <Sparkles size={14} />
+            <span>CONTACT US // مرکز ارتباط با کاریکسو</span>
+          </div>
+
+          <h1 className="text-3xl sm:text-5xl font-black mb-3 tracking-tight">ارتباط و پشتیبانی</h1>
+          <p className="text-sm sm:text-base text-zinc-400">تیم پشتیبانی و داوری کاریکسو در تمامی ساعات کاری همراه شماست</p>
         </div>
       </section>
 
-      <section className="flex-1 max-w-5xl mx-auto w-full px-4 sm:px-6 py-12 grid grid-cols-1 lg:grid-cols-2 gap-8">
+      <main className="flex-1 max-w-5xl mx-auto w-full px-4 sm:px-6 py-12 grid grid-cols-1 lg:grid-cols-2 gap-8">
         {/* Contact Info */}
         <div className="space-y-4">
-          <h2 className="text-xl font-bold mb-4">راه‌های ارتباطی</h2>
+          <h2 className="text-lg font-bold text-white mb-4">راه‌های ارتباط مستقیم</h2>
 
-          <div className="bg-surface border border-border rounded-3xl p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-accent/10 flex items-center justify-center text-accent">
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 flex items-center gap-4 card-lift">
+            <div className="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
               <Phone size={22} />
             </div>
             <div>
-              <div className="text-xs text-text-muted mb-1">تلفن پشتیبانی</div>
-              <a href="tel:02112345678" className="font-bold hover:text-accent" dir="ltr">021-12345678</a>
+              <div className="text-xs text-zinc-400 mb-0.5 font-mono">تلفن پشتیبانی مرکزی</div>
+              <a href="tel:02112345678" className="font-bold font-mono text-base hover:text-blue-400 transition-colors" dir="ltr">021-12345678</a>
             </div>
           </div>
 
-          <div className="bg-surface border border-border rounded-3xl p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-success/10 flex items-center justify-center text-success">
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 flex items-center gap-4 card-lift">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
               <Mail size={22} />
             </div>
             <div>
-              <div className="text-xs text-text-muted mb-1">ایمیل</div>
-              <a href="mailto:support@karixo.ir" className="font-bold hover:text-success" dir="ltr">support@karixo.ir</a>
+              <div className="text-xs text-zinc-400 mb-0.5 font-mono">پست الکترونیک رسمی</div>
+              <a href="mailto:support@karixo.ir" className="font-bold font-mono text-base hover:text-emerald-400 transition-colors" dir="ltr">support@karixo.ir</a>
             </div>
           </div>
 
-          <div className="bg-surface border border-border rounded-3xl p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-warning/10 flex items-center justify-center text-warning">
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 flex items-center gap-4 card-lift">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
               <MapPin size={22} />
             </div>
             <div>
-              <div className="text-xs text-text-muted mb-1">آدرس دفتر مرکزی</div>
-              <p className="font-bold text-sm">تهران، خیابان ولیعصر، پلاک ۱۲۳</p>
+              <div className="text-xs text-zinc-400 mb-0.5 font-mono">مرکز عملیات و ستاد مرکزی</div>
+              <p className="font-bold text-sm text-zinc-200">تهران، خیابان ولیعصر، برج فناوری کاریکسو</p>
             </div>
           </div>
 
-          <div className="bg-accent/10 border border-accent/20 rounded-3xl p-5">
-            <p className="text-sm text-text-secondary">
-              <strong className="text-text">ساعات پاسخگویی:</strong>
-              <br />
-              شنبه تا پنجشنبه: ۹ صبح الی ۶ عصر
-              <br />
-              جمعه: تعطیل
-            </p>
+          <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-3xl p-5 text-xs text-zinc-400 leading-relaxed font-mono">
+            <span className="text-white font-bold block mb-1">ساعات کاری و پاسخگویی:</span>
+            شنبه تا چهارشنبه: ۹:۰۰ الی ۱۸:۰۰ | پنجشنبه: ۹:۰۰ الی ۱۴:۰۰
           </div>
         </div>
 
         {/* Form */}
-        <div className="bg-surface border border-border rounded-3xl p-6 space-y-4">
-          <div className="flex items-center gap-3 mb-2">
-            <MessageSquare size={20} className="text-accent" />
-            <h2 className="text-xl font-bold">پیام به ما</h2>
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4 shadow-xl">
+          <div className="flex items-center gap-2 mb-2">
+            <MessageSquare size={18} className="text-blue-400" />
+            <h2 className="text-lg font-bold text-white">ارسال پیام مستقیم</h2>
           </div>
           <Input
-            label="نام"
+            label="نام و نام خانوادگی"
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
-            placeholder="نام کامل"
+            placeholder="نام شما"
             required
+            className="bg-zinc-950/60"
           />
           <Input
-            label="ایمیل"
+            label="آدرس ایمیل یا شماره تماس"
             type="email"
             dir="ltr"
             value={form.email}
             onChange={(e) => setForm({ ...form, email: e.target.value })}
             placeholder="example@email.com"
+            className="bg-zinc-950/60"
           />
           <Textarea
-            label="پیام"
+            label="متن پیام شما"
             value={form.message}
             onChange={(e) => setForm({ ...form, message: e.target.value })}
             rows={5}
-            placeholder="پیام خود را بنویسید..."
+            placeholder="پرسش، پیشنهاد یا گزارش خود را بنویسید..."
             required
+            className="bg-zinc-950/60"
           />
-          <Button className="w-full" size="lg" onClick={send} loading={sending}>
-            <Send size={16} />
-            ارسال پیام
+          <Button className="w-full cta-shine bg-blue-600 hover:bg-blue-500 font-bold rounded-2xl py-3.5 shadow-lg shadow-blue-600/25" size="lg" onClick={send} loading={sending}>
+            <Send size={16} className="ml-2" />
+            ارسال پیام به تیم کاریکسو
           </Button>
         </div>
-      </section>
+      </main>
 
       <Footer />
     </div>
