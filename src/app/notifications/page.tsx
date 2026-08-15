@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { authHeaders } from "@/components/auth/session";
 import { formatRelativeTime } from "@/core/utils/jalali";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface Notification {
   id: string;
@@ -46,6 +47,7 @@ export default function NotificationsPage() {
   }, []);
 
   const markAllRead = async () => {
+    playClickTick();
     await fetch("/api/notifications/read-all", { method: "PATCH", headers: authHeaders() }).catch(() => {});
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
     showToast("success", "تمام اعلان‌ها خوانده شدند");
@@ -65,14 +67,14 @@ export default function NotificationsPage() {
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col pb-20">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans pb-20">
       <ToastContainer />
 
       <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
-            <span>بازگشت</span>
+            <span>بازگشت به صفحه اصلی</span>
           </Link>
           <div className="flex items-center gap-2 font-bold text-sm text-white">
             <Bell size={16} className="text-blue-400" />
@@ -100,7 +102,10 @@ export default function NotificationsPage() {
           ].map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setFilter(tab.id as typeof filter)}
+              onClick={() => {
+                playClickTick();
+                setFilter(tab.id as typeof filter);
+              }}
               className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                 filter === tab.id
                   ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
@@ -148,7 +153,7 @@ export default function NotificationsPage() {
                         {notif.title}
                         {!notif.isRead && <Circle size={7} className="fill-blue-400 text-blue-400" />}
                       </h4>
-                      <span className="text-[10px] font-mono text-zinc-500 shrink-0">{formatRelativeTime(notif.createdAt)}</span>
+                      <span className="text-[10px] text-zinc-400 shrink-0">{formatRelativeTime(notif.createdAt)}</span>
                     </div>
                     {notif.body && <p className="text-xs text-zinc-300 leading-relaxed line-clamp-2">{notif.body}</p>}
                   </div>

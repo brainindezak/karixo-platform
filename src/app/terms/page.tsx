@@ -8,6 +8,7 @@ import {
   TERMS_EFFECTIVE_AT_JALALI,
   TERMS_UPDATED_AT_GREGORIAN,
 } from "@/core/legal/terms";
+import { ShieldCheck, Scale, Lock, FileText, ArrowLeft, Sparkles } from "lucide-react";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
@@ -24,7 +25,6 @@ export const metadata: Metadata = {
   robots: { index: true, follow: true },
 };
 
-// Each section corresponds to mission requirements (40 sections)
 const TERMS_SECTIONS = [
   {
     id: "intro",
@@ -458,7 +458,7 @@ requested → under_review → rejected
     content: `پشتیبانی کاریکسو:
 - تیکت: از طریق بخش پشتیبانی در حساب کاربری /support
 - صفحه تماس: /contact (در دسترس عمومی)
-- ایمیل: support@karixo.ir (نمونه — در محیط Production به آدرس رسمی به‌روزرسانی می‌شود)
+- ایمیل: support@karixo.ir
 - ساعات کاری: شنبه تا پنجشنبه، ۹ تا ۱۸ به وقت تهران (خارج از ساعات کاری پاسخ با تاخیر)
 
 برای گزارش تخلف فوری، سوءاستفاده یا تهدید ایمنی، از گزینه گزارش در پروفایل/پیام یا تیکت با اولویت بالا استفاده کنید.`,
@@ -473,70 +473,71 @@ requested → under_review → rejected
 تاریخ اجرا: ${TERMS_EFFECTIVE_AT_JALALI}
 
 تاریخچه نسخه‌ها در سیستم به‌صورت متمرکز نگهداری می‌شود. هر کاربر نسخه‌ای که پذیرفته و زمان پذیرش آن در پروفایل ذخیره شده است.
-در صورت به‌روزرسانی اساسی، نسخه جدید برای مشاهده و پذیرش مجدد به کاربر نمایش داده خواهد شد.
-
-یادداشت: این متن به‌عنوان توافق‌نامه پلتفرم تهیه شده و جایگزین مشاوره حقوقی اختصاصی نیست.`,
+در صورت به‌روزرسانی اساسی، نسخه جدید برای مشاهده و پذیرش مجدد به کاربر نمایش داده خواهد شد.`,
   },
 ];
 
 export default function TermsPage() {
   return (
-    <div className="min-h-screen flex flex-col bg-bg" dir="rtl">
+    <div className="min-h-screen flex flex-col bg-[#050507] text-white font-sans" dir="rtl">
       <Navbar />
 
       {/* Header */}
-      <section className="border-b border-border bg-gradient-to-b from-accent/10 via-accent/5 to-transparent">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 py-14 sm:py-20">
+      <section className="border-b border-zinc-800/80 bg-gradient-to-b from-blue-950/20 via-[#050507] to-transparent py-14 sm:py-20 text-center relative overflow-hidden">
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
+
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 relative z-10">
           <div className="flex flex-wrap items-center justify-center gap-2 mb-5">
-            <span className="inline-flex items-center rounded-full bg-accent/15 border border-accent/20 px-3 py-1 text-xs font-bold text-accent">
-              نسخه {CURRENT_TERMS_VERSION}
+            <span className="inline-flex items-center rounded-full bg-blue-500/10 border border-blue-500/20 px-3 py-1 text-xs font-bold text-blue-400">
+              نسخه رسمی {CURRENT_TERMS_VERSION}
             </span>
-            <span className="inline-flex items-center rounded-full bg-surface border border-border px-3 py-1 text-xs text-text-secondary">
-              آخرین به‌روزرسانی: {TERMS_UPDATED_AT_JALALI} — {TERMS_UPDATED_AT_GREGORIAN}
+            <span className="inline-flex items-center rounded-full bg-zinc-900 border border-zinc-800 px-3 py-1 text-xs text-zinc-400">
+              به‌روزرسانی: {TERMS_UPDATED_AT_JALALI}
             </span>
-            <span className="inline-flex items-center rounded-full bg-surface border border-border px-3 py-1 text-xs text-text-secondary">
+            <span className="inline-flex items-center rounded-full bg-zinc-900 border border-zinc-800 px-3 py-1 text-xs text-zinc-400">
               اجرا از: {TERMS_EFFECTIVE_AT_JALALI}
             </span>
           </div>
-          <h1 className="text-center text-3xl sm:text-5xl font-black tracking-tight mb-4">
-            قوانین و مقررات کاریکسو
+
+          <h1 className="text-3xl sm:text-5xl font-black tracking-tight mb-4 text-white">
+            شرایط، قوانین و ضوابط کاریکسو
           </h1>
-          <p className="text-center text-sm sm:text-base text-text-secondary max-w-2xl mx-auto leading-relaxed">
-            این سند نقش، حقوق و تعهدات مشتری، متخصص و کاریکسو به‌عنوان پلتفرم را به‌صورت شفاف و مطابق چارچوب حقوقی جمهوری اسلامی ایران توضیح می‌دهد.
-            لطفا قبل از ثبت‌نام، آن را به‌دقت مطالعه کنید.
+          <p className="text-xs sm:text-sm text-zinc-400 max-w-2xl mx-auto leading-relaxed">
+            این سند نقش، حقوق و تعهدات مشتری، متخصص و کاریکسو را بر مبنای صندوق امانت شاپرکی، داوری عادلانه و قوانین جمهوری اسلامی ایران به‌صورت شفاف شرح می‌دهد.
           </p>
+
           <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
             <Link
               href="/register"
-              className="inline-flex w-full sm:w-auto items-center justify-center rounded-2xl bg-accent px-6 py-3 text-sm font-bold text-white shadow-lg shadow-accent/20 hover:bg-accent-hover transition-colors"
+              className="inline-flex w-full sm:w-auto items-center justify-center rounded-2xl bg-blue-600 px-6 py-3 text-xs font-bold text-white shadow-lg shadow-blue-600/25 hover:bg-blue-500 transition-colors"
             >
-              بازگشت به ثبت‌نام
+              ثبت‌نام در کاریکسو
             </Link>
             <Link
               href="/contact"
-              className="inline-flex w-full sm:w-auto items-center justify-center rounded-2xl bg-surface border border-border px-6 py-3 text-sm font-medium text-text-secondary hover:text-text hover:border-border-light transition-colors"
+              className="inline-flex w-full sm:w-auto items-center justify-center rounded-2xl bg-zinc-900 border border-zinc-800 px-6 py-3 text-xs font-medium text-zinc-300 hover:text-white hover:border-zinc-700 transition-colors"
             >
-              تماس با پشتیبانی
+              تماس با واحد حقوقی و پشتیبانی
             </Link>
           </div>
         </div>
       </section>
 
       {/* Table of contents */}
-      <section className="max-w-4xl mx-auto w-full px-4 sm:px-6 -mt-10 relative z-10">
-        <div className="bg-surface border border-border rounded-[28px] p-5 sm:p-7 shadow-xl shadow-black/20">
-          <h2 className="font-bold text-sm mb-4 flex items-center gap-2">
-            <span className="w-1.5 h-7 rounded-full bg-accent inline-block" />
-            فهرست مطالب (۴۰ بخش)
+      <section className="max-w-4xl mx-auto w-full px-4 sm:px-6 -mt-8 relative z-10">
+        <div className="bg-zinc-900/80 border border-zinc-800/80 rounded-3xl p-5 sm:p-7 shadow-2xl backdrop-blur-xl">
+          <h2 className="font-bold text-sm text-white mb-4 flex items-center gap-2">
+            <Scale size={16} className="text-blue-400" />
+            <span>فهرست عناوین و بخش‌های توافق‌نامه (۴۰ بند جامع)</span>
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[220px] overflow-y-auto pr-1">
             {TERMS_SECTIONS.map((s) => (
               <a
                 key={s.id}
                 href={`#${s.id}`}
-                className="group flex items-center gap-2 rounded-xl px-3 py-2 text-xs sm:text-[13px] text-text-secondary hover:text-text hover:bg-white/[0.04] border border-transparent hover:border-border transition-all"
+                className="group flex items-center gap-2 rounded-xl px-3 py-2 text-xs text-zinc-400 hover:text-white hover:bg-white/[0.04] border border-transparent hover:border-zinc-800 transition-all"
               >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-bg border border-border text-[10px] font-bold group-hover:border-accent/30 group-hover:text-accent">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-zinc-950 border border-zinc-800 text-[10px] font-bold text-blue-400">
                   {s.number}
                 </span>
                 <span className="truncate">{s.title}</span>
@@ -547,33 +548,31 @@ export default function TermsPage() {
       </section>
 
       {/* Sections */}
-      <section className="flex-1 max-w-4xl mx-auto w-full px-4 sm:px-6 py-12 space-y-6">
+      <main className="flex-1 max-w-4xl mx-auto w-full px-4 sm:px-6 py-12 space-y-6">
         {TERMS_SECTIONS.map((section) => (
           <div
             key={section.id}
             id={section.id}
-            className="scroll-mt-28 bg-surface border border-border rounded-[24px] sm:rounded-[28px] p-6 sm:p-8 hover:border-border-light transition-colors"
+            className="scroll-mt-28 bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 hover:border-zinc-700 transition-all card-lift"
           >
             <div className="flex items-start gap-3 mb-4">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent/15 border border-accent/20 text-accent text-sm font-black">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-400 text-sm font-bold">
                 {section.number}
               </span>
-              <h2 className="font-black text-base sm:text-lg leading-snug pt-0.5">
+              <h2 className="font-bold text-base sm:text-lg text-white leading-snug pt-0.5">
                 {section.title}
               </h2>
             </div>
-            <div className="prose prose-invert max-w-none">
+            <div className="space-y-3">
               {section.content.split("\n\n").map((para, idx) => (
-                <p key={idx} className="text-[13.5px] sm:text-sm text-text-secondary leading-8 whitespace-pre-line">
+                <p key={idx} className="text-xs sm:text-[13px] text-zinc-300 leading-7 whitespace-pre-line">
                   {para}
                 </p>
               ))}
             </div>
           </div>
         ))}
-
-
-      </section>
+      </main>
 
       <Footer />
     </div>

@@ -12,6 +12,8 @@ import {
   FileText,
   Award,
   XCircle,
+  ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -19,11 +21,7 @@ import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { formatJalaliDate } from "@/core/utils/jalali";
 import { authHeaders } from "@/components/auth/session";
 import { processImage, uploadImage } from "@/core/utils/image";
-
-// ─── KARIXO SPECIALIST VERIFICATION ────────────────────────────────────────
-// Documents are stored in PostgreSQL (verification_documents) and uploaded
-// through the global upload endpoint (magic-byte validated). Statuses come
-// from the DB — no static mock docs.
+import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 interface VerificationDoc {
   id: string;
@@ -35,10 +33,10 @@ interface VerificationDoc {
 }
 
 const DOC_DEFS = [
-  { type: "national_card", label: "کارت ملی", description: "تصویر واضح از دو طرف کارت ملی", required: true, icon: <FileText size={20} /> },
-  { type: "selfie", label: "عکس سلفی با کارت ملی", description: "عکسی از خودتان که کارت ملی را در دست دارید", required: true, icon: <Camera size={20} /> },
-  { type: "license", label: "مجوز فعالیت (اختیاری)", description: "پروانه کسب یا مجوز رسمی فعالیت شغلی", required: false, icon: <Award size={20} /> },
-  { type: "certificate", label: "گواهینامه‌های تخصصی", description: "مدارک آموزشی و گواهی مهارت", required: false, icon: <Award size={20} /> },
+  { type: "national_card", label: "کارت ملی هوشمند", description: "تصویر واضح از رو و پشت کارت ملی", required: true, icon: <FileText size={20} /> },
+  { type: "selfie", label: "عکس سلفی با کارت ملی", description: "عکس شفاف چهره در کنار کارت ملی جهت احراز چهره", required: true, icon: <Camera size={20} /> },
+  { type: "license", label: "پروانه کسب یا مجوز صنفی", description: "پروانه کسب معتبر یا معرفی‌نامه از اتحادیه صنفی", required: false, icon: <Award size={20} /> },
+  { type: "certificate", label: "گواهینامه‌های فنی و حرفه‌ای", description: "مدارک تخصصی، دوره‌های مهارتی و تقدیرنامه‌ها", required: false, icon: <Award size={20} /> },
 ];
 
 const statusMap: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" }> = {
@@ -76,6 +74,7 @@ export default function VerificationPage() {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
       setUploadingType(type);
+      playClickTick();
       try {
         let url: string | null = null;
         if (file.type.startsWith("image/")) {
@@ -100,7 +99,8 @@ export default function VerificationPage() {
         });
         const data = await res.json();
         if (res.ok) {
-          showToast("success", "مدرک بارگذاری شد و در انتظار بررسی است");
+          playSuccessChime();
+          showToast("success", "مدرک بارگذاری شد و در نوبت تایید قرار گرفت");
           setDocs((prev) => [
             ...prev.filter((d) => d.documentType !== type),
             {
@@ -132,65 +132,67 @@ export default function VerificationPage() {
   const progress = Math.round((docs.filter((d) => d.status === "approved").length / DOC_DEFS.length) * 100);
 
   return (
-    <div className="min-h-screen bg-bg">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
       <ToastContainer />
 
-      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/profile" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-            <ArrowRight size={18} />
-            بازگشت
+          <Link href="/specialist/profile" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به پروفایل</span>
           </Link>
-          <h1 className="font-bold text-sm">احراز هویت</h1>
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <ShieldCheck size={16} className="text-emerald-400" />
+            <span>احراز هویت و تایید صلاحیت متخصص</span>
+          </div>
           <div className="w-16" />
         </div>
       </header>
 
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
         {loading ? (
-          <div className="text-text-secondary text-sm">در حال بارگذاری...</div>
+          <div className="text-zinc-400 text-xs text-center py-8">در حال بارگذاری وضعیت مدارک...</div>
         ) : (
           <>
             {/* Status Overview */}
-            <div className={`rounded-3xl p-6 border ${isVerified ? "bg-success/10 border-success/20" : "bg-warning/10 border-warning/20"}`}>
+            <div className={`rounded-3xl p-6 border ${isVerified ? "bg-emerald-950/20 border-emerald-500/30" : "bg-amber-950/20 border-amber-500/30"}`}>
               <div className="flex items-center gap-4">
-                <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${isVerified ? "bg-success/20 text-success" : "bg-warning/20 text-warning"}`}>
-                  {isVerified ? <CheckCircle size={26} /> : <Clock size={26} />}
+                <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${isVerified ? "bg-emerald-500/20 text-emerald-400" : "bg-amber-500/20 text-amber-400"}`}>
+                  {isVerified ? <CheckCircle size={28} /> : <Clock size={28} />}
                 </div>
                 <div className="flex-1">
-                  <h2 className="font-bold text-lg mb-1">
-                    {isVerified ? "حساب شما احراز هویت شده است" : "احراز هویت در جریان است"}
+                  <h2 className="font-bold text-base text-white mb-1">
+                    {isVerified ? "حساب کاربری شما احراز هویت و تایید شده است ✓" : "فرآیند احراز هویت در جریان است"}
                   </h2>
-                  <p className="text-sm text-text-secondary">
+                  <p className="text-xs text-zinc-400">
                     {isVerified
-                      ? "شما می‌توانید به تمام امکانات پلتفرم دسترسی داشته باشید"
-                      : `${approvedRequired} از ${requiredTotal} مدرک ضروری تایید شده است`}
+                      ? "شما دارای نشان اعتماد طلایی کاریکسو هستید و در اولویت دریافت سفارش‌ها قرار دارید."
+                      : `${approvedRequired.toLocaleString("fa-IR")} از ${requiredTotal.toLocaleString("fa-IR")} مدرک ضروری تایید شده است`}
                   </p>
                 </div>
               </div>
-              <div className="mt-4 h-2 bg-bg rounded-full overflow-hidden">
+              <div className="mt-4 h-2 bg-zinc-950 rounded-full overflow-hidden border border-zinc-800">
                 <div
-                  className={`h-full transition-all ${isVerified ? "bg-success" : "bg-warning"}`}
+                  className={`h-full transition-all ${isVerified ? "bg-emerald-500" : "bg-amber-500"}`}
                   style={{ width: `${progress}%` }}
                 />
               </div>
             </div>
 
             {/* Info */}
-            <div className="bg-accent/10 border border-accent/20 rounded-2xl p-4">
+            <div className="bg-gradient-to-r from-blue-950/40 via-zinc-900/60 to-blue-950/40 border border-blue-500/20 rounded-3xl p-5">
               <div className="flex items-start gap-3">
-                <AlertCircle size={18} className="text-accent shrink-0 mt-0.5" />
-                <div className="text-sm text-text-secondary">
-                  <p className="font-medium text-text mb-1">چرا احراز هویت مهم است؟</p>
-                  <p>احراز هویت اعتماد مشتریان را جلب می‌کند، امکان دریافت درخواست‌های بیشتر را فراهم می‌آورد و
-                    نشان دهنده تعهد شما به کیفیت خدمات است. مدارک پس از بررسی توسط تیم پشتیبانی تایید می‌شوند.</p>
+                <AlertCircle size={18} className="text-blue-400 shrink-0 mt-0.5" />
+                <div className="text-xs text-zinc-300 leading-relaxed">
+                  <p className="font-bold text-white mb-1">اهمیت احراز هویت در کاریکسو:</p>
+                  <p>تایید مدارک هویت و مهارت، اعتماد کارفرمایان را تا ۵ برابر افزایش می‌دهد و سقف برداشت روزانه شما را آزاد می‌سازد. مدارک پس از بارگذاری توسط کارشناسان امنیتی ظرف کمتر از ۲ ساعت کاری بررسی می‌شوند.</p>
                 </div>
               </div>
             </div>
 
             {/* Documents */}
             <div className="space-y-3">
-              <h3 className="font-bold text-sm text-text-secondary">مدارک ارسالی</h3>
+              <h3 className="font-bold text-sm text-zinc-200">مدارک شناسایی و مهارتی</h3>
               {DOC_DEFS.map((def) => {
                 const doc = getDoc(def.type);
                 const status = doc
@@ -198,53 +200,53 @@ export default function VerificationPage() {
                   : { label: "بارگذاری نشده", variant: "default" as const };
                 const isUploading = uploadingType === def.type;
                 return (
-                  <div key={def.type} className="bg-surface border border-border rounded-3xl p-5">
+                  <div key={def.type} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift">
                     <div className="flex items-start justify-between gap-4">
-                      <div className="flex items-start gap-3 flex-1">
-                        <div className="w-12 h-12 rounded-2xl bg-bg flex items-center justify-center text-accent shrink-0">
+                      <div className="flex items-start gap-3.5 flex-1">
+                        <div className="w-12 h-12 rounded-2xl bg-zinc-950 border border-zinc-800 flex items-center justify-center text-blue-400 shrink-0">
                           {def.icon}
                         </div>
                         <div className="flex-1">
                           <div className="flex items-center gap-2 flex-wrap mb-1">
-                            <h4 className="font-bold text-sm">{def.label}</h4>
-                            {def.required && <Badge variant="danger" size="sm">ضروری</Badge>}
+                            <h4 className="font-bold text-sm text-white">{def.label}</h4>
+                            {def.required && <Badge variant="danger" size="sm">الزامی</Badge>}
                             <Badge variant={status.variant} size="sm">{status.label}</Badge>
                           </div>
-                          <p className="text-xs text-text-muted mb-2">{def.description}</p>
+                          <p className="text-xs text-zinc-400 mb-2">{def.description}</p>
                           {doc && (
-                            <div className="flex items-center gap-3 flex-wrap">
-                              <p className="text-[10px] text-text-muted">
-                                آخرین بارگذاری: {formatJalaliDate(doc.createdAt)}
-                              </p>
+                            <div className="flex items-center gap-3 flex-wrap text-[10px] text-zinc-500">
+                              <span>تاریخ ثبت: {formatJalaliDate(doc.createdAt)}</span>
                               {doc.fileUrl && (
                                 <a
                                   href={doc.fileUrl}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="text-[10px] text-accent hover:underline"
+                                  className="text-blue-400 hover:underline font-bold"
                                 >
-                                  مشاهده فایل
+                                  مشاهده فایل مدرک
                                 </a>
                               )}
                             </div>
                           )}
                           {doc?.reviewNote && (
-                            <div className="mt-2 p-2 bg-danger/10 border border-danger/20 rounded-lg text-xs text-danger">
-                              <XCircle size={12} className="inline ml-1" />
-                              {doc.reviewNote}
+                            <div className="mt-2 p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl text-xs text-red-300">
+                              <XCircle size={13} className="inline ml-1" />
+                              علت رد: {doc.reviewNote}
                             </div>
                           )}
                         </div>
                       </div>
+
                       <Button
                         variant={doc?.status === "approved" ? "outline" : "primary"}
                         size="sm"
                         onClick={() => handleUpload(def.type)}
                         loading={isUploading}
                         disabled={doc?.status === "pending"}
+                        className={`text-xs font-bold rounded-xl shrink-0 ${doc?.status === "approved" ? "border-zinc-800 text-zinc-300" : "bg-blue-600 hover:bg-blue-500"}`}
                       >
-                        <Upload size={14} />
-                        {!doc ? "بارگذاری" : doc.status === "approved" ? "به‌روزرسانی" : "در حال بررسی"}
+                        <Upload size={14} className="ml-1" />
+                        {!doc ? "بارگذاری مدرک" : doc.status === "approved" ? "به‌روزرسانی" : "در حال بررسی"}
                       </Button>
                     </div>
                   </div>

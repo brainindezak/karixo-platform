@@ -12,6 +12,7 @@ import { LocationPicker } from "@/components/ui/LocationPicker";
 import { broadcastAuthChange, useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
 import { processImage, uploadImage } from "@/core/utils/image";
+import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 interface ProfileForm {
   firstName: string;
@@ -65,6 +66,7 @@ export default function ProfilePage() {
     const file = e.target.files?.[0];
     if (!file) return;
     setAvatarUploading(true);
+    playClickTick();
     try {
       const processed = await processImage(file, { maxDimension: 512, quality: 0.82 });
       const url = await uploadImage(processed.blob, "avatars", authHeaders);
@@ -81,7 +83,8 @@ export default function ProfilePage() {
       if (res.ok) {
         setAvatar(url);
         syncLocalUser({ avatarUrl: url });
-        showToast("success", "تصویر پروفایل ذخیره شد");
+        playSuccessChime();
+        showToast("success", "تصویر پروفایل با موفقیت ذخیره شد");
       } else {
         showToast("error", data.message || "خطا در ذخیره تصویر");
       }
@@ -94,6 +97,7 @@ export default function ProfilePage() {
   };
 
   const handleAvatarRemove = async () => {
+    playClickTick();
     try {
       const res = await fetch("/api/users/profile", {
         method: "PATCH",
@@ -114,6 +118,7 @@ export default function ProfilePage() {
 
   const save = async () => {
     setSaving(true);
+    playClickTick();
     try {
       const res = await fetch("/api/users/profile", {
         method: "PATCH",
@@ -136,6 +141,7 @@ export default function ProfilePage() {
           email: data.data.email,
         });
         setDraft(null);
+        playSuccessChime();
         showToast("success", "پروفایل با موفقیت به‌روزرسانی شد");
       } else {
         showToast("error", data.message || "خطا در ذخیره پروفایل");
@@ -160,12 +166,12 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
       <ToastContainer />
 
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
             <span>صفحه اصلی</span>
           </Link>
@@ -224,13 +230,13 @@ export default function ProfilePage() {
                 {roleLabels[role] || "کاربر"}
               </Badge>
             </div>
-            <p className="text-xs font-mono text-zinc-400" dir="ltr">{form.phone}</p>
+            <p className="text-xs text-zinc-400" dir="ltr">{form.phone}</p>
           </div>
         </div>
 
         {/* Edit Form */}
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4">
-          <h3 className="font-bold text-sm text-zinc-300 mb-2 font-mono">اطلاعات هویتی و فردی</h3>
+          <h3 className="font-bold text-sm text-zinc-200 mb-2">اطلاعات هویتی و مشخصات فردی</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input
               label="نام"
@@ -290,7 +296,7 @@ export default function ProfilePage() {
           />
 
           <div className="flex justify-end pt-3">
-            <Button onClick={save} loading={saving} className="cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl px-6">
+            <Button onClick={save} loading={saving} className="cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl px-6 text-xs">
               <Save size={15} className="ml-2" />
               ذخیره تغییرات حساب
             </Button>

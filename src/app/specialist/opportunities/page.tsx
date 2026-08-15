@@ -14,6 +14,7 @@ import { authHeaders } from "@/components/auth/session";
 import { CATEGORIES, getSubcategoriesByCategory } from "@/db/taxonomy";
 import { PROVINCES, getCitiesByProvince } from "@/db/geography";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface Opportunity {
   id: string;
@@ -43,13 +44,6 @@ const TYPE_OPTIONS = [
   { id: "normal", label: "عادی" },
 ];
 
-const TIME_OPTIONS = [
-  { id: "", label: "هر زمانی / هر ددلاین" },
-  { id: "urgent", label: "فوری - ضربتی" },
-  { id: "multi_day", label: "چند روزه (تا ۷ روز)" },
-  { id: "long_term", label: "بلندمدت / منعطف" },
-];
-
 export default function OpportunitiesListPage() {
   const searchParams = useSearchParams();
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
@@ -65,7 +59,6 @@ export default function OpportunitiesListPage() {
   const [budgetMax, setBudgetMax] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [timeFilter, setTimeFilter] = useState("");
   const [recommended, setRecommended] = useState(searchParams.get("recommended") === "1");
   const [showFilters, setShowFilters] = useState(true);
 
@@ -110,7 +103,6 @@ export default function OpportunitiesListPage() {
         if (statusFilter === "new") params.set("newOnly", "1");
         if (statusFilter === "waiting_for_offers") params.set("status", "waiting_for_offers");
         if (statusFilter === "no_offers") params.set("noOffersOnly", "1");
-        if (timeFilter) params.set("requiredTime", timeFilter);
         if (recommended) params.set("recommended", "1");
 
         const res = await fetch(`/api/requests?${params.toString()}`, { headers: authHeaders() });
@@ -138,7 +130,6 @@ export default function OpportunitiesListPage() {
     budgetMax,
     typeFilter,
     statusFilter,
-    timeFilter,
     recommended,
   ]);
 
@@ -152,7 +143,6 @@ export default function OpportunitiesListPage() {
     setBudgetMax("");
     setTypeFilter("");
     setStatusFilter("");
-    setTimeFilter("");
     setRecommended(false);
   };
 
@@ -166,15 +156,14 @@ export default function OpportunitiesListPage() {
     budgetMax,
     typeFilter,
     statusFilter,
-    timeFilter,
     recommended ? "r" : "",
   ].filter(Boolean).length;
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
             <span>بازگشت به میز کار</span>
           </Link>
@@ -186,7 +175,7 @@ export default function OpportunitiesListPage() {
             {showFilters ? <X size={14} className="ml-1" /> : <Search size={14} className="ml-1" />}
             فیلترها
             {activeFilterCount > 0 && (
-              <span className="mr-1 w-4 h-4 rounded-full bg-blue-600 text-white text-[10px] flex items-center justify-center font-mono">
+              <span className="mr-1 w-4 h-4 rounded-full bg-blue-600 text-white text-[10px] flex items-center justify-center font-bold">
                 {activeFilterCount.toLocaleString("fa-IR")}
               </span>
             )}
@@ -286,7 +275,7 @@ export default function OpportunitiesListPage() {
                 </select>
                 <button
                   onClick={() => setRecommended((v) => !v)}
-                  className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-mono font-medium transition-colors ${
+                  className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
                     recommended
                       ? "bg-amber-500/15 border-amber-500/30 text-amber-400"
                       : "bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:text-white"
@@ -327,7 +316,7 @@ export default function OpportunitiesListPage() {
           </div>
         ) : (
           <div className="space-y-3">
-            <p className="text-xs font-mono text-zinc-400">
+            <p className="text-xs text-zinc-400">
               {opportunities.length.toLocaleString("fa-IR")} پروژه در بازار فعال است
             </p>
 
@@ -335,6 +324,7 @@ export default function OpportunitiesListPage() {
               <Link
                 key={opp.id}
                 href={`/specialist/opportunities/${opp.id}`}
+                onClick={playClickTick}
                 className="block bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 hover:border-blue-500/40 hover:bg-zinc-900/90 transition-all card-lift"
               >
                 <div className="flex items-start justify-between gap-4">
@@ -345,9 +335,9 @@ export default function OpportunitiesListPage() {
                       {opp.offerCount === 0 && <Badge variant="success" size="sm">بدون آفر — شانس بالا</Badge>}
                     </div>
                     <p className="text-xs text-zinc-400 line-clamp-2 mb-3 leading-relaxed">{opp.description}</p>
-                    <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400 font-mono">
+                    <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400">
                       <Badge variant="info" size="sm">{opp.categoryName}</Badge>
-                      <span className="text-emerald-400">
+                      <span className="text-emerald-400 font-bold">
                         بودجه: {formatToman(opp.budgetMin ?? 0)} — {formatToman(opp.budgetMax ?? 0)}
                       </span>
                       <span className="flex items-center gap-1 text-zinc-400">

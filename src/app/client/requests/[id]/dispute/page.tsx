@@ -3,19 +3,21 @@
 import { useState, use } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, AlertCircle, Send, ShieldAlert } from "lucide-react";
+import { ArrowRight, AlertCircle, Send, ShieldAlert, FileText, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Textarea } from "@/components/ui/Textarea";
 import { FileUploader } from "@/components/ui/FileUploader";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { authHeaders } from "@/components/auth/session";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 const DISPUTE_REASONS = [
-  { id: "service_incomplete", label: "خدمات ناقص انجام شده" },
-  { id: "quality_issue", label: "مشکل کیفیت کار" },
-  { id: "specialist_absent", label: "متخصص حاضر نشد" },
-  { id: "payment_problem", label: "مشکل پرداختی" },
-  { id: "damage", label: "خسارت به اموال" },
-  { id: "other", label: "سایر موارد" },
+  { id: "service_incomplete", label: "خدمات ناقص یا ناتمام رها شده است" },
+  { id: "quality_issue", label: "کیفیت کار بسیار پایین‌تر از توافق است" },
+  { id: "specialist_absent", label: "متخصص در محل حاضر نشد یا پاسخگو نیست" },
+  { id: "payment_problem", label: "مغایرت در مبالغ یا درخواست وجه اضافه خارج از پلتفرم" },
+  { id: "damage", label: "بروز آسیب یا خسارت به اموال و تجهیزات" },
+  { id: "other", label: "سایر موارد نیازمند داوری رسمی" },
 ];
 
 export default function DisputePage({ params }: { params: Promise<{ id: string }> }) {
@@ -30,105 +32,125 @@ export default function DisputePage({ params }: { params: Promise<{ id: string }
       showToast("error", "لطفا دلیل شکایت را انتخاب کنید");
       return;
     }
-    if (!description.trim() || description.length < 30) {
-      showToast("error", "توضیحات باید حداقل ۳۰ کاراکتر باشد");
+    if (!description.trim() || description.length < 20) {
+      showToast("error", "توضیحات شکایت باید حداقل ۲۰ کاراکتر باشد");
       return;
     }
     setSubmitting(true);
-    // Mock submission
-    setTimeout(() => {
-      showToast("success", "شکایت شما ثبت شد. تیم پشتیبانی در اسرع وقت بررسی می‌کند.");
+    playClickTick();
+    try {
+      const res = await fetch("/api/tickets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({
+          subject: `ثبت اختلاف و شکایت رسمی در سفارش: ${id}`,
+          description: `دلیل: ${reason}\n\nشرح مشکل:\n${description.trim()}`,
+          category: "dispute",
+          relatedRequestId: id,
+          priority: "urgent",
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showToast("success", "شکایت شما ثبت و پرونده به شورای داوری کاریکسو ارجاع شد");
+        setTimeout(() => router.push(`/client/requests/${id}`), 1000);
+      } else {
+        showToast("error", data.message || "خطا در ثبت اختلاف");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    } finally {
       setSubmitting(false);
-      setTimeout(() => router.push(`/client/requests/${id}`), 800);
-    }, 800);
+    }
   };
 
   return (
-    <div className="min-h-screen bg-bg">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
       <ToastContainer />
 
-      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-2xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href={`/client/requests/${id}`} className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-            <ArrowRight size={18} />
-            بازگشت
+          <Link href={`/client/requests/${id}`} className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به سفارش</span>
           </Link>
-          <h1 className="font-bold text-sm">ثبت شکایت</h1>
+          <div className="flex items-center gap-2 font-bold text-sm text-red-400">
+            <ShieldAlert size={16} />
+            <span>مرکز داوری و حل اختلاف کاریکسو</span>
+          </div>
           <div className="w-16" />
         </div>
       </header>
 
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        {/* Warning */}
-        <div className="bg-danger/10 border border-danger/20 rounded-2xl p-4">
-          <div className="flex items-start gap-3">
-            <ShieldAlert size={20} className="text-danger shrink-0 mt-0.5" />
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+        {/* Warning card */}
+        <div className="bg-red-500/10 border border-red-500/20 rounded-3xl p-5">
+          <div className="flex items-start gap-3.5">
+            <ShieldAlert size={22} className="text-red-400 shrink-0 mt-0.5" />
             <div>
-              <h3 className="font-bold text-sm mb-1">توجه:</h3>
-              <p className="text-xs text-text-secondary leading-relaxed">
-                ثبت شکایت باعث توقف روند تسویه و بررسی توسط تیم داوری کاریکسو می‌شود.
-                لطفا فقط در صورتی که واقعا مشکل جدی وجود دارد، این فرم را تکمیل کنید.
+              <h3 className="font-bold text-sm text-red-300 mb-1">هشدار داوری و توقف موقت تسویه:</h3>
+              <p className="text-xs text-zinc-300 leading-relaxed">
+                با ثبت این فرم، انتقال هرگونه وجه از صندوق امانت مسدود شده و کارشناسان حقوقی و فنی کاریکسو ظرف کمتر از ۲۴ ساعت مستندات طرفین را برای رای نهایی و عودت وجه بررسی خواهند کرد.
               </p>
             </div>
           </div>
         </div>
 
         {/* Form */}
-        <div className="bg-surface border border-border rounded-3xl p-6 space-y-5">
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-6">
           <div>
-            <label className="block text-sm font-medium text-text-secondary mb-3">
-              دلیل شکایت <span className="text-danger">*</span>
+            <label className="block text-xs font-bold text-zinc-200 mb-3">
+              علت اصلی درخواست داوری و اختلاف <span className="text-red-400">*</span>
             </label>
             <div className="space-y-2">
               {DISPUTE_REASONS.map((r) => (
                 <button
                   key={r.id}
-                  onClick={() => setReason(r.id)}
-                  className={`w-full flex items-center gap-3 p-3 rounded-xl border transition-all text-right ${
+                  type="button"
+                  onClick={() => {
+                    playClickTick();
+                    setReason(r.id);
+                  }}
+                  className={`w-full flex items-center gap-3 p-3 rounded-2xl border transition-all text-right cursor-pointer ${
                     reason === r.id
-                      ? "border-accent bg-accent/10 text-accent"
-                      : "border-border hover:border-border-light"
+                      ? "border-red-500/60 bg-red-500/10 text-white shadow-md shadow-red-500/10"
+                      : "border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-white hover:border-zinc-700"
                   }`}
                 >
                   <div
-                    className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                      reason === r.id ? "border-accent" : "border-border-light"
+                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                      reason === r.id ? "border-red-500 bg-red-500" : "border-zinc-700"
                     }`}
                   >
-                    {reason === r.id && <div className="w-2.5 h-2.5 rounded-full bg-accent" />}
+                    {reason === r.id && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
                   </div>
-                  <span className="text-sm">{r.label}</span>
+                  <span className="text-xs font-medium">{r.label}</span>
                 </button>
               ))}
             </div>
           </div>
 
-          <Textarea
-            label="توضیحات کامل"
-            placeholder="لطفا مشکل به‌وجود آمده را با جزئیات کامل شرح دهید..."
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            rows={6}
-            required
-            hint={`حداقل ۳۰ کاراکتر - ${description.length.toLocaleString("fa-IR")} کاراکتر`}
-          />
-
-          <FileUploader
-            label="مدارک و شواهد (اختیاری)"
-            accept="image/*,video/*,.pdf"
-            maxSizeMB={10}
-            multiple
-            onUpload={() => {}}
-            hint="عکس، فیلم یا فایل PDF"
-          />
+          <div className="space-y-2">
+            <label className="block text-xs font-bold text-zinc-200">
+              توضیحات کامل و شرح ماجرا <span className="text-red-400">*</span>
+            </label>
+            <textarea
+              placeholder="شرح کامل رویداد، اقدامات انجام شده یا نشده توسط متخصص، و خواسته نهایی خود را بنویسید..."
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              rows={5}
+              required
+              className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-red-500 transition-all resize-none"
+            />
+          </div>
 
           <div className="flex gap-2 pt-2">
-            <Button variant="danger" className="flex-1" size="lg" onClick={handleSubmit} loading={submitting}>
-              <Send size={16} />
-              ثبت شکایت
+            <Button variant="danger" className="flex-1 rounded-2xl py-3.5 text-xs font-bold shadow-lg shadow-red-600/20" size="lg" onClick={handleSubmit} loading={submitting}>
+              <Send size={15} className="ml-1.5" />
+              ثبت و ارجاع به شورای داوری کاریکسو
             </Button>
             <Link href={`/client/requests/${id}`}>
-              <Button variant="secondary" size="lg">انصراف</Button>
+              <Button variant="outline" size="lg" className="rounded-2xl border-zinc-800 text-zinc-300 text-xs">انصراف</Button>
             </Link>
           </div>
         </div>

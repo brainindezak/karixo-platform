@@ -21,6 +21,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface PaymentRecord {
   id: string;
@@ -97,10 +98,10 @@ export default function ClientPaymentsPage() {
     .reduce((s, p) => s + p.amount, 0);
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/client/dashboard" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/client/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
             <span>بازگشت به میز کار</span>
           </Link>
@@ -119,7 +120,7 @@ export default function ClientPaymentsPage() {
             <div className="w-9 h-9 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center mb-2">
               <DollarSign size={18} />
             </div>
-            <div className="text-lg font-bold font-mono text-white">{formatToman(totalSpent)}</div>
+            <div className="text-lg font-black text-white">{formatToman(totalSpent)}</div>
             <div className="text-[10px] text-zinc-400 mt-0.5">مجموع پرداختی‌های شما</div>
           </div>
 
@@ -127,7 +128,7 @@ export default function ClientPaymentsPage() {
             <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center mb-2">
               <ShieldCheck size={18} />
             </div>
-            <div className="text-lg font-bold font-mono text-amber-400">{formatToman(activeEscrow)}</div>
+            <div className="text-lg font-black text-amber-400">{formatToman(activeEscrow)}</div>
             <div className="text-[10px] text-zinc-400 mt-0.5">موجود در صندوق امانت کاریکسو</div>
           </div>
 
@@ -135,7 +136,7 @@ export default function ClientPaymentsPage() {
             <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center mb-2">
               <ArrowDownLeft size={18} />
             </div>
-            <div className="text-lg font-bold font-mono text-emerald-400">{formatToman(totalRefunded)}</div>
+            <div className="text-lg font-black text-emerald-400">{formatToman(totalRefunded)}</div>
             <div className="text-[10px] text-zinc-400 mt-0.5">مجموع مبالغ عودت داده شده</div>
           </div>
         </div>
@@ -149,7 +150,10 @@ export default function ClientPaymentsPage() {
             { id: "refunded", label: "بازگشت داده شده" },
           ]}
           activeTab={activeTab}
-          onChange={setActiveTab}
+          onChange={(tab) => {
+            playClickTick();
+            setActiveTab(tab);
+          }}
         >
           {loading ? (
             <div className="space-y-3 pt-4">
@@ -185,16 +189,16 @@ export default function ClientPaymentsPage() {
                           {isRefund ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
                         </div>
                         <div className="min-w-0">
-                          <Link href={`/client/requests/${p.requestId}`} className="font-bold text-xs sm:text-sm text-white truncate hover:text-blue-400 block">
+                          <Link href={`/client/requests/${p.requestId}`} onClick={playClickTick} className="font-bold text-xs sm:text-sm text-white truncate hover:text-blue-400 block">
                             {p.requestTitle || p.requestId}
                           </Link>
-                          <div className="text-[10px] text-zinc-500 font-mono mt-0.5" dir="ltr">
-                            {String(p.id).slice(0, 16)} • {formatJalaliDate(p.paidAt || p.createdAt)}
+                          <div className="text-[10px] text-zinc-400 mt-0.5">
+                            {formatJalaliDate(p.paidAt || p.createdAt)}
                           </div>
                         </div>
                       </div>
 
-                      <div className="text-left shrink-0 font-mono">
+                      <div className="text-left shrink-0">
                         <div className={`font-bold text-xs sm:text-sm ${isRefund ? "text-emerald-400" : "text-white"}`}>
                           {isRefund ? "+" : "-"}{formatToman(p.amount)}
                         </div>

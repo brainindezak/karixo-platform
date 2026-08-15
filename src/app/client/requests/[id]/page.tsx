@@ -18,6 +18,7 @@ import {
   AlertCircle,
   FileText,
   Sparkles,
+  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -27,6 +28,7 @@ import { RequestWorkflowActions } from "@/components/workflow/RequestWorkflowAct
 import { authHeaders } from "@/components/auth/session";
 import type { RequestStatus } from "@/core/workflows/requestStateMachine";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
+import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
 type StatusVariant = "default" | "success" | "warning" | "danger" | "info" | "accent";
 const statusMap: Record<string, { label: string; variant: StatusVariant }> = {
@@ -97,6 +99,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
   const handleConfirmCompletion = async () => {
     setCompleting(true);
+    playClickTick();
     try {
       const res = await fetch("/api/workflows/request-transition", {
         method: "POST",
@@ -109,6 +112,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
       });
       const data = await res.json();
       if (res.ok && data.success) {
+        playEscrowTick();
         showToast("success", "پایان کار با موفقیت تایید شد");
         setRequest((prev) => (prev ? { ...prev, status: "customer_confirmed" } : prev));
       } else {
@@ -121,29 +125,14 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
     }
   };
 
-  const [refundRecord, setRefundRecord] = useState<{
-    id: string;
-    requestId: string;
-    reason: string;
-    status: string;
-    reviewNote: string | null;
-    createdAt: string;
-    reviewedAt: string | null;
-    completedAt: string | null;
-  } | null>(null);
-
   useEffect(() => {
     Promise.all([
       fetch(`/api/requests/${id}`, { headers: authHeaders() }).then((r) => r.json()),
       fetch(`/api/offers?requestId=${id}`, { headers: authHeaders() }).then((r) => r.json()),
-      fetch(`/api/refunds?requestId=${id}`, { headers: authHeaders() }).then((r) => r.json()),
     ])
-      .then(([reqData, offData, refundData]) => {
+      .then(([reqData, offData]) => {
         if (reqData.success) setRequest(reqData.data);
         if (offData.success) setOffers(offData.data.offers || []);
-        if (refundData.success && refundData.data?.length > 0) {
-          setRefundRecord(refundData.data[0]);
-        }
       })
       .catch(() => showToast("error", "خطا در دریافت اطلاعات"))
       .finally(() => setLoading(false));
@@ -152,6 +141,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
   const handleAcceptOffer = async () => {
     if (!selectedOfferId) return;
     setProcessing(true);
+    playClickTick();
     try {
       const res = await fetch(`/api/offers/${selectedOfferId}/accept`, {
         method: "POST",
@@ -159,6 +149,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
       });
       const data = await res.json();
       if (res.ok) {
+        playEscrowTick();
         showToast("success", data.message || "متخصص انتخاب شد");
         setConfirmModal(false);
         const offer = offers.find((o) => o.id === selectedOfferId);
@@ -177,7 +168,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#050507] flex items-center justify-center text-zinc-400 font-mono text-xs">
+      <div className="min-h-screen bg-[#050507] flex items-center justify-center text-zinc-400 text-xs">
         در حال بارگذاری اطلاعات سفارش...
       </div>
     );
@@ -205,7 +196,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/client/requests" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/client/requests" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
             <span>بازگشت به لیست سفارش‌ها</span>
           </Link>
@@ -221,7 +212,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div className="flex items-start justify-between gap-4 mb-4">
             <div className="flex-1">
-              <div className="flex items-center gap-2 flex-wrap mb-2 font-mono text-xs">
+              <div className="flex items-center gap-2 flex-wrap mb-2 text-xs">
                 <Badge variant={status.variant}>{status.label}</Badge>
                 {request.isUrgent && <Badge variant="danger">فوری</Badge>}
                 <Badge variant="default">{request.categoryName}</Badge>
@@ -231,7 +222,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-zinc-800/80 font-mono text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-zinc-800/80 text-xs">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center">
                 <MapPin size={16} />
@@ -277,7 +268,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
               <ShieldCheck size={22} className="text-emerald-400" />
               <div>
                 <h2 className="font-bold text-sm text-white">پرداخت در امانت انجام شد • اطلاعات تماس آزاد شد</h2>
-                <p className="text-xs text-zinc-400 font-mono mt-0.5">پروژه تحت پوشش ۱۰۰٪ تضمین کیفیت کاریکسو قرار دارد</p>
+                <p className="text-xs text-zinc-400 mt-0.5">پروژه تحت پوشش ۱۰۰٪ تضمین کیفیت و صندوق امانت کاریکسو قرار دارد</p>
               </div>
             </div>
 
@@ -285,13 +276,13 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <div className="font-bold text-sm text-white">{request.selectedOffer.specialistName}</div>
-                  <div className="text-[10px] text-zinc-400 font-mono">متخصص منتخب</div>
+                  <div className="text-[10px] text-zinc-400">متخصص منتخب</div>
                 </div>
-                <div className="text-left font-mono">
+                <div className="text-left">
                   <div className="font-bold text-emerald-400 text-sm">
                     {formatToman(request.selectedOffer.price)}
                   </div>
-                  <div className="text-[10px] text-zinc-500">محفوظ در Escrow</div>
+                  <div className="text-[10px] text-zinc-500">محفوظ در صندوق امانت</div>
                 </div>
               </div>
 
@@ -327,7 +318,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
             </div>
 
             {offers.length === 0 ? (
-              <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center text-xs font-mono text-zinc-400">
+              <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center text-xs text-zinc-400">
                 در انتظار ارسال پیشنهاد توسط متخصصان واجد شرایط...
               </div>
             ) : (
@@ -344,13 +335,13 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                         </div>
                         <div>
                           <div className="font-bold text-sm text-white">{offer.specialistName}</div>
-                          <div className="flex items-center gap-1 text-xs text-amber-400 font-mono">
+                          <div className="flex items-center gap-1 text-xs text-amber-400">
                             <Star size={11} className="fill-amber-400" />
                             {offer.specialistRating?.toFixed(1) || "۵.۰"}
                           </div>
                         </div>
                       </div>
-                      <div className="text-left font-mono">
+                      <div className="text-left">
                         <div className="text-base font-bold text-emerald-400">
                           {formatToman(offer.price)}
                         </div>

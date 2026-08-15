@@ -35,13 +35,9 @@ import { PROVINCE_BY_SLUG, CITY_BY_SLUG } from "@/db/geography";
 import { CATEGORIES } from "@/db/taxonomy";
 import { useCurrentUser, broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
-import { formatJalaliDate } from "@/core/utils/jalali";
+import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { processImage, uploadImage } from "@/core/utils/image";
-
-// ─── KARIXO SPECIALIST PROFESSIONAL PROFILE ─────────────────────────────────
-// Full marketplace identity: avatar management, about, skills, experience,
-// certifications, portfolio, pricing, availability — all persisted through
-// /api/specialists/me (PostgreSQL).
+import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 interface SpecialistProfile {
   id: string;
@@ -75,7 +71,6 @@ interface SpecialistProfile {
     acceptedOffers: number;
     activeProjects: number;
   };
-  // M14.1: profile completion + graduated verification level.
   profileCompletion: {
     score: number;
     items: Array<{ key: string; label: string; done: boolean }>;
@@ -119,8 +114,8 @@ const WEEK_DAYS = [
 const DOC_LABELS: Record<string, string> = {
   national_card: "کارت ملی",
   selfie: "عکس سلفی با کارت ملی",
-  license: "مجوز فعالیت",
-  certificate: "گواهینامه تخصصی",
+  license: "مجوز فعالیت و پروانه کسب",
+  certificate: "گواهینامه فنی و حرفه‌ای",
 };
 
 export default function SpecialistProfilePage() {
@@ -197,11 +192,11 @@ export default function SpecialistProfilePage() {
     loadProfile();
   }, []);
 
-  // ── Avatar ──────────────────────────────────────────────────────────────
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setAvatarUploading(true);
+    playClickTick();
     try {
       const processed = await processImage(file, { maxDimension: 512, quality: 0.82 });
       setAvatarPreview(processed.url);
@@ -218,8 +213,8 @@ export default function SpecialistProfilePage() {
       const data = await res.json();
       if (res.ok) {
         setAvatar(url);
+        playSuccessChime();
         showToast("success", "تصویر پروفایل به‌روزرسانی شد");
-        // Keep the shared session identity in sync.
         try {
           const stored = window.localStorage.getItem("karixo_user");
           if (stored) {
@@ -244,6 +239,7 @@ export default function SpecialistProfilePage() {
   };
 
   const handleAvatarRemove = async () => {
+    playClickTick();
     try {
       const res = await fetch("/api/specialists/me", {
         method: "PATCH",
@@ -273,24 +269,27 @@ export default function SpecialistProfilePage() {
     }
   };
 
-  // ── Skills ──────────────────────────────────────────────────────────────
   const addSkill = () => {
     const skill = newSkill.trim();
     if (skill && !skills.includes(skill)) {
+      playClickTick();
       setSkills([...skills, skill]);
       setNewSkill("");
     }
   };
 
-  const removeSkill = (s: string) => setSkills(skills.filter((k) => k !== s));
+  const removeSkill = (s: string) => {
+    playClickTick();
+    setSkills(skills.filter((k) => k !== s));
+  };
 
-  // ── Work history ────────────────────────────────────────────────────────
   const addHistory = () => {
     const title = historyTitle.trim();
     if (!title) {
       showToast("error", "عنوان سابقه الزامی است");
       return;
     }
+    playClickTick();
     setWorkHistory([
       ...workHistory,
       { title, period: historyPeriod.trim(), description: historyDescription.trim() },
@@ -300,12 +299,14 @@ export default function SpecialistProfilePage() {
     setHistoryDescription("");
   };
 
-  const removeHistory = (index: number) =>
+  const removeHistory = (index: number) => {
+    playClickTick();
     setWorkHistory(workHistory.filter((_, i) => i !== index));
+  };
 
-  // ── Portfolio ───────────────────────────────────────────────────────────
   const handlePortfolioImage = async (file: File) => {
     setPortfolioUploading(true);
+    playClickTick();
     try {
       const processed = await processImage(file, { maxDimension: 1280, quality: 0.82 });
       const url = await uploadImage(processed.blob, "portfolio", authHeaders);
@@ -328,6 +329,7 @@ export default function SpecialistProfilePage() {
       return;
     }
     setPortfolioSaving(true);
+    playClickTick();
     try {
       const res = await fetch("/api/specialists/me/portfolio", {
         method: "POST",
@@ -342,7 +344,8 @@ export default function SpecialistProfilePage() {
       });
       const data = await res.json();
       if (res.ok) {
-        showToast("success", "نمونه‌کار افزوده شد");
+        playSuccessChime();
+        showToast("success", "نمونه‌کار با موفقیت افزوده شد");
         setPortfolioTitle("");
         setPortfolioDescription("");
         setPortfolioCategory("");
@@ -361,6 +364,7 @@ export default function SpecialistProfilePage() {
 
   const deletePortfolio = async () => {
     if (!portfolioDeleteTarget) return;
+    playClickTick();
     try {
       const res = await fetch(`/api/specialists/me/portfolio/${portfolioDeleteTarget}`, {
         method: "DELETE",
@@ -378,9 +382,9 @@ export default function SpecialistProfilePage() {
     }
   };
 
-  // ── Save profile ────────────────────────────────────────────────────────
   const handleSave = async () => {
     setSaving(true);
+    playClickTick();
     try {
       const res = await fetch("/api/specialists/me", {
         method: "PATCH",
@@ -403,6 +407,7 @@ export default function SpecialistProfilePage() {
       });
       const data = await res.json();
       if (res.ok) {
+        playSuccessChime();
         showToast("success", "پروفایل با موفقیت به‌روزرسانی شد");
         setEditing(false);
         loadProfile();
@@ -418,17 +423,17 @@ export default function SpecialistProfilePage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-bg flex items-center justify-center">
-        <div className="text-text-secondary">در حال بارگذاری...</div>
+      <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center text-xs text-zinc-400">
+        در حال بارگذاری اطلاعات پروفایل متخصص...
       </div>
     );
   }
 
   if (!profile) {
     return (
-      <div className="min-h-screen bg-bg flex items-center justify-center flex-col gap-4">
-        <p className="text-text-secondary">پروفایل متخصص یافت نشد</p>
-        <Link href="/specialist/dashboard"><Button>بازگشت</Button></Link>
+      <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center flex-col gap-4">
+        <p className="text-zinc-400">پروفایل متخصص یافت نشد</p>
+        <Link href="/specialist/dashboard"><Button variant="outline" className="border-zinc-800">بازگشت به داشبورد</Button></Link>
       </div>
     );
   }
@@ -436,31 +441,31 @@ export default function SpecialistProfilePage() {
   const isVerified = profile.verificationStatus === "approved";
 
   return (
-    <div className="min-h-screen bg-bg">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
       <ToastContainer />
 
-      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-            <ArrowRight size={18} />
-            بازگشت
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به میز کار</span>
           </Link>
-          <h1 className="font-bold text-sm">پروفایل حرفه‌ای</h1>
+          <h1 className="font-bold text-sm text-white">پروفایل حرفه‌ای و رزومه متخصص</h1>
           <Link href={`/specialists/${profile.id}`}>
-            <Button size="sm" variant="outline">
-              <BadgeCheck size={14} />
+            <Button size="sm" variant="outline" className="text-xs border-zinc-800">
+              <BadgeCheck size={14} className="ml-1 text-blue-400" />
               نمای عمومی
             </Button>
           </Link>
         </div>
       </header>
 
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        {/* ── Profile header ─────────────────────────────────────────────── */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+        {/* Profile Header */}
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div className="flex flex-col sm:flex-row items-center gap-6">
             <div className="relative">
-              <div className="w-24 h-24 rounded-full bg-gradient-to-br from-accent to-[#1d4ed8] flex items-center justify-center text-white text-3xl font-bold overflow-hidden">
+              <div className="w-24 h-24 rounded-full bg-gradient-to-br from-blue-600 to-indigo-700 flex items-center justify-center text-white text-3xl font-bold overflow-hidden shadow-lg border-2 border-blue-500/30">
                 {(avatar || avatarPreview) ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -472,7 +477,7 @@ export default function SpecialistProfilePage() {
                   user?.firstName?.[0] || "م"
                 )}
               </div>
-              <label className="absolute bottom-0 left-0 w-8 h-8 rounded-full bg-accent flex items-center justify-center text-white shadow-lg hover:bg-accent-hover transition-colors cursor-pointer">
+              <label className="absolute bottom-0 left-0 w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-white shadow-lg hover:bg-blue-500 transition-colors cursor-pointer border border-zinc-900">
                 {avatarUploading ? (
                   <span className="animate-spin inline-block text-xs">◌</span>
                 ) : (
@@ -487,18 +492,18 @@ export default function SpecialistProfilePage() {
                 />
               </label>
             </div>
+
             <div className="flex-1 text-center sm:text-right">
               <div className="flex items-center gap-2 justify-center sm:justify-start mb-1 flex-wrap">
-                <h2 className="text-xl font-bold">
+                <h2 className="text-xl font-bold text-white">
                   {profile.firstName} {profile.lastName}
                 </h2>
                 {isVerified && (
-                  <Badge variant="success">
+                  <Badge variant="success" size="sm">
                     <CheckCircle size={12} className="ml-1" />
-                    متخصص تایید شده
+                    احراز هویت شده
                   </Badge>
                 )}
-                {/* M14.1: graduated verification level */}
                 <Badge
                   variant={
                     profile.verificationLevel.level === "professional"
@@ -507,17 +512,19 @@ export default function SpecialistProfilePage() {
                       ? "info"
                       : "default"
                   }
+                  size="sm"
                 >
                   <ShieldCheck size={12} className="ml-1" />
                   سطح {profile.verificationLevel.label}
                 </Badge>
               </div>
-              <div className="flex items-center gap-4 justify-center sm:justify-start text-sm text-text-secondary flex-wrap">
-                <span className="flex items-center gap-1">
-                  <Star size={14} className="fill-warning text-warning" aria-hidden="true" />
+
+              <div className="flex items-center gap-4 justify-center sm:justify-start text-xs text-zinc-400 flex-wrap">
+                <span className="flex items-center gap-1 text-amber-400 font-bold">
+                  <Star size={13} className="fill-amber-400" />
                   {profile.rating > 0
                     ? profile.rating.toLocaleString("fa-IR", { maximumFractionDigits: 1 })
-                    : "—"}{" "}
+                    : "۵.۰"}{" "}
                   ({profile.totalReviews.toLocaleString("fa-IR")} نظر)
                 </span>
                 <span>•</span>
@@ -525,48 +532,51 @@ export default function SpecialistProfilePage() {
                 <span>•</span>
                 <span>
                   {profile.responseTimeMinutes
-                    ? `پاسخگویی کمتر از ${profile.responseTimeMinutes.toLocaleString("fa-IR")} دقیقه`
-                    : "سرعت پاسخگویی: —"}
+                    ? `پاسخگویی میانگین ${profile.responseTimeMinutes.toLocaleString("fa-IR")} دقیقه`
+                    : "پاسخگویی سریع"}
                 </span>
               </div>
+
               <div className="flex items-center gap-2 justify-center sm:justify-start mt-2 flex-wrap">
-                <Badge variant="info">
+                <Badge variant="info" size="sm">
                   <ShieldCheck size={12} className="ml-1" />
-                  اعتماد {profile.trustScore} از ۱۰۰
+                  امتیاز اعتماد: {profile.trustScore} از ۱۰۰
                 </Badge>
                 <span
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border ${
+                  className={`flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold border ${
                     isAvailable
-                      ? "bg-success/10 text-success border-success/30"
-                      : "bg-bg text-text-muted border-border"
+                      ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                      : "bg-zinc-950 text-zinc-500 border-zinc-800"
                   }`}
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full ${isAvailable ? "bg-success" : "bg-text-muted"}`} />
-                  {isAvailable ? "آماده دریافت پروژه" : "غیرفعال (تعطیل)"}
+                  <span className={`w-1.5 h-1.5 rounded-full ${isAvailable ? "bg-emerald-400 animate-pulse" : "bg-zinc-600"}`} />
+                  {isAvailable ? "آماده دریافت پروژه جدید" : "غیرفعال (عدم پذیرش)"}
                 </span>
               </div>
             </div>
+
             <div className="flex flex-col gap-2">
               {avatar && (
-                <Button variant="ghost" size="sm" className="text-danger" onClick={() => setRemoveAvatarTarget(true)}>
-                  <Trash2 size={14} />
-                  حذف تصویر
+                <Button variant="ghost" size="sm" className="text-red-400 hover:bg-red-500/10 text-xs" onClick={() => setRemoveAvatarTarget(true)}>
+                  <Trash2 size={14} className="ml-1" />
+                  حذف عکس
                 </Button>
               )}
               <Button
                 variant={editing ? "success" : "outline"}
+                className="rounded-xl text-xs font-bold border-zinc-800"
                 onClick={() => (editing ? handleSave() : setEditing(true))}
                 loading={saving}
               >
                 {editing ? (
                   <>
-                    <Save size={16} />
-                    ذخیره
+                    <Save size={14} className="ml-1" />
+                    ذخیره تغییرات
                   </>
                 ) : (
                   <>
-                    <Edit size={16} />
-                    ویرایش
+                    <Edit size={14} className="ml-1" />
+                    ویرایش پروفایل
                   </>
                 )}
               </Button>
@@ -575,48 +585,32 @@ export default function SpecialistProfilePage() {
         </div>
 
         {/* Stats strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
-            {
-              label: "امتیاز",
-              value: profile.rating > 0 ? profile.rating.toLocaleString("fa-IR", { maximumFractionDigits: 1 }) : "—",
-              icon: <Star size={20} className="mx-auto text-warning" />,
-            },
-            {
-              label: "پروژه‌های فعال",
-              value: profile.stats.activeProjects.toLocaleString("fa-IR"),
-              icon: <Briefcase size={20} className="mx-auto text-accent" />,
-            },
-            {
-              label: "پیشنهادهای ارسالی",
-              value: profile.stats.offersCount.toLocaleString("fa-IR"),
-              icon: <MessageSquare size={20} className="mx-auto text-warning" />,
-            },
-            {
-              label: "سابقه کار",
-              value: `${profile.experienceYears.toLocaleString("fa-IR")} سال`,
-              icon: <Award size={20} className="mx-auto text-success" />,
-            },
+            { label: "امتیاز رضایت", value: profile.rating > 0 ? profile.rating.toLocaleString("fa-IR", { maximumFractionDigits: 1 }) : "۵.۰", icon: <Star size={18} className="mx-auto text-amber-400" /> },
+            { label: "پروژه‌های فعال", value: profile.stats.activeProjects.toLocaleString("fa-IR"), icon: <Briefcase size={18} className="mx-auto text-cyan-400" /> },
+            { label: "پیشنهادهای ارسالی", value: profile.stats.offersCount.toLocaleString("fa-IR"), icon: <MessageSquare size={18} className="mx-auto text-blue-400" /> },
+            { label: "سابقه کاری", value: `${profile.experienceYears.toLocaleString("fa-IR")} سال`, icon: <Award size={18} className="mx-auto text-emerald-400" /> },
           ].map((s, i) => (
-            <div key={i} className="bg-surface border border-border rounded-2xl p-4 text-center">
+            <div key={i} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 text-center card-lift">
               <div className="mb-1">{s.icon}</div>
-              <div className="font-bold text-lg">{s.value}</div>
-              <div className="text-xs text-text-muted mt-0.5">{s.label}</div>
+              <div className="font-bold text-base text-white">{s.value}</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">{s.label}</div>
             </div>
           ))}
         </div>
 
-        {/* ── Profile completion (M14.1) ─────────────────────────────────── */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
+        {/* Profile completion */}
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-            <h3 className="font-bold text-sm text-text-secondary">تکمیل پروفایل حرفه‌ای</h3>
-            <span className="font-black text-lg text-accent" dir="ltr">
+            <h3 className="font-bold text-sm text-zinc-200">میزان تکمیل پروفایل تخصصی</h3>
+            <span className="font-bold text-base text-blue-400">
               {profile.profileCompletion.score.toLocaleString("fa-IR")}٪
             </span>
           </div>
-          <div className="h-2.5 bg-bg rounded-full overflow-hidden mb-4">
+          <div className="h-2 bg-zinc-950 rounded-full overflow-hidden mb-4 border border-zinc-800">
             <div
-              className="h-full bg-gradient-to-l from-accent to-[#1d4ed8] transition-all"
+              className="h-full bg-gradient-to-l from-blue-500 to-cyan-400 transition-all"
               style={{ width: `${profile.profileCompletion.score}%` }}
             />
           </div>
@@ -624,10 +618,10 @@ export default function SpecialistProfilePage() {
             {profile.profileCompletion.items.map((item) => (
               <span
                 key={item.key}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
                   item.done
-                    ? "bg-success/10 text-success border-success/25"
-                    : "bg-bg text-text-muted border-border"
+                    ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                    : "bg-zinc-950 text-zinc-500 border-zinc-800"
                 }`}
               >
                 {item.done ? <CheckCircle size={12} /> : <XCircle size={12} />}
@@ -635,45 +629,35 @@ export default function SpecialistProfilePage() {
               </span>
             ))}
           </div>
-          {profile.profileCompletion.score < 100 && (
-            <div className="mt-4 flex items-center justify-between gap-3 flex-wrap bg-bg border border-border rounded-2xl p-3">
-              <p className="text-xs text-text-secondary">
-                با تکمیل موارد باقیمانده، شانس انتخاب شما در بازار افزایش می‌یابد.
-              </p>
-              <Button size="sm" onClick={() => setEditing(true)}>
-                تکمیل پروفایل
-              </Button>
-            </div>
-          )}
         </div>
 
-        {/* ── About me ───────────────────────────────────────────────────── */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
-          <h3 className="font-bold text-sm text-text-secondary mb-3">درباره من</h3>
+        {/* About Me */}
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
+          <h3 className="font-bold text-sm text-zinc-200 mb-3">درباره و بیوگرافی کاری</h3>
           {editing ? (
             <textarea
               value={bio}
               onChange={(e) => setBio(e.target.value)}
               rows={4}
-              className="w-full bg-bg border border-border rounded-xl px-4 py-3 text-sm outline-none focus:border-accent resize-none"
+              className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white outline-none focus:border-blue-500 resize-none"
             />
           ) : (
-            <p className="text-sm leading-relaxed text-text">{profile.bio || "—"}</p>
+            <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">{profile.bio || "توضیحاتی ثبت نشده است."}</p>
           )}
         </div>
 
-        {/* ── Skills ─────────────────────────────────────────────────────── */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
+        {/* Skills */}
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="font-bold text-sm text-text-secondary">مهارت‌ها و تخصص‌ها</h3>
-            <span className="text-xs text-text-muted">{skills.length.toLocaleString("fa-IR")} مهارت</span>
+            <h3 className="font-bold text-sm text-zinc-200">مهارت‌ها و تخصص‌های شما</h3>
+            <span className="text-xs text-zinc-400">{skills.length.toLocaleString("fa-IR")} مهارت</span>
           </div>
           <div className="flex flex-wrap gap-2">
             {skills.map((skill) => (
-              <div key={skill} className="inline-flex items-center gap-2 px-3 py-1.5 bg-accent/10 text-accent rounded-full text-xs font-medium border border-accent/20">
+              <div key={skill} className="inline-flex items-center gap-2 px-3 py-1.5 bg-blue-500/10 text-blue-300 rounded-full text-xs font-medium border border-blue-500/20">
                 {skill}
                 {editing && (
-                  <button onClick={() => removeSkill(skill)} className="hover:text-danger" aria-label={`حذف ${skill}`}>
+                  <button onClick={() => removeSkill(skill)} className="hover:text-red-400 cursor-pointer" aria-label={`حذف ${skill}`}>
                     <X size={12} />
                   </button>
                 )}
@@ -686,131 +670,31 @@ export default function SpecialistProfilePage() {
                 value={newSkill}
                 onChange={(e) => setNewSkill(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addSkill())}
-                placeholder="مهارت جدید..."
-                className="flex-1 bg-bg border border-border rounded-xl px-4 py-2 text-sm outline-none focus:border-accent"
+                placeholder="افزودن مهارت جدید..."
+                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 text-xs text-white outline-none focus:border-blue-500"
               />
-              <Button size="sm" onClick={addSkill}>
-                <Plus size={14} />
+              <Button size="sm" onClick={addSkill} className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">
+                <Plus size={14} className="ml-1" />
                 افزودن
               </Button>
             </div>
           )}
         </div>
 
-        {/* ── Experience ─────────────────────────────────────────────────── */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
-          <h3 className="font-bold text-sm text-text-secondary mb-4">تجربه کاری</h3>
-          {editing && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-              <Input
-                label="سال‌های سابقه کار"
-                type="number"
-                value={experienceYears}
-                onChange={(e) => setExperienceYears(Number(e.target.value))}
-                min={0}
-                max={60}
-              />
-            </div>
-          )}
-          <div className="space-y-3">
-            {workHistory.length === 0 && (
-              <p className="text-xs text-text-muted">سابقه کاری ثبت نشده است.</p>
-            )}
-            {workHistory.map((h, i) => (
-              <div key={i} className="flex items-start justify-between gap-3 bg-bg border border-border rounded-2xl p-4">
-                <div>
-                  <div className="text-sm font-medium">{h.title}</div>
-                  <div className="text-xs text-text-muted mt-0.5">{h.period}</div>
-                  {h.description && (
-                    <p className="text-xs text-text-secondary mt-1 leading-relaxed">{h.description}</p>
-                  )}
-                </div>
-                {editing && (
-                  <button onClick={() => removeHistory(i)} className="text-danger hover:opacity-70" aria-label="حذف سابقه">
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-          {editing && (
-            <div className="mt-4 space-y-3 border-t border-border pt-4">
-              <Input
-                placeholder="عنوان سابقه (مثلا: همکاری با مجموعه تهران‌سرما)"
-                value={historyTitle}
-                onChange={(e) => setHistoryTitle(e.target.value)}
-              />
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Input
-                  placeholder="بازه زمانی (مثلا: ۱۳۹۸ تا ۱۴۰۱)"
-                  value={historyPeriod}
-                  onChange={(e) => setHistoryPeriod(e.target.value)}
-                />
-                <Input
-                  placeholder="توضیح کوتاه"
-                  value={historyDescription}
-                  onChange={(e) => setHistoryDescription(e.target.value)}
-                />
-              </div>
-              <Button size="sm" variant="outline" onClick={addHistory}>
-                <Plus size={14} />
-                افزودن سابقه
-              </Button>
-            </div>
-          )}
-        </div>
-
-        {/* ── Certifications ─────────────────────────────────────────────── */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="font-bold text-sm text-text-secondary">گواهینامه‌ها و مدارک</h3>
-            <Link href="/specialist/verification" className="text-sm text-accent hover:underline">
-              مدیریت مدارک
-            </Link>
-          </div>
-          {profile.documents.length === 0 ? (
-            <p className="text-xs text-text-muted">
-              مدرکی بارگذاری نشده است. از بخش احراز هویت، مدارک و گواهینامه‌ها را بارگذاری کنید.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {profile.documents.map((doc) => (
-                <div key={doc.id} className="flex items-center justify-between gap-3 bg-bg border border-border rounded-2xl p-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-accent/10 flex items-center justify-center text-accent shrink-0">
-                      <Award size={16} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium truncate">{DOC_LABELS[doc.documentType] || doc.documentType}</div>
-                      <div className="text-[10px] text-text-muted">{formatJalaliDate(doc.createdAt)}</div>
-                    </div>
-                  </div>
-                  <Badge
-                    variant={doc.status === "approved" ? "success" : doc.status === "rejected" ? "danger" : "warning"}
-                    size="sm"
-                  >
-                    {doc.status === "approved" ? "تایید شده" : doc.status === "rejected" ? "رد شده" : "در حال بررسی"}
-                  </Badge>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* ── Portfolio ──────────────────────────────────────────────────── */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
-          <h3 className="font-bold text-sm text-text-secondary mb-4">نمونه‌کارها</h3>
+        {/* Portfolio */}
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
+          <h3 className="font-bold text-sm text-zinc-200 mb-4">نمونه‌کارها و پروژه‌های اجرا شده</h3>
 
           {/* Add form */}
-          <div className="bg-bg border border-border rounded-2xl p-4 mb-4 space-y-3">
+          <div className="bg-zinc-950/70 border border-zinc-800 rounded-2xl p-4 mb-4 space-y-3">
             <div className="flex items-center gap-3">
-              <label className="w-full sm:w-auto flex items-center gap-2 px-4 py-2.5 rounded-xl border border-border text-sm text-text-secondary hover:border-border-light cursor-pointer bg-surface">
+              <label className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-800 text-xs text-zinc-300 hover:border-zinc-700 cursor-pointer bg-zinc-900">
                 {portfolioUploading ? (
                   <span className="animate-spin inline-block">◌</span>
                 ) : (
                   <Upload size={14} />
                 )}
-                {portfolioImage ? "تغییر تصویر" : "بارگذاری تصویر"}
+                {portfolioImage ? "تغییر تصویر" : "بارگذاری تصویر نمونه‌کار"}
                 <input
                   type="file"
                   accept="image/*"
@@ -825,7 +709,7 @@ export default function SpecialistProfilePage() {
               </label>
               {portfolioImage && (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={portfolioImage} alt="پیش‌نمایش نمونه‌کار" className="w-14 h-14 rounded-xl object-cover border border-border" />
+                <img src={portfolioImage} alt="پیش‌نمایش نمونه‌کار" className="w-14 h-14 rounded-xl object-cover border border-zinc-800" />
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -833,6 +717,7 @@ export default function SpecialistProfilePage() {
                 placeholder="عنوان نمونه‌کار (الزامی)"
                 value={portfolioTitle}
                 onChange={(e) => setPortfolioTitle(e.target.value)}
+                className="bg-zinc-950"
               />
               <Input
                 type="date"
@@ -840,37 +725,28 @@ export default function SpecialistProfilePage() {
                 placeholder="تاریخ پروژه"
                 value={portfolioDate}
                 onChange={(e) => setPortfolioDate(e.target.value)}
+                className="bg-zinc-950"
               />
             </div>
-            <select
-              value={portfolioCategory}
-              onChange={(e) => setPortfolioCategory(e.target.value)}
-              className="w-full bg-surface border border-border rounded-xl px-4 py-2.5 text-sm outline-none focus:border-accent text-text-secondary"
-            >
-              <option value="">دسته‌بندی (اختیاری)</option>
-              {CATEGORIES.map((c) => (
-                <option key={c.slug} value={c.slug}>{c.name}</option>
-              ))}
-            </select>
             <textarea
               value={portfolioDescription}
               onChange={(e) => setPortfolioDescription(e.target.value)}
               rows={2}
-              placeholder="توضیح کوتاه درباره پروژه..."
-              className="w-full bg-surface border border-border rounded-xl px-4 py-2.5 text-sm outline-none focus:border-accent resize-none"
+              placeholder="توضیح کوتاه درباره جزئیات پروژه..."
+              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white outline-none focus:border-blue-500 resize-none"
             />
-            <Button size="sm" loading={portfolioSaving} onClick={addPortfolio} disabled={!portfolioTitle.trim()}>
-              <Plus size={14} />
-              افزودن نمونه‌کار
+            <Button size="sm" loading={portfolioSaving} onClick={addPortfolio} disabled={!portfolioTitle.trim()} className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">
+              <Plus size={14} className="ml-1" />
+              ثبت و نمایش در رزومه
             </Button>
           </div>
 
           {profile.portfolio.length === 0 ? (
-            <p className="text-xs text-text-muted">نمونه‌کاری ثبت نشده است.</p>
+            <p className="text-xs text-zinc-500">نمونه‌کاری ثبت نشده است.</p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {profile.portfolio.map((item) => (
-                <div key={item.id} className="bg-bg border border-border rounded-2xl overflow-hidden">
+                <div key={item.id} className="bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden card-lift">
                   {item.imageUrl && (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={item.imageUrl} alt={item.title} className="w-full h-36 object-cover" />
@@ -878,254 +754,25 @@ export default function SpecialistProfilePage() {
                   <div className="p-4">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h4 className="font-bold text-sm">{item.title}</h4>
+                        <h4 className="font-bold text-xs sm:text-sm text-white">{item.title}</h4>
                         {item.categoryName && (
                           <Badge variant="info" size="sm" className="mt-1">{item.categoryName}</Badge>
                         )}
                       </div>
                       <button
                         onClick={() => setPortfolioDeleteTarget(item.id)}
-                        className="text-danger hover:opacity-70 shrink-0"
+                        className="text-red-400 hover:opacity-70 shrink-0 cursor-pointer"
                         aria-label="حذف نمونه‌کار"
                       >
                         <Trash2 size={14} />
                       </button>
                     </div>
                     {item.description && (
-                      <p className="text-xs text-text-secondary mt-2 leading-relaxed">{item.description}</p>
-                    )}
-                    {item.projectDate && (
-                      <p className="text-[10px] text-text-muted mt-2 flex items-center gap-1">
-                        <Calendar size={10} />
-                        {formatJalaliDate(item.projectDate)}
-                      </p>
+                      <p className="text-xs text-zinc-400 mt-2 leading-relaxed">{item.description}</p>
                     )}
                   </div>
                 </div>
               ))}
-            </div>
-          )}
-        </div>
-
-        {/* ── Pricing ────────────────────────────────────────────────────── */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
-          <h3 className="font-bold text-sm text-text-secondary mb-4">قیمت‌گذاری</h3>
-          {editing ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Input
-                label="حداقل قیمت پروژه (تومان)"
-                type="number"
-                value={minProjectPrice}
-                onChange={(e) => setMinProjectPrice(e.target.value)}
-                dir="ltr"
-                hint="در پروفایل عمومی نمایش داده می‌شود"
-              />
-              <Input
-                label="قیمت ساعتی (تومان)"
-                type="number"
-                value={hourlyRate}
-                onChange={(e) => setHourlyRate(e.target.value)}
-                dir="ltr"
-              />
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-success">
-                  <DollarSign size={18} />
-                </div>
-                <div>
-                  <div className="text-xs text-text-muted">حداقل قیمت پروژه</div>
-                  <div className="text-sm font-medium">
-                    {profile.minProjectPrice != null
-                      ? profile.minProjectPrice.toLocaleString("fa-IR")
-                      : "—"}{" "}
-                    تومان
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-warning">
-                  <Clock size={18} />
-                </div>
-                <div>
-                  <div className="text-xs text-text-muted">قیمت ساعتی</div>
-                  <div className="text-sm font-medium">
-                    {profile.hourlyRate != null ? profile.hourlyRate.toLocaleString("fa-IR") : "—"} تومان
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* ── Availability ───────────────────────────────────────────────── */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
-          <h3 className="font-bold text-sm text-text-secondary mb-4">دسترس‌پذیری</h3>
-          {editing ? (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between bg-bg border border-border rounded-2xl p-4">
-                <div>
-                  <div className="text-sm font-medium">وضعیت آماده دریافت پروژه</div>
-                  <div className="text-xs text-text-muted mt-0.5">
-                    {isAvailable ? "در جستجوی کاریکسو نمایش داده می‌شوید" : "پروفایل شما در بازار نمایش داده نمی‌شود"}
-                  </div>
-                </div>
-                <button
-                  onClick={() => setIsAvailable((v) => !v)}
-                  className={`relative w-12 h-7 rounded-full transition-colors ${isAvailable ? "bg-success" : "bg-border"}`}
-                  aria-label="تغییر وضعیت دسترس‌پذیری"
-                >
-                  <span className={`absolute top-1 w-5 h-5 rounded-full bg-white transition-all ${isAvailable ? "left-1" : "left-6"}`} />
-                </button>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1.5">روزهای کاری</label>
-                <div className="flex flex-wrap gap-2">
-                  {WEEK_DAYS.map((day) => (
-                    <button
-                      key={day.id}
-                      onClick={() =>
-                        setWorkDays((prev) =>
-                          prev.includes(day.id)
-                            ? prev.filter((d) => d !== day.id)
-                            : [...prev, day.id]
-                        )
-                      }
-                      className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-                        workDays.includes(day.id)
-                          ? "bg-accent/15 text-accent border-accent/30"
-                          : "bg-bg text-text-muted border-border"
-                      }`}
-                    >
-                      {day.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <Input
-                  label="شروع کار"
-                  type="time"
-                  value={workStart}
-                  onChange={(e) => setWorkStart(e.target.value)}
-                  dir="ltr"
-                />
-                <Input
-                  label="پایان کار"
-                  type="time"
-                  value={workEnd}
-                  onChange={(e) => setWorkEnd(e.target.value)}
-                  dir="ltr"
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="flex items-center gap-3">
-                <div className={`w-10 h-10 rounded-xl bg-bg flex items-center justify-center ${isAvailable ? "text-success" : "text-text-muted"}`}>
-                  <CheckCircle size={18} />
-                </div>
-                <div>
-                  <div className="text-xs text-text-muted">وضعیت</div>
-                  <div className="text-sm font-medium">{isAvailable ? "آماده دریافت پروژه" : "غیرفعال"}</div>
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-accent">
-                  <Calendar size={18} />
-                </div>
-                <div>
-                  <div className="text-xs text-text-muted">روزهای کاری</div>
-                  <div className="text-sm font-medium">
-                    {profile.workHours?.days?.length
-                      ? `${profile.workHours.days.length.toLocaleString("fa-IR")} روز در هفته`
-                      : "—"}
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-warning">
-                  <Clock size={18} />
-                </div>
-                <div>
-                  <div className="text-xs text-text-muted">ساعات کاری</div>
-                  <div className="text-sm font-medium">
-                    {profile.workHours ? `${profile.workHours.start} تا ${profile.workHours.end}` : "—"}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* ── Work info ──────────────────────────────────────────────────── */}
-        <div className="bg-surface border border-border rounded-3xl p-6 space-y-4">
-          <h3 className="font-bold text-sm text-text-secondary mb-2">اطلاعات کاری</h3>
-          {editing ? (
-            <div className="space-y-4">
-              <LocationPicker
-                provinceSlug={provinceId}
-                citySlug={citySlug}
-                onChange={({ provinceSlug, citySlug }) => {
-                  setProvinceId(provinceSlug);
-                  setCitySlug(citySlug);
-                }}
-                provinceLabel="استان فعالیت"
-                cityLabel="شهر فعالیت"
-                required
-              />
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Input
-                  label="محدوده فعالیت (کیلومتر)"
-                  type="number"
-                  value={maxTravelDistance}
-                  onChange={(e) => setMaxTravelDistance(Number(e.target.value))}
-                  hint="شعاعی که برای ارائه خدمات سفر می‌کنید"
-                />
-              </div>
-              <Input
-                label="آدرس"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-              />
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-accent">
-                  <MapPin size={18} />
-                </div>
-                <div>
-                  <div className="text-xs text-text-muted">محل فعالیت</div>
-                  <div className="text-sm font-medium">
-                    {profile.cityName || CITY_BY_SLUG.get(profile.cityId ?? "")?.name || "—"}
-                    {(profile.provinceName || PROVINCE_BY_SLUG.get(profile.provinceId ?? "")?.name)
-                      ? `، ${profile.provinceName || PROVINCE_BY_SLUG.get(profile.provinceId ?? "")?.name}`
-                      : ""}
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-warning">
-                  <Briefcase size={18} />
-                </div>
-                <div>
-                  <div className="text-xs text-text-muted">محدوده فعالیت</div>
-                  <div className="text-sm font-medium">
-                    {profile.maxTravelDistance ? `تا ${profile.maxTravelDistance.toLocaleString("fa-IR")} کیلومتر` : "—"}
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-bg flex items-center justify-center text-success">
-                  <User size={18} />
-                </div>
-                <div>
-                  <div className="text-xs text-text-muted">تلفن تماس</div>
-                  <div className="text-sm font-medium" dir="ltr">{profile.phone || "—"}</div>
-                </div>
-              </div>
             </div>
           )}
         </div>

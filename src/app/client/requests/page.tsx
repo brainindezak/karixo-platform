@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { authHeaders } from "@/components/auth/session";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { formatRelativeTime } from "@/core/utils/jalali";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface Request {
   id: string;
@@ -66,7 +67,7 @@ export default function ClientRequestsPage() {
     <div className="min-h-screen bg-[#050507] text-white flex flex-col">
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/client/dashboard" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/client/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
             <span>بازگشت به میز کار</span>
           </Link>
@@ -74,7 +75,7 @@ export default function ClientRequestsPage() {
             <FileText size={16} className="text-blue-400" />
             <span>مدیریت درخواست‌ها و سفارش‌های من</span>
           </div>
-          <Link href="/client/create-request">
+          <Link href="/client/create-request" onClick={playClickTick}>
             <Button size="sm" className="cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs">
               <Plus size={14} className="ml-1" />
               سفارش جدید
@@ -103,7 +104,10 @@ export default function ClientRequestsPage() {
             { id: "cancelled", label: "لغو شده" },
           ]}
           activeTab={activeTab}
-          onChange={setActiveTab}
+          onChange={(tab) => {
+            playClickTick();
+            setActiveTab(tab);
+          }}
         >
           {loading ? (
             <div className="space-y-3 pt-4">
@@ -132,6 +136,7 @@ export default function ClientRequestsPage() {
                   <Link
                     key={req.id}
                     href={`/client/requests/${req.id}`}
+                    onClick={playClickTick}
                     className="block bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 hover:border-blue-500/40 hover:bg-zinc-900/90 transition-all card-lift"
                   >
                     <div className="flex items-start justify-between gap-4">
@@ -141,7 +146,7 @@ export default function ClientRequestsPage() {
                           {req.isUrgent && <Badge variant="danger" size="sm">فوری</Badge>}
                         </div>
                         <p className="text-xs text-zinc-400 line-clamp-1 mb-3">{req.description}</p>
-                        <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400 font-mono">
+                        <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400">
                           <Badge variant={status.variant} size="sm">{status.label}</Badge>
                           <span>{req.offerCount.toLocaleString("fa-IR")} پیشنهاد</span>
                           <span className="text-zinc-500">{formatRelativeTime(req.createdAt)}</span>
