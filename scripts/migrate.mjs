@@ -68,7 +68,11 @@ try {
     if (hasUsers) {
       // Schema exists → find the highest migration whose marker object exists.
       const markers = {
-        "0000_init_schema": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='users'`,
+        // NOTE: 0000 is detected via `requests` (NOT `users`) because the
+        // runtime auth self-heal (src/db/ensure-auth-schema.ts) may have
+        // created `users`/`sessions` on its own. Only a fully-applied 0000
+        // migration creates `requests`, so this marker can't false-positive.
+        "0000_init_schema": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='requests'`,
         "0001_financial_persistence": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='escrows'`,
         "0002_communication_persistence": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='user_activity_logs'`,
         "0003_rbac_foundation": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='user_roles'`,

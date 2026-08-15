@@ -6,21 +6,101 @@
 // threw `column does not exist` → HTTP 500 on /api/auth/otp/request BEFORE
 // the SMS provider was ever called.
 //
-// This module makes the auth path drift-proof: before touching the users
-// table, it applies the exact, idempotent DDL of migration
-// 0012_terms_acceptance (ADD COLUMN IF NOT EXISTS — a no-op when the column
-// already exists). It runs at most once per server instance and NEVER throws:
-// if self-heal fails, the original query error surfaces as before.
+// A second failure mode surfaced with managed Postgres (Supabase): if the
+// deploy-time migration runner (scripts/migrate.mjs) never runs — e.g.
+// DATABASE_URL was only set as a *runtime* env var, not a *build* one, so
+// migrate.mjs silently skipped — then `users`/`sessions` don't exist at all
+// and registration "succeeds" in the UI while nothing is ever persisted.
 //
-// The full migration set is applied at deploy time by scripts/migrate.mjs
-// (see netlify.toml); this is the runtime belt-and-suspenders for auth.
+// This module makes the auth path fully drift-proof: before touching the
+// users/sessions tables, it applies the exact, idempotent DDL for the
+// auth-critical objects (user_role enum, users table, sessions table, and the
+// terms columns). Every statement is a no-op when the object already exists.
+// It runs at most once per server instance and NEVER throws: if self-heal
+// fails, the original query error surfaces as before (visible, not silent).
+//
+// The full migration set is still applied at deploy time by
+// scripts/migrate.mjs (see netlify.toml); this is the runtime belt-and-
+// suspenders for auth specifically.
 
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 
 let ensured: Promise<void> | null = null;
 
-async function applyAuthColumns(): Promise<void> {
+/** Creates the `user_role` enum if it does not exist (idempotent). */
+async function ensureUserRoleEnum(): Promise<void> {
+  await db.execute(
+    sql`DO $$
+    BEGIN
+      CREATE TYPE "public"."user_role" AS ENUM(
+        'guest','client','specialist','moderator','support_agent',
+        'financial_manager','admin','super_admin'
+      );
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END $$;`
+  );
+}
+
+/** Creates the `users` table if it does not exist (idempotent). */
+async function ensureUsersTable(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "users" (
+      "id" text PRIMARY KEY NOT NULL,
+      "phone" varchar(15) NOT NULL,
+      "email" varchar(255),
+      "password_hash" varchar(255),
+      "first_name" varchar(100),
+      "last_name" varchar(100),
+      "avatar_url" text,
+      "role" "user_role" DEFAULT 'client' NOT NULL,
+      "is_active" boolean DEFAULT true NOT NULL,
+      "is_verified" boolean DEFAULT false NOT NULL,
+      "last_login_at" timestamp with time zone,
+      "phone_verified_at" timestamp with time zone,
+      "email_verified_at" timestamp with time zone,
+      "otp_code" varchar(10),
+      "otp_expires_at" timestamp with time zone,
+      "refresh_token" text,
+      "accepted_terms" boolean DEFAULT false NOT NULL,
+      "terms_version" varchar(20),
+      "terms_accepted_at" timestamp with time zone,
+      "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+      "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+      CONSTRAINT "users_phone_unique" UNIQUE("phone")
+    );
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_users_phone" ON "users" ("phone");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_users_role" ON "users" ("role");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_users_created_at" ON "users" ("created_at");`);
+}
+
+/** Creates the `sessions` table if it does not exist (idempotent). */
+async function ensureSessionsTable(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "sessions" (
+      "id" text PRIMARY KEY NOT NULL,
+      "user_id" text NOT NULL,
+      "token_hash" varchar(64) NOT NULL,
+      "expires_at" timestamp with time zone NOT NULL,
+      "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+      "last_used_at" timestamp with time zone DEFAULT now() NOT NULL,
+      "revoked_at" timestamp with time zone,
+      "ip_address" varchar(50),
+      "user_agent" text
+    );
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "idx_sessions_token_hash_unique" ON "sessions" ("token_hash");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_sessions_user_id" ON "sessions" ("user_id");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_sessions_expires_at" ON "sessions" ("expires_at");`);
+  // FK is best-effort: the auth flow works regardless; it only adds cascade deletes.
+  await db.execute(sql`ALTER TABLE "sessions" DROP CONSTRAINT IF EXISTS "sessions_user_id_users_id_fk"`);
+  await db.execute(sql`ALTER TABLE "sessions" ADD CONSTRAINT "sessions_user_id_users_id_fk"
+    FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade`);
+}
+
+/** Adds the terms columns when the users table pre-exists without them. */
+async function ensureTermsColumns(): Promise<void> {
   await db.execute(
     sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "accepted_terms" boolean DEFAULT false NOT NULL`
   );
@@ -32,14 +112,22 @@ async function applyAuthColumns(): Promise<void> {
   );
 }
 
+async function applyAuthSchema(): Promise<void> {
+  // Order matters: the enum must exist before the users table references it.
+  await ensureUserRoleEnum();
+  await ensureUsersTable();
+  await ensureSessionsTable();
+  await ensureTermsColumns();
+}
+
 /**
- * Ensures the users table has the columns the auth flow reads/writes.
- * Cached per instance; retried on the next request if it ever fails.
- * Never throws.
+ * Ensures the auth-critical schema exists and has the columns the auth flow
+ * reads/writes. Cached per instance; retried on the next request if it ever
+ * fails. Never throws.
  */
 export async function ensureAuthSchema(): Promise<void> {
   if (!ensured) {
-    ensured = applyAuthColumns().catch((err) => {
+    ensured = applyAuthSchema().catch((err) => {
       // Allow a retry on the next request instead of caching the failure.
       ensured = null;
       console.error(

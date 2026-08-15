@@ -11,6 +11,7 @@ import { POST as requestOtp } from "@/app/api/auth/otp/request/route";
 import { POST as verifyOtp } from "@/app/api/auth/otp/verify/route";
 import { db } from "@/db";
 import { users } from "@/db/schema";
+import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { eq } from "drizzle-orm";
 
 function fakeReq(body: unknown, headers: Record<string, string> = {}): any {
@@ -36,6 +37,10 @@ async function main() {
       console.log(`❌ ${name}`, extra ?? "");
     }
   };
+
+  // Self-heal first: this also verifies the runtime schema bootstrap creates
+  // the auth tables on a fresh database (e.g. Supabase with no migrations).
+  await ensureAuthSchema();
 
   // Clean slate for a deterministic run.
   await db.delete(users).where(eq(users.phone, PHONE));
