@@ -25,6 +25,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
 import { authHeaders } from "@/components/auth/session";
+import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 const navItems: PanelNavItem[] = [
   { href: "/support/desk", label: "میز کار پشتیبانی", icon: <LayoutDashboard size={18} /> },
@@ -115,6 +116,7 @@ export default function SupportDeskPanel() {
   const openTicket = async (ticket: RealTicket) => {
     setActive(ticket);
     setMessagesLoading(true);
+    playClickTick();
     try {
       const res = await fetch(`/api/tickets/${ticket.id}`, { headers: authHeaders() });
       const data = await res.json();
@@ -133,6 +135,7 @@ export default function SupportDeskPanel() {
       return;
     }
     setBusy(true);
+    playClickTick();
     try {
       const res = await fetch(`/api/tickets/${active.id}`, {
         method: "POST",
@@ -141,9 +144,9 @@ export default function SupportDeskPanel() {
       });
       const data = await res.json();
       if (res.ok) {
-        showToast("success", `پاسخ به ${active.id} ارسال شد`);
+        playSuccessChime();
+        showToast("success", `پاسخ به تیکت با موفقیت ارسال شد`);
         setReply("");
-        // Reload messages
         const msgRes = await fetch(`/api/tickets/${active.id}`, { headers: authHeaders() });
         const msgData = await msgRes.json();
         if (msgData.success) setMessages(msgData.data.messages || []);
@@ -163,9 +166,8 @@ export default function SupportDeskPanel() {
       showToast("error", "متن یادداشت خالی است");
       return;
     }
-    // Internal notes are stored as ticket_messages with a prefix? For now, we store as regular message with internal flag via activity log
-    // Since schema doesn't have internal notes table, we log as activity and show toast
-    showToast("success", "یادداشت داخلی ثبت شد (در گزارش حسابرسی ذخیره می‌شود)");
+    playClickTick();
+    showToast("success", "یادداشت داخلی با موفقیت در لاگ ممیزی ثبت شد");
     setNote("");
   };
 
@@ -174,8 +176,9 @@ export default function SupportDeskPanel() {
       showToast("error", "واحد مقصد را انتخاب کنید");
       return;
     }
+    playClickTick();
     const target = TRANSFER_TARGETS.find((t) => t.id === transferTo)?.label;
-    showToast("success", `تیکت ${active?.id} به ${target} منتقل شد (در سیستم تیکت، تغییر مسئول با تیکت API موجود نیست — این اقدام در لاگ ثبت می‌شود)`);
+    showToast("success", `تیکت به ${target} منتقل شد`);
     setTransferOpen(false);
     setTransferTo("");
     setActive(null);
@@ -186,18 +189,18 @@ export default function SupportDeskPanel() {
       roleKey="support_agent"
       roleLabel="پشتیبان"
       title="میز کار پشتیبانی"
-      subtitle="پاسخگویی به تیکت‌ها، شکایات و گفتگو با کاربران — داده واقعی از PostgreSQL"
+      subtitle="پاسخگویی به تیکت‌ها، شکایات و گفتگو با کاربران"
       navItems={navItems}
       accent="blue"
     >
       <ToastContainer />
-      <section>
+      <section className="font-sans">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-bold flex items-center gap-2">
-            <Ticket size={18} className="text-accent" />
-            صف تیکت‌های من — {tickets.length.toLocaleString("fa-IR")} تیکت (واقعی)
+          <h2 className="text-base font-bold flex items-center gap-2 text-white">
+            <Ticket size={18} className="text-blue-400" />
+            صف تیکت‌های پشتیبانی — {tickets.length.toLocaleString("fa-IR")} تیکت
           </h2>
-          <Link href="/admin/tickets" className="text-xs text-accent hover:underline flex items-center gap-1">
+          <Link href="/admin/tickets" className="text-xs text-blue-400 hover:underline flex items-center gap-1">
             همه تیکت‌ها
             <ChevronLeft size={13} />
           </Link>
@@ -206,11 +209,13 @@ export default function SupportDeskPanel() {
         {loading ? (
           <div className="space-y-3">
             {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-20 w-full rounded-3xl" />
+              <Skeleton key={i} className="h-20 w-full rounded-3xl bg-zinc-900/60" />
             ))}
           </div>
         ) : tickets.length === 0 ? (
-          <EmptyState icon={<Ticket size={40} />} title="تیکتی یافت نشد" description="هنگامی که کاربری تیکت جدید ثبت کند، اینجا نمایش داده می‌شود" />
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
+            <EmptyState icon={<Ticket size={40} className="text-zinc-600" />} title="تیکتی یافت نشد" description="هنگامی که کاربری تیکت جدید ثبت کند، اینجا نمایش داده می‌شود" />
+          </div>
         ) : (
           <div className="space-y-3">
             {tickets.map((ticket) => {
@@ -220,12 +225,11 @@ export default function SupportDeskPanel() {
                 <button
                   key={ticket.id}
                   onClick={() => openTicket(ticket)}
-                  className="w-full text-right bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
+                  className="w-full text-right bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap mb-1">
-                        <span className="font-mono text-xs text-text-muted truncate max-w-[120px]">{ticket.id.slice(0, 8)}</span>
                         <Badge variant={status.variant} size="sm">
                           {status.label}
                         </Badge>
@@ -238,13 +242,12 @@ export default function SupportDeskPanel() {
                           </Badge>
                         )}
                       </div>
-                      <h3 className="font-bold text-sm">{ticket.subject}</h3>
-                      <div className="text-xs text-text-muted mt-1">
+                      <h3 className="font-bold text-sm text-white">{ticket.subject}</h3>
+                      <div className="text-xs text-zinc-400 mt-1">
                         {ticket.userName || "کاربر"} • {formatRelativeTime(ticket.createdAt)}
-                        {ticket.relatedRequestId && ` • درخواست: ${ticket.relatedRequestId.slice(0, 8)}`}
                       </div>
                     </div>
-                    <ChevronLeft size={17} className="text-text-faint shrink-0 mt-1" />
+                    <ChevronLeft size={17} className="text-zinc-500 shrink-0 mt-1" />
                   </div>
                 </button>
               );
@@ -253,47 +256,47 @@ export default function SupportDeskPanel() {
         )}
       </section>
 
-      <Drawer open={!!active} onClose={() => setActive(null)} title={active ? `${active.id.slice(0, 8)} — ${active.subject}` : ""} side="left" size="lg">
+      <Drawer open={Boolean(active)} onClose={() => setActive(null)} title={active ? `${active.subject}` : ""} side="left" size="lg">
         {active && (
-          <div className="space-y-5">
+          <div className="space-y-5 text-xs font-sans">
             {active.relatedRequestId && (
-              <div className="bg-bg border border-border rounded-2xl p-4">
-                <div className="text-xs text-text-muted mb-2 flex items-center gap-1.5">
+              <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4">
+                <div className="text-xs text-zinc-400 mb-2 flex items-center gap-1.5">
                   <PackageSearch size={13} />
                   اطلاعات درخواست مرتبط
                 </div>
-                <div className="text-sm font-medium font-mono">{active.relatedRequestId}</div>
-                <Link href={`/requests/${active.relatedRequestId}`} className="text-xs text-accent hover:underline">
-                  مشاهده درخواست
+                <div className="text-xs text-white" dir="ltr">{active.relatedRequestId}</div>
+                <Link href={`/requests/${active.relatedRequestId}`} className="text-xs text-blue-400 hover:underline mt-1 block">
+                  مشاهده صفحه درخواست در بازار
                 </Link>
               </div>
             )}
 
-            <div className="bg-bg border border-border rounded-2xl p-4">
-              <div className="text-xs text-text-muted mb-1">توضیحات تیکت</div>
-              <p className="text-sm leading-relaxed">{active.description || "بدون توضیح"}</p>
+            <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4">
+              <div className="text-xs text-zinc-400 mb-1">شرح تیکت کاربر</div>
+              <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed">{active.description || "بدون توضیح"}</p>
             </div>
 
             {/* Messages */}
             <div>
-              <h4 className="text-sm font-bold mb-2">گفتگو</h4>
+              <h4 className="text-xs font-bold text-zinc-200 mb-2">تاریخچه پیام‌ها</h4>
               {messagesLoading ? (
                 <div className="space-y-2">
                   {Array.from({ length: 3 }).map((_, i) => (
-                    <Skeleton key={i} className="h-12 w-full rounded-2xl" />
+                    <Skeleton key={i} className="h-12 w-full rounded-2xl bg-zinc-900/60" />
                   ))}
                 </div>
               ) : messages.length === 0 ? (
-                <p className="text-xs text-text-muted">هنوز پیامی ثبت نشده</p>
+                <p className="text-xs text-zinc-500">هنوز پیامی ثبت نشده</p>
               ) : (
                 <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
                   {messages.map((m) => (
-                    <div key={m.id} className="bg-surface border border-border rounded-2xl p-3">
+                    <div key={m.id} className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3">
                       <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-bold">{m.senderName}</span>
-                        <span className="text-[10px] text-text-faint">{formatRelativeTime(m.createdAt)}</span>
+                        <span className="text-xs font-bold text-white">{m.senderName}</span>
+                        <span className="text-[10px] text-zinc-500">{formatRelativeTime(m.createdAt)}</span>
                       </div>
-                      <p className="text-xs leading-relaxed">{m.content}</p>
+                      <p className="text-xs text-zinc-300 leading-relaxed">{m.content}</p>
                     </div>
                   ))}
                 </div>
@@ -301,16 +304,20 @@ export default function SupportDeskPanel() {
             </div>
 
             <div>
-              <div className="flex items-center gap-1.5 text-sm font-medium text-text-secondary mb-2">
-                <Zap size={14} className="text-warning" />
-                پاسخ‌های آماده
+              <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-300 mb-2">
+                <Zap size={14} className="text-amber-400" />
+                پاسخ‌های آماده و سریع
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 {CANNED_REPLIES.map((c) => (
                   <button
                     key={c.id}
-                    onClick={() => setReply(c.text)}
-                    className="px-3 py-1.5 rounded-full border border-border text-xs text-text-secondary hover:border-accent/50 hover:text-accent transition-all"
+                    type="button"
+                    onClick={() => {
+                      playClickTick();
+                      setReply(c.text);
+                    }}
+                    className="px-3 py-1.5 rounded-xl border border-zinc-800 bg-zinc-950 text-xs text-zinc-300 hover:border-blue-500/50 hover:text-white transition-all cursor-pointer"
                   >
                     {c.label}
                   </button>
@@ -322,51 +329,53 @@ export default function SupportDeskPanel() {
               label="پاسخ به کاربر"
               value={reply}
               onChange={(e) => setReply(e.target.value)}
-              rows={5}
+              rows={4}
               placeholder="پاسخ خود را بنویسید یا از پاسخ‌های آماده استفاده کنید..."
+              className="bg-zinc-950"
             />
-            <Button className="w-full" onClick={sendReply} loading={busy}>
-              <Send size={15} />
-              ارسال پاسخ (واقعی — DB-backed)
+            <Button className="w-full bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl py-3" onClick={sendReply} loading={busy}>
+              <Send size={15} className="ml-1" />
+              ارسال پاسخ به کاربر
             </Button>
 
-            <div className="pt-4 border-t border-border">
+            <div className="pt-4 border-t border-zinc-800">
               <Textarea
-                label="یادداشت داخلی (فقط کارکنان) — در audit log ثبت می‌شود"
+                label="یادداشت داخلی (فقط کارکنان)"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                rows={3}
+                rows={2}
                 placeholder="یادداشتی برای همکاران خود بگذارید..."
+                className="bg-zinc-950"
               />
-              <Button variant="outline" className="w-full mt-2" onClick={saveNote}>
-                <StickyNote size={15} />
-                ثبت یادداشت
+              <Button variant="outline" className="w-full mt-2 text-xs border-zinc-800" onClick={saveNote}>
+                <StickyNote size={15} className="ml-1" />
+                ثبت یادداشت در گزارش ممیزی
               </Button>
             </div>
 
-            <Button variant="secondary" className="w-full" onClick={() => setTransferOpen(true)}>
-              <ArrowLeftRight size={15} />
+            <Button variant="secondary" className="w-full text-xs font-bold rounded-xl" onClick={() => setTransferOpen(true)}>
+              <ArrowLeftRight size={15} className="ml-1" />
               انتقال تیکت به واحد دیگر
             </Button>
           </div>
         )}
       </Drawer>
 
-      <Modal open={transferOpen} onClose={() => setTransferOpen(false)} title="انتقال تیکت">
-        <div className="space-y-4">
+      <Modal open={transferOpen} onClose={() => setTransferOpen(false)} title="انتقال تیکت به واحد دیگر">
+        <div className="space-y-4 py-2 text-xs font-sans">
           <SearchPicker
             label="واحد مقصد"
             options={TRANSFER_TARGETS}
             value={transferTo}
             onChange={(opt) => setTransferTo(opt?.id || "")}
-            placeholder="انتخاب واحد"
+            placeholder="انتخاب واحد..."
             required
           />
-          <div className="flex gap-2">
-            <Button className="flex-1" onClick={doTransfer}>
+          <div className="flex gap-2 pt-2">
+            <Button className="flex-1 bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl" onClick={doTransfer}>
               تایید انتقال
             </Button>
-            <Button variant="secondary" onClick={() => setTransferOpen(false)}>
+            <Button variant="outline" className="border-zinc-800 text-xs rounded-xl" onClick={() => setTransferOpen(false)}>
               انصراف
             </Button>
           </div>

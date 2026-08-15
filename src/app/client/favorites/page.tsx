@@ -9,6 +9,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { FavoriteButton } from "@/components/ui/FavoriteButton";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface Specialist {
   id: string;
@@ -54,19 +55,19 @@ export default function ClientFavoritesPage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
       <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <Link
             href="/client/dashboard"
-            className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors"
+            className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors"
           >
             <ArrowRight size={16} />
             <span>بازگشت به میز کار</span>
           </Link>
           <div className="flex items-center gap-2 font-bold text-sm text-white">
             <Heart size={16} className="text-amber-400 fill-amber-400" />
-            <span>متخصصان ذخیره‌شده و نشان‌شده</span>
+            <span>متخصصان نشان‌شده و منتخب شما</span>
           </div>
           <div className="w-16" />
         </div>
@@ -84,18 +85,18 @@ export default function ClientFavoritesPage() {
             <EmptyState
               icon={<Heart size={36} className="text-zinc-600" />}
               title="هنوز متخصصی ذخیره نکرده‌اید"
-              description="متخصصین مورد علاقه خود را نشان کنید تا دسترسی سریع‌تری به آن‌ها داشته باشید."
+              description="متخصصین مورد نظر خود را نشان کنید تا برای سفارش‌های بعدی دسترسی سریع‌تری داشته باشید."
               action={
                 <Link href="/specialists">
-                  <Button className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">مشاهده فهرست متخصصان</Button>
+                  <Button className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl mt-3">مشاهده فهرست متخصصان</Button>
                 </Link>
               }
             />
           </div>
         ) : (
           <div className="space-y-3">
-            <p className="text-xs font-mono text-zinc-400 mb-2">
-              {specialists.length.toLocaleString("fa-IR")} متخصص نشان‌شده در لیست شما
+            <p className="text-xs text-zinc-400 mb-2">
+              {specialists.length.toLocaleString("fa-IR")} متخصص منتخب در لیست شما
             </p>
 
             {specialists.map((spc) => (
@@ -131,12 +132,12 @@ export default function ClientFavoritesPage() {
                       ))}
                     </div>
 
-                    <div className="flex items-center gap-4 text-xs font-mono text-zinc-400 flex-wrap">
-                      <span className="flex items-center gap-1 text-amber-400">
+                    <div className="flex items-center gap-4 text-xs text-zinc-400 flex-wrap">
+                      <span className="flex items-center gap-1 text-amber-400 font-bold">
                         <Star size={11} className="fill-amber-400" />
                         {spc.rating?.toFixed(1) || "۵.۰"}
                       </span>
-                      <span>{(spc.completedJobs ?? 0).toLocaleString("fa-IR")} پروژه</span>
+                      <span>{(spc.completedJobs ?? 0).toLocaleString("fa-IR")} پروژه موفق</span>
                       <span>{spc.provinceName}</span>
                     </div>
                   </div>
@@ -145,6 +146,7 @@ export default function ClientFavoritesPage() {
                     <FavoriteButton specialistId={spc.id} />
                     <Link
                       href={`/specialists/${spc.id}`}
+                      onClick={playClickTick}
                       className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
                       aria-label="مشاهده پروفایل"
                     >

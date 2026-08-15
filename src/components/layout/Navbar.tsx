@@ -258,7 +258,7 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                           <p className="text-sm font-bold text-white">
                             {user.firstName || "کاربر"}
                           </p>
-                          <p className="text-xs text-blue-400 font-mono mt-0.5">
+                          <p className="text-xs text-blue-400 mt-0.5">
                             {user.role === "client"
                               ? "کارفرما"
                               : user.role === "specialist"

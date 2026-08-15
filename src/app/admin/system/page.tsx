@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Activity, Database, ShieldCheck, CreditCard, MessageSquare, HardDrive, RefreshCcw } from "lucide-react";
+import { ArrowRight, Activity, Database, ShieldCheck, CreditCard, MessageSquare, HardDrive, RefreshCcw, Server, Bot } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface ServiceStatus {
   ok: boolean;
@@ -20,19 +21,19 @@ interface SystemStatus {
 }
 
 const serviceMeta: Record<string, { label: string; icon: React.ReactNode }> = {
-  api: { label: "API", icon: <Activity size={20} /> },
-  database: { label: "پایگاه داده", icon: <Database size={20} /> },
-  auth: { label: "احراز هویت", icon: <ShieldCheck size={20} /> },
-  payment: { label: "پرداخت", icon: <CreditCard size={20} /> },
-  chat: { label: "چت", icon: <MessageSquare size={20} /> },
-  storage: { label: "ذخیره‌سازی", icon: <HardDrive size={20} /> },
+  api: { label: "وب‌سرویس و هسته Next.js", icon: <Activity size={20} /> },
+  database: { label: "پایگاه داده PostgreSQL", icon: <Database size={20} /> },
+  auth: { label: "احراز هویت و امنیت Session", icon: <ShieldCheck size={20} /> },
+  payment: { label: "درگاه پرداخت شاپرک و اسکرو", icon: <CreditCard size={20} /> },
+  chat: { label: "پیام‌رسان امن کاریکسو", icon: <MessageSquare size={20} /> },
+  storage: { label: "ذخیره‌سازی ابری فایل‌ها", icon: <HardDrive size={20} /> },
 };
 
 function formatUptime(seconds: number): string {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = seconds % 60;
-  return `${h.toLocaleString("fa-IR")} ساعت ${m.toLocaleString("fa-IR")} دقیقه ${s.toLocaleString("fa-IR")} ثانیه`;
+  return `${h.toLocaleString("fa-IR")} ساعت و ${m.toLocaleString("fa-IR")} دقیقه`;
 }
 
 export default function AdminSystemPage() {
@@ -44,9 +45,9 @@ export default function AdminSystemPage() {
     return res.json();
   };
 
-  // Refresh entry point for the manual refresh button.
   const load = async () => {
     setLoading(true);
+    playClickTick();
     try {
       const data = await fetchStatus();
       if (data.success) setStatus(data.data);
@@ -71,43 +72,43 @@ export default function AdminSystemPage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-bg">
-      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
+      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-              <ArrowRight size={18} />
-              بازگشت
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+              <ArrowRight size={16} />
+              <span>پنل مدیریت</span>
             </Link>
-            <span className="text-text-faint">|</span>
-            <h1 className="font-bold">وضعیت سیستم</h1>
+            <span className="text-zinc-700">|</span>
+            <h1 className="font-bold text-sm text-white">پایش سلامت زیرساخت و سرورها</h1>
           </div>
-          <Button variant="outline" size="sm" onClick={load} loading={loading}>
-            <RefreshCcw size={14} />
-            به‌روزرسانی
+          <Button variant="outline" size="sm" className="text-xs border-zinc-800" onClick={load} loading={loading}>
+            <RefreshCcw size={13} className="ml-1" />
+            بررسی مجدد سلامت
           </Button>
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
         {loading && !status ? (
-          <div className="text-center text-text-secondary">در حال بررسی وضعیت...</div>
+          <div className="text-center text-xs text-zinc-400 py-10">در حال پایش و سنجش سلامت سرویس‌ها...</div>
         ) : status ? (
           <div className="space-y-6">
-            <div className="bg-surface border border-border rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2 mb-2">
-                  <h2 className="text-xl font-bold">وضعیت کلی پلتفرم</h2>
-                  <Badge variant={status.status === "operational" ? "success" : "warning"}>
-                    {status.status === "operational" ? "عملیاتی" : "کاهش کیفیت"}
+                <div className="flex items-center gap-2 mb-1.5">
+                  <h2 className="text-base sm:text-lg font-bold text-white">وضعیت عملیاتی کل پلتفرم</h2>
+                  <Badge variant={status.status === "operational" ? "success" : "warning"} size="sm">
+                    {status.status === "operational" ? "فعال و کاملاً پایدار ✓" : "کاهش موقت کیفیت"}
                   </Badge>
                 </div>
-                <p className="text-sm text-text-muted">
-                  آخرین بررسی: {new Date(status.checkedAt).toLocaleString("fa-IR")}
+                <p className="text-xs text-zinc-400">
+                  آخرین پایش خودکار: {new Date(status.checkedAt).toLocaleTimeString("fa-IR")}
                 </p>
               </div>
-              <div className="text-sm text-text-secondary">
-                زمان کارکرد: <span className="font-bold text-text">{formatUptime(status.uptimeSeconds)}</span>
+              <div className="text-xs text-zinc-400">
+                مدت زمان پایداری مداوم: <span className="font-bold text-emerald-400">{formatUptime(status.uptimeSeconds)}</span>
               </div>
             </div>
 
@@ -115,18 +116,18 @@ export default function AdminSystemPage() {
               {Object.entries(status.services).map(([key, service]) => {
                 const meta = serviceMeta[key] || { label: key, icon: <Activity size={20} /> };
                 return (
-                  <div key={key} className="bg-surface border border-border rounded-3xl p-5">
+                  <div key={key} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 card-lift">
                     <div className="flex items-start justify-between mb-4">
-                      <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${service.ok ? "bg-success/10 text-success" : "bg-danger/10 text-danger"}`}>
+                      <div className={`w-12 h-12 rounded-2xl flex items-center justify-center border ${service.ok ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400" : "bg-red-500/10 border-red-500/20 text-red-400"}`}>
                         {meta.icon}
                       </div>
-                      <Badge variant={service.ok ? "success" : "danger"}>{service.ok ? "سالم" : "خطا"}</Badge>
+                      <Badge variant={service.ok ? "success" : "danger"} size="sm">{service.ok ? "سالم" : "خطا"}</Badge>
                     </div>
-                    <h3 className="font-bold mb-1">{meta.label}</h3>
-                    <p className="text-xs text-text-muted leading-relaxed mb-3">{service.message}</p>
+                    <h3 className="font-bold text-sm text-white mb-1">{meta.label}</h3>
+                    <p className="text-xs text-zinc-400 leading-relaxed mb-3">{service.message}</p>
                     {typeof service.latencyMs === "number" && (
-                      <div className="text-xs text-text-secondary">
-                        تاخیر: {service.latencyMs.toLocaleString("fa-IR")}ms
+                      <div className="text-[11px] text-zinc-400">
+                        تاخیر پاسخگویی شبکه: <span className="font-bold text-white">{service.latencyMs.toLocaleString("fa-IR")} میلی‌ثانیه</span>
                       </div>
                     )}
                   </div>
@@ -135,7 +136,7 @@ export default function AdminSystemPage() {
             </div>
           </div>
         ) : (
-          <div className="text-center text-danger">امکان دریافت وضعیت سیستم وجود ندارد</div>
+          <div className="text-center text-xs text-red-400 py-8">امکان دریافت وضعیت سیستم وجود ندارد</div>
         )}
       </main>
     </div>

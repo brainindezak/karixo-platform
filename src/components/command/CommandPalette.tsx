@@ -166,11 +166,11 @@ export function CommandPalette() {
           )}
         </div>
 
-        <div className="flex items-center justify-between px-4 py-2.5 border-t border-zinc-800/80 bg-zinc-950 text-[10px] font-mono text-zinc-500">
-          <span>↑↓ برای جابه‌جایی • Enter برای انتخاب</span>
-          <span className="flex items-center gap-1">
-            <Sparkles size={11} className="text-blue-400" />
-            <span>KARIXO COMMAND // Ctrl+K</span>
+        <div className="flex items-center justify-between px-4 py-2.5 border-t border-zinc-800/80 bg-zinc-950 text-[10px] text-zinc-400">
+          <span>کلیدهای ↑ و ↓ برای پیمایش • کلید Enter برای باز کردن</span>
+          <span className="flex items-center gap-1 font-bold text-blue-400">
+            <Sparkles size={11} />
+            <span>فرمان‌های کاریکسو (Ctrl+K)</span>
           </span>
         </div>
       </div>

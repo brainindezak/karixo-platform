@@ -121,11 +121,11 @@ export function Footer() {
             <ul className="space-y-3 text-xs sm:text-sm">
               <li className="flex items-center gap-2.5 text-zinc-400">
                 <Phone size={15} aria-hidden="true" className="shrink-0 text-blue-400" />
-                <span dir="ltr" className="font-mono">۰۲۱-۱۲۳۴۵۶۷۸</span>
+                <span dir="ltr" className="font-bold">۰۲۱-۱۲۳۴۵۶۷۸</span>
               </li>
               <li className="flex items-center gap-2.5 text-zinc-400">
                 <Mail size={15} aria-hidden="true" className="shrink-0 text-blue-400" />
-                <span className="font-mono">support@karixo.ir</span>
+                <span>support@karixo.ir</span>
               </li>
               <li className="flex items-center gap-2.5 text-zinc-400">
                 <Clock size={15} aria-hidden="true" className="shrink-0 text-blue-400" />

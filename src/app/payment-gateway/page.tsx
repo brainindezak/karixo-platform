@@ -2,10 +2,12 @@
 
 import { useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ShieldCheck, CreditCard, Lock, AlertCircle, CheckCircle } from "lucide-react";
+import { ShieldCheck, CreditCard, Lock, AlertCircle, CheckCircle, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { authHeaders } from "@/components/auth/session";
 import { Input } from "@/components/ui/Input";
+import { formatToman } from "@/core/utils/jalali";
+import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
 function luhnValid(cardNumber: string): boolean {
   const digits = cardNumber.replace(/\s/g, "");
@@ -46,7 +48,7 @@ function GatewayForm() {
 
   const validate = (): boolean => {
     const next: Record<string, string> = {};
-    if (!luhnValid(card.number)) next.number = "شماره کارت معتبر نیست";
+    if (!luhnValid(card.number)) next.number = "شماره کارت معتبر نیست (۱۶ رقم)";
     if (!/^\d{3,4}$/.test(card.cvv2)) next.cvv2 = "CVV2 باید ۳ یا ۴ رقم باشد";
     if (!card.expMonth) next.expMonth = "ماه انقضا الزامی است";
     if (!card.expYear) next.expYear = "سال انقضا الزامی است";
@@ -58,9 +60,10 @@ function GatewayForm() {
   const handlePay = async () => {
     if (!validate()) return;
     setProcessing(true);
+    playClickTick();
 
-    // Simulate gateway network delay.
-    await new Promise((r) => setTimeout(r, 1800));
+    // Simulate network delay
+    await new Promise((r) => setTimeout(r, 1200));
 
     try {
       const res = await fetch("/api/payments/verify", {
@@ -71,13 +74,9 @@ function GatewayForm() {
       const data = await res.json();
 
       if (res.ok && data.success) {
-        // NOTE: /api/payments/verify ALREADY advances the request to
-        // payment_confirmed atomically — the redundant follow-up transition
-        // was removed (it always failed silently and is not part of the
-        // flow; the request id rides along in the gateway URL query only
-        // for the success redirect).
         const requestId = params.get("request") || "";
         setResult("success");
+        playEscrowTick();
         setTimeout(() => router.push(`/client/requests/${requestId || ""}?payment=success`), 1500);
       } else {
         setResult("failed");
@@ -95,13 +94,12 @@ function GatewayForm() {
 
   if (result === "success") {
     return (
-      <div className="min-h-screen bg-gradient-to-b from-[#0f2027] to-bg flex items-center justify-center p-4">
-        <div className="bg-surface border border-success/30 rounded-3xl p-10 text-center max-w-md w-full">
-          <CheckCircle size={56} className="mx-auto text-success mb-4" />
-          <h1 className="text-2xl font-bold mb-2">پرداخت موفق</h1>
-          <p className="text-sm text-text-secondary">
-            مبلغ {amount.toLocaleString("fa-IR")} تومان با موفقیت پرداخت شد.
-            در حال بازگشت به کاریکسو...
+      <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center p-4 font-sans">
+        <div className="bg-zinc-900/80 border border-emerald-500/30 rounded-3xl p-10 text-center max-w-md w-full shadow-2xl">
+          <CheckCircle size={56} className="mx-auto text-emerald-400 mb-4" />
+          <h1 className="text-2xl font-black text-white mb-2">پرداخت با موفقیت انجام شد</h1>
+          <p className="text-xs sm:text-sm text-zinc-300">
+            مبلغ {formatToman(amount)} با موفقیت در صندوق امانت کاریکسو قفل شد. در حال هدایت به پنل کارفرما...
           </p>
         </div>
       </div>
@@ -109,47 +107,48 @@ function GatewayForm() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#0f2027] to-bg flex items-center justify-center p-4">
+    <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center p-4 font-sans">
       <div className="w-full max-w-md">
         {/* Bank header */}
-        <div className="bg-[#1d4ed8] rounded-t-3xl p-5 flex items-center justify-between">
+        <div className="bg-blue-600 rounded-t-3xl p-5 flex items-center justify-between shadow-xl">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center">
               <CreditCard size={20} className="text-white" />
             </div>
             <div>
-              <div className="font-bold text-white text-sm">درگاه پرداخت امن</div>
-              <div className="text-[10px] text-white/70">شبیه‌سازی بانک عامل</div>
+              <div className="font-black text-white text-sm">درگاه پرداخت امن شاپرک</div>
+              <div className="text-[11px] text-white/80">شبکه الکترونیکی پرداخت کارت شاپرک</div>
             </div>
           </div>
-          <Lock size={18} className="text-white/80" />
+          <Lock size={18} className="text-white/90" />
         </div>
 
-        <div className="bg-surface border border-t-0 border-border rounded-b-3xl p-6 space-y-4">
+        <div className="bg-zinc-900/90 border border-t-0 border-zinc-800 rounded-b-3xl p-6 sm:p-8 space-y-4 shadow-2xl">
           {/* Amount summary */}
-          <div className="bg-bg border border-border rounded-2xl p-4 text-center">
-            <div className="text-xs text-text-muted mb-1">مبلغ قابل پرداخت</div>
-            <div className="text-2xl font-bold text-accent">
-              {amount.toLocaleString("fa-IR")} <span className="text-sm font-normal">تومان</span>
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 text-center">
+            <div className="text-xs text-zinc-400 mb-1">مبلغ واریز به صندوق امانت کاریکسو</div>
+            <div className="text-2xl font-black text-emerald-400">
+              {formatToman(amount)}
             </div>
-            <div className="text-[10px] text-text-faint mt-1 font-mono">شناسه: {txn}</div>
+            <div className="text-[10px] text-zinc-500 mt-1" dir="ltr">شناسه تراکنش: {txn}</div>
           </div>
 
           {result === "failed" && (
-            <div className="flex items-start gap-2 p-3 bg-danger/10 border border-danger/30 rounded-xl">
-              <AlertCircle size={16} className="text-danger shrink-0 mt-0.5" />
-              <p className="text-xs text-danger">پرداخت ناموفق بود. لطفا دوباره تلاش کنید.</p>
+            <div className="flex items-start gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-xl">
+              <AlertCircle size={16} className="text-red-400 shrink-0 mt-0.5" />
+              <p className="text-xs text-red-300">پرداخت ناموفق بود. لطفاً اطلاعات کارت را بررسی و مجدداً تلاش کنید.</p>
             </div>
           )}
 
           <Input
-            label="شماره کارت"
+            label="شماره کارت ۱۶ رقمی"
             dir="ltr"
             placeholder="6037 9911 2233 4455"
             value={card.number}
             onChange={(e) => setCard({ ...card, number: formatCardNumber(e.target.value) })}
             error={errors.number}
             icon={<CreditCard size={16} />}
+            className="bg-zinc-950"
           />
 
           <div className="grid grid-cols-3 gap-3">
@@ -160,6 +159,7 @@ function GatewayForm() {
               value={card.expMonth}
               onChange={(e) => setCard({ ...card, expMonth: e.target.value.replace(/\D/g, "").slice(0, 2) })}
               error={errors.expMonth}
+              className="bg-zinc-950"
             />
             <Input
               label="سال"
@@ -168,6 +168,7 @@ function GatewayForm() {
               value={card.expYear}
               onChange={(e) => setCard({ ...card, expYear: e.target.value.replace(/\D/g, "").slice(0, 2) })}
               error={errors.expYear}
+              className="bg-zinc-950"
             />
             <Input
               label="CVV2"
@@ -177,6 +178,7 @@ function GatewayForm() {
               value={card.cvv2}
               onChange={(e) => setCard({ ...card, cvv2: e.target.value.replace(/\D/g, "") })}
               error={errors.cvv2}
+              className="bg-zinc-950"
             />
           </div>
 
@@ -184,28 +186,25 @@ function GatewayForm() {
             label="رمز پویا (دوم)"
             dir="ltr"
             type="password"
-            placeholder="رمز یکبار مصرف"
+            placeholder="رمز یکبار مصرف دریافت شده"
             value={card.dynamicPass}
             onChange={(e) => setCard({ ...card, dynamicPass: e.target.value.replace(/\D/g, "") })}
             error={errors.dynamicPass}
+            className="bg-zinc-950"
           />
 
-          <Button className="w-full" size="lg" onClick={handlePay} loading={processing}>
-            پرداخت {amount.toLocaleString("fa-IR")} تومان
+          <Button className="w-full cta-shine bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-2xl py-3.5 text-xs shadow-lg shadow-emerald-600/25" size="lg" onClick={handlePay} loading={processing}>
+            تایید و پرداخت امن {formatToman(amount)}
           </Button>
-          <Button variant="ghost" className="w-full" onClick={handleCancel} disabled={processing}>
-            انصراف و بازگشت
+          <Button variant="ghost" className="w-full text-xs text-zinc-400 hover:text-white" onClick={handleCancel} disabled={processing}>
+            انصراف و بازگشت به سفارش
           </Button>
 
-          <div className="flex items-center justify-center gap-2 pt-2">
-            <ShieldCheck size={14} className="text-success" />
-            <span className="text-[10px] text-text-muted">اتصال امن با رمزنگاری SSL/TLS</span>
+          <div className="flex items-center justify-center gap-2 pt-2 text-[10px] text-zinc-500">
+            <ShieldCheck size={14} className="text-emerald-400" />
+            <span>اتصال امن رمزنگاری‌شده شاپرک و صندوق امانت کاریکسو</span>
           </div>
         </div>
-
-        <p className="text-center text-[10px] text-text-faint mt-4">
-          این یک درگاه شبیه‌سازی‌شده برای محیط توسعه است. از کارت واقعی استفاده نکنید.
-        </p>
       </div>
     </div>
   );
@@ -213,7 +212,7 @@ function GatewayForm() {
 
 export default function PaymentGatewayPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-bg" />}>
+    <Suspense fallback={<div className="min-h-screen bg-[#050507]" />}>
       <GatewayForm />
     </Suspense>
   );

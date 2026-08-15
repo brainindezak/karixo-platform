@@ -2,14 +2,15 @@
 
 import { useState, useEffect, use } from "react";
 import Link from "next/link";
-import { ArrowRight, Ban, CheckCircle, Shield, Save, Search } from "lucide-react";
+import { ArrowRight, Ban, CheckCircle, Shield, Save, Search, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { SearchPicker } from "@/components/ui/SearchPicker";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { showToast } from "@/components/ui/Toast";
-import { formatToman, formatRelativeTime } from "@/core/utils/jalali";
+import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { formatToman, formatRelativeTime, formatJalaliDate } from "@/core/utils/jalali";
+import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import type { Role } from "@/core/auth/rbac";
 
 interface AdminUser {
@@ -27,22 +28,22 @@ interface AdminUser {
 }
 
 const roleOptions = [
-  { id: "client", label: "مشتری" },
+  { id: "client", label: "کارفرما" },
   { id: "specialist", label: "متخصص" },
-  { id: "moderator", label: "ناظم" },
-  { id: "support_agent", label: "پشتیبان" },
-  { id: "financial_manager", label: "مدیر مالی" },
-  { id: "admin", label: "مدیر" },
+  { id: "moderator", label: "ناظم محتوا" },
+  { id: "support_agent", label: "کارشناس پشتیبانی" },
+  { id: "financial_manager", label: "مدیر مالی و خزانه" },
+  { id: "admin", label: "مدیر سیستم" },
   { id: "super_admin", label: "مدیر ارشد" },
 ];
 
 const roleLabels: Record<string, string> = {
-  client: "مشتری",
+  client: "کارفرما",
   specialist: "متخصص",
-  moderator: "ناظم",
+  moderator: "ناظم محتوا",
   support_agent: "پشتیبان",
   financial_manager: "مدیر مالی",
-  admin: "مدیر",
+  admin: "مدیر سیستم",
   super_admin: "مدیر ارشد",
 };
 
@@ -69,6 +70,7 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
   const saveRole = async () => {
     if (!user) return;
     setSaving(true);
+    playClickTick();
     try {
       const res = await fetch(`/api/admin/users/${id}`, {
         method: "PATCH",
@@ -78,7 +80,8 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
       const data = await res.json();
       if (res.ok) {
         setUser(data.data);
-        showToast("success", `نقش کاربر به «${roleLabels[selectedRole]}» تغییر کرد`);
+        playSuccessChime();
+        showToast("success", `نقش کاربر به «${roleLabels[selectedRole]}» ارتقا یافت`);
       } else {
         showToast("error", data.message || "خطا در تغییر نقش");
       }
@@ -89,6 +92,7 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
 
   const toggleActive = async () => {
     if (!user) return;
+    playClickTick();
     const next = !user.isActive;
     const res = await fetch(`/api/admin/users/${id}`, {
       method: "PATCH",
@@ -98,7 +102,8 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
     const data = await res.json();
     if (res.ok) {
       setUser(data.data);
-      showToast(next ? "success" : "warning", next ? "کاربر فعال شد" : "کاربر مسدود شد");
+      playSuccessChime();
+      showToast(next ? "success" : "warning", next ? "حساب کاربر فعال شد" : "حساب کاربر مسدود شد");
     } else {
       showToast("error", data.message || "خطا");
     }
@@ -107,84 +112,85 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-bg p-6 max-w-4xl mx-auto">
-        <Skeleton className="h-40 w-full rounded-3xl mb-6" />
-        <Skeleton className="h-64 w-full rounded-3xl" />
+      <div className="min-h-screen bg-[#050507] p-6 max-w-4xl mx-auto flex items-center justify-center text-xs text-zinc-400">
+        در حال بارگذاری مشخصات کاربر...
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-bg flex items-center justify-center flex-col gap-4">
-        <Search size={48} className="text-text-muted" aria-hidden="true" />
-        <p className="text-text-secondary">کاربر یافت نشد</p>
-        <Link href="/admin/users"><Button>بازگشت</Button></Link>
+      <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center flex-col gap-4">
+        <Search size={48} className="text-zinc-600" aria-hidden="true" />
+        <p className="text-zinc-400">کاربر یافت نشد</p>
+        <Link href="/admin/users"><Button variant="outline" className="border-zinc-800 text-xs">بازگشت</Button></Link>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-bg">
-      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
+      <ToastContainer />
+      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/admin/users" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-            <ArrowRight size={18} />
-            بازگشت
+          <Link href="/admin/users" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به فهرست کاربران</span>
           </Link>
-          <h1 className="font-bold text-sm">جزئیات کاربر</h1>
+          <h1 className="font-bold text-sm text-white">مشخصات و دسترسی کاربر</h1>
           <div className="w-16" />
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
         {/* Profile header */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8">
           <div className="flex flex-col sm:flex-row items-center gap-5">
-            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-accent to-[#1d4ed8] flex items-center justify-center text-white text-2xl font-bold shrink-0">
+            <div className="w-20 h-20 rounded-2xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center text-2xl font-bold shrink-0">
               {user.firstName[0]}
             </div>
             <div className="flex-1 text-center sm:text-right">
               <div className="flex items-center gap-2 justify-center sm:justify-start flex-wrap mb-1">
-                <h2 className="text-xl font-bold">{user.firstName} {user.lastName}</h2>
-                <Badge variant={user.isActive ? "success" : "danger"}>
+                <h2 className="text-xl font-bold text-white">{user.firstName} {user.lastName}</h2>
+                <Badge variant={user.isActive ? "success" : "danger"} size="sm">
                   {user.isActive ? "فعال" : "مسدود"}
                 </Badge>
-                <Badge variant="info">{roleLabels[user.role]}</Badge>
+                <Badge variant="info" size="sm">{roleLabels[user.role]}</Badge>
               </div>
-              <p className="text-sm text-text-muted font-mono" dir="ltr">{user.phone}</p>
-              <p className="text-xs text-text-faint mt-1">آخرین ورود: {formatRelativeTime(user.lastLoginAt)}</p>
+              <p className="text-xs text-zinc-400" dir="ltr">{user.phone}</p>
+              <p className="text-[10px] text-zinc-500 mt-1">آخرین فعالیت: {formatRelativeTime(user.lastLoginAt)}</p>
             </div>
             <Button
               variant={user.isActive ? "danger" : "success"}
+              className="text-xs font-bold rounded-xl"
               onClick={() => setConfirmAction(user.isActive ? "block" : "activate")}
             >
-              {user.isActive ? <><Ban size={16} /> مسدودسازی</> : <><CheckCircle size={16} /> فعال‌سازی</>}
+              {user.isActive ? <><Ban size={14} className="ml-1" /> مسدودسازی</> : <><CheckCircle size={14} className="ml-1" /> فعال‌سازی</>}
             </Button>
           </div>
         </div>
 
         {/* Stats */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-surface border border-border rounded-3xl p-5">
-            <div className="text-xs text-text-muted mb-1">تاریخ ثبت‌نام</div>
-            <div className="font-bold">{user.registeredAt}</div>
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 card-lift">
+            <div className="text-xs text-zinc-400 mb-1">تاریخ ثبت‌نام</div>
+            <div className="font-bold text-white text-sm">{user.registeredAt}</div>
           </div>
-          <div className="bg-surface border border-border rounded-3xl p-5">
-            <div className="text-xs text-text-muted mb-1">تعداد درخواست‌ها</div>
-            <div className="font-bold">{user.totalRequests.toLocaleString("fa-IR")}</div>
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 card-lift">
+            <div className="text-xs text-zinc-400 mb-1">تعداد کل سفارش‌ها</div>
+            <div className="font-bold text-white text-sm">{user.totalRequests.toLocaleString("fa-IR")}</div>
           </div>
-          <div className="bg-surface border border-border rounded-3xl p-5">
-            <div className="text-xs text-text-muted mb-1">مجموع پرداخت</div>
-            <div className="font-bold text-success">{formatToman(user.totalSpent)}</div>
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 card-lift">
+            <div className="text-xs text-zinc-400 mb-1">مجموع گردش مالی</div>
+            <div className="font-bold text-emerald-400 text-sm">{formatToman(user.totalSpent)}</div>
           </div>
         </div>
 
         {/* Role management */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
-          <div className="flex items-center gap-2 mb-4">
-            <Shield size={18} className="text-accent" />
-            <h3 className="font-bold">تغییر نقش کاربری</h3>
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4">
+          <div className="flex items-center gap-2 mb-2">
+            <Shield size={18} className="text-blue-400" />
+            <h3 className="font-bold text-sm text-white">تغییر سطح نقش و دسترسی کاربر (RBAC)</h3>
           </div>
           <div className="max-w-sm">
             <SearchPicker
@@ -192,30 +198,30 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
               value={selectedRole}
               onChange={(opt) => setSelectedRole(opt?.id || "")}
               label="نقش جدید"
-              placeholder="انتخاب نقش"
+              placeholder="انتخاب نقش سازمانی"
             />
           </div>
-          <div className="mt-4">
-            <Button onClick={saveRole} loading={saving} disabled={selectedRole === user.role}>
-              <Save size={16} />
+          <div className="pt-2">
+            <Button onClick={saveRole} loading={saving} disabled={selectedRole === user.role} className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">
+              <Save size={14} className="ml-1" />
               ذخیره تغییر نقش
             </Button>
           </div>
-          <p className="text-xs text-text-muted mt-3 leading-relaxed">
-            تغییر نقش بلافاصله روی دسترسی‌های کاربر (RBAC) اثر می‌گذارد و در گزارش حسابرسی ثبت می‌شود.
+          <p className="text-xs text-zinc-500 leading-relaxed">
+            تغییر نقش بلافاصله در کل نشست‌ها و مجوزهای دسترسی کاربر اعمال و در لاگ ممیزی امنیتی ثبت می‌شود.
           </p>
         </div>
       </main>
 
       <ConfirmDialog
-        open={!!confirmAction}
+        open={Boolean(confirmAction)}
         onClose={() => setConfirmAction(null)}
         onConfirm={toggleActive}
-        title={confirmAction === "block" ? "مسدودسازی کاربر؟" : "فعال‌سازی کاربر؟"}
+        title={confirmAction === "block" ? "مسدودسازی حساب کاربر؟" : "فعال‌سازی حساب کاربر؟"}
         description={
           confirmAction === "block"
-            ? "کاربر مسدود نمی‌تواند وارد شود یا از خدمات استفاده کند. این اقدام در گزارش حسابرسی ثبت می‌شود."
-            : "کاربر دوباره می‌تواند وارد شود و از تمام خدمات استفاده کند."
+            ? "کاربر مسدود شده امکان ورود یا استفاده از خدمات را نخواهد داشت."
+            : "حساب کاربر به وضعیت فعال بازگردانده می‌شود."
         }
         confirmText={confirmAction === "block" ? "مسدود کن" : "فعال کن"}
         variant={confirmAction === "block" ? "danger" : "info"}

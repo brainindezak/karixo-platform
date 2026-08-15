@@ -112,7 +112,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
             </h3>
             <Link
               href="/explore"
-              className="text-xs text-blue-400 hover:text-blue-300 transition-colors flex items-center gap-1 font-mono"
+              className="text-xs text-blue-400 hover:text-blue-300 transition-colors flex items-center gap-1 font-bold"
             >
               مشاهده همه دسته‌ها ←
             </Link>

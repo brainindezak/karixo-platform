@@ -1,12 +1,15 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { authHeaders } from "@/components/auth/session";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Clock, Calendar, CheckCircle } from "lucide-react";
+import { Clock, Calendar, CheckCircle, ArrowRight, ShieldCheck } from "lucide-react";
+import { formatToman } from "@/core/utils/jalali";
+import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 interface Booking {
   id: string;
@@ -19,6 +22,14 @@ interface Booking {
   clientNotes?: string;
   createdAt: string;
 }
+
+const statusMap: Record<string, { label: string; variant: "default" | "success" | "warning" | "danger" | "info" }> = {
+  pending: { label: "در انتظار بررسی شما", variant: "warning" },
+  confirmed: { label: "تایید شده توسط شما", variant: "info" },
+  paid: { label: "پرداخت شده در امانت", variant: "success" },
+  in_progress: { label: "در حال اجرا", variant: "info" },
+  completed: { label: "تکمیل و تسویه شده", variant: "success" },
+};
 
 export default function SpecialistBookingsPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
@@ -40,6 +51,7 @@ export default function SpecialistBookingsPage() {
   }, [filter]);
 
   const handleAction = async (id: string, action: string) => {
+    playClickTick();
     try {
       const res = await fetch(`/api/bookings/${id}`, {
         method: "PATCH",
@@ -48,6 +60,7 @@ export default function SpecialistBookingsPage() {
       });
       const json = await res.json();
       if (json.success) {
+        playSuccessChime();
         setBookings(prev => prev.map(b => b.id === id ? { ...b, status: json.data.status } : b));
       } else {
         alert(json.message);
@@ -56,63 +69,93 @@ export default function SpecialistBookingsPage() {
   };
 
   return (
-    <div className="container mx-auto p-4 md:p-8 max-w-5xl">
-      <h1 className="text-2xl font-bold mb-2">رزروهای من</h1>
-      <p className="text-muted-foreground mb-6">مدیریت رزروهای دریافتی — تایید، رد، شروع و تکمیل</p>
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به میز کار</span>
+          </Link>
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <Calendar size={16} className="text-cyan-400" />
+            <span>مدیریت رزروهای تقویمی کارفرمایان</span>
+          </div>
+          <div className="w-16" />
+        </div>
+      </header>
 
-      <div className="flex gap-2 mb-6 flex-wrap">
-        {[
-          { key: "all", label: "همه" },
-          { key: "pending", label: "در انتظار" },
-          { key: "confirmed", label: "تایید شده" },
-          { key: "paid", label: "پرداخت شده" },
-          { key: "in_progress", label: "در حال انجام" },
-          { key: "completed", label: "تکمیل شده" },
-        ].map(f => (
-          <Button key={f.key} variant={filter === f.key ? "primary" : "outline"} size="sm" onClick={() => setFilter(f.key)}>
-            {f.label}
-          </Button>
-        ))}
-      </div>
-
-      {loading ? (
-        <div className="space-y-3"><CardSkeleton /><CardSkeleton /><CardSkeleton /></div>
-      ) : bookings.length === 0 ? (
-        <EmptyState icon={<Calendar size={40} />} title="رزروی یافت نشد" description="در حال حاضر رزروی ثبت نشده است." />
-      ) : (
-        <div className="space-y-4">
-          {bookings.map(b => (
-            <div key={b.id} className="border rounded-2xl p-5 bg-surface">
-              <div className="flex justify-between items-start gap-4">
-                <div>
-                  <div className="font-bold">{b.bookingDate} — {b.startTime} تا {b.endTime}</div>
-                  <div className="text-sm text-muted-foreground mt-1">خدمت: {b.serviceId} — مبلغ: {Number(b.price).toLocaleString("fa-IR")} تومان</div>
-                  {b.clientNotes && <div className="text-xs mt-1">یادداشت: {b.clientNotes}</div>}
-                  <div className="text-xs text-muted-foreground mt-1">{new Date(b.createdAt).toLocaleString("fa-IR")}</div>
-                </div>
-                <Badge variant={b.status === "completed" ? "success" : b.status === "pending" ? "warning" : "info"}>{b.status}</Badge>
-              </div>
-              <div className="flex gap-2 mt-4 flex-wrap">
-                {b.status === "pending" && (
-                  <>
-                    <Button size="sm" onClick={() => handleAction(b.id, "approve")}>تایید</Button>
-                    <Button size="sm" variant="outline" onClick={() => handleAction(b.id, "reject")}>رد</Button>
-                  </>
-                )}
-                {b.status === "confirmed" && (
-                  <Button size="sm" onClick={() => handleAction(b.id, "start_service")}>شروع خدمت</Button>
-                )}
-                {b.status === "in_progress" && (
-                  <Button size="sm" onClick={() => handleAction(b.id, "complete_service")}>تکمیل خدمت</Button>
-                )}
-                {(b.status === "pending" || b.status === "confirmed") && (
-                  <Button size="sm" variant="outline" onClick={() => handleAction(b.id, "cancel_by_specialist")}>لغو</Button>
-                )}
-              </div>
-            </div>
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+        <div className="flex gap-2 mb-6 flex-wrap">
+          {[
+            { key: "all", label: "همه رزروها" },
+            { key: "pending", label: "در انتظار تایید" },
+            { key: "confirmed", label: "تایید شده" },
+            { key: "paid", label: "پرداخت در امانت" },
+            { key: "in_progress", label: "در حال انجام" },
+            { key: "completed", label: "تکمیل شده" },
+          ].map(f => (
+            <button
+              key={f.key}
+              type="button"
+              onClick={() => {
+                playClickTick();
+                setFilter(f.key);
+              }}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                filter === f.key
+                  ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
+                  : "bg-zinc-900/80 border border-zinc-800 text-zinc-400 hover:text-white"
+              }`}
+            >
+              {f.label}
+            </button>
           ))}
         </div>
-      )}
+
+        {loading ? (
+          <div className="space-y-3"><CardSkeleton /><CardSkeleton /></div>
+        ) : bookings.length === 0 ? (
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-10 text-center">
+            <EmptyState icon={<Calendar size={40} className="text-zinc-600" />} title="رزروی در این وضعیت یافت نشد" />
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {bookings.map(b => {
+              const meta = statusMap[b.status] || { label: b.status, variant: "default" as const };
+              return (
+                <div key={b.id} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 hover:border-blue-500/40 transition-all card-lift">
+                  <div className="flex justify-between items-start gap-4">
+                    <div>
+                      <div className="font-bold text-sm text-white mb-1">{b.bookingDate} — از ساعت {b.startTime} تا {b.endTime}</div>
+                      <div className="text-xs text-zinc-300">مبلغ توافق‌شده: <span className="font-bold text-emerald-400">{formatToman(Number(b.price))}</span></div>
+                      {b.clientNotes && <div className="text-xs text-zinc-400 mt-1">یادداشت کارفرما: {b.clientNotes}</div>}
+                      <div className="text-[10px] text-zinc-500 mt-2">ثبت درخواست: {new Date(b.createdAt).toLocaleDateString("fa-IR")}</div>
+                    </div>
+                    <Badge variant={meta.variant} size="sm">{meta.label}</Badge>
+                  </div>
+                  <div className="flex gap-2 mt-4 pt-3 border-t border-zinc-800/80 flex-wrap">
+                    {b.status === "pending" && (
+                      <>
+                        <Button size="sm" className="bg-emerald-600 hover:bg-emerald-500 text-xs font-bold rounded-xl" onClick={() => handleAction(b.id, "approve")}>تایید و پذیرش رزرو</Button>
+                        <Button size="sm" variant="outline" className="text-xs border-zinc-800 rounded-xl" onClick={() => handleAction(b.id, "reject")}>رد رزرو</Button>
+                      </>
+                    )}
+                    {b.status === "confirmed" && (
+                      <Button size="sm" className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl" onClick={() => handleAction(b.id, "start_service")}>شروع خدمت</Button>
+                    )}
+                    {b.status === "in_progress" && (
+                      <Button size="sm" className="bg-emerald-600 hover:bg-emerald-500 text-xs font-bold rounded-xl" onClick={() => handleAction(b.id, "complete_service")}>تکمیل خدمت و ثبت اتمام</Button>
+                    )}
+                    {(b.status === "pending" || b.status === "confirmed") && (
+                      <Button size="sm" variant="outline" className="text-xs border-zinc-800 text-red-400 rounded-xl" onClick={() => handleAction(b.id, "cancel_by_specialist")}>لغو رزرو</Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </main>
     </div>
   );
 }

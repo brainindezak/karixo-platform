@@ -53,7 +53,7 @@ export function LiveCommunityFeed() {
               <span className="text-xs font-bold text-white truncate">
                 {current.service}
               </span>
-              <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+              <span className="text-[10px] text-zinc-400 shrink-0">
                 {current.timeAgo}
               </span>
             </div>
@@ -62,7 +62,7 @@ export function LiveCommunityFeed() {
               {current.user} • {current.city}
             </p>
 
-            <div className="flex items-center justify-between text-[10px] font-mono text-emerald-400 mt-1.5 pt-1.5 border-t border-zinc-800/80">
+            <div className="flex items-center justify-between text-[10px] text-emerald-400 mt-1.5 pt-1.5 border-t border-zinc-800/80">
               <span className="flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
                 تسویه امن در امانت کاریکسو

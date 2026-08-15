@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { HighlightMatch } from "@/components/ui/HighlightMatch";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface SearchResult {
   id: string;
@@ -106,16 +107,16 @@ function SearchContent() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#050507] text-white">
+    <div className="min-h-screen flex flex-col bg-[#050507] text-white font-sans">
       <Navbar />
 
       <section className="relative border-b border-zinc-800/80 bg-gradient-to-b from-blue-950/20 to-transparent py-14 overflow-hidden">
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="max-w-3xl mx-auto px-4 sm:px-6 relative z-10 text-center">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-mono text-blue-400 mb-4">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-bold text-blue-400 mb-4">
             <Sparkles size={14} />
-            <span>GLOBAL SEARCH // جستجوی هوشمند کاریکسو</span>
+            <span>جستجوی هوشمند و سراسری کاریکسو</span>
           </div>
 
           <h1 className="text-3xl sm:text-4xl font-black mb-6 tracking-tight">جستجو در بازار کاریکسو</h1>
@@ -149,7 +150,7 @@ function SearchContent() {
           />
         ) : (
           <>
-            <p className="text-xs font-mono text-zinc-400 mb-4">
+            <p className="text-xs text-zinc-400 mb-4">
               {total.toLocaleString("fa-IR")} نتیجه در کاریکسو یافت شد
             </p>
             <div className="space-y-2.5">
@@ -157,6 +158,7 @@ function SearchContent() {
                 <Link
                   key={result.id}
                   href={result.href as never}
+                  onClick={playClickTick}
                   className="flex items-center gap-4 bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4
                     hover:border-blue-500/40 hover:bg-zinc-900 transition-all group card-lift"
                 >

@@ -2,12 +2,13 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { ArrowRight, ToggleLeft, RefreshCcw } from "lucide-react";
+import { ArrowRight, ToggleLeft, RefreshCcw, Sparkles, Sliders } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { showToast } from "@/components/ui/Toast";
+import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { formatJalaliDateTime } from "@/core/utils/jalali";
+import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 interface FeatureFlag {
   key: string;
@@ -38,6 +39,7 @@ export default function AdminFeatureFlagsPage() {
 
   const toggle = async (flag: FeatureFlag) => {
     setUpdating(flag.key);
+    playClickTick();
     try {
       const res = await fetch("/api/feature-flags", {
         method: "PATCH",
@@ -47,7 +49,8 @@ export default function AdminFeatureFlagsPage() {
       const data = await res.json();
       if (res.ok) {
         setFlags((prev) => prev.map((f) => (f.key === flag.key ? data.data : f)));
-        showToast("success", data.message);
+        playSuccessChime();
+        showToast("success", data.message || "وضعیت قابلیت تغییر کرد");
       } else {
         showToast("error", data.message || "خطا در به‌روزرسانی");
       }
@@ -68,69 +71,70 @@ export default function AdminFeatureFlagsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-bg">
-      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
+      <ToastContainer />
+      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-              <ArrowRight size={18} />
-              بازگشت
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+              <ArrowRight size={16} />
+              <span>پنل مدیریت</span>
             </Link>
-            <span className="text-text-faint">|</span>
-            <h1 className="font-bold">مدیریت قابلیت‌ها</h1>
+            <span className="text-zinc-700">|</span>
+            <h1 className="font-bold text-sm text-white">مدیریت قابلیت‌ها و پرچم‌های انتشار (Feature Flags)</h1>
           </div>
-          <Button variant="outline" size="sm" onClick={load} loading={loading}>
-            <RefreshCcw size={14} />
+          <Button variant="outline" size="sm" className="text-xs border-zinc-800" onClick={load} loading={loading}>
+            <RefreshCcw size={13} className="ml-1" />
             به‌روزرسانی
           </Button>
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
-        <div className="bg-accent/10 border border-accent/20 rounded-2xl p-4 mb-6">
-          <p className="text-sm text-text-secondary leading-relaxed">
-            <strong className="text-text">Feature Flags</strong> امکان فعال یا غیرفعال کردن قابلیت‌های
-            پلتفرم را بدون تغییر کد فراهم می‌کند. تغییرات بلافاصله روی کل سیستم اعمال می‌شود.
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+        <div className="bg-gradient-to-r from-blue-950/40 via-zinc-900/60 to-blue-950/40 border border-blue-500/20 rounded-3xl p-5">
+          <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+            <strong className="text-white font-bold">پرچم‌های قابلیت (Feature Flags):</strong> امکان فعال، غیرفعال یا انتشار تدریجی قابلیت‌های حساس پلتفرم را بدون دیپلوی مجدد کد فراهم می‌سازد.
           </p>
         </div>
 
         {loading ? (
           <div className="space-y-3">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <Skeleton key={i} className="h-28 w-full rounded-3xl" />
+            {Array.from({ length: 5 }).map((_, i) => (
+              <Skeleton key={i} className="h-28 w-full rounded-3xl bg-zinc-900/60" />
             ))}
           </div>
         ) : (
           <div className="space-y-3">
             {flags.map((flag) => (
-              <div key={flag.key} className="bg-surface border border-border rounded-3xl p-5">
+              <div key={flag.key} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift">
                 <div className="flex items-start justify-between gap-4 mb-4">
-                  <div className="flex items-start gap-3 flex-1 min-w-0">
-                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                      flag.enabled ? "bg-success/10 text-success" : "bg-surface-hover text-text-muted"
+                  <div className="flex items-start gap-3.5 flex-1 min-w-0">
+                    <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border shrink-0 ${
+                      flag.enabled ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400" : "bg-zinc-950 border-zinc-800 text-zinc-600"
                     }`}>
                       <ToggleLeft size={20} />
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap mb-1">
-                        <h3 className="font-bold text-sm">{flag.description}</h3>
+                        <h3 className="font-bold text-sm text-white">{flag.description}</h3>
                         <Badge variant={flag.enabled ? "success" : "default"} size="sm">
-                          {flag.enabled ? "فعال" : "غیرفعال"}
+                          {flag.enabled ? "فعال در سیستم" : "غیرفعال"}
                         </Badge>
                       </div>
-                      <code className="text-xs text-text-muted font-mono">{flag.key}</code>
-                      <p className="text-[10px] text-text-faint mt-1">
+                      <div className="text-[10px] text-zinc-400" dir="ltr">{flag.key}</div>
+                      <p className="text-[10px] text-zinc-500 mt-1">
                         آخرین تغییر: {formatJalaliDateTime(flag.updatedAt)}
                       </p>
                     </div>
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => toggle(flag)}
                     disabled={updating === flag.key}
                     aria-label={`تغییر وضعیت ${flag.description}`}
-                    className={`relative w-12 h-6 rounded-full transition-colors shrink-0 disabled:opacity-50 ${
-                      flag.enabled ? "bg-success" : "bg-surface-active"
+                    className={`relative w-12 h-6 rounded-full transition-colors shrink-0 disabled:opacity-50 cursor-pointer ${
+                      flag.enabled ? "bg-emerald-600" : "bg-zinc-800"
                     }`}
                   >
                     <span
@@ -141,10 +145,10 @@ export default function AdminFeatureFlagsPage() {
                   </button>
                 </div>
 
-                <div className="pt-4 border-t border-border">
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="text-xs text-text-secondary">درصد انتشار تدریجی</label>
-                    <span className="text-xs font-bold text-accent">
+                <div className="pt-3 border-t border-zinc-800/80">
+                  <div className="flex items-center justify-between mb-1.5 text-xs">
+                    <span className="text-zinc-400">درصد انتشار تدریجی برای کاربران:</span>
+                    <span className="font-bold text-blue-400">
                       {flag.rolloutPercent.toLocaleString("fa-IR")}٪
                     </span>
                   </div>
@@ -156,7 +160,7 @@ export default function AdminFeatureFlagsPage() {
                     value={flag.rolloutPercent}
                     onChange={(e) => updateRollout(flag, Number(e.target.value))}
                     disabled={!flag.enabled}
-                    className="w-full accent-accent disabled:opacity-40"
+                    className="w-full accent-blue-500 disabled:opacity-30 cursor-pointer"
                   />
                 </div>
               </div>
