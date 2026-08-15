@@ -2,8 +2,18 @@
 
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import Link from "next/link";
-import { motion, useScroll, useSpring, useTransform } from "framer-motion";
-import { ArrowLeft, Sparkles, ChevronDown, ShieldCheck, Zap, Layers } from "lucide-react";
+import { motion, useScroll, useSpring } from "framer-motion";
+import {
+  ArrowLeft,
+  Sparkles,
+  ChevronDown,
+  ShieldCheck,
+  Zap,
+  Layers,
+  Play,
+  Pause,
+  RotateCcw,
+} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
 const FRAME_PATHS = [
@@ -21,28 +31,28 @@ const FRAME_PATHS = [
 
 const MILESTONES = [
   {
-    range: [0, 0.22],
+    range: [0, 0.25],
     tag: "START THE JOURNEY // آغاز مسیر",
     title: "ورود به پورتال تخصصی کاریکسو",
     description: "فضایی مدرن برای پیوند مستقیم کارفرمایان با ماهرترین متخصصان کشور.",
     icon: Sparkles,
   },
   {
-    range: [0.22, 0.48],
+    range: [0.25, 0.50],
     tag: "DISCOVER TALENTS // کشف برترین‌ها",
     title: "بیش از ۱۰۰۰+ متخصص احراز هویت شده",
     description: "سوابق، امتیازها و نمونه‌کارهای واقعی را قبل از انتخاب مقایسه کنید.",
     icon: Layers,
   },
   {
-    range: [0.48, 0.74],
+    range: [0.50, 0.75],
     tag: "100% ESCROW // امنیت مالی کامل",
     title: "پرداخت امن در صندوق امانت کاریکسو",
     description: "وجه شما تا زمان رضایت کامل از کیفیت پروژه، محفوظ و امن باقی می‌ماند.",
     icon: ShieldCheck,
   },
   {
-    range: [0.74, 1.0],
+    range: [0.75, 1.0],
     tag: "KARIXO ECOSYSTEM // زیست‌بوم کاریکسو",
     title: "هر کاری، متخصص خودش را دارد",
     description: "از فنی و مهندسی تا دیجیتال و نظافت؛ همه‌چیز سریع، شفاف و تضمین‌شده.",
@@ -58,17 +68,19 @@ export function HeroPortalSequence() {
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadPercent, setLoadPercent] = useState(0);
   const [currentProgress, setCurrentProgress] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
 
-  // Scroll tracking across the sticky section
+  // Generous 450vh container height gives plenty of scroll buffer so frames don't rush past
   const { scrollYProgress } = useScroll({
     target: containerRef,
     offset: ["start start", "end end"],
   });
 
+  // Snappy yet smooth spring physics for instant responsive frame reaction
   const smoothProgress = useSpring(scrollYProgress, {
-    stiffness: 140,
-    damping: 24,
-    restDelta: 0.001,
+    stiffness: 280,
+    damping: 32,
+    restDelta: 0.0005,
   });
 
   // Preload frames
@@ -92,7 +104,6 @@ export function HeroPortalSequence() {
       };
       img.onerror = () => {
         if (!isMounted) return;
-        // Fallback to png if webp failed
         img.src = src.replace(".webp", ".png");
         img.onload = () => {
           if (!isMounted) return;
@@ -135,7 +146,9 @@ export function HeroPortalSequence() {
       ctx.clearRect(0, 0, width, height);
 
       const maxIdx = images.length - 1;
-      const exactPos = Math.max(0, Math.min(progress * maxIdx, maxIdx));
+      // Map 0 -> 0.85 to all 10 frames, and hold the final frame 10 (m10) firmly from 0.85 -> 1.0
+      const scaledProgress = Math.min(1, progress / 0.85);
+      const exactPos = Math.max(0, Math.min(scaledProgress * maxIdx, maxIdx));
       const baseIdx = Math.floor(exactPos);
       const nextIdx = Math.min(baseIdx + 1, maxIdx);
       const blend = exactPos - baseIdx;
@@ -183,7 +196,7 @@ export function HeroPortalSequence() {
 
   // Sync with scroll
   useEffect(() => {
-    if (!isLoaded) return;
+    if (!isLoaded || isPlaying) return;
 
     const unsub = smoothProgress.on("change", (val) => {
       const clamped = Math.max(0, Math.min(val, 1));
@@ -191,11 +204,30 @@ export function HeroPortalSequence() {
       renderCanvas(clamped);
     });
 
-    // initial draw
     renderCanvas(0);
 
     return () => unsub();
-  }, [isLoaded, smoothProgress, renderCanvas]);
+  }, [isLoaded, isPlaying, smoothProgress, renderCanvas]);
+
+  // Autoplay mode loop (when user clicks play button)
+  useEffect(() => {
+    if (!isPlaying || !isLoaded || images.length === 0) return;
+
+    let animId: number;
+    let startTime = performance.now();
+    const duration = 8000; // 8 seconds full cinematic loop
+
+    const step = (now: number) => {
+      const elapsed = (now - startTime) % duration;
+      const prog = elapsed / duration;
+      setCurrentProgress(prog);
+      renderCanvas(prog);
+      animId = requestAnimationFrame(step);
+    };
+
+    animId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(animId);
+  }, [isPlaying, isLoaded, images.length, renderCanvas]);
 
   // Window resize handler
   useEffect(() => {
@@ -206,29 +238,35 @@ export function HeroPortalSequence() {
     return () => window.removeEventListener("resize", handleResize);
   }, [isLoaded, currentProgress, renderCanvas]);
 
-  // Active milestone
+  // Active milestone based on currentProgress
   const activeMilestone =
     MILESTONES.find(
       (m) => currentProgress >= m.range[0] && currentProgress <= m.range[1]
     ) || MILESTONES[0];
 
+  // Calculate which frame number (1 to 10) is currently active
+  const currentFrameNumber = Math.min(
+    10,
+    Math.max(1, Math.floor(Math.min(1, currentProgress / 0.85) * 9) + 1)
+  );
+
   return (
-    <div ref={containerRef} className="relative w-full h-[260vh] bg-[#050507]">
-      {/* Sticky Fullscreen Frame Player */}
+    <div ref={containerRef} className="relative w-full h-[450vh] bg-[#050507]">
+      {/* Sticky Fullscreen Frame Player - stays firmly locked on screen */}
       <div className="sticky top-0 w-full h-screen overflow-hidden flex items-center justify-center">
-        {/* Canvas background with subtle dark vignette */}
+        {/* Canvas background */}
         <canvas
           ref={canvasRef}
           className="absolute inset-0 w-full h-full object-cover"
         />
 
-        {/* Cinematic Vignette + Grid Overlay */}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#09090b] via-transparent to-[#09090b]/80 pointer-events-none" />
+        {/* Cinematic Vignette + Glow Overlay */}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#050507] via-transparent to-[#050507]/80 pointer-events-none" />
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(5,5,7,0.75)_100%)] pointer-events-none" />
 
         {/* Loading Bar Overlay */}
         {!isLoaded && (
-          <div className="absolute inset-0 bg-[#070709]/95 z-30 flex flex-col items-center justify-center">
+          <div className="absolute inset-0 bg-[#050507]/95 z-30 flex flex-col items-center justify-center">
             <div className="relative mb-6">
               <div className="w-16 h-16 rounded-full border-2 border-blue-500/20 border-t-blue-400 animate-spin" />
               <div className="absolute inset-0 flex items-center justify-center text-xs font-black tracking-widest text-blue-400">
@@ -247,32 +285,38 @@ export function HeroPortalSequence() {
           </div>
         )}
 
-        {/* HUD Top Bar / Super Badge (Lando Norris Style) */}
+        {/* HUD Top Bar */}
         <div className="absolute top-6 left-0 right-0 max-w-6xl mx-auto px-4 sm:px-8 flex items-center justify-between z-20 pointer-events-none">
           <div className="flex items-center gap-2 pointer-events-auto">
-            <span className="px-3 py-1 rounded-full bg-zinc-950/70 border border-blue-500/30 text-[11px] font-mono tracking-wider text-blue-400 backdrop-blur-md">
+            <span className="px-3 py-1 rounded-full bg-zinc-950/80 border border-blue-500/30 text-[11px] font-mono tracking-wider text-blue-400 backdrop-blur-md">
               KARIXO // NEXT-GEN MARKETPLACE
             </span>
           </div>
 
-          <div className="hidden sm:flex items-center gap-3 text-xs font-mono text-zinc-400 bg-zinc-950/60 border border-zinc-800/80 px-3.5 py-1 rounded-full backdrop-blur-md">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>پورتال فعال خدمات آنلاین ایران</span>
+          <div className="flex items-center gap-2 pointer-events-auto">
+            {/* Play/Pause Autoplay toggle */}
+            <button
+              onClick={() => setIsPlaying(!isPlaying)}
+              className="flex items-center gap-1.5 text-xs font-mono text-zinc-300 bg-zinc-950/80 border border-zinc-800 px-3 py-1.5 rounded-full backdrop-blur-md hover:border-blue-500/40 transition-all"
+            >
+              {isPlaying ? <Pause size={12} className="text-amber-400" /> : <Play size={12} className="text-emerald-400" />}
+              <span>{isPlaying ? "توقف پخش خودکار" : "پخش خودکار سینمایی"}</span>
+            </button>
           </div>
         </div>
 
         {/* Floating Narrative Card & Hero Content Overlay */}
-        <div className="absolute inset-0 max-w-6xl mx-auto px-4 sm:px-8 flex flex-col justify-end pb-12 sm:pb-16 z-20 pointer-events-none">
+        <div className="absolute inset-0 max-w-6xl mx-auto px-4 sm:px-8 flex flex-col justify-end pb-10 sm:pb-14 z-20 pointer-events-none">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
             {/* Main Interactive Story Card (Left on RTL) */}
             <div className="lg:col-span-7 pointer-events-auto">
               <motion.div
                 key={activeMilestone.tag}
-                initial={{ opacity: 0, y: 20 }}
+                initial={{ opacity: 0, y: 15 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -20 }}
-                transition={{ duration: 0.45, ease: "easeOut" }}
-                className="bg-zinc-950/75 border border-blue-500/20 backdrop-blur-xl rounded-3xl p-6 sm:p-8 shadow-2xl shadow-black/80 relative overflow-hidden"
+                exit={{ opacity: 0, y: -15 }}
+                transition={{ duration: 0.35, ease: "easeOut" }}
+                className="bg-zinc-950/85 border border-blue-500/25 backdrop-blur-xl rounded-3xl p-6 sm:p-8 shadow-2xl shadow-black/90 relative overflow-hidden"
               >
                 {/* Glow accent */}
                 <div className="absolute top-0 right-0 w-48 h-48 bg-blue-500/10 rounded-full blur-2xl pointer-events-none" />
@@ -290,19 +334,19 @@ export function HeroPortalSequence() {
                   {activeMilestone.title}
                 </h2>
 
-                <p className="text-sm sm:text-base text-zinc-300 leading-relaxed mb-6 max-w-xl">
+                <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed mb-6 max-w-xl">
                   {activeMilestone.description}
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3">
                   <Link href="/explore">
-                    <Button size="lg" className="cta-shine rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-bold px-6 shadow-lg shadow-blue-600/30">
+                    <Button size="lg" className="cta-shine rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-bold px-6 shadow-lg shadow-blue-600/30 text-xs sm:text-sm">
                       کاوش در بازار خدمات
-                      <ArrowLeft size={18} className="mr-1.5" />
+                      <ArrowLeft size={16} className="mr-1.5" />
                     </Button>
                   </Link>
                   <Link href="/client/create-request">
-                    <Button size="lg" variant="outline" className="rounded-2xl border-zinc-700 hover:bg-zinc-800/60 text-zinc-200 backdrop-blur-md">
+                    <Button size="lg" variant="outline" className="rounded-2xl border-zinc-700 hover:bg-zinc-800/60 text-zinc-200 backdrop-blur-md text-xs sm:text-sm">
                       ثبت رایگان پروژه
                     </Button>
                   </Link>
@@ -310,10 +354,9 @@ export function HeroPortalSequence() {
               </motion.div>
             </div>
 
-            {/* Scrubber Progress HUD & Frame Indicator (Right on RTL) */}
+            {/* Scrubber Progress HUD & Frame Indicator */}
             <div className="lg:col-span-5 flex flex-col items-end gap-3 pointer-events-auto">
-              {/* Progress percentage box */}
-              <div className="bg-zinc-950/80 border border-zinc-800 backdrop-blur-md rounded-2xl p-4 w-full sm:w-72 shadow-xl">
+              <div className="bg-zinc-950/85 border border-zinc-800/90 backdrop-blur-md rounded-2xl p-4 w-full sm:w-72 shadow-xl">
                 <div className="flex items-center justify-between text-xs font-mono text-zinc-400 mb-2">
                   <span>سفر به آینده خدمات</span>
                   <span className="text-blue-400 font-bold">
@@ -323,15 +366,14 @@ export function HeroPortalSequence() {
 
                 <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-gradient-to-r from-blue-600 via-cyan-400 to-blue-500 rounded-full transition-all duration-100"
+                    className="h-full bg-gradient-to-r from-blue-600 via-cyan-400 to-blue-500 rounded-full transition-all duration-75"
                     style={{ width: `${Math.max(4, currentProgress * 100)}%` }}
                   />
                 </div>
 
                 <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400 mt-2">
-                  <span>فریم ۱</span>
-                  <span className="text-zinc-400">اسکرول کنید ↓</span>
-                  <span>فریم ۱۰</span>
+                  <span className="text-emerald-400 font-bold">فریم {currentFrameNumber} از ۱۰</span>
+                  <span className="text-zinc-400">به آرامی اسکرول کنید ↓</span>
                 </div>
               </div>
 
@@ -346,9 +388,9 @@ export function HeroPortalSequence() {
                     });
                   }
                 }}
-                className="flex items-center gap-2 text-xs text-zinc-400 hover:text-white px-4 py-2 rounded-xl bg-zinc-900/60 border border-zinc-800/80 backdrop-blur-sm transition-all group"
+                className="flex items-center gap-2 text-xs text-zinc-400 hover:text-white px-4 py-2 rounded-xl bg-zinc-900/70 border border-zinc-800/80 backdrop-blur-sm transition-all group"
               >
-                <span>مشاهده بخش‌های لندینگ</span>
+                <span>عبور به بخش‌های بعدی</span>
                 <ChevronDown size={14} className="group-hover:translate-y-0.5 transition-transform" />
               </button>
             </div>
