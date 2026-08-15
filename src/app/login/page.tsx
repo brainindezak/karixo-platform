@@ -14,10 +14,13 @@ import {
   LoginPageBackground,
 } from "@/components/auth/LoginHeroPanel";
 
+import { sanitizeRedirectUrl } from "@/core/security/securityHelpers";
+
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextUrl = searchParams.get("next");
+  const rawNextUrl = searchParams.get("next");
+  const nextUrl = sanitizeRedirectUrl(rawNextUrl);
 
   const [step, setStep] = useState<"phone" | "otp">("phone");
   const [phone, setPhone] = useState("");
