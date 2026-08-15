@@ -12,6 +12,7 @@ import {
   Layers,
   Play,
   Pause,
+  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
@@ -67,10 +68,11 @@ export function HeroPortalSequence() {
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadPercent, setLoadPercent] = useState(0);
 
-  // Target progress (0 to 1) controlled by wheel / touch
+  // Exact target progress (0 to 1) controlled by wheel
   const targetProgressRef = useRef(0);
   const currentProgressRef = useRef(0);
   const [displayProgress, setDisplayProgress] = useState(0);
+  const [isFinished, setIsFinished] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
 
   // Preload all 10 frames into memory
@@ -180,19 +182,24 @@ export function HeroPortalSequence() {
     [images]
   );
 
-  // RAF Lerp loop for silky 120fps progress interpolation
+  // RAF loop for smooth 120fps progress interpolation
   useEffect(() => {
     if (!isLoaded) return;
 
     let animId: number;
 
     const loop = () => {
-      // Lerp from current to target
       const diff = targetProgressRef.current - currentProgressRef.current;
       if (Math.abs(diff) > 0.0001) {
-        currentProgressRef.current += diff * 0.12;
+        currentProgressRef.current += diff * 0.14;
         setDisplayProgress(currentProgressRef.current);
         drawCanvas(currentProgressRef.current);
+
+        if (currentProgressRef.current >= 0.985) {
+          setIsFinished(true);
+        } else {
+          setIsFinished(false);
+        }
       }
       animId = requestAnimationFrame(loop);
     };
@@ -203,14 +210,12 @@ export function HeroPortalSequence() {
     return () => cancelAnimationFrame(animId);
   }, [isLoaded, drawCanvas]);
 
-  // Wheel lock mechanism:
-  // When at top of page (scrollY <= 10):
-  // - Scrolling down advances frames from 0 to 1 without moving the page down!
-  // - Once progress reaches 1 (final frame), normal downward page scroll unlocks.
-  // - When scrolling up while at top, it rewinds frames from 1 to 0.
+  // Master Wheel & Scroll Intercept Lock
   useEffect(() => {
-    const heroEl = heroRef.current;
-    if (!heroEl) return;
+    // Initial state at top of page: stop Lenis so document doesn't scroll until finished
+    if (window.__lenis && targetProgressRef.current < 0.99) {
+      window.__lenis.stop();
+    }
 
     const handleWheel = (e: WheelEvent) => {
       const scrollY = window.scrollY || window.pageYOffset;
@@ -220,25 +225,49 @@ export function HeroPortalSequence() {
       if (e.deltaY > 0) {
         if (isAtTop && targetProgressRef.current < 0.999) {
           e.preventDefault();
+          e.stopPropagation();
+
+          // Stop Lenis while in sequence
+          if (window.__lenis) window.__lenis.stop();
+
+          // Advance frames (approx 8-10 wheel ticks to complete full journey)
           targetProgressRef.current = Math.min(
             1,
-            targetProgressRef.current + Math.abs(e.deltaY) * 0.0014
+            targetProgressRef.current + Math.abs(e.deltaY) * 0.0015
           );
+
+          // If reached the final frame, resume Lenis for subsequent scroll
+          if (targetProgressRef.current >= 0.999) {
+            targetProgressRef.current = 1;
+            setIsFinished(true);
+            setTimeout(() => {
+              if (window.__lenis) window.__lenis.start();
+            }, 100);
+          }
+        } else if (isAtTop && targetProgressRef.current >= 0.999) {
+          // Finished! Let Lenis and standard scroll proceed to next section
+          if (window.__lenis) window.__lenis.start();
         }
       }
       // Scrolling UP
       else if (e.deltaY < 0) {
-        if (isAtTop && targetProgressRef.current > 0.001) {
-          e.preventDefault();
-          targetProgressRef.current = Math.max(
-            0,
-            targetProgressRef.current - Math.abs(e.deltaY) * 0.0014
-          );
+        if (isAtTop) {
+          if (targetProgressRef.current > 0.001) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (window.__lenis) window.__lenis.stop();
+
+            targetProgressRef.current = Math.max(
+              0,
+              targetProgressRef.current - Math.abs(e.deltaY) * 0.0015
+            );
+            setIsFinished(false);
+          }
         }
       }
     };
 
-    // Touch gesture support for mobile
+    // Touch support for mobile
     let touchStartY = 0;
     const handleTouchStart = (e: TouchEvent) => {
       touchStartY = e.touches[0].clientY;
@@ -254,43 +283,59 @@ export function HeroPortalSequence() {
         // Swiping UP (scrolling down)
         if (isAtTop && targetProgressRef.current < 0.999) {
           if (e.cancelable) e.preventDefault();
+          e.stopPropagation();
+          if (window.__lenis) window.__lenis.stop();
+
           targetProgressRef.current = Math.min(
             1,
-            targetProgressRef.current + deltaY * 0.004
+            targetProgressRef.current + deltaY * 0.0045
           );
           touchStartY = currentY;
+
+          if (targetProgressRef.current >= 0.999) {
+            targetProgressRef.current = 1;
+            setIsFinished(true);
+            setTimeout(() => {
+              if (window.__lenis) window.__lenis.start();
+            }, 100);
+          }
         }
       } else if (deltaY < 0) {
         // Swiping DOWN (scrolling up)
         if (isAtTop && targetProgressRef.current > 0.001) {
           if (e.cancelable) e.preventDefault();
+          e.stopPropagation();
+          if (window.__lenis) window.__lenis.stop();
+
           targetProgressRef.current = Math.max(
             0,
-            targetProgressRef.current + deltaY * 0.004
+            targetProgressRef.current + deltaY * 0.0045
           );
           touchStartY = currentY;
+          setIsFinished(false);
         }
       }
     };
 
-    window.addEventListener("wheel", handleWheel, { passive: false });
+    window.addEventListener("wheel", handleWheel, { passive: false, capture: true });
     window.addEventListener("touchstart", handleTouchStart, { passive: true });
-    window.addEventListener("touchmove", handleTouchMove, { passive: false });
+    window.addEventListener("touchmove", handleTouchMove, { passive: false, capture: true });
 
     return () => {
-      window.removeEventListener("wheel", handleWheel);
+      window.removeEventListener("wheel", handleWheel, { capture: true });
       window.removeEventListener("touchstart", handleTouchStart);
-      window.removeEventListener("touchmove", handleTouchMove);
+      window.removeEventListener("touchmove", handleTouchMove, { capture: true });
+      if (window.__lenis) window.__lenis.start();
     };
   }, []);
 
-  // Autoplay loop when play button is clicked
+  // Autoplay handler
   useEffect(() => {
     if (!isPlaying || !isLoaded) return;
 
     let animId: number;
     let startTime = performance.now();
-    const duration = 7500;
+    const duration = 7000;
 
     const step = (now: number) => {
       const elapsed = (now - startTime) % duration;
@@ -312,7 +357,7 @@ export function HeroPortalSequence() {
     return () => window.removeEventListener("resize", handleResize);
   }, [isLoaded, drawCanvas]);
 
-  // Active milestone based on displayProgress
+  // Active milestone
   const activeMilestone =
     MILESTONES.find(
       (m) => displayProgress >= m.range[0] && displayProgress <= m.range[1]
@@ -323,11 +368,14 @@ export function HeroPortalSequence() {
     Math.max(1, Math.round(displayProgress * 9) + 1)
   );
 
-  const scrollToNextSection = () => {
+  const unlockAndScrollDown = () => {
     targetProgressRef.current = 1;
+    setIsFinished(true);
+    if (window.__lenis) window.__lenis.start();
+
     const heroHeight = heroRef.current?.clientHeight || window.innerHeight;
     window.scrollTo({
-      top: heroHeight,
+      top: heroHeight + 10,
       behavior: "smooth",
     });
   };
@@ -337,13 +385,13 @@ export function HeroPortalSequence() {
       ref={heroRef}
       className="relative w-full h-screen min-h-[600px] max-h-[1080px] bg-[#050507] overflow-hidden select-none"
     >
-      {/* Canvas background covering full hero area */}
+      {/* Canvas */}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 w-full h-full object-cover"
       />
 
-      {/* Cinematic Vignette + Ambient Gradient */}
+      {/* Cinematic Vignette */}
       <div className="absolute inset-0 bg-gradient-to-t from-[#050507] via-transparent to-[#050507]/80 pointer-events-none" />
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(5,5,7,0.75)_100%)] pointer-events-none" />
 
@@ -357,7 +405,7 @@ export function HeroPortalSequence() {
             </div>
           </div>
           <div className="text-sm font-bold text-zinc-300 mb-3 tracking-wide">
-            در حال آماده‌سازی تجربه تعاملی کاریکسو... {loadPercent}٪
+            در حال بارگذاری تجربه تعاملی کاریکسو... {loadPercent}٪
           </div>
           <div className="w-56 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
             <div
@@ -382,7 +430,7 @@ export function HeroPortalSequence() {
             className="flex items-center gap-1.5 text-xs font-mono text-zinc-300 bg-zinc-950/80 border border-zinc-800 px-3 py-1.5 rounded-full backdrop-blur-md hover:border-blue-500/40 transition-all cursor-pointer"
           >
             {isPlaying ? <Pause size={12} className="text-amber-400" /> : <Play size={12} className="text-emerald-400" />}
-            <span>{isPlaying ? "توقف پخش" : "پخش خودکار سینمایی"}</span>
+            <span>{isPlaying ? "توقف پخش" : "پخش خودکار"}</span>
           </button>
         </div>
       </div>
@@ -390,7 +438,7 @@ export function HeroPortalSequence() {
       {/* Floating Narrative Card & Hero Content Overlay */}
       <div className="absolute inset-0 max-w-6xl mx-auto px-4 sm:px-8 flex flex-col justify-end pb-8 sm:pb-12 z-20 pointer-events-none">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
-          {/* Main Interactive Story Card */}
+          {/* Main Story Card */}
           <div className="lg:col-span-7 pointer-events-auto">
             <motion.div
               key={activeMilestone.tag}
@@ -439,8 +487,8 @@ export function HeroPortalSequence() {
           <div className="lg:col-span-5 flex flex-col items-end gap-3 pointer-events-auto">
             <div className="bg-zinc-950/85 border border-zinc-800/90 backdrop-blur-md rounded-2xl p-4 w-full sm:w-72 shadow-xl">
               <div className="flex items-center justify-between text-xs font-mono text-zinc-400 mb-2">
-                <span>سفر به آینده خدمات</span>
-                <span className="text-blue-400 font-bold">
+                <span>سفر به دنیای خدمات</span>
+                <span className="text-blue-400 font-bold font-mono">
                   {Math.round(displayProgress * 100)}%
                 </span>
               </div>
@@ -454,18 +502,22 @@ export function HeroPortalSequence() {
 
               <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400 mt-2">
                 <span className="text-emerald-400 font-bold">فریم {currentFrameNumber} از ۱۰</span>
-                <span className="text-zinc-400">
-                  {displayProgress >= 0.98 ? "پایان فریم‌ها — اسکرول کنید ↓" : "اسکرول کنید ↓"}
+                <span className={isFinished ? "text-cyan-300 font-bold animate-pulse" : "text-zinc-400"}>
+                  {isFinished ? "پایان فریم‌ها • اسکرول کنید ↓" : "اسکرول کنید ↓"}
                 </span>
               </div>
             </div>
 
-            {/* Quick Jump button */}
+            {/* Unlock & Scroll Button */}
             <button
-              onClick={scrollToNextSection}
-              className="flex items-center gap-2 text-xs text-zinc-400 hover:text-white px-4 py-2 rounded-xl bg-zinc-900/70 border border-zinc-800/80 backdrop-blur-sm transition-all group cursor-pointer"
+              onClick={unlockAndScrollDown}
+              className={`flex items-center gap-2 text-xs px-4 py-2.5 rounded-xl border backdrop-blur-md transition-all group cursor-pointer ${
+                isFinished
+                  ? "bg-blue-600/30 border-blue-500/50 text-white shadow-lg shadow-blue-500/20"
+                  : "bg-zinc-900/80 border-zinc-800/80 text-zinc-400 hover:text-white"
+              }`}
             >
-              <span>مشاهده بخش‌های صفحه</span>
+              <span>{isFinished ? "ورود به بخش‌های سایت" : "رد کردن و ورود به سایت"}</span>
               <ChevronDown size={14} className="group-hover:translate-y-0.5 transition-transform" />
             </button>
           </div>
