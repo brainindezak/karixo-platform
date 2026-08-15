@@ -1,8 +1,20 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import { ArrowRight, HelpCircle, MessageCircle, Plus, Phone, Mail } from "lucide-react";
+import {
+  ArrowRight,
+  HelpCircle,
+  MessageCircle,
+  Plus,
+  Phone,
+  Mail,
+  Bot,
+  Send,
+  Sparkles,
+  ShieldCheck,
+  CheckCircle2,
+} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
@@ -34,12 +46,19 @@ const statusMap: Record<string, { label: string; variant: StatusVariant }> = {
 };
 
 const CATEGORIES = [
-  { id: "technical", label: "فنی" },
-  { id: "financial", label: "مالی" },
-  { id: "dispute", label: "شکایت" },
-  { id: "verification", label: "احراز هویت" },
-  { id: "other", label: "سایر" },
+  { id: "technical", label: "فنی و عیب‌یابی" },
+  { id: "financial", label: "مالی و صندوق امانت" },
+  { id: "dispute", label: "شکایت و داوری" },
+  { id: "verification", label: "احراز هویت متخصص" },
+  { id: "other", label: "سایر موارد" },
 ];
+
+interface ChatMsg {
+  id: string;
+  sender: "user" | "agent";
+  text: string;
+  actions?: Array<{ label: string; href: string }>;
+}
 
 export default function SupportPage() {
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -50,12 +69,68 @@ export default function SupportPage() {
   const { user } = useCurrentUser();
   const isSupportAgent = user?.role === "support_agent";
 
+  // AI Live Concierge State
+  const [aiMessages, setAiMessages] = useState<ChatMsg[]>([
+    {
+      id: "init",
+      sender: "agent",
+      text: "سلام! من پشتیبان هوشمند ۲۴ ساعته کاریکسو هستم 🤖\nمی‌توانم به سوالات شما درباره قوانین صندوق امانت، عیب‌یابی فنی، برآورد قیمت یا راهنمای ثبت سفارش پاسخ دهم.",
+      actions: [
+        { label: "ثبت رایگان سفارش", href: "/client/create-request" },
+        { label: "قوانین صندوق امانت", href: "/terms#escrow" },
+      ],
+    },
+  ]);
+  const [aiInput, setAiInput] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const aiEndRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     fetch("/api/tickets")
       .then((r) => r.json())
       .then((d) => { if (d.success) setTickets(d.data); })
       .finally(() => setLoading(false));
   }, []);
+
+  const handleAiSend = async (customText?: string) => {
+    const text = (customText || aiInput).trim();
+    if (!text || aiLoading) return;
+
+    setAiMessages((prev) => [...prev, { id: `u_${Date.now()}`, sender: "user", text }]);
+    setAiInput("");
+    setAiLoading(true);
+
+    try {
+      const res = await fetch("/api/agent/support", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setAiMessages((prev) => [
+          ...prev,
+          {
+            id: `a_${Date.now()}`,
+            sender: "agent",
+            text: data.data.reply,
+            actions: data.data.suggestedActions,
+          },
+        ]);
+      }
+    } catch {
+      setAiMessages((prev) => [
+        ...prev,
+        {
+          id: `err_${Date.now()}`,
+          sender: "agent",
+          text: "متاسفانه مشکلی در ارتباط با پشتیبان هوشمند رخ داد.",
+        },
+      ]);
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   const create = async () => {
     if (!form.subject.trim() || !form.description.trim() || !form.category) {
@@ -71,12 +146,12 @@ export default function SupportPage() {
       });
       const data = await res.json();
       if (res.ok) {
-        showToast("success", data.message);
+        showToast("success", data.message || "تیکت با موفقیت ثبت شد");
         setTickets([data.data, ...tickets]);
         setModalOpen(false);
         setForm({ subject: "", description: "", category: "", priority: "normal" });
       } else {
-        showToast("error", data.message || "خطا");
+        showToast("error", data.message || "خطا در ثبت تیکت");
       }
     } finally {
       setCreating(false);
@@ -84,71 +159,143 @@ export default function SupportPage() {
   };
 
   return (
-    <div className="min-h-screen bg-bg">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
       <ToastContainer />
 
-      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-            <ArrowRight size={18} />
-            بازگشت
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+          <Link href="/" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>صفحه اصلی</span>
           </Link>
-          <h1 className="font-bold text-sm">پشتیبانی</h1>
-          <Button size="sm" onClick={() => setModalOpen(true)}>
-            <Plus size={14} />
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <MessageCircle size={16} className="text-blue-400" />
+            <span>مرکز پشتیبانی ۲۴ ساعته کاریکسو</span>
+          </div>
+          <Button size="sm" onClick={() => setModalOpen(true)} className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">
+            <Plus size={14} className="ml-1" />
             تیکت جدید
           </Button>
         </div>
       </header>
 
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        {isSupportAgent && (
-          <Link
-            href="/support/desk"
-            className="flex items-center justify-between gap-3 rounded-2xl border border-accent/30 bg-accent/10 p-4 transition-colors hover:bg-accent/15"
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-8 flex-1 w-full">
+        {/* 1. Live AI Support Concierge Card */}
+        <div className="bg-gradient-to-br from-blue-950/40 via-zinc-900/90 to-zinc-950 border border-blue-500/30 rounded-3xl p-6 sm:p-8 shadow-2xl">
+          <div className="flex items-center justify-between gap-3 mb-4 pb-3 border-b border-zinc-800/80">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center">
+                <Bot size={22} />
+              </div>
+              <div>
+                <h2 className="font-bold text-base text-white flex items-center gap-2">
+                  <span>گفتگوی زنده با پشتیبان هوشمند کاریکسو</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5">پاسخگویی آنی، عیب‌یابی فنی و راهنمایی قوانین صندوق امانت</p>
+              </div>
+            </div>
+            <Badge variant="info" size="sm">ONLINE 24/7</Badge>
+          </div>
+
+          {/* AI Chat Box */}
+          <div className="bg-zinc-950/80 border border-zinc-800/90 rounded-2xl p-4 h-64 overflow-y-auto space-y-3 mb-4">
+            {aiMessages.map((msg) => (
+              <div key={msg.id} className={`flex ${msg.sender === "user" ? "justify-end" : "justify-start"}`}>
+                <div
+                  className={`max-w-[85%] rounded-2xl p-3.5 text-xs sm:text-[13px] leading-relaxed ${
+                    msg.sender === "user"
+                      ? "bg-blue-600 text-white rounded-tl-sm font-medium"
+                      : "bg-zinc-900 border border-zinc-800 text-zinc-200 rounded-tr-sm"
+                  }`}
+                >
+                  <p className="whitespace-pre-line leading-6">{msg.text}</p>
+                  {msg.actions && msg.actions.length > 0 && (
+                    <div className="mt-2.5 pt-2 border-t border-zinc-800 flex flex-wrap gap-1.5">
+                      {msg.actions.map((act) => (
+                        <Link
+                          key={act.href}
+                          href={act.href}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-300 text-xs font-bold hover:bg-blue-500/25 transition-all"
+                        >
+                          <span>{act.label}</span>
+                          <ArrowRight size={11} className="rotate-180" />
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+            {aiLoading && (
+              <div className="flex justify-start">
+                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl px-4 py-2 text-xs text-zinc-400 flex items-center gap-2">
+                  <span>در حال تحلیل و نگارش پاسخ...</span>
+                </div>
+              </div>
+            )}
+            <div ref={aiEndRef} />
+          </div>
+
+          {/* AI Input Form */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAiSend();
+            }}
+            className="flex items-center gap-2"
           >
-            <span className="text-sm text-text-secondary">
-              شما با نقش <strong className="text-text">پشتیبان</strong> وارد شده‌اید. برای پاسخگویی به تیکت‌ها وارد میز کار شوید.
-            </span>
-            <span className="shrink-0 rounded-xl bg-accent px-4 py-2 text-xs font-medium text-white">
-              ورود به میز کار
-            </span>
-          </Link>
-        )}
-        {/* Contact channels */}
+            <input
+              type="text"
+              value={aiInput}
+              onChange={(e) => setAiInput(e.target.value)}
+              placeholder="سوال یا مشکل خود را مطرح کنید (مثلاً: پکیج روشن نمیشه، چطور ثبت سفارش کنم؟)..."
+              className="flex-1 bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-blue-500 transition-colors"
+            />
+            <Button type="submit" size="md" disabled={!aiInput.trim() || aiLoading} className="cta-shine bg-blue-600 hover:bg-blue-500 font-bold rounded-2xl px-5">
+              <Send size={15} className="ml-1" />
+              ارسال
+            </Button>
+          </form>
+        </div>
+
+        {/* 2. Direct Channels */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <a href="tel:02112345678" className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all">
-            <Phone size={24} className="text-accent mb-3" />
-            <h3 className="font-bold text-sm mb-1">تماس تلفنی</h3>
-            <p className="text-xs text-text-muted" dir="ltr">021-12345678</p>
+          <a href="tel:02112345678" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift block">
+            <Phone size={22} className="text-blue-400 mb-3" />
+            <h3 className="font-bold text-sm text-white mb-1">تماس تلفنی با کارشناسان</h3>
+            <p className="text-xs text-zinc-400 font-mono" dir="ltr">021-12345678</p>
           </a>
-          <a href="mailto:support@karixo.ir" className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all">
-            <Mail size={24} className="text-success mb-3" />
-            <h3 className="font-bold text-sm mb-1">ایمیل</h3>
-            <p className="text-xs text-text-muted" dir="ltr">support@karixo.ir</p>
+          <a href="mailto:support@karixo.ir" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift block">
+            <Mail size={22} className="text-emerald-400 mb-3" />
+            <h3 className="font-bold text-sm text-white mb-1">مکاتبه رسمی ایمیل</h3>
+            <p className="text-xs text-zinc-400 font-mono" dir="ltr">support@karixo.ir</p>
           </a>
-          <Link href="/faq" className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all">
-            <HelpCircle size={24} className="text-warning mb-3" />
-            <h3 className="font-bold text-sm mb-1">سوالات متداول</h3>
-            <p className="text-xs text-text-muted">پاسخ به رایج‌ترین سوالات</p>
+          <Link href="/faq" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift block">
+            <HelpCircle size={22} className="text-amber-400 mb-3" />
+            <h3 className="font-bold text-sm text-white mb-1">سوالات متداول (FAQ)</h3>
+            <p className="text-xs text-zinc-400">پاسخ به سوالات پرتکرار کاربران</p>
           </Link>
         </div>
 
-        {/* Tickets */}
+        {/* 3. Formal Support Tickets List */}
         <div>
-          <h2 className="font-bold text-lg mb-4 flex items-center gap-2">
-            <MessageCircle size={20} />
-            تیکت‌های شما
+          <h2 className="font-bold text-base text-white mb-4 flex items-center gap-2">
+            <MessageCircle size={18} className="text-blue-400" />
+            <span>تیکت‌های رسمی ثبت‌شده شما</span>
           </h2>
+
           {loading ? (
-            <div className="text-center text-text-secondary">در حال بارگذاری...</div>
+            <div className="text-center text-xs text-zinc-500 py-6">در حال بارگذاری تیکت‌ها...</div>
           ) : tickets.length === 0 ? (
-            <EmptyState
-              icon="🎫"
-              title="تیکتی ندارید"
-              description="در صورت نیاز به کمک، تیکت جدید ایجاد کنید"
-              action={<Button onClick={() => setModalOpen(true)}>ایجاد تیکت</Button>}
-            />
+            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
+              <EmptyState
+                icon="🎫"
+                title="تیکت فعالی ندارید"
+                description="در صورت نیاز به پیگیری رسمی توسط کارشناسان، تیکت جدید ثبت کنید."
+                action={<Button size="sm" onClick={() => setModalOpen(true)} className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl mt-3">ایجاد تیکت جدید</Button>}
+              />
+            </div>
           ) : (
             <div className="space-y-3">
               {tickets.map((t) => {
@@ -157,16 +304,16 @@ export default function SupportPage() {
                   <Link
                     key={t.id}
                     href={`/support/${t.id}`}
-                    className="block bg-surface border border-border rounded-2xl p-4 hover:border-border-light transition-all"
+                    className="block bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 sm:p-5 hover:border-blue-500/40 transition-all card-lift"
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1">
-                          <span className="font-mono text-xs text-text-muted">{t.id}</span>
+                          <span className="text-xs font-mono text-zinc-500">{String(t.id).slice(0, 8)}</span>
                           <Badge variant={status.variant} size="sm">{status.label}</Badge>
                         </div>
-                        <h3 className="font-bold text-sm truncate">{t.subject}</h3>
-                        <p className="text-xs text-text-muted mt-1">
+                        <h3 className="font-bold text-sm text-white truncate">{t.subject}</h3>
+                        <p className="text-xs text-zinc-400 mt-1 font-mono">
                           {formatJalaliDate(t.createdAt)}
                         </p>
                       </div>
@@ -177,36 +324,43 @@ export default function SupportPage() {
             </div>
           )}
         </div>
-      </div>
+      </main>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="ایجاد تیکت جدید">
-        <div className="space-y-4">
+      {/* New Ticket Modal */}
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="ایجاد تیکت رسمی پشتیبانی" size="md">
+        <div className="space-y-4 py-2">
           <Input
-            label="موضوع"
+            label="موضوع تیکت"
             value={form.subject}
             onChange={(e) => setForm({ ...form, subject: e.target.value })}
-            placeholder="موضوع تیکت..."
+            placeholder="عنوان درخواست..."
             required
+            className="bg-zinc-950"
           />
           <SearchPicker
             options={CATEGORIES}
             value={form.category}
             onChange={(opt) => setForm({ ...form, category: opt?.id || "" })}
-            label="دسته‌بندی"
-            placeholder="انتخاب دسته"
+            label="دسته‌بندی موضوع"
+            placeholder="انتخاب دسته..."
             required
           />
           <Textarea
-            label="توضیحات"
+            label="شرح کامل مشکل یا درخواست"
             value={form.description}
             onChange={(e) => setForm({ ...form, description: e.target.value })}
             rows={5}
-            placeholder="مشکل خود را با جزئیات شرح دهید..."
+            placeholder="شرح جزئیات..."
             required
+            className="bg-zinc-950"
           />
-          <div className="flex gap-2">
-            <Button className="flex-1" onClick={create} loading={creating}>ارسال</Button>
-            <Button variant="secondary" onClick={() => setModalOpen(false)}>انصراف</Button>
+          <div className="flex gap-2 pt-2">
+            <Button className="flex-1 bg-blue-600 hover:bg-blue-500 font-bold rounded-xl text-xs" onClick={create} loading={creating}>
+              ثبت و ارسال تیکت
+            </Button>
+            <Button variant="outline" className="border-zinc-800 text-xs rounded-xl" onClick={() => setModalOpen(false)}>
+              انصراف
+            </Button>
           </div>
         </div>
       </Modal>

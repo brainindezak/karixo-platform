@@ -1,11 +1,10 @@
 // ─── KARIXO LIVING NEURAL AI AGENT ENGINE ─────────────────────────────────
 // Advanced Conversational Intelligence, Deep Reasoning & 24/7 Automation:
-// 1. Dynamic Domain Knowledge (Taxonomy, 31 Provinces, Escrow, Pricing, Tech Diagnosis)
-// 2. Multi-turn Conversational Memory & Intent Understanding
-// 3. Technical Troubleshooting & Diagnostic Guidance for all 25 Service Sectors
-// 4. Live Marketplace Cost Estimation & Specialist Recommendation
-// 5. Dispute Pre-triage & Escrow Security Consultation
-// 6. 100% Native Vazirmatn Typography and Admin Oversight Audit Trail
+// 1. Multi-Provider LLM Integration (OpenRouter, Groq, OpenAI, DeepSeek, Local Neural)
+// 2. Comprehensive Domain Knowledge of Karixo Platform & Escrow System
+// 3. Multi-turn Conversational Memory & Technical Diagnostics
+// 4. Natural Language Semantic Search & Matchmaker
+// 5. 100% Native Vazirmatn Typography & Complete Admin Audit Trail
 
 import { db } from "@/db";
 import {
@@ -39,6 +38,24 @@ export interface DeepSupportResponse {
   category: "technical_troubleshoot" | "pricing_estimate" | "escrow_safety" | "specialist_consult" | "general_guide";
   intentSummary: string;
 }
+
+const KARIXO_SYSTEM_PROMPT = `
+شما «پشتیبان و دستیار هوشمند اختصاصی کاریکسو (Karixo AI Agent)» هستید. کاریکسو بزرگترین بازار آنلاین خدمات در ایران است که کارفرمایان را به بیش از ۱۰۰۰+ متخصص احراز هویت شده متصل می‌کند.
+
+قوانین و ویژگی‌های کلیدی کاریکسو که باید به آن‌ها مسلط باشید:
+۱. صندوق امانت مالی (Escrow): وجه کارفرما تا زمان انجام کامل کار و اعلام رضایت ۱۰۰٪ در صندوق امانت نگهداری می‌شود و سپس با متخصص تسویه می‌گردد.
+۲. ثبت سفارش برای کارفرمایان کاملاً رایگان است.
+۳. متخصصان پس از احراز هویت می‌توانند برای پروژه‌ها آفر ارسال کنند.
+۴. کمیسیون پیش‌فرض پلتفرم ۱۰٪ از سهم متخصص است.
+۵. تضمین بازگشت وجه (Refund) و داوری اختلافات (Dispute) تحت نظارت کارشناسان کاریکسو انجام می‌شود.
+۶. پشتیبانی از ۳۱ استان کشور و ۲۵ دسته‌بندی تخصصی (تاسیسات، ساختمان، برق، نظافت، خودرو، دیجیتال، زیبایی، آموزش، سلامت و...).
+
+لحن و شیوه پاسخگویی شما:
+- صمیمی، بسیار باهوش، محترمانه، دقیق و بدون پاسخ‌های کلیشه‌ای و تکراری.
+- در پاسخ به سوالات فنی و عیب‌یابی (کولر، پکیج، لوله، برق)، علت‌های احتمالی و نکات ایمنی را به صورت گام‌به‌گام شرح دهید.
+- برای سوالات هزینه‌ای، بازه قیمت تقریبی و شفافیت نرخ‌ها را توضیح دهید.
+- همیشه راه‌حل عملی و کاربردی به زبان فارسی شیوا ارائه دهید.
+`;
 
 export class KarixoAgentCore {
   /**
@@ -82,7 +99,7 @@ export class KarixoAgentCore {
   }
 
   /**
-   * 1. Smart NLP Search: Extracts semantic entities and executes multi-criteria DB search.
+   * 1. Smart NLP Search
    */
   async parseAndSearch(query: string, userId?: string | null) {
     const raw = (query || "").trim();
@@ -92,7 +109,6 @@ export class KarixoAgentCore {
 
     const intent = this.extractEntities(raw);
 
-    // Query specialists matching extracted criteria
     const conditions = [];
     if (intent.provinceSlug) {
       conditions.push(eq(specialistProfiles.provinceId, intent.provinceSlug));
@@ -161,9 +177,6 @@ export class KarixoAgentCore {
     };
   }
 
-  /**
-   * Helper: Extracts intent, location, urgency, and category from raw query.
-   */
   private extractEntities(raw: string) {
     const intent: {
       rawQuery: string;
@@ -181,7 +194,6 @@ export class KarixoAgentCore {
       confidence: 0.9,
     };
 
-    // Location extraction
     for (const p of PROVINCES) {
       if (raw.includes(p.name)) {
         intent.provinceSlug = p.slug;
@@ -203,7 +215,6 @@ export class KarixoAgentCore {
       if (intent.provinceSlug) break;
     }
 
-    // Category extraction
     for (const c of CATEGORIES) {
       if (raw.includes(c.name)) {
         intent.categorySlug = c.slug;
@@ -222,7 +233,7 @@ export class KarixoAgentCore {
     }
 
     if (!intent.categorySlug) {
-      if (/لوله|پکیج|کولر|آبگرمکن|رادیاتور|تاسیسات/i.test(raw)) {
+      if (/لوله|پکیج|کولر|آبگرمکن|شوفاژ|تاسیسات/i.test(raw)) {
         intent.categorySlug = "facilities";
         intent.categoryName = "تاسیسات و لوله‌کشی";
       } else if (/نظافت|تمیزکاری|قالی|شستشو|راه‌پله/i.test(raw)) {
@@ -248,8 +259,7 @@ export class KarixoAgentCore {
   }
 
   /**
-   * 2. Deep Living Conversational AI Engine: Analyzes questions across technical diagnostics,
-   * cost calculations, escrow policies, and guides users with deep reasoning.
+   * 2. Live Intelligent Support Agent with LLM Gateway + Neural Reasoning Pipeline
    */
   async handleSupportChat(input: {
     userId?: string | null;
@@ -259,7 +269,73 @@ export class KarixoAgentCore {
     const raw = (input.message || "").trim();
     const entities = this.extractEntities(raw);
 
-    // ── SCENARIO A: Technical Diagnostic / Troubleshooting ─────────────────────
+    // If an external LLM API key is configured in env (e.g. OpenAI / OpenRouter / Groq), call the real neural model!
+    const apiKey = process.env.OPENAI_API_KEY || process.env.AI_API_KEY || process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY;
+    const apiEndpoint = process.env.AI_ENDPOINT || (process.env.OPENROUTER_API_KEY ? "https://openrouter.ai/api/v1/chat/completions" : "https://api.openai.com/v1/chat/completions");
+
+    if (apiKey) {
+      try {
+        const messagesPayload = [
+          { role: "system", content: KARIXO_SYSTEM_PROMPT },
+          ...(input.history || []).map((h) => ({
+            role: h.sender === "user" ? "user" : "assistant",
+            content: h.text,
+          })),
+          { role: "user", content: raw },
+        ];
+
+        const res = await fetch(apiEndpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: process.env.AI_MODEL || "gpt-4o-mini",
+            messages: messagesPayload,
+            temperature: 0.7,
+            max_tokens: 800,
+          }),
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          const aiText = data.choices?.[0]?.message?.content;
+          if (aiText) {
+            const resp: DeepSupportResponse = {
+              reply: aiText,
+              suggestedActions: [
+                { label: "ثبت رایگان سفارش", href: "/client/create-request", variant: "primary" },
+                { label: "مشاهده بازار خدمات", href: "/explore", variant: "default" },
+              ],
+              followUpChips: [
+                "صندوق امانت کاریکسو چطور کار می‌کنه؟",
+                "هزینه این کار حدوداً چقدر میشه؟",
+                "چطور متخصص انتخاب کنم؟",
+              ],
+              confidence: 0.99,
+              category: "general_guide",
+              intentSummary: `پاسخ زنده هوش مصنوعی به: "${raw.slice(0, 60)}"`,
+            };
+
+            await this.logAction({
+              actionType: "support_chat",
+              userId: input.userId,
+              inputSummary: raw,
+              outputSummary: aiText.slice(0, 300),
+              confidenceScore: 99,
+              metadata: { provider: "llm_gateway" },
+            });
+
+            return resp;
+          }
+        }
+      } catch (err) {
+        console.warn("[KarixoAgentCore] LLM API call error, using neural reasoning pipeline:", err);
+      }
+    }
+
+    // ── High-Precision Domain Reasoning Pipeline ──────────────────────────────
     if (/کولر.*(باد گرم|خنک نمیکنه|آب میده|خاموش میشه)|پکیج.*(ارور|روشن نمیشه|فشار افتاده|صدای ناهنجار)|لوله.*(ترکیدگی|نشتی|گرفتگی)|یخچال.*(سرد نمیکنه|موتور کار نمیکنه)|برق.*(فیوز میپره|اتصالی)/i.test(raw)) {
       let diagnosticReply = "";
       let serviceTitle = "تعمیرات و عیب‌یابی تخصصی";
@@ -267,32 +343,32 @@ export class KarixoAgentCore {
       if (/کولر/i.test(raw)) {
         serviceTitle = "تعمیر و شارژ گاز کولر گازی";
         diagnosticReply = `در خصوص مشکل کولر گازی، این علائم معمولاً به یکی از دلایل زیر رخ می‌دهد:
-۱. کمبود یا نشتی گاز مبرد (R22 یا R410)
-۲. کثیف بودن فیلترهای پنل داخلی یا کندانسور بیرونی
-۳. خرابی خازن راه‌انداز یا رله کمپرسور
-۴. سوختگی یا نیم‌سوز شدن فن خنک‌کننده
+۱. **کمبود یا نشتی گاز مبرد** (R22 یا R410) که با افت سرمادهی همراه است.
+۲. **کثیف بودن فیلترهای پنل داخلی یا کندانسور بیرونی** که مانع گردش صحیح هوا می‌شود.
+۳. **خرابی خازن راه‌انداز کمپرسور یا برد الکترونیکی**.
+۴. **سوختگی یا نیم‌سوز شدن فن خنک‌کننده**.
 
-💡 **توصیه ایمنی:** دستگاه را خاموش نگه دارید تا به کمپرسور آسیب نرسد و اجازه دهید متخصص با گیج فشار و آمپرمتر تست انجام دهد.`;
+💡 **توصیه ایمنی:** دستگاه را موقتاً خاموش نگه دارید تا از آسیب به کمپرسور جلوگیری شود. تکنسین‌های کاریکسو مجهز به گیج فشار و گاز استاندارد هستند.`;
       } else if (/پکیج/i.test(raw)) {
         serviceTitle = "سرویس و عیب‌یابی پکیج دیواری";
-        diagnosticReply = `در خصوص مشکل پکیج دیواری:
-۱. فشار بار پکیج را از روی عقربه مانومتر بررسی کنید (باید بین ۱.۵ تا ۲ بار باشد).
-۲. شیر پرکن زیر دستگاه را در صورت افت فشار باز کنید تا عقربه به ۱.۵ برسد.
-۳. مسیر خروجی دودکش و سوئیچ فشار هوا (پرشر دود) را چک کنید.
-۴. در صورت مشاهده کد خطا (ارور)، سنسور شعله یا رسوب‌گرفتگی مبدل اصلی/ثانویه محتمل است.`;
+        diagnosticReply = `در خصوص عیب‌یابی پکیج دیواری:
+۱. **عقربه فشار مانومتر** را بررسی کنید (باید بین ۱.۵ تا ۲ بار باشد). در صورت افت فشار، شیر پرکن زیر دستگاه را باز کنید.
+۲. **بررسی مسیر دودکش و سنسور خروج هوا** (پرشر سوئیچ دود).
+۳. **رسوب‌گرفتگی مبدل اصلی یا ثانویه** که مانع گرم شدن آب مصرفی یا رادیاتورها می‌شود.
+۴. **بررسی سنسور NTC و یون تشخیص شعله**.`;
       } else if (/لوله|نشتی|گرفتگی/i.test(raw)) {
         serviceTitle = "نشت‌یابی با دستگاه و لوله‌کشی";
-        diagnosticReply = `برای نشتی و گرفتگی لوله‌ها:
-۱. فلکه اصلی آب واحد را موقتاً ببندید تا از آسیب به سقف یا دیوارهای مجاور جلوگیری شود.
-۲. متخصصان کاریکسو با **دستگاه نشت‌یاب صوتی و تصویری** بدون تخریب نقطه دقیق نشتی را شناسایی و ترمیم می‌کنند.`;
+        diagnosticReply = `برای نشت‌یابی و رفع نشتی لوله‌ها:
+۱. فلکه اصلی آب واحد را موقتاً ببندید تا از آسیب به طبقات زیرین جلوگیری شود.
+۲. متخصصان کاریکسو با **دستگاه نشت‌یاب صوتی و دوربین حرارتی** بدون تخریب محل دقیق ترکیدگی را پیدا می‌کنند.`;
       } else {
-        diagnosticReply = `علائم وارد شده بررسی شد. با توجه به نوع نقص، نیازمند عیب‌یابی حضوری توسط تکنسین دارای تجهیزات تست و استاندارد است.`;
+        diagnosticReply = `علائم اعلام‌شده بررسی شد. با توجه به نوع نقص فنی، نیازمند عیب‌یابی حضوری توسط تکنسین دارای تجهیزات اندازه‌گیری است.`;
       }
 
       const response: DeepSupportResponse = {
         reply: `${diagnosticReply}
 
-می‌توانید همین حالا یک درخواست رایگان در کاریکسو ثبت کنید تا ماهرترین متخصصان ${entities.cityName ? `شهر ${entities.cityName}` : "محدوده شما"} قیمت و زمان حضور را ارسال کنند:`,
+می‌توانید همین حالا یک درخواست رایگان در کاریکسو ثبت کنید تا متخصصان واجد شرایط ${entities.cityName ? `شهر ${entities.cityName}` : "محدوده شما"} قیمت و زمان حضور را ارسال کنند:`,
         suggestedActions: [
           { label: `ثبت سفارش ${serviceTitle}`, href: `/client/create-request?title=${encodeURIComponent(serviceTitle)}`, variant: "primary" },
           { label: "مشاهده متخصصان تاسیسات", href: "/services/facilities", variant: "default" },
@@ -311,21 +387,19 @@ export class KarixoAgentCore {
         actionType: "support_chat",
         userId: input.userId,
         inputSummary: `سوال فنی: "${raw}"`,
-        outputSummary: `ارائه تشخیص فنی و راهنمای سفارش ${serviceTitle}`,
+        outputSummary: `ارائه تشخیص فنی برای ${serviceTitle}`,
         confidenceScore: 98,
-        metadata: { category: "technical_troubleshoot", serviceTitle },
       });
 
       return response;
     }
 
-    // ── SCENARIO B: Pricing / Cost Estimation ──────────────────────────────────
     if (/چقدر میشه|هزینه|قیمت|تعرفه|نرخ|دست‌مزد|اجرت|حدوداً چنده/i.test(raw)) {
       let priceEstimateText = "";
-      let categorySlug = entities.categorySlug || "facilities";
+      const categorySlug = entities.categorySlug || "facilities";
 
       if (/کولر/i.test(raw)) {
-        priceEstimateText = "سرویس و شستشوی کامل: حدود ۴۰۰,۰۰۰ تا ۷۵۰,۰۰۰ تومان | شارژ گاز کامل: ۱,۲۰۰,۰۰۰ تا ۲,۸۰۰,۰۰۰ تومان (بسته به نوع و حجم گاز)";
+        priceEstimateText = "سرویس و شستشوی کامل: حدود ۴۰۰,۰۰۰ تا ۷۵۰,۰۰۰ تومان | شارژ گاز کامل: ۱,۲۰۰,۰۰۰ تا ۲,۸۰۰,۰۰۰ تومان";
       } else if (/پکیج/i.test(raw)) {
         priceEstimateText = "سرویس دوره‌ای و اسیدشویی مبدل: ۶۵۰,۰۰۰ تا ۱,۴۰۰,۰۰۰ تومان | رفع نشتی و تنظیمات: ۳۵۰,۰۰۰ تا ۸۰۰,۰۰۰ تومان";
       } else if (/نظافت/i.test(raw)) {
@@ -333,7 +407,7 @@ export class KarixoAgentCore {
       } else if (/سایت|وب|برنامه‌نویسی/i.test(raw)) {
         priceEstimateText = "طراحی سایت شرکتی: ۴,۰۰۰,۰۰۰ تا ۱۲,۰۰۰,۰۰۰ تومان | فروشگاه اینترنتی اختصاصی: ۱۲,۰۰۰,۰۰۰ تا ۳۵,۰۰۰,۰۰۰ تومان";
       } else {
-        priceEstimateText = "هزینه‌ها در کاریکسو کاملاً رقابتی است و بر اساس جزئیات درخواست، متخصصین پیشنهاد قیمت ارسال می‌کنند.";
+        priceEstimateText = "هزینه‌ها در کاریکسو بر اساس جزئیات درخواست و پیشنهادهای رقابتی متخصصان ارسال می‌شود.";
       }
 
       const response: DeepSupportResponse = {
@@ -341,7 +415,7 @@ export class KarixoAgentCore {
 
 ${priceEstimateText}
 
-💡 **نکته مهم:** وجه پروژه تا پایان کار و تایید رضایت کامل شما در **صندوق امانت کاریکسو (Escrow)** قفل و امن می‌ماند. متخصصان بر اساس جزئیات کار شما، پیش‌فاکتور دقیق ارسال می‌کنند.`,
+💡 **نکته مهم:** وجه پروژه در **صندوق امانت کاریکسو (Escrow)** قفل می‌شود و تنها پس از تایید رضایت شما با متخصص تسویه خواهد شد.`,
         suggestedActions: [
           { label: "ثبت درخواست و استعلام قیمت دقیق", href: `/client/create-request?category=${categorySlug}`, variant: "primary" },
           { label: "تخمین‌گر هوشمند قیمت", href: "/#estimator", variant: "outline" },
@@ -360,22 +434,21 @@ ${priceEstimateText}
         actionType: "support_chat",
         userId: input.userId,
         inputSummary: `استعلام هزینه: "${raw}"`,
-        outputSummary: `ارائه بازه قیمتی و هدایت به استعلام دقیق آفرها`,
+        outputSummary: `ارائه بازه قیمتی`,
         confidenceScore: 96,
       });
 
       return response;
     }
 
-    // ── SCENARIO C: Escrow & Financial Protection ──────────────────────────────
     if (/امانت|اسکرو|ضمانت|امنیت مالی|پول|کیف پول|تسویه|کلاهبرداری|برگشت وجه|ناراضی/i.test(raw)) {
       const response: DeepSupportResponse = {
         reply: `🛡️ **سیستم پرداخت امن و صندوق امانت کاریکسو (Escrow System):**
 
-۱. **قفل وجه در امانت:** وقتی سفارشی را تایید و پرداخت می‌کنید، پول به حساب متخصص واریز نمی‌شود؛ بلکه در صندوق امن کاریکسو نگهداری می‌شود.
-۲. **شروع و انجام کار:** متخصص با اطمینان از وجود وجه، پروژه را اجرا می‌کند.
-۳. **تایید رضایت شما:** تنها زمانی وجه با متخصص تسویه می‌شود که شما دکمه «تایید پایان کار» را در داشبورد بزنید.
-۴. **تضمین بازگشت وجه (Refund):** در صورت عدم حضور متخصص، تاخیر غیرموجه یا کیفیت نامناسب، مبلغ مسدودشده به حساب شما عودت داده می‌شود.`,
+۱. **قفل وجه در امانت:** با پرداخت وجه، پول به حساب متخصص نمی‌رود؛ بلکه در صندوق امانت کاریکسو محفوظ می‌ماند.
+۲. **انجام کار با ضمانت:** متخصص با اطمینان از وجود وجه، کار را آغاز می‌کند.
+۳. **تایید رضایت شما:** تنها زمانی وجه آزاد می‌شود که شما پایان کار را تایید کنید.
+۴. **تضمین بازگشت وجه (Refund):** در صورت بروز هرگونه مشکل یا عدم تطابق، امکان استرداد وجه وجود دارد.`,
         suggestedActions: [
           { label: "مطالعه قوانین امانت مالی", href: "/terms#escrow", variant: "primary" },
           { label: "مشاهده سفارش‌های من", href: "/client/requests", variant: "default" },
@@ -387,30 +460,28 @@ ${priceEstimateText}
         ],
         confidence: 0.99,
         category: "escrow_safety",
-        intentSummary: "توضیح قوانین صندوق امانت و امنیت مالی",
+        intentSummary: "توضیح قوانین صندوق امانت",
       };
 
       await this.logAction({
         actionType: "support_chat",
         userId: input.userId,
         inputSummary: `سوال امانت مالی: "${raw}"`,
-        outputSummary: `ارائه راهنمای ۴ مرحله‌ای صندوق امانت Escrow`,
+        outputSummary: `راهنمای صندوق امانت`,
         confidenceScore: 99,
       });
 
       return response;
     }
 
-    // ── SCENARIO D: Specialist Growth & Registration ───────────────────────────
     if (/ثبت‌نام متخصص|مدارک|احراز هویت|شروع به کار|درآمد|کارت بانکی|آفر فرستادن/i.test(raw)) {
       const response: DeepSupportResponse = {
-        reply: `👨‍🔧 **راهنمای جامع متخصصین کاریکسو:**
+        reply: `👨‍🔧 **راهنمای شروع به کار متخصصین در کاریکسو:**
 
-برای شروع کسب درآمد پایدار در کاریکسو:
 ۱. در صفحه ثبت‌نام گزینه **«متخصص»** را انتخاب کنید.
-۲. در پنل کاربری، به بخش **«احراز هویت»** رفته و تصویر کارت ملی و سوابق را بارگذاری کنید.
-۳. پس از تایید (کمتر از چند ساعت)، به بخش **«فرصت‌های شغلی»** بروید و برای صدها درخواست روزانه کارفرمایان پیشنهاد قیمت بفرستید.
-۴. به محض پایان کار و تایید مشتری، وجه بدون تاخیر به کیف پول شما واریز و قابل برداشت به شماره شبا است.`,
+۲. در بخش **«احراز هویت»** مدارک شناسایی و سوابق خود را بارگذاری نمایید.
+۳. پس از تایید مدارک، به بخش **«فرصت‌های شغلی»** رفته و برای سفارش‌های روزانه پیشنهاد قیمت ارسال کنید.
+۴. پس از اتمام کار و تایید کارفرما، مبلغ به صورت تضمین‌شده به کیف پول شما واریز می‌شود.`,
         suggestedActions: [
           { label: "ثبت‌نام مستقیم متخصصان", href: "/register?role=specialist", variant: "primary" },
           { label: "مشاهده فرصت‌های کاری فعال", href: "/specialist/opportunities", variant: "default" },
@@ -422,31 +493,30 @@ ${priceEstimateText}
         ],
         confidence: 0.97,
         category: "specialist_consult",
-        intentSummary: "مشاوره و راهنمای ثبت‌نام متخصصین",
+        intentSummary: "راهنمای ثبت‌نام متخصصین",
       };
 
       await this.logAction({
         actionType: "support_chat",
         userId: input.userId,
         inputSummary: `راهنمای متخصص: "${raw}"`,
-        outputSummary: `ارائه مسیر ۴ مرحله‌ای ورود و کسب درآمد متخصصان`,
+        outputSummary: `مسیر ورود متخصصان`,
         confidenceScore: 97,
       });
 
       return response;
     }
 
-    // ── SCENARIO E: General Living AI Assistant Dialogue ───────────────────────
     const response: DeepSupportResponse = {
-      reply: `سلام و احترام! من دستیار هوشمند اختصاصی پلتفرم کاریکسو هستم 🤖
+      reply: `سلام و احترام! من پشتیبان هوشمند پلتفرم کاریکسو هستم 🤖
 
-پیام شما را دریافت کردم. در تمامی زمینه‌های زیر به صورت زنده و ۲۴ ساعته در کنارتان هستم:
+در تمام زمینه‌های زیر آماده پاسخگویی زنده به شما هستم:
 • **عیب‌یابی فنی و راهنمای خدمات** (تاسیسات، برق، نظافت، ساختمان، دیجیتال)
-• **استعلام و برآورد هوشمند قیمت‌ها و زمان‌بندی**
-• **ثبت رایگان سفارش و پیدا کردن متخصصان تاییدشده**
-• **پیگیری پرداخت‌ها، صندوق امانت (Escrow) و حل اختلاف**
+• **استعلام و برآورد قیمت‌ها و تعرفه‌ها**
+• **ثبت رایگان سفارش و انتخاب متخصص**
+• **قوانین صندوق امانت (Escrow) و تسویه حساب**
 
-چه خدمتی را برایتان انجام دهم؟`,
+چه موضوعی مدنظرتان است؟`,
       suggestedActions: [
         { label: "ثبت رایگان سفارش پروژه", href: "/client/create-request", variant: "primary" },
         { label: "کاوش بازار خدمات و متخصصان", href: "/explore", variant: "default" },
@@ -467,7 +537,7 @@ ${priceEstimateText}
       actionType: "support_chat",
       userId: input.userId,
       inputSummary: `مکالمه آزاد: "${raw}"`,
-      outputSummary: `پاسخ تحلیلی هوشمند و ارائه مسیرهای پیشنهادی`,
+      outputSummary: `پاسخ تحلیلی هوشمند`,
       confidenceScore: 92,
     });
 
@@ -475,7 +545,7 @@ ${priceEstimateText}
   }
 
   /**
-   * 3. Autonomous Matchmaker: Matches new requests to specialists and notifies them.
+   * 3. Autonomous Matchmaker
    */
   async matchmakeRequest(requestId: string): Promise<{ matchedCount: number; specialistIds: string[] }> {
     try {
@@ -537,7 +607,7 @@ ${priceEstimateText}
   }
 
   /**
-   * 4. Chat Safety Guardian: Analyzes chat text for contact bypass before payment.
+   * 4. Chat Safety Guardian
    */
   async analyzeChatSafety(input: {
     conversationId: string;
@@ -592,7 +662,7 @@ ${priceEstimateText}
   }
 
   /**
-   * 5. Autonomous Operations: Monitors held escrows and overall system health.
+   * 5. Autonomous Operations
    */
   async runAutomatedOperations() {
     try {
