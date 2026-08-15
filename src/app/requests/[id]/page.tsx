@@ -13,6 +13,9 @@ import {
   CheckCircle,
   Briefcase,
   Calendar,
+  Sparkles,
+  ShieldCheck,
+  DollarSign,
 } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
@@ -23,7 +26,7 @@ import { Textarea } from "@/components/ui/Textarea";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
-import { formatRelativeTime, formatJalaliDate } from "@/core/utils/jalali";
+import { formatRelativeTime, formatJalaliDate, formatToman } from "@/core/utils/jalali";
 
 interface PublicRequest {
   id: string;
@@ -75,9 +78,6 @@ export default function PublicRequestDetailPage({ params }: { params: Promise<{ 
       .finally(() => setLoading(false));
   }, [id]);
 
-  // Owner detection: the public API never returns userId, so ownership is
-  // confirmed by calling the private request API (returns 200 only for the
-  // owner). Non-owners get 403 → isOwner stays false.
   const [isOwner, setIsOwner] = useState(false);
   useEffect(() => {
     if (!isAuthenticated || user?.role !== "client") return;
@@ -86,6 +86,7 @@ export default function PublicRequestDetailPage({ params }: { params: Promise<{ 
       .then(setIsOwner)
       .catch(() => setIsOwner(false));
   }, [id, isAuthenticated, user?.role]);
+
   const canOffer =
     isAuthenticated && user?.role === "specialist" && request?.status === "waiting_for_offers";
 
@@ -123,9 +124,9 @@ export default function PublicRequestDetailPage({ params }: { params: Promise<{ 
 
   if (loading) {
     return (
-      <div className="min-h-screen flex flex-col">
+      <div className="min-h-screen flex flex-col bg-[#050507] text-white">
         <Navbar />
-        <div className="flex-1 flex items-center justify-center text-text-secondary">در حال بارگذاری...</div>
+        <div className="flex-1 flex items-center justify-center text-zinc-400 text-xs">در حال بارگذاری اطلاعات پروژه...</div>
         <Footer />
       </div>
     );
@@ -133,13 +134,13 @@ export default function PublicRequestDetailPage({ params }: { params: Promise<{ 
 
   if (notFound || !request) {
     return (
-      <div className="min-h-screen flex flex-col">
+      <div className="min-h-screen flex flex-col bg-[#050507] text-white">
         <Navbar />
         <div className="flex-1 flex items-center justify-center flex-col gap-4">
-          <AlertCircle size={48} className="text-text-muted" aria-hidden="true" />
-          <p className="text-text-secondary">درخواست یافت نشد یا دیگر در بازار فعال نیست</p>
+          <AlertCircle size={48} className="text-zinc-600" aria-hidden="true" />
+          <p className="text-zinc-400">درخواست مورد نظر یافت نشد یا در بازار فعال نیست</p>
           <Link href="/explore">
-            <Button>بازگشت به بازار</Button>
+            <Button variant="outline" className="border-zinc-800">بازگشت به بازار</Button>
           </Link>
         </div>
         <Footer />
@@ -148,54 +149,55 @@ export default function PublicRequestDetailPage({ params }: { params: Promise<{ 
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-[#050507] text-white font-sans">
       <ToastContainer />
       <Navbar />
 
       <main className="flex-1 max-w-5xl mx-auto px-4 sm:px-6 py-8 w-full">
-        <Link href="/explore" className="inline-flex items-center gap-2 text-sm text-text-secondary hover:text-text mb-6">
+        <Link href="/explore" className="inline-flex items-center gap-2 text-xs text-zinc-400 hover:text-white mb-6 transition-colors">
           <ArrowRight size={16} aria-hidden="true" />
-          بازگشت به بازار
+          <span>بازگشت به کاوش بازار</span>
         </Link>
 
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6">
           {/* Main column */}
           <div className="space-y-6">
             {/* Header */}
-            <div className="bg-surface border border-border rounded-3xl p-6">
-              <div className="flex items-center gap-2 flex-wrap mb-3">
-                {request.categoryName && <Badge variant="info">{request.categoryName}</Badge>}
-                {request.isUrgent && <Badge variant="danger">فوری</Badge>}
-                <Badge variant={request.status === "offers_received" ? "success" : "warning"}>
+            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8">
+              <div className="flex items-center gap-2 flex-wrap mb-3 text-xs">
+                {request.categoryName && <Badge variant="info" size="sm">{request.categoryName}</Badge>}
+                {request.isUrgent && <Badge variant="danger" size="sm">فوری</Badge>}
+                <Badge variant={request.status === "offers_received" ? "success" : "warning"} size="sm">
                   {request.status === "offers_received" ? "دریافت پیشنهاد" : "در انتظار پیشنهاد"}
                 </Badge>
               </div>
-              <h1 className="text-2xl sm:text-3xl font-black mb-4">{request.title}</h1>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-border text-sm">
-                <div className="flex items-center gap-2 text-text-muted">
-                  <MapPin size={15} aria-hidden="true" />
-                  {request.cityName ?? request.provinceName ?? "—"}
+              <h1 className="text-2xl sm:text-3xl font-black text-white mb-4 leading-tight">{request.title}</h1>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-zinc-800/80 text-xs text-zinc-400">
+                <div className="flex items-center gap-1.5">
+                  <MapPin size={14} className="text-blue-400 shrink-0" />
+                  <span>{request.cityName ?? request.provinceName ?? "سراسر کشور"}</span>
                 </div>
-                <div className="flex items-center gap-2 text-text-muted">
-                  <Clock size={15} aria-hidden="true" />
-                  {formatRelativeTime(request.createdAt)}
+                <div className="flex items-center gap-1.5">
+                  <Clock size={14} className="text-amber-400 shrink-0" />
+                  <span>{formatRelativeTime(request.createdAt)}</span>
                 </div>
-                <div className="flex items-center gap-2 text-text-muted">
-                  <FileText size={15} aria-hidden="true" />
-                  {request.offerCount.toLocaleString("fa-IR")} پیشنهاد
+                <div className="flex items-center gap-1.5">
+                  <FileText size={14} className="text-cyan-400 shrink-0" />
+                  <span>{request.offerCount.toLocaleString("fa-IR")} پیشنهاد</span>
                 </div>
-                <div className="flex items-center gap-2 text-text-muted">
-                  <Calendar size={15} aria-hidden="true" />
-                  {request.preferredDate ? formatJalaliDate(request.preferredDate) : "زمان توافقی"}
+                <div className="flex items-center gap-1.5">
+                  <Calendar size={14} className="text-emerald-400 shrink-0" />
+                  <span>{request.preferredDate ? formatJalaliDate(request.preferredDate) : "زمان توافقی"}</span>
                 </div>
               </div>
             </div>
 
             {/* Description */}
-            <div className="bg-surface border border-border rounded-3xl p-6">
-              <h2 className="font-bold mb-3">توضیحات درخواست</h2>
-              <p className="text-sm text-text-secondary leading-relaxed whitespace-pre-line">
+            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-3">
+              <h2 className="font-bold text-sm text-white">شرح و جزئیات درخواست</h2>
+              <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed whitespace-pre-line">
                 {request.description}
               </p>
             </div>
@@ -204,33 +206,38 @@ export default function PublicRequestDetailPage({ params }: { params: Promise<{ 
           {/* Sidebar */}
           <div className="space-y-4">
             {/* Budget */}
-            <div className="bg-surface border border-border rounded-3xl p-5">
-              <div className="text-xs text-text-muted mb-1">بودجه پروژه</div>
-              <div className="text-xl font-black text-accent">{formatBudget(request.budgetMin, request.budgetMax)}</div>
+            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
+              <div className="text-[11px] text-zinc-500 mb-1 font-medium">بازه بودجه پروژه</div>
+              <div className="text-xl font-black text-emerald-400">{formatBudget(request.budgetMin, request.budgetMax)}</div>
+              <div className="mt-3 pt-3 border-t border-zinc-800/80 flex items-center gap-1.5 text-[11px] text-zinc-400">
+                <ShieldCheck size={14} className="text-emerald-400 shrink-0" />
+                <span>تحت پوشش صندوق امانت کاریکسو</span>
+              </div>
             </div>
 
-            {/* Marketplace action */}
+            {/* Specialist Offer Action */}
             {canOffer && (
-              <div className="bg-accent/10 border border-accent/20 rounded-3xl p-5">
+              <div className="bg-blue-950/20 border border-blue-500/30 rounded-3xl p-6">
                 {!offerOpen ? (
                   <>
-                    <h3 className="font-bold mb-1">متخصص هستید؟</h3>
-                    <p className="text-xs text-text-secondary mb-4">برای این درخواست پیشنهاد ارسال کنید</p>
-                    <Button className="w-full" onClick={() => setOfferOpen(true)}>
-                      <Send size={16} aria-hidden="true" />
-                      ارسال پیشنهاد
+                    <h3 className="font-bold text-sm text-white mb-1">متخصص این حوزه هستید؟</h3>
+                    <p className="text-xs text-zinc-400 mb-4 leading-relaxed">پیشنهاد قیمت و زمان‌بندی خود را برای کارفرما بفرستید</p>
+                    <Button className="w-full cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl py-3 text-xs" onClick={() => setOfferOpen(true)}>
+                      <Send size={15} className="ml-1.5" />
+                      ارسال پیشنهاد به کارفرما
                     </Button>
                   </>
                 ) : (
                   <form onSubmit={submitOffer} className="space-y-3">
-                    <h3 className="font-bold">ثبت پیشنهاد</h3>
+                    <h3 className="font-bold text-sm text-white">ثبت پیشنهاد اختصاصی</h3>
                     <Input
-                      label="قیمت (تومان)"
+                      label="قیمت پیشنهادی (تومان)"
                       type="number"
                       value={price}
                       onChange={(e) => setPrice(e.target.value)}
                       dir="ltr"
                       required
+                      className="bg-zinc-950 text-xs"
                     />
                     <Input
                       label="زمان انجام (روز)"
@@ -238,21 +245,23 @@ export default function PublicRequestDetailPage({ params }: { params: Promise<{ 
                       value={days}
                       onChange={(e) => setDays(e.target.value)}
                       dir="ltr"
+                      className="bg-zinc-950 text-xs"
                     />
                     <Textarea
-                      label="توضیحات پیشنهاد"
+                      label="توضیحات و ضمانت کار"
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
-                      rows={4}
+                      rows={3}
                       required
+                      className="bg-zinc-950 text-xs"
                     />
-                    <Button type="submit" className="w-full" loading={submitting}>
-                      تایید و ارسال
+                    <Button type="submit" className="w-full bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl" loading={submitting}>
+                      تایید و ارسال پیشنهاد
                     </Button>
                     <button
                       type="button"
                       onClick={() => setOfferOpen(false)}
-                      className="w-full text-xs text-text-muted hover:text-text"
+                      className="w-full text-xs text-zinc-500 hover:text-zinc-300 cursor-pointer pt-1"
                     >
                       انصراف
                     </button>
@@ -262,27 +271,27 @@ export default function PublicRequestDetailPage({ params }: { params: Promise<{ 
             )}
 
             {!isAuthenticated && (
-              <div className="bg-surface border border-border rounded-3xl p-5 text-center">
-                <p className="text-sm text-text-secondary mb-3">متخصص هستید؟ برای ارسال پیشنهاد وارد شوید</p>
-                <Link href={`/login?next=/requests/${request.id}`}>
-                  <Button variant="outline" className="w-full">ورود متخصصین</Button>
+              <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 text-center">
+                <p className="text-xs text-zinc-400 mb-4">برای ارسال پیشنهاد روی این پروژه وارد حساب متخصص شوید</p>
+                <Link href={`/login?next=/requests/${request.id}`} className="block">
+                  <Button variant="outline" className="w-full rounded-2xl border-zinc-800 text-xs text-zinc-300">ورود متخصصین</Button>
                 </Link>
               </div>
             )}
 
             {isOwner && (
-              <div className="bg-success/10 border border-success/20 rounded-3xl p-5">
-                <div className="flex items-center gap-2 font-bold text-sm mb-2">
-                  <CheckCircle size={16} className="text-success" aria-hidden="true" />
-                  این درخواست شماست
+              <div className="bg-emerald-950/20 border border-emerald-500/30 rounded-3xl p-6">
+                <div className="flex items-center gap-2 font-bold text-sm text-white mb-2">
+                  <CheckCircle size={16} className="text-emerald-400 shrink-0" />
+                  این سفارش متعلق به شماست
                 </div>
-                <p className="text-xs text-text-secondary mb-4">
-                  {request.offerCount.toLocaleString("fa-IR")} پیشنهاد دریافت کرده‌اید
+                <p className="text-xs text-zinc-400 mb-4">
+                  تاکنون {request.offerCount.toLocaleString("fa-IR")} پیشنهاد از متخصصین دریافت کرده‌اید
                 </p>
-                <Link href={`/client/requests/${request.id}`}>
-                  <Button className="w-full" variant="secondary">
-                    <Briefcase size={16} aria-hidden="true" />
-                    مشاهده پیشنهادها
+                <Link href={`/client/requests/${request.id}`} className="block">
+                  <Button className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl text-xs">
+                    <Briefcase size={15} className="ml-1.5" />
+                    مشاهده و مقایسه آفرها
                   </Button>
                 </Link>
               </div>
@@ -291,9 +300,9 @@ export default function PublicRequestDetailPage({ params }: { params: Promise<{ 
             {/* Similar category link */}
             <Link
               href={`/explore?category=${request.categoryId}`}
-              className="block bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all text-sm text-text-secondary"
+              className="block bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all text-xs text-zinc-400 hover:text-white"
             >
-              مشاهده درخواست‌های مشابه در {request.categoryName ?? "این دسته"} ←
+              مشاهده سایر پروژه‌ها در دسته {request.categoryName ?? "این دسته"} ←
             </Link>
           </div>
         </div>
