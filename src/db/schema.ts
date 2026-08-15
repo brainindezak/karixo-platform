@@ -2132,3 +2132,44 @@ export const staffNotificationsRelations = relations(
     }),
   })
 );
+
+// ─── KARIXO AUTONOMOUS AGENT AUDIT & DECISION LOGS ──────────────────────────
+// Full oversight log for all AI decisions: semantic search, matchmaking,
+// automated operations, 24/7 support replies, and security/fraud flags.
+
+export const agentAuditLogs = pgTable(
+  "agent_audit_logs",
+  {
+    id: text("id").primaryKey(),
+    actionType: varchar("action_type", { length: 50 }).notNull(), // smart_search, matchmaking, support_chat, fraud_guard, auto_operation
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    entityType: varchar("entity_type", { length: 50 }), // request, specialist, conversation, escrow
+    entityId: text("entity_id"),
+    inputSummary: text("input_summary").notNull(),
+    outputSummary: text("output_summary").notNull(),
+    reasoning: text("reasoning"),
+    confidenceScore: integer("confidence_score").notNull().default(90), // 0 to 100
+    status: varchar("status", { length: 30 }).notNull().default("auto_executed"), // auto_executed, flagged_for_review, approved, overridden, rejected
+    reviewedBy: text("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewNote: text("review_note"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_agent_audit_action_type").on(table.actionType),
+    index("idx_agent_audit_status").on(table.status),
+    index("idx_agent_audit_created_at").on(table.createdAt),
+  ]
+);
+
+export const agentAuditLogsRelations = relations(agentAuditLogs, ({ one }) => ({
+  user: one(users, {
+    fields: [agentAuditLogs.userId],
+    references: [users.id],
+  }),
+  reviewer: one(users, {
+    fields: [agentAuditLogs.reviewedBy],
+    references: [users.id],
+  }),
+}));

@@ -32,6 +32,7 @@ import {
   Wrench,
   CreditCard,
   AlertTriangle,
+  Bot,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -115,6 +116,7 @@ export default function AdminDashboard() {
   }, []);
 
   const adminLinks = [
+    { href: "/admin/agent", label: "پایش ایجنت هوشمند", desc: "نظارت و داوری تصمیمات AI", icon: <Bot size={18} />, color: "text-cyan-400" },
     { href: "/admin/users", label: "مدیریت کاربران", desc: "جستجو و مدیریت کاربران", icon: <Users size={18} />, color: "text-blue-400" },
     { href: "/admin/specialists", label: "مدیریت متخصصین", desc: "بررسی مدارک و تایید", icon: <UserCheck size={18} />, color: "text-emerald-400" },
     { href: "/admin/analytics", label: "تحلیل کسب‌وکار", desc: "نمودار درآمد و KPIها", icon: <BarChart3 size={18} />, color: "text-purple-400" },

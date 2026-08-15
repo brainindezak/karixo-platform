@@ -112,12 +112,39 @@ async function ensureTermsColumns(): Promise<void> {
   );
 }
 
+/** Creates the `agent_audit_logs` table if it does not exist (idempotent). */
+async function ensureAgentAuditLogsTable(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "agent_audit_logs" (
+      "id" text PRIMARY KEY NOT NULL,
+      "action_type" varchar(50) NOT NULL,
+      "user_id" text,
+      "entity_type" varchar(50),
+      "entity_id" text,
+      "input_summary" text NOT NULL,
+      "output_summary" text NOT NULL,
+      "reasoning" text,
+      "confidence_score" integer DEFAULT 90 NOT NULL,
+      "status" varchar(30) DEFAULT 'auto_executed' NOT NULL,
+      "reviewed_by" text,
+      "review_note" text,
+      "metadata" jsonb DEFAULT '{}'::jsonb,
+      "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+      "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+    );
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_agent_audit_action_type" ON "agent_audit_logs" ("action_type");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_agent_audit_status" ON "agent_audit_logs" ("status");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_agent_audit_created_at" ON "agent_audit_logs" ("created_at");`);
+}
+
 async function applyAuthSchema(): Promise<void> {
   // Order matters: the enum must exist before the users table references it.
   await ensureUserRoleEnum();
   await ensureUsersTable();
   await ensureSessionsTable();
   await ensureTermsColumns();
+  await ensureAgentAuditLogsTable();
 }
 
 /**
