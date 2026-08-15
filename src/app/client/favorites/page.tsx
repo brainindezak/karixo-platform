@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import {ArrowRight, Briefcase, CheckCircle, ChevronLeft, Heart, MapPin, Star} from "lucide-react";
+import { ArrowRight, Briefcase, CheckCircle, ChevronLeft, Heart, MapPin, Star, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Avatar } from "@/components/ui/Avatar";
@@ -39,7 +39,8 @@ export default function ClientFavoritesPage() {
         if (!active) return;
         if (favRes.success && spcRes.success) {
           const ids: string[] = favRes.data.specialistIds;
-          setSpecialists((spcRes.data as Specialist[]).filter((s) => ids.includes(s.id)));
+          const items = Array.isArray(spcRes.data) ? spcRes.data : spcRes.data?.items || [];
+          setSpecialists((items as Specialist[]).filter((s) => ids.includes(s.id)));
         }
       } catch {
         if (active) setSpecialists([]);
@@ -53,89 +54,90 @@ export default function ClientFavoritesPage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-bg">
-      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
+      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <Link
             href="/client/dashboard"
-            className="flex items-center gap-2 text-sm text-text-secondary hover:text-text"
+            className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors"
           >
-            <ArrowRight size={18} />
-            بازگشت
+            <ArrowRight size={16} />
+            <span>بازگشت به میز کار</span>
           </Link>
-          <h1 className="font-bold text-sm">متخصصین ذخیره‌شده</h1>
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <Heart size={16} className="text-amber-400 fill-amber-400" />
+            <span>متخصصان ذخیره‌شده و نشان‌شده</span>
+          </div>
           <div className="w-16" />
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 flex-1 w-full space-y-4">
         {loading ? (
-          <div className="space-y-4">
+          <div className="space-y-3">
             {Array.from({ length: 3 }).map((_, i) => (
               <CardSkeleton key={i} />
             ))}
           </div>
         ) : specialists.length === 0 ? (
-          <EmptyState icon={<Heart size={40} />}
-            title="هنوز متخصصی ذخیره نکرده‌اید"
-            description="متخصصین مورد علاقه خود را ذخیره کنید تا سریع‌تر به آن‌ها دسترسی داشته باشید"
-            action={
-              <Link href="/specialists">
-                <Button>مشاهده متخصصین</Button>
-              </Link>
-            }
-          />
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
+            <EmptyState
+              icon={<Heart size={36} className="text-zinc-600" />}
+              title="هنوز متخصصی ذخیره نکرده‌اید"
+              description="متخصصین مورد علاقه خود را نشان کنید تا دسترسی سریع‌تری به آن‌ها داشته باشید."
+              action={
+                <Link href="/specialists">
+                  <Button className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">مشاهده فهرست متخصصان</Button>
+                </Link>
+              }
+            />
+          </div>
         ) : (
           <div className="space-y-3">
-            <p className="text-sm text-text-secondary mb-2">
-              {specialists.length.toLocaleString("fa-IR")} متخصص ذخیره شده
+            <p className="text-xs font-mono text-zinc-400 mb-2">
+              {specialists.length.toLocaleString("fa-IR")} متخصص نشان‌شده در لیست شما
             </p>
 
             {specialists.map((spc) => (
               <div
                 key={spc.id}
-                className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
+                className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 hover:border-blue-500/40 transition-all card-lift"
               >
                 <div className="flex items-start gap-4">
                   <Avatar
                     src={spc.avatarUrl}
                     alt={`${spc.firstName} ${spc.lastName}`}
                     size="lg"
+                    className="border-2 border-blue-500/30"
                   />
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <h3 className="font-bold text-sm">
+                      <h3 className="font-bold text-sm text-white">
                         {spc.firstName} {spc.lastName}
                       </h3>
-                      {spc.isVerified && <CheckCircle size={14} className="text-success" />}
+                      {spc.isVerified && <CheckCircle size={13} className="text-emerald-400" />}
                     </div>
 
-                    <p className="text-xs text-text-secondary line-clamp-2 mb-2 leading-relaxed">
+                    <p className="text-xs text-zinc-300 line-clamp-2 mb-2 leading-relaxed">
                       {spc.bio}
                     </p>
 
                     <div className="flex flex-wrap gap-1.5 mb-3">
                       {spc.skills.slice(0, 3).map((skill) => (
-                        <Badge key={skill} variant="default" size="sm">
+                        <Badge key={skill} variant="info" size="sm">
                           {skill}
                         </Badge>
                       ))}
                     </div>
 
-                    <div className="flex items-center gap-4 text-xs text-text-muted flex-wrap">
-                      <span className="flex items-center gap-1">
-                        <Star size={12} className="fill-warning text-warning" />
-                        {spc.rating.toFixed(1)} ({spc.totalReviews.toLocaleString("fa-IR")})
+                    <div className="flex items-center gap-4 text-xs font-mono text-zinc-400 flex-wrap">
+                      <span className="flex items-center gap-1 text-amber-400">
+                        <Star size={11} className="fill-amber-400" />
+                        {spc.rating?.toFixed(1) || "۵.۰"}
                       </span>
-                      <span className="flex items-center gap-1">
-                        <Briefcase size={12} />
-                        {spc.completedJobs.toLocaleString("fa-IR")} کار
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <MapPin size={12} />
-                        {spc.provinceName}
-                      </span>
+                      <span>{(spc.completedJobs ?? 0).toLocaleString("fa-IR")} پروژه</span>
+                      <span>{spc.provinceName}</span>
                     </div>
                   </div>
 
@@ -143,10 +145,10 @@ export default function ClientFavoritesPage() {
                     <FavoriteButton specialistId={spc.id} />
                     <Link
                       href={`/specialists/${spc.id}`}
-                      className="p-2 rounded-xl text-text-faint hover:text-accent hover:bg-bg transition-colors"
+                      className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
                       aria-label="مشاهده پروفایل"
                     >
-                      <ChevronLeft size={18} />
+                      <ChevronLeft size={16} />
                     </Link>
                   </div>
                 </div>
