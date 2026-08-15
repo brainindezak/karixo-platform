@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowRight, ChevronLeft, Search, X, Sparkles, MapPin, AlertCircle } from "lucide-react";
+import { ArrowRight, ChevronLeft, Search, X, Sparkles, MapPin, AlertCircle, Briefcase } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
@@ -96,12 +96,8 @@ export default function OpportunitiesListPage() {
       try {
         const params = new URLSearchParams();
         if (search) params.set("search", search);
-        if (categoryFilter) {
-          params.set("categoryId", categoryFilter);
-        }
+        if (categoryFilter) params.set("categoryId", categoryFilter);
         if (subcategoryFilter) {
-          // Subcategory filtering: if subcategory selected we use search term for specialization
-          // Since DB has only top categories, we also add search for subcategory name to narrow.
           const sub = getSubcategoriesByCategory(categoryFilter).find((s) => s.slug === subcategoryFilter);
           if (sub) params.set("search", sub.name);
         }
@@ -175,24 +171,22 @@ export default function OpportunitiesListPage() {
   ].filter(Boolean).length;
 
   return (
-    <div className="min-h-screen bg-bg">
-      <header className="bg-bg/80 backdrop-blur-xl border-b border-border sticky top-0 z-30">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-            <ArrowRight size={18} />
-            بازگشت
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به میز کار</span>
           </Link>
-          <div className="flex items-center gap-2">
-            <h1 className="font-bold text-sm">فرصت‌های شغلی — بازار متخصص</h1>
-            <Badge variant="info" size="sm">
-              ۳۱ استان
-            </Badge>
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <Briefcase size={16} className="text-blue-400" />
+            <span>فرصت‌های شغلی بازار کاریکسو</span>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => setShowFilters((v) => !v)}>
-            {showFilters ? <X size={16} className="ml-1" /> : <Search size={16} className="ml-1" />}
+          <Button variant="ghost" size="sm" onClick={() => setShowFilters((v) => !v)} className="text-xs text-zinc-300">
+            {showFilters ? <X size={14} className="ml-1" /> : <Search size={14} className="ml-1" />}
             فیلترها
             {activeFilterCount > 0 && (
-              <span className="mr-1 w-5 h-5 rounded-full bg-accent text-white text-[10px] flex items-center justify-center">
+              <span className="mr-1 w-4 h-4 rounded-full bg-blue-600 text-white text-[10px] flex items-center justify-center font-mono">
                 {activeFilterCount.toLocaleString("fa-IR")}
               </span>
             )}
@@ -200,15 +194,16 @@ export default function OpportunitiesListPage() {
         </div>
       </header>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-        {/* Filters — production-grade, dependent province→city */}
-        <div className="bg-surface border border-border rounded-3xl p-4 mb-6">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 flex-1 w-full space-y-6">
+        {/* Filters */}
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <Input
-              placeholder="جستجو: عنوان، توضیحات، مهارت..."
+              placeholder="جستجو: عنوان، شرح پروژه..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              icon={<Search size={16} />}
+              icon={<Search size={15} />}
+              className="bg-zinc-950/60"
             />
             <SearchPicker
               options={CATEGORIES.map((c) => ({ id: c.slug, label: c.name, icon: c.icon }))}
@@ -227,7 +222,7 @@ export default function OpportunitiesListPage() {
                 setProvinceFilter(opt?.id || "");
                 setCityFilter("");
               }}
-              placeholder="همه استان‌ها (۳۱ استان کامل)"
+              placeholder="همه استان‌ها (۳۱ استان)"
               searchPlaceholder="جستجوی استان..."
             />
 
@@ -251,24 +246,26 @@ export default function OpportunitiesListPage() {
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <Input
-                    placeholder="حداقل بودجه (تومان)"
+                    placeholder="حداقل بودجه"
                     type="number"
                     dir="ltr"
                     value={budgetMin}
                     onChange={(e) => setBudgetMin(e.target.value)}
+                    className="bg-zinc-950/60"
                   />
                   <Input
-                    placeholder="حداکثر بودجه (تومان)"
+                    placeholder="حداکثر بودجه"
                     type="number"
                     dir="ltr"
                     value={budgetMax}
                     onChange={(e) => setBudgetMax(e.target.value)}
+                    className="bg-zinc-950/60"
                   />
                 </div>
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
-                  className="w-full bg-bg border border-border rounded-xl px-4 py-2.5 text-sm outline-none focus:border-accent text-text-secondary"
+                  className="w-full bg-zinc-950/60 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-blue-500 text-zinc-300"
                 >
                   {STATUS_OPTIONS.map((o) => (
                     <option key={o.id} value={o.id}>
@@ -279,7 +276,7 @@ export default function OpportunitiesListPage() {
                 <select
                   value={typeFilter}
                   onChange={(e) => setTypeFilter(e.target.value)}
-                  className="w-full bg-bg border border-border rounded-xl px-4 py-2.5 text-sm outline-none focus:border-accent text-text-secondary"
+                  className="w-full bg-zinc-950/60 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-blue-500 text-zinc-300"
                 >
                   {TYPE_OPTIONS.map((o) => (
                     <option key={o.id} value={o.id}>
@@ -287,132 +284,88 @@ export default function OpportunitiesListPage() {
                     </option>
                   ))}
                 </select>
-                <select
-                  value={timeFilter}
-                  onChange={(e) => setTimeFilter(e.target.value)}
-                  className="w-full bg-bg border border-border rounded-xl px-4 py-2.5 text-sm outline-none focus:border-accent text-text-secondary"
-                >
-                  {TIME_OPTIONS.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
                 <button
                   onClick={() => setRecommended((v) => !v)}
-                  className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium transition-colors ${
+                  className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-mono font-medium transition-colors ${
                     recommended
-                      ? "bg-warning/15 border-warning/30 text-warning"
-                      : "bg-bg border-border text-text-secondary hover:text-text"
+                      ? "bg-amber-500/15 border-amber-500/30 text-amber-400"
+                      : "bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:text-white"
                   }`}
                 >
-                  <Sparkles size={16} />
-                  فقط درخواست‌های مناسب من
+                  <Sparkles size={14} />
+                  درخواست‌های متناسب با مهارت من
                 </button>
               </>
             )}
           </div>
-
-          {showFilters && activeFilterCount > 0 && (
-            <div className="mt-4 pt-3 border-t border-border flex flex-wrap gap-2 justify-between items-center">
-              <div className="flex flex-wrap gap-2">
-                {categoryFilter && <Badge variant="info">{CATEGORIES.find((c) => c.slug === categoryFilter)?.name}</Badge>}
-                {provinceFilter && <Badge variant="default">{PROVINCES.find((p) => p.slug === provinceFilter)?.name}</Badge>}
-                {budgetMin || budgetMax ? <Badge variant="default">محدوده بودجه</Badge> : null}
-                {statusFilter && <Badge variant="warning">{STATUS_OPTIONS.find((o) => o.id === statusFilter)?.label}</Badge>}
-              </div>
-              <Button variant="ghost" size="sm" onClick={resetFilters}>
-                <X size={14} className="ml-1" />
-                حذف همه فیلترها
-              </Button>
-            </div>
-          )}
-
-          <p className="mt-3 text-[11px] text-text-faint leading-relaxed">
-            منبع جغرافیا: ۳۱ استان ایران با شهرهای مرتبط — single source of truth از src/db/geography.ts. وابستگی استان → شهر رعایت شده و با تغییر استان، شهر نامعتبر reset می‌شود.
-          </p>
         </div>
 
-        {/* Results with loading / empty / error */}
+        {/* Results */}
         {loading ? (
-          <div className="space-y-4">
+          <div className="space-y-3">
             {Array.from({ length: 4 }).map((_, i) => (
               <CardSkeleton key={i} />
             ))}
           </div>
         ) : error ? (
-          <div className="bg-surface border border-danger/30 rounded-3xl p-10 text-center">
-            <AlertCircle size={40} className="mx-auto text-danger mb-4" />
-            <h3 className="font-bold mb-2">خطا در دریافت فرصت‌ها</h3>
-            <p className="text-sm text-text-muted mb-4">{error}</p>
+          <div className="bg-zinc-900/60 border border-red-500/30 rounded-3xl p-8 text-center">
+            <AlertCircle size={36} className="mx-auto text-red-400 mb-3" />
+            <h3 className="font-bold mb-1">خطا در دریافت فرصت‌ها</h3>
+            <p className="text-xs text-zinc-400 mb-4">{error}</p>
             <Button variant="outline" size="sm" onClick={() => setError(null)}>
               تلاش مجدد
             </Button>
           </div>
         ) : opportunities.length === 0 ? (
-          <EmptyState
-            icon={<Search size={40} />}
-            title={recommended ? "فرصت مناسب‌تری یافت نشد" : "فرصتی یافت نشد"}
-            description={
-              recommended
-                ? "فیلتر 'درخواست‌های مناسب من' را بردارید یا فیلتر استان/شهر و بودجه را تغییر دهید"
-                : "فیلترها را تغییر دهید، دسته‌بندی یا استان دیگری انتخاب کنید یا بعدا دوباره بررسی کنید. درخواست‌های باز فقط در وضعیت‌های waiting_for_offers و offers_received نمایش داده می‌شوند."
-            }
-            action={<Button variant="outline" onClick={resetFilters}>حذف فیلترها</Button>}
-          />
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
+            <EmptyState
+              icon={<Search size={36} className="text-zinc-600" />}
+              title="فرصت شغلی جدیدی یافت نشد"
+              description="فیلترها را تغییر دهید یا بعداً مجدداً بررسی فرمایید."
+              action={<Button variant="outline" size="sm" onClick={resetFilters} className="border-zinc-700 text-xs">حذف فیلترها</Button>}
+            />
+          </div>
         ) : (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <p className="text-sm text-text-secondary">
-                <span className="font-bold text-text">{opportunities.length.toLocaleString("fa-IR")}</span> فرصت یافت شد
-                {provinceFilter && ` در ${PROVINCES.find((p) => p.slug === provinceFilter)?.name || ""}`}
-                {cityFilter && ` — ${cityOptions.find((c) => c.id === cityFilter)?.label || cityFilter}`}
-              </p>
-              {recommended && (
-                <Badge variant="warning">
-                  <Sparkles size={12} className="ml-1" />
-                  درخواست‌های مناسب شما (بر اساس مهارت و استان)
-                </Badge>
-              )}
-            </div>
+          <div className="space-y-3">
+            <p className="text-xs font-mono text-zinc-400">
+              {opportunities.length.toLocaleString("fa-IR")} پروژه در بازار فعال است
+            </p>
 
             {opportunities.map((opp) => (
               <Link
                 key={opp.id}
                 href={`/specialist/opportunities/${opp.id}`}
-                className="block bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all hover:shadow-md group"
+                className="block bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 hover:border-blue-500/40 hover:bg-zinc-900/90 transition-all card-lift"
               >
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <h3 className="font-bold text-sm group-hover:text-accent transition-colors">{opp.title}</h3>
+                    <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                      <h3 className="font-bold text-sm text-white">{opp.title}</h3>
                       {opp.isUrgent && <Badge variant="danger" size="sm">فوری</Badge>}
-                      {opp.offerCount === 0 && <Badge variant="success" size="sm">بدون پیشنهاد — شانس بالا</Badge>}
+                      {opp.offerCount === 0 && <Badge variant="success" size="sm">بدون آفر — شانس بالا</Badge>}
                     </div>
-                    <p className="text-xs text-text-secondary line-clamp-2 mb-3 leading-relaxed">{opp.description}</p>
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-xs text-zinc-400 line-clamp-2 mb-3 leading-relaxed">{opp.description}</p>
+                    <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400 font-mono">
                       <Badge variant="info" size="sm">{opp.categoryName}</Badge>
-                      <span className="text-xs text-text-muted">
+                      <span className="text-emerald-400">
                         بودجه: {formatToman(opp.budgetMin ?? 0)} — {formatToman(opp.budgetMax ?? 0)}
                       </span>
-                      <span className="text-xs text-text-muted flex items-center gap-1">
-                        <MapPin size={12} />
-                        {opp.provinceName || "نامشخص"}
+                      <span className="flex items-center gap-1 text-zinc-400">
+                        <MapPin size={11} />
+                        {opp.provinceName || "سراسر کشور"}
                         {opp.cityName ? `، ${opp.cityName}` : ""}
                       </span>
-                      <span className="text-xs text-text-muted">
-                        {opp.offerCount.toLocaleString("fa-IR")} پیشنهاد
-                      </span>
-                      <span className="text-[11px] text-text-faint">{formatRelativeTime(opp.createdAt)}</span>
+                      <span>{opp.offerCount.toLocaleString("fa-IR")} پیشنهاد</span>
+                      <span className="text-zinc-500">{formatRelativeTime(opp.createdAt)}</span>
                     </div>
                   </div>
-                  <ChevronLeft size={18} className="text-text-faint shrink-0 mt-1 group-hover:text-accent transition-colors" />
+                  <ChevronLeft size={16} className="text-zinc-500 shrink-0 mt-1" />
                 </div>
               </Link>
             ))}
           </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }
