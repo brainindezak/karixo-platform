@@ -47,7 +47,13 @@ const DEV_TEST_PHONES_ALLOWLIST = [
 const DEV_TEST_OTP = "603770";
 
 function isDevToolsEnabled(): boolean {
-  return process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_USE_MOCK_API === "true";
+  // Local development is always allowed. On Netlify, NEXT_PUBLIC_USE_MOCK_API
+  // may enable dev accounts ONLY outside the production context. The real
+  // production site (CONTEXT === "production") NEVER accepts the fixed test
+  // OTP, even when the env var is misconfigured.
+  if (process.env.NODE_ENV !== "production") return true;
+  const isNetlifyProduction = process.env.CONTEXT === "production";
+  return process.env.NEXT_PUBLIC_USE_MOCK_API === "true" && !isNetlifyProduction;
 }
 
 function isTestPhone(phone: string): boolean {

@@ -17,7 +17,14 @@ const DEV_TEST_PHONES_ALLOWLIST = [
 const DEV_TEST_OTP = "603770";
 
 function isDevToolsEnabled(): boolean {
-  return process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_USE_MOCK_API === "true";
+  // Local development is always allowed. On Netlify, NEXT_PUBLIC_USE_MOCK_API
+  // may enable dev accounts ONLY outside the production context (deploy
+  // previews / branch deploys set CONTEXT accordingly). The real production
+  // site (CONTEXT === "production") NEVER accepts the fixed test OTP, even
+  // when the env var is misconfigured.
+  if (process.env.NODE_ENV !== "production") return true;
+  const isNetlifyProduction = process.env.CONTEXT === "production";
+  return process.env.NEXT_PUBLIC_USE_MOCK_API === "true" && !isNetlifyProduction;
 }
 
 function isTestPhone(phone: string): boolean {
@@ -32,10 +39,13 @@ export class SmsIrProvider implements OtpProvider {
   private issuedCodes = new Map<string, { code: string; expiresAt: number }>();
 
   constructor(opts?: { apiKey?: string; templateId?: number }) {
-    this.apiKey = opts?.apiKey || process.env.SMSIR_API_KEY || "vykNWm5Px19YaRWrkOIhuL3EteyAyRfaa2cuCv5usXjvfylO";
+    // SECURITY: the API key comes ONLY from the environment — never hardcode
+    // credentials in source (the previous hardcoded fallback key was exposed
+    // in Git history and must be rotated in the SMS.ir panel).
+    this.apiKey = opts?.apiKey || process.env.SMSIR_API_KEY || "";
     this.templateId = opts?.templateId || Number(process.env.SMSIR_TEMPLATE_ID || "619781");
     if (!this.apiKey) {
-      console.warn("[sms.ir] SMSIR_API_KEY is missing — provider will fail");
+      console.warn("[sms.ir] SMSIR_API_KEY is missing — real SMS delivery is disabled");
     }
   }
 
@@ -47,14 +57,25 @@ export class SmsIrProvider implements OtpProvider {
     // In development/preview without API key, simulate success to allow testing without consuming SMS credits
     const isDev = process.env.NODE_ENV !== "production";
 
-    // If in dev and no real API key configured (using placeholder), simulate
-    if (isDev && !process.env.SMSIR_API_KEY) {
+    // If in dev and no real API key configured, simulate
+    if (isDev && !this.apiKey) {
       console.info(`[sms.ir mock] would send code ${code} to ${cleaned} via template ${this.templateId}`);
       return {
         success: true,
         message: "کد تایید به شماره شما ارسال شد",
         referenceId: `smsir_mock_${Date.now()}`,
         errorCode: "none",
+      };
+    }
+
+    // Production without a key: fail fast with a clear provider error
+    // instead of calling SMS.ir with an empty Authorization header.
+    if (!this.apiKey) {
+      console.error("[sms.ir] SMSIR_API_KEY is not configured in this environment");
+      return {
+        success: false,
+        message: "سرویس پیامک پیکربندی نشده است",
+        errorCode: "provider_unavailable",
       };
     }
 

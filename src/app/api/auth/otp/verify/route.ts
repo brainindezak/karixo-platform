@@ -4,6 +4,7 @@ import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
 import { db } from "@/db";
 import { users } from "@/db/schema";
+import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
 import { logActivity } from "../../../_lib/activity";
 import { otpService } from "@/services/otp/otp-service";
@@ -64,6 +65,7 @@ export async function POST(req: NextRequest) {
     }
 
     // OTP is persisted in PostgreSQL so verification works across serverless instances.
+    await ensureAuthSchema();
     const [otpUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
     const storedOtpIsValid = !!otpUser?.otpCode && otpUser.otpCode === String(code).trim() && !!otpUser.otpExpiresAt && otpUser.otpExpiresAt.getTime() > Date.now();
     const otpResult = storedOtpIsValid ? { success: true, message: "کد تایید معتبر است" } : await otpService.verifyOTP(cleanedPhone, String(code).trim());
