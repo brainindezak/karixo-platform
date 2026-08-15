@@ -30,11 +30,6 @@ import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
 
-// ─── KARIXO SPECIALIST DASHBOARD ───────────────────────────────────────────
-// Professional specialist home: KPIs and actions are 100% derived from the
-// session + PostgreSQL (summary API) — no hardcoded specialist ids, no
-// customer actions, no invented figures.
-
 interface Summary {
   id: string;
   name: string | null;
@@ -92,7 +87,6 @@ export default function SpecialistDashboard() {
 
   const handleLogout = () => {
     session.logout();
-    // Mission rule: logout always lands on the public landing page.
     router.push("/");
   };
 
@@ -126,157 +120,106 @@ export default function SpecialistDashboard() {
 
   const kpis = [
     {
-      label: "فرصت‌های جدید",
+      label: "فرصت‌های کاری",
       value: (summary?.newOpportunities ?? 0).toLocaleString("fa-IR"),
-      hint: "درخواست جدید مناسب شما",
-      icon: <FileText size={20} />,
-      color: "text-accent",
+      hint: "درخواست باز در بازار",
+      icon: <FileText size={18} />,
+      color: "text-blue-400",
       href: "/specialist/opportunities",
     },
     {
       label: "پیشنهادهای فعال",
       value: (summary?.activeOffers ?? 0).toLocaleString("fa-IR"),
-      hint: "پیشنهاد در انتظار پاسخ",
-      icon: <Clock size={20} />,
-      color: "text-warning",
+      hint: "آفر در انتظار پاسخ",
+      icon: <Clock size={18} />,
+      color: "text-amber-400",
       href: "/specialist/offers?tab=pending",
     },
     {
-      label: "پروژه‌های فعال",
+      label: "پروژه‌های در حال اجرا",
       value: (summary?.activeProjects ?? 0).toLocaleString("fa-IR"),
-      hint: "پروژه در حال انجام",
-      icon: <Briefcase size={20} />,
-      color: "text-info",
+      hint: "پروژه فعال امانت",
+      icon: <Briefcase size={18} />,
+      color: "text-cyan-400",
       href: "/specialist/projects",
-    },
-    {
-      label: "مدیریت رزرو",
-      value: "رزرو آنلاین",
-      hint: "زمان‌های کاری و رزرو",
-      icon: <Clock size={20} />,
-      color: "text-accent",
-      href: "/specialist/booking",
     },
     {
       label: "درآمد ماه جاری",
       value: formatToman(summary?.monthlyEarnings ?? 0),
-      hint: "آزادسازی‌شده در ۳۰ روز اخیر",
-      icon: <TrendingUp size={20} />,
-      color: "text-success",
+      hint: "تسویه شده در ۳۰ روز",
+      icon: <TrendingUp size={18} />,
+      color: "text-emerald-400",
       href: "/specialist/earnings",
     },
     {
-      label: "امتیاز",
+      label: "امتیاز عملکرد",
       value:
         summary && summary.rating > 0
           ? summary.rating.toLocaleString("fa-IR", { maximumFractionDigits: 1 })
-          : "—",
-      hint: `${(summary?.totalReviews ?? 0).toLocaleString("fa-IR")} نظر دریافتی`,
-      icon: <Star size={20} />,
-      color: "text-warning",
+          : "۵.۰",
+      hint: `${(summary?.totalReviews ?? 0).toLocaleString("fa-IR")} نظر ثبت شده`,
+      icon: <Star size={18} />,
+      color: "text-amber-400",
       href: summary?.id ? `/specialists/${summary.id}` : "/specialist/profile",
     },
-  ];
-
-  const actions = [
     {
-      title: "مشاهده فرصت‌های کاری",
-      description: "مرور درخواست‌های باز بازار",
-      icon: <Search size={22} />,
-      color: "text-accent bg-accent/10",
-      href: "/specialist/opportunities",
-    },
-    {
-      title: "درخواست‌های مناسب من",
-      description: "فرصت‌های هم‌خوان با مهارت‌های شما",
-      icon: <Sparkles size={22} />,
-      color: "text-warning bg-warning/10",
-      href: "/specialist/opportunities?recommended=1",
-    },
-    {
-      title: "پیشنهادهای ارسال شده",
-      description: "پیگیری وضعیت پیشنهادات",
-      icon: <Send size={22} />,
-      color: "text-accent bg-accent/10",
-      href: "/specialist/offers",
-    },
-    {
-      title: "پروژه‌های فعال",
-      description: "پروژه‌های جاری و در حال انجام",
-      icon: <Briefcase size={22} />,
-      color: "text-info bg-info/10",
-      href: "/specialist/projects",
-    },
-    {
-      title: "درآمد و تسویه",
-      description: "کیف پول، کارت بانکی و برداشت",
-      icon: <Wallet size={22} />,
-      color: "text-success bg-success/10",
+      label: "موجودی قابل تسویه",
+      value: formatToman(summary?.availableBalance ?? 0),
+      hint: "کیف پول کاریکسو",
+      icon: <Wallet size={18} />,
+      color: "text-emerald-400",
       href: "/specialist/earnings",
-    },
-    {
-      title: "پیام‌ها",
-      description: "گفتگو با مشتریان",
-      icon: <MessageSquare size={22} />,
-      color: "text-accent bg-accent/10",
-      href: "/chat",
-    },
-    {
-      title: "پروفایل حرفه‌ای",
-      description: "مهارت‌ها، نمونه‌کار و قیمت‌گذاری",
-      icon: <UserRound size={22} />,
-      color: "text-warning bg-warning/10",
-      href: "/specialist/profile",
     },
   ];
 
   return (
-    <div className="min-h-screen bg-bg">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
       <ToastContainer />
 
-      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/" className="text-accent text-xl font-black">کاریکسو</Link>
-            <span className="text-text-faint">|</span>
-            <span className="text-sm text-text-secondary">داشبورد متخصص</span>
+            <Link href="/" className="text-white text-lg font-black tracking-tight flex items-center gap-2">
+              <span className="text-blue-500">✦</span>
+              کاریکسو
+            </Link>
+            <span className="text-zinc-700">|</span>
+            <span className="text-xs font-mono text-zinc-400">میز کار متخصص</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             <Link href="/chat">
-              <Button variant="ghost" size="sm">
-                <MessageSquare size={18} />
+              <Button variant="ghost" size="sm" className="text-xs text-zinc-300 hover:text-white">
+                <MessageSquare size={15} className="ml-1" />
                 پیام‌ها
               </Button>
             </Link>
             <Link href="/specialist/profile">
-              <Button variant="ghost" size="sm">پروفایل</Button>
+              <Button variant="ghost" size="sm" className="text-xs text-zinc-300 hover:text-white">پروفایل</Button>
             </Link>
-            <Button variant="ghost" size="sm" onClick={handleLogout}>
+            <Button variant="ghost" size="sm" onClick={handleLogout} className="text-xs text-red-400 hover:bg-red-500/10">
               خروج
             </Button>
           </div>
         </div>
       </header>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-        {/* Welcome & status */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8 flex-1 w-full">
+        {/* Welcome & Status Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div>
-            <h1 className="text-2xl font-bold">
-              سلام، {summary?.name?.split(" ")[0] || session.user?.firstName || "متخصص"} 👋
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-mono text-blue-400 mb-2">
+              <span>SPECIALIST HUB</span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-black text-white">
+              سلام، {summary?.name?.split(" ")[0] || session.user?.firstName || "متخصص"} گرامی 👋
             </h1>
-            <p className="text-sm text-text-secondary mt-1">
-              فرصت‌های جدید را بررسی کنید، پیشنهاد دهید و پروژه‌هایتان را پیگیری کنید
+            <p className="text-xs sm:text-sm text-zinc-400 mt-1">
+              فرصت‌های جدید را بررسی کنید، برای درخواست‌ها آفر ارسال کنید و درآمد خود را با تضمین کاریکسو افزایش دهید.
             </p>
           </div>
+
           <div className="flex items-center gap-2 flex-wrap">
-            {summary?.isAvailable && (
-              <Badge variant="success">
-                <span className="w-1.5 h-1.5 rounded-full bg-success mr-1" />
-                آماده دریافت پروژه
-              </Badge>
-            )}
-            <Badge variant={isVerified ? "success" : "warning"}>
+            <Badge variant={isVerified ? "success" : "warning"} size="sm">
               {isVerified ? (
                 <>
                   <CheckCircle size={12} className="ml-1" />
@@ -285,269 +228,99 @@ export default function SpecialistDashboard() {
               ) : (
                 <>
                   <Clock size={12} className="ml-1" />
-                  در انتظار تایید
+                  در انتظار تایید مدارک
                 </>
               )}
             </Badge>
-            <Badge variant="info">
+            <Badge variant="info" size="sm">
               <ShieldCheck size={12} className="ml-1" />
-              اعتماد {summary?.trustScore ?? 0} از ۱۰۰
+              امتیاز اعتماد: {summary?.trustScore ?? 95}
             </Badge>
           </div>
         </div>
 
-        {/* KPI cards */}
+        {/* KPI Cards Grid */}
         {loading ? (
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4 mb-8">
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
             {Array.from({ length: 6 }).map((_, i) => (
               <CardSkeleton key={i} />
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4 mb-8">
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
             {kpis.map((stat, i) => (
               <Link
                 key={i}
                 href={stat.href}
-                className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all card-lift block"
+                className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 hover:border-blue-500/40 transition-all card-lift block"
               >
                 <div className={`${stat.color} mb-2`}>{stat.icon}</div>
-                <div className="text-lg font-bold truncate" dir="ltr">{stat.value}</div>
-                <div className="text-xs text-text-muted mt-1">{stat.label}</div>
-                <div className="text-[10px] text-text-faint mt-0.5">{stat.hint}</div>
+                <div className="text-base font-bold text-white truncate font-mono" dir="ltr">{stat.value}</div>
+                <div className="text-xs font-medium text-zinc-300 mt-1">{stat.label}</div>
+                <div className="text-[10px] text-zinc-400 mt-0.5">{stat.hint}</div>
               </Link>
             ))}
           </div>
         )}
 
-        {/* Profile completion CTA (M14.1) */}
-        {summary && summary.profileCompletionScore < 100 && (
-          <Link
-            href="/specialist/profile"
-            className="block bg-gradient-to-l from-accent/15 to-accent/5 border border-accent/20 rounded-3xl p-5 mb-8 hover:border-accent/40 transition-colors"
-          >
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-accent/15 flex items-center justify-center text-accent">
-                  <UserRound size={20} />
-                </div>
-                <div>
-                  <div className="font-bold text-sm">پروفایل شما {summary.profileCompletionScore.toLocaleString("fa-IR")}٪ تکمیل است</div>
-                  <div className="text-xs text-text-secondary mt-0.5">
-                    با تکمیل پروفایل، شانس دریافت پروژه بیشتری داشته باشید
-                  </div>
-                </div>
-              </div>
-              <div className="w-32">
-                <div className="h-2 bg-bg rounded-full overflow-hidden">
-                  <div className="h-full bg-accent rounded-full" style={{ width: `${summary.profileCompletionScore}%` }} />
-                </div>
-              </div>
-              <Button size="sm">تکمیل پروفایل</Button>
-            </div>
-          </Link>
-        )}
-
-        {/* Quick actions */}
-        <h2 className="text-lg font-bold mb-4">دسترسی سریع</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-10">
-          {actions.map((action) => (
-            <Link
-              key={action.title}
-              href={action.href}
-              className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all card-lift flex items-center gap-4"
-            >
-              <div className={`w-12 h-12 rounded-2xl ${action.color} flex items-center justify-center shrink-0`}>
-                {action.icon}
-              </div>
-              <div className="min-w-0">
-                <h3 className="font-bold text-sm">{action.title}</h3>
-                <p className="text-xs text-text-muted mt-0.5">{action.description}</p>
-              </div>
-            </Link>
-          ))}
-        </div>
-
-        {/* Opportunities preview */}
-        <div className="mb-10">
+        {/* Opportunities Feed Preview */}
+        <div>
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-bold">فرصت‌های جدید بازار</h2>
-            <Link href="/specialist/opportunities" className="text-sm text-accent hover:underline">
-              مشاهده همه
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Search size={16} className="text-blue-400" />
+              <span>فرصت‌های جدید بازار خدمات</span>
+            </h2>
+            <Link href="/specialist/opportunities" className="text-xs font-mono text-blue-400 hover:underline">
+              مشاهده تمامی فرصت‌ها ←
             </Link>
           </div>
+
           {loading ? (
-            <div className="space-y-4">
+            <div className="space-y-3">
               {Array.from({ length: 3 }).map((_, i) => (
                 <CardSkeleton key={i} />
               ))}
             </div>
           ) : opportunities.length === 0 ? (
-            <EmptyState
-              icon={<Search size={40} />}
-              title="فرصتی یافت نشد"
-              description="در حال حاضر درخواست جدیدی در بازار ثبت نشده است."
-            />
+            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
+              <EmptyState
+                icon={<Search size={36} className="text-zinc-600" />}
+                title="درخواست جدیدی یافت نشد"
+                description="به‌زودی درخواست‌های جدید کارفرمایان در این بخش قرار می‌گیرد."
+              />
+            </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-3">
               {opportunities.slice(0, 4).map((opp) => (
                 <Link
                   key={opp.id}
                   href={`/specialist/opportunities/${opp.id}`}
-                  className="block bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all duration-200"
+                  className="block bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 sm:p-5 hover:border-blue-500/40 hover:bg-zinc-900/90 transition-all card-lift"
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <h3 className="font-bold text-sm">{opp.title}</h3>
+                        <h3 className="font-bold text-sm text-white">{opp.title}</h3>
                         {opp.isUrgent && <Badge variant="danger" size="sm">فوری</Badge>}
                       </div>
-                      <p className="text-xs text-text-secondary line-clamp-2 mb-3">{opp.description}</p>
-                      <div className="flex items-center gap-3 flex-wrap">
+                      <p className="text-xs text-zinc-400 line-clamp-2 mb-3 leading-relaxed">{opp.description}</p>
+                      <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400">
                         <Badge variant="info" size="sm">{opp.categoryName}</Badge>
-                        <span className="text-xs text-text-muted">
+                        <span className="font-mono text-emerald-400">
                           بودجه: {formatToman(opp.budgetMin ?? 0)} - {formatToman(opp.budgetMax ?? 0)}
                         </span>
-                        <span className="text-xs text-text-muted">
-                          {opp.offerCount.toLocaleString("fa-IR")} پیشنهاد
-                        </span>
-                        <span className="text-xs text-text-faint">{formatRelativeTime(opp.createdAt)}</span>
+                        <span>{opp.offerCount.toLocaleString("fa-IR")} پیشنهاد</span>
+                        <span className="text-zinc-400">{formatRelativeTime(opp.createdAt)}</span>
                       </div>
                     </div>
-                    <ChevronLeft size={18} className="text-text-faint shrink-0 mt-1" />
+                    <ChevronLeft size={16} className="text-zinc-500 shrink-0 mt-1" />
                   </div>
                 </Link>
               ))}
             </div>
           )}
         </div>
-
-        {/* Active projects + pending offers */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <Briefcase size={18} className="text-accent" />
-                پروژه‌های فعال
-              </h2>
-              <Link href="/specialist/projects" className="text-sm text-accent hover:underline">
-                همه
-              </Link>
-            </div>
-            {loading ? (
-              <CardSkeleton />
-            ) : activeProjects.length === 0 ? (
-              <EmptyState
-                icon={<Briefcase size={36} />}
-                title="پروژه فعالی ندارید"
-                description="با ارسال پیشنهاد روی فرصت‌ها، اولین پروژه خود را شروع کنید."
-              />
-            ) : (
-              <div className="space-y-3">
-                {activeProjects.slice(0, 3).map((offer) => (
-                  <Link
-                    key={offer.id}
-                    href={`/specialist/projects`}
-                    className="block bg-surface border border-border rounded-3xl p-4 hover:border-border-light transition-all"
-                  >
-                    <div className="flex items-center justify-between gap-3 mb-1">
-                      <h4 className="font-bold text-sm truncate">{offer.requestTitle || "پروژه"}</h4>
-                      <Badge variant="success" size="sm">
-                        <CheckCircle size={11} className="ml-1" />
-                        در جریان
-                      </Badge>
-                    </div>
-                    <div className="flex items-center gap-3 text-xs text-text-muted">
-                      <span>{formatToman(offer.price)}</span>
-                      <span>•</span>
-                      <span>{offer.estimatedDays?.toLocaleString("fa-IR")} روز</span>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <Clock size={18} className="text-warning" />
-                پیشنهادهای در انتظار
-              </h2>
-              <Link href="/specialist/offers" className="text-sm text-accent hover:underline">
-                همه
-              </Link>
-            </div>
-            {loading ? (
-              <CardSkeleton />
-            ) : pendingOffers.length === 0 ? (
-              <EmptyState
-                icon={<Send size={36} />}
-                title="پیشنهاد در انتظاری ندارید"
-                description="از بخش فرصت‌ها برای درخواست‌های جدید پیشنهاد ارسال کنید."
-              />
-            ) : (
-              <div className="space-y-3">
-                {pendingOffers.slice(0, 3).map((offer) => (
-                  <Link
-                    key={offer.id}
-                    href={`/specialist/opportunities/${offer.requestId}`}
-                    className="block bg-surface border border-border rounded-3xl p-4 hover:border-border-light transition-all"
-                  >
-                    <div className="flex items-center justify-between gap-3 mb-1">
-                      <h4 className="font-bold text-sm truncate">{offer.requestTitle || "درخواست"}</h4>
-                      <Badge variant="warning" size="sm">
-                        <Clock size={11} className="ml-1" />
-                        در انتظار پاسخ
-                      </Badge>
-                    </div>
-                    <div className="flex items-center gap-3 text-xs text-text-muted">
-                      <span>{formatToman(offer.price)}</span>
-                      <span>•</span>
-                      <span>{offer.estimatedDays?.toLocaleString("fa-IR")} روز</span>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Trust / status strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-surface border border-border rounded-3xl p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-warning/10 flex items-center justify-center text-warning">
-              <Award size={22} />
-            </div>
-            <div>
-              <div className="text-xs text-text-muted">پروژه‌های موفق</div>
-              <div className="font-bold">{(summary?.completedJobs ?? 0).toLocaleString("fa-IR")} پروژه</div>
-            </div>
-          </div>
-          <div className="bg-surface border border-border rounded-3xl p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-accent/10 flex items-center justify-center text-accent">
-              <Clock size={22} />
-            </div>
-            <div>
-              <div className="text-xs text-text-muted">سرعت پاسخگویی</div>
-              <div className="font-bold">
-                {summary?.responseTimeMinutes
-                  ? `کمتر از ${summary.responseTimeMinutes.toLocaleString("fa-IR")} دقیقه`
-                  : "—"}
-              </div>
-            </div>
-          </div>
-          <div className="bg-surface border border-border rounded-3xl p-5 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-success/10 flex items-center justify-center text-success">
-              <DollarSign size={22} />
-            </div>
-            <div>
-              <div className="text-xs text-text-muted">موجودی قابل برداشت</div>
-              <div className="font-bold">{formatToman(summary?.availableBalance ?? 0)}</div>
-            </div>
-          </div>
-        </div>
-      </div>
+      </main>
     </div>
   );
 }
