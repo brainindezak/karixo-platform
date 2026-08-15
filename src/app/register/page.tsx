@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Phone, User, Briefcase, ArrowLeft, ShieldCheck, Check, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { showToast } from "@/components/ui/Toast";
 import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
 import { LoginHeroPanel, LoginPageBackground } from "@/components/auth/LoginHeroPanel";
@@ -130,7 +130,9 @@ function RegisterForm() {
         background: "linear-gradient(180deg, #080d1c 0%, #0a1226 100%)",
       }}
     >
-      <ToastContainer />
+      {/* ToastContainer is rendered once globally in the root layout —
+          mounting a second one here used to steal/null the shared toast
+          handler and silently swallow login-page error toasts. */}
       <LoginPageBackground />
       <LoginHeroPanel
         title="شروع همکاری با کاریکسو"

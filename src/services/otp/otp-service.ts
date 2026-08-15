@@ -14,16 +14,19 @@ const OTP_RETRIES = 2;
 function resolveProvider(): OtpProvider {
   const provider = (process.env.OTP_PROVIDER || "").toLowerCase();
   const hasSmsIrKey = !!process.env.SMSIR_API_KEY;
+  const isProduction = process.env.NODE_ENV === "production";
 
-  // Explicit sms.ir selection or presence of SMSIR_API_KEY
-  if (provider === "smsir" || provider === "sms.ir" || hasSmsIrKey) {
+  // Explicit sms.ir selection, presence of SMSIR_API_KEY, or production:
+  // in production the REAL provider is always used — the mock provider must
+  // never be reachable there, even if env vars are misconfigured.
+  if (provider === "smsir" || provider === "sms.ir" || hasSmsIrKey || isProduction) {
     return new SmsIrProvider({
       apiKey: process.env.SMSIR_API_KEY,
       templateId: process.env.SMSIR_TEMPLATE_ID ? Number(process.env.SMSIR_TEMPLATE_ID) : 619781,
     });
   }
 
-  // Fallback to mock for development/preview
+  // Fallback to mock for development/preview only
   return new MockOtpProvider();
 }
 

@@ -1,8 +1,10 @@
+import { randomInt } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { otpService } from "@/services/otp/otp-service";
 import { db } from "@/db";
 import { users } from "@/db/schema";
+import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { eq } from "drizzle-orm";
 
 export async function POST(req: NextRequest) {
@@ -18,6 +20,7 @@ export async function POST(req: NextRequest) {
 
     const cleaned = phone.replace(/[\s\-()]+/g, "");
     const normalizedPhone = cleaned.startsWith("+98") ? `0${cleaned.slice(3)}` : cleaned.startsWith("98") ? `0${cleaned.slice(2)}` : cleaned;
+    await ensureAuthSchema();
     const [existingUser] = await db.select().from(users).where(eq(users.phone, normalizedPhone)).limit(1);
     if (register === true && existingUser?.isVerified) {
       return NextResponse.json({ error: "ALREADY_REGISTERED", message: "این شماره قبلاً ثبت‌نام شده است؛ لطفاً وارد شوید" }, { status: 409 });
@@ -44,8 +47,9 @@ export async function POST(req: NextRequest) {
     }
 
     // OTP is always random - real OTP flow for all users
+    // Cryptographically secure 6-digit code (never Math.random in auth paths).
     // Development test OTP 603770 is handled in verify layer via allowlist, not here
-    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const otp = String(randomInt(100000, 1000000));
 
     // Persist the challenge before calling SMS.ir so verification is durable across instances.
     const expiresAt = new Date(Date.now() + 2 * 60 * 1000);
@@ -57,18 +61,34 @@ export async function POST(req: NextRequest) {
 
     const result = await otpService.sendOTP(normalizedPhone, otp);
     if (!result.success) {
+      // Invalidate the stored challenge and tell the client the truth with a
+      // non-2xx status — returning 200 + success:false made the UI advance to
+      // the OTP step even though no SMS was ever sent.
       await db.update(users).set({ otpCode: null, otpExpiresAt: null, updatedAt: new Date() }).where(eq(users.phone, normalizedPhone));
+      return NextResponse.json(
+        {
+          error: "SMS_SEND_FAILED",
+          message: result.message || "ارسال پیامک با خطا مواجه شد؛ لطفا دوباره تلاش کنید",
+        },
+        { status: 502 }
+      );
     }
 
     return NextResponse.json({
-      success: result.success,
+      success: true,
       message: result.message,
       data: { expiresIn: 120, phone: normalizedPhone },
       // In dev/preview, include OTP for testing convenience (only random, not fixed 603770)
       // Frontend auto-fill uses this only in dev
       ...(process.env.NODE_ENV !== "production" && { _dev_otp: otp }),
     });
-  } catch {
+  } catch (err) {
+    // Log the real cause server-side (no secrets in this path) — a silent
+    // catch hid the production schema-drift failure for days.
+    console.error(
+      "[otp/request] failed:",
+      err instanceof Error ? `${err.name}: ${err.message}` : err
+    );
     return NextResponse.json(
       { error: "SERVER_ERROR", message: "خطا در ارسال کد تایید" },
       { status: 500 }
