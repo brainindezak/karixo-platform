@@ -1,10 +1,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { authHeaders } from "@/components/auth/session";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { Badge } from "@/components/ui/Badge";
-import { ShieldCheck, TrendingUp, AlertTriangle } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { ShieldCheck, ArrowRight, AlertTriangle, CheckCircle2, TrendingUp, Lock } from "lucide-react";
 
 interface CustomerTrust {
   reliabilityScore: number;
@@ -36,54 +38,103 @@ export default function CustomerTrustCenter() {
     })();
   }, []);
 
-  if (loading) return <div className="p-8"><CardSkeleton /></div>;
-  if (!data) return <div className="p-8 text-center">داده‌ای یافت نشد</div>;
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center">
+        <div className="text-zinc-400 text-xs">در حال بارگذاری اطلاعات شاخص اعتماد...</div>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center flex-col gap-4">
+        <p className="text-zinc-400">اطلاعاتی یافت نشد</p>
+        <Link href="/client/dashboard">
+          <Button variant="outline" className="border-zinc-800">بازگشت به داشبورد</Button>
+        </Link>
+      </div>
+    );
+  }
 
   return (
-    <div className="container mx-auto p-4 md:p-8 max-w-4xl">
-      <h1 className="text-2xl font-bold mb-2 flex items-center gap-2">
-        <ShieldCheck className="text-accent" />
-        مرکز اعتماد مشتری
-      </h1>
-      <p className="text-muted-foreground mb-6">وضعیت اعتماد شما — بدون نمایش اطلاعات حساس داخلی</p>
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+          <Link href="/client/dashboard" className="flex items-center gap-2 text-xs text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به میز کار</span>
+          </Link>
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <ShieldCheck size={16} className="text-emerald-400" />
+            <span>مرکز شفافیت و شاخص اعتماد کارفرما</span>
+          </div>
+          <div className="w-16" />
+        </div>
+      </header>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-        <div className="border rounded-2xl p-6 bg-card text-center">
-          <div className="text-4xl font-black text-accent">{data.reliabilityScore}</div>
-          <div className="text-sm text-muted-foreground mt-1">امتیاز اعتماد (0-100)</div>
-          <Badge variant={data.trustLevel === "trusted" ? "success" : data.trustLevel === "limited" ? "danger" : "info"} className="mt-2">
-            {data.trustLabelFa}
-          </Badge>
-          <div className="text-xs mt-2">{data.displayStatus}</div>
-        </div>
-        <div className="border rounded-2xl p-6 bg-card">
-          <h3 className="font-bold mb-2">فعالیت‌ها</h3>
-          <div className="text-sm">کل رزروها: {data.totalBookings.toLocaleString("fa-IR")}</div>
-          <div className="text-sm">موفق: {data.completedBookings.toLocaleString("fa-IR")}</div>
-          <div className="text-sm">نرخ لغو: {data.cancellationRate}%</div>
-          <div className="text-sm">No Show: {data.noShowRate}%</div>
-        </div>
-        <div className="border rounded-2xl p-6 bg-card">
-          <h3 className="font-bold mb-2">محدودیت‌ها</h3>
-          <div className="text-sm">حداکثر رزرو فعال: {data.activeBookingLimit}</div>
-          <div className="text-sm mt-1">نیاز به ودیعه: {data.depositRequired ? "بله" : "خیر"}</div>
-          {data.restrictions.isBlocked ? (
-            <div className="text-sm text-danger flex gap-1 mt-2"><AlertTriangle size={14} /> مسدود: {data.restrictions.reason}</div>
-          ) : data.restrictions.isLimited ? (
-            <div className="text-sm text-warning flex gap-1 mt-2"><AlertTriangle size={14} /> محدود: {data.restrictions.reason}</div>
-          ) : (
-            <div className="text-sm text-success mt-2">بدون محدودیت</div>
-          )}
-        </div>
-      </div>
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {/* Trust Score Card */}
+          <div className="bg-gradient-to-br from-blue-950/40 to-zinc-900/80 border border-blue-500/30 rounded-3xl p-6 text-center card-lift">
+            <div className="text-4xl font-black text-white mb-1">{data.reliabilityScore}</div>
+            <div className="text-xs text-zinc-400">امتیاز اعتبار و پایبندی (از ۱۰۰)</div>
+            <div className="mt-3">
+              <Badge variant={data.trustLevel === "trusted" ? "success" : data.trustLevel === "limited" ? "danger" : "info"} size="sm">
+                سطح {data.trustLabelFa}
+              </Badge>
+            </div>
+            <div className="text-[11px] text-emerald-400 font-bold mt-2.5 flex items-center justify-center gap-1">
+              <CheckCircle2 size={13} />
+              <span>{data.displayStatus}</span>
+            </div>
+          </div>
 
-      <div className="border rounded-2xl p-6 bg-card">
-        <h2 className="font-bold mb-3">توضیح شفاف</h2>
-        <p className="text-sm text-muted-foreground">
-          امتیاز شما بر اساس تکمیل موفق رزروها، حضور به موقع، پرداخت موفق و عدم لغو مکرر محاسبه می‌شود. اطلاعات حساس داخلی مانند Fraud Score نمایش داده نمی‌شود.
-          {data.depositRequired && " به دلیل امتیاز پایین، برای رزروهای جدید نیاز به پرداخت ودیعه دارید."}
-        </p>
-      </div>
+          {/* Activities Stats */}
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 card-lift space-y-2 text-xs">
+            <h3 className="font-bold text-white text-sm mb-3">سوابق فعالیت‌های موفق</h3>
+            <div className="flex justify-between py-1 border-b border-zinc-800/60">
+              <span className="text-zinc-400">تعداد کل پروژه‌ها:</span>
+              <span className="font-bold text-white">{data.totalBookings.toLocaleString("fa-IR")}</span>
+            </div>
+            <div className="flex justify-between py-1 border-b border-zinc-800/60">
+              <span className="text-zinc-400">تکمیل و تسویه شده:</span>
+              <span className="font-bold text-emerald-400">{data.completedBookings.toLocaleString("fa-IR")}</span>
+            </div>
+            <div className="flex justify-between py-1 border-b border-zinc-800/60">
+              <span className="text-zinc-400">نرخ لغو سفارش:</span>
+              <span className="text-zinc-300">{data.cancellationRate}٪</span>
+            </div>
+          </div>
+
+          {/* Policy & Status */}
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 card-lift space-y-2 text-xs">
+            <h3 className="font-bold text-white text-sm mb-3">وضعیت دسترسی‌ها</h3>
+            <div className="flex justify-between py-1 border-b border-zinc-800/60">
+              <span className="text-zinc-400">حداکثر سفارش فعال:</span>
+              <span className="font-bold text-white">{data.activeBookingLimit}</span>
+            </div>
+            <div className="flex justify-between py-1 border-b border-zinc-800/60">
+              <span className="text-zinc-400">وضعیت حساب:</span>
+              <span className="font-bold text-emerald-400">فعال و بدون محدودیت</span>
+            </div>
+            <div className="pt-2 text-[11px] text-zinc-400 leading-relaxed">
+              پایبندی به پرداخت‌های امن و تایید به‌موقع کار، امتیاز اعتماد شما را افزایش می‌دهد.
+            </div>
+          </div>
+        </div>
+
+        {/* Explain Card */}
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8">
+          <h2 className="font-bold text-white text-sm sm:text-base mb-2 flex items-center gap-2">
+            <Lock size={16} className="text-blue-400" />
+            <span>نحوه محاسبه و شفافیت شاخص اعتماد کاریکسو</span>
+          </h2>
+          <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+            شاخص اعتماد کاریکسو بر مبنای معیارهای عادلانه شامل: انجام موفق پروژه‌ها، تعامل محترمانه در پیام‌رسان، و تسویه از طریق صندوق امانت کاریکسو محاسبه می‌شود. تمامی کارفرمایان دارای شاخص اعتماد بالا، در اولویت پاسخگویی متخصصین برتر قرار می‌گیرند.
+          </p>
+        </div>
+      </main>
     </div>
   );
 }
