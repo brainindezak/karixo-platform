@@ -1,7 +1,11 @@
-// ─── KARIXO SMS.IR OTP PROVIDER — PRODUCTION SMS DELIVERY ─────────────────
-// Uses https://api.sms.ir/v1/send/verify with API Key and Template ID
-// Env vars: SMSIR_API_KEY, SMSIR_TEMPLATE_ID
-// Parameter name in template: OTP (6-digit code)
+// ─── KARIXO FARAZSMS (IPPanel) OTP PROVIDER — PRODUCTION SMS DELIVERY ─────
+// Uses https://api2.ippanel.com/api/v1/sms/pattern/normal/send with the
+// apikey header and a verified pattern code.
+// Env vars: FARAZSMS_API_KEY, FARAZSMS_PATTERN_CODE, FARAZSMS_SENDER_NUMBER
+// and optionally FARAZSMS_PATTERN_VARIABLE (pattern variable name holding
+// the 6-digit code, default "verification-code").
+//
+// The API key must ONLY ever come from the environment — never hardcode it.
 
 import type { OtpProvider, OtpSendResult, OtpVerifyResult } from "./otp-provider";
 
@@ -32,46 +36,59 @@ function isTestPhone(phone: string): boolean {
   return DEV_TEST_PHONES_ALLOWLIST.includes(cleaned);
 }
 
-export class SmsIrProvider implements OtpProvider {
-  readonly name = "smsir";
+/** Normalizes "09XXXXXXXXX" to the "98XXXXXXXXX" form IPPanel expects. */
+function toIppanelRecipient(phone: string): string {
+  const cleaned = phone.replace(/[\s\-()]+/g, "");
+  if (cleaned.startsWith("+98")) return cleaned.slice(1);
+  if (cleaned.startsWith("98")) return cleaned;
+  if (cleaned.startsWith("0")) return `98${cleaned.slice(1)}`;
+  return cleaned;
+}
+
+export class FarazSmsProvider implements OtpProvider {
+  readonly name = "farazsms";
   private apiKey: string;
-  private templateId: number;
+  private patternCode: string;
+  private senderNumber: string;
+  private patternVariable: string;
   private issuedCodes = new Map<string, { code: string; expiresAt: number }>();
 
-  constructor(opts?: { apiKey?: string; templateId?: number }) {
+  constructor(opts?: { apiKey?: string; patternCode?: string; senderNumber?: string; patternVariable?: string }) {
     // SECURITY: the API key comes ONLY from the environment — never hardcode
-    // credentials in source (the previous hardcoded fallback key was exposed
-    // in Git history and must be rotated in the SMS.ir panel).
-    this.apiKey = opts?.apiKey || process.env.SMSIR_API_KEY || "";
-    this.templateId = opts?.templateId || Number(process.env.SMSIR_TEMPLATE_ID || "619781");
+    // credentials in source.
+    this.apiKey = opts?.apiKey || process.env.FARAZSMS_API_KEY || "";
+    this.patternCode = opts?.patternCode || process.env.FARAZSMS_PATTERN_CODE || "";
+    this.senderNumber = opts?.senderNumber || process.env.FARAZSMS_SENDER_NUMBER || "";
+    this.patternVariable = opts?.patternVariable || process.env.FARAZSMS_PATTERN_VARIABLE || "verification-code";
     if (!this.apiKey) {
-      console.warn("[sms.ir] SMSIR_API_KEY is missing — real SMS delivery is disabled");
+      console.warn("[farazsms] FARAZSMS_API_KEY is missing — real SMS delivery is disabled");
     }
   }
 
   async sendOTP(phone: string, code: string): Promise<OtpSendResult> {
     const cleaned = phone.replace(/[\s\-()]+/g, "");
-    // Store code with 2 min expiry for verification (real SMS.ir does not verify, we do server-side)
+    // Store code with 2 min expiry for verification (FarazSMS/IPPanel does not
+    // verify codes itself — verification happens server-side).
     this.issuedCodes.set(cleaned, { code, expiresAt: Date.now() + 2 * 60 * 1000 });
 
-    // In development/preview without API key, simulate success to allow testing without consuming SMS credits
+    // In development/preview without an API key, simulate success so testing
+    // does not consume SMS credits.
     const isDev = process.env.NODE_ENV !== "production";
 
-    // If in dev and no real API key configured, simulate
     if (isDev && !this.apiKey) {
-      console.info(`[sms.ir mock] would send code ${code} to ${cleaned} via template ${this.templateId}`);
+      console.info(`[farazsms mock] would send code ${code} to ${cleaned} via pattern ${this.patternCode}`);
       return {
         success: true,
         message: "کد تایید به شماره شما ارسال شد",
-        referenceId: `smsir_mock_${Date.now()}`,
+        referenceId: `farazsms_mock_${Date.now()}`,
         errorCode: "none",
       };
     }
 
     // Production without a key: fail fast with a clear provider error
-    // instead of calling SMS.ir with an empty Authorization header.
+    // instead of calling IPPanel with an empty apikey header.
     if (!this.apiKey) {
-      console.error("[sms.ir] SMSIR_API_KEY is not configured in this environment");
+      console.error("[farazsms] FARAZSMS_API_KEY is not configured in this environment");
       return {
         success: false,
         message: "سرویس پیامک پیکربندی نشده است",
@@ -80,30 +97,26 @@ export class SmsIrProvider implements OtpProvider {
     }
 
     try {
-      const res = await fetch("https://api.sms.ir/v1/send/verify", {
+      const res = await fetch("https://api2.ippanel.com/api/v1/sms/pattern/normal/send", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Accept": "text/plain",
-          "x-api-key": this.apiKey,
+          Accept: "application/json",
+          apikey: this.apiKey,
         },
         body: JSON.stringify({
-          mobile: cleaned,
-          templateId: this.templateId,
-          parameters: [
-            {
-              name: "OTP",
-              value: code,
-            },
-          ],
+          code: this.patternCode,
+          sender: this.senderNumber,
+          recipient: toIppanelRecipient(cleaned),
+          variable: {
+            [this.patternVariable]: code,
+          },
         }),
       });
 
       if (!res.ok) {
         const text = await res.text().catch(() => "");
-        console.error(`[sms.ir] send failed: ${res.status} ${text}`);
-        // Fallback: still consider issued code valid for 2min so user can test even if SMS fails
-        // In production, you might want to return failure
+        console.error(`[farazsms] send failed: ${res.status} ${text}`);
         if (res.status >= 400 && res.status < 500) {
           return {
             success: false,
@@ -118,25 +131,30 @@ export class SmsIrProvider implements OtpProvider {
         };
       }
 
-      // SMS.ir may respond as JSON or text/plain. Never let parsing throw after a successful HTTP response.
+      // IPPanel responds as JSON: { status: "OK", code: 200, data: { message_id } }
+      // Never let parsing throw after a successful HTTP response.
       const payload = await res.text();
-      let data: { status?: number | boolean; message?: string; data?: { messageId?: string | number } } = {};
+      let data: { status?: string; code?: number; message?: string; error_message?: string; data?: { message_id?: string | number } } = {};
       try {
         data = payload ? JSON.parse(payload) : {};
       } catch {
-        console.warn("[sms.ir] successful response was not JSON:", payload.slice(0, 200));
+        console.warn("[farazsms] successful response was not JSON:", payload.slice(0, 200));
       }
-      if (data.status === false || data.status === 0) {
-        return { success: false, message: data.message || "خطا در ارسال پیامک از طریق SMS.ir", errorCode: "provider_unavailable" };
+      if (data.status && data.status.toUpperCase() !== "OK") {
+        return {
+          success: false,
+          message: data.error_message || data.message || "خطا در ارسال پیامک از طریق فراز اس‌ام‌اس",
+          errorCode: "provider_unavailable",
+        };
       }
       return {
         success: true,
-        message: data.message || "کد تایید به شماره شما ارسال شد",
-        referenceId: String(data.data?.messageId || `smsir_${Date.now()}`),
+        message: "کد تایید به شماره شما ارسال شد",
+        referenceId: String(data.data?.message_id || `farazsms_${Date.now()}`),
         errorCode: "none",
       };
     } catch (err) {
-      console.error("[sms.ir] network error:", err);
+      console.error("[farazsms] network error:", err);
       return {
         success: false,
         message: "سرویس پیامک در دسترس نیست",

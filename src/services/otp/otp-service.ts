@@ -1,28 +1,31 @@
-// ─── KARIXO OTP SERVICE — SMS.IR PRODUCTION ───────────────────────────────
+// ─── KARIXO OTP SERVICE — FARAZSMS (IPPanel) PRODUCTION ───────────────────
 // Single entry point for OTP. Environment-driven provider selection.
 // Hardening: timeout 5s, retry 2 for transient failures, error normalization.
-// Provider: sms.ir via https://api.sms.ir/v1/send/verify with SMSIR_API_KEY and SMSIR_TEMPLATE_ID
-// Template param: OTP (6-digit code)
+// Provider: FarazSMS/IPPanel via https://api2.ippanel.com/api/v1/sms/pattern/normal/send
+// with FARAZSMS_API_KEY, FARAZSMS_PATTERN_CODE and FARAZSMS_SENDER_NUMBER
+// Pattern variable: FARAZSMS_PATTERN_VARIABLE (default "verification-code", 6-digit code)
 
 import type { OtpProvider, OtpSendResult, OtpVerifyResult, OtpErrorCode } from "./otp-provider";
 import { MockOtpProvider } from "./otp-provider";
-import { SmsIrProvider } from "./smsir-provider";
+import { FarazSmsProvider } from "./farazsms-provider";
 
 const OTP_TIMEOUT = 5000;
 const OTP_RETRIES = 2;
 
 function resolveProvider(): OtpProvider {
   const provider = (process.env.OTP_PROVIDER || "").toLowerCase();
-  const hasSmsIrKey = !!process.env.SMSIR_API_KEY;
+  const hasFarazSmsKey = !!process.env.FARAZSMS_API_KEY;
   const isProduction = process.env.NODE_ENV === "production";
 
-  // Explicit sms.ir selection, presence of SMSIR_API_KEY, or production:
+  // Explicit farazsms selection, presence of FARAZSMS_API_KEY, or production:
   // in production the REAL provider is always used — the mock provider must
   // never be reachable there, even if env vars are misconfigured.
-  if (provider === "smsir" || provider === "sms.ir" || hasSmsIrKey || isProduction) {
-    return new SmsIrProvider({
-      apiKey: process.env.SMSIR_API_KEY,
-      templateId: process.env.SMSIR_TEMPLATE_ID ? Number(process.env.SMSIR_TEMPLATE_ID) : 619781,
+  if (provider === "farazsms" || provider === "ippanel" || hasFarazSmsKey || isProduction) {
+    return new FarazSmsProvider({
+      apiKey: process.env.FARAZSMS_API_KEY,
+      patternCode: process.env.FARAZSMS_PATTERN_CODE,
+      senderNumber: process.env.FARAZSMS_SENDER_NUMBER,
+      patternVariable: process.env.FARAZSMS_PATTERN_VARIABLE,
     });
   }
 
@@ -97,9 +100,9 @@ class OtpService {
     return p instanceof MockOtpProvider ? (p as MockOtpProvider) : null;
   }
 
-  get smsIrProvider(): SmsIrProvider | null {
+  get farazSmsProvider(): FarazSmsProvider | null {
     const p = this.getProvider();
-    return p instanceof SmsIrProvider ? (p as SmsIrProvider) : null;
+    return p instanceof FarazSmsProvider ? (p as FarazSmsProvider) : null;
   }
 }
 

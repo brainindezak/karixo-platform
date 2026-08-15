@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
     // Development test OTP 603770 is handled in verify layer via allowlist, not here
     const otp = String(randomInt(100000, 1000000));
 
-    // Persist the challenge before calling SMS.ir so verification is durable across instances.
+    // Persist the challenge before calling FarazSMS so verification is durable across instances.
     const expiresAt = new Date(Date.now() + 2 * 60 * 1000);
     if (existingUser) {
       await db.update(users).set({ otpCode: otp, otpExpiresAt: expiresAt, updatedAt: new Date() }).where(eq(users.id, existingUser.id));

@@ -4,7 +4,7 @@
 // users) were added to the repo later, and the Netlify build never ran them.
 // Result: every `select().from(users)` referenced `accepted_terms` etc. and
 // threw `column does not exist` → HTTP 500 on /api/auth/otp/request BEFORE
-// SMS.ir was ever called.
+// the SMS provider was ever called.
 //
 // This module makes the auth path drift-proof: before touching the users
 // table, it applies the exact, idempotent DDL of migration
