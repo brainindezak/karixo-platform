@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-import { SEED_CATEGORIES } from "@/db/seed";
+import { CATEGORIES } from "@/db/taxonomy";
 import { querySpecialists } from "@/db/specialists";
 
 export default function sitemap(): MetadataRoute.Sitemap {
@@ -19,7 +19,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${baseUrl}/terms`, lastModified: now, changeFrequency: "monthly", priority: 0.4 },
   ];
 
-  const categoryPages = SEED_CATEGORIES.map((c) => ({
+  const categoryPages = CATEGORIES.map((c) => ({
     url: `${baseUrl}/services/${c.slug}`,
     lastModified: now,
     changeFrequency: "weekly" as const,
