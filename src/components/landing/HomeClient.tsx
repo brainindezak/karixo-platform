@@ -10,6 +10,7 @@ import { LandoMarquee } from "@/components/landing/LandoMarquee";
 import { InteractiveBentoShowcase } from "@/components/landing/InteractiveBentoShowcase";
 import { InstantPriceEstimator } from "@/components/landing/InstantPriceEstimator";
 import { ProcessTimeline } from "@/components/landing/ProcessTimeline";
+import { EscrowInteractivePipeline } from "@/components/landing/EscrowInteractivePipeline";
 import { TrustStatsBento } from "@/components/landing/TrustStatsBento";
 import { LandoFooterCTA } from "@/components/landing/LandoFooterCTA";
 import { LiveCommunityFeed } from "@/components/landing/LiveCommunityFeed";
@@ -118,6 +119,9 @@ export default function HomeClient() {
 
         {/* 4. Instant AI Price & Timeline Estimator */}
         <InstantPriceEstimator />
+
+        {/* 4.5 Interactive Escrow 4-Stage Security Pipeline */}
+        <EscrowInteractivePipeline />
 
         {/* 5. Process Timeline (4 Steps) */}
         <ProcessTimeline />
