@@ -1,5 +1,5 @@
 // ─── KARIXO COMPREHENSIVE TEST SUITE RUNNER ─────────────────────────────────
-// Executes all 8 core test suites in sequence and prints an executive report.
+// Executes all 9 core test suites in sequence and prints an executive report.
 
 import { spawnSync } from "child_process";
 
@@ -12,10 +12,11 @@ const suites = [
   { name: "6. OTP & FarazSMS Registration Flow", file: "src/tests/registration-flow.test.ts" },
   { name: "7. Specialist Role & Bank Card Verification", file: "src/tests/specialist-role.test.ts" },
   { name: "8. Provider Failures & Graceful Recovery", file: "src/tests/provider-failures.test.ts" },
+  { name: "9. External Integrations & Gateway Matrix", file: "src/tests/external-integrations.test.ts" },
 ];
 
 console.log("\n=======================================================");
-console.log("🚀 KARIXO PLATFORM 100% COMPREHENSIVE TEST SUITE");
+console.log("🚀 KARIXO PLATFORM 200/100 COMPREHENSIVE TEST SUITE");
 console.log("=======================================================");
 
 let allPassed = true;
