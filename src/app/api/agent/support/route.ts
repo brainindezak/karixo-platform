@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { karixoAgent } from "@/core/agent/KarixoAgentCore";
+import { askLivingAiAgent } from "@/core/agent/realAiAgent";
 import { getCaller } from "../../_lib/session";
 
 export async function POST(req: NextRequest) {
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
     }
 
     const caller = await getCaller(req);
-    const result = await karixoAgent.handleSupportChat({
+    const result = await askLivingAiAgent({
       userId: caller?.id,
       message,
       history,
@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error("[api/agent/support] failed:", err);
     return NextResponse.json(
-      { error: "AGENT_SUPPORT_ERROR", message: "خطا در پاسخگویی پشتیبان هوشمند" },
+      { error: "AGENT_SUPPORT_ERROR", message: "خطا در پردازش پشتیبان هوشمند" },
       { status: 500 }
     );
   }
