@@ -95,6 +95,10 @@ class OtpService {
     }
   }
 
+  setProviderForTesting(p: OtpProvider | null) {
+    this.provider = p;
+  }
+
   get mockProvider(): MockOtpProvider | null {
     const p = this.getProvider();
     return p instanceof MockOtpProvider ? (p as MockOtpProvider) : null;

@@ -39,6 +39,7 @@ import { Badge } from "@/components/ui/Badge";
 import { ToastContainer } from "@/components/ui/Toast";
 import { formatJalaliLong, formatRelativeTime } from "@/core/utils/jalali";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface DashboardData {
   kpis: {
@@ -73,7 +74,7 @@ function MiniBarChart({ data, color = "#3b82f6", moneyFormat }: { data: { label:
     <div className="flex items-end gap-2 h-32" dir="rtl">
       {data.map((point) => (
         <div key={point.label} className="flex-1 flex flex-col items-center gap-1.5 group">
-          <span className="text-[9px] text-zinc-400 opacity-0 group-hover:opacity-100 transition-opacity font-mono">
+          <span className="text-[9px] text-zinc-400 opacity-0 group-hover:opacity-100 transition-opacity">
             {moneyFormat ? `${(point.value / 1000000).toFixed(0)}M` : point.value.toLocaleString("fa-IR")}
           </span>
           <div className="w-full flex items-end" style={{ height: "90px" }}>
@@ -140,7 +141,7 @@ export default function AdminDashboard() {
               کاریکسو
             </Link>
             <span className="text-zinc-700">|</span>
-            <span className="text-xs font-mono text-zinc-400">مرکز فرماندهی مدیریت</span>
+            <span className="text-xs font-medium text-zinc-400">مرکز فرماندهی مدیریت</span>
             <Badge variant="danger" size="sm">SUPER ADMIN</Badge>
           </div>
           <div className="flex items-center gap-2">
@@ -162,6 +163,7 @@ export default function AdminDashboard() {
               <Link
                 key={link.href}
                 href={link.href}
+                onClick={playClickTick}
                 className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-900/80 border border-transparent hover:border-zinc-800 transition-all"
               >
                 <span className={link.color}>{link.icon}</span>
@@ -175,8 +177,8 @@ export default function AdminDashboard() {
         <main className="flex-1 min-w-0 px-4 sm:px-8 py-8 space-y-8">
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h1 className="text-xl font-bold text-white mb-1">داشبورد مدیریت کل</h1>
-              <p className="text-xs font-mono text-zinc-400">{formatJalaliLong(new Date())}</p>
+              <h1 className="text-xl font-bold text-white mb-1">داشبورد مدیریت کل کاریکسو</h1>
+              <p className="text-xs text-zinc-400">{formatJalaliLong(new Date())}</p>
             </div>
             <Badge variant={data?.systemHealth?.database?.ok === false ? "danger" : "success"} size="sm">
               <CheckCircle size={13} className="ml-1" />
@@ -186,7 +188,7 @@ export default function AdminDashboard() {
 
           {/* KPIs Grid */}
           <section>
-            <h2 className="text-sm font-bold text-zinc-400 mb-3 font-mono">KEY PERFORMANCE INDICATORS</h2>
+            <h2 className="text-sm font-bold text-zinc-400 mb-3">شاخص‌های کلیدی عملکرد پلتفرم</h2>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
               {data && [
                 { label: "کل کاربران ثبت‌شده", value: data.kpis.totalUsers.toLocaleString("fa-IR"), icon: <Users size={18} />, color: "text-blue-400" },
@@ -200,7 +202,7 @@ export default function AdminDashboard() {
               ].map((stat, i) => (
                 <div key={i} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 hover:border-blue-500/40 transition-all card-lift">
                   <div className={`${stat.color} mb-2`}>{stat.icon}</div>
-                  <div className="text-lg font-bold text-white font-mono">{stat.value}</div>
+                  <div className="text-lg font-bold text-white">{stat.value}</div>
                   <div className="text-xs text-zinc-400 mt-0.5">{stat.label}</div>
                 </div>
               ))}
@@ -211,11 +213,11 @@ export default function AdminDashboard() {
           {data && (
             <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5">
-                <h3 className="font-bold text-xs text-zinc-300 mb-4 font-mono">روند درآمد پلتفرم (۶ ماه گذشته)</h3>
+                <h3 className="font-bold text-xs text-zinc-300 mb-4">روند درآمد پلتفرم (۶ ماه گذشته)</h3>
                 <MiniBarChart data={data.charts.revenueTrend} color="#22c55e" moneyFormat />
               </div>
               <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5">
-                <h3 className="font-bold text-xs text-zinc-300 mb-4 font-mono">روند ثبت درخواست‌های کاربران</h3>
+                <h3 className="font-bold text-xs text-zinc-300 mb-4">روند ثبت درخواست‌های کاربران</h3>
                 <MiniBarChart data={data.charts.requestTrend} color="#3b82f6" />
               </div>
             </section>
@@ -224,7 +226,7 @@ export default function AdminDashboard() {
           {/* Urgent Actions */}
           {data && (
             <section>
-              <h2 className="text-sm font-bold text-zinc-400 mb-3 font-mono">URGENT ACTION REQUIRED</h2>
+              <h2 className="text-sm font-bold text-zinc-400 mb-3">اقدامات فوری و در انتظار تصمیم‌گیری</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {[
                   { label: "متخصصین منتظر تایید", value: data.urgentActions.pendingVerifications, href: "/admin/specialists", color: "text-purple-400", icon: <ShieldCheck size={18} /> },
@@ -232,10 +234,10 @@ export default function AdminDashboard() {
                   { label: "تسویه‌های مالی معلق", value: data.urgentActions.pendingSettlements, href: "/admin/finance", color: "text-amber-400", icon: <DollarSign size={18} /> },
                   { label: "تیکت‌های بی‌پاسخ", value: data.urgentActions.unansweredTickets, href: "/admin/tickets", color: "text-cyan-400", icon: <MessageSquare size={18} /> },
                 ].map((item) => (
-                  <Link key={item.label} href={item.href as never} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 hover:border-blue-500/40 transition-all card-lift block">
+                  <Link key={item.label} href={item.href as never} onClick={playClickTick} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 hover:border-blue-500/40 transition-all card-lift block">
                     <div className={`${item.color} mb-2`}>{item.icon}</div>
                     <div className="flex items-center justify-between">
-                      <div className="text-2xl font-bold text-white font-mono">{item.value.toLocaleString("fa-IR")}</div>
+                      <div className="text-2xl font-bold text-white">{item.value.toLocaleString("fa-IR")}</div>
                       <ChevronLeft size={16} className="text-zinc-500" />
                     </div>
                     <div className="text-xs text-zinc-400 mt-1">{item.label}</div>

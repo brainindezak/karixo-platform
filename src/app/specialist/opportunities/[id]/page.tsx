@@ -30,6 +30,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { processImage, uploadImage } from "@/core/utils/image";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface OpportunityData {
   id: string;
@@ -121,34 +122,6 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  const uploadAttachment = async (file: File) => {
-    setUploading(true);
-    try {
-      let url: string | null = null;
-      if (file.type.startsWith("image/")) {
-        const processed = await processImage(file, { maxDimension: 1280, quality: 0.82 });
-        url = await uploadImage(processed.blob, "offers", authHeaders);
-      } else {
-        const form = new FormData();
-        form.append("file", file);
-        form.append("folder", "offers");
-        const res = await fetch("/api/files/upload", { method: "POST", headers: authHeaders(), body: form });
-        const data = await res.json();
-        if (res.ok && data.success) url = data.data.url;
-      }
-      if (url) {
-        setAttachments((prev) => (prev.includes(url) ? prev : [...prev, url]));
-        showToast("success", "فایل با موفقیت پیوست شد");
-      } else {
-        showToast("error", "خطا در بارگذاری فایل");
-      }
-    } catch {
-      showToast("error", "فایل نامعتبر است");
-    } finally {
-      setUploading(false);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!offer.price || !offer.description) {
@@ -156,6 +129,7 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
       return;
     }
     setSubmitting(true);
+    playClickTick();
     try {
       const res = await fetch("/api/offers", {
         method: "POST",
@@ -174,36 +148,6 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
         setTimeout(() => router.push("/specialist/offers"), 1000);
       } else {
         showToast("error", data.message || "خطا در ثبت پیشنهاد");
-      }
-    } catch {
-      showToast("error", "خطا در ارتباط با سرور");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleUpdate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!myOffer) return;
-    setSubmitting(true);
-    try {
-      const res = await fetch(`/api/offers/${myOffer.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({
-          price: Number(offer.price),
-          estimatedDays: Number(offer.estimatedDays) || 1,
-          description: offer.description,
-          attachments,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showToast("success", "پیشنهاد ویرایش شد");
-        setEditMode(false);
-        load();
-      } else {
-        showToast("error", data.message || "خطا در ویرایش پیشنهاد");
       }
     } catch {
       showToast("error", "خطا در ارتباط با سرور");
@@ -232,32 +176,9 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
     }
   };
 
-  const handleRelease = async () => {
-    setReleasing(true);
-    try {
-      const res = await fetch("/api/specialists/me/escrow-release", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ requestId: id }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        showToast("success", data.message || "درخواست تسویه ثبت شد");
-        setReleaseTarget(false);
-        load();
-      } else {
-        showToast("error", data.message || "خطا در ثبت درخواست");
-      }
-    } catch {
-      showToast("error", "خطا در ارتباط با سرور");
-    } finally {
-      setReleasing(false);
-    }
-  };
-
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#050507] flex items-center justify-center text-zinc-400 font-mono text-xs">
+      <div className="min-h-screen bg-[#050507] flex items-center justify-center text-zinc-400 text-xs">
         در حال بارگذاری جزئیات پروژه...
       </div>
     );
@@ -277,7 +198,6 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
 
   const isMarketplace = ["waiting_for_offers", "offers_received"].includes(opportunity.status);
   const isAccepted = myOffer?.status === "accepted";
-  const isExpired = myOffer?.status === "expired";
   const isPending = myOffer?.status === "pending";
 
   return (
@@ -286,7 +206,7 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
 
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/opportunities" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/specialist/opportunities" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
             <span>بازگشت به فرصت‌ها</span>
           </Link>
@@ -301,11 +221,11 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
         {/* Details Column */}
         <div className="lg:col-span-2 space-y-6">
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
-            <div className="flex items-center gap-2 flex-wrap mb-3 font-mono text-xs">
+            <div className="flex items-center gap-2 flex-wrap mb-3 text-xs">
               <Badge variant="info">{opportunity.categoryName}</Badge>
               {opportunity.isUrgent && <Badge variant="danger">فوری</Badge>}
               <Badge variant="default">
-                {opportunity.offerCount.toLocaleString("fa-IR")} پیشنهاد
+                {opportunity.offerCount.toLocaleString("fa-IR")} پیشنهاد ثبت شده
               </Badge>
               {isAccepted && (
                 <Badge variant="success">
@@ -318,7 +238,7 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
             <h1 className="text-xl font-bold text-white mb-3">{opportunity.title}</h1>
             <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">{opportunity.description}</p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6 pt-6 border-t border-zinc-800/80 font-mono text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6 pt-6 border-t border-zinc-800/80 text-xs">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center">
                   <MapPin size={16} />
@@ -336,7 +256,7 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
                   <DollarSign size={16} />
                 </div>
                 <div>
-                  <div className="text-[10px] text-zinc-500">بودجه پیشنهادی</div>
+                  <div className="text-[10px] text-zinc-500">بودجه پیشنهادی کارفرما</div>
                   <div className="font-bold text-emerald-400">
                     {formatToman(opportunity.budgetMin ?? 0)} — {formatToman(opportunity.budgetMax ?? 0)}
                   </div>
@@ -352,8 +272,8 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
                 <ShieldCheck size={20} className="text-emerald-400 shrink-0 mt-0.5" />
                 <div>
                   <h4 className="font-bold text-white text-sm mb-1">پیشنهاد شما پذیرفته شده است 🎉</h4>
-                  <p className="text-xs text-zinc-400 leading-relaxed font-mono">
-                    مبلغ توافق: {formatToman(myOffer.price)} | مدت: {myOffer.estimatedDays} روز.
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    مبلغ توافق: {formatToman(myOffer?.price ?? 0)} | مدت: {myOffer?.estimatedDays} روز.
                   </p>
                   <div className="flex items-center gap-2 mt-3">
                     <Link href="/chat">
@@ -398,7 +318,7 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
               />
 
               <div>
-                <label className="block text-xs font-mono text-zinc-400 mb-1.5">
+                <label className="block text-xs font-medium text-zinc-400 mb-1.5">
                   شرح و توضیحات پیشنهاد <span className="text-red-400">*</span>
                 </label>
                 <textarea
@@ -417,7 +337,7 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
               </Button>
             </form>
           ) : myOffer && isPending ? (
-            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4 font-mono text-xs">
+            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4 text-xs">
               <div className="flex items-center justify-between pb-3 border-b border-zinc-800/80">
                 <h3 className="font-bold text-sm text-white">پیشنهاد فعال شما</h3>
                 <Badge variant="warning" size="sm">در انتظار بررسی</Badge>
@@ -439,7 +359,7 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
               </Button>
             </div>
           ) : (
-            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 text-center space-y-3 text-xs font-mono text-zinc-400">
+            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 text-center space-y-3 text-xs text-zinc-400">
               <AlertCircle size={28} className="mx-auto text-zinc-500" />
               <p>این درخواست دیگر امکان دریافت پیشنهاد ندارد.</p>
               <Link href="/specialist/opportunities" className="block">

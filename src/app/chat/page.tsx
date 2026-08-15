@@ -12,19 +12,16 @@ import {
   MoreVertical,
   Check,
   CheckCheck,
-  UserRound,
   Trash2,
   Flag,
   Ban,
   Unlock,
   FileText,
   Copy,
-  X,
-  Sparkles,
+  ShieldCheck,
+  CreditCard,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Badge";
-import { EmptyState } from "@/components/ui/EmptyState";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
@@ -32,6 +29,7 @@ import { authHeaders } from "@/components/auth/session";
 import { processImage, uploadImage } from "@/core/utils/image";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { formatJalaliDate, formatJalaliTime } from "@/core/utils/jalali";
+import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
 interface Conversation {
   id: string;
@@ -130,6 +128,7 @@ export default function ChatWorkspace() {
   ) => {
     if (!content.trim() || !activeId) return;
     setSending(true);
+    playClickTick();
     const optimistic: Message = {
       id: `tmp_${Date.now()}`,
       senderId: currentUser.id || "usr_client_1",
@@ -332,7 +331,7 @@ export default function ChatWorkspace() {
           <div className="flex items-center gap-3">
             <Link
               href={session.user?.role === "specialist" ? "/specialist/dashboard" : "/client/dashboard"}
-              className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors"
+              className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors"
             >
               <ArrowRight size={16} />
               <span>بازگشت به میز کار</span>
@@ -340,8 +339,15 @@ export default function ChatWorkspace() {
             <span className="text-zinc-700">|</span>
             <div className="flex items-center gap-2 font-bold text-sm text-white">
               <MessageSquare size={16} className="text-blue-400" />
-              <span>پیام‌رسان اختصاصی کاریکسو</span>
+              <span>پیام‌رسان امن و اختصاصی کاریکسو</span>
             </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-emerald-400 flex items-center gap-1">
+              <ShieldCheck size={14} />
+              <span className="hidden sm:inline">تحت نظارت گاردین هوش مصنوعی</span>
+            </span>
           </div>
         </div>
       </header>
@@ -363,14 +369,17 @@ export default function ChatWorkspace() {
 
           <div className="flex-1 overflow-y-auto">
             {loading ? (
-              <div className="p-6 text-center text-xs text-zinc-500 font-mono">در حال بارگذاری گفتگوها...</div>
+              <div className="p-6 text-center text-xs text-zinc-500">در حال بارگذاری گفتگوها...</div>
             ) : filteredConvs.length === 0 ? (
-              <div className="p-8 text-center text-xs text-zinc-500 font-mono">مکالمه‌ای یافت نشد</div>
+              <div className="p-8 text-center text-xs text-zinc-500">مکالمه‌ای یافت نشد</div>
             ) : (
               filteredConvs.map((conv) => (
                 <button
                   key={conv.id}
-                  onClick={() => setActiveId(conv.id)}
+                  onClick={() => {
+                    playClickTick();
+                    setActiveId(conv.id);
+                  }}
                   className={`w-full flex items-start gap-3 p-4 text-right border-b border-zinc-800/60 transition-all cursor-pointer
                     ${activeId === conv.id ? "bg-zinc-900 border-r-2 border-r-blue-500" : "hover:bg-zinc-900/50"}`}
                 >
@@ -387,14 +396,14 @@ export default function ChatWorkspace() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between mb-0.5">
                       <span className="font-bold text-xs text-white truncate">{conv.participantName}</span>
-                      <span className="text-[10px] text-zinc-500 shrink-0 font-mono mr-1">
+                      <span className="text-[10px] text-zinc-500 shrink-0 mr-1">
                         {formatTime(conv.lastMessageAt || new Date().toISOString())}
                       </span>
                     </div>
                     <p className="text-xs text-zinc-400 truncate">{conv.lastMessagePreview || "—"}</p>
                     <div className="flex items-center gap-1 mt-1.5 flex-wrap">
                       {conv.relatedRequestTitle && (
-                        <span className="text-[10px] font-mono text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-md truncate max-w-[140px]">
+                        <span className="text-[10px] text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-md truncate max-w-[140px]">
                           {conv.relatedRequestTitle}
                         </span>
                       )}
@@ -409,7 +418,7 @@ export default function ChatWorkspace() {
         {/* Chat area */}
         <main className={`${activeId ? "flex" : "hidden md:flex"} flex-col flex-1 min-w-0 bg-[#050507]`}>
           {!activeConv ? (
-            <div className="flex-1 flex items-center justify-center p-8 text-center text-zinc-500 text-xs font-mono">
+            <div className="flex-1 flex items-center justify-center p-8 text-center text-zinc-500 text-xs">
               یک گفتگو را از لیست سمت راست انتخاب کنید
             </div>
           ) : (
@@ -429,14 +438,24 @@ export default function ChatWorkspace() {
                   </div>
                   <div>
                     <div className="font-bold text-sm text-white">{activeConv.participantName}</div>
-                    <div className="text-[11px] text-zinc-400 font-mono">
-                      {activeConv.participantRole === "specialist" ? "متخصص تایید شده" : "کارفرما"}
-                      <span className="text-emerald-400 mr-1">• ارتباط امن</span>
+                    <div className="text-[11px] text-zinc-400 flex items-center gap-1.5">
+                      <span>{activeConv.participantRole === "specialist" ? "متخصص تایید شده" : "کارفرما"}</span>
+                      <span className="text-emerald-400 font-bold">• پوشش اسکرو</span>
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
+                  {activeConv.relatedRequestId && (
+                    <Link
+                      href={`/requests/${activeConv.relatedRequestId}`}
+                      className="hidden sm:inline-flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 bg-blue-500/10 px-3 py-1.5 rounded-xl border border-blue-500/20"
+                    >
+                      <CreditCard size={13} />
+                      <span>مشاهده جزئیات سفارش</span>
+                    </Link>
+                  )}
+
                   <button
                     className="p-2 rounded-xl hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer"
                     aria-label="تماس"
@@ -502,7 +521,7 @@ export default function ChatWorkspace() {
                   return (
                     <div key={msg.id} className={`flex ${isMine ? "justify-end" : "justify-start"}`}>
                       <div
-                        className={`max-w-[80%] sm:max-w-[70%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm ${
+                        className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm ${
                           isMine
                             ? "bg-blue-600 text-white rounded-tl-sm shadow-md shadow-blue-600/20"
                             : "bg-zinc-900 border border-zinc-800 text-zinc-200 rounded-tr-sm"
@@ -522,7 +541,7 @@ export default function ChatWorkspace() {
                             href={msg.attachmentUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="flex items-center gap-2 mb-1.5 text-xs underline font-mono text-cyan-300"
+                            className="flex items-center gap-2 mb-1.5 text-xs underline text-cyan-300 font-medium"
                           >
                             <FileText size={14} />
                             {msg.content}
@@ -531,7 +550,7 @@ export default function ChatWorkspace() {
                         {!msg.attachmentUrl && (
                           <p className="leading-relaxed break-words">{msg.content}</p>
                         )}
-                        <div className="flex items-center gap-1 justify-start mt-1 opacity-60 font-mono text-[10px]">
+                        <div className="flex items-center gap-1 justify-start mt-1 opacity-60 text-[10px]">
                           <span>{formatJalaliTime(msg.createdAt)}</span>
                           {isMine && (msg.isRead ? <CheckCheck size={12} /> : <Check size={12} />)}
                         </div>
@@ -600,7 +619,7 @@ export default function ChatWorkspace() {
               </div>
               <div>
                 <div className="font-bold text-white text-base">{activeConv.participantName}</div>
-                <div className="text-sm font-mono text-cyan-400 mt-1" dir="ltr">
+                <div className="text-sm font-bold text-cyan-400 mt-1" dir="ltr">
                   {activeConv.counterpartPhone}
                 </div>
               </div>

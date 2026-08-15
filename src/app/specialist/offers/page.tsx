@@ -25,6 +25,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { formatJalaliDate, formatRelativeTime, formatToman } from "@/core/utils/jalali";
 import { authHeaders } from "@/components/auth/session";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface Offer {
   id: string;
@@ -95,6 +96,7 @@ export default function SpecialistOffersPage() {
   const cancelOffer = async () => {
     if (!cancelTarget) return;
     setCancelling(true);
+    playClickTick();
     try {
       const res = await fetch(`/api/offers/${cancelTarget.id}/cancel`, {
         method: "POST",
@@ -120,7 +122,7 @@ export default function SpecialistOffersPage() {
       <ToastContainer />
       <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
             <span>بازگشت به میز کار</span>
           </Link>
@@ -143,7 +145,7 @@ export default function SpecialistOffersPage() {
             { label: "ارزش موفق", value: formatToman(totalValue), color: "text-emerald-400" },
           ].map((stat) => (
             <div key={stat.label} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 card-lift">
-              <div className={`text-base font-bold font-mono ${stat.color}`}>{stat.value}</div>
+              <div className={`text-base font-bold ${stat.color}`}>{stat.value}</div>
               <div className="text-[10px] text-zinc-400 mt-0.5">{stat.label}</div>
             </div>
           ))}
@@ -190,7 +192,7 @@ export default function SpecialistOffersPage() {
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap mb-1 font-mono text-xs">
+                        <div className="flex items-center gap-2 flex-wrap mb-1 text-xs">
                           <Badge variant={status.variant} size="sm">
                             <span className="flex items-center gap-1">{status.icon}{status.label}</span>
                           </Badge>
@@ -205,7 +207,7 @@ export default function SpecialistOffersPage() {
                         <p className="text-xs text-zinc-300 line-clamp-2 leading-relaxed mb-3">
                           {offer.description}
                         </p>
-                        <div className="flex items-center gap-4 text-xs font-mono text-zinc-400 flex-wrap">
+                        <div className="flex items-center gap-4 text-xs text-zinc-400 flex-wrap">
                           <span className="text-emerald-400 font-bold">{formatToman(offer.price)}</span>
                           <span>{offer.estimatedDays?.toLocaleString("fa-IR")} روز کاری</span>
                           <span className="text-zinc-500">{formatRelativeTime(offer.createdAt)}</span>

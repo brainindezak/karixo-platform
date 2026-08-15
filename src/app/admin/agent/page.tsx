@@ -27,6 +27,7 @@ import { Modal } from "@/components/ui/Modal";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatRelativeTime } from "@/core/utils/jalali";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface AgentLog {
   id: string;
@@ -124,6 +125,7 @@ export default function AdminAgentOversightPage() {
   const submitReview = async (newStatus: "approved" | "overridden" | "rejected") => {
     if (!selectedLog) return;
     setSubmitting(true);
+    playClickTick();
     try {
       const res = await fetch(`/api/agent/logs/${selectedLog.id}/review`, {
         method: "POST",
@@ -153,7 +155,7 @@ export default function AdminAgentOversightPage() {
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="text-zinc-400 hover:text-white flex items-center gap-2 text-xs font-mono">
+            <Link href="/admin/dashboard" className="text-zinc-400 hover:text-white flex items-center gap-2 text-xs font-medium">
               <ArrowRight size={16} />
               <span>پنل مدیریت</span>
             </Link>
@@ -179,7 +181,7 @@ export default function AdminAgentOversightPage() {
             <div className="w-10 h-10 rounded-2xl bg-blue-500/10 flex items-center justify-center text-blue-400 mb-3">
               <BrainCircuit size={20} />
             </div>
-            <div className="text-2xl font-black font-mono text-white">{stats.totalActions.toLocaleString("fa-IR")}</div>
+            <div className="text-2xl font-black text-white">{stats.totalActions.toLocaleString("fa-IR")}</div>
             <div className="text-xs text-zinc-400 mt-1">تصمیمات و عملیات خودکار</div>
           </div>
 
@@ -187,7 +189,7 @@ export default function AdminAgentOversightPage() {
             <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 flex items-center justify-center text-emerald-400 mb-3">
               <CheckCircle2 size={20} />
             </div>
-            <div className="text-2xl font-black font-mono text-emerald-400">{stats.avgConfidence}٪</div>
+            <div className="text-2xl font-black text-emerald-400">{stats.avgConfidence}٪</div>
             <div className="text-xs text-zinc-400 mt-1">میانگین ضریب اطمینان (Accuracy)</div>
           </div>
 
@@ -195,7 +197,7 @@ export default function AdminAgentOversightPage() {
             <div className="w-10 h-10 rounded-2xl bg-amber-500/10 flex items-center justify-center text-amber-400 mb-3">
               <AlertTriangle size={20} />
             </div>
-            <div className="text-2xl font-black font-mono text-amber-400">{stats.flaggedCount.toLocaleString("fa-IR")}</div>
+            <div className="text-2xl font-black text-amber-400">{stats.flaggedCount.toLocaleString("fa-IR")}</div>
             <div className="text-xs text-zinc-400 mt-1">موارد مشکوک نیازمند تایید مدیر</div>
           </div>
 
@@ -203,7 +205,7 @@ export default function AdminAgentOversightPage() {
             <div className="w-10 h-10 rounded-2xl bg-cyan-500/10 flex items-center justify-center text-cyan-400 mb-3">
               <Sparkles size={20} />
             </div>
-            <div className="text-2xl font-black font-mono text-cyan-400">{stats.autoExecuted.toLocaleString("fa-IR")}</div>
+            <div className="text-2xl font-black text-cyan-400">{stats.autoExecuted.toLocaleString("fa-IR")}</div>
             <div className="text-xs text-zinc-400 mt-1">اجراهای مستقل موفق</div>
           </div>
         </div>
@@ -211,7 +213,7 @@ export default function AdminAgentOversightPage() {
         {/* Filters */}
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 flex-wrap text-xs">
-            <span className="text-zinc-400 font-mono flex items-center gap-1">
+            <span className="text-zinc-400 flex items-center gap-1 font-medium">
               <Filter size={14} />
               فیلتر نوع عملیات:
             </span>
@@ -241,7 +243,7 @@ export default function AdminAgentOversightPage() {
             </select>
           </div>
 
-          <span className="text-xs font-mono text-zinc-500">
+          <span className="text-xs text-zinc-400">
             نمایش آخرین {logs.length.toLocaleString("fa-IR")} لاگ تصمیم‌گیری
           </span>
         </div>
@@ -249,7 +251,7 @@ export default function AdminAgentOversightPage() {
         {/* Real-time Decision Stream Table */}
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl overflow-hidden shadow-2xl">
           <div className="overflow-x-auto">
-            <table className="w-full text-xs font-mono">
+            <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-zinc-800 bg-zinc-950/80 text-zinc-400">
                   <th className="text-right px-4 py-3.5 font-medium">شناسه و نوع عملیات</th>
@@ -287,7 +289,7 @@ export default function AdminAgentOversightPage() {
                             {typeMeta.icon}
                             {typeMeta.label}
                           </span>
-                          <div className="text-[9px] text-zinc-500 mt-1">{log.id}</div>
+                          <div className="text-[9px] text-zinc-500 mt-1" dir="ltr">{log.id}</div>
                         </td>
 
                         <td className="px-4 py-3.5 text-zinc-300">
@@ -343,7 +345,7 @@ export default function AdminAgentOversightPage() {
       {/* Admin Decision Review Modal */}
       <Modal open={selectedLog !== null} onClose={() => setSelectedLog(null)} title="بازنگری تصمیم هوشمند ایجنت" size="md">
         {selectedLog && (
-          <div className="space-y-4 py-2 font-mono text-xs">
+          <div className="space-y-4 py-2 text-xs">
             <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 space-y-2">
               <div>
                 <span className="text-zinc-500">نوع عملیات: </span>

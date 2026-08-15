@@ -3,7 +3,7 @@
 import { useState, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, Save, MapPin, Calendar, Paperclip, Trash2, Sparkles, ShieldCheck } from "lucide-react";
+import { ArrowRight, Save, MapPin, Calendar, Paperclip, Trash2, Sparkles, ShieldCheck, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { SearchPicker } from "@/components/ui/SearchPicker";
@@ -12,6 +12,7 @@ import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { CATEGORIES, getSubcategoriesByCategory } from "@/db/taxonomy";
 import { processImage, uploadImage } from "@/core/utils/image";
+import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
 function CreateRequestForm() {
   const router = useRouter();
@@ -55,10 +56,10 @@ function CreateRequestForm() {
   };
 
   const [form, setForm] = useState({
-    title: searchParams.get("title") || searchParams.get("q") || "",
+    title: searchParams.get("title") || searchParams.get("q") || searchParams.get("service") || "",
     description: "",
     categoryId: searchParams.get("category") || "",
-    subcategoryId: "",
+    subcategoryId: searchParams.get("subcategory") || "",
     specialtyId: "",
     budgetMin: "",
     budgetMax: "",
@@ -102,6 +103,7 @@ function CreateRequestForm() {
       return;
     }
     setLoading(true);
+    playClickTick();
     try {
       const res = await fetch("/api/requests", {
         method: "POST",
@@ -137,6 +139,7 @@ function CreateRequestForm() {
         } catch {
           /* publish failure is non-fatal */
         }
+        playEscrowTick();
         showToast("success", "درخواست شما با موفقیت ثبت و در بازار منتشر شد");
         setTimeout(() => router.push("/client/dashboard"), 1000);
       } else {
@@ -154,7 +157,7 @@ function CreateRequestForm() {
       <ToastContainer />
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/client/dashboard" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/client/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
             <span>بازگشت به میز کار</span>
           </Link>
@@ -168,6 +171,19 @@ function CreateRequestForm() {
 
       <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 flex-1 w-full">
         <form onSubmit={handleSubmit} className="space-y-6">
+          {/* Trust Banner */}
+          <div className="bg-gradient-to-r from-blue-950/40 via-zinc-900/60 to-blue-950/40 border border-blue-500/20 rounded-3xl p-5 flex items-center gap-4">
+            <div className="w-10 h-10 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0">
+              <ShieldCheck size={20} />
+            </div>
+            <div>
+              <h3 className="font-bold text-sm text-white">پوشش ۱۰۰٪ گارانتی صندوق امانت شاپرکی</h3>
+              <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
+                وجه پروژه تا رضایت نهایی شما نزد کاریکسو محفوظ می‌ماند و پس از تایید کیفی کار تسویه خواهد شد.
+              </p>
+            </div>
+          </div>
+
           {/* Category Selection */}
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
             <h2 className="font-bold text-sm text-zinc-300">۱. دسته‌بندی و حوزه خدمت</h2>
@@ -182,7 +198,7 @@ function CreateRequestForm() {
                   specialtyId: "",
                 })
               }
-              placeholder="انتخاب دسته‌بندی اصلی..."
+              placeholder="انتخاب دسته‌بندی اصلی (۲۵ دسته)..."
               searchPlaceholder="جستجوی دسته‌بندی..."
               emptyMessage="دسته‌بندی یافت نشد"
               label="نوع خدمات"
@@ -227,7 +243,7 @@ function CreateRequestForm() {
               className="bg-zinc-950/60"
             />
             <div>
-              <label className="block text-xs font-mono text-zinc-400 mb-1.5">
+              <label className="block text-xs font-medium text-zinc-400 mb-1.5">
                 توضیحات تکمیلی <span className="text-red-400">*</span>
               </label>
               <textarea
@@ -291,7 +307,7 @@ function CreateRequestForm() {
               />
               <div>
                 <span className="text-sm font-bold text-white">سفارش فوری (زیر ۲۴ ساعت)</span>
-                <p className="text-xs text-zinc-400 mt-0.5 font-mono">سفارش شما با برچسب فوری در اولویت پیشنهادات قرار می‌گیرد</p>
+                <p className="text-xs text-zinc-400 mt-0.5">سفارش شما با برچسب فوری در اولویت پیشنهادات متخصصان قرار می‌گیرد</p>
               </div>
             </label>
           </div>
@@ -300,7 +316,7 @@ function CreateRequestForm() {
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-sm text-zinc-300">تصاویر و فایل‌های پیوست (اختیاری)</h2>
-              <label className="flex items-center gap-1.5 text-xs text-blue-400 cursor-pointer hover:underline">
+              <label className="flex items-center gap-1.5 text-xs text-blue-400 cursor-pointer hover:underline font-bold">
                 <Paperclip size={14} />
                 {uploading ? "در حال بارگذاری..." : "افزودن تصویر / مدرک"}
                 <input
@@ -323,7 +339,7 @@ function CreateRequestForm() {
                     {url.toLowerCase().endsWith(".pdf") ? (
                       <a href={url} target="_blank" rel="noreferrer" className="flex flex-col items-center justify-center h-24 gap-1 text-zinc-400 hover:text-white">
                         <Paperclip size={20} />
-                        <span className="text-[10px] font-mono" dir="ltr">PDF Document</span>
+                        <span className="text-[10px]" dir="ltr">فایل سند PDF</span>
                       </a>
                     ) : (
                       // eslint-disable-next-line @next/next/no-img-element

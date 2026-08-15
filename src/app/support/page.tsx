@@ -25,6 +25,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { formatJalaliDate } from "@/core/utils/jalali";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface Ticket {
   id: string;
@@ -67,7 +68,6 @@ export default function SupportPage() {
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ subject: "", description: "", category: "", priority: "normal" });
   const { user } = useCurrentUser();
-  const isSupportAgent = user?.role === "support_agent";
 
   // AI Live Concierge State
   const [aiMessages, setAiMessages] = useState<ChatMsg[]>([
@@ -96,6 +96,7 @@ export default function SupportPage() {
     const text = (customText || aiInput).trim();
     if (!text || aiLoading) return;
 
+    playClickTick();
     setAiMessages((prev) => [...prev, { id: `u_${Date.now()}`, sender: "user", text }]);
     setAiInput("");
     setAiLoading(true);
@@ -138,6 +139,7 @@ export default function SupportPage() {
       return;
     }
     setCreating(true);
+    playClickTick();
     try {
       const res = await fetch("/api/tickets", {
         method: "POST",
@@ -164,7 +166,7 @@ export default function SupportPage() {
 
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
             <span>صفحه اصلی</span>
           </Link>
@@ -216,6 +218,7 @@ export default function SupportPage() {
                         <Link
                           key={act.href}
                           href={act.href}
+                          onClick={playClickTick}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-300 text-xs font-bold hover:bg-blue-500/25 transition-all"
                         >
                           <span>{act.label}</span>
@@ -264,14 +267,14 @@ export default function SupportPage() {
           <a href="tel:02112345678" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift block">
             <Phone size={22} className="text-blue-400 mb-3" />
             <h3 className="font-bold text-sm text-white mb-1">تماس تلفنی با کارشناسان</h3>
-            <p className="text-xs text-zinc-400 font-mono" dir="ltr">021-12345678</p>
+            <p className="text-xs text-zinc-400" dir="ltr">021-12345678</p>
           </a>
           <a href="mailto:support@karixo.ir" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift block">
             <Mail size={22} className="text-emerald-400 mb-3" />
             <h3 className="font-bold text-sm text-white mb-1">مکاتبه رسمی ایمیل</h3>
-            <p className="text-xs text-zinc-400 font-mono" dir="ltr">support@karixo.ir</p>
+            <p className="text-xs text-zinc-400" dir="ltr">support@karixo.ir</p>
           </a>
-          <Link href="/faq" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift block">
+          <Link href="/faq" onClick={playClickTick} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift block">
             <HelpCircle size={22} className="text-amber-400 mb-3" />
             <h3 className="font-bold text-sm text-white mb-1">سوالات متداول (FAQ)</h3>
             <p className="text-xs text-zinc-400">پاسخ به سوالات پرتکرار کاربران</p>
@@ -304,16 +307,17 @@ export default function SupportPage() {
                   <Link
                     key={t.id}
                     href={`/support/${t.id}`}
+                    onClick={playClickTick}
                     className="block bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 sm:p-5 hover:border-blue-500/40 transition-all card-lift"
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1">
-                          <span className="text-xs font-mono text-zinc-500">{String(t.id).slice(0, 8)}</span>
+                          <span className="text-xs text-zinc-500">{String(t.id).slice(0, 8)}</span>
                           <Badge variant={status.variant} size="sm">{status.label}</Badge>
                         </div>
                         <h3 className="font-bold text-sm text-white truncate">{t.subject}</h3>
-                        <p className="text-xs text-zinc-400 mt-1 font-mono">
+                        <p className="text-xs text-zinc-400 mt-1">
                           {formatJalaliDate(t.createdAt)}
                         </p>
                       </div>

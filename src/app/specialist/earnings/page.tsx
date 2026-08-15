@@ -22,6 +22,7 @@ import { Modal } from "@/components/ui/Modal";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
+import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
 interface Earnings {
   wallet: { availableBalance: number; lockedBalance: number };
@@ -120,6 +121,7 @@ export default function EarningsPage() {
       return;
     }
     setSubmitting(true);
+    playClickTick();
     try {
       const res = await fetch("/api/specialists/me/withdrawals", {
         method: "POST",
@@ -128,6 +130,7 @@ export default function EarningsPage() {
       });
       const data = await res.json();
       if (res.ok) {
+        playEscrowTick();
         showToast("success", data.message || "درخواست برداشت ثبت شد");
         setWithdrawOpen(false);
         setWithdrawAmount("");
@@ -150,7 +153,7 @@ export default function EarningsPage() {
 
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
             <span>بازگشت به میز کار</span>
           </Link>
@@ -169,7 +172,7 @@ export default function EarningsPage() {
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
         {loading ? (
-          <div className="text-zinc-500 font-mono text-xs text-center py-10">در حال بارگذاری اطلاعات مالی...</div>
+          <div className="text-zinc-500 text-xs text-center py-10">در حال بارگذاری اطلاعات مالی...</div>
         ) : earnings ? (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
@@ -179,8 +182,8 @@ export default function EarningsPage() {
                     <DollarSign size={22} />
                   </div>
                   <div>
-                    <div className="text-xs font-mono text-zinc-400">موجودی قابل برداشت</div>
-                    <div className="text-2xl font-bold font-mono text-emerald-400" dir="ltr">
+                    <div className="text-xs text-zinc-400">موجودی قابل برداشت</div>
+                    <div className="text-2xl font-bold text-emerald-400" dir="ltr">
                       {formatToman(earnings.wallet.availableBalance)}
                     </div>
                   </div>
@@ -196,7 +199,7 @@ export default function EarningsPage() {
                   درخواست تسویه و برداشت به حساب بانکی
                 </Button>
                 {verifiedCards.length === 0 && (
-                  <p className="text-[10px] text-zinc-500 mt-2 text-center font-mono">
+                  <p className="text-[10px] text-zinc-500 mt-2 text-center">
                     برای برداشت، ابتدا یک کارت بانکی تاییدشده ثبت کنید
                   </p>
                 )}
@@ -210,7 +213,7 @@ export default function EarningsPage() {
               ].map((s, i) => (
                 <div key={i} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 card-lift">
                   <div className={`${s.color} mb-1.5`}>{s.icon}</div>
-                  <div className="text-base font-bold font-mono text-white" dir="ltr">{formatToman(s.value)}</div>
+                  <div className="text-base font-bold text-white" dir="ltr">{formatToman(s.value)}</div>
                   <div className="text-[10px] text-zinc-400 mt-0.5">{s.label}</div>
                 </div>
               ))}
@@ -226,13 +229,13 @@ export default function EarningsPage() {
             >
               {activeTab === "escrows" ? (
                 earnings.escrows.length === 0 ? (
-                  <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center text-xs font-mono text-zinc-500">
+                  <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center text-xs text-zinc-500">
                     تراکنش امانتی در حال حاضر وجود ندارد.
                   </div>
                 ) : (
                   <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl overflow-hidden mt-4">
                     <div className="overflow-x-auto">
-                      <table className="w-full text-xs font-mono">
+                      <table className="w-full text-xs">
                         <thead>
                           <tr className="border-b border-zinc-800 bg-zinc-950/60 text-zinc-400">
                             <th className="text-right px-4 py-3 font-medium">عنوان پروژه</th>
@@ -275,7 +278,7 @@ export default function EarningsPage() {
               ) : (
                 <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl overflow-hidden mt-4">
                   <div className="overflow-x-auto">
-                    <table className="w-full text-xs font-mono">
+                    <table className="w-full text-xs">
                       <thead>
                         <tr className="border-b border-zinc-800 bg-zinc-950/60 text-zinc-400">
                           <th className="text-right px-4 py-3 font-medium">شناسه</th>
@@ -312,14 +315,14 @@ export default function EarningsPage() {
             </Tabs>
           </>
         ) : (
-          <div className="p-8 text-center text-xs font-mono text-zinc-500">اطلاعات مالی در دسترس نیست.</div>
+          <div className="p-8 text-center text-xs text-zinc-500">اطلاعات مالی در دسترس نیست.</div>
         )}
       </main>
 
       {/* Withdrawal Modal */}
       <Modal open={withdrawOpen} onClose={() => setWithdrawOpen(false)} title="درخواست تسویه به حساب بانکی" size="sm">
         <div className="space-y-4 py-2">
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 flex items-center justify-between font-mono text-xs">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 flex items-center justify-between text-xs">
             <span className="text-zinc-400">موجودی قابل برداشت:</span>
             <span className="font-bold text-emerald-400" dir="ltr">{formatToman(earnings?.wallet.availableBalance ?? 0)}</span>
           </div>

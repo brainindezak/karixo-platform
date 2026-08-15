@@ -6,6 +6,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
+    "test": "node --env-file=.env.local --import tsx src/tests/run-all.ts",
     "typecheck": "tsc --noEmit",
     "migrate": "node scripts/migrate.mjs"
   },

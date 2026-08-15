@@ -14,6 +14,8 @@ import {
   Send,
   AlertCircle,
   FileText,
+  CheckCircle2,
+  ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -24,6 +26,7 @@ import { Modal } from "@/components/ui/Modal";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
+import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
 interface Project {
   id: string;
@@ -77,13 +80,13 @@ function ProjectTimeline({ project }: { project: Project }) {
                 step.done ? "bg-emerald-500/20 text-emerald-400" : "bg-zinc-800 text-zinc-600"
               }`}
             >
-              {step.done ? <CheckCircle size={11} aria-hidden="true" /> : <span className="text-[9px] font-mono">{i + 1}</span>}
+              {step.done ? <CheckCircle size={11} aria-hidden="true" /> : <span className="text-[9px]">{i + 1}</span>}
             </div>
             {i < steps.length - 1 && (
               <div className={`w-0.5 h-4 ${step.done ? "bg-emerald-500/40" : "bg-zinc-800"}`} />
             )}
           </div>
-          <div className="text-xs font-mono">
+          <div className="text-xs">
             <span className={step.done ? "font-medium text-zinc-200" : "text-zinc-500"}>{step.label}</span>
             {step.time && <span className="text-zinc-500 mr-2 text-[10px]">{formatJalaliDate(step.time)}</span>}
           </div>
@@ -165,6 +168,7 @@ export default function SpecialistProjectsPage() {
   const completeService = async () => {
     if (!completeTarget) return;
     setCompleting(true);
+    playClickTick();
     try {
       const res = await fetch("/api/workflows/request-transition", {
         method: "POST",
@@ -193,6 +197,7 @@ export default function SpecialistProjectsPage() {
   };
 
   const startService = async (project: Project) => {
+    playClickTick();
     try {
       const res = await fetch("/api/workflows/request-transition", {
         method: "POST",
@@ -218,6 +223,7 @@ export default function SpecialistProjectsPage() {
   const requestRelease = async () => {
     if (!releaseTarget) return;
     setReleasing(true);
+    playClickTick();
     try {
       const res = await fetch("/api/specialists/me/escrow-release", {
         method: "POST",
@@ -226,6 +232,7 @@ export default function SpecialistProjectsPage() {
       });
       const data = await res.json();
       if (res.ok) {
+        playEscrowTick();
         showToast("success", data.message || "درخواست تسویه ثبت شد");
         setReleaseTarget(null);
         loadProjects();
@@ -251,7 +258,7 @@ export default function SpecialistProjectsPage() {
       <ToastContainer />
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-mono text-zinc-400 hover:text-white transition-colors">
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
             <span>بازگشت به میز کار</span>
           </Link>
@@ -272,7 +279,7 @@ export default function SpecialistProjectsPage() {
             { label: "در حال اجرا", value: stats.inProgress.toLocaleString("fa-IR"), color: "text-emerald-400" },
           ].map((s) => (
             <div key={s.label} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 card-lift">
-              <div className={`text-base font-bold font-mono ${s.color}`}>{s.value}</div>
+              <div className={`text-base font-bold ${s.color}`}>{s.value}</div>
               <div className="text-[10px] text-zinc-400 mt-0.5">{s.label}</div>
             </div>
           ))}
@@ -287,7 +294,10 @@ export default function SpecialistProjectsPage() {
           ].map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+                playClickTick();
+                setActiveTab(tab.id);
+              }}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 activeTab === tab.id
                   ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
@@ -327,12 +337,12 @@ export default function SpecialistProjectsPage() {
                 <div key={project.id} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 card-lift">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1 flex-wrap font-mono text-xs">
+                      <div className="flex items-center gap-2 mb-1 flex-wrap text-xs">
                         <h3 className="font-bold text-sm text-white">{project.requestTitle || "پروژه"}</h3>
                         <Badge variant={status.variant} size="sm">{status.label}</Badge>
                       </div>
                       <p className="text-xs text-zinc-300 line-clamp-2 mb-3">{project.description}</p>
-                      <div className="flex items-center gap-3 flex-wrap text-xs font-mono text-zinc-400">
+                      <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400">
                         {project.categoryName && <Badge variant="info" size="sm">{project.categoryName}</Badge>}
                         <span className="text-emerald-400 font-bold">{formatToman(project.price)}</span>
                         <span>{project.estimatedDays?.toLocaleString("fa-IR")} روز کاری</span>
@@ -359,9 +369,12 @@ export default function SpecialistProjectsPage() {
                   </div>
 
                   <div className="mt-4 pt-4 border-t border-zinc-800/80">
-                    <div className="flex items-center justify-between mb-3 font-mono text-xs text-zinc-400">
+                    <div className="flex items-center justify-between mb-3 text-xs text-zinc-400">
                       <h4 className="font-bold text-zinc-200">خط زمانی وضعیت پروژه</h4>
-                      <span className="text-emerald-400">تضمین مالی ۱۰۰٪ Escrow</span>
+                      <span className="text-emerald-400 font-bold flex items-center gap-1">
+                        <ShieldCheck size={13} />
+                        تضمین مالی ۱۰۰٪ Escrow
+                      </span>
                     </div>
                     <ProjectTimeline project={project} />
                   </div>

@@ -17,9 +17,9 @@ import {
   Clock,
   TrendingUp,
   Wallet,
-  UserRound,
-  Send,
   Sparkles,
+  ArrowLeft,
+  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -29,6 +29,7 @@ import { ToastContainer } from "@/components/ui/Toast";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface Summary {
   id: string;
@@ -133,7 +134,7 @@ export default function SpecialistDashboard() {
       hint: "آفر در انتظار پاسخ",
       icon: <Clock size={18} />,
       color: "text-amber-400",
-      href: "/specialist/offers?tab=pending",
+      href: "/specialist/offers",
     },
     {
       label: "پروژه‌های در حال اجرا",
@@ -184,16 +185,16 @@ export default function SpecialistDashboard() {
               کاریکسو
             </Link>
             <span className="text-zinc-700">|</span>
-            <span className="text-xs font-mono text-zinc-400">میز کار متخصص</span>
+            <span className="text-xs font-medium text-zinc-400">میز کار متخصص</span>
           </div>
           <div className="flex items-center gap-2">
-            <Link href="/chat">
+            <Link href="/chat" onClick={playClickTick}>
               <Button variant="ghost" size="sm" className="text-xs text-zinc-300 hover:text-white">
                 <MessageSquare size={15} className="ml-1" />
                 پیام‌ها
               </Button>
             </Link>
-            <Link href="/specialist/profile">
+            <Link href="/specialist/profile" onClick={playClickTick}>
               <Button variant="ghost" size="sm" className="text-xs text-zinc-300 hover:text-white">پروفایل</Button>
             </Link>
             <Button variant="ghost" size="sm" onClick={handleLogout} className="text-xs text-red-400 hover:bg-red-500/10">
@@ -207,8 +208,9 @@ export default function SpecialistDashboard() {
         {/* Welcome & Status Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-mono text-blue-400 mb-2">
-              <span>SPECIALIST HUB</span>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-bold text-blue-400 mb-2">
+              <Sparkles size={13} />
+              <span>پنل تخصصی و فرصت‌های شغلی</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black text-white">
               سلام، {summary?.name?.split(" ")[0] || session.user?.firstName || "متخصص"} گرامی 👋
@@ -252,10 +254,11 @@ export default function SpecialistDashboard() {
               <Link
                 key={i}
                 href={stat.href}
+                onClick={playClickTick}
                 className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 hover:border-blue-500/40 transition-all card-lift block"
               >
                 <div className={`${stat.color} mb-2`}>{stat.icon}</div>
-                <div className="text-base font-bold text-white truncate font-mono" dir="ltr">{stat.value}</div>
+                <div className="text-base font-bold text-white truncate" dir="ltr">{stat.value}</div>
                 <div className="text-xs font-medium text-zinc-300 mt-1">{stat.label}</div>
                 <div className="text-[10px] text-zinc-400 mt-0.5">{stat.hint}</div>
               </Link>
@@ -270,7 +273,7 @@ export default function SpecialistDashboard() {
               <Search size={16} className="text-blue-400" />
               <span>فرصت‌های جدید بازار خدمات</span>
             </h2>
-            <Link href="/specialist/opportunities" className="text-xs font-mono text-blue-400 hover:underline">
+            <Link href="/specialist/opportunities" onClick={playClickTick} className="text-xs font-bold text-blue-400 hover:underline">
               مشاهده تمامی فرصت‌ها ←
             </Link>
           </div>
@@ -295,6 +298,7 @@ export default function SpecialistDashboard() {
                 <Link
                   key={opp.id}
                   href={`/specialist/opportunities/${opp.id}`}
+                  onClick={playClickTick}
                   className="block bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 sm:p-5 hover:border-blue-500/40 hover:bg-zinc-900/90 transition-all card-lift"
                 >
                   <div className="flex items-start justify-between gap-4">
@@ -306,7 +310,7 @@ export default function SpecialistDashboard() {
                       <p className="text-xs text-zinc-400 line-clamp-2 mb-3 leading-relaxed">{opp.description}</p>
                       <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400">
                         <Badge variant="info" size="sm">{opp.categoryName}</Badge>
-                        <span className="font-mono text-emerald-400">
+                        <span className="text-emerald-400 font-bold">
                           بودجه: {formatToman(opp.budgetMin ?? 0)} - {formatToman(opp.budgetMax ?? 0)}
                         </span>
                         <span>{opp.offerCount.toLocaleString("fa-IR")} پیشنهاد</span>
