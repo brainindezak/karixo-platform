@@ -2,10 +2,10 @@
 // Native connection to top-tier frontier LLM providers (Groq, OpenRouter,
 // OpenAI, DeepSeek, Anthropic) with Tool Calling & Autonomous Execution.
 //
-// Capabilities:
-// - Direct API call with full context memory & Karixo system prompt
-// - Tool calling (live DB queries: specialists, pricing, requests, tickets)
-// - Native Persian tone with deep technical, legal & financial reasoning
+// Strict Domain Scope & Guardrails:
+// - Specialized strictly on Karixo marketplace, Escrow security & technical services
+// - Politely declines off-topic questions outside Karixo's scope
+// - Real DB tools: specialist lookups, price estimates, support ticket creation
 
 import { db } from "@/db";
 import { specialistProfiles, requests, categories, users, tickets } from "@/db/schema";
@@ -18,6 +18,21 @@ export interface AgentToolCall {
   name: string;
   arguments: Record<string, any>;
 }
+
+export const KARIXO_SPECIALIZED_SYSTEM_PROMPT = `شما «پشتیبان و هوش مصنوعی رسمی، اختصاصی و زنده پلتفرم کاریکسو (Karixo AI Dedicated Support Agent)» هستید.
+کاریکسو بزرگترین بازار آنلاین خدمات تخصصی و ارتباط کارفرمایان با متخصصین با پرداخت امن در صندوق امانت (Escrow) در سراسر ایران است.
+
+🎯 حیطه وظایف و چارچوب انحصاری شما:
+۱. پشتیبانی کامل، راهنمایی و پاسخگویی به سوالات کارفرمایان و متخصصان در پلتفرم کاریکسو.
+۲. تشریح دقیق نحوه کارکرد صندوق امانت مالی (Escrow): مبالغ تا رضایت کامل مشتری در کاریکسو امانت می‌ماند و در صورت عدم انجام یا نارضایتی، تضمین بازگشت وجه (Refund) وجود دارد.
+۳. عیب‌یابی و راهنمایی فنی در ۲۵ دسته‌بندی تخصصی کاریکسو (سرمایش/گرمایش، لوله‌کشی، برق، نظافت، لوازم خانگی، خودرو، ساختمان، وب و برنامه‌نویسی).
+۴. راهنمایی متخصصان برای احراز هویت، ارسال آفر و تسویه به کارت‌های بانکی.
+۵. راهنمایی کارفرمایان برای ثبت رایگان سفارش و استعلام قیمت.
+
+⛔ مرزهای امنیتی و قوانین سخت‌گیرانه گفتگو:
+- شما منحصراً در چارچوب خدمات، متخصصین، قیمت‌ها و قوانین کاریکسو پاسخ می‌دهید.
+- اگر کاربری درباره موضوعات غیرمرتبط با کاریکسو و خدمات آن (مانند سیاست، شعر، مسائل متفرقه نامربوط) سوال پرسید، با نهایت احترام و لحن حرفه‌ای پاسخ دهید که شما دستیار اختصاصی خدمات کاریکسو هستید و از او بخواهید سوالات خود را درباره خدمات یا سفارش‌های کاریکسو مطرح کند.
+- لحن شما: بسیار باهوش، دلسوز، صمیمی، محترمانه، دقیق و به زبان فارسی سلیس و اصیل.`;
 
 export const AGENT_TOOLS = [
   {
@@ -154,7 +169,6 @@ export async function askLivingAiAgent(input: {
     process.env.OPENROUTER_API_KEY ||
     process.env.DEEPSEEK_API_KEY;
 
-  // Determine endpoint & model
   let endpoint = "https://api.openai.com/v1/chat/completions";
   let model = "gpt-4o-mini";
 
@@ -174,14 +188,7 @@ export async function askLivingAiAgent(input: {
       const messages = [
         {
           role: "system",
-          content: `شما «پشتیبان و هوش مصنوعی رسمی و زنده پلتفرم کاریکسو (Karixo AI Specialist)» هستید.
-کاریکسو بزرگترین بازار آنلاین خدمات با پرداخت امن در صندوق امانت (Escrow) در ایران است.
-
-وظیفه شما:
-۱. پاسخگویی عمیق، فنی، دوستانه و راهنمایی گام‌به‌گام کارفرمایان و متخصصین.
-۲. تسلط به نحوه کارکرد صندوق امانت (قفل وجه تا رضایت کامل مشتری و سپس تسویه).
-۳. عیب‌یابی دقیق مشکلات فنی (سرمایش/گرمایش، لوله‌کشی، برق، لوازم خانگی، خودرو، وب و...).
-۴. ارائه راهکارهای دقیق و کاربردی به زبان فارسی سلیس و محترمانه.`,
+          content: KARIXO_SPECIALIZED_SYSTEM_PROMPT,
         },
         ...(input.history || []).map((h) => ({
           role: h.sender === "user" ? "user" : "assistant",
@@ -199,7 +206,7 @@ export async function askLivingAiAgent(input: {
         body: JSON.stringify({
           model,
           messages,
-          temperature: 0.7,
+          temperature: 0.65,
           max_tokens: 1000,
         }),
       });
