@@ -9,8 +9,9 @@ import {
   Send,
   ArrowLeft,
   Sparkles,
-  RefreshCw,
-  MessageCircle,
+  ShieldCheck,
+  Minimize2,
+  Maximize2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
@@ -29,10 +30,10 @@ function getNextMsgId(prefix: string): string {
 }
 
 const DEFAULT_CHIPS = [
-  "کولر گازی باد گرم می‌زنه چیکار کنم؟",
-  "هزینه نقاشی ساختمان چقدر میشه؟",
   "صندوق امانت کاریکسو چطور کار می‌کنه؟",
-  "چطور به عنوان متخصص ثبت‌نام کنم؟",
+  "هزینه حدودی تعمیر پکیج چقدر میشه؟",
+  "چطور در کاریکسو سفارش ثبت کنم؟",
+  "راهنمای ثبت‌نام و درآمد متخصصین",
 ];
 
 export function KarixoAssistantWidget() {
@@ -42,7 +43,7 @@ export function KarixoAssistantWidget() {
     {
       id: "welcome",
       sender: "agent",
-      text: "سلام! من دستیار هوشمند ۲۴ ساعته کاریکسو هستم 🤖\n\nمی‌توانم در عیب‌یابی فنی، برآورد قیمت، استعلام متخصصان شهر شما و راهنمایی صندوق امانت (Escrow) کمکتان کنم.\n\nسوال یا مشکل خود را مطرح کنید:",
+      text: "سلام! من پشتیبان هوشمند اختصاصی پلتفرم کاریکسو هستم 🤖\n\nبه صورت ۲۴ ساعته در عیب‌یابی فنی خدمات، برآورد هزینه‌ها، راهنمایی صندوق امانت (Escrow) و ثبت سفارش در کنارتان هستم.\n\nچه کمکی از دست من برایتان برمی‌آید؟",
       suggestedActions: [
         { label: "ثبت رایگان سفارش", href: "/client/create-request", variant: "primary" },
         { label: "کاوش بازار خدمات", href: "/explore", variant: "default" },
@@ -122,38 +123,49 @@ export function KarixoAssistantWidget() {
       <AnimatePresence>
         {isOpen && (
           <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.95 }}
+            initial={{ opacity: 0, y: 25, scale: 0.94 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            transition={{ duration: 0.25, ease: "easeOut" }}
-            className="mb-3 w-[92vw] sm:w-[400px] h-[560px] max-h-[82vh] bg-zinc-950/95 border border-blue-500/30 rounded-3xl shadow-2xl shadow-black/90 flex flex-col overflow-hidden backdrop-blur-2xl"
+            exit={{ opacity: 0, y: 20, scale: 0.94 }}
+            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            className="mb-3 w-[94vw] sm:w-[410px] h-[570px] max-h-[82vh] bg-zinc-950/95 border border-blue-500/40 rounded-3xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.9),0_0_30px_rgba(59,130,246,0.15)] flex flex-col overflow-hidden backdrop-blur-2xl relative"
           >
+            {/* Header Ambient Glow */}
+            <div className="absolute top-0 left-0 right-0 h-28 bg-gradient-to-b from-blue-600/15 via-cyan-500/5 to-transparent pointer-events-none" />
+
             {/* Widget Header */}
-            <div className="px-5 py-4 border-b border-zinc-800/80 bg-gradient-to-r from-blue-950/50 via-zinc-900 to-zinc-950 flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-zinc-800/80 bg-zinc-950/80 flex items-center justify-between relative z-10">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-2xl bg-blue-600/25 text-blue-400 border border-blue-500/40 flex items-center justify-center shadow-lg shadow-blue-500/20">
-                  <Bot size={20} />
+                <div className="relative">
+                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-cyan-400 p-0.5 shadow-lg shadow-blue-500/30">
+                    <div className="w-full h-full bg-zinc-950 rounded-[14px] flex items-center justify-center text-cyan-400">
+                      <Bot size={20} />
+                    </div>
+                  </div>
+                  <span className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-zinc-950 animate-pulse" />
                 </div>
+
                 <div>
-                  <h4 className="font-black text-sm text-white flex items-center gap-2">
-                    <span>دستیار هوشمند ۲۴ ساعته</span>
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <h4 className="font-black text-sm text-white flex items-center gap-1.5">
+                    <span>پشتیبان هوشمند کاریکسو</span>
                   </h4>
-                  <p className="text-[11px] text-zinc-400 font-medium">پاسخگویی زنده و عیب‌یابی خدمات</p>
+                  <p className="text-[11px] text-zinc-400 font-medium flex items-center gap-1">
+                    <Sparkles size={11} className="text-cyan-400" />
+                    <span>پاسخگویی زنده ۲۴ ساعته</span>
+                  </p>
                 </div>
               </div>
 
               <button
                 onClick={() => setIsOpen(false)}
-                className="w-8 h-8 rounded-xl hover:bg-zinc-800 text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                aria-label="بستن چت"
+                className="w-8 h-8 rounded-xl hover:bg-zinc-800/80 text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer border border-transparent hover:border-zinc-700"
+                aria-label="بستن پنجره گفتگو"
               >
                 <X size={17} />
               </button>
             </div>
 
-            {/* Message Stream */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+            {/* Message Stream Area */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-3.5 relative z-10">
               {messages.map((msg) => (
                 <div
                   key={msg.id}
@@ -162,15 +174,15 @@ export function KarixoAssistantWidget() {
                   <div
                     className={`max-w-[88%] rounded-2xl p-3.5 text-xs sm:text-[13px] leading-relaxed ${
                       msg.sender === "user"
-                        ? "bg-blue-600 text-white rounded-tl-sm shadow-md shadow-blue-600/25 font-medium"
-                        : "bg-zinc-900/90 border border-zinc-800 text-zinc-200 rounded-tr-sm shadow-sm"
+                        ? "bg-blue-600 text-white rounded-tl-sm shadow-lg shadow-blue-600/25 font-medium"
+                        : "bg-zinc-900/90 border border-zinc-800/90 text-zinc-200 rounded-tr-sm shadow-sm"
                     }`}
                   >
                     <p className="whitespace-pre-line leading-6">{msg.text}</p>
 
-                    {/* Action buttons */}
+                    {/* AI Suggested Action Buttons */}
                     {msg.suggestedActions && msg.suggestedActions.length > 0 && (
-                      <div className="mt-3 pt-2.5 border-t border-zinc-800 flex flex-wrap gap-1.5">
+                      <div className="mt-3 pt-2.5 border-t border-zinc-800/80 flex flex-wrap gap-1.5">
                         {msg.suggestedActions.map((act) => (
                           <Link
                             key={act.href}
@@ -190,8 +202,8 @@ export function KarixoAssistantWidget() {
 
               {loading && (
                 <div className="flex justify-start">
-                  <div className="bg-zinc-900 border border-zinc-800 rounded-2xl px-4 py-3 rounded-tr-sm flex items-center gap-2">
-                    <span className="text-[11px] text-zinc-400 font-medium">در حال تحلیل و بررسی...</span>
+                  <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl px-4 py-3 rounded-tr-sm flex items-center gap-2">
+                    <span className="text-[11px] text-zinc-400 font-medium">در حال تحلیل و نگارش پاسخ...</span>
                     <div className="flex gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: "0ms" }} />
                       <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: "150ms" }} />
@@ -203,14 +215,14 @@ export function KarixoAssistantWidget() {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Interactive Follow-up Prompt Chips */}
+            {/* Interactive Prompt Chips */}
             {currentChips && currentChips.length > 0 && (
-              <div className="px-3 py-2 border-t border-zinc-800/60 bg-zinc-950/60 flex gap-1.5 overflow-x-auto no-scrollbar">
+              <div className="px-3 py-2 border-t border-zinc-800/60 bg-zinc-950/70 flex gap-1.5 overflow-x-auto no-scrollbar relative z-10">
                 {currentChips.map((chip, idx) => (
                   <button
                     key={idx}
                     onClick={() => handleSend(chip)}
-                    className="shrink-0 text-[11px] font-medium text-zinc-300 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 px-3 py-1.5 rounded-xl transition-all cursor-pointer truncate max-w-[240px]"
+                    className="shrink-0 text-[11px] font-medium text-zinc-300 hover:text-white bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-800 px-3 py-1.5 rounded-xl transition-all cursor-pointer truncate max-w-[240px]"
                   >
                     {chip}
                   </button>
@@ -219,7 +231,7 @@ export function KarixoAssistantWidget() {
             )}
 
             {/* Input Bar */}
-            <div className="p-3 border-t border-zinc-800/80 bg-zinc-950">
+            <div className="p-3 border-t border-zinc-800/80 bg-zinc-950 relative z-10">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -248,19 +260,25 @@ export function KarixoAssistantWidget() {
         )}
       </AnimatePresence>
 
-      {/* Floating Agent Orb Button */}
+      {/* Floating AI Orb Button */}
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="relative group flex items-center gap-2.5 bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white px-4 py-3 rounded-full shadow-2xl shadow-blue-600/40 transition-all duration-300 cursor-pointer card-lift"
+        className="relative group flex items-center gap-3 bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white px-4 py-3 rounded-full shadow-[0_10px_35px_rgba(37,99,235,0.4),0_0_20px_rgba(6,182,212,0.25)] transition-all duration-300 cursor-pointer card-lift border border-white/20"
         aria-label="گفتگو با دستیار هوشمند کاریکسو"
       >
-        <div className="relative">
-          <Bot size={20} />
-          <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" />
+        <div className="relative flex items-center justify-center">
+          <Bot size={22} className="group-hover:rotate-6 transition-transform" />
+          <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-blue-600 animate-ping" />
         </div>
-        <span className="text-xs font-bold tracking-tight hidden sm:inline">
-          دستیار هوشمند ۲۴ ساعته
-        </span>
+        <div className="text-right hidden sm:block">
+          <div className="text-xs font-black tracking-tight leading-none">
+            پشتیبان هوشمند کاریکسو
+          </div>
+          <div className="text-[10px] text-cyan-200 font-medium mt-0.5 flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" />
+            <span>پاسخگویی آنلاین</span>
+          </div>
+        </div>
       </button>
     </div>
   );

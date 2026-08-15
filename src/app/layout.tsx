@@ -4,6 +4,7 @@ import { PremiumCursor } from "@/components/ui/PremiumCursor";
 import { ToastContainer } from "@/components/ui/Toast";
 import { CommandPalette } from "@/components/command/CommandPalette";
 import { BottomNav } from "@/components/layout/BottomNav";
+import { KarixoAssistantWidget } from "@/components/agent/KarixoAssistantWidget";
 import "./globals.css";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
@@ -150,6 +151,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body className="min-h-screen bg-bg text-text antialiased font-sans">
         {children}
+        <KarixoAssistantWidget />
         <ToastContainer />
         <CommandPalette />
         <PremiumCursor />
