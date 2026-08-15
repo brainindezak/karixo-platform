@@ -13,6 +13,7 @@ import {
   LogOut,
   Settings,
   MessageSquare,
+  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
@@ -103,76 +104,61 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
     router.push("/");
   };
 
+  const navLinks = [
+    { href: "/explore", label: "بازار خدمات" },
+    { href: "/services", label: "دسته‌بندی‌ها" },
+    { href: "/specialists", label: "متخصصین" },
+    { href: "/client/create-request", label: "ثبت پروژه" },
+    { href: "/about", label: "درباره کاریکسو" },
+  ];
+
   return (
-    <nav className="sticky top-0 z-40 bg-bg/80 backdrop-blur-xl border-b border-surface">
+    <nav className="sticky top-0 z-40 bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 transition-all">
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="flex items-center justify-between h-16">
-
-          {/* =========================================================
-              KARIXO OFFICIAL BRAND LOGO
-              Asset:
-              /public/brand/logo/karixo-logo.png
-
-              Public URL:
-              /brand/logo/karixo-logo.png
-              ========================================================= */}
+          {/* KARIXO OFFICIAL BRAND LOGO */}
           <div className="flex items-center gap-8">
             <Link
               href="/"
               onClick={() => setMobileOpen(false)}
               aria-label="کاریکسو"
-              className="flex items-center gap-2 font-black text-xl text-text shrink-0"
+              className="flex items-center gap-2.5 font-black text-xl text-white shrink-0 group"
             >
-              <Image
-                src="/brand/logo/karixo-logo.png"
-                alt="کاریکسو"
-                width={42}
-                height={42}
-                priority
-                className="h-9 w-9 sm:h-10 sm:w-10 object-contain"
-              />
+              <div className="relative">
+                <div className="absolute inset-0 bg-blue-500/30 rounded-full blur-md opacity-0 group-hover:opacity-100 transition-opacity" />
+                <Image
+                  src="/brand/logo/karixo-logo.png"
+                  alt="کاریکسو"
+                  width={38}
+                  height={38}
+                  priority
+                  className="relative h-9 w-9 object-contain"
+                />
+              </div>
 
-              <span className="text-text font-black">
+              <span className="text-white font-black tracking-tight text-lg">
                 کاریکسو
               </span>
             </Link>
 
-            {/* Desktop Nav */}
+            {/* Desktop Nav Links */}
             <div className="hidden md:flex items-center gap-1">
-              <Link
-                href="/explore"
-                className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
-              >
-                بازار
-              </Link>
-
-              <Link
-                href="/services"
-                className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
-              >
-                خدمات
-              </Link>
-
-              <Link
-                href="/specialists"
-                className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
-              >
-                متخصصین
-              </Link>
-
-              <Link
-                href="/client/create-request"
-                className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
-              >
-                ثبت درخواست
-              </Link>
-
-              <Link
-                href="/about"
-                className="px-4 py-2 text-sm text-text-secondary hover:text-text hover:bg-surface rounded-xl transition-colors"
-              >
-                درباره ما
-              </Link>
+              {navLinks.map((link) => {
+                const isActive = pathname === link.href;
+                return (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className={`px-3.5 py-1.5 text-xs sm:text-sm font-medium rounded-xl transition-all ${
+                      isActive
+                        ? "text-white bg-zinc-800/80 border border-zinc-700/80 shadow-xs"
+                        : "text-zinc-400 hover:text-white hover:bg-zinc-900/60"
+                    }`}
+                  >
+                    {link.label}
+                  </Link>
+                );
+              })}
             </div>
           </div>
 
@@ -180,19 +166,15 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
           <Link
             href="/search"
             aria-label="جستجوی سراسری"
-            className="hidden md:flex items-center gap-2 px-4 py-2 mx-4 flex-1 max-w-xs rounded-xl border border-border
-              bg-surface text-sm text-text-muted transition-colors hover:border-border-light hover:text-text-secondary"
+            className="hidden lg:flex items-center gap-2.5 px-4 py-2 mx-4 flex-1 max-w-xs rounded-xl border border-zinc-800
+              bg-zinc-900/60 text-xs text-zinc-400 transition-all hover:border-blue-500/40 hover:text-zinc-200 backdrop-blur-xs"
           >
-            <Search
-              size={16}
-              aria-hidden="true"
-            />
-
-            جستجو در کاریکسو...
+            <Search size={15} aria-hidden="true" className="text-zinc-400" />
+            <span>جستجو در خدمات، متخصصین و...</span>
           </Link>
 
-          {/* Right side */}
-          <div className="flex items-center gap-3">
+          {/* Right side Actions */}
+          <div className="flex items-center gap-2.5">
             {user?.isAuthenticated ? (
               <>
                 {/* Notifications */}
@@ -205,17 +187,13 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                         )} خوانده نشده)`
                       : "اعلان‌ها"
                   }
-                  className="relative p-2 rounded-xl hover:bg-surface text-text-secondary hover:text-text transition-colors"
+                  className="relative p-2 rounded-xl hover:bg-zinc-900 text-zinc-400 hover:text-white transition-colors"
                 >
-                  <Bell
-                    size={20}
-                    aria-hidden="true"
-                  />
-
+                  <Bell size={18} aria-hidden="true" />
                   {unreadNotifications > 0 && (
                     <span
-                      className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-danger
-                      text-[9px] font-bold text-white flex items-center justify-center"
+                      className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500
+                      text-[9px] font-bold text-white flex items-center justify-center animate-pulse"
                     >
                       {unreadNotifications > 9
                         ? "۹+"
@@ -228,29 +206,24 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                 <Link
                   href="/chat"
                   aria-label="پیام‌ها"
-                  className="p-2 rounded-xl hover:bg-surface text-text-secondary hover:text-text transition-colors"
+                  className="p-2 rounded-xl hover:bg-zinc-900 text-zinc-400 hover:text-white transition-colors"
                 >
-                  <MessageSquare
-                    size={20}
-                    aria-hidden="true"
-                  />
+                  <MessageSquare size={18} aria-hidden="true" />
                 </Link>
 
                 {/* User menu */}
                 <div className="relative">
                   <button
-                    onClick={() =>
-                      setUserMenuOpen(!userMenuOpen)
-                    }
+                    onClick={() => setUserMenuOpen(!userMenuOpen)}
                     aria-label="منوی حساب کاربری"
                     aria-expanded={userMenuOpen}
-                    className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-surface transition-colors"
+                    className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-zinc-900 border border-zinc-800 transition-colors"
                   >
-                    <div className="w-8 h-8 rounded-full bg-accent/20 flex items-center justify-center text-accent font-bold text-sm">
+                    <div className="w-7 h-7 rounded-lg bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 font-black text-xs">
                       {user.firstName?.[0] || "ک"}
                     </div>
 
-                    <span className="hidden sm:block text-sm text-text">
+                    <span className="hidden sm:block text-xs font-bold text-zinc-200">
                       {user.firstName || "کاربر"}
                     </span>
                   </button>
@@ -259,89 +232,66 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                     <>
                       <div
                         className="fixed inset-0 z-10"
-                        onClick={() =>
-                          setUserMenuOpen(false)
-                        }
+                        onClick={() => setUserMenuOpen(false)}
                       />
 
-                      <div className="absolute left-0 top-full mt-2 w-56 bg-surface border border-border rounded-2xl shadow-2xl z-20 overflow-hidden">
-                        <div className="p-3 border-b border-border">
-                          <p className="text-sm font-medium">
+                      <div className="absolute left-0 top-full mt-2 w-56 bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl z-20 overflow-hidden backdrop-blur-xl">
+                        <div className="p-3 border-b border-zinc-800 bg-zinc-900/40">
+                          <p className="text-sm font-bold text-white">
                             {user.firstName || "کاربر"}
                           </p>
-
-                          <p className="text-xs text-text-muted mt-0.5">
+                          <p className="text-xs text-blue-400 font-mono mt-0.5">
                             {user.role === "client"
-                              ? "مشتری"
+                              ? "کارفرما"
                               : user.role === "specialist"
-                              ? "متخصص"
+                              ? "متخصص تایید شده"
                               : user.role === "admin"
-                              ? "مدیر"
+                              ? "مدیریت سیستم"
                               : "کاربر"}
                           </p>
                         </div>
 
-                        <div className="p-2">
+                        <div className="p-2 space-y-0.5">
                           {user.role === "client" && (
                             <Link
                               href="/client/dashboard"
-                              onClick={() =>
-                                setUserMenuOpen(false)
-                              }
-                              className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm hover:bg-surface-hover transition-colors"
+                              onClick={() => setUserMenuOpen(false)}
+                              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-white transition-colors"
                             >
-                              <User
-                                size={16}
-                                aria-hidden="true"
-                              />
-                              داشبورد
+                              <User size={15} aria-hidden="true" />
+                              میز کار کارفرما
                             </Link>
                           )}
 
                           {user.role === "specialist" && (
                             <Link
                               href="/specialist/dashboard"
-                              onClick={() =>
-                                setUserMenuOpen(false)
-                              }
-                              className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm hover:bg-surface-hover transition-colors"
+                              onClick={() => setUserMenuOpen(false)}
+                              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-white transition-colors"
                             >
-                              <User
-                                size={16}
-                                aria-hidden="true"
-                              />
-                              داشبورد متخصص
+                              <User size={15} aria-hidden="true" />
+                              میز کار متخصص
                             </Link>
                           )}
 
                           {user.role === "admin" && (
                             <Link
                               href="/admin/dashboard"
-                              onClick={() =>
-                                setUserMenuOpen(false)
-                              }
-                              className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm hover:bg-surface-hover transition-colors"
+                              onClick={() => setUserMenuOpen(false)}
+                              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-white transition-colors"
                             >
-                              <Settings
-                                size={16}
-                                aria-hidden="true"
-                              />
+                              <Settings size={15} aria-hidden="true" />
                               پنل مدیریت
                             </Link>
                           )}
 
                           <Link
                             href="/profile"
-                            onClick={() =>
-                              setUserMenuOpen(false)
-                            }
-                            className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm hover:bg-surface-hover transition-colors"
+                            onClick={() => setUserMenuOpen(false)}
+                            className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-white transition-colors"
                           >
-                            <User
-                              size={16}
-                              aria-hidden="true"
-                            />
-                            پروفایل
+                            <User size={15} aria-hidden="true" />
+                            پروفایل و تنظیمات
                           </Link>
 
                           <button
@@ -349,13 +299,10 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                               setUserMenuOpen(false);
                               handleLogout();
                             }}
-                            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-danger hover:bg-surface-hover transition-colors"
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-red-400 hover:bg-red-500/10 transition-colors"
                           >
-                            <LogOut
-                              size={16}
-                              aria-hidden="true"
-                            />
-                            خروج
+                            <LogOut size={15} aria-hidden="true" />
+                            خروج از حساب
                           </button>
                         </div>
                       </div>
@@ -366,95 +313,48 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
             ) : (
               <div className="flex items-center gap-2">
                 <Link href="/login">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                  >
+                  <Button variant="ghost" size="sm" className="text-zinc-300 hover:text-white text-xs">
                     ورود
                   </Button>
                 </Link>
 
                 <Link href="/register">
-                  <Button size="sm">
+                  <Button size="sm" className="cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs shadow-md shadow-blue-600/20">
                     ثبت‌نام
                   </Button>
                 </Link>
               </div>
             )}
 
-            {/* Mobile menu button */}
+            {/* Mobile menu trigger */}
             <button
-              onClick={() =>
-                setMobileOpen(!mobileOpen)
-              }
-              aria-label={
-                mobileOpen
-                  ? "بستن منو"
-                  : "باز کردن منو"
-              }
+              onClick={() => setMobileOpen(!mobileOpen)}
+              aria-label={mobileOpen ? "بستن منو" : "باز کردن منو"}
               aria-expanded={mobileOpen}
-              className="md:hidden p-2 rounded-xl hover:bg-surface text-text-secondary"
+              className="md:hidden p-2 rounded-xl hover:bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800"
             >
-              {mobileOpen ? (
-                <X
-                  size={20}
-                  aria-hidden="true"
-                />
-              ) : (
-                <Menu
-                  size={20}
-                  aria-hidden="true"
-                />
-              )}
+              {mobileOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Mobile menu */}
+      {/* Mobile drawer */}
       {mobileOpen && (
-        <div className="md:hidden border-t border-surface bg-bg p-4 space-y-2">
-          <Link
-            href="/explore"
-            onClick={() => setMobileOpen(false)}
-            className="block px-4 py-3 rounded-xl hover:bg-surface text-sm"
-          >
-            بازار
-          </Link>
-
-          <Link
-            href="/services"
-            onClick={() => setMobileOpen(false)}
-            className="block px-4 py-3 rounded-xl hover:bg-surface text-sm"
-          >
-            خدمات
-          </Link>
-
-          <Link
-            href="/specialists"
-            onClick={() => setMobileOpen(false)}
-            className="block px-4 py-3 rounded-xl hover:bg-surface text-sm"
-          >
-            متخصصین
-          </Link>
-
-          <Link
-            href="/client/create-request"
-            onClick={() => setMobileOpen(false)}
-            className="block px-4 py-3 rounded-xl hover:bg-surface text-sm"
-          >
-            ثبت درخواست
-          </Link>
-
-          <Link
-            href="/about"
-            onClick={() => setMobileOpen(false)}
-            className="block px-4 py-3 rounded-xl hover:bg-surface text-sm"
-          >
-            درباره ما
-          </Link>
+        <div className="md:hidden border-t border-zinc-800 bg-zinc-950/95 backdrop-blur-2xl p-4 space-y-2">
+          {navLinks.map((link) => (
+            <Link
+              key={link.href}
+              href={link.href}
+              onClick={() => setMobileOpen(false)}
+              className="block px-4 py-3 rounded-xl hover:bg-zinc-900 text-sm font-medium text-zinc-200"
+            >
+              {link.label}
+            </Link>
+          ))}
         </div>
       )}
     </nav>
   );
 }
+export default Navbar;
