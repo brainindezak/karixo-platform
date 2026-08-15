@@ -3,12 +3,16 @@
 import { useEffect, useState } from "react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
+import { SmoothScrollProvider } from "@/components/landing/SmoothScrollProvider";
+import { InteractiveCursor } from "@/components/landing/InteractiveCursor";
 import { HeroPortalSequence } from "@/components/landing/HeroPortalSequence";
 import { LandoMarquee } from "@/components/landing/LandoMarquee";
 import { InteractiveBentoShowcase } from "@/components/landing/InteractiveBentoShowcase";
+import { InstantPriceEstimator } from "@/components/landing/InstantPriceEstimator";
 import { ProcessTimeline } from "@/components/landing/ProcessTimeline";
 import { TrustStatsBento } from "@/components/landing/TrustStatsBento";
 import { LandoFooterCTA } from "@/components/landing/LandoFooterCTA";
+import { LiveCommunityFeed } from "@/components/landing/LiveCommunityFeed";
 
 interface FeaturedSpecialist {
   id: string;
@@ -95,30 +99,41 @@ export default function HomeClient() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col selection:bg-blue-600/30 selection:text-white">
-      {/* Top Navigation */}
-      <Navbar />
+    <SmoothScrollProvider>
+      <div className="min-h-screen bg-[#050507] text-white flex flex-col selection:bg-blue-600/30 selection:text-white relative overflow-x-hidden">
+        {/* Hardware-accelerated Magnetic Cursor */}
+        <InteractiveCursor />
 
-      {/* 1. Interactive Lando-style Canvas Scroll Journey (m1..m10) */}
-      <HeroPortalSequence />
+        {/* Top Navigation */}
+        <Navbar />
 
-      {/* 2. Infinite Ticker Marquee */}
-      <LandoMarquee />
+        {/* 1. Interactive Lando-style Canvas Scroll Journey (m1..m10) */}
+        <HeroPortalSequence />
 
-      {/* 3. Bento Grid Showcase & Live Search */}
-      <InteractiveBentoShowcase specialists={specialists} />
+        {/* 2. Infinite Ticker Marquee */}
+        <LandoMarquee />
 
-      {/* 4. Process Timeline (4 Steps) */}
-      <ProcessTimeline />
+        {/* 3. Bento Grid Showcase & Live Search */}
+        <InteractiveBentoShowcase specialists={specialists} />
 
-      {/* 5. Trust & Statistics Counters */}
-      <TrustStatsBento />
+        {/* 4. Instant AI Price & Timeline Estimator */}
+        <InstantPriceEstimator />
 
-      {/* 6. Massive Backdrop CTA */}
-      <LandoFooterCTA />
+        {/* 5. Process Timeline (4 Steps) */}
+        <ProcessTimeline />
 
-      {/* Footer */}
-      <Footer />
-    </div>
+        {/* 6. Trust & Statistics Counters */}
+        <TrustStatsBento />
+
+        {/* 7. Massive Backdrop CTA */}
+        <LandoFooterCTA />
+
+        {/* 8. Live Real-time Activity Pulse / Escrow Notifications */}
+        <LiveCommunityFeed />
+
+        {/* Footer */}
+        <Footer />
+      </div>
+    </SmoothScrollProvider>
   );
 }
