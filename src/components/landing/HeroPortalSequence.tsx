@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import Link from "next/link";
-import { motion, useScroll, useSpring } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowLeft,
   Sparkles,
@@ -12,7 +12,6 @@ import {
   Layers,
   Play,
   Pause,
-  RotateCcw,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
@@ -61,29 +60,20 @@ const MILESTONES = [
 ];
 
 export function HeroPortalSequence() {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const heroRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [images, setImages] = useState<HTMLImageElement[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadPercent, setLoadPercent] = useState(0);
-  const [currentProgress, setCurrentProgress] = useState(0);
+
+  // Target progress (0 to 1) controlled by wheel / touch
+  const targetProgressRef = useRef(0);
+  const currentProgressRef = useRef(0);
+  const [displayProgress, setDisplayProgress] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
 
-  // Generous 450vh container height gives plenty of scroll buffer so frames don't rush past
-  const { scrollYProgress } = useScroll({
-    target: containerRef,
-    offset: ["start start", "end end"],
-  });
-
-  // Snappy yet smooth spring physics for instant responsive frame reaction
-  const smoothProgress = useSpring(scrollYProgress, {
-    stiffness: 280,
-    damping: 32,
-    restDelta: 0.0005,
-  });
-
-  // Preload frames
+  // Preload all 10 frames into memory
   useEffect(() => {
     let isMounted = true;
     const loadedImages: HTMLImageElement[] = new Array(FRAME_PATHS.length);
@@ -123,8 +113,8 @@ export function HeroPortalSequence() {
     };
   }, []);
 
-  // Smooth dual-buffer canvas rendering with sub-frame alpha blending
-  const renderCanvas = useCallback(
+  // Canvas drawing routine
+  const drawCanvas = useCallback(
     (progress: number) => {
       const canvas = canvasRef.current;
       if (!canvas || images.length === 0) return;
@@ -146,9 +136,7 @@ export function HeroPortalSequence() {
       ctx.clearRect(0, 0, width, height);
 
       const maxIdx = images.length - 1;
-      // Map 0 -> 0.85 to all 10 frames, and hold the final frame 10 (m10) firmly from 0.85 -> 1.0
-      const scaledProgress = Math.min(1, progress / 0.85);
-      const exactPos = Math.max(0, Math.min(scaledProgress * maxIdx, maxIdx));
+      const exactPos = Math.max(0, Math.min(progress * maxIdx, maxIdx));
       const baseIdx = Math.floor(exactPos);
       const nextIdx = Math.min(baseIdx + 1, maxIdx);
       const blend = exactPos - baseIdx;
@@ -181,10 +169,8 @@ export function HeroPortalSequence() {
         ctx.drawImage(img, offX, offY, drawW, drawH);
       };
 
-      // Draw base frame
       drawImageCover(baseImg, 1 - (blend > 0.01 && baseIdx !== nextIdx ? blend * 0.85 : 0));
 
-      // Draw blended next frame for silky smooth transition
       if (blend > 0.01 && baseIdx !== nextIdx) {
         drawImageCover(nextImg, blend);
       }
@@ -194,206 +180,294 @@ export function HeroPortalSequence() {
     [images]
   );
 
-  // Sync with scroll
+  // RAF Lerp loop for silky 120fps progress interpolation
   useEffect(() => {
-    if (!isLoaded || isPlaying) return;
+    if (!isLoaded) return;
 
-    const unsub = smoothProgress.on("change", (val) => {
-      const clamped = Math.max(0, Math.min(val, 1));
-      setCurrentProgress(clamped);
-      renderCanvas(clamped);
-    });
+    let animId: number;
 
-    renderCanvas(0);
+    const loop = () => {
+      // Lerp from current to target
+      const diff = targetProgressRef.current - currentProgressRef.current;
+      if (Math.abs(diff) > 0.0001) {
+        currentProgressRef.current += diff * 0.12;
+        setDisplayProgress(currentProgressRef.current);
+        drawCanvas(currentProgressRef.current);
+      }
+      animId = requestAnimationFrame(loop);
+    };
 
-    return () => unsub();
-  }, [isLoaded, isPlaying, smoothProgress, renderCanvas]);
+    animId = requestAnimationFrame(loop);
+    drawCanvas(0);
 
-  // Autoplay mode loop (when user clicks play button)
+    return () => cancelAnimationFrame(animId);
+  }, [isLoaded, drawCanvas]);
+
+  // Wheel lock mechanism:
+  // When at top of page (scrollY <= 10):
+  // - Scrolling down advances frames from 0 to 1 without moving the page down!
+  // - Once progress reaches 1 (final frame), normal downward page scroll unlocks.
+  // - When scrolling up while at top, it rewinds frames from 1 to 0.
   useEffect(() => {
-    if (!isPlaying || !isLoaded || images.length === 0) return;
+    const heroEl = heroRef.current;
+    if (!heroEl) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      const scrollY = window.scrollY || window.pageYOffset;
+      const isAtTop = scrollY <= 15;
+
+      // Scrolling DOWN
+      if (e.deltaY > 0) {
+        if (isAtTop && targetProgressRef.current < 0.999) {
+          e.preventDefault();
+          targetProgressRef.current = Math.min(
+            1,
+            targetProgressRef.current + Math.abs(e.deltaY) * 0.0014
+          );
+        }
+      }
+      // Scrolling UP
+      else if (e.deltaY < 0) {
+        if (isAtTop && targetProgressRef.current > 0.001) {
+          e.preventDefault();
+          targetProgressRef.current = Math.max(
+            0,
+            targetProgressRef.current - Math.abs(e.deltaY) * 0.0014
+          );
+        }
+      }
+    };
+
+    // Touch gesture support for mobile
+    let touchStartY = 0;
+    const handleTouchStart = (e: TouchEvent) => {
+      touchStartY = e.touches[0].clientY;
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      const scrollY = window.scrollY || window.pageYOffset;
+      const isAtTop = scrollY <= 15;
+      const currentY = e.touches[0].clientY;
+      const deltaY = touchStartY - currentY;
+
+      if (deltaY > 0) {
+        // Swiping UP (scrolling down)
+        if (isAtTop && targetProgressRef.current < 0.999) {
+          if (e.cancelable) e.preventDefault();
+          targetProgressRef.current = Math.min(
+            1,
+            targetProgressRef.current + deltaY * 0.004
+          );
+          touchStartY = currentY;
+        }
+      } else if (deltaY < 0) {
+        // Swiping DOWN (scrolling up)
+        if (isAtTop && targetProgressRef.current > 0.001) {
+          if (e.cancelable) e.preventDefault();
+          targetProgressRef.current = Math.max(
+            0,
+            targetProgressRef.current + deltaY * 0.004
+          );
+          touchStartY = currentY;
+        }
+      }
+    };
+
+    window.addEventListener("wheel", handleWheel, { passive: false });
+    window.addEventListener("touchstart", handleTouchStart, { passive: true });
+    window.addEventListener("touchmove", handleTouchMove, { passive: false });
+
+    return () => {
+      window.removeEventListener("wheel", handleWheel);
+      window.removeEventListener("touchstart", handleTouchStart);
+      window.removeEventListener("touchmove", handleTouchMove);
+    };
+  }, []);
+
+  // Autoplay loop when play button is clicked
+  useEffect(() => {
+    if (!isPlaying || !isLoaded) return;
 
     let animId: number;
     let startTime = performance.now();
-    const duration = 8000; // 8 seconds full cinematic loop
+    const duration = 7500;
 
     const step = (now: number) => {
       const elapsed = (now - startTime) % duration;
       const prog = elapsed / duration;
-      setCurrentProgress(prog);
-      renderCanvas(prog);
+      targetProgressRef.current = prog;
       animId = requestAnimationFrame(step);
     };
 
     animId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(animId);
-  }, [isPlaying, isLoaded, images.length, renderCanvas]);
+  }, [isPlaying, isLoaded]);
 
   // Window resize handler
   useEffect(() => {
     const handleResize = () => {
-      if (isLoaded) renderCanvas(currentProgress);
+      if (isLoaded) drawCanvas(currentProgressRef.current);
     };
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
-  }, [isLoaded, currentProgress, renderCanvas]);
+  }, [isLoaded, drawCanvas]);
 
-  // Active milestone based on currentProgress
+  // Active milestone based on displayProgress
   const activeMilestone =
     MILESTONES.find(
-      (m) => currentProgress >= m.range[0] && currentProgress <= m.range[1]
+      (m) => displayProgress >= m.range[0] && displayProgress <= m.range[1]
     ) || MILESTONES[0];
 
-  // Calculate which frame number (1 to 10) is currently active
   const currentFrameNumber = Math.min(
     10,
-    Math.max(1, Math.floor(Math.min(1, currentProgress / 0.85) * 9) + 1)
+    Math.max(1, Math.round(displayProgress * 9) + 1)
   );
 
+  const scrollToNextSection = () => {
+    targetProgressRef.current = 1;
+    const heroHeight = heroRef.current?.clientHeight || window.innerHeight;
+    window.scrollTo({
+      top: heroHeight,
+      behavior: "smooth",
+    });
+  };
+
   return (
-    <div ref={containerRef} className="relative w-full h-[450vh] bg-[#050507]">
-      {/* Sticky Fullscreen Frame Player - stays firmly locked on screen */}
-      <div className="sticky top-0 w-full h-screen overflow-hidden flex items-center justify-center">
-        {/* Canvas background */}
-        <canvas
-          ref={canvasRef}
-          className="absolute inset-0 w-full h-full object-cover"
-        />
+    <div
+      ref={heroRef}
+      className="relative w-full h-screen min-h-[600px] max-h-[1080px] bg-[#050507] overflow-hidden select-none"
+    >
+      {/* Canvas background covering full hero area */}
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 w-full h-full object-cover"
+      />
 
-        {/* Cinematic Vignette + Glow Overlay */}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#050507] via-transparent to-[#050507]/80 pointer-events-none" />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(5,5,7,0.75)_100%)] pointer-events-none" />
+      {/* Cinematic Vignette + Ambient Gradient */}
+      <div className="absolute inset-0 bg-gradient-to-t from-[#050507] via-transparent to-[#050507]/80 pointer-events-none" />
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(5,5,7,0.75)_100%)] pointer-events-none" />
 
-        {/* Loading Bar Overlay */}
-        {!isLoaded && (
-          <div className="absolute inset-0 bg-[#050507]/95 z-30 flex flex-col items-center justify-center">
-            <div className="relative mb-6">
-              <div className="w-16 h-16 rounded-full border-2 border-blue-500/20 border-t-blue-400 animate-spin" />
-              <div className="absolute inset-0 flex items-center justify-center text-xs font-black tracking-widest text-blue-400">
-                KX
-              </div>
-            </div>
-            <div className="text-sm font-bold text-zinc-300 mb-3 tracking-wide">
-              در حال آماده‌سازی تجربه تعاملی کاریکسو... {loadPercent}٪
-            </div>
-            <div className="w-56 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-blue-600 via-cyan-400 to-blue-500 transition-all duration-200"
-                style={{ width: `${loadPercent}%` }}
-              />
+      {/* Loading Overlay */}
+      {!isLoaded && (
+        <div className="absolute inset-0 bg-[#050507]/95 z-30 flex flex-col items-center justify-center">
+          <div className="relative mb-6">
+            <div className="w-16 h-16 rounded-full border-2 border-blue-500/20 border-t-blue-400 animate-spin" />
+            <div className="absolute inset-0 flex items-center justify-center text-xs font-black tracking-widest text-blue-400 font-mono">
+              KX
             </div>
           </div>
-        )}
-
-        {/* HUD Top Bar */}
-        <div className="absolute top-6 left-0 right-0 max-w-6xl mx-auto px-4 sm:px-8 flex items-center justify-between z-20 pointer-events-none">
-          <div className="flex items-center gap-2 pointer-events-auto">
-            <span className="px-3 py-1 rounded-full bg-zinc-950/80 border border-blue-500/30 text-[11px] font-mono tracking-wider text-blue-400 backdrop-blur-md">
-              KARIXO // NEXT-GEN MARKETPLACE
-            </span>
+          <div className="text-sm font-bold text-zinc-300 mb-3 tracking-wide">
+            در حال آماده‌سازی تجربه تعاملی کاریکسو... {loadPercent}٪
           </div>
-
-          <div className="flex items-center gap-2 pointer-events-auto">
-            {/* Play/Pause Autoplay toggle */}
-            <button
-              onClick={() => setIsPlaying(!isPlaying)}
-              className="flex items-center gap-1.5 text-xs font-mono text-zinc-300 bg-zinc-950/80 border border-zinc-800 px-3 py-1.5 rounded-full backdrop-blur-md hover:border-blue-500/40 transition-all"
-            >
-              {isPlaying ? <Pause size={12} className="text-amber-400" /> : <Play size={12} className="text-emerald-400" />}
-              <span>{isPlaying ? "توقف پخش خودکار" : "پخش خودکار سینمایی"}</span>
-            </button>
+          <div className="w-56 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-blue-600 via-cyan-400 to-blue-500 transition-all duration-200"
+              style={{ width: `${loadPercent}%` }}
+            />
           </div>
         </div>
+      )}
 
-        {/* Floating Narrative Card & Hero Content Overlay */}
-        <div className="absolute inset-0 max-w-6xl mx-auto px-4 sm:px-8 flex flex-col justify-end pb-10 sm:pb-14 z-20 pointer-events-none">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
-            {/* Main Interactive Story Card (Left on RTL) */}
-            <div className="lg:col-span-7 pointer-events-auto">
-              <motion.div
-                key={activeMilestone.tag}
-                initial={{ opacity: 0, y: 15 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -15 }}
-                transition={{ duration: 0.35, ease: "easeOut" }}
-                className="bg-zinc-950/85 border border-blue-500/25 backdrop-blur-xl rounded-3xl p-6 sm:p-8 shadow-2xl shadow-black/90 relative overflow-hidden"
-              >
-                {/* Glow accent */}
-                <div className="absolute top-0 right-0 w-48 h-48 bg-blue-500/10 rounded-full blur-2xl pointer-events-none" />
+      {/* HUD Top Bar */}
+      <div className="absolute top-6 left-0 right-0 max-w-6xl mx-auto px-4 sm:px-8 flex items-center justify-between z-20 pointer-events-none">
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <span className="px-3 py-1 rounded-full bg-zinc-950/80 border border-blue-500/30 text-[11px] font-mono tracking-wider text-blue-400 backdrop-blur-md">
+            KARIXO // NEXT-GEN MARKETPLACE
+          </span>
+        </div>
 
-                <div className="flex items-center gap-2 mb-3">
-                  <div className="p-1.5 rounded-lg bg-blue-500/15 text-blue-400">
-                    <activeMilestone.icon size={16} />
-                  </div>
-                  <span className="text-xs font-mono tracking-widest text-blue-400 font-bold uppercase">
-                    {activeMilestone.tag}
-                  </span>
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            onClick={() => setIsPlaying(!isPlaying)}
+            className="flex items-center gap-1.5 text-xs font-mono text-zinc-300 bg-zinc-950/80 border border-zinc-800 px-3 py-1.5 rounded-full backdrop-blur-md hover:border-blue-500/40 transition-all cursor-pointer"
+          >
+            {isPlaying ? <Pause size={12} className="text-amber-400" /> : <Play size={12} className="text-emerald-400" />}
+            <span>{isPlaying ? "توقف پخش" : "پخش خودکار سینمایی"}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Floating Narrative Card & Hero Content Overlay */}
+      <div className="absolute inset-0 max-w-6xl mx-auto px-4 sm:px-8 flex flex-col justify-end pb-8 sm:pb-12 z-20 pointer-events-none">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
+          {/* Main Interactive Story Card */}
+          <div className="lg:col-span-7 pointer-events-auto">
+            <motion.div
+              key={activeMilestone.tag}
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -15 }}
+              transition={{ duration: 0.3, ease: "easeOut" }}
+              className="bg-zinc-950/85 border border-blue-500/25 backdrop-blur-xl rounded-3xl p-6 sm:p-8 shadow-2xl shadow-black/90 relative overflow-hidden"
+            >
+              <div className="absolute top-0 right-0 w-48 h-48 bg-blue-500/10 rounded-full blur-2xl pointer-events-none" />
+
+              <div className="flex items-center gap-2 mb-3">
+                <div className="p-1.5 rounded-lg bg-blue-500/15 text-blue-400">
+                  <activeMilestone.icon size={16} />
                 </div>
-
-                <h2 className="text-2xl sm:text-4xl font-black tracking-tight text-white mb-3 leading-tight">
-                  {activeMilestone.title}
-                </h2>
-
-                <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed mb-6 max-w-xl">
-                  {activeMilestone.description}
-                </p>
-
-                <div className="flex flex-wrap items-center gap-3">
-                  <Link href="/explore">
-                    <Button size="lg" className="cta-shine rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-bold px-6 shadow-lg shadow-blue-600/30 text-xs sm:text-sm">
-                      کاوش در بازار خدمات
-                      <ArrowLeft size={16} className="mr-1.5" />
-                    </Button>
-                  </Link>
-                  <Link href="/client/create-request">
-                    <Button size="lg" variant="outline" className="rounded-2xl border-zinc-700 hover:bg-zinc-800/60 text-zinc-200 backdrop-blur-md text-xs sm:text-sm">
-                      ثبت رایگان پروژه
-                    </Button>
-                  </Link>
-                </div>
-              </motion.div>
-            </div>
-
-            {/* Scrubber Progress HUD & Frame Indicator */}
-            <div className="lg:col-span-5 flex flex-col items-end gap-3 pointer-events-auto">
-              <div className="bg-zinc-950/85 border border-zinc-800/90 backdrop-blur-md rounded-2xl p-4 w-full sm:w-72 shadow-xl">
-                <div className="flex items-center justify-between text-xs font-mono text-zinc-400 mb-2">
-                  <span>سفر به آینده خدمات</span>
-                  <span className="text-blue-400 font-bold">
-                    {Math.round(currentProgress * 100)}%
-                  </span>
-                </div>
-
-                <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-blue-600 via-cyan-400 to-blue-500 rounded-full transition-all duration-75"
-                    style={{ width: `${Math.max(4, currentProgress * 100)}%` }}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400 mt-2">
-                  <span className="text-emerald-400 font-bold">فریم {currentFrameNumber} از ۱۰</span>
-                  <span className="text-zinc-400">به آرامی اسکرول کنید ↓</span>
-                </div>
+                <span className="text-xs font-mono tracking-widest text-blue-400 font-bold uppercase">
+                  {activeMilestone.tag}
+                </span>
               </div>
 
-              {/* Quick Jump down button */}
-              <button
-                onClick={() => {
-                  const target = containerRef.current?.getBoundingClientRect().bottom;
-                  if (target) {
-                    window.scrollTo({
-                      top: window.scrollY + target,
-                      behavior: "smooth",
-                    });
-                  }
-                }}
-                className="flex items-center gap-2 text-xs text-zinc-400 hover:text-white px-4 py-2 rounded-xl bg-zinc-900/70 border border-zinc-800/80 backdrop-blur-sm transition-all group"
-              >
-                <span>عبور به بخش‌های بعدی</span>
-                <ChevronDown size={14} className="group-hover:translate-y-0.5 transition-transform" />
-              </button>
+              <h2 className="text-2xl sm:text-4xl font-black tracking-tight text-white mb-3 leading-tight">
+                {activeMilestone.title}
+              </h2>
+
+              <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed mb-6 max-w-xl">
+                {activeMilestone.description}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <Link href="/explore">
+                  <Button size="lg" className="cta-shine rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-bold px-6 shadow-lg shadow-blue-600/30 text-xs sm:text-sm">
+                    کاوش در بازار خدمات
+                    <ArrowLeft size={16} className="mr-1.5" />
+                  </Button>
+                </Link>
+                <Link href="/client/create-request">
+                  <Button size="lg" variant="outline" className="rounded-2xl border-zinc-700 hover:bg-zinc-800/60 text-zinc-200 backdrop-blur-md text-xs sm:text-sm">
+                    ثبت رایگان پروژه
+                  </Button>
+                </Link>
+              </div>
+            </motion.div>
+          </div>
+
+          {/* Scrubber Progress HUD & Frame Indicator */}
+          <div className="lg:col-span-5 flex flex-col items-end gap-3 pointer-events-auto">
+            <div className="bg-zinc-950/85 border border-zinc-800/90 backdrop-blur-md rounded-2xl p-4 w-full sm:w-72 shadow-xl">
+              <div className="flex items-center justify-between text-xs font-mono text-zinc-400 mb-2">
+                <span>سفر به آینده خدمات</span>
+                <span className="text-blue-400 font-bold">
+                  {Math.round(displayProgress * 100)}%
+                </span>
+              </div>
+
+              <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-blue-600 via-cyan-400 to-blue-500 rounded-full transition-all duration-75"
+                  style={{ width: `${Math.max(4, displayProgress * 100)}%` }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400 mt-2">
+                <span className="text-emerald-400 font-bold">فریم {currentFrameNumber} از ۱۰</span>
+                <span className="text-zinc-400">
+                  {displayProgress >= 0.98 ? "پایان فریم‌ها — اسکرول کنید ↓" : "اسکرول کنید ↓"}
+                </span>
+              </div>
             </div>
+
+            {/* Quick Jump button */}
+            <button
+              onClick={scrollToNextSection}
+              className="flex items-center gap-2 text-xs text-zinc-400 hover:text-white px-4 py-2 rounded-xl bg-zinc-900/70 border border-zinc-800/80 backdrop-blur-sm transition-all group cursor-pointer"
+            >
+              <span>مشاهده بخش‌های صفحه</span>
+              <ChevronDown size={14} className="group-hover:translate-y-0.5 transition-transform" />
+            </button>
           </div>
         </div>
       </div>
