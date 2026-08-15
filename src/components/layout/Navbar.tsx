@@ -14,11 +14,14 @@ import {
   Settings,
   MessageSquare,
   Sparkles,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
 import { notificationService } from "@/core/services/notificationService";
+import { soundEngine } from "@/core/sound/soundEngine";
 
 interface NavbarUser {
   firstName?: string;
@@ -174,7 +177,22 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
           </Link>
 
           {/* Right side Actions */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            {/* Sound Micro-Interaction Toggle */}
+            <button
+              onClick={() => {
+                soundEngine.toggleMute();
+                soundEngine.playClick();
+                // Force update
+                setMobileOpen((v) => v);
+              }}
+              aria-label="تنظیم صدای تعاملات سایت"
+              title="فیدبک صوتی لوکس (روشن/خاموش)"
+              className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-900 transition-colors cursor-pointer hidden sm:flex items-center justify-center border border-transparent hover:border-zinc-800"
+            >
+              <Volume2 size={16} />
+            </button>
+
             {user?.isAuthenticated ? (
               <>
                 {/* Notifications */}
