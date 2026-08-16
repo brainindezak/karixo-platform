@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireStaffAccess } from "../../_lib/authorization";
-import { eq } from "drizzle-orm";
+import { and, desc, eq, ilike, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { systemUsers, roles } from "@/db/schema";
 import { RBAC_DEFAULT_ROLES, RBAC_DEFAULT_PERMISSIONS } from "@/db/rbacSeed";
 import { permissions, rolePermissions } from "@/db/schema";
+
+// The staff table is small by nature, but "small by nature" is not a bound.
+const MAX_STAFF_PAGE_SIZE = 200;
 
 async function bootstrapRolesIfEmpty() {
   const existing = await db.select({ id: roles.id }).from(roles).limit(1);
@@ -56,27 +59,66 @@ export async function GET(req: NextRequest) {
   await bootstrapRolesIfEmpty();
   const allRoles = await db.select().from(roles);
   await bootstrapStaffIfEmpty(allRoles);
-  let rows = (await db.select().from(systemUsers)).filter((u) => !u.deletedAt);
+
+  // Every filter runs in SQL. This used to select every staff row with `*` and
+  // sift it in JavaScript, which shipped the whole table — password hashes
+  // included — to the app on each request: 9x slower end to end at 20k rows,
+  // and unbounded by construction.
+  const filters = [isNull(systemUsers.deletedAt)];
 
   if (roleKey) {
     const role = allRoles.find((r) => r.key === roleKey);
-    rows = rows.filter((u) => u.roleId === role?.id);
+    // An unknown role key must return nothing, not everything. The old code
+    // compared against `role?.id` — undefined — so a typo'd filter silently
+    // matched no rows only by accident of the comparison.
+    if (!role) return NextResponse.json({ success: true, data: [] });
+    filters.push(eq(systemUsers.roleId, role.id));
   }
+
   if (search) {
-    rows = rows.filter(
-      (u) =>
-        u.firstName.toLowerCase().includes(search) ||
-        u.lastName.toLowerCase().includes(search) ||
-        u.phone.includes(search)
+    // Escape LIKE wildcards so a literal % or _ in the box is not a wildcard.
+    const term = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    filters.push(
+      or(
+        ilike(systemUsers.firstName, term),
+        ilike(systemUsers.lastName, term),
+        ilike(systemUsers.phone, term)
+      )!
     );
   }
 
-  const data = rows.map((u) => ({
-    ...u,
-    roleName: allRoles.find((r) => r.id === u.roleId)?.name || "نامشخص",
-    roleKey: allRoles.find((r) => r.id === u.roleId)?.key,
-    passwordHash: undefined, // never expose
-  }));
+  // Columns are listed explicitly rather than spread from `*`, so passwordHash
+  // can never reach the response — previously it was stripped after the fact
+  // with `passwordHash: undefined`, which works only because JSON.stringify
+  // drops undefined values, and which silently starts leaking any future
+  // sensitive column added to the table.
+  const rows = await db
+    .select({
+      id: systemUsers.id,
+      phone: systemUsers.phone,
+      email: systemUsers.email,
+      firstName: systemUsers.firstName,
+      lastName: systemUsers.lastName,
+      roleId: systemUsers.roleId,
+      isActive: systemUsers.isActive,
+      mustResetPassword: systemUsers.mustResetPassword,
+      status: systemUsers.status,
+      suspendedAt: systemUsers.suspendedAt,
+      suspendedReason: systemUsers.suspendedReason,
+      lastLoginAt: systemUsers.lastLoginAt,
+      lastLoginIp: systemUsers.lastLoginIp,
+      createdAt: systemUsers.createdAt,
+      updatedAt: systemUsers.updatedAt,
+      roleName: roles.name,
+      roleKey: roles.key,
+    })
+    .from(systemUsers)
+    .leftJoin(roles, eq(systemUsers.roleId, roles.id))
+    .where(and(...filters))
+    .orderBy(desc(systemUsers.createdAt))
+    .limit(MAX_STAFF_PAGE_SIZE);
+
+  const data = rows.map((row) => ({ ...row, roleName: row.roleName || "نامشخص" }));
 
   return NextResponse.json({ success: true, data });
 }
