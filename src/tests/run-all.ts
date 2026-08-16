@@ -20,6 +20,7 @@ const suites = [
   { name: "11. Database Schema Health & Index Coverage", file: "src/tests/schema-health.test.ts" },
   { name: "12. Concurrency Safety & Transaction Integrity", file: "src/tests/concurrency-safety.test.ts" },
   { name: "13. Input Hardening & Pagination Bounds", file: "src/tests/input-hardening.test.ts" },
+  { name: "14. Connection Pool Resilience", file: "src/tests/pool-resilience.test.ts" },
 ];
 
 console.log("\n=======================================================");

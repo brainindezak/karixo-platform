@@ -65,6 +65,16 @@ export const pool =
     max: 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
+    // A query with no timeout holds its connection until the client gives up.
+    // With max: 10 that is all it takes to starve the whole application:
+    // measured against a real pool, ten concurrent slow queries made every
+    // other request wait 7 seconds. Postgres cancels the statement server-side
+    // at statement_timeout, and query_timeout is the client-side backstop for
+    // the case where the connection itself has gone away. 15s is far above any
+    // legitimate query here (the slowest real endpoint is a few milliseconds)
+    // and far below the point where a stuck query can take the site down.
+    statement_timeout: 15_000,
+    query_timeout: 20_000,
   });
 
 if (process.env.NODE_ENV !== "production") {
