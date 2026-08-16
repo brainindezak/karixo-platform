@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { specialistBookingStats, bookings } from "@/db/schema";
-import { eq, count, and } from "drizzle-orm";
+import { eq, count, and, sql } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
 import { calculateReliability, getTrustLevel } from "@/core/booking/bookingReliability";
 
@@ -26,13 +26,25 @@ export async function GET(req: NextRequest) {
     stats = inserted as any;
   }
 
-  // Calculate additional metrics from bookings table
-  const allBookings = await db.select().from(bookings).where(eq(bookings.specialistId, profile.id));
+  // Aggregated in SQL. This used to load every booking the specialist has ever
+  // had into memory just to produce four counts, so the request got linearly
+  // slower and heavier for exactly the specialists who use the product most.
+  const [agg] = await db
+    .select({
+      total: count(),
+      completed: sql<number>`count(*) filter (where ${bookings.status} in ('completed','customer_confirmed','waiting_settlement','settled'))::int`,
+      cancelledBySpec: sql<number>`count(*) filter (where ${bookings.status} = 'cancelled' and ${bookings.cancellationReason} like '%متخصص%')::int`,
+      noShow: sql<number>`count(*) filter (where ${bookings.status} = 'no_show')::int`,
+      activeBookings: sql<number>`count(*) filter (where ${bookings.status} in ('pending','confirmed','payment_pending','paid','in_progress','waiting_confirmation'))::int`,
+      totalIncome: sql<number>`coalesce(sum(${bookings.price}) filter (where ${bookings.status} in ('paid','in_progress','waiting_confirmation','customer_confirmed','settled')), 0)::float8`,
+    })
+    .from(bookings)
+    .where(eq(bookings.specialistId, profile.id));
 
-  const total = allBookings.length;
-  const completed = allBookings.filter(b => ["completed","customer_confirmed","waiting_settlement","settled"].includes(b.status)).length;
-  const cancelledBySpec = allBookings.filter(b => b.status === "cancelled" && (b as any).cancellationReason?.includes("متخصص")).length; // approximation
-  const noShow = allBookings.filter(b => b.status === "no_show").length;
+  const total = Number(agg?.total ?? 0);
+  const completed = Number(agg?.completed ?? 0);
+  const cancelledBySpec = Number(agg?.cancelledBySpec ?? 0); // approximation
+  const noShow = Number(agg?.noShow ?? 0);
 
   const reliability = calculateReliability({
     totalBookings: stats.totalBookings || total,
@@ -48,10 +60,8 @@ export async function GET(req: NextRequest) {
 
   const trust = getTrustLevel(reliability.reliabilityScore);
 
-  // Booking income
-  const totalIncome = allBookings
-    .filter(b => ["paid","in_progress","waiting_confirmation","customer_confirmed","settled"].includes(b.status))
-    .reduce((sum, b) => sum + Number(b.price || 0), 0);
+  // Booking income, summed in SQL alongside the counts above.
+  const totalIncome = Number(agg?.totalIncome ?? 0);
 
   return NextResponse.json({
     success: true,
@@ -61,7 +71,7 @@ export async function GET(req: NextRequest) {
         totalBookings: total,
         completedBookings: completed,
         totalIncome,
-        activeBookings: allBookings.filter(b => ["pending","confirmed","payment_pending","paid","in_progress","waiting_confirmation"].includes(b.status)).length,
+        activeBookings: Number(agg?.activeBookings ?? 0),
       },
       reliability,
       trustLevel: trust,
