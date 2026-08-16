@@ -57,6 +57,15 @@ const MILESTONES = [
   },
 ];
 
+// Atmospheric floating depth particles
+const PARTICLES = Array.from({ length: 32 }, (_, i) => ({
+  x: (i * 37) % 100,
+  y: (i * 53) % 100,
+  z: ((i * 19) % 80) / 100 + 0.2,
+  size: ((i * 11) % 3) + 1.2,
+  opacity: ((i * 13) % 40) / 100 + 0.15,
+}));
+
 export function HeroPortalSequence() {
   const heroRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -110,7 +119,10 @@ export function HeroPortalSequence() {
     };
   }, []);
 
-  // Canvas drawing routine
+  // Smoothstep easing helper for fluid S-curve blending
+  const smoothstep = (t: number) => t * t * (3 - 2 * t);
+
+  // Cinematic canvas drawing routine with Camera Dolly Zoom and Light Atmospheric Depth
   const drawCanvas = useCallback(
     (progress: number) => {
       const canvas = canvasRef.current;
@@ -119,7 +131,7 @@ export function HeroPortalSequence() {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
-      const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+      const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1;
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
 
@@ -136,40 +148,74 @@ export function HeroPortalSequence() {
       const exactPos = Math.max(0, Math.min(progress * maxIdx, maxIdx));
       const baseIdx = Math.floor(exactPos);
       const nextIdx = Math.min(baseIdx + 1, maxIdx);
-      const blend = exactPos - baseIdx;
+      const rawBlend = exactPos - baseIdx;
+      const blend = smoothstep(rawBlend);
 
       const baseImg = images[baseIdx] || images[0];
       const nextImg = images[nextIdx] || baseImg;
 
-      const drawImageCover = (img: HTMLImageElement, alpha: number) => {
+      // Draw image with smooth zoom scaling (Dolly In effect)
+      const drawImageCover = (img: HTMLImageElement, alpha: number, scaleMultiplier: number) => {
         if (!img || alpha <= 0.001) return;
         ctx.globalAlpha = alpha;
 
         const imgRatio = img.width / img.height;
         const screenRatio = width / height;
 
-        let drawW = width;
-        let drawH = height;
-        let offX = 0;
-        let offY = 0;
+        let baseW = width;
+        let baseH = height;
 
         if (screenRatio > imgRatio) {
-          drawW = width;
-          drawH = width / imgRatio;
-          offY = (height - drawH) / 2;
+          baseW = width;
+          baseH = width / imgRatio;
         } else {
-          drawH = height;
-          drawW = height * imgRatio;
-          offX = (width - drawW) / 2;
+          baseH = height;
+          baseW = height * imgRatio;
         }
+
+        const drawW = baseW * scaleMultiplier;
+        const drawH = baseH * scaleMultiplier;
+        const offX = (width - drawW) / 2;
+        const offY = (height - drawH) / 2;
 
         ctx.drawImage(img, offX, offY, drawW, drawH);
       };
 
-      drawImageCover(baseImg, 1 - (blend > 0.01 && baseIdx !== nextIdx ? blend * 0.85 : 0));
+      // Base frame zooms slightly in (1.00 -> 1.04) as it fades out
+      const baseScale = 1.0 + blend * 0.045;
+      // Next frame enters with slight scale down (1.045 -> 1.00) to create seamless spatial continuation
+      const nextScale = 1.045 - (1 - blend) * 0.045;
 
-      if (blend > 0.01 && baseIdx !== nextIdx) {
-        drawImageCover(nextImg, blend);
+      drawImageCover(baseImg, 1 - blend, baseScale);
+
+      if (blend > 0.001 && baseIdx !== nextIdx) {
+        drawImageCover(nextImg, blend, nextScale);
+      }
+
+      // Draw atmospheric 3D motion particles for organic spatial depth
+      const globalDrift = progress * 150;
+      PARTICLES.forEach((p) => {
+        const particleY = (p.y * height) / 100 - (globalDrift * p.z) % height;
+        const wrappedY = particleY < 0 ? particleY + height : particleY;
+        const particleX = (p.x * width) / 100 + Math.sin(progress * 4 + p.z * 10) * 15;
+
+        ctx.beginPath();
+        ctx.arc(particleX, wrappedY, p.size * (0.8 + p.z * 0.5), 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(147, 197, 253, ${p.opacity * (0.4 + blend * 0.6)})`;
+        ctx.shadowColor = "#60a5fa";
+        ctx.shadowBlur = 8;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      });
+
+      // Subtle center light sweep during frame shifts
+      if (blend > 0.1 && blend < 0.9) {
+        const sweepAlpha = Math.sin(blend * Math.PI) * 0.12;
+        const grad = ctx.createRadialGradient(width / 2, height / 2, 20, width / 2, height / 2, width * 0.6);
+        grad.addColorStop(0, `rgba(96, 165, 250, ${sweepAlpha})`);
+        grad.addColorStop(1, "rgba(5, 5, 7, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
       }
 
       ctx.restore();
@@ -177,7 +223,7 @@ export function HeroPortalSequence() {
     [images]
   );
 
-  // RAF loop for smooth 120fps progress interpolation
+  // RAF loop for ultra-smooth 120fps progress interpolation (Sub-frame interpolation)
   useEffect(() => {
     if (!isLoaded) return;
 
@@ -186,7 +232,8 @@ export function HeroPortalSequence() {
     const loop = () => {
       const diff = targetProgressRef.current - currentProgressRef.current;
       if (Math.abs(diff) > 0.0001) {
-        currentProgressRef.current += diff * 0.14;
+        // High-precision lerp for cinematic motion feel
+        currentProgressRef.current += diff * 0.085;
         setDisplayProgress(currentProgressRef.current);
         drawCanvas(currentProgressRef.current);
 
@@ -224,7 +271,7 @@ export function HeroPortalSequence() {
 
           targetProgressRef.current = Math.min(
             1,
-            targetProgressRef.current + Math.abs(e.deltaY) * 0.0015
+            targetProgressRef.current + Math.abs(e.deltaY) * 0.0012
           );
 
           if (targetProgressRef.current >= 0.999) {
@@ -246,7 +293,7 @@ export function HeroPortalSequence() {
 
             targetProgressRef.current = Math.max(
               0,
-              targetProgressRef.current - Math.abs(e.deltaY) * 0.0015
+              targetProgressRef.current - Math.abs(e.deltaY) * 0.0012
             );
             setIsFinished(false);
           }
@@ -273,7 +320,7 @@ export function HeroPortalSequence() {
 
           targetProgressRef.current = Math.min(
             1,
-            targetProgressRef.current + deltaY * 0.0045
+            targetProgressRef.current + deltaY * 0.0035
           );
           touchStartY = currentY;
 
@@ -293,7 +340,7 @@ export function HeroPortalSequence() {
 
           targetProgressRef.current = Math.max(
             0,
-            targetProgressRef.current + deltaY * 0.0045
+            targetProgressRef.current + deltaY * 0.0035
           );
           touchStartY = currentY;
           setIsFinished(false);
@@ -426,7 +473,6 @@ export function HeroPortalSequence() {
 
           {/* Minimalist Scroll Guide & Action */}
           <div className="lg:col-span-4 flex flex-col items-end gap-3 pointer-events-auto">
-            {/* Minimalist Scroll Prompt Button */}
             <button
               onClick={unlockAndScrollDown}
               className={`flex items-center gap-2 text-xs px-4 py-3 rounded-2xl border backdrop-blur-md transition-all group cursor-pointer ${
