@@ -318,17 +318,17 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
               />
 
               <div>
-                <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                <label className="block text-xs font-medium text-zinc-400 mb-1.5" htmlFor="specialist-opportunities-id-page-f1">
                   شرح و توضیحات پیشنهاد <span className="text-red-400">*</span>
                 </label>
-                <textarea
+                <textarea id="specialist-opportunities-id-page-f1"
                   value={offer.description}
                   onChange={(e) => setOffer({ ...offer, description: e.target.value })}
                   rows={4}
                   placeholder="توضیح دهید کار چگونه انجام می‌شود و چه ضمانتی ارائه می‌دهید..."
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-xs text-white outline-none focus:border-blue-500 resize-none"
                   required
-                />
+                aria-label="توضیح دهید کار چگونه انجام می‌شود و چه ضمانتی ارائه می‌دهید" />
               </div>
 
               <Button type="submit" className="w-full cta-shine bg-blue-600 hover:bg-blue-500 font-bold rounded-2xl py-3.5 shadow-lg shadow-blue-600/25 text-xs" size="lg" loading={submitting}>

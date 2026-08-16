@@ -216,7 +216,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
                 placeholder="پاسخ خود را بنویسید..."
                 className="flex-1 bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white outline-none
                   focus:border-blue-500 resize-none transition-all"
-              />
+              aria-label="پاسخ خود را بنویسید" />
               <Button onClick={send} loading={sending} disabled={!reply.trim()} size="lg" className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-2xl">
                 <Send size={15} />
               </Button>

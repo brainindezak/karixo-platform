@@ -254,7 +254,7 @@ export default function SupportPage() {
               onChange={(e) => setAiInput(e.target.value)}
               placeholder="سوال یا مشکل خود را مطرح کنید (مثلاً: پکیج روشن نمیشه، چطور ثبت سفارش کنم؟)..."
               className="flex-1 bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-blue-500 transition-colors"
-            />
+            aria-label="سوال یا مشکل خود را مطرح کنید (مثلاً: پکیج روشن نمیشه، چطور ثبت سفارش کنم؟)" />
             <Button type="submit" size="md" disabled={!aiInput.trim() || aiLoading} className="cta-shine bg-blue-600 hover:bg-blue-500 font-bold rounded-2xl px-5">
               <Send size={15} className="ml-1" />
               ارسال

@@ -108,7 +108,7 @@ export function InstantPriceEstimator() {
 
             {/* Step 1: Category Picker (All 25 Categories) */}
             <div>
-              <label className="block text-xs font-bold text-zinc-300 mb-2.5">
+              <label className="block text-xs font-bold text-zinc-300 mb-2.5" htmlFor="landing-instantpriceestimator-f1">
                 ۱. انتخاب دسته‌بندی اصلی خدمت (۲۵ دسته‌بندی فعال):
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-48 overflow-y-auto pr-1 p-1 bg-zinc-950/60 border border-zinc-800 rounded-2xl">
@@ -142,7 +142,7 @@ export function InstantPriceEstimator() {
                 <label className="block text-xs font-bold text-zinc-300 mb-2">
                   ۲. انتخاب خدمت یا تخصص دقیق در دسته «{selectedCategory.name}»:
                 </label>
-                <select
+                <select id="landing-instantpriceestimator-f1"
                   value={selectedSpecialtySlug || activeSpecialty?.slug || ""}
                   onChange={(e) => setSelectedSpecialtySlug(e.target.value)}
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white outline-none focus:border-blue-500 transition-colors"
@@ -158,10 +158,10 @@ export function InstantPriceEstimator() {
 
             {/* Step 3: Project Scope */}
             <div>
-              <label className="block text-xs font-bold text-zinc-300 mb-2">
+              <span id="estimator-scale-label" className="block text-xs font-bold text-zinc-300 mb-2">
                 ۳. ابعاد و حجم پروژه:
-              </label>
-              <div className="grid grid-cols-3 gap-2">
+              </span>
+              <div className="grid grid-cols-3 gap-2" role="group" aria-labelledby="estimator-scale-label">
                 {[
                   { label: "جزئی / کوچک", val: 0.75 },
                   { label: "متوسط / استاندارد", val: 1.0 },
@@ -185,10 +185,10 @@ export function InstantPriceEstimator() {
 
             {/* Step 4: Urgency */}
             <div>
-              <label className="block text-xs font-bold text-zinc-300 mb-2">
+              <span id="estimator-urgency-label" className="block text-xs font-bold text-zinc-300 mb-2">
                 ۴. فوریت زمان اجرا:
-              </label>
-              <div className="grid grid-cols-2 gap-2">
+              </span>
+              <div className="grid grid-cols-2 gap-2" role="group" aria-labelledby="estimator-urgency-label">
                 {[
                   { label: "عادی (طی چند روز آینده)", val: 1.0 },
                   { label: "فوری (زیر ۲۴ ساعت)", val: 1.25 },

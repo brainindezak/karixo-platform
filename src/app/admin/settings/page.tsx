@@ -30,6 +30,7 @@ function ToggleRow({ label, description, value, onChange }: ToggleRowProps) {
           onChange(!value);
         }}
         aria-pressed={value}
+        aria-label={label}
         className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${value ? "bg-blue-600" : "bg-zinc-800"}`}
       >
         <span className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${value ? "right-1" : "right-6"}`} />
@@ -122,8 +123,8 @@ export default function AdminSettingsPage() {
                   className="bg-zinc-950"
                 />
                 <div>
-                  <label className="block text-xs font-bold text-zinc-200 mb-1.5">واحد پول پایه</label>
-                  <div className="flex gap-2">
+                  <span id="currency-group-label" className="block text-xs font-bold text-zinc-200 mb-1.5">واحد پول پایه</span>
+                  <div className="flex gap-2" role="group" aria-labelledby="currency-group-label">
                     <button
                       type="button"
                       onClick={() => setGeneral({ ...general, currency: "toman" })}

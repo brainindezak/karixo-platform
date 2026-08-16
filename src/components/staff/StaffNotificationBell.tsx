@@ -95,7 +95,13 @@ export function StaffNotificationBell({ roleKey }: { roleKey: string }) {
 
       {open && (
         <>
-          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+          <button
+            type="button"
+            aria-label="بستن اعلان‌ها"
+            tabIndex={-1}
+            className="fixed inset-0 z-30 cursor-default"
+            onClick={() => setOpen(false)}
+          />
           <div className="absolute left-0 top-full mt-2 w-80 bg-surface border border-border rounded-2xl shadow-2xl z-40 overflow-hidden animate-fade-in">
             <div className="flex items-center justify-between px-4 py-3 border-b border-border">
               <span className="text-sm font-bold">اعلان‌های داخلی</span>
@@ -117,8 +123,7 @@ export function StaffNotificationBell({ roleKey }: { roleKey: string }) {
                   const meta = severityMeta[n.severity] || severityMeta.info;
                   const inner = (
                     <div
-                      onClick={() => !n.isRead && markOne(n.id)}
-                      className={`flex items-start gap-3 px-4 py-3 border-b border-border last:border-0 transition-colors cursor-pointer ${
+                      className={`flex items-start gap-3 px-4 py-3 border-b border-border last:border-0 transition-colors ${
                         n.isRead ? "hover:bg-[#1c1c1f]" : "bg-accent/5 hover:bg-accent/10"
                       }`}
                     >
@@ -133,12 +138,32 @@ export function StaffNotificationBell({ roleKey }: { roleKey: string }) {
                       </div>
                     </div>
                   );
+                  // Click target lives on the wrapper so it is a real
+                  // control; a <button> may not be nested inside a <Link>.
                   return n.link ? (
-                    <Link key={n.id} href={n.link as never} onClick={() => setOpen(false)}>
+                    <Link
+                      key={n.id}
+                      href={n.link as never}
+                      className="block cursor-pointer"
+                      onClick={() => {
+                        if (!n.isRead) markOne(n.id);
+                        setOpen(false);
+                      }}
+                    >
                       {inner}
                     </Link>
-                  ) : (
+                  ) : n.isRead ? (
                     <div key={n.id}>{inner}</div>
+                  ) : (
+                    <button
+                      key={n.id}
+                      type="button"
+                      className="block w-full text-right cursor-pointer"
+                      aria-label={`علامت‌گذاری به عنوان خوانده‌شده: ${n.title}`}
+                      onClick={() => markOne(n.id)}
+                    >
+                      {inner}
+                    </button>
                   );
                 })
               )}

@@ -117,7 +117,7 @@ export default function FAQPage() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="جستجو در سوالات..."
               className="w-full bg-zinc-900/90 border border-zinc-800 rounded-2xl pr-11 pl-4 py-3 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-blue-500 transition-colors backdrop-blur-xl"
-            />
+            aria-label="جستجو در سوالات" />
           </div>
         </div>
       </section>

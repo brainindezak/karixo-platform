@@ -366,14 +366,14 @@ export default function AdminAgentOversightPage() {
             </div>
 
             <div>
-              <label className="block text-zinc-400 mb-1">یادداشت و نظر مدیر سیستم:</label>
-              <textarea
+              <label className="block text-zinc-400 mb-1" htmlFor="admin-agent-page-f1">یادداشت و نظر مدیر سیستم:</label>
+              <textarea id="admin-agent-page-f1"
                 value={reviewNote}
                 onChange={(e) => setReviewNote(e.target.value)}
                 rows={3}
                 placeholder="توضیحات بازنگری یا علت اصلاح تصمیم..."
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-blue-500 resize-none"
-              />
+              aria-label="توضیحات بازنگری یا علت اصلاح تصمیم" />
             </div>
 
             <div className="flex gap-2 pt-2">

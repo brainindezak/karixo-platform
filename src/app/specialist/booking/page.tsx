@@ -179,6 +179,7 @@ export default function SpecialistBookingPage() {
             <label className="flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
+                aria-label="پذیرش رزرو آنلاین در پروفایل فعال باشد"
                 checked={settings?.isBookingEnabled}
                 onChange={(e) => setSettings(s => s ? { ...s, isBookingEnabled: e.target.checked } : s)}
                 className="w-5 h-5 rounded-lg border-zinc-700 bg-zinc-950 text-blue-600"
@@ -198,7 +199,7 @@ export default function SpecialistBookingPage() {
                         ? "bg-blue-500/10 border-blue-500/30 text-white font-bold"
                         : "bg-zinc-950 border-zinc-800 text-zinc-400"
                     }`}>
-                      <input type="checkbox" checked={settings.workingDays.includes(d.key)} onChange={() => toggleDay(d.key)} className="hidden" />
+                      <input type="checkbox" aria-label={d.label} checked={settings.workingDays.includes(d.key)} onChange={() => toggleDay(d.key)} className="hidden" />
                       <span>{d.label}</span>
                     </label>
                   ))}
@@ -209,20 +210,24 @@ export default function SpecialistBookingPage() {
                 <h3 className="font-bold text-sm text-white mb-3">۳. ساعات کاری و ظرفیت روزانه</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                   <div>
-                    <label className="block text-zinc-300 mb-1 font-medium">ساعت شروع کار</label>
-                    <input type="time" value={settings.startTime} onChange={e => setSettings(s => s ? { ...s, startTime: e.target.value } : s)} className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white outline-none focus:border-blue-500" />
+                    <label className="block text-zinc-300 mb-1 font-medium" htmlFor="specialist-booking-start">ساعت شروع کار</label>
+                    {/* eslint-disable-next-line jsx-a11y/control-has-associated-label */}
+                    <input id="specialist-booking-start" type="time" value={settings.startTime} onChange={e => setSettings(s => s ? { ...s, startTime: e.target.value } : s)} className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white outline-none focus:border-blue-500" />
                   </div>
                   <div>
-                    <label className="block text-zinc-300 mb-1 font-medium">ساعت پایان کار</label>
-                    <input type="time" value={settings.endTime} onChange={e => setSettings(s => s ? { ...s, endTime: e.target.value } : s)} className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white outline-none focus:border-blue-500" />
+                    <label className="block text-zinc-300 mb-1 font-medium" htmlFor="specialist-booking-page-f1">ساعت پایان کار</label>
+                    {/* eslint-disable-next-line jsx-a11y/control-has-associated-label */}
+                    <input id="specialist-booking-page-f1" type="time" value={settings.endTime} onChange={e => setSettings(s => s ? { ...s, endTime: e.target.value } : s)} className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white outline-none focus:border-blue-500" />
                   </div>
                   <div>
-                    <label className="block text-zinc-300 mb-1 font-medium">مدت زمان هر نوبت (دقیقه)</label>
-                    <input type="number" value={settings.slotDurationMinutes} onChange={e => setSettings(s => s ? { ...s, slotDurationMinutes: Number(e.target.value) } : s)} className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white outline-none focus:border-blue-500" />
+                    <label className="block text-zinc-300 mb-1 font-medium" htmlFor="specialist-booking-page-f2">مدت زمان هر نوبت (دقیقه)</label>
+                    {/* eslint-disable-next-line jsx-a11y/control-has-associated-label */}
+                    <input id="specialist-booking-page-f2" type="number" value={settings.slotDurationMinutes} onChange={e => setSettings(s => s ? { ...s, slotDurationMinutes: Number(e.target.value) } : s)} className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white outline-none focus:border-blue-500" />
                   </div>
                   <div>
-                    <label className="block text-zinc-300 mb-1 font-medium">حداکثر ظرفیت پذیرش روزانه</label>
-                    <input type="number" value={settings.dailyCapacity} onChange={e => setSettings(s => s ? { ...s, dailyCapacity: Number(e.target.value) } : s)} className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white outline-none focus:border-blue-500" />
+                    <label className="block text-zinc-300 mb-1 font-medium" htmlFor="specialist-booking-page-f3">حداکثر ظرفیت پذیرش روزانه</label>
+                    {/* eslint-disable-next-line jsx-a11y/control-has-associated-label */}
+                    <input id="specialist-booking-page-f3" type="number" value={settings.dailyCapacity} onChange={e => setSettings(s => s ? { ...s, dailyCapacity: Number(e.target.value) } : s)} className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-white outline-none focus:border-blue-500" />
                   </div>
                 </div>
               </div>

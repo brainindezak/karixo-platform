@@ -89,7 +89,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="جستجوی خدمت یا تخصص (مثال: تعمیر پکیج، برنامه‌نویسی، نظافت...)"
               className="w-full bg-transparent text-white placeholder:text-zinc-400 text-sm sm:text-base outline-none py-2"
-            />
+            aria-label="جستجوی خدمت یا تخصص (مثال: تعمیر پکیج، برنامه‌نویسی، نظافت...)" />
           </div>
           <Button
             type="submit"

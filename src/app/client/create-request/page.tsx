@@ -243,10 +243,10 @@ function CreateRequestForm() {
               className="bg-zinc-950/60"
             />
             <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+              <label className="block text-xs font-medium text-zinc-400 mb-1.5" htmlFor="client-create-request-page-f1">
                 توضیحات تکمیلی <span className="text-red-400">*</span>
               </label>
-              <textarea
+              <textarea id="client-create-request-page-f1"
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
                 rows={4}
@@ -255,7 +255,7 @@ function CreateRequestForm() {
                   placeholder:text-zinc-500 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20
                   transition-all resize-none"
                 required
-              />
+              aria-label="توضیح دهید به چه خدمتی نیاز دارید، چه مواردی باید انجام شود و چه زمان‌بندی مدنظرتان است" />
             </div>
           </div>
 
@@ -301,6 +301,7 @@ function CreateRequestForm() {
             <label className="flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
+                aria-label="سفارش فوری (زیر ۲۴ ساعت)"
                 checked={form.isUrgent}
                 onChange={(e) => setForm({ ...form, isUrgent: e.target.checked })}
                 className="w-5 h-5 rounded-lg border-zinc-700 bg-zinc-950 text-blue-500 focus:ring-blue-500"
@@ -322,6 +323,7 @@ function CreateRequestForm() {
                 <input
                   ref={fileInputRef}
                   type="file"
+                  aria-label="بارگذاری تصویر یا فایل سفارش"
                   accept="image/*,.pdf"
                   className="hidden"
                   disabled={uploading}

@@ -266,12 +266,16 @@ export function FrameSequenceCanvas({
   return (
     <div
       ref={containerRef}
+      // Pointer parallax is decorative progressive enhancement; the canvas is
+      // aria-hidden and no information is conveyed by the mouse position.
+      role="presentation"
       onMouseMove={handleMouseMove}
       className={`relative w-full overflow-hidden select-none ${className}`}
       style={{ aspectRatio }}
     >
       {/* Canvas */}
       <canvas
+        aria-hidden="true"
         ref={canvasRef}
         className="w-full h-full block object-center"
       />

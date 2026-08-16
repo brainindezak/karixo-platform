@@ -245,7 +245,7 @@ export function KarixoAssistantWidget() {
                   onChange={(e) => setInput(e.target.value)}
                   placeholder="پرسش، عیب‌یابی یا درخواست خود را بنویسید..."
                   className="flex-1 bg-zinc-900 border border-zinc-800 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-blue-500 transition-colors"
-                />
+                aria-label="پرسش، عیب‌یابی یا درخواست خود را بنویسید" />
                 <Button
                   type="submit"
                   size="sm"

@@ -543,8 +543,8 @@ function ExplorePageContent() {
               />
 
               <div>
-                <label className="block text-xs text-text-muted mb-1.5">بودجه (تومان)</label>
-                <div className="flex items-center gap-2">
+                <span id="budget-group-label" className="block text-xs text-text-muted mb-1.5">بودجه (تومان)</span>
+                <div className="flex items-center gap-2" role="group" aria-labelledby="budget-group-label">
                   <input
                     type="number"
                     value={minBudget}
@@ -555,7 +555,7 @@ function ExplorePageContent() {
                     placeholder="از"
                     dir="ltr"
                     className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm outline-none focus:border-accent placeholder:text-text-faint"
-                  />
+                  aria-label="از" />
                   <span className="text-text-muted text-xs">تا</span>
                   <input
                     type="number"
@@ -567,13 +567,14 @@ function ExplorePageContent() {
                     placeholder="تا"
                     dir="ltr"
                     className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm outline-none focus:border-accent placeholder:text-text-faint"
-                  />
+                  aria-label="تا" />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs text-text-muted mb-1.5">فوریت</label>
+                <label className="block text-xs text-text-muted mb-1.5" htmlFor="explore-urgency">فوریت</label>
                 <select
+                  id="explore-urgency"
                   value={urgent}
                   onChange={(e) => setUrgent(e.target.value)}
                   className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm outline-none focus:border-accent"
@@ -584,8 +585,8 @@ function ExplorePageContent() {
               </div>
 
               <div>
-                <label className="block text-xs text-text-muted mb-1.5">مرتب‌سازی</label>
-                <select
+                <label className="block text-xs text-text-muted mb-1.5" htmlFor="explore-page-f1">مرتب‌سازی</label>
+                <select id="explore-page-f1"
                   value={sort}
                   onChange={(e) => setSort(e.target.value)}
                   className="w-full bg-bg border border-border rounded-xl px-3 py-2 text-sm outline-none focus:border-accent"
@@ -730,7 +731,7 @@ function ExplorePageContent() {
                 onChange={(e) => setSpecSearch(e.target.value)}
                 placeholder="جستجوی متخصص..."
                 className="bg-surface border border-border rounded-xl px-3 py-1.5 text-xs outline-none focus:border-accent placeholder:text-text-faint w-36"
-              />
+              aria-label="جستجوی متخصص" />
               <select
                 value={specMinRating}
                 onChange={(e) => setSpecMinRating(e.target.value)}

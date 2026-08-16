@@ -137,12 +137,11 @@ export default function NotificationsPage() {
               const meta = typeIcons[notif.type] || { icon: <Bell size={16} />, color: "text-zinc-400" };
               const content = (
                 <div
-                  className={`flex items-start gap-3 p-4 rounded-2xl border transition-all cursor-pointer card-lift ${
+                  className={`flex items-start gap-3 p-4 rounded-2xl border transition-all card-lift ${
                     notif.isRead
                       ? "bg-zinc-900/60 border-zinc-800/80"
                       : "bg-blue-950/20 border-blue-500/30"
                   }`}
-                  onClick={() => !notif.isRead && markRead(notif.id)}
                 >
                   <div className={`w-9 h-9 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-center shrink-0 ${meta.color}`}>
                     {meta.icon}
@@ -160,14 +159,33 @@ export default function NotificationsPage() {
                 </div>
               );
 
+              // The click target is the wrapper, not the card body: a real
+              // <button> when the notification has no destination, and the
+              // <Link> itself when it does (a button may not nest in a link).
               if (notif.link) {
                 return (
-                  <Link key={notif.id} href={notif.link as any} className="block hover:opacity-90 transition-opacity">
+                  <Link
+                    key={notif.id}
+                    href={notif.link as any}
+                    className="block hover:opacity-90 transition-opacity cursor-pointer"
+                    onClick={() => !notif.isRead && markRead(notif.id)}
+                  >
                     {content}
                   </Link>
                 );
               }
-              return <div key={notif.id}>{content}</div>;
+              if (notif.isRead) return <div key={notif.id}>{content}</div>;
+              return (
+                <button
+                  key={notif.id}
+                  type="button"
+                  className="block w-full text-right cursor-pointer"
+                  aria-label={`علامت‌گذاری به عنوان خوانده‌شده: ${notif.title}`}
+                  onClick={() => markRead(notif.id)}
+                >
+                  {content}
+                </button>
+              );
             })}
           </div>
         )}

@@ -217,6 +217,7 @@ export default function ProfilePage() {
             <input
               ref={fileInputRef}
               type="file"
+              aria-label="انتخاب تصویر پروفایل"
               accept="image/*"
               className="hidden"
               onChange={handleAvatarChange}

@@ -235,6 +235,7 @@ export function SearchPicker({
             <Search size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted" />
             <input
               ref={inputRef}
+              aria-label="جستجو در گزینه‌ها"
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);

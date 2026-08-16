@@ -363,7 +363,7 @@ export default function ChatWorkspace() {
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="جستجوی مکالمات..."
                 className="w-full bg-zinc-900/80 border border-zinc-800 rounded-xl pr-9 pl-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-blue-500"
-              />
+              aria-label="جستجوی مکالمات" />
             </div>
           </div>
 
@@ -473,7 +473,13 @@ export default function ChatWorkspace() {
                     </button>
                     {menuOpen && (
                       <>
-                        <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
+                        <button
+                          type="button"
+                          aria-label="بستن منو"
+                          tabIndex={-1}
+                          className="fixed inset-0 z-10 cursor-default"
+                          onClick={() => setMenuOpen(false)}
+                        />
                         <div className="absolute left-0 top-full mt-1 w-56 bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl z-20 overflow-hidden backdrop-blur-xl">
                           <button
                             onClick={() => {
@@ -528,13 +534,19 @@ export default function ChatWorkspace() {
                         }`}
                       >
                         {msg.attachmentUrl && isImage && (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={msg.attachmentUrl}
-                            alt={msg.content}
-                            className="rounded-xl max-h-64 w-auto mb-2 cursor-pointer"
+                          <button
+                            type="button"
+                            aria-label="باز کردن پیوست در پنجره جدید"
+                            className="block mb-2"
                             onClick={() => window.open(msg.attachmentUrl || "", "_blank")}
-                          />
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={msg.attachmentUrl}
+                              alt={msg.content}
+                              className="rounded-xl max-h-64 w-auto cursor-pointer"
+                            />
+                          </button>
                         )}
                         {msg.attachmentUrl && !isImage && (
                           <a
@@ -575,12 +587,14 @@ export default function ChatWorkspace() {
                   <input
                     ref={fileInputRef}
                     type="file"
+                    aria-label="پیوست فایل به گفتگو"
                     accept="image/*,.pdf"
                     className="hidden"
                     onChange={handleAttachment}
                   />
                   <input
                     type="text"
+                    aria-label="نوشتن پیام"
                     value={newMessage}
                     onChange={(e) => setNewMessage(e.target.value)}
                     onKeyDown={(e) => {
@@ -667,7 +681,7 @@ export default function ChatWorkspace() {
             rows={4}
             placeholder="شرح تخلف یا مشکل..."
             className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-xs text-white outline-none focus:border-blue-500 resize-none"
-          />
+          aria-label="شرح تخلف یا مشکل" />
           <div className="flex gap-2">
             <Button className="flex-1 bg-red-600 hover:bg-red-500 text-xs font-bold rounded-xl" loading={reporting} onClick={handleReport}>
               <Flag size={14} className="ml-1" />
