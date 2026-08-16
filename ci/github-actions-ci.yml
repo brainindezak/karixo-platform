@@ -1,0 +1,110 @@
+name: CI
+
+# Quality gate that runs BEFORE Netlify deploys.
+#
+# Context: the Aug 2026 production deploy failed at `next build` because a
+# TypeScript error (SmsIrProvider missing the `name` member) reached main with
+# no pre-merge check. Netlify was effectively the CI server, so every type
+# error became a failed deploy. This workflow moves typecheck / lint / build /
+# tests to pull-request time.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  quality:
+    name: Typecheck, lint & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Fails on exactly the class of error that broke the Netlify deploy.
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      # A build without DATABASE_URL must still succeed: page-data collection
+      # imports the db module, so a placeholder URL is supplied. Nothing
+      # connects at build time.
+      - name: Build
+        run: npm run build
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+          DATABASE_SSL: "false"
+
+  test:
+    name: Test suite (PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: karixo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The suite is run through `node --env-file=.env.local`, so the runner
+      # needs that file to exist.
+      - name: Write test environment
+        run: |
+          cat > .env.local <<'EOF'
+          DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/karixo_test
+          DATABASE_SSL=false
+          NEXT_PUBLIC_SITE_URL=http://localhost:3000
+          NEXT_PUBLIC_API_URL=/api
+          NEXT_PUBLIC_USE_MOCK_API=true
+          OTP_PROVIDER=mock
+          PAYMENT_GATEWAY=mock
+          STORAGE_PROVIDER=mock
+          BANK_PROVIDER=mock
+          NOTIFICATION_CHANNELS=in_app
+          ALLOW_TEST_SEED=true
+          EOF
+
+      - name: Apply migrations
+        run: node --env-file=.env.local scripts/migrate.mjs
+
+      - name: Run test suite
+        run: npm test
