@@ -30,16 +30,13 @@ let ensured: Promise<void> | null = null;
 
 /** Creates the `user_role` enum if it does not exist (idempotent). */
 async function ensureUserRoleEnum(): Promise<void> {
-  await db.execute(
-    sql`DO $$
-    BEGIN
-      CREATE TYPE "public"."user_role" AS ENUM(
-        'guest','client','specialist','moderator','support_agent',
-        'financial_manager','admin','super_admin'
-      );
-    EXCEPTION WHEN duplicate_object THEN NULL;
-    END $$;`
-  );
+  const res = await db.execute(sql`SELECT 1 FROM pg_type WHERE typname = 'user_role'`);
+  if (res.rows.length === 0) {
+    await db.execute(sql`CREATE TYPE "public"."user_role" AS ENUM(
+      'guest','client','specialist','moderator','support_agent',
+      'financial_manager','admin','super_admin'
+    );`);
+  }
 }
 
 /** Creates the `users` table if it does not exist (idempotent). */
