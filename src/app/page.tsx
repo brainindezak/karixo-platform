@@ -1,40 +1,41 @@
 import type { Metadata } from "next";
 import HomeClient from "@/components/landing/HomeClient";
+import { CATEGORIES } from "@/db/taxonomy";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export const metadata: Metadata = {
-  title: "کاریکسو | هر کاری، متخصص خودش را دارد",
+  title: "کاریکسو | بازار آنلاین خدمات و ارتباط با متخصصین در ایران",
   description:
-    "کاریکسو بازار آنلاین خدمات در ایران — از تاسیسات و نظافت تا خدمات دیجیتال و خودرو. متخصصین احراز هویت شده، پرداخت امن Escrow و تضمین بازگشت وجه.",
+    "کاریکسو پلتفرم هوشمند خدمات در ایران — سفارش آنلاین خدمات ساختمانی، تاسیسات، نظافت، خودرو، دیجیتال، زیبایی، آموزش و حقوقی با ضمانت ۱۰۰٪ صندوق امانت مالی (Escrow) و متخصصان احراز هویت شده در ۳۱ استان کشور.",
   alternates: {
     canonical: baseUrl,
   },
   openGraph: {
-    title: "کاریکسو | هر کاری، متخصص خودش را دارد",
+    title: "کاریکسو | بازار آنلاین خدمات و ارتباط با متخصصین در ایران",
     description:
-      "خدمات مورد نیاز خود را در کاریکسو پیدا کنید — ۱۰۰۰+ متخصص تایید شده، پرداخت امن، پشتیبانی واقعی",
+      "سفارش آنلاین انواع خدمات تخصصی با ضمانت ۱۰۰٪ بازگشت وجه در صندوق امانت و متخصصین تایید شده در سراسر ایران",
     url: baseUrl,
     type: "website",
+    siteName: "کاریکسو",
+    locale: "fa_IR",
     images: [
       {
         url: "/brand/logo/icon-512x512.png",
         width: 512,
         height: 512,
-        alt: "کاریکسو — بازار خدمات",
+        alt: "کاریکسو — بازار آنلاین خدمات",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "کاریکسو | بازار آنلاین خدمات",
-    description: "هر کاری، متخصص خودش را دارد — کاریکسو",
+    title: "کاریکسو | هر کاری، متخصص خودش را دارد",
+    description: "بازار آنلاین و امن خدمات با ضمانت امانت شاپرکی — کاریکسو",
     images: ["/brand/logo/icon-512x512.png"],
   },
 };
 
-// Breadcrumb + WebSite already in root layout, but we add specific FAQ? No.
-// Homepage specific JSON-LD: add SearchAction already in root, plus ItemList for categories
 const breadcrumbJsonLd = {
   "@context": "https://schema.org",
   "@type": "BreadcrumbList",
@@ -48,12 +49,29 @@ const breadcrumbJsonLd = {
   ],
 };
 
+const categoriesJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "ItemList",
+  name: "دسته‌بندی‌های خدمات کاریکسو",
+  description: "لیست ۲۵ دسته‌بندی جامع خدمات فعال در سراسر ایران",
+  itemListElement: CATEGORIES.slice(0, 10).map((cat, index) => ({
+    "@type": "ListItem",
+    position: index + 1,
+    name: cat.name,
+    url: `${baseUrl}/services/${cat.slug}`,
+  })),
+};
+
 export default function HomePage() {
   return (
     <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(categoriesJsonLd) }}
       />
       <HomeClient />
     </>
