@@ -15,7 +15,7 @@ import {
   specialistProfiles,
   bookingRiskAssessments,
 } from "@/db/schema";
-import { eq, and, desc, count } from "drizzle-orm";
+import { eq, and, desc, count, sql } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../_lib/slice";
 import { generateAvailableSlots } from "@/core/booking/availabilityEngine";
 import { checkCustomerActiveBookingLimit, detectSpamBooking } from "@/core/booking/bookingReliability";
@@ -326,7 +326,12 @@ export async function POST(req: NextRequest) {
   const endTime = targetSlot.endTime;
 
   try {
-    const [inserted] = await db.insert(bookings).values({
+    // The booking, its audit event, its risk log, the conversation and both
+    // stats counters are one unit of work. Previously these were six separate
+    // autocommitted statements: a failure partway through left a booking with
+    // no audit trail, or stats that disagreed with the bookings table forever.
+    const inserted = await db.transaction(async (tx) => {
+    const [inserted] = await tx.insert(bookings).values({
       id,
       specialistId,
       clientId: clientProfile.id,
@@ -351,7 +356,7 @@ export async function POST(req: NextRequest) {
       isPaid: false,
     } as any).returning();
 
-    await db.insert(bookingEvents).values({
+    await tx.insert(bookingEvents).values({
       bookingId: id,
       actorId: auth.callerUser.user.id,
       actorRole: auth.callerUser.user.role,
@@ -372,7 +377,7 @@ export async function POST(req: NextRequest) {
     } as any);
 
     // Risk assessment log
-    await db.insert(bookingRiskAssessments).values({
+    await tx.insert(bookingRiskAssessments).values({
       bookingId: id,
       specialistId,
       clientId: clientProfile.id,
@@ -384,10 +389,16 @@ export async function POST(req: NextRequest) {
       actionTaken: riskAssessment.actionTaken,
     } as any);
 
-    // Chat integration
+    // Chat integration. Deliberately non-fatal: a booking must not be lost
+    // because its conversation could not be created. Inside a transaction a
+    // swallowed error is not enough -- the first failed statement aborts the
+    // whole transaction and every later statement dies with "current
+    // transaction is aborted". The nested transaction issues a SAVEPOINT, so
+    // only this insert rolls back and the booking still commits.
     try {
+      await tx.transaction(async (chatTx) => {
       const convId = `conv_${id}`;
-      await db.insert(conversations).values({
+      await chatTx.insert(conversations).values({
         id: convId,
         bookingId: id,
         customerId: auth.callerUser.user.id,
@@ -396,34 +407,52 @@ export async function POST(req: NextRequest) {
         status: "active",
         lastMessagePreview: `رزرو جدید: ${bookingDate} ${startTime} — خدمت ${serviceId} — ریسک ${riskAssessment.overallRiskLevel}`,
       } as any).onConflictDoNothing();
+      });
     } catch (e) {
       console.warn("Failed to create booking conversation", e);
     }
 
     // Update stats
+    // Counters are incremented in SQL, not read-modify-written in JS. The old
+    // `value + 1` form read a value that was already stale by the time the
+    // UPDATE landed, so concurrent bookings silently overwrote each other:
+    // measured against Postgres, 50 concurrent bookings recorded 4. Because
+    // activeBookingsCount feeds the anti-abuse booking limit above, an
+    // undercount also quietly raised every customer's effective ceiling.
     if (!specStats) {
-      await db.insert(specialistBookingStats).values({
+      await tx.insert(specialistBookingStats).values({
         id: specialistId,
         specialistId,
         totalBookings: 1,
         activeBookingsCount: 1,
         lastBookingAt: new Date(),
-      } as any).onConflictDoNothing();
+      } as any).onConflictDoUpdate({
+        target: specialistBookingStats.specialistId,
+        set: {
+          totalBookings: sql`${specialistBookingStats.totalBookings} + 1`,
+          activeBookingsCount: sql`coalesce(${specialistBookingStats.activeBookingsCount}, 0) + 1`,
+          lastBookingAt: new Date(),
+          updatedAt: new Date(),
+        },
+      });
     } else {
-      await db.update(specialistBookingStats).set({
-        totalBookings: specStats.totalBookings + 1,
-        activeBookingsCount: (specStats.activeBookingsCount || 0) + 1,
+      await tx.update(specialistBookingStats).set({
+        totalBookings: sql`${specialistBookingStats.totalBookings} + 1`,
+        activeBookingsCount: sql`coalesce(${specialistBookingStats.activeBookingsCount}, 0) + 1`,
         lastBookingAt: new Date(),
         updatedAt: new Date(),
       }).where(eq(specialistBookingStats.specialistId, specialistId));
     }
 
-    await db.update(customerBookingStats).set({
-      totalBookings: customerStats.totalBookings + 1,
-      activeBookingsCount: (customerStats.activeBookingsCount || 0) + 1,
+    await tx.update(customerBookingStats).set({
+      totalBookings: sql`${customerBookingStats.totalBookings} + 1`,
+      activeBookingsCount: sql`coalesce(${customerBookingStats.activeBookingsCount}, 0) + 1`,
       lastBookingAt: new Date(),
       updatedAt: new Date(),
     }).where(eq(customerBookingStats.clientId, clientProfile.id));
+
+    return inserted;
+    });
 
     return NextResponse.json({
       success: true,

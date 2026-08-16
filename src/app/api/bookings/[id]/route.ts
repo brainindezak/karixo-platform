@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { bookings, bookingEvents, specialistBookingStats, systemSettings } from "@/db/schema";
-import { eq, sql } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../_lib/slice";
 import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMachine";
 import { calculateRefundAmount } from "@/core/booking/cancellationPolicy";
@@ -111,10 +111,26 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     updates.status = booking.status; // keep same
   }
 
-  const [updated] = await db.update(bookings).set(updates).where(eq(bookings.id, id)).returning();
+  // The status change, its audit event and the reliability stats are one unit
+  // of work, and the whole thing is guarded against concurrent transitions.
+  //
+  // The booking was read at the top of this handler without a lock, so two
+  // simultaneous PATCHes could both see "confirmed" and both be allowed
+  // through the state machine -- cancelling and completing the same booking,
+  // each writing one stats increment. The UPDATE below is therefore a
+  // compare-and-swap: it only matches while the row still holds the status we
+  // validated against. If another request won the race it matches nothing and
+  // we report 409 instead of silently applying a transition from stale state.
+  const txResult = await db.transaction(async (tx) => {
+  const [updated] = await tx
+    .update(bookings)
+    .set(updates)
+    .where(and(eq(bookings.id, id), eq(bookings.status, booking.status as any)))
+    .returning();
+  if (!updated) return { conflict: true as const };
 
   // Event log — mandatory
-  await db.insert(bookingEvents).values({
+  await tx.insert(bookingEvents).values({
     bookingId: id,
     actorId: auth.callerUser.user.id,
     actorRole: role,
@@ -132,8 +148,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     },
   } as any);
 
-  // Update reliability stats
-  const [stats] = await db.select().from(specialistBookingStats).where(eq(specialistBookingStats.specialistId, booking.specialistId)).limit(1);
+  // Update reliability stats. Locked with FOR UPDATE because the score below
+  // is derived from the counters -- a plain read-modify-write would let a
+  // concurrent transition overwrite both the counters and the score.
+  const [stats] = await tx
+    .select()
+    .from(specialistBookingStats)
+    .where(eq(specialistBookingStats.specialistId, booking.specialistId))
+    .for("update")
+    .limit(1);
 
   if (stats) {
     let statsUpdate: any = { updatedAt: new Date() };
@@ -201,9 +224,19 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     else statsUpdate.trustLevel = "limited";
 
     if (Object.keys(statsUpdate).length > 1) {
-      await db.update(specialistBookingStats).set(statsUpdate).where(eq(specialistBookingStats.specialistId, booking.specialistId));
+      await tx.update(specialistBookingStats).set(statsUpdate).where(eq(specialistBookingStats.specialistId, booking.specialistId));
     }
   }
 
-  return NextResponse.json({ success: true, data: updated, message: result.message });
+  return { conflict: false as const, updated };
+  });
+
+  if (txResult.conflict) {
+    return NextResponse.json(
+      { error: "CONFLICT", message: "وضعیت این رزرو همزمان توسط کاربر دیگری تغییر کرد — دوباره تلاش کنید" },
+      { status: 409 }
+    );
+  }
+
+  return NextResponse.json({ success: true, data: txResult.updated, message: result.message });
 }
