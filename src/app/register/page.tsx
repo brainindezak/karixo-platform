@@ -3,13 +3,14 @@
 import { useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Phone, User, Briefcase, ArrowLeft, ShieldCheck, Check } from "lucide-react";
+import { Phone, User, Briefcase, ArrowLeft, ShieldCheck, Check, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { showToast } from "@/components/ui/Toast";
 import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
 import { LoginHeroPanel, LoginPageBackground } from "@/components/auth/LoginHeroPanel";
+import { CURRENT_TERMS_VERSION, TERMS_ROUTE } from "@/core/legal/terms";
 
 function RegisterForm() {
   const router = useRouter();
@@ -25,6 +26,18 @@ function RegisterForm() {
     phone: "",
   });
   const [otp, setOtp] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [termsError, setTermsError] = useState<string | null>(null);
+
+  const validateTerms = (): boolean => {
+    if (!acceptedTerms) {
+      setTermsError("برای ادامه باید شرایط و ضوابط را بپذیرید");
+      showToast("error", "پذیرش شرایط و ضوابط الزامی است");
+      return false;
+    }
+    setTermsError(null);
+    return true;
+  };
 
   const handleRegister = async () => {
     if (!form.firstName.trim() || !form.lastName.trim()) {
@@ -36,12 +49,14 @@ function RegisterForm() {
       showToast("error", "شماره موبایل معتبر نیست");
       return;
     }
+    if (!validateTerms()) return;
+
     setLoading(true);
     try {
       const res = await fetch("/api/auth/otp/request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: cleaned }),
+        body: JSON.stringify({ phone: cleaned, register: true }),
       });
       const data = await res.json();
       if (res.ok) {
@@ -63,6 +78,8 @@ function RegisterForm() {
       showToast("error", "کد ۶ رقمی را وارد کنید");
       return;
     }
+    if (!validateTerms()) return;
+
     setLoading(true);
     try {
       const cleaned = form.phone.replace(/[\s\-()]+/g, "");
@@ -76,6 +93,8 @@ function RegisterForm() {
           firstName: form.firstName,
           lastName: form.lastName,
           role,
+          acceptedTerms: true,
+          termsVersion: CURRENT_TERMS_VERSION,
         }),
       });
       const data = await res.json();
@@ -92,6 +111,9 @@ function RegisterForm() {
           else router.push("/client/dashboard");
         }, 800);
       } else {
+        if (data.error === "TERMS_NOT_ACCEPTED" || data.error === "TERMS_VERSION_MISMATCH") {
+          setTermsError(data.message);
+        }
         showToast("error", data.message || "کد تایید نامعتبر است");
       }
     } catch {
@@ -105,25 +127,19 @@ function RegisterForm() {
     <div
       className="min-h-screen flex"
       style={{
-        // Soft dark-navy base so the form side is never pure black on
-        // mobile (on desktop the unified background layer covers this).
         background: "linear-gradient(180deg, #080d1c 0%, #0a1226 100%)",
       }}
     >
-      <ToastContainer />
-
-      {/* Single, continuous background for the whole screen — sits behind
-          both columns so there is no seam or color break between them. */}
+      {/* ToastContainer is rendered once globally in the root layout —
+          mounting a second one here used to steal/null the shared toast
+          handler and silently swallow login-page error toasts. */}
       <LoginPageBackground />
-
-      {/* Right (desktop) - Premium brand hero, identical to the login screen */}
       <LoginHeroPanel
         title="شروع همکاری با کاریکسو"
         subtitle="حساب کاربری خود را ایجاد کنید و به شبکه خدمات حرفه‌ای کاریکسو بپیوندید."
         tagline={null}
       />
 
-      {/* Left (desktop) / full-width (mobile) - Registration form */}
       <div className="relative z-10 flex-1 flex items-center justify-center p-6 sm:p-12 overflow-y-auto">
         <div className="w-full max-w-md">
           <div className="lg:hidden flex justify-center mb-8">
@@ -166,7 +182,6 @@ function RegisterForm() {
                               : "border-border bg-white/[0.02] hover:border-border-light hover:bg-white/[0.04]"
                           }`}
                       >
-                        {/* Clear selected indicator */}
                         <span
                           className={`absolute left-4 top-4 flex h-5 w-5 items-center justify-center rounded-full
                             transition-all duration-200 ${
@@ -220,12 +235,73 @@ function RegisterForm() {
                 required
               />
 
+              {/* Terms Acceptance — Production ready, accessible */}
+              <div className="pt-2">
+                <div
+                  className={`group relative flex items-start gap-3 rounded-2xl border p-4 transition-all
+                    ${termsError ? "border-danger/50 bg-danger/5" : "border-border bg-white/[0.02] hover:bg-white/[0.04]"}
+                  `}
+                >
+                  <div className="relative flex items-center justify-center pt-0.5">
+                    <input
+                      id="accept-terms"
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => {
+                        setAcceptedTerms(e.target.checked);
+                        if (e.target.checked) setTermsError(null);
+                      }}
+                      aria-describedby={termsError ? "terms-error" : "terms-description"}
+                      aria-invalid={!!termsError}
+                      className="peer h-5 w-5 shrink-0 appearance-none rounded-md border-2 border-border bg-bg
+                        checked:border-accent checked:bg-accent transition-all
+                        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2
+                        focus-visible:ring-offset-[#0a1226] cursor-pointer"
+                    />
+                    <Check
+                      size={14}
+                      className="pointer-events-none absolute text-white opacity-0 peer-checked:opacity-100 transition-opacity"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <label htmlFor="accept-terms" className="flex-1 cursor-pointer text-sm leading-relaxed">
+                    <span id="terms-description" className="text-text-secondary">
+                      <Link
+                        href={TERMS_ROUTE}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold text-accent underline-offset-4 hover:underline focus-visible:underline outline-none"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        شرایط و ضوابط KARIXO
+                      </Link>
+                      <span className="mr-1">را مطالعه کرده‌ام و می‌پذیرم.</span>
+                    </span>
+                  </label>
+                </div>
+                {termsError && (
+                  <p
+                    id="terms-error"
+                    role="alert"
+                    className="mt-2 flex items-center gap-1.5 text-xs text-danger animate-fade-in"
+                  >
+                    <AlertCircle size={14} aria-hidden="true" />
+                    {termsError}
+                  </p>
+                )}
+                <p className="mt-2 text-[11px] text-text-faint leading-relaxed">
+                  با ثبت‌نام، نسخه {CURRENT_TERMS_VERSION} شرایط و ضوابط را می‌پذیرید. این پذیرش در حساب شما ذخیره می‌شود.
+                </p>
+              </div>
+
               <Button
                 className="mt-2 w-full py-[1.125rem] shadow-lg shadow-accent/20 transition-all
-                  duration-200 ease-out hover:shadow-xl hover:shadow-accent/25 active:scale-[0.99]"
+                  duration-200 ease-out hover:shadow-xl hover:shadow-accent/25 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed"
                 size="lg"
                 loading={loading}
                 onClick={handleRegister}
+                disabled={!acceptedTerms}
+                aria-describedby={termsError ? "terms-error" : undefined}
               >
                 دریافت کد تایید
                 <ArrowLeft size={18} className="mr-1" />
@@ -243,12 +319,41 @@ function RegisterForm() {
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
                 className="text-center text-2xl font-bold tracking-widest"
               />
+
+              {/* Terms reminder on OTP step */}
+              <div className="flex items-start gap-2 rounded-xl bg-surface border border-border p-3">
+                <input
+                  id="accept-terms-otp"
+                  type="checkbox"
+                  checked={acceptedTerms}
+                  onChange={(e) => {
+                    setAcceptedTerms(e.target.checked);
+                    if (e.target.checked) setTermsError(null);
+                  }}
+                  className="mt-0.5 h-4 w-4 rounded border-2 border-border bg-bg checked:border-accent checked:bg-accent cursor-pointer"
+                />
+                <label htmlFor="accept-terms-otp" className="text-xs text-text-secondary leading-relaxed cursor-pointer">
+                  تایید می‌کنم
+                  <Link href={TERMS_ROUTE} target="_blank" className="mx-1 font-semibold text-accent hover:underline">
+                    شرایط و ضوابط
+                  </Link>
+                  را پذیرفته‌ام (نسخه {CURRENT_TERMS_VERSION})
+                </label>
+              </div>
+              {termsError && (
+                <p role="alert" className="flex items-center gap-1 text-xs text-danger">
+                  <AlertCircle size={12} />
+                  {termsError}
+                </p>
+              )}
+
               <Button
                 className="w-full py-[1.125rem] shadow-lg shadow-accent/20 transition-all
-                  duration-200 ease-out hover:shadow-xl hover:shadow-accent/25 active:scale-[0.99]"
+                  duration-200 ease-out hover:shadow-xl hover:shadow-accent/25 active:scale-[0.99] disabled:opacity-50"
                 size="lg"
                 loading={loading}
                 onClick={handleVerify}
+                disabled={!acceptedTerms}
               >
                 <ShieldCheck size={18} />
                 تایید و ثبت‌نام

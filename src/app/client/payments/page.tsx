@@ -2,16 +2,26 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import {ArrowDownLeft, ArrowRight, ArrowUpRight, CheckCircle, ChevronLeft, Clock, CreditCard, DollarSign, ShieldCheck, XCircle} from "lucide-react";
+import {
+  ArrowDownLeft,
+  ArrowRight,
+  ArrowUpRight,
+  CheckCircle,
+  ChevronLeft,
+  Clock,
+  CreditCard,
+  DollarSign,
+  ShieldCheck,
+  XCircle,
+  Wallet,
+} from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { authHeaders } from "@/components/auth/session";
-import { formatJalaliDate } from "@/core/utils/jalali";
-
-// ─── KARIXO CUSTOMER PAYMENT HISTORY (final completion) ─────────────────────
-// Real payment records from PostgreSQL (GET /api/payments) — no mock data.
+import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface PaymentRecord {
   id: string;
@@ -45,7 +55,6 @@ const refundStatusMap: Record<string, { label: string; variant: StatusVariant }>
   completed: { label: "بازگشت انجام شد", variant: "success" },
 };
 
-// Effective display status for tab filtering.
 function effectiveStatus(p: PaymentRecord): string {
   if (p.refundStatus === "completed") return "refunded";
   if (p.escrowStatus === "refunded" || p.status === "refunded") return "refunded";
@@ -89,111 +98,111 @@ export default function ClientPaymentsPage() {
     .reduce((s, p) => s + p.amount, 0);
 
   return (
-    <div className="min-h-screen bg-bg">
-      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/client/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-            <ArrowRight size={18} />
-            بازگشت
+          <Link href="/client/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به میز کار</span>
           </Link>
-          <h1 className="font-bold text-sm">پرداخت‌های من</h1>
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <ShieldCheck size={16} className="text-emerald-400" />
+            <span>تاریخچه پرداخت‌ها و صندوق امانت</span>
+          </div>
           <div className="w-16" />
         </div>
       </header>
 
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        {/* Summary */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-gradient-to-br from-accent/20 to-accent/5 border border-accent/20 rounded-3xl p-5">
-            <div className="w-10 h-10 rounded-xl bg-accent/20 flex items-center justify-center text-accent mb-3">
-              <DollarSign size={20} />
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+        {/* Summary Metric Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="bg-gradient-to-br from-blue-950/40 to-zinc-900/80 border border-blue-500/30 rounded-2xl p-4 card-lift">
+            <div className="w-9 h-9 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center mb-2">
+              <DollarSign size={18} />
             </div>
-            <div className="text-xl font-bold">{totalSpent.toLocaleString("fa-IR")}</div>
-            <div className="text-xs text-text-muted mt-1">مجموع پرداخت (تومان)</div>
+            <div className="text-lg font-black text-white">{formatToman(totalSpent)}</div>
+            <div className="text-[10px] text-zinc-400 mt-0.5">مجموع پرداختی‌های شما</div>
           </div>
-          <div className="bg-surface border border-border rounded-3xl p-5">
-            <div className="w-10 h-10 rounded-xl bg-warning/10 flex items-center justify-center text-warning mb-3">
-              <ShieldCheck size={20} />
+
+          <div className="bg-gradient-to-br from-amber-950/30 to-zinc-900/80 border border-amber-500/30 rounded-2xl p-4 card-lift">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center mb-2">
+              <ShieldCheck size={18} />
             </div>
-            <div className="text-xl font-bold">{activeEscrow.toLocaleString("fa-IR")}</div>
-            <div className="text-xs text-text-muted mt-1">در صندوق امانت</div>
+            <div className="text-lg font-black text-amber-400">{formatToman(activeEscrow)}</div>
+            <div className="text-[10px] text-zinc-400 mt-0.5">موجود در صندوق امانت کاریکسو</div>
           </div>
-          <div className="bg-surface border border-border rounded-3xl p-5">
-            <div className="w-10 h-10 rounded-xl bg-success/10 flex items-center justify-center text-success mb-3">
-              <ArrowDownLeft size={20} />
+
+          <div className="bg-gradient-to-br from-emerald-950/30 to-zinc-900/80 border border-emerald-500/30 rounded-2xl p-4 card-lift">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center mb-2">
+              <ArrowDownLeft size={18} />
             </div>
-            <div className="text-xl font-bold">{totalRefunded.toLocaleString("fa-IR")}</div>
-            <div className="text-xs text-text-muted mt-1">بازگشت داده شده</div>
+            <div className="text-lg font-black text-emerald-400">{formatToman(totalRefunded)}</div>
+            <div className="text-[10px] text-zinc-400 mt-0.5">مجموع مبالغ عودت داده شده</div>
           </div>
         </div>
 
-        {/* Payment methods link */}
-        <Link
-          href="/client/payment-methods"
-          className="block bg-surface border border-border rounded-2xl p-4 text-sm hover:border-border-light transition-all"
-        >
-          <span className="flex items-center justify-between">
-            <span className="flex items-center gap-2">
-              <CreditCard size={16} className="text-accent" aria-hidden="true" />
-              روش‌های پرداخت
-            </span>
-            <ChevronLeft size={16} className="text-text-faint" aria-hidden="true" />
-          </span>
-        </Link>
-
-        {/* Transactions */}
+        {/* Transactions list */}
         <Tabs
           tabs={[
-            { id: "all", label: "همه", count: payments.length },
-            { id: "held_in_escrow", label: "در امانت" },
-            { id: "settled", label: "تسویه شده" },
+            { id: "all", label: "همه تراکنش‌ها", count: payments.length },
+            { id: "held_in_escrow", label: "در صندوق امانت" },
+            { id: "settled", label: "تسویه شده با متخصص" },
             { id: "refunded", label: "بازگشت داده شده" },
           ]}
           activeTab={activeTab}
-          onChange={setActiveTab}
+          onChange={(tab) => {
+            playClickTick();
+            setActiveTab(tab);
+          }}
         >
           {loading ? (
-            <div className="space-y-3">
+            <div className="space-y-3 pt-4">
               {Array.from({ length: 3 }).map((_, i) => <CardSkeleton key={i} />)}
             </div>
           ) : filtered.length === 0 ? (
-            <EmptyState
-              icon={<CreditCard size={40} />}
-              title="تراکنشی یافت نشد"
-              description="پس از اولین پرداخت، تاریخچه کامل پرداخت‌ها اینجا نمایش داده می‌شود"
-            />
+            <div className="pt-4">
+              <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
+                <EmptyState
+                  icon={<CreditCard size={36} className="text-zinc-600" />}
+                  title="تراکنشی در این وضعیت یافت نشد"
+                  description="پس از پرداخت امن برای پروژه‌ها، جزئیات تراکنش‌ها اینجا نمایش داده می‌شود."
+                />
+              </div>
+            </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5 pt-4">
               {filtered.map((p) => {
                 const eff = effectiveStatus(p);
                 const isRefund = eff === "refunded";
                 const status = isRefund
-                  ? { label: "بازگشت داده شد", variant: "success" as const, icon: <ArrowDownLeft size={14} /> }
-                  : statusMap[eff] || { label: p.status, variant: "default" as const, icon: <Clock size={14} /> };
+                  ? { label: "بازگشت وجه", variant: "success" as const, icon: <ArrowDownLeft size={13} /> }
+                  : statusMap[eff] || { label: p.status, variant: "default" as const, icon: <Clock size={13} /> };
                 const refundMeta = p.refundStatus ? refundStatusMap[p.refundStatus] : null;
+
                 return (
-                  <div key={p.id} className="bg-surface border border-border rounded-2xl p-4">
+                  <div key={p.id} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 hover:border-blue-500/40 transition-all card-lift">
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex items-center gap-3 flex-1 min-w-0">
-                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                          isRefund ? "bg-success/10 text-success" : "bg-accent/10 text-accent"
+                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                          isRefund ? "bg-emerald-500/15 text-emerald-400" : "bg-blue-500/15 text-blue-400"
                         }`}>
                           {isRefund ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
                         </div>
                         <div className="min-w-0">
-                          <Link href={`/client/requests/${p.requestId}`} className="font-medium text-sm truncate hover:text-accent">
+                          <Link href={`/client/requests/${p.requestId}`} onClick={playClickTick} className="font-bold text-xs sm:text-sm text-white truncate hover:text-blue-400 block">
                             {p.requestTitle || p.requestId}
                           </Link>
-                          <div className="text-xs text-text-muted mt-0.5 font-mono" dir="ltr">
-                            {String(p.id).slice(0, 18)} • {formatJalaliDate(p.paidAt || p.createdAt)}
+                          <div className="text-[10px] text-zinc-400 mt-0.5">
+                            {formatJalaliDate(p.paidAt || p.createdAt)}
                           </div>
                         </div>
                       </div>
+
                       <div className="text-left shrink-0">
-                        <div className={`font-bold text-sm ${isRefund ? "text-success" : ""}`}>
-                          {isRefund ? "+" : "-"}{p.amount.toLocaleString("fa-IR")}
+                        <div className={`font-bold text-xs sm:text-sm ${isRefund ? "text-emerald-400" : "text-white"}`}>
+                          {isRefund ? "+" : "-"}{formatToman(p.amount)}
                         </div>
-                        <div className="flex items-center gap-1.5 justify-end mt-1">
+                        <div className="flex items-center gap-1 justify-end mt-1">
                           {refundMeta && (
                             <Badge variant={refundMeta.variant} size="sm">{refundMeta.label}</Badge>
                           )}
@@ -209,7 +218,7 @@ export default function ClientPaymentsPage() {
             </div>
           )}
         </Tabs>
-      </div>
+      </main>
     </div>
   );
 }

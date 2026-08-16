@@ -50,18 +50,18 @@ export async function GET(req: NextRequest) {
 
   const [withdrawalKpi] = await db
     .select({
-      pendingCount: sql<number>`count(*) filter (where ${sql.raw("status")} in ('pending', 'processing'))`,
-      pendingAmount: sql<number>`coalesce(sum(amount) filter (where status in ('pending', 'processing')), 0)`,
-      withdrawnAmount: sql<number>`coalesce(sum(amount) filter (where status = 'completed'), 0)`,
+      pendingCount: sql<number>`count(*) filter (where ${settlements.status} in ('pending', 'processing'))`,
+      pendingAmount: sql<number>`coalesce(sum(${settlements.amount}) filter (where ${settlements.status} in ('pending', 'processing')), 0)`,
+      withdrawnAmount: sql<number>`coalesce(sum(${settlements.amount}) filter (where ${settlements.status} = 'completed'), 0)`,
     })
-    .from(sql.raw("settlements"));
+    .from(settlements);
 
   const [refundKpi] = await db
     .select({
-      activeCount: sql<number>`count(*) filter (where status in ('requested', 'under_review', 'approved'))`,
-      refundedAmount: sql<number>`coalesce(sum(amount) filter (where status = 'completed'), 0)`,
+      activeCount: sql<number>`count(*) filter (where ${refunds.status} in ('requested', 'under_review', 'approved'))`,
+      refundedAmount: sql<number>`coalesce(sum(${refunds.amount}) filter (where ${refunds.status} = 'completed'), 0)`,
     })
-    .from(sql.raw("refunds"));
+    .from(refunds);
 
   // Payments with request + customer.
   const paymentRows = await db

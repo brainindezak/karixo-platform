@@ -387,6 +387,16 @@ export interface SpecialistFilters {
   verifiedOnly?: boolean;
   /** Defaults to true — public search only shows active specialists. */
   activeOnly?: boolean;
+  // ── Extended filters for Customer Marketplace (role-aware) ────────────
+  minRating?: number;
+  maxRating?: number;
+  minExperience?: number;
+  maxExperience?: number;
+  minPrice?: number;
+  maxPrice?: number;
+  isAvailable?: boolean;
+  sortBy?: "rating" | "jobs" | "reviews" | "price" | "experience";
+  sortOrder?: "asc" | "desc";
 }
 
 /** A specialist enriched with resolved taxonomy/geography labels for the UI. */
@@ -463,7 +473,7 @@ function buildSearchCorpus(record: SpecialistRecord): string[] {
  * specialty, the other hits the city.
  */
 function matchesFreeText(record: SpecialistRecord, search: string): boolean {
-  const tokens = search.trim().split(/\s+/).filter(Boolean);
+  const tokens = search.trim().split(/\\s+/).filter(Boolean);
   if (tokens.length === 0) return true;
   const corpus = buildSearchCorpus(record);
   return tokens.every((token) => corpus.some((term) => matchesQuery(term, token)));
@@ -480,11 +490,25 @@ export function querySpecialists(filters: SpecialistFilters = {}): EnrichedSpeci
     citySlug,
     verifiedOnly = true,
     activeOnly = true,
+    minRating,
+    maxRating,
+    minExperience,
+    maxExperience,
+    minPrice,
+    maxPrice,
+    isAvailable,
+    sortBy = "rating",
+    sortOrder = "desc",
   } = filters;
 
-  return SPECIALISTS.filter((record) => {
+  let results = SPECIALISTS.filter((record) => {
     if (verifiedOnly && !record.isVerified) return false;
     if (activeOnly && !record.isActive) return false;
+    if (isAvailable !== undefined && record.isActive !== isAvailable) {
+      // isAvailable filter maps to isActive for mock data (real DB has separate flag)
+      // In mock registry, active + verified specialists are considered available.
+      if (isAvailable && !record.isActive) return false;
+    }
 
     if (provinceSlug && record.provinceSlug !== provinceSlug) return false;
 
@@ -513,12 +537,48 @@ export function querySpecialists(filters: SpecialistFilters = {}): EnrichedSpeci
       }
     }
 
+    if (minRating !== undefined && record.rating < minRating) return false;
+    if (maxRating !== undefined && record.rating > maxRating) return false;
+
+    if (minExperience !== undefined && record.experienceYears < minExperience) return false;
+    if (maxExperience !== undefined && record.experienceYears > maxExperience) return false;
+
+    if (minPrice !== undefined && record.basePrice < minPrice) return false;
+    if (maxPrice !== undefined && record.basePrice > maxPrice) return false;
+
     if (search && search.trim() && !matchesFreeText(record, search)) return false;
 
     return true;
   })
-    .map(enrichSpecialist)
-    .sort((a, b) => b.rating - a.rating || b.completedJobs - a.completedJobs);
+    .map(enrichSpecialist);
+
+  // Sorting
+  results.sort((a, b) => {
+    let cmp = 0;
+    switch (sortBy) {
+      case "jobs":
+        cmp = a.completedJobs - b.completedJobs;
+        break;
+      case "reviews":
+        cmp = a.totalReviews - b.totalReviews;
+        break;
+      case "price":
+        cmp = a.basePrice - b.basePrice;
+        break;
+      case "experience":
+        cmp = a.experienceYears - b.experienceYears;
+        break;
+      case "rating":
+      default:
+        cmp = a.rating - b.rating;
+        break;
+    }
+    // Secondary sort by completed jobs for stability
+    if (cmp === 0) cmp = a.completedJobs - b.completedJobs;
+    return sortOrder === "asc" ? cmp : -cmp;
+  });
+
+  return results;
 }
 
 export function getSpecialistById(id: string): EnrichedSpecialist | null {

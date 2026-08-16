@@ -1,0 +1,209 @@
+import { NextRequest, NextResponse } from "next/server";
+import { db } from "@/db";
+import { bookings, bookingEvents, specialistBookingStats, systemSettings } from "@/db/schema";
+import { eq, sql } from "drizzle-orm";
+import { requireCallerUser, getSpecialistProfileForUser } from "../../_lib/slice";
+import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMachine";
+import { calculateRefundAmount } from "@/core/booking/cancellationPolicy";
+
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
+  const [booking] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
+  if (!booking) return NextResponse.json({ error: "NOT_FOUND", message: "رزرو یافت نشد" }, { status: 404 });
+
+  if (auth.callerUser.user.role === "client" && booking.userId !== auth.callerUser.user.id) {
+    return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی غیرمجاز" }, { status: 403 });
+  }
+  if (auth.callerUser.user.role === "specialist") {
+    const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
+    if (!profile || profile.id !== booking.specialistId) {
+      return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی غیرمجاز" }, { status: 403 });
+    }
+  }
+
+  const events = await db.select().from(bookingEvents).where(eq(bookingEvents.bookingId, id)).orderBy(bookingEvents.createdAt as any);
+  return NextResponse.json({ success: true, data: { booking, events } });
+}
+
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+
+  const [booking] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
+  if (!booking) return NextResponse.json({ error: "NOT_FOUND", message: "رزرو یافت نشد" }, { status: 404 });
+
+  const body = await req.json().catch(() => ({}));
+  const { action, reason, location, qrCode } = body as { action: BookingAction; reason?: string; location?: { lat: number; lng: number }; qrCode?: string };
+
+  if (!action) {
+    return NextResponse.json({ error: "VALIDATION", message: "action الزامی است" }, { status: 400 });
+  }
+
+  const role = auth.callerUser.user.role as any;
+
+  // Security: Prevent fake completion without service start
+  if (action === "complete_service" && booking.status !== "in_progress") {
+    return NextResponse.json({ error: "INVALID_STATE", message: "برای تکمیل، ابتدا باید خدمت آغاز شده باشد (Proof of Service)" }, { status: 400 });
+  }
+
+  // Security: Specialist cannot directly settle
+  if (action === "settle" && role === "specialist") {
+    return NextResponse.json({ error: "FORBIDDEN", message: "متخصص نمی‌تواند مستقیماً تسویه کند — نیاز به تایید مشتری یا Safety Window" }, { status: 403 });
+  }
+
+  const result = transitionBooking(booking.status as any, action, role);
+  if (!result.allowed) {
+    return NextResponse.json({ error: "TRANSITION_NOT_ALLOWED", message: result.message }, { status: 400 });
+  }
+
+  // Build updates with secure escrow logic
+  const updates: any = {
+    status: result.nextStatus,
+    updatedAt: new Date(),
+  };
+
+  if (result.nextStatus === "confirmed") updates.confirmedAt = new Date();
+  if (result.nextStatus === "completed") updates.completedAt = new Date();
+
+  // Phase 2: Secure Escrow — when specialist marks completed, go to waiting_confirmation with deadline
+  if (action === "complete_service" && result.nextStatus === "waiting_confirmation") {
+    // Get safety window from system settings (default 24h)
+    let safetyHours = 24;
+    try {
+      const [setting] = await db.select().from(systemSettings).where(eq(systemSettings.key, "booking.auto_release_hours")).limit(1);
+      if (setting) {
+        const val = setting.value as any;
+        safetyHours = typeof val === "number" ? val : parseInt(val) || 24;
+      }
+    } catch {}
+    const now = new Date();
+    const deadline = new Date(now.getTime() + safetyHours * 60 * 60 * 1000);
+    updates.confirmationDeadline = deadline;
+    updates.autoReleaseAt = deadline;
+    updates.completedAt = now;
+  }
+
+  if (result.nextStatus === "customer_confirmed") {
+    updates.customerConfirmedAt = new Date();
+  }
+
+  if (result.nextStatus === "cancelled") {
+    updates.cancelledAt = new Date();
+    updates.cancellationReason = reason || null;
+
+    // Phase 6: Cancellation policy — calculate refund if paid
+    if (booking.isPaid && booking.price) {
+      const refundCalc = calculateRefundAmount(Number(booking.price), booking.bookingDate as any, booking.startTime);
+      updates.cancellationReason = `${reason || ""} | Refund: ${refundCalc.refundAmount} (fee ${refundCalc.feePercentage}%) - ${refundCalc.policy.description}`.trim();
+    }
+  }
+
+  // Phase 3: Proof of Service — check_in
+  if (action === "check_in") {
+    updates.checkInAt = new Date();
+    if (location) updates.checkInLocation = location;
+    if (qrCode) updates.qrCode = qrCode;
+    // check_in does not change status (stays confirmed), but we log event
+    updates.status = booking.status; // keep same
+  }
+
+  const [updated] = await db.update(bookings).set(updates).where(eq(bookings.id, id)).returning();
+
+  // Event log — mandatory
+  await db.insert(bookingEvents).values({
+    bookingId: id,
+    actorId: auth.callerUser.user.id,
+    actorRole: role,
+    fromStatus: booking.status as any,
+    toStatus: result.nextStatus as any,
+    action,
+    description: result.message,
+    metadata: {
+      reason,
+      location,
+      qrCode,
+      confirmationDeadline: updates.confirmationDeadline,
+      autoReleaseAt: updates.autoReleaseAt,
+      ip: req.headers.get("x-forwarded-for") || null,
+    },
+  } as any);
+
+  // Update reliability stats
+  const [stats] = await db.select().from(specialistBookingStats).where(eq(specialistBookingStats.specialistId, booking.specialistId)).limit(1);
+
+  if (stats) {
+    let statsUpdate: any = { updatedAt: new Date() };
+    if (result.nextStatus === "completed" || result.nextStatus === "waiting_confirmation") {
+      // completed by specialist counts as completed for now, but final settlement needs customer confirmation
+      // We increment completed only after customer confirmed
+    }
+    if (result.nextStatus === "customer_confirmed") {
+      statsUpdate.completedBookings = stats.completedBookings + 1;
+      statsUpdate.activeBookingsCount = Math.max(0, stats.activeBookingsCount - 1);
+    }
+    if (result.nextStatus === "cancelled") {
+      const isSpecialistCancel = action === "cancel_by_specialist";
+      statsUpdate.cancelledBySpecialist = isSpecialistCancel ? stats.cancelledBySpecialist + 1 : stats.cancelledBySpecialist;
+      statsUpdate.cancelledByClient = !isSpecialistCancel ? stats.cancelledByClient + 1 : stats.cancelledByClient;
+      statsUpdate.activeBookingsCount = Math.max(0, stats.activeBookingsCount - 1);
+    }
+    if (result.nextStatus === "no_show") {
+      statsUpdate.noShowCount = stats.noShowCount + 1;
+      statsUpdate.lastNoShowAt = new Date();
+      statsUpdate.activeBookingsCount = Math.max(0, stats.activeBookingsCount - 1);
+      // Phase 8 No Show System: 1 warning, 3 limited, 5 disable
+      const newNoShowCount = stats.noShowCount + 1;
+      if (newNoShowCount >= 5) {
+        statsUpdate.isBookingDisabled = true;
+        statsUpdate.isBookingLimited = true;
+        statsUpdate.limitedReason = "5 No Show — رزرو غیرفعال شد";
+      } else if (newNoShowCount >= 3) {
+        statsUpdate.isBookingLimited = true;
+        statsUpdate.limitedReason = "3 No Show — ظرفیت محدود شد";
+      }
+    }
+    if (result.nextStatus === "disputed") {
+      statsUpdate.disputeCount = (stats.disputeCount || 0) + 1;
+    }
+    if (action === "start_service") {
+      // Check delay: if start is after scheduled time
+      try {
+        const scheduled = new Date(`${booking.bookingDate}T${booking.startTime}:00`);
+        const now = new Date();
+        if (now.getTime() - scheduled.getTime() > 15 * 60 * 1000) {
+          statsUpdate.delayedStartCount = (stats.delayedStartCount || 0) + 1;
+        }
+      } catch {}
+    }
+    // Recalculate reliability score
+    const total = stats.totalBookings || 1;
+    const completed = statsUpdate.completedBookings ?? stats.completedBookings;
+    const cancelledBySpec = statsUpdate.cancelledBySpecialist ?? stats.cancelledBySpecialist;
+    const noShow = statsUpdate.noShowCount ?? stats.noShowCount;
+    const avgResponse = stats.avgResponseMinutes || 30;
+    const completionRate = Math.round((completed / total) * 100);
+    const onTimeRate = Math.max(0, 100 - ((cancelledBySpec + noShow) / total) * 100);
+    let responseRate = 100;
+    if (avgResponse > 15) responseRate = 90;
+    if (avgResponse > 30) responseRate = 75;
+    if (avgResponse > 60) responseRate = 50;
+    if (avgResponse > 120) responseRate = 25;
+    const reliability = Math.round(0.4 * completionRate + 0.3 * onTimeRate + 0.2 * responseRate + 0.1 * (100 - noShow * 2));
+    statsUpdate.bookingReliabilityScore = Math.min(100, Math.max(0, reliability));
+    // Trust level
+    if (reliability >= 90) statsUpdate.trustLevel = "trusted";
+    else if (reliability >= 75) statsUpdate.trustLevel = "reliable";
+    else if (reliability >= 50) statsUpdate.trustLevel = "normal";
+    else statsUpdate.trustLevel = "limited";
+
+    if (Object.keys(statsUpdate).length > 1) {
+      await db.update(specialistBookingStats).set(statsUpdate).where(eq(specialistBookingStats.specialistId, booking.specialistId));
+    }
+  }
+
+  return NextResponse.json({ success: true, data: updated, message: result.message });
+}

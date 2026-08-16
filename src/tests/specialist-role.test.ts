@@ -150,7 +150,7 @@ async function main() {
 
   console.log("=".repeat(50));
   console.log(`📊 نتایج: ${passed} موفق، ${failed} ناموفق از ${tests.length} تست`);
-  if (failed > 0) process.exit(1);
+  process.exit(failed > 0 ? 1 : 0);
 }
 
 void main();

@@ -1,0 +1,164 @@
+// ─── KARIXO AUTH SCHEMA SELF-HEAL ──────────────────────────────────────────
+// Production incident (Aug 2026): the production database was migrated on
+// Aug 11 with migrations 0000..0011 only. Migrations 0012+ (terms columns on
+// users) were added to the repo later, and the Netlify build never ran them.
+// Result: every `select().from(users)` referenced `accepted_terms` etc. and
+// threw `column does not exist` → HTTP 500 on /api/auth/otp/request BEFORE
+// the SMS provider was ever called.
+//
+// A second failure mode surfaced with managed Postgres (Supabase): if the
+// deploy-time migration runner (scripts/migrate.mjs) never runs — e.g.
+// DATABASE_URL was only set as a *runtime* env var, not a *build* one, so
+// migrate.mjs silently skipped — then `users`/`sessions` don't exist at all
+// and registration "succeeds" in the UI while nothing is ever persisted.
+//
+// This module makes the auth path fully drift-proof: before touching the
+// users/sessions tables, it applies the exact, idempotent DDL for the
+// auth-critical objects (user_role enum, users table, sessions table, and the
+// terms columns). Every statement is a no-op when the object already exists.
+// It runs at most once per server instance and NEVER throws: if self-heal
+// fails, the original query error surfaces as before (visible, not silent).
+//
+// The full migration set is still applied at deploy time by
+// scripts/migrate.mjs (see netlify.toml); this is the runtime belt-and-
+// suspenders for auth specifically.
+
+import { sql } from "drizzle-orm";
+import { db } from "@/db";
+
+let ensured: Promise<void> | null = null;
+
+/** Creates the `user_role` enum if it does not exist (idempotent). */
+async function ensureUserRoleEnum(): Promise<void> {
+  const res = await db.execute(sql`SELECT 1 FROM pg_type WHERE typname = 'user_role'`);
+  if (res.rows.length === 0) {
+    await db.execute(sql`CREATE TYPE "public"."user_role" AS ENUM(
+      'guest','client','specialist','moderator','support_agent',
+      'financial_manager','admin','super_admin'
+    );`);
+  }
+}
+
+/** Creates the `users` table if it does not exist (idempotent). */
+async function ensureUsersTable(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "users" (
+      "id" text PRIMARY KEY NOT NULL,
+      "phone" varchar(15) NOT NULL,
+      "email" varchar(255),
+      "password_hash" varchar(255),
+      "first_name" varchar(100),
+      "last_name" varchar(100),
+      "avatar_url" text,
+      "role" "user_role" DEFAULT 'client' NOT NULL,
+      "is_active" boolean DEFAULT true NOT NULL,
+      "is_verified" boolean DEFAULT false NOT NULL,
+      "last_login_at" timestamp with time zone,
+      "phone_verified_at" timestamp with time zone,
+      "email_verified_at" timestamp with time zone,
+      "otp_code" varchar(10),
+      "otp_expires_at" timestamp with time zone,
+      "refresh_token" text,
+      "accepted_terms" boolean DEFAULT false NOT NULL,
+      "terms_version" varchar(20),
+      "terms_accepted_at" timestamp with time zone,
+      "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+      "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+      CONSTRAINT "users_phone_unique" UNIQUE("phone")
+    );
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_users_phone" ON "users" ("phone");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_users_role" ON "users" ("role");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_users_created_at" ON "users" ("created_at");`);
+}
+
+/** Creates the `sessions` table if it does not exist (idempotent). */
+async function ensureSessionsTable(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "sessions" (
+      "id" text PRIMARY KEY NOT NULL,
+      "user_id" text NOT NULL,
+      "token_hash" varchar(64) NOT NULL,
+      "expires_at" timestamp with time zone NOT NULL,
+      "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+      "last_used_at" timestamp with time zone DEFAULT now() NOT NULL,
+      "revoked_at" timestamp with time zone,
+      "ip_address" varchar(50),
+      "user_agent" text
+    );
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "idx_sessions_token_hash_unique" ON "sessions" ("token_hash");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_sessions_user_id" ON "sessions" ("user_id");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_sessions_expires_at" ON "sessions" ("expires_at");`);
+  // FK is best-effort: the auth flow works regardless; it only adds cascade deletes.
+  await db.execute(sql`ALTER TABLE "sessions" DROP CONSTRAINT IF EXISTS "sessions_user_id_users_id_fk"`);
+  await db.execute(sql`ALTER TABLE "sessions" ADD CONSTRAINT "sessions_user_id_users_id_fk"
+    FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade`);
+}
+
+/** Adds the terms columns when the users table pre-exists without them. */
+async function ensureTermsColumns(): Promise<void> {
+  await db.execute(
+    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "accepted_terms" boolean DEFAULT false NOT NULL`
+  );
+  await db.execute(
+    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "terms_version" varchar(20)`
+  );
+  await db.execute(
+    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "terms_accepted_at" timestamp with time zone`
+  );
+}
+
+/** Creates the `agent_audit_logs` table if it does not exist (idempotent). */
+async function ensureAgentAuditLogsTable(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "agent_audit_logs" (
+      "id" text PRIMARY KEY NOT NULL,
+      "action_type" varchar(50) NOT NULL,
+      "user_id" text,
+      "entity_type" varchar(50),
+      "entity_id" text,
+      "input_summary" text NOT NULL,
+      "output_summary" text NOT NULL,
+      "reasoning" text,
+      "confidence_score" integer DEFAULT 90 NOT NULL,
+      "status" varchar(30) DEFAULT 'auto_executed' NOT NULL,
+      "reviewed_by" text,
+      "review_note" text,
+      "metadata" jsonb DEFAULT '{}'::jsonb,
+      "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+      "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+    );
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_agent_audit_action_type" ON "agent_audit_logs" ("action_type");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_agent_audit_status" ON "agent_audit_logs" ("status");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_agent_audit_created_at" ON "agent_audit_logs" ("created_at");`);
+}
+
+async function applyAuthSchema(): Promise<void> {
+  // Order matters: the enum must exist before the users table references it.
+  await ensureUserRoleEnum();
+  await ensureUsersTable();
+  await ensureSessionsTable();
+  await ensureTermsColumns();
+  await ensureAgentAuditLogsTable();
+}
+
+/**
+ * Ensures the auth-critical schema exists and has the columns the auth flow
+ * reads/writes. Cached per instance; retried on the next request if it ever
+ * fails. Never throws.
+ */
+export async function ensureAuthSchema(): Promise<void> {
+  if (!ensured) {
+    ensured = applyAuthSchema().catch((err) => {
+      // Allow a retry on the next request instead of caching the failure.
+      ensured = null;
+      console.error(
+        "[auth-schema] self-heal failed:",
+        err instanceof Error ? err.message : err
+      );
+    });
+  }
+  await ensured;
+}

@@ -2,12 +2,13 @@
 
 import { useState, useEffect, useRef, use } from "react";
 import Link from "next/link";
-import { ArrowRight, Send, Headphones, User as UserIcon } from "lucide-react";
+import { ArrowRight, Send, Headphones, User as UserIcon, MessageSquare, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { showToast } from "@/components/ui/Toast";
+import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { formatJalaliDateTime, formatRelativeTime } from "@/core/utils/jalali";
+import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 interface TicketMessage {
   id: string;
@@ -39,12 +40,12 @@ const statusMap: Record<string, { label: string; variant: Variant }> = {
 };
 
 const categoryLabels: Record<string, string> = {
-  technical: "فنی",
-  financial: "مالی",
-  dispute: "شکایت",
-  verification: "احراز هویت",
-  support: "پشتیبانی",
-  other: "سایر",
+  technical: "پشتیبانی فنی",
+  financial: "امور مالی و صندوق امانت",
+  dispute: "داوری و حل اختلاف",
+  verification: "احراز هویت و مدارک",
+  support: "پشتیبانی عمومی",
+  other: "سایر موارد",
 };
 
 export default function TicketDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -72,6 +73,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
   const send = async () => {
     if (!reply.trim() || !ticket) return;
     setSending(true);
+    playClickTick();
 
     const optimistic: TicketMessage = {
       id: `tmp_${Date.now()}`,
@@ -90,7 +92,11 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
         body: JSON.stringify({ content: optimistic.content }),
       });
       const data = await res.json();
-      if (!res.ok) showToast("error", data.message || "خطا در ارسال پیام");
+      if (!res.ok) {
+        showToast("error", data.message || "خطا در ارسال پیام");
+      } else {
+        playSuccessChime();
+      }
     } catch {
       showToast("error", "خطا در ارتباط با سرور");
     } finally {
@@ -100,20 +106,19 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-bg p-6 max-w-3xl mx-auto space-y-4">
-        <Skeleton className="h-28 w-full rounded-3xl" />
-        <Skeleton className="h-72 w-full rounded-3xl" />
+      <div className="min-h-screen bg-[#050507] p-6 max-w-3xl mx-auto flex items-center justify-center text-xs text-zinc-400">
+        در حال بارگذاری گفتگو و جزئیات تیکت...
       </div>
     );
   }
 
   if (!ticket) {
     return (
-      <div className="min-h-screen bg-bg flex items-center justify-center flex-col gap-4">
-        <span className="text-6xl">🎫</span>
-        <p className="text-text-secondary">تیکت یافت نشد</p>
+      <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center flex-col gap-4">
+        <span className="text-5xl">🎫</span>
+        <p className="text-zinc-400">تیکت مورد نظر یافت نشد</p>
         <Link href="/support">
-          <Button>بازگشت به پشتیبانی</Button>
+          <Button variant="outline" className="border-zinc-800 text-xs">بازگشت به پشتیبانی</Button>
         </Link>
       </div>
     );
@@ -123,61 +128,65 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
   const isClosed = ticket.status === "closed";
 
   return (
-    <div className="min-h-screen bg-bg">
-      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
+      <ToastContainer />
+      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/support" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-            <ArrowRight size={18} />
-            بازگشت
+          <Link href="/support" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به مرکز پشتیبانی</span>
           </Link>
-          <h1 className="font-bold text-sm font-mono">{ticket.id}</h1>
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <MessageSquare size={16} className="text-blue-400" />
+            <span>پیگیری پرونده تیکت</span>
+          </div>
           <div className="w-16" />
         </div>
       </header>
 
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
         {/* Ticket header */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
-          <div className="flex items-center gap-2 flex-wrap mb-3">
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8">
+          <div className="flex items-center gap-2 flex-wrap mb-3 text-xs">
             <Badge variant={status.variant}>{status.label}</Badge>
             <Badge variant="default">{categoryLabels[ticket.category] || ticket.category}</Badge>
           </div>
-          <h2 className="text-xl font-bold mb-2">{ticket.subject}</h2>
-          <p className="text-sm text-text-secondary leading-relaxed">{ticket.description}</p>
-          <p className="text-xs text-text-faint mt-4">
-            ایجاد شده در {formatJalaliDateTime(ticket.createdAt)}
+          <h2 className="text-xl font-bold text-white mb-2">{ticket.subject}</h2>
+          <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">{ticket.description}</p>
+          <p className="text-[11px] text-zinc-500 mt-4">
+            ثبت شده در تاریخ {formatJalaliDateTime(ticket.createdAt)}
           </p>
         </div>
 
         {/* Conversation */}
-        <div className="bg-surface border border-border rounded-3xl p-5 space-y-4">
-          <h3 className="font-bold text-sm text-text-secondary mb-2">گفتگو</h3>
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 sm:p-6 space-y-4">
+          <h3 className="font-bold text-sm text-zinc-200 mb-2">تاریخچه پاسخ‌ها و مکاتبه</h3>
 
           {ticket.messages.map((msg) => {
             const isSupport = msg.senderRole === "support";
             return (
               <div key={msg.id} className={`flex gap-3 ${isSupport ? "" : "flex-row-reverse"}`}>
                 <div
-                  className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
-                    isSupport ? "bg-accent/15 text-accent" : "bg-success/15 text-success"
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                    isSupport ? "bg-blue-500/15 border-blue-500/30 text-blue-400" : "bg-emerald-500/15 border-emerald-500/30 text-emerald-400"
                   }`}
                 >
                   {isSupport ? <Headphones size={16} /> : <UserIcon size={16} />}
                 </div>
 
-                <div className={`max-w-[78%] ${isSupport ? "" : "text-left"}`}>
+                <div className={`max-w-[80%] ${isSupport ? "" : "text-left"}`}>
                   <div
-                    className={`rounded-2xl px-4 py-3 ${
+                    className={`rounded-2xl px-4 py-3 text-xs sm:text-[13px] leading-relaxed ${
                       isSupport
-                        ? "bg-bg border border-border rounded-tr-md"
-                        : "bg-accent text-white rounded-tl-md"
+                        ? "bg-zinc-950 border border-zinc-800 text-zinc-200 rounded-tr-md text-right"
+                        : "bg-blue-600 text-white rounded-tl-md text-right"
                     }`}
                   >
-                    <p className="text-sm leading-relaxed text-right">{msg.content}</p>
+                    <p className="whitespace-pre-line">{msg.content}</p>
                   </div>
-                  <div className="flex items-center gap-2 mt-1 px-1">
-                    <span className="text-[10px] text-text-muted">{msg.senderName}</span>
-                    <span className="text-[10px] text-text-faint">{formatRelativeTime(msg.createdAt)}</span>
+                  <div className="flex items-center gap-2 mt-1 px-1 justify-start">
+                    <span className="text-[10px] text-zinc-400 font-bold">{msg.senderName}</span>
+                    <span className="text-[10px] text-zinc-500">{formatRelativeTime(msg.createdAt)}</span>
                   </div>
                 </div>
               </div>
@@ -188,11 +197,11 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
 
         {/* Reply */}
         {isClosed ? (
-          <div className="bg-surface border border-border rounded-3xl p-5 text-center text-sm text-text-muted">
-            این تیکت بسته شده است. برای موضوع جدید، تیکت تازه ایجاد کنید.
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 text-center text-xs text-zinc-400">
+            این تیکت مختومه اعلام شده است. برای موضوع جدید، تیکت تازه ایجاد فرمایید.
           </div>
         ) : (
-          <div className="bg-surface border border-border rounded-3xl p-5">
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5">
             <div className="flex items-end gap-2">
               <textarea
                 value={reply}
@@ -205,11 +214,11 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
                 }}
                 rows={2}
                 placeholder="پاسخ خود را بنویسید..."
-                className="flex-1 bg-bg border border-border rounded-xl px-4 py-3 text-sm outline-none
-                  focus:border-accent focus:ring-2 focus:ring-accent/20 resize-none transition-all"
+                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white outline-none
+                  focus:border-blue-500 resize-none transition-all"
               />
-              <Button onClick={send} loading={sending} disabled={!reply.trim()} size="lg">
-                <Send size={16} />
+              <Button onClick={send} loading={sending} disabled={!reply.trim()} size="lg" className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-2xl">
+                <Send size={15} />
               </Button>
             </div>
           </div>

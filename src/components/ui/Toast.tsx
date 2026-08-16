@@ -12,10 +12,19 @@ interface ToastData {
   duration?: number;
 }
 
-let addToastFn: ((toast: Omit<ToastData, "id">) => void) | null = null;
+// Registry of mounted ToastContainers. Historically this was a single
+// nullable function — but several pages render their own <ToastContainer />
+// in addition to the root layout's. When such a page unmounted it nulled the
+// shared handler, and every later showToast() call was silently swallowed
+// (the login page showed "no reaction" on errors because of this).
+// A registration stack keeps the newest mounted container active and falls
+// back to the previous one when it unmounts.
+type AddToast = (toast: Omit<ToastData, "id">) => void;
+const toastHandlers: AddToast[] = [];
 
 export function showToast(type: ToastType, message: string, duration = 4000) {
-  addToastFn?.({ type, message, duration });
+  const handler = toastHandlers[toastHandlers.length - 1];
+  handler?.({ type, message, duration });
 }
 
 const icons: Record<ToastType, typeof CheckCircle> = {
@@ -52,9 +61,10 @@ export function ToastContainer() {
   }, []);
 
   useEffect(() => {
-    addToastFn = addToast;
+    toastHandlers.push(addToast);
     return () => {
-      addToastFn = null;
+      const idx = toastHandlers.indexOf(addToast);
+      if (idx !== -1) toastHandlers.splice(idx, 1);
     };
   }, [addToast]);
 

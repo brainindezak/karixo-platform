@@ -9,6 +9,7 @@ import {
   boolean,
   timestamp,
   jsonb,
+  date,
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
@@ -31,6 +32,11 @@ export const verificationStatusEnum = pgEnum("verification_status", [
   "pending",
   "approved",
   "rejected",
+  "under_review",
+  "verified",
+  "expired",
+  "suspended",
+  "not_started",
 ]);
 
 export const requestStatusEnum = pgEnum("request_status", [
@@ -121,6 +127,83 @@ export const notificationTypeEnum = pgEnum("notification_type", [
   "system",
 ]);
 
+// ─── BOOKING ENUMS ──────────────────────────────────────────────────────────
+export const bookingStatusEnum = pgEnum("booking_status", [
+  "pending",
+  "confirmed",
+  "payment_pending",
+  "paid",
+  "in_progress",
+  "completed",
+  "cancelled",
+  "rejected",
+  "expired",
+  "disputed",
+  "no_show",
+]);
+
+export const bookingTypeEnum = pgEnum("booking_type", [
+  "direct",
+  "approval_required",
+  "no_booking",
+]);
+
+export const dayOfWeekEnum = pgEnum("day_of_week", [
+  "saturday",
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+]);
+
+export const bookingServiceCategoryEnum = pgEnum("booking_service_category", [
+  "appointment",
+  "consultation",
+  "inspection",
+  "project_meeting",
+  "no_booking",
+]);
+
+export const bookingModeEnum = pgEnum("booking_mode", [
+  "direct_booking",
+  "approval_required",
+  "consultation_only",
+  "disabled",
+]);
+
+export const verificationLevelEnum = pgEnum("verification_level", [
+  "BASIC",
+  "VERIFIED",
+  "PROFESSIONALLY_VERIFIED",
+  "TRUSTED",
+]);
+
+export const trustLevelEnum = pgEnum("trust_level", [
+  "NEW",
+  "NORMAL",
+  "RELIABLE",
+  "TRUSTED",
+  "LIMITED",
+  "SUSPENDED",
+]);
+
+export const appealStatusEnum = pgEnum("appeal_status", [
+  "PENDING",
+  "UNDER_REVIEW",
+  "APPROVED",
+  "REJECTED",
+]);
+
+export const disputeFaultEnum = pgEnum("dispute_fault", [
+  "customer_fault",
+  "specialist_fault",
+  "mutual",
+  "no_fault",
+  "unresolved",
+]);
+
 // ─── USERS TABLE ────────────────────────────────────────────────────────────
 
 export const users = pgTable(
@@ -142,6 +225,10 @@ export const users = pgTable(
     otpCode: varchar("otp_code", { length: 10 }),
     otpExpiresAt: timestamp("otp_expires_at", { withTimezone: true }),
     refreshToken: text("refresh_token"),
+    // ── Terms & Conditions acceptance (tracked per user, versioned) ──────
+    acceptedTerms: boolean("accepted_terms").notNull().default(false),
+    termsVersion: varchar("terms_version", { length: 20 }),
+    termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -225,6 +312,14 @@ export const specialistProfiles = pgTable("specialist_profiles", {
     .default([]),
   // Derived trust score (0-100), recomputed server-side on profile updates.
   trustScore: integer("trust_score").notNull().default(0),
+  verificationLevel: verificationLevelEnum("verification_level").notNull().default("BASIC"),
+  verificationLevelUpdatedAt: timestamp("verification_level_updated_at", { withTimezone: true }),
+  profileCompletionScore: integer("profile_completion_score").notNull().default(0),
+  accountAgeDays: integer("account_age_days").notNull().default(0),
+  lastVerificationAt: timestamp("last_verification_at", { withTimezone: true }),
+  trustLevel: trustLevelEnum("trust_level").notNull().default("NEW"),
+  trustScoreUpdatedAt: timestamp("trust_score_updated_at", { withTimezone: true }),
+  trustFactors: jsonb("trust_factors").$type<Record<string, any>>().default({}),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -364,6 +459,10 @@ export const requests = pgTable("requests", {
   isUrgent: boolean("is_urgent").notNull().default(false),
   offerCount: integer("offer_count").notNull().default(0),
   expiresAt: timestamp("expires_at", { withTimezone: true }),
+  // ── Service completion (specialist primary actor) ──────────────────────
+  completionNote: text("completion_note"),
+  completionEvidence: jsonb("completion_evidence").$type<string[]>().notNull().default([]),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -422,6 +521,9 @@ export const conversations = pgTable(
   {
     id: text("id").primaryKey(),
     requestId: text("request_id").references(() => requests.id, {
+      onDelete: "set null",
+    }),
+    bookingId: text("booking_id").references(() => bookings.id, {
       onDelete: "set null",
     }),
     // The two participants, resolved from the request lifecycle:
@@ -890,6 +992,11 @@ export const reviews = pgTable(
       .references(() => specialistProfiles.id),
     rating: integer("rating").notNull(), // 1-5
     comment: text("comment"),
+    bookingId: text("booking_id").references(() => bookings.id, { onDelete: "set null" }),
+    isVerified: boolean("is_verified").notNull().default(false),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    transactionId: uuid("transaction_id").references(() => transactions.id, { onDelete: "set null" }),
+    serviceId: text("service_id").references(() => services.id, { onDelete: "set null" }),
     isReported: boolean("is_reported").notNull().default(false),
     reportReason: text("report_reason"),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -914,12 +1021,16 @@ export const verificationDocuments = pgTable("verification_documents", {
   specialistId: text("specialist_id")
     .notNull()
     .references(() => specialistProfiles.id, { onDelete: "cascade" }),
-  documentType: varchar("document_type", { length: 50 }).notNull(), // national_card, license, certificate, selfie
+  documentType: varchar("document_type", { length: 50 }).notNull(), // national_card, license, certificate, selfie, business, portfolio, etc
   fileUrl: text("file_url").notNull(),
   status: verificationStatusEnum("status").notNull().default("pending"),
   reviewedBy: text("reviewed_by").references(() => users.id),
   reviewNote: text("review_note"),
   reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  rejectionReason: text("rejection_reason"),
+  metadata: jsonb("metadata").$type<Record<string, any>>().default({}),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -984,6 +1095,9 @@ export const disputes = pgTable("disputes", {
   decidedBy: text("decided_by").references(() => users.id),
   decidedAt: timestamp("decided_at", { withTimezone: true }),
   resolution: varchar("resolution", { length: 50 }), // release_payment, refund_client, penalize_specialist, close
+  faultType: disputeFaultEnum("fault_type"),
+  trustImpactCustomer: integer("trust_impact_customer").notNull().default(0),
+  trustImpactSpecialist: integer("trust_impact_specialist").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -1128,6 +1242,361 @@ export const auditLogs = pgTable("audit_logs", {
     .notNull()
     .defaultNow(),
 });
+
+
+// ─── BOOKING SYSTEM — SMART RESERVATION INFRASTRUCTURE ─────────────────────
+// Optional appointment system, fully integrated with existing marketplace.
+// No existing table is altered, only new tables are added.
+
+export const bookingSettings = pgTable("booking_settings", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  specialistId: text("specialist_id")
+    .notNull()
+    .unique()
+    .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  isBookingEnabled: boolean("is_booking_enabled").notNull().default(false),
+  workingDays: jsonb("working_days").$type<string[]>().notNull().default(["saturday","sunday","monday","tuesday","wednesday"]),
+  startTime: varchar("start_time", { length: 5 }).notNull().default("09:00"),
+  endTime: varchar("end_time", { length: 5 }).notNull().default("18:00"),
+  slotDurationMinutes: integer("slot_duration_minutes").notNull().default(60),
+  breakDurationMinutes: integer("break_duration_minutes").notNull().default(0),
+  bufferMinutes: integer("buffer_minutes").notNull().default(15),
+  dailyCapacity: integer("daily_capacity").notNull().default(8),
+  minAdvanceHours: integer("min_advance_hours").notNull().default(12),
+  maxAdvanceDays: integer("max_advance_days").notNull().default(30),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("idx_booking_settings_specialist_id").on(table.specialistId),
+]);
+
+export const availabilityRules = pgTable("availability_rules", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  specialistId: text("specialist_id")
+    .notNull()
+    .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  dayOfWeek: dayOfWeekEnum("day_of_week").notNull(),
+  startTime: varchar("start_time", { length: 5 }).notNull(),
+  endTime: varchar("end_time", { length: 5 }).notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("idx_availability_rules_specialist_id").on(table.specialistId),
+  uniqueIndex("idx_availability_rules_specialist_day_unique").on(table.specialistId, table.dayOfWeek),
+]);
+
+export const availabilityExceptions = pgTable("availability_exceptions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  specialistId: text("specialist_id")
+    .notNull()
+    .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  exceptionDate: date("exception_date").notNull(),
+  isClosed: boolean("is_closed").notNull().default(true),
+  customStart: varchar("custom_start", { length: 5 }),
+  customEnd: varchar("custom_end", { length: 5 }),
+  reason: varchar("reason", { length: 200 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("idx_availability_exceptions_specialist_id").on(table.specialistId),
+  uniqueIndex("idx_availability_exceptions_specialist_date_unique").on(table.specialistId, table.exceptionDate),
+]);
+
+export const serviceBookingConfigs = pgTable("service_booking_configs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  specialistId: text("specialist_id")
+    .notNull()
+    .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  serviceId: text("service_id")
+    .notNull()
+    .references(() => services.id, { onDelete: "cascade" }),
+  bookingType: bookingTypeEnum("booking_type").notNull().default("no_booking"),
+  // ── Phase 4 & 5 ───────────────────────────────────────────────────────
+  serviceCategory: bookingServiceCategoryEnum("service_category").notNull().default("appointment"),
+  bookingMode: bookingModeEnum("booking_mode").notNull().default("direct_booking"),
+  // ── Deposit System (Phase 2) ───────────────────────────────────────
+  isDepositRequired: boolean("is_deposit_required").notNull().default(false),
+  depositPercentage: integer("deposit_percentage").notNull().default(0),
+  depositAmount: decimal("deposit_amount", { precision: 15, scale: 2 }).notNull().default("0"),
+  durationMinutes: integer("duration_minutes"),
+  priceOverride: decimal("price_override", { precision: 15, scale: 2 }),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("idx_service_booking_configs_specialist_service_unique").on(table.specialistId, table.serviceId),
+  index("idx_service_booking_configs_specialist_id").on(table.specialistId),
+]);
+
+export const bookings = pgTable("bookings", {
+  id: text("id").primaryKey(), // bk_xxx
+  specialistId: text("specialist_id")
+    .notNull()
+    .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  clientId: text("client_id")
+    .notNull()
+    .references(() => clientProfiles.id, { onDelete: "cascade" }),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  serviceId: text("service_id")
+    .notNull()
+    .references(() => services.id),
+  requestId: text("request_id").references(() => requests.id, { onDelete: "set null" }),
+  offerId: text("offer_id").references(() => offers.id, { onDelete: "set null" }),
+  transactionId: uuid("transaction_id").references(() => transactions.id, { onDelete: "set null" }),
+  bookingDate: date("booking_date").notNull(),
+  startTime: varchar("start_time", { length: 5 }).notNull(),
+  endTime: varchar("end_time", { length: 5 }).notNull(),
+  status: bookingStatusEnum("status").notNull().default("pending"),
+  bookingType: bookingTypeEnum("booking_type").notNull().default("direct"),
+  price: decimal("price", { precision: 15, scale: 2 }).notNull(),
+  commissionAmount: decimal("commission_amount", { precision: 15, scale: 2 }).notNull().default("0"),
+  settlementAmount: decimal("settlement_amount", { precision: 15, scale: 2 }).notNull().default("0"),
+  cancellationReason: text("cancellation_reason"),
+  clientNotes: text("client_notes"),
+  specialistNotes: text("specialist_notes"),
+  paymentId: text("payment_id").references(() => payments.id, { onDelete: "set null" }),
+  escrowId: uuid("escrow_id").references(() => escrows.id, { onDelete: "set null" }),
+  isPaid: boolean("is_paid").notNull().default(false),
+  // ── Secure Escrow & Trust ─────────────────────────────────────────────
+  confirmationDeadline: timestamp("confirmation_deadline", { withTimezone: true }),
+  autoReleaseAt: timestamp("auto_release_at", { withTimezone: true }),
+  customerConfirmedAt: timestamp("customer_confirmed_at", { withTimezone: true }),
+  // ── Proof of Service ──────────────────────────────────────────────────
+  checkInAt: timestamp("check_in_at", { withTimezone: true }),
+  checkInLocation: jsonb("check_in_location").$type<{ lat: number; lng: number; address?: string } | null>(),
+  qrCode: varchar("qr_code", { length: 100 }),
+  // ── Booking Types (Phase 4 & 5) ───────────────────────────────────────
+  serviceCategory: bookingServiceCategoryEnum("service_category").notNull().default("appointment"),
+  bookingMode: bookingModeEnum("booking_mode").notNull().default("direct_booking"),
+  // ── Deposit System (Phase 2 Trust & Safety) ───────────────────────────
+  depositAmount: decimal("deposit_amount", { precision: 15, scale: 2 }).notNull().default("0"),
+  depositPaid: boolean("deposit_paid").notNull().default(false),
+  depositPaidAt: timestamp("deposit_paid_at", { withTimezone: true }),
+  remainingAmount: decimal("remaining_amount", { precision: 15, scale: 2 }).notNull().default("0"),
+  isDepositRequired: boolean("is_deposit_required").notNull().default(false),
+  // ── Risk Engine (Phase 5) ─────────────────────────────────────────────
+  riskLevel: varchar("risk_level", { length: 10 }).notNull().default("LOW"),
+  riskScore: integer("risk_score").notNull().default(0),
+  riskReasons: jsonb("risk_reasons").$type<string[]>().notNull().default([]),
+  // ── Original timestamps ───────────────────────────────────────────────
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("idx_bookings_specialist_id").on(table.specialistId),
+  index("idx_bookings_client_id").on(table.clientId),
+  index("idx_bookings_service_id").on(table.serviceId),
+  index("idx_bookings_date").on(table.bookingDate),
+  index("idx_bookings_status").on(table.status),
+  // Prevent double booking at DB level: one active booking per specialist per date+startTime
+  uniqueIndex("idx_bookings_no_double_booking")
+    .on(table.specialistId, table.bookingDate, table.startTime)
+    .where(sql`${table.status} NOT IN ('cancelled','rejected','expired')`),
+]);
+
+export const bookingEvents = pgTable("booking_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  bookingId: text("booking_id")
+    .notNull()
+    .references(() => bookings.id, { onDelete: "cascade" }),
+  actorId: text("actor_id").references(() => users.id, { onDelete: "set null" }),
+  actorRole: varchar("actor_role", { length: 20 }),
+  fromStatus: bookingStatusEnum("from_status"),
+  toStatus: bookingStatusEnum("to_status").notNull(),
+  action: varchar("action", { length: 50 }).notNull(),
+  description: text("description"),
+  metadata: jsonb("metadata").$type<Record<string, any>>().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("idx_booking_events_booking_id").on(table.bookingId),
+  index("idx_booking_events_created_at").on(table.createdAt),
+]);
+
+export const cancellationPolicies = pgTable("cancellation_policies", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  specialistId: text("specialist_id").references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  hoursBefore: integer("hours_before").notNull(),
+  feePercentage: decimal("fee_percentage", { precision: 5, scale: 2 }).notNull().default("0"),
+  description: varchar("description", { length: 200 }),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const specialistBookingStats = pgTable("specialist_booking_stats", {
+  id: text("id").primaryKey(), // same as specialistId
+  specialistId: text("specialist_id")
+    .notNull()
+    .unique()
+    .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  totalBookings: integer("total_bookings").notNull().default(0),
+  completedBookings: integer("completed_bookings").notNull().default(0),
+  cancelledBySpecialist: integer("cancelled_by_specialist").notNull().default(0),
+  cancelledByClient: integer("cancelled_by_client").notNull().default(0),
+  noShowCount: integer("no_show_count").notNull().default(0),
+  delayedStartCount: integer("delayed_start_count").notNull().default(0),
+  avgResponseMinutes: integer("avg_response_minutes").notNull().default(0),
+  avgRating: decimal("avg_rating", { precision: 3, scale: 2 }).notNull().default("0"),
+  totalReviews: integer("total_reviews").notNull().default(0),
+  bookingReliabilityScore: integer("booking_reliability_score").notNull().default(100),
+  trustLevel: varchar("trust_level", { length: 20 }).notNull().default("normal"),
+  customerCancellationScore: integer("customer_cancellation_score").notNull().default(0),
+  activeBookingsCount: integer("active_bookings_count").notNull().default(0),
+  lastBookingAt: timestamp("last_booking_at", { withTimezone: true }),
+  disputeCount: integer("dispute_count").notNull().default(0),
+  lastNoShowAt: timestamp("last_no_show_at", { withTimezone: true }),
+  isBookingLimited: boolean("is_booking_limited").notNull().default(false),
+  isBookingDisabled: boolean("is_booking_disabled").notNull().default(false),
+  limitedReason: varchar("limited_reason", { length: 200 }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+
+
+// ─── CUSTOMER BOOKING STATS — Phase 4 Customer Reliability ─────────────────
+export const customerBookingStats = pgTable("customer_booking_stats", {
+  id: text("id").primaryKey(),
+  clientId: text("client_id").notNull().unique().references(() => clientProfiles.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  totalBookings: integer("total_bookings").notNull().default(0),
+  completedBookings: integer("completed_bookings").notNull().default(0),
+  cancelledByCustomer: integer("cancelled_by_customer").notNull().default(0),
+  noShowCount: integer("no_show_count").notNull().default(0),
+  fakeBookingsCount: integer("fake_bookings_count").notNull().default(0),
+  totalSpent: decimal("total_spent", { precision: 15, scale: 2 }).notNull().default("0"),
+  avgRating: decimal("avg_rating", { precision: 3, scale: 2 }).notNull().default("0"),
+  reliabilityScore: integer("reliability_score").notNull().default(100),
+  trustLevel: varchar("trust_level", { length: 20 }).notNull().default("normal"),
+  activeBookingsCount: integer("active_bookings_count").notNull().default(0),
+  isLimited: boolean("is_limited").notNull().default(false),
+  isBlocked: boolean("is_blocked").notNull().default(false),
+  limitedReason: varchar("limited_reason", { length: 200 }),
+  lastBookingAt: timestamp("last_booking_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("idx_customer_booking_stats_client_id").on(table.clientId),
+  index("idx_customer_booking_stats_user_id").on(table.userId),
+]);
+
+// ─── CHAT SECURITY LOGS — Phase 3 Anti Circumvention ───────────────────────
+export const chatSecurityLogs = pgTable("chat_security_logs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  conversationId: text("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),
+  bookingId: text("booking_id").references(() => bookings.id, { onDelete: "set null" }),
+  requestId: text("request_id").references(() => requests.id, { onDelete: "set null" }),
+  senderId: text("sender_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  messageContent: text("message_content").notNull(),
+  detectedType: varchar("detected_type", { length: 50 }).notNull(),
+  detectedValue: varchar("detected_value", { length: 500 }),
+  riskLevel: varchar("risk_level", { length: 10 }).notNull().default("MEDIUM"),
+  actionTaken: varchar("action_taken", { length: 20 }).notNull().default("flag"),
+  isBeforeContract: boolean("is_before_contract").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("idx_chat_security_logs_conversation_id").on(table.conversationId),
+  index("idx_chat_security_logs_sender_id").on(table.senderId),
+  index("idx_chat_security_logs_detected_type").on(table.detectedType),
+]);
+
+// ─── BOOKING RISK ASSESSMENTS — Phase 5 Risk Engine ────────────────────────
+export const bookingRiskAssessments = pgTable("booking_risk_assessments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  bookingId: text("booking_id").notNull().references(() => bookings.id, { onDelete: "cascade" }),
+  specialistId: text("specialist_id").notNull().references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  clientId: text("client_id").notNull().references(() => clientProfiles.id, { onDelete: "cascade" }),
+  customerRiskScore: integer("customer_risk_score").notNull(),
+  specialistRiskScore: integer("specialist_risk_score").notNull(),
+  overallRiskLevel: varchar("overall_risk_level", { length: 10 }).notNull(),
+  customerReasons: jsonb("customer_reasons").$type<string[]>().notNull().default([]),
+  specialistReasons: jsonb("specialist_reasons").$type<string[]>().notNull().default([]),
+  actionTaken: varchar("action_taken", { length: 20 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("idx_booking_risk_assessments_booking_id").on(table.bookingId),
+]);
+
+// ─── SPECIALIST TRUST BADGES — Phase 6 Badge Integration ────────────────────
+export const specialistTrustBadges = pgTable("specialist_trust_badges", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  specialistId: text("specialist_id").notNull().references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  badgeType: varchar("badge_type", { length: 50 }).notNull(),
+  badgeLabel: varchar("badge_label", { length: 100 }).notNull(),
+  badgeLabelFa: varchar("badge_label_fa", { length: 100 }).notNull(),
+  isEarned: boolean("is_earned").notNull().default(false),
+  earnedAt: timestamp("earned_at", { withTimezone: true }),
+  metadata: jsonb("metadata").$type<Record<string, any>>().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("idx_specialist_trust_badges_specialist_id_badge_type_unique").on(table.specialistId, table.badgeType),
+  index("idx_specialist_trust_badges_specialist_id").on(table.specialistId),
+]);
+
+
+
+// ─── VERIFICATION EVENTS — Audit log for verification status changes ───────
+export const verificationEvents = pgTable("verification_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  specialistId: text("specialist_id").notNull().references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  actorId: text("actor_id").references(() => users.id, { onDelete: "set null" }),
+  actorRole: varchar("actor_role", { length: 20 }),
+  fromStatus: verificationStatusEnum("from_status"),
+  toStatus: verificationStatusEnum("to_status").notNull(),
+  fromLevel: verificationLevelEnum("from_level"),
+  toLevel: verificationLevelEnum("to_level"),
+  reason: text("reason"),
+  metadata: jsonb("metadata").$type<Record<string, any>>().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("idx_verification_events_specialist_id").on(table.specialistId),
+  index("idx_verification_events_created_at").on(table.createdAt),
+]);
+
+// ─── REPUTATION EVENTS — Immutable timeline ─────────────────────────────────
+export const reputationEvents = pgTable("reputation_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  specialistId: text("specialist_id").notNull().references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+  eventType: varchar("event_type", { length: 50 }).notNull(),
+  title: varchar("title", { length: 200 }).notNull(),
+  titleFa: varchar("title_fa", { length: 200 }).notNull(),
+  description: text("description"),
+  descriptionFa: text("description_fa"),
+  relatedId: text("related_id"),
+  relatedType: varchar("related_type", { length: 50 }),
+  isPublic: boolean("is_public").notNull().default(true),
+  metadata: jsonb("metadata").$type<Record<string, any>>().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("idx_reputation_events_specialist_id").on(table.specialistId),
+  index("idx_reputation_events_created_at").on(table.createdAt),
+  index("idx_reputation_events_event_type").on(table.eventType),
+]);
+
+// ─── APPEALS — Trust Appeal System ─────────────────────────────────────────
+export const appeals = pgTable("appeals", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  specialistId: text("specialist_id").references(() => specialistProfiles.id, { onDelete: "set null" }),
+  clientId: text("client_id").references(() => clientProfiles.id, { onDelete: "set null" }),
+  relatedId: text("related_id").notNull(),
+  relatedType: varchar("related_type", { length: 50 }).notNull(),
+  reason: text("reason").notNull(),
+  evidence: jsonb("evidence").$type<string[]>().notNull().default([]),
+  status: appealStatusEnum("status").notNull().default("PENDING"),
+  reviewedBy: text("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+  resolution: text("resolution"),
+  resolutionReason: text("resolution_reason"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("idx_appeals_user_id").on(table.userId),
+  index("idx_appeals_status").on(table.status),
+  index("idx_appeals_related_id").on(table.relatedId),
+]);
+
 
 // ─── RELATIONS ──────────────────────────────────────────────────────────────
 
@@ -1663,3 +2132,44 @@ export const staffNotificationsRelations = relations(
     }),
   })
 );
+
+// ─── KARIXO AUTONOMOUS AGENT AUDIT & DECISION LOGS ──────────────────────────
+// Full oversight log for all AI decisions: semantic search, matchmaking,
+// automated operations, 24/7 support replies, and security/fraud flags.
+
+export const agentAuditLogs = pgTable(
+  "agent_audit_logs",
+  {
+    id: text("id").primaryKey(),
+    actionType: varchar("action_type", { length: 50 }).notNull(), // smart_search, matchmaking, support_chat, fraud_guard, auto_operation
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    entityType: varchar("entity_type", { length: 50 }), // request, specialist, conversation, escrow
+    entityId: text("entity_id"),
+    inputSummary: text("input_summary").notNull(),
+    outputSummary: text("output_summary").notNull(),
+    reasoning: text("reasoning"),
+    confidenceScore: integer("confidence_score").notNull().default(90), // 0 to 100
+    status: varchar("status", { length: 30 }).notNull().default("auto_executed"), // auto_executed, flagged_for_review, approved, overridden, rejected
+    reviewedBy: text("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewNote: text("review_note"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_agent_audit_action_type").on(table.actionType),
+    index("idx_agent_audit_status").on(table.status),
+    index("idx_agent_audit_created_at").on(table.createdAt),
+  ]
+);
+
+export const agentAuditLogsRelations = relations(agentAuditLogs, ({ one }) => ({
+  user: one(users, {
+    fields: [agentAuditLogs.userId],
+    references: [users.id],
+  }),
+  reviewer: one(users, {
+    fields: [agentAuditLogs.reviewedBy],
+    references: [users.id],
+  }),
+}));

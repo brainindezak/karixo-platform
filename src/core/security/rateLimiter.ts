@@ -3,9 +3,20 @@
 
 interface WindowEntry {
   timestamps: number[];
+  lastAccessed: number;
 }
 
 const buckets = new Map<string, WindowEntry>();
+let operationCount = 0;
+
+function pruneExpiredBuckets(now: number): void {
+  const maxAge = 600_000; // 10 minutes
+  for (const [key, entry] of buckets.entries()) {
+    if (now - entry.lastAccessed > maxAge || entry.timestamps.length === 0) {
+      buckets.delete(key);
+    }
+  }
+}
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -25,7 +36,13 @@ export function checkRateLimit(
   windowMs: number
 ): RateLimitResult {
   const now = Date.now();
-  const entry = buckets.get(key) || { timestamps: [] };
+  operationCount++;
+  if (operationCount % 100 === 0) {
+    pruneExpiredBuckets(now);
+  }
+
+  const entry = buckets.get(key) || { timestamps: [], lastAccessed: now };
+  entry.lastAccessed = now;
 
   // Drop timestamps outside the current window.
   entry.timestamps = entry.timestamps.filter((t) => now - t < windowMs);

@@ -2,10 +2,11 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { ArrowRight, BarChart3, TrendingUp, Percent, Wallet } from "lucide-react";
+import { ArrowRight, BarChart3, TrendingUp, Percent, Wallet, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { formatToman } from "@/core/utils/jalali";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface RevenuePoint {
   day: string;
@@ -35,23 +36,23 @@ interface Analytics {
 }
 
 function BarChart({ data }: { data: RevenuePoint[] }) {
-  const max = Math.max(...data.map((d) => d.value));
+  const max = Math.max(...data.map((d) => d.value)) || 1;
   return (
     <div className="flex items-end gap-2 h-44" dir="rtl">
       {data.map((point) => {
         const height = (point.value / max) * 100;
         return (
           <div key={point.day} className="flex-1 flex flex-col items-center gap-2 group">
-            <span className="text-[9px] text-text-muted opacity-0 group-hover:opacity-100 transition-opacity">
+            <span className="text-[9px] text-zinc-400 opacity-0 group-hover:opacity-100 transition-opacity">
               {(point.value / 1000000).toFixed(1)}M
             </span>
             <div className="w-full flex items-end" style={{ height: "130px" }}>
               <div
-                className="w-full bg-gradient-to-t from-accent to-[#60a5fa] rounded-t-lg transition-all group-hover:from-accent-hover"
+                className="w-full bg-gradient-to-t from-blue-600 to-cyan-400 rounded-t-lg transition-all group-hover:opacity-80"
                 style={{ height: `${height}%` }}
               />
             </div>
-            <span className="text-[9px] text-text-secondary whitespace-nowrap">{point.day}</span>
+            <span className="text-[9px] text-zinc-400 whitespace-nowrap">{point.day}</span>
           </div>
         );
       })}
@@ -60,7 +61,7 @@ function BarChart({ data }: { data: RevenuePoint[] }) {
 }
 
 function DonutChart({ data }: { data: CategorySlice[] }) {
-  const total = data.reduce((s, d) => s + d.value, 0);
+  const total = data.reduce((s, d) => s + d.value, 0) || 1;
   const radius = 60;
   const circumference = 2 * Math.PI * radius;
 
@@ -68,11 +69,10 @@ function DonutChart({ data }: { data: CategorySlice[] }) {
     <div className="flex items-center gap-6">
       <div className="relative shrink-0">
         <svg width="160" height="160" viewBox="0 0 160 160" className="-rotate-90">
-          <circle cx="80" cy="80" r={radius} fill="none" stroke="#27272a" strokeWidth="20" />
+          <circle cx="80" cy="80" r={radius} fill="none" stroke="#18181b" strokeWidth="20" />
           {data.map((slice, index) => {
             const portion = slice.value / total;
             const dash = portion * circumference;
-            // Running offset is derived from previous slices — no render-time mutation.
             const sliceOffset = data
               .slice(0, index)
               .reduce((sum, s) => sum + (s.value / total) * circumference, 0);
@@ -93,18 +93,18 @@ function DonutChart({ data }: { data: CategorySlice[] }) {
           })}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-xl font-bold">{total.toLocaleString("fa-IR")}</span>
-          <span className="text-[9px] text-text-muted">درخواست</span>
+          <span className="text-xl font-bold text-white">{total.toLocaleString("fa-IR")}</span>
+          <span className="text-[10px] text-zinc-400">درخواست</span>
         </div>
       </div>
       <div className="flex-1 space-y-2">
         {data.map((slice) => (
           <div key={slice.label} className="flex items-center justify-between text-xs">
-            <span className="flex items-center gap-2">
+            <span className="flex items-center gap-2 text-zinc-300">
               <span className="w-2.5 h-2.5 rounded-sm" style={{ background: slice.color }} />
               {slice.label}
             </span>
-            <span className="text-text-secondary">{((slice.value / total) * 100).toFixed(0)}٪</span>
+            <span className="text-zinc-400 font-bold">{((slice.value / total) * 100).toFixed(0)}٪</span>
           </div>
         ))}
       </div>
@@ -115,7 +115,7 @@ function DonutChart({ data }: { data: CategorySlice[] }) {
 function FunnelChart({ data }: { data: FunnelStep[] }) {
   const max = data[0]?.value || 1;
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
       {data.map((step, index) => {
         const width = (step.value / max) * 100;
         const prev = index > 0 ? data[index - 1].value : step.value;
@@ -123,17 +123,17 @@ function FunnelChart({ data }: { data: FunnelStep[] }) {
         return (
           <div key={step.label}>
             <div className="flex items-center justify-between text-xs mb-1">
-              <span className="text-text-secondary">{step.label}</span>
-              <span className="text-text-muted">
+              <span className="text-zinc-300 font-medium">{step.label}</span>
+              <span className="text-zinc-400">
                 {step.value.toLocaleString("fa-IR")}
                 {index > 0 && (
-                  <span className="text-success mr-2">({conversion.toFixed(0)}٪)</span>
+                  <span className="text-emerald-400 font-bold mr-2">({conversion.toFixed(0)}٪)</span>
                 )}
               </span>
             </div>
-            <div className="h-6 bg-bg rounded-lg overflow-hidden" dir="rtl">
+            <div className="h-6 bg-zinc-950 rounded-lg overflow-hidden border border-zinc-800" dir="rtl">
               <div
-                className="h-full bg-gradient-to-l from-accent to-[#1d4ed8] rounded-lg transition-all"
+                className="h-full bg-gradient-to-l from-blue-600 to-cyan-400 rounded-lg transition-all"
                 style={{ width: `${width}%` }}
               />
             </div>
@@ -159,12 +159,8 @@ export default function AdminAnalyticsPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-bg p-6 max-w-7xl mx-auto">
-        <Skeleton className="h-24 w-full rounded-3xl mb-6" />
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <Skeleton className="h-72 w-full rounded-3xl" />
-          <Skeleton className="h-72 w-full rounded-3xl" />
-        </div>
+      <div className="min-h-screen bg-[#050507] text-white p-6 max-w-7xl mx-auto flex items-center justify-center text-xs text-zinc-400">
+        در حال بارگذاری گزارش‌های تحلیلی پلتفرم...
       </div>
     );
   }
@@ -172,62 +168,62 @@ export default function AdminAnalyticsPage() {
   if (!data) return null;
 
   const kpiCards = [
-    { label: "نرخ ثبت‌نام", value: `${data.kpis.registrationRate}٪`, icon: <Percent size={18} />, color: "text-accent" },
-    { label: "نرخ تبدیل پیشنهاد", value: `${data.kpis.offerConversion}٪`, icon: <TrendingUp size={18} />, color: "text-success" },
-    { label: "موفقیت پرداخت", value: `${data.kpis.paymentSuccess}٪`, icon: <Wallet size={18} />, color: "text-warning" },
-    { label: "درآمد ماهانه", value: `${(data.kpis.monthlyRevenue / 1000000).toFixed(0)}M`, icon: <BarChart3 size={18} />, color: "text-success" },
+    { label: "نرخ تکمیل ثبت‌نام", value: `${data.kpis.registrationRate}٪`, icon: <Percent size={18} />, color: "text-blue-400" },
+    { label: "نرخ تبدیل پیشنهاد به پروژه", value: `${data.kpis.offerConversion}٪`, icon: <TrendingUp size={18} />, color: "text-emerald-400" },
+    { label: "موفقیت پرداخت درگاه", value: `${data.kpis.paymentSuccess}٪`, icon: <Wallet size={18} />, color: "text-amber-400" },
+    { label: "گردش ماهانه پلتفرم", value: `${(data.kpis.monthlyRevenue / 1000000).toFixed(0)}M تومان`, icon: <BarChart3 size={18} />, color: "text-emerald-400" },
   ];
 
   return (
-    <div className="min-h-screen bg-bg">
-      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
+      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-              <ArrowRight size={18} />
-              بازگشت
+            <Link href="/admin/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+              <ArrowRight size={16} />
+              <span>پنل مدیریت</span>
             </Link>
-            <span className="text-text-faint">|</span>
-            <h1 className="font-bold">تحلیل کسب‌وکار</h1>
+            <span className="text-zinc-700">|</span>
+            <h1 className="font-bold text-sm text-white">تحلیل هوشمند و شاخص‌های رشد پلتفرم</h1>
           </div>
           <Badge variant="info" size="sm">۷ روز گذشته</Badge>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
         {/* KPI cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {kpiCards.map((kpi) => (
-            <div key={kpi.label} className="bg-surface border border-border rounded-3xl p-5">
+            <div key={kpi.label} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 card-lift">
               <div className={`${kpi.color} mb-2`}>{kpi.icon}</div>
-              <div className="text-2xl font-bold">{kpi.value}</div>
-              <div className="text-xs text-text-muted mt-1">{kpi.label}</div>
+              <div className="text-2xl font-black text-white">{kpi.value}</div>
+              <div className="text-xs text-zinc-400 mt-1">{kpi.label}</div>
             </div>
           ))}
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Revenue bar chart */}
-          <div className="bg-surface border border-border rounded-3xl p-6">
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
             <div className="flex items-center justify-between mb-5">
-              <h3 className="font-bold">درآمد روزانه</h3>
+              <h3 className="font-bold text-sm text-white">روند درآمد روزانه</h3>
               <Badge variant="success" size="sm">{formatToman(data.revenueByDay.reduce((s, d) => s + d.value, 0))}</Badge>
             </div>
             <BarChart data={data.revenueByDay} />
           </div>
 
           {/* Category donut */}
-          <div className="bg-surface border border-border rounded-3xl p-6">
-            <h3 className="font-bold mb-5">درخواست بر اساس دسته‌بندی</h3>
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
+            <h3 className="font-bold text-sm text-white mb-5">توزیع درخواست‌ها بر اساس دسته‌بندی</h3>
             <DonutChart data={data.requestsByCategory} />
           </div>
         </div>
 
         {/* Conversion funnel */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div className="flex items-center justify-between mb-5">
-            <h3 className="font-bold">قیف تبدیل</h3>
-            <span className="text-xs text-text-muted">از بازدید تا تکمیل سرویس</span>
+            <h3 className="font-bold text-sm text-white">قیف تبدیل کاربر (Conversion Funnel)</h3>
+            <span className="text-xs text-zinc-400">از ورود و ثبت سفارش تا تسویه نهایی</span>
           </div>
           <FunnelChart data={data.funnel} />
         </div>

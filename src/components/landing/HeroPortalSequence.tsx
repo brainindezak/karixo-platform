@@ -1,0 +1,493 @@
+"use client";
+
+import React, { useEffect, useRef, useState, useCallback } from "react";
+import Link from "next/link";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ShieldCheck,
+  Zap,
+  Layers,
+  Sparkles,
+} from "lucide-react";
+import { Button } from "@/components/ui/Button";
+
+const FRAME_PATHS = [
+  "/landing/frames/m1.webp",
+  "/landing/frames/m2.webp",
+  "/landing/frames/m3.webp",
+  "/landing/frames/m4.webp",
+  "/landing/frames/m5.webp",
+  "/landing/frames/m6.webp",
+  "/landing/frames/m7.webp",
+  "/landing/frames/m8.webp",
+  "/landing/frames/m9.webp",
+  "/landing/frames/m10.webp",
+];
+
+const MILESTONES = [
+  {
+    range: [0, 0.25],
+    tag: "آغاز مسیر",
+    title: "ورود به پورتال تخصصی کاریکسو",
+    description: "فضایی مدرن و امن برای ارتباط مستقیم کارفرمایان با ماهرترین متخصصان سراسر کشور.",
+    icon: Sparkles,
+  },
+  {
+    range: [0.25, 0.50],
+    tag: "متخصصان برتر",
+    title: "بیش از ۱۰۰۰+ متخصص احراز هویت شده",
+    description: "سوابق کاری، امتیازهای واقعی و نمونه‌کارها را پیش از انتخاب مقایسه کنید.",
+    icon: Layers,
+  },
+  {
+    range: [0.50, 0.75],
+    tag: "امنیت مالی ۱۰۰٪",
+    title: "پرداخت امن در صندوق امانت کاریکسو",
+    description: "مبلغ پروژه تا زمان رضایت کامل از کیفیت کار، در حساب امانت محفوظ و تضمین‌شده می‌ماند.",
+    icon: ShieldCheck,
+  },
+  {
+    range: [0.75, 1.0],
+    tag: "کاریکسو",
+    title: "هر کاری، متخصص خودش را دارد",
+    description: "از خدمات فنی و تاسیساتی تا پروژه‌های ساختمانی و دیجیتال؛ همه‌چیز سریع، شفاف و مطمئن.",
+    icon: Zap,
+  },
+];
+
+// Atmospheric floating depth particles
+const PARTICLES = Array.from({ length: 32 }, (_, i) => ({
+  x: (i * 37) % 100,
+  y: (i * 53) % 100,
+  z: ((i * 19) % 80) / 100 + 0.2,
+  size: ((i * 11) % 3) + 1.2,
+  opacity: ((i * 13) % 40) / 100 + 0.15,
+}));
+
+export function HeroPortalSequence() {
+  const heroRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  const [images, setImages] = useState<HTMLImageElement[]>([]);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [loadPercent, setLoadPercent] = useState(0);
+
+  const targetProgressRef = useRef(0);
+  const currentProgressRef = useRef(0);
+  const [displayProgress, setDisplayProgress] = useState(0);
+  const [isFinished, setIsFinished] = useState(false);
+
+  // Preload all 10 frames into memory
+  useEffect(() => {
+    let isMounted = true;
+    const loadedImages: HTMLImageElement[] = new Array(FRAME_PATHS.length);
+    let count = 0;
+
+    FRAME_PATHS.forEach((src, idx) => {
+      const img = new Image();
+      img.src = src;
+      img.onload = () => {
+        if (!isMounted) return;
+        loadedImages[idx] = img;
+        count++;
+        setLoadPercent(Math.round((count / FRAME_PATHS.length) * 100));
+        if (count === FRAME_PATHS.length) {
+          setImages(loadedImages);
+          setIsLoaded(true);
+        }
+      };
+      img.onerror = () => {
+        if (!isMounted) return;
+        img.src = src.replace(".webp", ".png");
+        img.onload = () => {
+          if (!isMounted) return;
+          loadedImages[idx] = img;
+          count++;
+          setLoadPercent(Math.round((count / FRAME_PATHS.length) * 100));
+          if (count === FRAME_PATHS.length) {
+            setImages(loadedImages);
+            setIsLoaded(true);
+          }
+        };
+      };
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Smoothstep easing helper for fluid S-curve blending
+  const smoothstep = (t: number) => t * t * (3 - 2 * t);
+
+  // Cinematic canvas drawing routine with Camera Dolly Zoom and Light Atmospheric Depth
+  const drawCanvas = useCallback(
+    (progress: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas || images.length === 0) return;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+
+      if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+        canvas.width = width * dpr;
+        canvas.height = height * dpr;
+      }
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, width, height);
+
+      const maxIdx = images.length - 1;
+      const exactPos = Math.max(0, Math.min(progress * maxIdx, maxIdx));
+      const baseIdx = Math.floor(exactPos);
+      const nextIdx = Math.min(baseIdx + 1, maxIdx);
+      const rawBlend = exactPos - baseIdx;
+      const blend = smoothstep(rawBlend);
+
+      const baseImg = images[baseIdx] || images[0];
+      const nextImg = images[nextIdx] || baseImg;
+
+      // Draw image with smooth zoom scaling (Dolly In effect)
+      const drawImageCover = (img: HTMLImageElement, alpha: number, scaleMultiplier: number) => {
+        if (!img || alpha <= 0.001) return;
+        ctx.globalAlpha = alpha;
+
+        const imgRatio = img.width / img.height;
+        const screenRatio = width / height;
+
+        let baseW = width;
+        let baseH = height;
+
+        if (screenRatio > imgRatio) {
+          baseW = width;
+          baseH = width / imgRatio;
+        } else {
+          baseH = height;
+          baseW = height * imgRatio;
+        }
+
+        const drawW = baseW * scaleMultiplier;
+        const drawH = baseH * scaleMultiplier;
+        const offX = (width - drawW) / 2;
+        const offY = (height - drawH) / 2;
+
+        ctx.drawImage(img, offX, offY, drawW, drawH);
+      };
+
+      // Base frame zooms slightly in (1.00 -> 1.04) as it fades out
+      const baseScale = 1.0 + blend * 0.045;
+      // Next frame enters with slight scale down (1.045 -> 1.00) to create seamless spatial continuation
+      const nextScale = 1.045 - (1 - blend) * 0.045;
+
+      drawImageCover(baseImg, 1 - blend, baseScale);
+
+      if (blend > 0.001 && baseIdx !== nextIdx) {
+        drawImageCover(nextImg, blend, nextScale);
+      }
+
+      // Draw atmospheric 3D motion particles for organic spatial depth
+      const globalDrift = progress * 150;
+      PARTICLES.forEach((p) => {
+        const particleY = (p.y * height) / 100 - (globalDrift * p.z) % height;
+        const wrappedY = particleY < 0 ? particleY + height : particleY;
+        const particleX = (p.x * width) / 100 + Math.sin(progress * 4 + p.z * 10) * 15;
+
+        ctx.beginPath();
+        ctx.arc(particleX, wrappedY, p.size * (0.8 + p.z * 0.5), 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(147, 197, 253, ${p.opacity * (0.4 + blend * 0.6)})`;
+        ctx.shadowColor = "#60a5fa";
+        ctx.shadowBlur = 8;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      });
+
+      // Subtle center light sweep during frame shifts
+      if (blend > 0.1 && blend < 0.9) {
+        const sweepAlpha = Math.sin(blend * Math.PI) * 0.12;
+        const grad = ctx.createRadialGradient(width / 2, height / 2, 20, width / 2, height / 2, width * 0.6);
+        grad.addColorStop(0, `rgba(96, 165, 250, ${sweepAlpha})`);
+        grad.addColorStop(1, "rgba(5, 5, 7, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      ctx.restore();
+    },
+    [images]
+  );
+
+  // RAF loop for ultra-smooth 120fps progress interpolation (Sub-frame interpolation)
+  useEffect(() => {
+    if (!isLoaded) return;
+
+    let animId: number;
+
+    const loop = () => {
+      const diff = targetProgressRef.current - currentProgressRef.current;
+      if (Math.abs(diff) > 0.0001) {
+        // High-precision lerp for cinematic motion feel
+        currentProgressRef.current += diff * 0.085;
+        setDisplayProgress(currentProgressRef.current);
+        drawCanvas(currentProgressRef.current);
+
+        if (currentProgressRef.current >= 0.985) {
+          setIsFinished(true);
+        } else {
+          setIsFinished(false);
+        }
+      }
+      animId = requestAnimationFrame(loop);
+    };
+
+    animId = requestAnimationFrame(loop);
+    drawCanvas(0);
+
+    return () => cancelAnimationFrame(animId);
+  }, [isLoaded, drawCanvas]);
+
+  // Master Wheel & Scroll Intercept Lock
+  useEffect(() => {
+    if (window.__lenis && targetProgressRef.current < 0.99) {
+      window.__lenis.stop();
+    }
+
+    const handleWheel = (e: WheelEvent) => {
+      const scrollY = window.scrollY || window.pageYOffset;
+      const isAtTop = scrollY <= 15;
+
+      if (e.deltaY > 0) {
+        if (isAtTop && targetProgressRef.current < 0.999) {
+          e.preventDefault();
+          e.stopPropagation();
+
+          if (window.__lenis) window.__lenis.stop();
+
+          targetProgressRef.current = Math.min(
+            1,
+            targetProgressRef.current + Math.abs(e.deltaY) * 0.0012
+          );
+
+          if (targetProgressRef.current >= 0.999) {
+            targetProgressRef.current = 1;
+            setIsFinished(true);
+            setTimeout(() => {
+              if (window.__lenis) window.__lenis.start();
+            }, 100);
+          }
+        } else if (isAtTop && targetProgressRef.current >= 0.999) {
+          if (window.__lenis) window.__lenis.start();
+        }
+      } else if (e.deltaY < 0) {
+        if (isAtTop) {
+          if (targetProgressRef.current > 0.001) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (window.__lenis) window.__lenis.stop();
+
+            targetProgressRef.current = Math.max(
+              0,
+              targetProgressRef.current - Math.abs(e.deltaY) * 0.0012
+            );
+            setIsFinished(false);
+          }
+        }
+      }
+    };
+
+    let touchStartY = 0;
+    const handleTouchStart = (e: TouchEvent) => {
+      touchStartY = e.touches[0].clientY;
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      const scrollY = window.scrollY || window.pageYOffset;
+      const isAtTop = scrollY <= 15;
+      const currentY = e.touches[0].clientY;
+      const deltaY = touchStartY - currentY;
+
+      if (deltaY > 0) {
+        if (isAtTop && targetProgressRef.current < 0.999) {
+          if (e.cancelable) e.preventDefault();
+          e.stopPropagation();
+          if (window.__lenis) window.__lenis.stop();
+
+          targetProgressRef.current = Math.min(
+            1,
+            targetProgressRef.current + deltaY * 0.0035
+          );
+          touchStartY = currentY;
+
+          if (targetProgressRef.current >= 0.999) {
+            targetProgressRef.current = 1;
+            setIsFinished(true);
+            setTimeout(() => {
+              if (window.__lenis) window.__lenis.start();
+            }, 100);
+          }
+        }
+      } else if (deltaY < 0) {
+        if (isAtTop && targetProgressRef.current > 0.001) {
+          if (e.cancelable) e.preventDefault();
+          e.stopPropagation();
+          if (window.__lenis) window.__lenis.stop();
+
+          targetProgressRef.current = Math.max(
+            0,
+            targetProgressRef.current + deltaY * 0.0035
+          );
+          touchStartY = currentY;
+          setIsFinished(false);
+        }
+      }
+    };
+
+    window.addEventListener("wheel", handleWheel, { passive: false, capture: true });
+    window.addEventListener("touchstart", handleTouchStart, { passive: true });
+    window.addEventListener("touchmove", handleTouchMove, { passive: false, capture: true });
+
+    return () => {
+      window.removeEventListener("wheel", handleWheel, { capture: true });
+      window.removeEventListener("touchstart", handleTouchStart);
+      window.removeEventListener("touchmove", handleTouchMove, { capture: true });
+      if (window.__lenis) window.__lenis.start();
+    };
+  }, []);
+
+  // Window resize handler
+  useEffect(() => {
+    const handleResize = () => {
+      if (isLoaded) drawCanvas(currentProgressRef.current);
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [isLoaded, drawCanvas]);
+
+  const activeMilestone =
+    MILESTONES.find(
+      (m) => displayProgress >= m.range[0] && displayProgress <= m.range[1]
+    ) || MILESTONES[0];
+
+  const unlockAndScrollDown = () => {
+    targetProgressRef.current = 1;
+    setIsFinished(true);
+    if (window.__lenis) window.__lenis.start();
+
+    const heroHeight = heroRef.current?.clientHeight || window.innerHeight;
+    window.scrollTo({
+      top: heroHeight + 10,
+      behavior: "smooth",
+    });
+  };
+
+  return (
+    <div
+      ref={heroRef}
+      className="relative w-full h-screen min-h-[600px] max-h-[1080px] bg-[#050507] overflow-hidden select-none font-sans"
+    >
+      {/* Canvas */}
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 w-full h-full object-cover"
+      />
+
+      {/* Cinematic Vignette */}
+      <div className="absolute inset-0 bg-gradient-to-t from-[#050507] via-transparent to-[#050507]/80 pointer-events-none" />
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(5,5,7,0.75)_100%)] pointer-events-none" />
+
+      {/* Clean, Elegant Loading Overlay */}
+      {!isLoaded && (
+        <div className="absolute inset-0 bg-[#050507] z-30 flex flex-col items-center justify-center">
+          <div className="w-12 h-12 rounded-full border-2 border-blue-500/20 border-t-blue-500 animate-spin mb-4" />
+          <div className="text-sm font-bold text-zinc-300 mb-2">
+            کاریکسو
+          </div>
+          <div className="text-xs text-zinc-500">
+            در حال آماده‌سازی... {loadPercent}٪
+          </div>
+        </div>
+      )}
+
+      {/* Top subtle brand pill */}
+      <div className="absolute top-6 left-0 right-0 max-w-6xl mx-auto px-4 sm:px-8 flex items-center justify-between z-20 pointer-events-none">
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <span className="px-3.5 py-1.5 rounded-full bg-zinc-950/80 border border-blue-500/30 text-xs font-bold text-blue-400 backdrop-blur-md">
+            کاریکسو • بازار آنلاین خدمات
+          </span>
+        </div>
+      </div>
+
+      {/* Floating Narrative Card & Hero Content Overlay */}
+      <div className="absolute inset-0 max-w-6xl mx-auto px-4 sm:px-8 flex flex-col justify-end pb-8 sm:pb-12 z-20 pointer-events-none">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
+          {/* Main Story Card */}
+          <div className="lg:col-span-8 pointer-events-auto">
+            <motion.div
+              key={activeMilestone.tag}
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -15 }}
+              transition={{ duration: 0.3, ease: "easeOut" }}
+              className="bg-zinc-950/85 border border-blue-500/25 backdrop-blur-xl rounded-3xl p-6 sm:p-8 shadow-2xl shadow-black/90 relative overflow-hidden"
+            >
+              <div className="absolute top-0 right-0 w-48 h-48 bg-blue-500/10 rounded-full blur-2xl pointer-events-none" />
+
+              <div className="flex items-center gap-2 mb-3">
+                <div className="p-1.5 rounded-lg bg-blue-500/15 text-blue-400">
+                  <activeMilestone.icon size={16} />
+                </div>
+                <span className="text-xs text-blue-400 font-bold">
+                  {activeMilestone.tag}
+                </span>
+              </div>
+
+              <h2 className="text-2xl sm:text-4xl font-black tracking-tight text-white mb-3 leading-tight">
+                {activeMilestone.title}
+              </h2>
+
+              <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed mb-6 max-w-xl">
+                {activeMilestone.description}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <Link href="/explore">
+                  <Button size="lg" className="cta-shine rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-bold px-6 shadow-lg shadow-blue-600/30 text-xs sm:text-sm">
+                    مشاهده بازار خدمات
+                    <ArrowLeft size={16} className="mr-1.5" />
+                  </Button>
+                </Link>
+                <Link href="/client/create-request">
+                  <Button size="lg" variant="outline" className="rounded-2xl border-zinc-700 hover:bg-zinc-800/60 text-zinc-200 backdrop-blur-md text-xs sm:text-sm">
+                    ثبت رایگان پروژه
+                  </Button>
+                </Link>
+              </div>
+            </motion.div>
+          </div>
+
+          {/* Minimalist Scroll Guide & Action */}
+          <div className="lg:col-span-4 flex flex-col items-end gap-3 pointer-events-auto">
+            <button
+              onClick={unlockAndScrollDown}
+              className={`flex items-center gap-2 text-xs px-4 py-3 rounded-2xl border backdrop-blur-md transition-all group cursor-pointer ${
+                isFinished
+                  ? "bg-blue-600/30 border-blue-500/50 text-white shadow-lg shadow-blue-500/20 font-bold"
+                  : "bg-zinc-900/80 border-zinc-800/80 text-zinc-300 hover:text-white"
+              }`}
+            >
+              <span>{isFinished ? "ورود به بخش‌های سایت" : "اسکرول کنید یا کلیک کنید ↓"}</span>
+              <ChevronDown size={14} className="group-hover:translate-y-0.5 transition-transform" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+export default HeroPortalSequence;

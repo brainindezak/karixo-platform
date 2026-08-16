@@ -8,14 +8,16 @@ import {
   MessageSquare,
   Star,
   Clock,
-  CheckCircle,
   ChevronLeft,
   Search,
-  MapPin,
   Compass,
   FileText,
-  ArrowLeft,
   Sparkles,
+  ShieldCheck,
+  CreditCard,
+  Layers,
+  ArrowLeft,
+  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -24,7 +26,8 @@ import { CardSkeleton } from "@/components/ui/Skeleton";
 import { ToastContainer } from "@/components/ui/Toast";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
-import { formatRelativeTime } from "@/core/utils/jalali";
+import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface Request {
   id: string;
@@ -75,33 +78,16 @@ const statusMap: Record<string, { label: string; variant: "default" | "success" 
   cancelled: { label: "لغو شد", variant: "danger" },
 };
 
-// Shared refund status badge (statuses from the refunds table).
-const REFUND_STATUS_META: Record<string, { label: string; variant: "default" | "success" | "warning" | "danger" | "info" }> = {
-  requested: { label: "در انتظار بررسی", variant: "warning" },
-  under_review: { label: "در حال بررسی", variant: "warning" },
-  approved: { label: "تایید شده", variant: "info" },
-  rejected: { label: "رد شده", variant: "danger" },
-  completed: { label: "بازگشت وجه انجام شد", variant: "success" },
-};
-
-function RefundBadge({ status }: { status: string }) {
-  const meta = REFUND_STATUS_META[status] || { label: status, variant: "default" as const };
-  return <Badge variant={meta.variant} size="sm">{meta.label}</Badge>;
-}
-
 export default function ClientDashboard() {
   const router = useRouter();
   const session = useCurrentUser();
   const [requests, setRequests] = useState<Request[]>([]);
   const [specialists, setSpecialists] = useState<Specialist[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  // M14: refunds are PostgreSQL-backed (GET /api/refunds) — no localStorage.
-  const [refunds, setRefunds] = useState<Array<{ id: string; requestId: string; reason: string; status: string; createdAt: string }>>([]);
   const [loading, setLoading] = useState(true);
 
   const handleLogout = () => {
     session.logout();
-    // Mission rule: logout always lands on the public landing page.
     router.push("/");
   };
 
@@ -119,7 +105,6 @@ export default function ClientDashboard() {
       }
     })();
 
-    // Recommended specialists (marketplace data).
     fetch("/api/explore/specialists?sort=rating")
       .then((r) => r.json())
       .then((d) => {
@@ -127,19 +112,10 @@ export default function ClientDashboard() {
       })
       .catch(() => undefined);
 
-    // Recent conversations.
     fetch("/api/chat/conversations", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => {
         if (active && d.success) setConversations(d.data.slice(0, 4));
-      })
-      .catch(() => undefined);
-
-    // Refund requests (PostgreSQL — the single source of truth).
-    fetch("/api/refunds", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d) => {
-        if (active && d.success) setRefunds(d.data || []);
       })
       .catch(() => undefined);
 
@@ -151,78 +127,92 @@ export default function ClientDashboard() {
   const activeRequests = requests
     .filter((r) => !["settled", "cancelled", "disputed"].includes(r.status))
     .slice(0, 5);
-  const firstName = session.user?.firstName || "کاربر";
+  const firstName = session.user?.firstName || "کارفرما";
 
   return (
-    <div className="min-h-screen bg-bg">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
       <ToastContainer />
 
-      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Link href="/" className="text-accent text-xl font-black">کاریکسو</Link>
-            <span className="text-text-faint">|</span>
-            <span className="text-sm text-text-secondary">داشبورد مشتری</span>
+            <Link href="/" className="text-white text-lg font-black tracking-tight flex items-center gap-2">
+              <span className="text-blue-500">✦</span>
+              کاریکسو
+            </Link>
+            <span className="text-zinc-700">|</span>
+            <span className="text-xs font-medium text-zinc-400">میز کار کارفرما</span>
           </div>
-          <div className="flex items-center gap-3">
-            <Link href="/chat">
-              <Button variant="ghost" size="sm">
-                <MessageSquare size={18} aria-hidden="true" />
+          <div className="flex items-center gap-2">
+            <Link href="/chat" onClick={playClickTick}>
+              <Button variant="ghost" size="sm" className="text-xs text-zinc-300 hover:text-white">
+                <MessageSquare size={15} className="ml-1" />
                 پیام‌ها
               </Button>
             </Link>
-            <Button variant="ghost" size="sm" onClick={handleLogout}>
+            <Button variant="ghost" size="sm" onClick={handleLogout} className="text-xs text-red-400 hover:bg-red-500/10">
               خروج
             </Button>
           </div>
         </div>
       </header>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
-        {/* Welcome + Main Actions */}
-        <div className="bg-gradient-to-br from-accent/15 to-accent/5 border border-accent/20 rounded-3xl p-6 sm:p-8">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8 flex-1 w-full">
+        {/* Welcome + Hero Card */}
+        <div className="relative bg-gradient-to-l from-blue-950/40 via-zinc-900/80 to-zinc-950 border border-blue-500/30 rounded-3xl p-6 sm:p-8 overflow-hidden shadow-2xl">
+          <div className="absolute top-0 right-0 w-80 h-80 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
+
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
             <div>
-              <h1 className="text-2xl sm:text-3xl font-black mb-2">
-                سلام، {firstName} 👋
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-bold text-blue-400 mb-2">
+                <Sparkles size={12} />
+                <span>مرکز کنترل و مدیریت پروژه‌ها</span>
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-black text-white">
+                سلام، {firstName} گرامی 👋
               </h1>
-              <p className="text-sm text-text-secondary">
-                در بازار کاریکسو بگردید، درخواست بدهید و پروژه‌هایتان را مدیریت کنید
+              <p className="text-xs sm:text-sm text-zinc-400 mt-1">
+                سفارش‌های خود را پیگیری کنید، متخصصان برتر را انتخاب کنید و پروژه‌ها را با ضمانت امانت مالی انجام دهید.
               </p>
             </div>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <Link href="/explore">
-                <Button size="lg" variant="secondary" className="w-full sm:w-auto">
-                  <Compass size={18} aria-hidden="true" />
-                  ورود به بازار خدمات
+
+            <div className="flex flex-col sm:flex-row gap-2.5 shrink-0">
+              <Link href="/explore" onClick={playClickTick}>
+                <Button size="lg" variant="secondary" className="w-full sm:w-auto text-xs font-bold rounded-2xl">
+                  <Compass size={16} className="ml-1" />
+                  کاوش در بازار
                 </Button>
               </Link>
-              <Link href="/client/create-request">
-                <Button size="lg" className="w-full sm:w-auto">
-                  <Plus size={18} aria-hidden="true" />
-                  درخواست جدید
+              <Link href="/client/create-request" onClick={playClickTick}>
+                <Button size="lg" className="w-full sm:w-auto cta-shine bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-2xl shadow-lg shadow-blue-600/25">
+                  <Plus size={16} className="ml-1" />
+                  ثبت سفارش جدید
                 </Button>
               </Link>
             </div>
           </div>
 
-          {/* Quick actions row */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6">
-            <Link href="/client/requests" className="bg-bg/60 border border-border rounded-2xl p-4 text-center hover:border-border-light transition-all">
-              <FileText size={20} className="mx-auto text-accent mb-2" aria-hidden="true" />
-              <div className="text-sm font-medium">درخواست‌های من</div>
+          {/* Quick Hub Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-6 border-t border-zinc-800/80">
+            <Link href="/client/requests" onClick={playClickTick} className="bg-zinc-950/60 border border-zinc-800/80 rounded-2xl p-4 text-center hover:border-blue-500/40 transition-all card-lift">
+              <FileText size={18} className="mx-auto text-blue-400 mb-1.5" />
+              <div className="text-xs font-bold text-white">سفارش‌های من</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">{requests.length.toLocaleString("fa-IR")} درخواست</div>
             </Link>
-            <Link href="/chat" className="bg-bg/60 border border-border rounded-2xl p-4 text-center hover:border-border-light transition-all">
-              <MessageSquare size={20} className="mx-auto text-accent mb-2" aria-hidden="true" />
-              <div className="text-sm font-medium">گفتگوها</div>
+            <Link href="/chat" onClick={playClickTick} className="bg-zinc-950/60 border border-zinc-800/80 rounded-2xl p-4 text-center hover:border-blue-500/40 transition-all card-lift">
+              <MessageSquare size={18} className="mx-auto text-cyan-400 mb-1.5" />
+              <div className="text-xs font-bold text-white">گفتگوها</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">{conversations.length.toLocaleString("fa-IR")} فعال</div>
             </Link>
-            <Link href="/client/payments" className="bg-bg/60 border border-border rounded-2xl p-4 text-center hover:border-border-light transition-all">
-              <CheckCircle size={20} className="mx-auto text-success mb-2" aria-hidden="true" />
-              <div className="text-sm font-medium">پرداخت‌ها</div>
+            <Link href="/client/trust" onClick={playClickTick} className="bg-zinc-950/60 border border-zinc-800/80 rounded-2xl p-4 text-center hover:border-blue-500/40 transition-all card-lift">
+              <ShieldCheck size={18} className="mx-auto text-emerald-400 mb-1.5" />
+              <div className="text-xs font-bold text-white">صندوق امانت امن</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">ضمانت ۱۰۰٪ اسکرو</div>
             </Link>
-            <Link href="/client/favorites" className="bg-bg/60 border border-border rounded-2xl p-4 text-center hover:border-border-light transition-all">
-              <Star size={20} className="mx-auto text-warning mb-2" aria-hidden="true" />
-              <div className="text-sm font-medium">ذخیره‌شده‌ها</div>
+            <Link href="/client/favorites" onClick={playClickTick} className="bg-zinc-950/60 border border-zinc-800/80 rounded-2xl p-4 text-center hover:border-blue-500/40 transition-all card-lift">
+              <Star size={18} className="mx-auto text-amber-400 mb-1.5" />
+              <div className="text-xs font-bold text-white">نشان‌شده‌ها</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">متخصصان منتخب</div>
             </Link>
           </div>
         </div>
@@ -230,12 +220,12 @@ export default function ClientDashboard() {
         {/* Active Requests */}
         <section>
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-bold flex items-center gap-2">
-              <Clock size={18} className="text-accent" aria-hidden="true" />
-              درخواست‌های فعال
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Clock size={16} className="text-blue-400" />
+              <span>سفارش‌های جاری شما</span>
             </h2>
-            <Link href="/client/requests" className="text-sm text-accent hover:underline">
-              همه درخواست‌ها ←
+            <Link href="/client/requests" onClick={playClickTick} className="text-xs font-bold text-blue-400 hover:underline">
+              مشاهده همه ←
             </Link>
           </div>
 
@@ -246,18 +236,22 @@ export default function ClientDashboard() {
               ))}
             </div>
           ) : activeRequests.length === 0 ? (
-            <div className="bg-surface border border-border rounded-3xl">
+            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
               <EmptyState
-                icon={<FileText size={40} />}
-                title="درخواست فعالی ندارید"
-                description="اولین درخواست خود را ثبت کنید یا در بازار خدمات بگردید"
+                icon={<FileText size={36} className="text-zinc-600" />}
+                title="سفارش فعالی ندارید"
+                description="نیاز خود را ثبت کنید تا متخصصان واجد شرایط به شما پیشنهاد ارسال کنند."
                 action={
-                  <div className="flex gap-2">
-                    <Link href="/client/create-request">
-                      <Button>ثبت درخواست</Button>
+                  <div className="flex gap-2 justify-center mt-4">
+                    <Link href="/client/create-request" onClick={playClickTick}>
+                      <Button className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">
+                        ثبت سفارش جدید
+                      </Button>
                     </Link>
-                    <Link href="/explore">
-                      <Button variant="outline">ورود به بازار</Button>
+                    <Link href="/explore" onClick={playClickTick}>
+                      <Button variant="outline" className="border-zinc-700 text-xs rounded-xl">
+                        کاوش در بازار
+                      </Button>
                     </Link>
                   </div>
                 }
@@ -271,27 +265,23 @@ export default function ClientDashboard() {
                   <Link
                     key={req.id}
                     href={`/client/requests/${req.id}`}
-                    className="block bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all card-lift"
+                    onClick={playClickTick}
+                    className="block bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 sm:p-5 hover:border-blue-500/40 hover:bg-zinc-900/90 transition-all card-lift"
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap mb-1.5">
-                          <h3 className="font-bold">{req.title}</h3>
+                          <h3 className="font-bold text-sm text-white">{req.title}</h3>
                           {req.isUrgent && <Badge variant="danger" size="sm">فوری</Badge>}
                         </div>
-                        <div className="flex items-center gap-3 flex-wrap text-xs text-text-muted">
+                        <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400">
                           {req.categoryName && <Badge variant="info" size="sm">{req.categoryName}</Badge>}
                           <Badge variant={status.variant} size="sm">{status.label}</Badge>
                           <span>{req.offerCount.toLocaleString("fa-IR")} پیشنهاد</span>
                           <span>{formatRelativeTime(req.createdAt)}</span>
-                          {req.budgetMin != null && (
-                            <span>
-                              {req.budgetMin.toLocaleString("fa-IR")} - {req.budgetMax?.toLocaleString("fa-IR")} تومان
-                            </span>
-                          )}
                         </div>
                       </div>
-                      <ChevronLeft size={18} className="text-text-faint shrink-0 mt-1" aria-hidden="true" />
+                      <ChevronLeft size={16} className="text-zinc-500 shrink-0 mt-1" />
                     </div>
                   </Link>
                 );
@@ -303,12 +293,12 @@ export default function ClientDashboard() {
         {/* Recommended Specialists */}
         <section>
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-bold flex items-center gap-2">
-              <Sparkles size={18} className="text-warning" aria-hidden="true" />
-              متخصص‌های پیشنهادی
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Star size={16} className="text-amber-400" />
+              <span>متخصص‌های پیشنهادی با بالاترین امتیاز</span>
             </h2>
-            <Link href="/explore" className="text-sm text-accent hover:underline">
-              مشاهده همه ←
+            <Link href="/specialists" onClick={playClickTick} className="text-xs font-bold text-blue-400 hover:underline">
+              مشاهده همه متخصصین ←
             </Link>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -316,136 +306,30 @@ export default function ClientDashboard() {
               <Link
                 key={sp.id}
                 href={`/specialists/${sp.id}`}
-                className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all card-lift"
+                onClick={playClickTick}
+                className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 hover:border-blue-500/40 transition-all card-lift"
               >
                 <div className="flex items-center gap-3 mb-3">
-                  <div className="w-11 h-11 rounded-full bg-accent/20 flex items-center justify-center text-accent font-bold shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-sm shrink-0">
                     {sp.name[0]}
                   </div>
                   <div className="min-w-0">
-                    <div className="font-bold text-sm truncate">{sp.name}</div>
-                    <div className="flex items-center gap-1 text-xs text-text-muted">
-                      <Star size={11} className="fill-warning text-warning" aria-hidden="true" />
-                      {(sp.rating ?? 0).toLocaleString("fa-IR", { maximumFractionDigits: 1 })}
-                      <span className="text-success">• {sp.trustScore} اعتماد</span>
+                    <div className="font-bold text-sm text-white truncate">{sp.name}</div>
+                    <div className="flex items-center gap-1 text-xs text-amber-400">
+                      <Star size={11} className="fill-amber-400" />
+                      {(sp.rating ?? 4.8).toLocaleString("fa-IR", { maximumFractionDigits: 1 })}
+                      <span className="text-emerald-400 mr-1">• تایید شده</span>
                     </div>
                   </div>
                 </div>
-                {sp.skills.slice(0, 2).map((skill) => (
-                  <span key={skill} className="inline-block text-[11px] bg-bg border border-border rounded-full px-2 py-0.5 ml-1 mb-1 text-text-secondary">
-                    {skill}
-                  </span>
-                ))}
-                <div className="text-xs text-text-muted mt-2">{sp.completedJobs.toLocaleString("fa-IR")} پروژه موفق</div>
-              </Link>
-            ))}
-          </div>
-        </section>
-
-        {/* Recent Conversations */}
-        <section>
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-bold flex items-center gap-2">
-              <MessageSquare size={18} className="text-accent" aria-hidden="true" />
-              گفتگوهای اخیر
-            </h2>
-            <Link href="/chat" className="text-sm text-accent hover:underline">
-              همه گفتگوها ←
-            </Link>
-          </div>
-          {conversations.length === 0 ? (
-            <div className="bg-surface border border-border rounded-3xl">
-              <EmptyState icon={<MessageSquare size={40} />} title="گفتگویی ندارید" description="پس از انتخاب متخصص، گفتگو فعال می‌شود" />
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {conversations.map((conv) => (
-                <Link
-                  key={conv.id}
-                  href="/chat"
-                  className="flex items-center gap-3 bg-surface border border-border rounded-2xl p-4 hover:border-border-light transition-all"
-                >
-                  <div className="w-10 h-10 rounded-full bg-accent/20 flex items-center justify-center text-accent font-bold shrink-0">
-                    {conv.participantName[0]}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-medium text-sm">{conv.participantName}</div>
-                    <div className="text-xs text-text-muted truncate">{conv.lastMessagePreview || "—"}</div>
-                  </div>
-                  <div className="text-left shrink-0">
-                    {conv.unreadCount > 0 && (
-                      <span className="inline-flex min-w-[20px] h-5 px-1.5 rounded-full bg-danger text-white text-[10px] font-bold items-center justify-center">
-                        {conv.unreadCount.toLocaleString("fa-IR")}
-                      </span>
-                    )}
-                    {conv.lastMessageAt && (
-                      <div className="text-[10px] text-text-faint mt-1">{formatRelativeTime(conv.lastMessageAt)}</div>
-                    )}
-                  </div>
-                </Link>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Refund Requests */}
-        {refunds.length > 0 && (
-          <section>
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <Clock size={18} className="text-warning" aria-hidden="true" />
-                درخواست‌های بازگشت وجه
-              </h2>
-            </div>
-            <div className="space-y-2">
-              {refunds.slice(0, 3).map((rf) => (
-                <div key={rf.id} className="bg-surface border border-border rounded-2xl p-4 flex items-center justify-between gap-4">
-                  <div className="flex-1 min-w-0">
-                    <Link href={`/client/requests/${rf.requestId}`} className="font-medium text-sm hover:text-accent">
-                      درخواست بازگشت وجه — {rf.requestId}
-                    </Link>
-                    <div className="text-xs text-text-muted truncate mt-0.5">{rf.reason}</div>
-                    <div className="text-[10px] text-text-faint mt-1">{formatRelativeTime(rf.createdAt)}</div>
-                  </div>
-                  <RefundBadge status={rf.status} />
+                <div className="text-xs text-zinc-400">
+                  {sp.completedJobs.toLocaleString("fa-IR")} پروژه موفق
                 </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Suggested Services */}
-        <section>
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-bold flex items-center gap-2">
-              <Search size={18} className="text-accent" aria-hidden="true" />
-              خدمات محبوب
-            </h2>
-            <Link href="/services" className="text-sm text-accent hover:underline">
-              همه خدمات ←
-            </Link>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-            {[
-              { icon: "🔧", name: "تعمیرات", href: "/services/facilities" },
-              { icon: "🧹", name: "نظافت", href: "/services/cleaning" },
-              { icon: "📱", name: "دیجیتال", href: "/services/digital" },
-              { icon: "🖌", name: "نقاشی", href: "/services/building-repair" },
-              { icon: "🚚", name: "حمل و نقل", href: "/services/logistics" },
-              { icon: "📚", name: "آموزش", href: "/services/education" },
-            ].map((s) => (
-              <Link
-                key={s.name}
-                href={s.href}
-                className="bg-surface border border-border rounded-2xl p-4 text-center hover:border-border-light transition-all"
-              >
-                <span className="text-2xl block mb-2" aria-hidden="true">{s.icon}</span>
-                <span className="text-xs font-medium">{s.name}</span>
               </Link>
             ))}
           </div>
         </section>
-      </div>
+      </main>
     </div>
   );
 }

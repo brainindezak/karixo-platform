@@ -1,0 +1,183 @@
+#!/usr/bin/env node
+// ─── KARIXO DEPLOY-TIME MIGRATION RUNNER ───────────────────────────────────
+// Applies all pending SQL migrations in ./drizzle before `next build` on
+// Netlify (see netlify.toml). This closes the schema-drift gap that broke
+// production auth in Aug 2026: code shipped referencing users.accepted_terms
+// while the database had only migrations 0000..0011 applied.
+//
+// Behavior:
+//   - DATABASE_URL missing  → skip with a warning (local builds, CI lint).
+//   - Migrations fail       → FAIL the build. Shipping code against a stale
+//     schema is exactly the incident this script exists to prevent.
+//   - Never prints credentials.
+
+import { readFileSync, readdirSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const migrationsDir = join(root, "drizzle");
+
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) {
+  console.warn("[migrate] DATABASE_URL is not set — skipping migrations (build-only environment).");
+  process.exit(0);
+}
+
+const journal = JSON.parse(readFileSync(join(migrationsDir, "meta", "_journal.json"), "utf8"));
+const tags = journal.entries.map((e) => e.tag);
+
+// Supabase pooler (port 6543, transaction mode) is fine for DDL statements;
+// each statement runs as its own transaction.
+const client = new pg.Client({
+  connectionString: databaseUrl,
+  ssl: /localhost|127\.0\.0\.1/.test(databaseUrl) ? undefined : { rejectUnauthorized: false },
+});
+
+function redactedTarget(url) {
+  try {
+    const u = new URL(url);
+    return `${u.hostname}:${u.port || 5432}/${u.pathname.replace(/^\//, "")}`;
+  } catch {
+    return "<unparseable url>";
+  }
+}
+
+try {
+  await client.connect();
+  console.log(`[migrate] connected to ${redactedTarget(databaseUrl)}`);
+
+  // Track applied migrations in a dedicated table (idempotent).
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS "_karixo_migrations" (
+      "tag" text PRIMARY KEY,
+      "applied_at" timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+
+  const { rows } = await client.query(`SELECT tag FROM "_karixo_migrations"`);
+  const applied = new Set(rows.map((r) => r.tag));
+
+  // Bootstrap detection: if the tracking table is empty but the schema already
+  // exists (production was migrated manually on Aug 11), mark migrations as
+  // applied based on actual schema state instead of re-running them.
+  if (applied.size === 0) {
+    const probe = async (q) => (await client.query(q)).rows.length > 0;
+    const hasUsers = await probe(`SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='users'`);
+    if (hasUsers) {
+      // Schema exists → find the highest migration whose marker object exists.
+      const markers = {
+        // NOTE: 0000 is detected via `requests` (NOT `users`) because the
+        // runtime auth self-heal (src/db/ensure-auth-schema.ts) may have
+        // created `users`/`sessions` on its own. Only a fully-applied 0000
+        // migration creates `requests`, so this marker can't false-positive.
+        "0000_init_schema": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='requests'`,
+        "0001_financial_persistence": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='escrows'`,
+        "0002_communication_persistence": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='user_activity_logs'`,
+        "0003_rbac_foundation": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='user_roles'`,
+        "0004_audit_entity_columns": `SELECT 1 FROM information_schema.columns WHERE table_name='audit_logs' AND column_name='entity_type'`,
+        "0005_audit_actor_fk": `SELECT 1 FROM information_schema.columns WHERE table_name='admin_activity_logs' AND column_name='system_user_id' AND data_type='text'`,
+        "0006_auth_sessions": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='sessions'`,
+        "0007_customer_confirmed_status": `SELECT 1 FROM pg_enum e JOIN pg_type t ON t.oid=e.enumtypid WHERE t.typname='request_status' AND e.enumlabel='customer_confirmed'`,
+        "0008_specialist_role_pro": `SELECT 1 FROM information_schema.columns WHERE table_name='specialist_profiles' AND column_name='trust_score'`,
+        "0009_refunds_and_profile": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='refunds'`,
+        "0010_payment_methods": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='payment_methods'`,
+        "0011_favorites": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='favorites'`,
+        "0012_terms_acceptance": `SELECT 1 FROM information_schema.columns WHERE table_name='users' AND column_name='accepted_terms'`,
+        "0013_completion_fields": `SELECT 1 FROM information_schema.columns WHERE table_name='requests' AND column_name='completion_note'`,
+        "0014_booking_system": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='bookings'`,
+        "0015_booking_hardening": `SELECT 1 FROM pg_enum e JOIN pg_type t ON t.oid=e.enumtypid WHERE t.typname='booking_status' AND e.enumlabel='waiting_settlement'`,
+        "0016_booking_final_hardening": `SELECT 1 FROM information_schema.columns WHERE table_name='specialist_booking_stats' AND column_name='dispute_count'`,
+        "0017_booking_trust_marketplace_safety": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='specialist_trust_badges'`,
+        "0018_trust_verification_reputation": `SELECT 1 FROM information_schema.columns WHERE table_name='specialist_profiles' AND column_name='trust_score_updated_at'`,
+      };
+      for (const tag of tags) {
+        const marker = markers[tag];
+        if (marker && (await probe(marker))) {
+          await client.query(`INSERT INTO "_karixo_migrations"(tag) VALUES ($1) ON CONFLICT DO NOTHING`, [tag]);
+          applied.add(tag);
+        }
+      }
+      console.log(`[migrate] bootstrap: detected ${applied.size}/${tags.length} migrations already applied`);
+    }
+  }
+
+  // Split SQL into single statements, respecting dollar-quoted ($$ ... $$)
+  // blocks. Needed because PostgreSQL refuses `ALTER TYPE ... ADD VALUE`
+  // followed by a use of the new value inside one implicit transaction
+  // (error 55P04) — which happens when a whole migration file is sent as a
+  // single multi-statement query.
+  function splitSqlStatements(sqlText) {
+    const statements = [];
+    let current = "";
+    let inDollar = false;
+    let inLineComment = false;
+    let inString = false;
+    for (let i = 0; i < sqlText.length; i++) {
+      const ch = sqlText[i];
+      const two = sqlText.slice(i, i + 2);
+      if (inLineComment) {
+        current += ch;
+        if (ch === "\n") inLineComment = false;
+        continue;
+      }
+      if (!inDollar && !inString && two === "--") {
+        inLineComment = true;
+        current += ch;
+        continue;
+      }
+      if (!inDollar && ch === "'" ) {
+        inString = !inString;
+        current += ch;
+        continue;
+      }
+      if (!inString && two === "$$") {
+        inDollar = !inDollar;
+        current += two;
+        i++;
+        continue;
+      }
+      if (!inDollar && !inString && ch === ";") {
+        current += ch;
+        if (current.trim()) statements.push(current.trim());
+        current = "";
+        continue;
+      }
+      current += ch;
+    }
+    if (current.trim()) statements.push(current.trim());
+    return statements;
+  }
+
+  let ran = 0;
+  for (const tag of tags) {
+    if (applied.has(tag)) continue;
+    const sqlText = readFileSync(join(migrationsDir, `${tag}.sql`), "utf8");
+    console.log(`[migrate] applying ${tag} ...`);
+    const chunks = sqlText.split("--> statement-breakpoint").flatMap(splitSqlStatements);
+    for (const stmt of chunks) {
+      const s = stmt.trim();
+      if (!s) continue;
+      try {
+        await client.query(s);
+      } catch (err) {
+        // Tolerate strictly idempotency-class errors (already exists /
+        // duplicate) so a partially-applied migration can be completed.
+        const code = err && err.code;
+        const idempotent = ["42701", "42P07", "42710", "23505"].includes(code);
+        if (!idempotent) throw new Error(`migration ${tag} failed (pg code ${code}): ${err.message}`);
+        console.warn(`[migrate]   skipped already-applied statement in ${tag} (pg ${code})`);
+      }
+    }
+    await client.query(`INSERT INTO "_karixo_migrations"(tag) VALUES ($1) ON CONFLICT DO NOTHING`, [tag]);
+    ran++;
+  }
+
+  console.log(ran === 0 ? "[migrate] schema up to date — nothing to apply." : `[migrate] applied ${ran} migration(s) successfully.`);
+} catch (err) {
+  console.error("[migrate] FAILED:", err instanceof Error ? err.message : err);
+  process.exit(1);
+} finally {
+  await client.end().catch(() => {});
+}

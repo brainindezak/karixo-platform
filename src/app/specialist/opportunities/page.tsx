@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowRight, ChevronLeft, Search, X, Sparkles, MapPin } from "lucide-react";
+import { ArrowRight, ChevronLeft, Search, X, Sparkles, MapPin, AlertCircle, Briefcase } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
@@ -11,19 +11,17 @@ import { SearchPicker } from "@/components/ui/SearchPicker";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { authHeaders } from "@/components/auth/session";
-import { CATEGORIES } from "@/db/taxonomy";
+import { CATEGORIES, getSubcategoriesByCategory } from "@/db/taxonomy";
 import { PROVINCES, getCitiesByProvince } from "@/db/geography";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
-
-// ─── KARIXO SPECIALIST MARKETPLACE (OPPORTUNITIES) ─────────────────────────
-// Role-based job search: filters are tailored to the specialist workflow
-// (category, location, budget, project type, request status, required time).
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface Opportunity {
   id: string;
   title: string;
   description: string;
   categoryName: string;
+  categoryId: string;
   budgetMin: number;
   budgetMax: number;
   offerCount: number;
@@ -37,58 +35,64 @@ const STATUS_OPTIONS = [
   { id: "", label: "همه وضعیت‌ها" },
   { id: "new", label: "جدید (۲۴ ساعت اخیر)" },
   { id: "waiting_for_offers", label: "در انتظار پیشنهاد" },
-  { id: "no_offers", label: "بدون متخصص" },
+  { id: "no_offers", label: "بدون متخصص (بدون پیشنهاد)" },
 ];
 
 const TYPE_OPTIONS = [
-  { id: "", label: "فوری و عادی" },
+  { id: "", label: "همه انواع" },
   { id: "urgent", label: "فوری" },
   { id: "normal", label: "عادی" },
-];
-
-const TIME_OPTIONS = [
-  { id: "", label: "هر زمانی" },
-  { id: "urgent", label: "فوری" },
-  { id: "multi_day", label: "چند روزه" },
-  { id: "long_term", label: "بلندمدت" },
 ];
 
 export default function OpportunitiesListPage() {
   const searchParams = useSearchParams();
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
+  const [subcategoryFilter, setSubcategoryFilter] = useState("");
   const [provinceFilter, setProvinceFilter] = useState("");
   const [cityFilter, setCityFilter] = useState("");
   const [budgetMin, setBudgetMin] = useState("");
   const [budgetMax, setBudgetMax] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState(searchParams.get("recommended") ? "" : "");
-  const [timeFilter, setTimeFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [recommended, setRecommended] = useState(searchParams.get("recommended") === "1");
-  const [showFilters, setShowFilters] = useState(recommended || false);
+  const [showFilters, setShowFilters] = useState(true);
 
   const cityOptions = useMemo(
     () =>
-      (provinceFilter
-        ? getCitiesByProvince(provinceFilter)
-        : []
-      ).map((c) => ({ id: c.slug, label: c.name })),
+      (provinceFilter ? getCitiesByProvince(provinceFilter) : []).map((c) => ({
+        id: c.slug,
+        label: c.name,
+        sublabel: c.countyName !== c.name ? `شهرستان ${c.countyName}` : undefined,
+      })),
     [provinceFilter]
+  );
+
+  const subcategoryOptions = useMemo(
+    () =>
+      getSubcategoriesByCategory(categoryFilter).map((sub) => ({
+        id: sub.slug,
+        label: sub.name,
+      })),
+    [categoryFilter]
   );
 
   useEffect(() => {
     let active = true;
     (async () => {
       setLoading(true);
+      setError(null);
       try {
         const params = new URLSearchParams();
         if (search) params.set("search", search);
-        if (categoryFilter) {
-          const cat = CATEGORIES.find((c) => c.slug === categoryFilter);
-          if (cat) params.set("categoryId", cat.slug);
+        if (categoryFilter) params.set("categoryId", categoryFilter);
+        if (subcategoryFilter) {
+          const sub = getSubcategoriesByCategory(categoryFilter).find((s) => s.slug === subcategoryFilter);
+          if (sub) params.set("search", sub.name);
         }
         if (provinceFilter) params.set("provinceId", provinceFilter);
         if (cityFilter) params.set("cityId", cityFilter);
@@ -99,14 +103,16 @@ export default function OpportunitiesListPage() {
         if (statusFilter === "new") params.set("newOnly", "1");
         if (statusFilter === "waiting_for_offers") params.set("status", "waiting_for_offers");
         if (statusFilter === "no_offers") params.set("noOffersOnly", "1");
-        if (timeFilter) params.set("requiredTime", timeFilter);
         if (recommended) params.set("recommended", "1");
 
         const res = await fetch(`/api/requests?${params.toString()}`, { headers: authHeaders() });
         const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.message || "خطا در دریافت فرصت‌ها");
+        }
         if (active && data.success) setOpportunities(data.data.requests || []);
-      } catch {
-        /* silent */
+      } catch (e: any) {
+        if (active) setError(e.message || "خطا در ارتباط با سرور");
       } finally {
         if (active) setLoading(false);
       }
@@ -114,48 +120,62 @@ export default function OpportunitiesListPage() {
     return () => {
       active = false;
     };
-  }, [search, categoryFilter, provinceFilter, cityFilter, budgetMin, budgetMax, typeFilter, statusFilter, timeFilter, recommended]);
-
-  const resetFilters = () => {
-    setSearch("");
-    setCategoryFilter("");
-    setProvinceFilter("");
-    setCityFilter("");
-    setBudgetMin("");
-    setBudgetMax("");
-    setTypeFilter("");
-    setStatusFilter("");
-    setTimeFilter("");
-    setRecommended(false);
-  };
-
-  const activeFilterCount = [
+  }, [
     search,
     categoryFilter,
+    subcategoryFilter,
     provinceFilter,
     cityFilter,
     budgetMin,
     budgetMax,
     typeFilter,
     statusFilter,
-    timeFilter,
+    recommended,
+  ]);
+
+  const resetFilters = () => {
+    setSearch("");
+    setCategoryFilter("");
+    setSubcategoryFilter("");
+    setProvinceFilter("");
+    setCityFilter("");
+    setBudgetMin("");
+    setBudgetMax("");
+    setTypeFilter("");
+    setStatusFilter("");
+    setRecommended(false);
+  };
+
+  const activeFilterCount = [
+    search,
+    categoryFilter,
+    subcategoryFilter,
+    provinceFilter,
+    cityFilter,
+    budgetMin,
+    budgetMax,
+    typeFilter,
+    statusFilter,
     recommended ? "r" : "",
   ].filter(Boolean).length;
 
   return (
-    <div className="min-h-screen bg-bg">
-      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-            <ArrowRight size={18} />
-            بازگشت
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به میز کار</span>
           </Link>
-          <h1 className="font-bold text-sm">فرصت‌های شغلی</h1>
-          <Button variant="ghost" size="sm" onClick={() => setShowFilters((v) => !v)}>
-            <X size={16} className="ml-1" />
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <Briefcase size={16} className="text-blue-400" />
+            <span>فرصت‌های شغلی بازار کاریکسو</span>
+          </div>
+          <Button variant="ghost" size="sm" onClick={() => setShowFilters((v) => !v)} className="text-xs text-zinc-300">
+            {showFilters ? <X size={14} className="ml-1" /> : <Search size={14} className="ml-1" />}
             فیلترها
             {activeFilterCount > 0 && (
-              <span className="mr-1 w-5 h-5 rounded-full bg-accent text-white text-[10px] flex items-center justify-center">
+              <span className="mr-1 w-4 h-4 rounded-full bg-blue-600 text-white text-[10px] flex items-center justify-center font-bold">
                 {activeFilterCount.toLocaleString("fa-IR")}
               </span>
             )}
@@ -163,23 +183,26 @@ export default function OpportunitiesListPage() {
         </div>
       </header>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 flex-1 w-full space-y-6">
         {/* Filters */}
-        <div className="bg-surface border border-border rounded-3xl p-4 mb-6">
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <Input
-              placeholder="جستجو در فرصت‌ها..."
+              placeholder="جستجو: عنوان، شرح پروژه..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              icon={<Search size={16} />}
+              icon={<Search size={15} />}
+              className="bg-zinc-950/60"
             />
             <SearchPicker
               options={CATEGORIES.map((c) => ({ id: c.slug, label: c.name, icon: c.icon }))}
               value={categoryFilter}
               onChange={(opt) => {
                 setCategoryFilter(opt?.id || "");
+                setSubcategoryFilter("");
               }}
               placeholder="همه دسته‌بندی‌ها"
+              searchPlaceholder="جستجوی دسته..."
             />
             <SearchPicker
               options={PROVINCES.map((p) => ({ id: p.slug, label: p.name }))}
@@ -188,15 +211,26 @@ export default function OpportunitiesListPage() {
                 setProvinceFilter(opt?.id || "");
                 setCityFilter("");
               }}
-              placeholder="همه استان‌ها"
+              placeholder="همه استان‌ها (۳۱ استان)"
+              searchPlaceholder="جستجوی استان..."
             />
+
             {showFilters && (
               <>
+                <SearchPicker
+                  options={subcategoryOptions}
+                  value={subcategoryFilter}
+                  onChange={(opt) => setSubcategoryFilter(opt?.id || "")}
+                  placeholder={categoryFilter ? "همه زیر‌دسته‌ها" : "ابتدا دسته را انتخاب کنید"}
+                  searchPlaceholder="زیر‌دسته..."
+                  disabled={!categoryFilter}
+                />
                 <SearchPicker
                   options={cityOptions}
                   value={cityFilter}
                   onChange={(opt) => setCityFilter(opt?.id || "")}
-                  placeholder="همه شهرها"
+                  placeholder={provinceFilter ? `شهرهای ${PROVINCES.find((p) => p.slug === provinceFilter)?.name || ""}` : "ابتدا استان"}
+                  searchPlaceholder="جستجوی شهر..."
                   disabled={!provinceFilter}
                 />
                 <div className="grid grid-cols-2 gap-2">
@@ -206,6 +240,7 @@ export default function OpportunitiesListPage() {
                     dir="ltr"
                     value={budgetMin}
                     onChange={(e) => setBudgetMin(e.target.value)}
+                    className="bg-zinc-950/60"
                   />
                   <Input
                     placeholder="حداکثر بودجه"
@@ -213,125 +248,114 @@ export default function OpportunitiesListPage() {
                     dir="ltr"
                     value={budgetMax}
                     onChange={(e) => setBudgetMax(e.target.value)}
+                    className="bg-zinc-950/60"
                   />
                 </div>
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
-                  className="w-full bg-bg border border-border rounded-xl px-4 py-2.5 text-sm outline-none focus:border-accent text-text-secondary"
+                  className="w-full bg-zinc-950/60 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-blue-500 text-zinc-300"
                 >
                   {STATUS_OPTIONS.map((o) => (
-                    <option key={o.id} value={o.id}>{o.label}</option>
+                    <option key={o.id} value={o.id}>
+                      {o.label}
+                    </option>
                   ))}
                 </select>
                 <select
                   value={typeFilter}
                   onChange={(e) => setTypeFilter(e.target.value)}
-                  className="w-full bg-bg border border-border rounded-xl px-4 py-2.5 text-sm outline-none focus:border-accent text-text-secondary"
+                  className="w-full bg-zinc-950/60 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-blue-500 text-zinc-300"
                 >
                   {TYPE_OPTIONS.map((o) => (
-                    <option key={o.id} value={o.id}>{o.label}</option>
-                  ))}
-                </select>
-                <select
-                  value={timeFilter}
-                  onChange={(e) => setTimeFilter(e.target.value)}
-                  className="w-full bg-bg border border-border rounded-xl px-4 py-2.5 text-sm outline-none focus:border-accent text-text-secondary"
-                >
-                  {TIME_OPTIONS.map((o) => (
-                    <option key={o.id} value={o.id}>{o.label}</option>
+                    <option key={o.id} value={o.id}>
+                      {o.label}
+                    </option>
                   ))}
                 </select>
                 <button
                   onClick={() => setRecommended((v) => !v)}
-                  className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium transition-colors ${
+                  className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
                     recommended
-                      ? "bg-warning/15 border-warning/30 text-warning"
-                      : "bg-bg border-border text-text-secondary hover:text-text"
+                      ? "bg-amber-500/15 border-amber-500/30 text-amber-400"
+                      : "bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:text-white"
                   }`}
                 >
-                  <Sparkles size={16} />
-                  فقط درخواست‌های مناسب من
+                  <Sparkles size={14} />
+                  درخواست‌های متناسب با مهارت من
                 </button>
               </>
             )}
           </div>
-          {showFilters && activeFilterCount > 0 && (
-            <div className="mt-3 pt-3 border-t border-border flex justify-end">
-              <Button variant="ghost" size="sm" onClick={resetFilters}>
-                <X size={14} className="ml-1" />
-                حذف همه فیلترها
-              </Button>
-            </div>
-          )}
         </div>
 
         {/* Results */}
         {loading ? (
-          <div className="space-y-4">
-            {Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} />)}
+          <div className="space-y-3">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <CardSkeleton key={i} />
+            ))}
+          </div>
+        ) : error ? (
+          <div className="bg-zinc-900/60 border border-red-500/30 rounded-3xl p-8 text-center">
+            <AlertCircle size={36} className="mx-auto text-red-400 mb-3" />
+            <h3 className="font-bold mb-1">خطا در دریافت فرصت‌ها</h3>
+            <p className="text-xs text-zinc-400 mb-4">{error}</p>
+            <Button variant="outline" size="sm" onClick={() => setError(null)}>
+              تلاش مجدد
+            </Button>
           </div>
         ) : opportunities.length === 0 ? (
-          <EmptyState
-            icon={<Search size={40} />}
-            title={recommended ? "فرصت مناسب‌تری یافت نشد" : "فرصتی یافت نشد"}
-            description={recommended ? "فیلتر پیشنهادی را بردارید یا بعدا بررسی کنید" : "فیلترها را تغییر دهید یا بعدا بررسی کنید"}
-            action={
-              <Button variant="outline" onClick={resetFilters}>حذف فیلترها</Button>
-            }
-          />
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
+            <EmptyState
+              icon={<Search size={36} className="text-zinc-600" />}
+              title="فرصت شغلی جدیدی یافت نشد"
+              description="فیلترها را تغییر دهید یا بعداً مجدداً بررسی فرمایید."
+              action={<Button variant="outline" size="sm" onClick={resetFilters} className="border-zinc-700 text-xs">حذف فیلترها</Button>}
+            />
+          </div>
         ) : (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <p className="text-sm text-text-secondary">
-                {opportunities.length.toLocaleString("fa-IR")} فرصت یافت شد
-              </p>
-              {recommended && (
-                <Badge variant="warning">
-                  <Sparkles size={12} className="ml-1" />
-                  درخواست‌های مناسب شما
-                </Badge>
-              )}
-            </div>
+          <div className="space-y-3">
+            <p className="text-xs text-zinc-400">
+              {opportunities.length.toLocaleString("fa-IR")} پروژه در بازار فعال است
+            </p>
+
             {opportunities.map((opp) => (
               <Link
                 key={opp.id}
                 href={`/specialist/opportunities/${opp.id}`}
-                className="block bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
+                onClick={playClickTick}
+                className="block bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 hover:border-blue-500/40 hover:bg-zinc-900/90 transition-all card-lift"
               >
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <h3 className="font-bold text-sm">{opp.title}</h3>
+                    <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                      <h3 className="font-bold text-sm text-white">{opp.title}</h3>
                       {opp.isUrgent && <Badge variant="danger" size="sm">فوری</Badge>}
-                      {opp.offerCount === 0 && <Badge variant="success" size="sm">بدون متخصص</Badge>}
+                      {opp.offerCount === 0 && <Badge variant="success" size="sm">بدون آفر — شانس بالا</Badge>}
                     </div>
-                    <p className="text-xs text-text-secondary line-clamp-2 mb-3">{opp.description}</p>
-                    <div className="flex items-center gap-3 flex-wrap">
+                    <p className="text-xs text-zinc-400 line-clamp-2 mb-3 leading-relaxed">{opp.description}</p>
+                    <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400">
                       <Badge variant="info" size="sm">{opp.categoryName}</Badge>
-                      <span className="text-xs text-text-muted">
-                        بودجه: {formatToman(opp.budgetMin ?? 0)} - {formatToman(opp.budgetMax ?? 0)}
+                      <span className="text-emerald-400 font-bold">
+                        بودجه: {formatToman(opp.budgetMin ?? 0)} — {formatToman(opp.budgetMax ?? 0)}
                       </span>
-                      <span className="text-xs text-text-muted">
-                        {opp.offerCount.toLocaleString("fa-IR")} پیشنهاد
+                      <span className="flex items-center gap-1 text-zinc-400">
+                        <MapPin size={11} />
+                        {opp.provinceName || "سراسر کشور"}
+                        {opp.cityName ? `، ${opp.cityName}` : ""}
                       </span>
-                      {(opp.provinceName || opp.cityName) && (
-                        <span className="text-xs text-text-muted flex items-center gap-1">
-                          <MapPin size={12} />
-                          {opp.provinceName}
-                          {opp.cityName ? ` - ${opp.cityName}` : ""}
-                        </span>
-                      )}
-                      <span className="text-xs text-text-faint">{formatRelativeTime(opp.createdAt)}</span>
+                      <span>{opp.offerCount.toLocaleString("fa-IR")} پیشنهاد</span>
+                      <span className="text-zinc-500">{formatRelativeTime(opp.createdAt)}</span>
                     </div>
                   </div>
-                  <ChevronLeft size={18} className="text-text-faint shrink-0 mt-1" />
+                  <ChevronLeft size={16} className="text-zinc-500 shrink-0 mt-1" />
                 </div>
               </Link>
             ))}
           </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }

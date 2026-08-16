@@ -25,10 +25,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { formatJalaliDate, formatRelativeTime, formatToman } from "@/core/utils/jalali";
 import { authHeaders } from "@/components/auth/session";
-
-// ─── KARIXO SPECIALIST OFFERS ──────────────────────────────────────────────
-// Full proposal tracking: request title, customer, date, price, status
-// (در انتظار بررسی / پذیرفته شده / رد شده / منقضی شده) + actions.
+import { playClickTick } from "@/core/sound/soundEngine";
 
 interface Offer {
   id: string;
@@ -99,6 +96,7 @@ export default function SpecialistOffersPage() {
   const cancelOffer = async () => {
     if (!cancelTarget) return;
     setCancelling(true);
+    playClickTick();
     try {
       const res = await fetch(`/api/offers/${cancelTarget.id}/cancel`, {
         method: "POST",
@@ -120,39 +118,42 @@ export default function SpecialistOffersPage() {
   };
 
   return (
-    <div className="min-h-screen bg-bg">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
       <ToastContainer />
-      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
+      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-            <ArrowRight size={18} />
-            بازگشت
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به میز کار</span>
           </Link>
-          <h1 className="font-bold text-sm">پیشنهادهای من</h1>
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <Send size={15} className="text-blue-400" />
+            <span>پیشنهادهای ارسالی من</span>
+          </div>
           <Link href="/specialist/opportunities">
-            <Button size="sm" variant="outline">فرصت‌ها</Button>
+            <Button size="sm" variant="outline" className="text-xs border-zinc-800">فرصت‌های جدید</Button>
           </Link>
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
-            { label: "کل پیشنهادها", value: offers.length.toLocaleString("fa-IR"), color: "text-accent" },
-            { label: "در انتظار", value: offers.filter((o) => o.status === "pending").length.toLocaleString("fa-IR"), color: "text-warning" },
-            { label: "پذیرفته شده", value: offers.filter((o) => o.status === "accepted").length.toLocaleString("fa-IR"), color: "text-success" },
-            { label: "ارزش موفق", value: formatToman(totalValue), color: "text-success" },
+            { label: "کل پیشنهادها", value: offers.length.toLocaleString("fa-IR"), color: "text-blue-400" },
+            { label: "در انتظار بررسی", value: offers.filter((o) => o.status === "pending").length.toLocaleString("fa-IR"), color: "text-amber-400" },
+            { label: "پذیرفته شده", value: offers.filter((o) => o.status === "accepted").length.toLocaleString("fa-IR"), color: "text-emerald-400" },
+            { label: "ارزش موفق", value: formatToman(totalValue), color: "text-emerald-400" },
           ].map((stat) => (
-            <div key={stat.label} className="bg-surface border border-border rounded-3xl p-5">
-              <div className={`text-lg font-bold ${stat.color}`}>{stat.value}</div>
-              <div className="text-xs text-text-muted mt-1">{stat.label}</div>
+            <div key={stat.label} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 card-lift">
+              <div className={`text-base font-bold ${stat.color}`}>{stat.value}</div>
+              <div className="text-[10px] text-zinc-400 mt-0.5">{stat.label}</div>
             </div>
           ))}
         </div>
 
         <Tabs
           tabs={[
-            { id: "all", label: "همه", count: offers.length },
+            { id: "all", label: "همه آفرها", count: offers.length },
             { id: "pending", label: "در انتظار", count: offers.filter((o) => o.status === "pending").length },
             { id: "accepted", label: "پذیرفته شده", count: offers.filter((o) => o.status === "accepted").length },
             { id: "rejected", label: "رد شده", count: offers.filter((o) => o.status === "rejected").length },
@@ -162,89 +163,74 @@ export default function SpecialistOffersPage() {
           onChange={setActiveTab}
         >
           {loading ? (
-            <div className="space-y-4">
+            <div className="space-y-3 pt-4">
               {Array.from({ length: 3 }).map((_, i) => <CardSkeleton key={i} />)}
             </div>
           ) : filtered.length === 0 ? (
-            <EmptyState
-              icon={<Send size={40} />}
-              title="پیشنهادی یافت نشد"
-              description="از بخش فرصت‌ها برای درخواست‌های جدید پیشنهاد ارسال کنید"
-              action={
-                <Link href="/specialist/opportunities">
-                  <Button>مشاهده فرصت‌ها</Button>
-                </Link>
-              }
-            />
+            <div className="pt-4">
+              <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
+                <EmptyState
+                  icon={<Send size={36} className="text-zinc-600" />}
+                  title="پیشنهادی در این وضعیت یافت نشد"
+                  description="از بخش فرصت‌ها برای درخواست‌های جدید پیشنهاد ارسال کنید."
+                  action={
+                    <Link href="/specialist/opportunities">
+                      <Button className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">مشاهده فرصت‌ها</Button>
+                    </Link>
+                  }
+                />
+              </div>
+            </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-3 pt-4">
               {filtered.map((offer) => {
                 const status = statusMap[offer.status] || statusMap.pending;
                 return (
                   <div
                     key={offer.id}
-                    className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
+                    className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 hover:border-blue-500/40 transition-all card-lift"
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap mb-1">
+                        <div className="flex items-center gap-2 flex-wrap mb-1 text-xs">
                           <Badge variant={status.variant} size="sm">
                             <span className="flex items-center gap-1">{status.icon}{status.label}</span>
                           </Badge>
                           {offer.categoryName && <Badge variant="info" size="sm">{offer.categoryName}</Badge>}
                           {offer.clientName && (
-                            <Badge variant="success" size="sm">مشتری: {offer.clientName}</Badge>
-                          )}
-                        </div>
-                        <h3 className="font-bold text-sm mb-1">{offer.requestTitle || "درخواست"}</h3>
-                        <p className="text-xs text-text-secondary line-clamp-2 leading-relaxed mb-3">
-                          {offer.description}
-                        </p>
-                        <div className="flex items-center gap-4 text-xs text-text-muted flex-wrap">
-                          <span className="flex items-center gap-1">
-                            <FileText size={12} />
-                            {formatToman(offer.price)}
-                          </span>
-                          <span className="flex items-center gap-1">
-                            <Clock size={12} />
-                            {offer.estimatedDays?.toLocaleString("fa-IR")} روز
-                          </span>
-                          {offer.attachments && offer.attachments.length > 0 && (
-                            <span className="flex items-center gap-1">
-                              <Paperclip size={12} />
-                              {offer.attachments.length.toLocaleString("fa-IR")} پیوست
+                            <span className="text-[11px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md">
+                              مشتری: {offer.clientName}
                             </span>
                           )}
-                          <span title={formatJalaliDate(offer.createdAt)}>
-                            {formatRelativeTime(offer.createdAt)}
-                          </span>
+                        </div>
+                        <h3 className="font-bold text-sm text-white mb-1">{offer.requestTitle || "درخواست"}</h3>
+                        <p className="text-xs text-zinc-300 line-clamp-2 leading-relaxed mb-3">
+                          {offer.description}
+                        </p>
+                        <div className="flex items-center gap-4 text-xs text-zinc-400 flex-wrap">
+                          <span className="text-emerald-400 font-bold">{formatToman(offer.price)}</span>
+                          <span>{offer.estimatedDays?.toLocaleString("fa-IR")} روز کاری</span>
+                          <span className="text-zinc-500">{formatRelativeTime(offer.createdAt)}</span>
                         </div>
                       </div>
-                      <div className="flex flex-col gap-2 shrink-0">
+
+                      <div className="flex flex-col gap-1.5 shrink-0">
                         <Link href={`/specialist/opportunities/${offer.requestId}`}>
-                          <Button variant="outline" size="sm" className="w-full">
-                            <Eye size={14} />
-                            مشاهده درخواست
+                          <Button variant="outline" size="sm" className="w-full text-xs border-zinc-800">
+                            <Eye size={13} className="ml-1" />
+                            مشاهده
                           </Button>
                         </Link>
                         {offer.status === "pending" && (
-                          <>
-                            <Link href={`/specialist/opportunities/${offer.requestId}?edit=1`}>
-                              <Button variant="outline" size="sm" className="w-full">
-                                <Pencil size={14} />
-                                ویرایش
-                              </Button>
-                            </Link>
-                            <Button variant="danger" size="sm" className="w-full" onClick={() => setCancelTarget(offer)}>
-                              <Trash2 size={14} />
-                              لغو
-                            </Button>
-                          </>
+                          <Button variant="danger" size="sm" className="w-full text-xs" onClick={() => setCancelTarget(offer)}>
+                            <Trash2 size={13} className="ml-1" />
+                            لغو
+                          </Button>
                         )}
                         {offer.status === "accepted" && (
                           <Link href="/chat">
-                            <Button variant="success" size="sm" className="w-full">
-                              <MessageSquare size={14} />
+                            <Button size="sm" className="w-full bg-emerald-600 hover:bg-emerald-500 text-xs font-bold">
+                              <MessageSquare size={13} className="ml-1" />
                               گفتگو
                             </Button>
                           </Link>
@@ -270,7 +256,7 @@ export default function SpecialistOffersPage() {
             ? `پیشنهاد ${formatToman(cancelTarget.price)} برای «${cancelTarget.requestTitle || "درخواست"}» پس گرفته می‌شود.`
             : ""
         }
-        confirmText="لغو پیشنهاد"
+        confirmText="بله، لغو شود"
         variant="danger"
       />
     </div>

@@ -4,7 +4,7 @@
 // abstracts WHICH gateway is used.
 //
 // Hardening provided here:
-//   - environment-driven provider selection (PAYMENT_GATEWAY)
+//   - environment-driven provider selection (PAYMENT_GATEWAY / ZARINPAL / ZIBAL)
 //   - timeout handling (AbortController race)
 //   - bounded retry for transient create failures
 //   - normalized error results (business code never sees gateway exceptions)
@@ -23,21 +23,31 @@ import type {
   PaymentErrorCode,
 } from "./payment-provider";
 import { MockPaymentProvider } from "./payment-provider";
+import { ZarinPalProvider } from "./zarinpal-provider";
+import { ZibalProvider } from "./zibal-provider";
 
 const GATEWAY_TIMEOUT_MS = 10000;
 const CREATE_RETRIES = 1;
 
 function resolveProvider(): PaymentProvider {
-  const configured = process.env.PAYMENT_GATEWAY;
-  // Future: "zarinpal" | "idpay" | "stripe" | "paypal" → construct provider
-  // with merchant credentials from env.
-  switch (configured) {
-    // case "zarinpal": return new ZarinPalProvider({ merchantId: process.env.ZARINPAL_MERCHANT_ID });
-    // case "idpay": return new IdPayProvider({ apiKey: process.env.IDPAY_API_KEY });
-    // case "stripe": return new StripeProvider({ secretKey: process.env.STRIPE_SECRET_KEY });
-    default:
-      return new MockPaymentProvider();
+  const configured = (process.env.PAYMENT_GATEWAY || "").toLowerCase();
+  const hasZarinpal = Boolean(process.env.ZARINPAL_MERCHANT_ID);
+  const hasZibal = Boolean(process.env.ZIBAL_MERCHANT_KEY);
+
+  if (configured === "zarinpal" || hasZarinpal) {
+    return new ZarinPalProvider({
+      merchantId: process.env.ZARINPAL_MERCHANT_ID || "",
+      sandbox: process.env.ZARINPAL_SANDBOX === "true",
+    });
   }
+
+  if (configured === "zibal" || hasZibal) {
+    return new ZibalProvider({
+      merchantKey: process.env.ZIBAL_MERCHANT_KEY || "",
+    });
+  }
+
+  return new MockPaymentProvider();
 }
 
 function toErrorCode(err: unknown): PaymentErrorCode {
@@ -51,6 +61,10 @@ class PaymentGatewayService {
   private getProvider(): PaymentProvider {
     if (!this.provider) this.provider = resolveProvider();
     return this.provider;
+  }
+
+  setProviderForTesting(p: PaymentProvider | null) {
+    this.provider = p;
   }
 
   private async withTimeout<T>(fn: () => Promise<T>): Promise<T> {
@@ -140,9 +154,8 @@ class PaymentGatewayService {
 
   /** Test hook: expose the mock provider for the failure test matrix. */
   get mockProvider(): MockPaymentProvider | null {
-    return this.getProvider() instanceof MockPaymentProvider
-      ? (this.getProvider() as MockPaymentProvider)
-      : null;
+    const p = this.getProvider();
+    return p instanceof MockPaymentProvider ? (p as MockPaymentProvider) : null;
   }
 }
 

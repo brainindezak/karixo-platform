@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, User, Phone, Mail, MapPin, Save, LogOut, Camera, Trash2 } from "lucide-react";
+import { ArrowRight, User, Phone, Mail, MapPin, Save, LogOut, Camera, Trash2, ShieldCheck, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
@@ -12,13 +12,7 @@ import { LocationPicker } from "@/components/ui/LocationPicker";
 import { broadcastAuthChange, useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
 import { processImage, uploadImage } from "@/core/utils/image";
-
-// ─── KARIXO SHARED PROFILE ─────────────────────────────────────────────────
-// M14 hardening: every field is persisted through PATCH /api/users/profile
-// (users + client_profiles in PostgreSQL). Avatar flows reuse the global
-// upload pipeline (validate → compress → WebP → storage → URL). Logout uses
-// the same revocation flow as every other page: POST /api/auth/logout,
-// then redirect to the public landing page.
+import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 interface ProfileForm {
   firstName: string;
@@ -48,8 +42,7 @@ export default function ProfilePage() {
   const router = useRouter();
   const session = useCurrentUser();
   const { user } = session;
-  // User edits live in `draft`; until the user edits, the form is DERIVED
-  // from the shared session store (no effect-based state sync needed).
+
   const [draft, setDraft] = useState<ProfileForm | null>(null);
   const [saving, setSaving] = useState(false);
   const [avatar, setAvatar] = useState<string | null>(user?.avatarUrl ?? null);
@@ -73,8 +66,8 @@ export default function ProfilePage() {
     const file = e.target.files?.[0];
     if (!file) return;
     setAvatarUploading(true);
+    playClickTick();
     try {
-      // Shared pipeline: validate → compress → WebP → upload → URL in DB.
       const processed = await processImage(file, { maxDimension: 512, quality: 0.82 });
       const url = await uploadImage(processed.blob, "avatars", authHeaders);
       if (!url) {
@@ -90,7 +83,8 @@ export default function ProfilePage() {
       if (res.ok) {
         setAvatar(url);
         syncLocalUser({ avatarUrl: url });
-        showToast("success", "تصویر پروفایل ذخیره شد");
+        playSuccessChime();
+        showToast("success", "تصویر پروفایل با موفقیت ذخیره شد");
       } else {
         showToast("error", data.message || "خطا در ذخیره تصویر");
       }
@@ -103,6 +97,7 @@ export default function ProfilePage() {
   };
 
   const handleAvatarRemove = async () => {
+    playClickTick();
     try {
       const res = await fetch("/api/users/profile", {
         method: "PATCH",
@@ -123,6 +118,7 @@ export default function ProfilePage() {
 
   const save = async () => {
     setSaving(true);
+    playClickTick();
     try {
       const res = await fetch("/api/users/profile", {
         method: "PATCH",
@@ -139,14 +135,14 @@ export default function ProfilePage() {
       });
       const data = await res.json();
       if (res.ok) {
-        // Keep the shared session identity in sync with the DB.
         syncLocalUser({
           firstName: data.data.firstName,
           lastName: data.data.lastName,
           email: data.data.email,
         });
         setDraft(null);
-        showToast("success", "پروفایل با موفقیت به‌روز شد");
+        playSuccessChime();
+        showToast("success", "پروفایل با موفقیت به‌روزرسانی شد");
       } else {
         showToast("error", data.message || "خطا در ذخیره پروفایل");
       }
@@ -158,42 +154,44 @@ export default function ProfilePage() {
   };
 
   const logout = () => {
-    // Same flow as every other page: revoke the server session, clear the
-    // local identity, land on the public homepage.
     session.logout();
     router.push("/");
   };
 
   const roleLabels: Record<string, string> = {
-    client: "مشتری",
-    specialist: "متخصص",
-    admin: "مدیر",
+    client: "کارفرما / مشتری",
+    specialist: "متخصص تایید شده",
+    admin: "مدیر سیستم",
+    super_admin: "مدیر ارشد",
   };
 
   return (
-    <div className="min-h-screen bg-bg">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
       <ToastContainer />
 
-      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-            <ArrowRight size={18} />
-            بازگشت
+          <Link href="/" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>صفحه اصلی</span>
           </Link>
-          <h1 className="font-bold text-sm">پروفایل</h1>
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <User size={16} className="text-blue-400" />
+            <span>تنظیمات حساب کاربری و پروفایل</span>
+          </div>
           <div className="w-16" />
         </div>
       </header>
 
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        {/* Profile Header */}
-        <div className="bg-surface border border-border rounded-3xl p-6 flex items-center gap-4">
+      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+        {/* Profile Header Card */}
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 flex items-center gap-5">
           <div className="relative shrink-0">
             {avatar ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={avatar} alt="تصویر پروفایل" className="w-20 h-20 rounded-full object-cover border border-border" />
+              <img src={avatar} alt="تصویر پروفایل" className="w-20 h-20 rounded-full object-cover border-2 border-blue-500/40" />
             ) : (
-              <div className="w-20 h-20 rounded-full bg-gradient-to-br from-accent to-[#1d4ed8] flex items-center justify-center text-white text-2xl font-bold">
+              <div className="w-20 h-20 rounded-full bg-blue-600/20 border-2 border-blue-500/40 flex items-center justify-center text-blue-400 text-2xl font-bold">
                 {form.firstName?.[0] || "ک"}
               </div>
             )}
@@ -201,16 +199,16 @@ export default function ProfilePage() {
               <button
                 onClick={() => fileInputRef.current?.click()}
                 disabled={avatarUploading}
-                aria-label="تغییر تصویر پروفایل"
-                className="w-7 h-7 rounded-full bg-accent flex items-center justify-center text-white shadow-lg hover:bg-accent-hover transition-colors disabled:opacity-50"
+                aria-label="تغییر تصویر"
+                className="w-7 h-7 rounded-full bg-blue-600 flex items-center justify-center text-white shadow-lg hover:bg-blue-500 transition-colors disabled:opacity-50 cursor-pointer"
               >
                 <Camera size={12} aria-hidden="true" />
               </button>
               {avatar && (
                 <button
                   onClick={handleAvatarRemove}
-                  aria-label="حذف تصویر پروفایل"
-                  className="w-7 h-7 rounded-full bg-danger flex items-center justify-center text-white shadow-lg hover:bg-[#dc2626] transition-colors"
+                  aria-label="حذف تصویر"
+                  className="w-7 h-7 rounded-full bg-red-600 flex items-center justify-center text-white shadow-lg hover:bg-red-500 transition-colors cursor-pointer"
                 >
                   <Trash2 size={12} aria-hidden="true" />
                 </button>
@@ -224,55 +222,61 @@ export default function ProfilePage() {
               onChange={handleAvatarChange}
             />
           </div>
-          <div className="flex-1">
-            <div className="flex items-center gap-2 mb-1">
-              <h2 className="text-xl font-bold">{form.firstName} {form.lastName}</h2>
-              <Badge variant={role === "admin" ? "danger" : role === "specialist" ? "info" : "default"}>
-                {roleLabels[role]}
+
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 mb-1 flex-wrap">
+              <h2 className="text-xl font-bold text-white truncate">{form.firstName} {form.lastName}</h2>
+              <Badge variant={role === "super_admin" || role === "admin" ? "danger" : role === "specialist" ? "info" : "default"}>
+                {roleLabels[role] || "کاربر"}
               </Badge>
             </div>
-            <p className="text-sm text-text-muted" dir="ltr">{form.phone}</p>
+            <p className="text-xs text-zinc-400" dir="ltr">{form.phone}</p>
           </div>
         </div>
 
-        {/* Form */}
-        <div className="bg-surface border border-border rounded-3xl p-6 space-y-4">
-          <h3 className="font-bold text-sm text-text-secondary mb-2">اطلاعات شخصی</h3>
+        {/* Edit Form */}
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4">
+          <h3 className="font-bold text-sm text-zinc-200 mb-2">اطلاعات هویتی و مشخصات فردی</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input
               label="نام"
               value={form.firstName}
               onChange={(e) => setForm({ ...form, firstName: e.target.value })}
               icon={<User size={16} />}
+              className="bg-zinc-950/60"
             />
             <Input
               label="نام خانوادگی"
               value={form.lastName}
               onChange={(e) => setForm({ ...form, lastName: e.target.value })}
               icon={<User size={16} />}
+              className="bg-zinc-950/60"
             />
             <Input
-              label="شماره موبایل"
+              label="شماره تلفن همراه"
               value={form.phone}
               disabled
               dir="ltr"
               icon={<Phone size={16} />}
-              hint="برای تغییر شماره با پشتیبانی تماس بگیرید"
+              hint="شماره همراه احراز شده غیرقابل تغییر است"
+              className="bg-zinc-950/40 text-zinc-400"
             />
             <Input
-              label="ایمیل"
+              label="آدرس ایمیل"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
               type="email"
               dir="ltr"
               icon={<Mail size={16} />}
+              className="bg-zinc-950/60"
             />
             <Input
-              label="کد ملی"
+              label="کد ملی (اختیاری)"
               value={form.nationalCode}
               onChange={(e) => setForm({ ...form, nationalCode: e.target.value })}
               maxLength={10}
               dir="ltr"
+              className="bg-zinc-950/60"
             />
             <LocationPicker
               provinceSlug={form.provinceId}
@@ -284,34 +288,35 @@ export default function ProfilePage() {
             />
           </div>
           <Input
-            label="آدرس"
+            label="نشانی محل سکونت / دفتر"
             value={form.address}
             onChange={(e) => setForm({ ...form, address: e.target.value })}
             icon={<MapPin size={16} />}
+            className="bg-zinc-950/60"
           />
 
-          <div className="flex justify-end pt-2">
-            <Button onClick={save} loading={saving}>
-              <Save size={16} />
-              ذخیره تغییرات
+          <div className="flex justify-end pt-3">
+            <Button onClick={save} loading={saving} className="cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl px-6 text-xs">
+              <Save size={15} className="ml-2" />
+              ذخیره تغییرات حساب
             </Button>
           </div>
         </div>
 
-        {/* Logout */}
-        <div className="bg-surface border border-border rounded-3xl p-6">
+        {/* Security & Logout Card */}
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="font-bold text-sm mb-1">خروج از حساب کاربری</h3>
-              <p className="text-xs text-text-muted">با خروج، جلسه شما بسته و به صفحه اصلی منتقل می‌شوید</p>
+              <h3 className="font-bold text-sm text-white mb-0.5">خروج از حساب کاربری</h3>
+              <p className="text-xs text-zinc-400">نشست امن شما در این دستگاه پایان می‌یابد</p>
             </div>
-            <Button variant="danger" onClick={logout}>
-              <LogOut size={16} />
-              خروج
+            <Button variant="danger" size="sm" onClick={logout} className="rounded-xl text-xs">
+              <LogOut size={14} className="ml-1.5" />
+              خروج از حساب
             </Button>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

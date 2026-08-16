@@ -3,7 +3,7 @@
 import { useState, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, Save, MapPin, Calendar, Paperclip, Trash2 } from "lucide-react";
+import { ArrowRight, Save, MapPin, Calendar, Paperclip, Trash2, Sparkles, ShieldCheck, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { SearchPicker } from "@/components/ui/SearchPicker";
@@ -12,12 +12,12 @@ import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { CATEGORIES, getSubcategoriesByCategory } from "@/db/taxonomy";
 import { processImage, uploadImage } from "@/core/utils/image";
+import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
 function CreateRequestForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [loading, setLoading] = useState(false);
-  // M14.1: attachments (images via the shared WebP pipeline, PDF raw).
   const [attachments, setAttachments] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -27,7 +27,6 @@ function CreateRequestForm() {
     try {
       let url: string | null = null;
       if (file.type.startsWith("image/")) {
-        // Shared pipeline: validate → compress → WebP → upload → URL.
         const processed = await processImage(file, { maxDimension: 1280, quality: 0.82 });
         url = await uploadImage(processed.blob, "requests", authHeaders);
       } else {
@@ -57,10 +56,10 @@ function CreateRequestForm() {
   };
 
   const [form, setForm] = useState({
-    title: searchParams.get("q") || "",
+    title: searchParams.get("title") || searchParams.get("q") || searchParams.get("service") || "",
     description: "",
-    categoryId: "",
-    subcategoryId: "",
+    categoryId: searchParams.get("category") || "",
+    subcategoryId: searchParams.get("subcategory") || "",
     specialtyId: "",
     budgetMin: "",
     budgetMax: "",
@@ -77,7 +76,6 @@ function CreateRequestForm() {
     icon: c.icon,
   }));
 
-  // Subcategory + specialty options cascade from the chosen category.
   const subcategoryOptions = getSubcategoriesByCategory(form.categoryId).map((sub) => ({
     id: sub.slug,
     label: sub.name,
@@ -105,6 +103,7 @@ function CreateRequestForm() {
       return;
     }
     setLoading(true);
+    playClickTick();
     try {
       const res = await fetch("/api/requests", {
         method: "POST",
@@ -125,10 +124,6 @@ function CreateRequestForm() {
       });
       const data = await res.json();
       if (res.ok) {
-        // Requests are created in the `created` state. Publish immediately so
-        // the request becomes visible to specialists (the intended journey:
-        // create → publish → receive offers). Uses the existing workflow
-        // engine; failure to publish is non-fatal for the creation itself.
         const created = data.data as { id: string };
         try {
           await fetch("/api/workflows/request-transition", {
@@ -142,9 +137,10 @@ function CreateRequestForm() {
             }),
           });
         } catch {
-          /* publish failure is surfaced through the dashboard state */
+          /* publish failure is non-fatal */
         }
-        showToast("success", "درخواست شما با موفقیت ثبت و منتشر شد");
+        playEscrowTick();
+        showToast("success", "درخواست شما با موفقیت ثبت و در بازار منتشر شد");
         setTimeout(() => router.push("/client/dashboard"), 1000);
       } else {
         showToast("error", data.message || "خطا در ثبت درخواست");
@@ -157,24 +153,40 @@ function CreateRequestForm() {
   };
 
   return (
-    <div className="min-h-screen bg-bg">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
       <ToastContainer />
-      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/client/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text transition-colors">
-            <ArrowRight size={18} />
-            بازگشت
+          <Link href="/client/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به میز کار</span>
           </Link>
-          <h1 className="font-bold">ثبت درخواست جدید</h1>
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <Sparkles size={16} className="text-blue-400" />
+            <span>ثبت سفارش پروژه در کاریکسو</span>
+          </div>
           <div className="w-16" />
         </div>
       </header>
 
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8">
+      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 flex-1 w-full">
         <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Category */}
-          <div className="bg-surface border border-border rounded-3xl p-6 space-y-5">
-            <h2 className="font-bold text-sm text-text-secondary">دسته‌بندی خدمات</h2>
+          {/* Trust Banner */}
+          <div className="bg-gradient-to-r from-blue-950/40 via-zinc-900/60 to-blue-950/40 border border-blue-500/20 rounded-3xl p-5 flex items-center gap-4">
+            <div className="w-10 h-10 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0">
+              <ShieldCheck size={20} />
+            </div>
+            <div>
+              <h3 className="font-bold text-sm text-white">پوشش ۱۰۰٪ گارانتی صندوق امانت شاپرکی</h3>
+              <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
+                وجه پروژه تا رضایت نهایی شما نزد کاریکسو محفوظ می‌ماند و پس از تایید کیفی کار تسویه خواهد شد.
+              </p>
+            </div>
+          </div>
+
+          {/* Category Selection */}
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
+            <h2 className="font-bold text-sm text-zinc-300">۱. دسته‌بندی و حوزه خدمت</h2>
             <SearchPicker
               options={categoryOptions}
               value={form.categoryId}
@@ -182,26 +194,25 @@ function CreateRequestForm() {
                 setForm({
                   ...form,
                   categoryId: opt?.id || "",
-                  // Changing the category invalidates its children.
                   subcategoryId: "",
                   specialtyId: "",
                 })
               }
-              placeholder="انتخاب دسته‌بندی..."
+              placeholder="انتخاب دسته‌بندی اصلی (۲۵ دسته)..."
               searchPlaceholder="جستجوی دسته‌بندی..."
               emptyMessage="دسته‌بندی یافت نشد"
               label="نوع خدمات"
               required
             />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <SearchPicker
                 options={subcategoryOptions}
                 value={form.subcategoryId}
                 onChange={(opt) =>
                   setForm({ ...form, subcategoryId: opt?.id || "", specialtyId: "" })
                 }
-                label="زیرشاخه"
+                label="زیرشاخه تخصصی"
                 placeholder={form.categoryId ? "انتخاب زیرشاخه" : "ابتدا دسته‌بندی"}
                 searchPlaceholder="جستجوی زیرشاخه..."
                 emptyMessage="زیرشاخه‌ای یافت نشد"
@@ -211,7 +222,7 @@ function CreateRequestForm() {
                 options={specialtyOptions}
                 value={form.specialtyId}
                 onChange={(opt) => setForm({ ...form, specialtyId: opt?.id || "" })}
-                label="تخصص مورد نیاز"
+                label="تخصص مورد نظر"
                 placeholder={form.categoryId ? "انتخاب تخصص" : "ابتدا دسته‌بندی"}
                 searchPlaceholder="جستجوی تخصص..."
                 emptyMessage="تخصصی یافت نشد"
@@ -221,26 +232,27 @@ function CreateRequestForm() {
           </div>
 
           {/* Details */}
-          <div className="bg-surface border border-border rounded-3xl p-6 space-y-5">
-            <h2 className="font-bold text-sm text-text-secondary">جزئیات درخواست</h2>
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
+            <h2 className="font-bold text-sm text-zinc-300">۲. شرح درخواست و جزئیات کار</h2>
             <Input
               label="عنوان درخواست"
-              placeholder="مثلا: تعمیر کولر گازی ال‌جی ۲۴۰۰۰"
+              placeholder="مثلا: سرویس و تعمیر پکیج دیواری ایران رادیاتور"
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
               required
+              className="bg-zinc-950/60"
             />
             <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1.5">
-                توضیحات <span className="text-danger">*</span>
+              <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                توضیحات تکمیلی <span className="text-red-400">*</span>
               </label>
               <textarea
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
                 rows={4}
-                placeholder="توضیح دهید چه خدماتی نیاز دارید، چه مشکلاتی وجود دارد، و چه انتظاراتی دارید..."
-                className="w-full bg-bg border border-border rounded-xl px-4 py-3 text-sm text-text 
-                  placeholder:text-text-faint outline-none focus:border-accent focus:ring-2 focus:ring-accent/20
+                placeholder="توضیح دهید به چه خدمتی نیاز دارید، چه مواردی باید انجام شود و چه زمان‌بندی مدنظرتان است..."
+                className="w-full bg-zinc-950/60 border border-zinc-800 rounded-2xl px-4 py-3 text-sm text-white 
+                  placeholder:text-zinc-500 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20
                   transition-all resize-none"
                 required
               />
@@ -248,31 +260,33 @@ function CreateRequestForm() {
           </div>
 
           {/* Budget */}
-          <div className="bg-surface border border-border rounded-3xl p-6 space-y-5">
-            <h2 className="font-bold text-sm text-text-secondary">بودجه (اختیاری)</h2>
-            <div className="grid grid-cols-2 gap-4">
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
+            <h2 className="font-bold text-sm text-zinc-300">۳. بازه بودجه پیشنهادی (تومان - اختیاری)</h2>
+            <div className="grid grid-cols-2 gap-3">
               <Input
-                label="حداقل (تومان)"
-                placeholder="۲۰۰,۰۰۰"
+                label="حداقل بودجه"
+                placeholder="۵۰۰,۰۰۰"
                 value={form.budgetMin}
                 onChange={(e) => setForm({ ...form, budgetMin: e.target.value })}
                 type="number"
                 dir="ltr"
+                className="bg-zinc-950/60"
               />
               <Input
-                label="حداکثر (تومان)"
-                placeholder="۵۰۰,۰۰۰"
+                label="حداکثر بودجه"
+                placeholder="۲,۰۰۰,۰۰۰"
                 value={form.budgetMax}
                 onChange={(e) => setForm({ ...form, budgetMax: e.target.value })}
                 type="number"
                 dir="ltr"
+                className="bg-zinc-950/60"
               />
             </div>
           </div>
 
           {/* Location */}
-          <div className="bg-surface border border-border rounded-3xl p-6 space-y-5">
-            <h2 className="font-bold text-sm text-text-secondary">موقعیت</h2>
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
+            <h2 className="font-bold text-sm text-zinc-300">۴. استان و شهر محل اجرا</h2>
             <LocationPicker
               provinceSlug={form.provinceId}
               citySlug={form.cityId}
@@ -283,28 +297,28 @@ function CreateRequestForm() {
           </div>
 
           {/* Urgency */}
-          <div className="bg-surface border border-border rounded-3xl p-6">
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5">
             <label className="flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
                 checked={form.isUrgent}
                 onChange={(e) => setForm({ ...form, isUrgent: e.target.checked })}
-                className="w-5 h-5 rounded-lg border-border-light bg-bg text-accent focus:ring-accent"
+                className="w-5 h-5 rounded-lg border-zinc-700 bg-zinc-950 text-blue-500 focus:ring-blue-500"
               />
               <div>
-                <span className="text-sm font-medium">درخواست فوری</span>
-                <p className="text-xs text-text-muted mt-0.5">درخواست شما با اولویت بالاتر به متخصصین نمایش داده می‌شود</p>
+                <span className="text-sm font-bold text-white">سفارش فوری (زیر ۲۴ ساعت)</span>
+                <p className="text-xs text-zinc-400 mt-0.5">سفارش شما با برچسب فوری در اولویت پیشنهادات متخصصان قرار می‌گیرد</p>
               </div>
             </label>
           </div>
 
-          {/* Attachments (M14.1) */}
-          <div className="bg-surface border border-border rounded-3xl p-6 space-y-4">
+          {/* Attachments */}
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-sm text-text-secondary">تصاویر و پیوست‌ها (اختیاری)</h2>
-              <label className="flex items-center gap-1.5 text-xs text-accent cursor-pointer hover:underline">
-                <Paperclip size={12} />
-                {uploading ? "در حال بارگذاری..." : "افزودن فایل"}
+              <h2 className="font-bold text-sm text-zinc-300">تصاویر و فایل‌های پیوست (اختیاری)</h2>
+              <label className="flex items-center gap-1.5 text-xs text-blue-400 cursor-pointer hover:underline font-bold">
+                <Paperclip size={14} />
+                {uploading ? "در حال بارگذاری..." : "افزودن تصویر / مدرک"}
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -321,11 +335,11 @@ function CreateRequestForm() {
             {attachments.length > 0 && (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {attachments.map((url) => (
-                  <div key={url} className="relative group bg-bg border border-border rounded-2xl overflow-hidden">
+                  <div key={url} className="relative group bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden">
                     {url.toLowerCase().endsWith(".pdf") ? (
-                      <a href={url} target="_blank" rel="noreferrer" className="flex flex-col items-center justify-center h-24 gap-1 text-text-secondary hover:text-accent">
+                      <a href={url} target="_blank" rel="noreferrer" className="flex flex-col items-center justify-center h-24 gap-1 text-zinc-400 hover:text-white">
                         <Paperclip size={20} />
-                        <span className="text-[10px]" dir="ltr">PDF</span>
+                        <span className="text-[10px]" dir="ltr">فایل سند PDF</span>
                       </a>
                     ) : (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -335,7 +349,7 @@ function CreateRequestForm() {
                       type="button"
                       onClick={() => setAttachments((prev) => prev.filter((a) => a !== url))}
                       aria-label="حذف پیوست"
-                      className="absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                      className="absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-black/80 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
                     >
                       <Trash2 size={12} />
                     </button>
@@ -343,36 +357,35 @@ function CreateRequestForm() {
                 ))}
               </div>
             )}
-            <p className="text-[10px] text-text-muted">
-              تصویر یا PDF — حداکثر ۵ مگابایت؛ تصاویر به WebP فشرده می‌شوند
-            </p>
           </div>
 
           {/* Submit */}
-          <div className="flex gap-3">
-            <Button type="submit" size="lg" loading={loading} className="flex-1">
-              <Save size={18} />
-              ثبت درخواست
+          <div className="flex gap-3 pt-2">
+            <Button type="submit" size="lg" loading={loading} className="flex-1 cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl py-4 shadow-xl shadow-blue-600/30 text-sm">
+              <Save size={18} className="ml-2" />
+              ثبت و انتشار رایگان پروژه در بازار
             </Button>
             <Link href="/client/dashboard">
-              <Button type="button" variant="secondary" size="lg">
+              <Button type="button" variant="outline" size="lg" className="rounded-2xl border-zinc-800 text-zinc-300">
                 انصراف
               </Button>
             </Link>
           </div>
         </form>
-      </div>
+      </main>
     </div>
   );
 }
 
 export default function CreateRequestPage() {
   return (
-    <Suspense fallback={
-      <div className="min-h-screen bg-bg flex items-center justify-center">
-        <div className="text-text-secondary">در حال بارگذاری...</div>
-      </div>
-    }>
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#050507] flex items-center justify-center text-zinc-400">
+          در حال بارگذاری...
+        </div>
+      }
+    >
       <CreateRequestForm />
     </Suspense>
   );

@@ -1,0 +1,51 @@
+// ─── KARIXO COMPREHENSIVE TEST SUITE RUNNER ─────────────────────────────────
+// Executes all 9 core test suites in sequence and prints an executive report.
+
+import { spawnSync } from "child_process";
+import { join } from "path";
+
+const tsxCli = join(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs");
+
+const suites = [
+  { name: "1. Autonomous AI Agent Core", file: "src/tests/agent-core.test.ts" },
+  { name: "2. Security & Penetration Hardening", file: "src/tests/security-audit.test.ts" },
+  { name: "3. Input Validation & Data Normalization", file: "src/tests/validation.test.ts" },
+  { name: "4. Escrow & Business Rules Engine", file: "src/tests/business-rules.test.ts" },
+  { name: "5. Platform Stability & Role Boundaries", file: "src/tests/stability.test.ts" },
+  { name: "6. OTP & FarazSMS Registration Flow", file: "src/tests/registration-flow.test.ts" },
+  { name: "7. Specialist Role & Bank Card Verification", file: "src/tests/specialist-role.test.ts" },
+  { name: "8. Provider Failures & Graceful Recovery", file: "src/tests/provider-failures.test.ts" },
+  { name: "9. External Integrations & Gateway Matrix", file: "src/tests/external-integrations.test.ts" },
+];
+
+console.log("\n=======================================================");
+console.log("🚀 KARIXO PLATFORM 200/100 COMPREHENSIVE TEST SUITE");
+console.log("=======================================================");
+
+let allPassed = true;
+let totalPassedSuites = 0;
+
+for (const suite of suites) {
+  console.log(`\n⏳ Running: ${suite.name}...`);
+  const result = spawnSync("node", ["--env-file=.env.local", tsxCli, suite.file], {
+    stdio: "inherit",
+    env: process.env,
+  });
+
+  if (result.status === 0) {
+    totalPassedSuites++;
+  } else {
+    allPassed = false;
+    console.error(`❌ Suite failed: ${suite.name}`);
+  }
+}
+
+console.log("\n=======================================================");
+if (allPassed) {
+  console.log(`🎉 ALL ${totalPassedSuites}/${suites.length} TEST SUITES PASSED WITH 100% GREEN!`);
+} else {
+  console.error(`⚠️ SOME TEST SUITES FAILED (${totalPassedSuites}/${suites.length} passed).`);
+}
+console.log("=======================================================\n");
+
+process.exit(allPassed ? 0 : 1);

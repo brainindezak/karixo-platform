@@ -22,10 +22,7 @@ import { Modal } from "@/components/ui/Modal";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
-
-// ─── KARIXO SPECIALIST FINANCIAL CENTER ────────────────────────────────────
-// Wallet overview + escrow transactions + withdrawal requests, all computed
-// from PostgreSQL (wallets / escrows / settlements). No mock figures.
+import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
 interface Earnings {
   wallet: { availableBalance: number; lockedBalance: number };
@@ -124,6 +121,7 @@ export default function EarningsPage() {
       return;
     }
     setSubmitting(true);
+    playClickTick();
     try {
       const res = await fetch("/api/specialists/me/withdrawals", {
         method: "POST",
@@ -132,6 +130,7 @@ export default function EarningsPage() {
       });
       const data = await res.json();
       if (res.ok) {
+        playEscrowTick();
         showToast("success", data.message || "درخواست برداشت ثبت شد");
         setWithdrawOpen(false);
         setWithdrawAmount("");
@@ -149,130 +148,123 @@ export default function EarningsPage() {
   const verifiedCards = cards.filter((c) => c.verificationStatus === "approved");
 
   return (
-    <div className="min-h-screen bg-bg">
+    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
       <ToastContainer />
 
-      <header className="bg-bg/80 backdrop-blur-xl border-b border-surface sticky top-0 z-30">
+      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-sm text-text-secondary hover:text-text">
-            <ArrowRight size={18} />
-            بازگشت
+          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+            <ArrowRight size={16} />
+            <span>بازگشت به میز کار</span>
           </Link>
-          <h1 className="font-bold text-sm">درآمد و تسویه</h1>
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <Wallet size={16} className="text-emerald-400" />
+            <span>کیف پول و مدیریت مالی متخصص</span>
+          </div>
           <Link href="/specialist/bank-cards">
-            <Button size="sm" variant="outline">
-              <CreditCard size={14} />
+            <Button size="sm" variant="outline" className="text-xs border-zinc-800">
+              <CreditCard size={13} className="ml-1" />
               کارت‌های بانکی
             </Button>
           </Link>
         </div>
       </header>
 
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        {/* Overview */}
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
         {loading ? (
-          <div className="text-text-secondary text-sm">در حال بارگذاری...</div>
+          <div className="text-zinc-500 text-xs text-center py-10">در حال بارگذاری اطلاعات مالی...</div>
         ) : earnings ? (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-              <div className="sm:col-span-2 bg-gradient-to-br from-accent/20 to-accent/5 border border-accent/20 rounded-3xl p-6">
+              <div className="sm:col-span-2 bg-gradient-to-br from-emerald-950/30 to-zinc-900/80 border border-emerald-500/30 rounded-3xl p-6 shadow-xl">
                 <div className="flex items-center gap-3 mb-3">
-                  <div className="w-12 h-12 rounded-2xl bg-accent/20 flex items-center justify-center text-accent">
+                  <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 flex items-center justify-center text-emerald-400">
                     <DollarSign size={22} />
                   </div>
                   <div>
-                    <div className="text-xs text-text-secondary">موجودی قابل برداشت</div>
-                    <div className="text-2xl font-bold" dir="ltr">
+                    <div className="text-xs text-zinc-400">موجودی قابل برداشت</div>
+                    <div className="text-2xl font-bold text-emerald-400" dir="ltr">
                       {formatToman(earnings.wallet.availableBalance)}
                     </div>
                   </div>
                 </div>
+
                 <Button
-                  className="w-full"
+                  className="w-full cta-shine bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-2xl py-3 text-xs shadow-lg shadow-emerald-600/20"
                   size="sm"
                   disabled={verifiedCards.length === 0 || earnings.wallet.availableBalance < 50000}
                   onClick={() => setWithdrawOpen(true)}
                 >
-                  <Wallet size={14} />
-                  درخواست برداشت
+                  <Wallet size={14} className="ml-1" />
+                  درخواست تسویه و برداشت به حساب بانکی
                 </Button>
                 {verifiedCards.length === 0 && (
-                  <p className="text-[10px] text-text-muted mt-2 text-center">
-                    برای برداشت ابتدا یک کارت بانکی تاییدشده ثبت کنید
-                  </p>
-                )}
-                {earnings.wallet.availableBalance < 50000 && verifiedCards.length > 0 && (
-                  <p className="text-[10px] text-text-muted mt-2 text-center">
-                    حداقل مبلغ برداشت ۵۰,۰۰۰ تومان است
+                  <p className="text-[10px] text-zinc-500 mt-2 text-center">
+                    برای برداشت، ابتدا یک کارت بانکی تاییدشده ثبت کنید
                   </p>
                 )}
               </div>
 
               {[
-                { label: "درآمد کل", value: earnings.totals.totalEarnings, icon: <TrendingUp size={20} />, color: "text-accent" },
-                { label: "در صندوق امانت", value: earnings.totals.escrowBalance, icon: <PiggyBank size={20} />, color: "text-info" },
-                { label: "برداشت شده", value: earnings.totals.withdrawnAmount, icon: <CheckCircle size={20} />, color: "text-success" },
-                { label: "در انتظار پردازش", value: earnings.totals.pendingWithdrawals, icon: <Clock size={20} />, color: "text-warning" },
-                { label: "کمیسیون کاریکسو", value: earnings.totals.commissionTotal, icon: <TrendingUp size={20} />, color: "text-danger" },
-                { label: "درآمد ۳۰ روز اخیر", value: earnings.totals.monthlyEarnings, icon: <DollarSign size={20} />, color: "text-success" },
+                { label: "درآمد کل شما", value: earnings.totals.totalEarnings, icon: <TrendingUp size={18} />, color: "text-blue-400" },
+                { label: "در صندوق امانت", value: earnings.totals.escrowBalance, icon: <PiggyBank size={18} />, color: "text-cyan-400" },
+                { label: "برداشت شده", value: earnings.totals.withdrawnAmount, icon: <CheckCircle size={18} />, color: "text-emerald-400" },
+                { label: "در انتظار واریز", value: earnings.totals.pendingWithdrawals, icon: <Clock size={18} />, color: "text-amber-400" },
               ].map((s, i) => (
-                <div key={i} className="bg-surface border border-border rounded-3xl p-5">
-                  <div className={`${s.color} mb-2`}>{s.icon}</div>
-                  <div className="text-lg font-bold" dir="ltr">{formatToman(s.value)}</div>
-                  <div className="text-xs text-text-muted mt-1">{s.label}</div>
+                <div key={i} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 card-lift">
+                  <div className={`${s.color} mb-1.5`}>{s.icon}</div>
+                  <div className="text-base font-bold text-white" dir="ltr">{formatToman(s.value)}</div>
+                  <div className="text-[10px] text-zinc-400 mt-0.5">{s.label}</div>
                 </div>
               ))}
             </div>
 
-            {/* Tabs: escrow transactions / withdrawals */}
             <Tabs
               tabs={[
-                { id: "escrows", label: "پروژه‌ها و صندوق امانت", count: earnings.escrows.length },
-                { id: "withdrawals", label: "برداشت‌ها", count: earnings.withdrawals.length },
+                { id: "escrows", label: "پروژه‌ها و مبالغ امانت", count: earnings.escrows.length },
+                { id: "withdrawals", label: "تاریخچه برداشت‌ها", count: earnings.withdrawals.length },
               ]}
               activeTab={activeTab}
               onChange={setActiveTab}
             >
               {activeTab === "escrows" ? (
                 earnings.escrows.length === 0 ? (
-                  <EmptyState
-                    icon={<Wallet size={40} />}
-                    title="تراکنش پروژه‌ای ثبت نشده"
-                    description="پس از پرداخت مشتری، مبلغ پروژه به صندوق امانت منتقل و در اینجا نمایش داده می‌شود."
-                  />
+                  <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center text-xs text-zinc-500">
+                    تراکنش امانتی در حال حاضر وجود ندارد.
+                  </div>
                 ) : (
-                  <div className="bg-surface border border-border rounded-3xl overflow-hidden">
+                  <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl overflow-hidden mt-4">
                     <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
+                      <table className="w-full text-xs">
                         <thead>
-                          <tr className="border-b border-border">
-                            <th className="text-right px-4 py-3 font-medium text-text-secondary">پروژه</th>
-                            <th className="text-right px-4 py-3 font-medium text-text-secondary">مشتری</th>
-                            <th className="text-right px-4 py-3 font-medium text-text-secondary">مبلغ ناخالص</th>
-                            <th className="text-right px-4 py-3 font-medium text-text-secondary">کمیسیون</th>
-                            <th className="text-right px-4 py-3 font-medium text-text-secondary">سهم شما</th>
-                            <th className="text-right px-4 py-3 font-medium text-text-secondary">وضعیت</th>
-                            <th className="text-right px-4 py-3 font-medium text-text-secondary">تاریخ</th>
+                          <tr className="border-b border-zinc-800 bg-zinc-950/60 text-zinc-400">
+                            <th className="text-right px-4 py-3 font-medium">عنوان پروژه</th>
+                            <th className="text-right px-4 py-3 font-medium">کارفرما</th>
+                            <th className="text-right px-4 py-3 font-medium">مبلغ ناخالص</th>
+                            <th className="text-right px-4 py-3 font-medium">کمیسیون</th>
+                            <th className="text-right px-4 py-3 font-medium">سهم خالص</th>
+                            <th className="text-right px-4 py-3 font-medium">وضعیت</th>
+                            <th className="text-right px-4 py-3 font-medium">تاریخ</th>
                           </tr>
                         </thead>
                         <tbody>
                           {earnings.escrows.map((t) => {
                             const status = escrowStatusMap[t.status] || { label: t.status, variant: "default" as const };
                             return (
-                              <tr key={t.id} className="border-b border-border hover:bg-[#1c1c1f]">
-                                <td className="px-4 py-3 max-w-[180px] truncate">
-                                  <Link href={`/specialist/opportunities/${t.requestId}`} className="hover:text-accent">
+                              <tr key={t.id} className="border-b border-zinc-800/60 hover:bg-zinc-900/80 transition-colors">
+                                <td className="px-4 py-3 font-bold text-white max-w-[180px] truncate">
+                                  <Link href={`/specialist/opportunities/${t.requestId}`} className="hover:text-blue-400">
                                     {t.requestTitle || t.requestId}
                                   </Link>
                                 </td>
-                                <td className="px-4 py-3 text-text-secondary">{t.clientName || "—"}</td>
-                                <td className="px-4 py-3 font-mono text-xs">{formatToman(t.amount)}</td>
-                                <td className="px-4 py-3 text-danger font-mono text-xs">-{formatToman(t.commissionAmount)}</td>
-                                <td className="px-4 py-3 font-bold text-success font-mono text-xs">+{formatToman(t.settlementAmount)}</td>
+                                <td className="px-4 py-3 text-zinc-300">{t.clientName || "—"}</td>
+                                <td className="px-4 py-3 text-zinc-400">{formatToman(t.amount)}</td>
+                                <td className="px-4 py-3 text-red-400">-{formatToman(t.commissionAmount)}</td>
+                                <td className="px-4 py-3 font-bold text-emerald-400">+{formatToman(t.settlementAmount)}</td>
                                 <td className="px-4 py-3">
                                   <Badge variant={status.variant} size="sm">{status.label}</Badge>
                                 </td>
-                                <td className="px-4 py-3 text-text-secondary font-mono text-xs">
+                                <td className="px-4 py-3 text-zinc-500">
                                   {formatJalaliDate(t.releasedAt || t.createdAt)}
                                 </td>
                               </tr>
@@ -283,24 +275,17 @@ export default function EarningsPage() {
                     </div>
                   </div>
                 )
-              ) : earnings.withdrawals.length === 0 ? (
-                <EmptyState
-                  icon={<CreditCard size={40} />}
-                  title="برداشتی ثبت نشده"
-                  description="از دکمه «درخواست برداشت» برای انتقال موجودی به کارت بانکی اقدام کنید."
-                />
               ) : (
-                <div className="bg-surface border border-border rounded-3xl overflow-hidden">
+                <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl overflow-hidden mt-4">
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                    <table className="w-full text-xs">
                       <thead>
-                        <tr className="border-b border-border">
-                          <th className="text-right px-4 py-3 font-medium text-text-secondary">شناسه</th>
-                          <th className="text-right px-4 py-3 font-medium text-text-secondary">مبلغ</th>
-                          <th className="text-right px-4 py-3 font-medium text-text-secondary">کارت مقصد</th>
-                          <th className="text-right px-4 py-3 font-medium text-text-secondary">وضعیت</th>
-                          <th className="text-right px-4 py-3 font-medium text-text-secondary">تاریخ درخواست</th>
-                          <th className="text-right px-4 py-3 font-medium text-text-secondary">پردازش</th>
+                        <tr className="border-b border-zinc-800 bg-zinc-950/60 text-zinc-400">
+                          <th className="text-right px-4 py-3 font-medium">شناسه</th>
+                          <th className="text-right px-4 py-3 font-medium">مبلغ</th>
+                          <th className="text-right px-4 py-3 font-medium">کارت مقصد</th>
+                          <th className="text-right px-4 py-3 font-medium">وضعیت</th>
+                          <th className="text-right px-4 py-3 font-medium">تاریخ درخواست</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -308,20 +293,17 @@ export default function EarningsPage() {
                           const status = withdrawalStatusMap[w.status] || { label: w.status, variant: "default" as const };
                           const bank = (w.bankInfo ?? {}) as Record<string, string>;
                           return (
-                            <tr key={w.id} className="border-b border-border hover:bg-[#1c1c1f]">
-                              <td className="px-4 py-3 font-mono text-xs text-text-muted">{String(w.id).slice(0, 8)}</td>
-                              <td className="px-4 py-3 font-bold font-mono text-xs">{formatToman(w.amount)}</td>
-                              <td className="px-4 py-3 text-xs text-text-secondary">
-                                {bank.bankName || "—"}
-                                <span className="text-text-muted font-mono" dir="ltr"> {bank.maskedPan || ""}</span>
+                            <tr key={w.id} className="border-b border-zinc-800/60 hover:bg-zinc-900/80 transition-colors">
+                              <td className="px-4 py-3 text-zinc-500">{String(w.id).slice(0, 8)}</td>
+                              <td className="px-4 py-3 font-bold text-emerald-400">{formatToman(w.amount)}</td>
+                              <td className="px-4 py-3 text-zinc-300">
+                                {bank.bankName || "بانک"}
+                                <span className="text-zinc-500" dir="ltr"> {bank.maskedPan || ""}</span>
                               </td>
                               <td className="px-4 py-3">
                                 <Badge variant={status.variant} size="sm">{status.label}</Badge>
                               </td>
-                              <td className="px-4 py-3 text-text-secondary font-mono text-xs">{formatJalaliDate(w.createdAt)}</td>
-                              <td className="px-4 py-3 text-text-secondary font-mono text-xs">
-                                {w.processedAt ? formatJalaliDate(w.processedAt) : "—"}
-                              </td>
+                              <td className="px-4 py-3 text-zinc-500">{formatJalaliDate(w.createdAt)}</td>
                             </tr>
                           );
                         })}
@@ -333,80 +315,40 @@ export default function EarningsPage() {
             </Tabs>
           </>
         ) : (
-          <EmptyState icon={<Wallet size={40} />} title="خطا در دریافت اطلاعات مالی" />
+          <div className="p-8 text-center text-xs text-zinc-500">اطلاعات مالی در دسترس نیست.</div>
         )}
-      </div>
+      </main>
 
-      {/* Withdrawal modal */}
-      <Modal
-        open={withdrawOpen}
-        onClose={() => setWithdrawOpen(false)}
-        title="درخواست برداشت وجه"
-        size="md"
-      >
-        <div className="space-y-4">
-          <div className="bg-accent/10 border border-accent/20 rounded-2xl p-4 flex items-center justify-between">
-            <div className="text-sm text-text-secondary">موجودی قابل برداشت</div>
-            <div className="font-bold" dir="ltr">{formatToman(earnings?.wallet.availableBalance ?? 0)}</div>
+      {/* Withdrawal Modal */}
+      <Modal open={withdrawOpen} onClose={() => setWithdrawOpen(false)} title="درخواست تسویه به حساب بانکی" size="sm">
+        <div className="space-y-4 py-2">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 flex items-center justify-between text-xs">
+            <span className="text-zinc-400">موجودی قابل برداشت:</span>
+            <span className="font-bold text-emerald-400" dir="ltr">{formatToman(earnings?.wallet.availableBalance ?? 0)}</span>
           </div>
 
           <Input
-            label="مبلغ (تومان)"
+            label="مبلغ درخواستی (تومان)"
             type="number"
             placeholder="۵۰۰,۰۰۰"
             value={withdrawAmount}
             onChange={(e) => setWithdrawAmount(e.target.value)}
             dir="ltr"
             min={50000}
+            className="bg-zinc-950"
           />
-
-          <div>
-            <label className="block text-sm font-medium text-text-secondary mb-1.5">کارت مقصد</label>
-            {verifiedCards.length === 0 ? (
-              <div className="bg-warning/10 border border-warning/20 rounded-xl p-3 text-xs text-warning">
-                کارت تاییدشده‌ای ندارید. ابتدا از بخش کارت‌های بانکی یک کارت ثبت و تایید کنید.
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {verifiedCards.map((card) => (
-                  <button
-                    key={card.id}
-                    onClick={() => setSelectedCard(card.id)}
-                    className={`w-full flex items-center gap-3 p-3 rounded-xl border text-right transition-colors ${
-                      selectedCard === card.id
-                        ? "border-accent bg-accent/10"
-                        : "border-border bg-bg hover:border-border-light"
-                    }`}
-                  >
-                    <div className="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center text-accent">
-                      <Landmark size={18} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium">{card.bankName}</div>
-                      <div className="text-xs text-text-muted font-mono" dir="ltr">{card.maskedPan}</div>
-                    </div>
-                    {card.isDefault && <Badge variant="info" size="sm">پیش‌فرض</Badge>}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
 
           <div className="flex gap-2 pt-2">
             <Button
-              className="flex-1"
+              className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-xs font-bold"
               loading={submitting}
               disabled={verifiedCards.length === 0}
               onClick={submitWithdrawal}
             >
-              <Wallet size={14} />
-              ثبت درخواست
+              ثبت درخواست واریز
             </Button>
-            <Button variant="outline" onClick={() => setWithdrawOpen(false)}>انصراف</Button>
+            <Button variant="outline" className="border-zinc-800 text-xs" onClick={() => setWithdrawOpen(false)}>انصراف</Button>
           </div>
-          <p className="text-[10px] text-text-muted text-center">
-            پس از ثبت، مبلغ از موجودی شما کسر و پس از پردازش تیم مالی به کارت واریز می‌شود
-          </p>
         </div>
       </Modal>
     </div>
