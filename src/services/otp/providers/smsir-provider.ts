@@ -1,15 +1,25 @@
 import type { OtpProvider, OtpSendResult, OtpVerifyResult } from "../otp-provider";
 
 export class SmsIrProvider implements OtpProvider {
-  private apiKey: string;
+  readonly name = "smsir";
+  private apiKey: string | undefined;
   private templateId: number;
 
   constructor() {
-    this.apiKey = process.env.SMSIR_API_KEY || "vykNWm5Px19YaRWrkOIhuL3EteyAyRfaa2cuCv5usXjvfylO";
+    this.apiKey = process.env.SMSIR_API_KEY;
     this.templateId = Number(process.env.SMSIR_TEMPLATE_ID || 619781);
   }
 
   async sendOTP(phone: string, code: string): Promise<OtpSendResult> {
+    if (!this.apiKey) {
+      console.error("[smsir] SMSIR_API_KEY is not configured");
+      return {
+        success: false,
+        message: "سرویس پیامک پیکربندی نشده است",
+        errorCode: "provider_unavailable",
+      };
+    }
+
     try {
       const response = await fetch("https://api.sms.ir/v1/send/verify", {
         method: "POST",
