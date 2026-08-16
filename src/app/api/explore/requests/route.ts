@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, gte, lte, sql, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { requests, offers, categories, cities, provinces } from "@/db/schema";
+import { parseLimit, parsePage } from "../../_lib/pagination";
 
 // ─── KARIXO EXPLORE REQUESTS (PUBLIC MARKETPLACE) ─────────────────────────
 // Public discovery of open requests. ONLY marketplace-eligible requests are
@@ -13,8 +14,8 @@ export const PUBLIC_REQUEST_STATUSES = ["waiting_for_offers", "offers_received"]
 
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
-  const page = Math.max(1, Number(url.searchParams.get("page") || 1));
-  const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 12)));
+  const page = parsePage(url.searchParams.get("page"));
+  const limit = parseLimit(url.searchParams.get("limit"), 12);
   const search = url.searchParams.get("q")?.trim() || "";
   const category = url.searchParams.get("category") || "";
   const province = url.searchParams.get("province") || "";

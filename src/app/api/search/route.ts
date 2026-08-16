@@ -3,6 +3,7 @@ import { CATEGORIES, ALL_SPECIALTIES, getSpecialtySearchTerms } from "@/db/taxon
 import { PROVINCES, ALL_CITIES } from "@/db/geography";
 import { querySpecialists } from "@/db/specialists";
 import { matchesQuery, relevanceScore } from "@/core/utils/persianSearch";
+import { parseLimit } from "../_lib/pagination";
 
 export interface SearchResult {
   id: string;
@@ -24,7 +25,7 @@ export async function GET(req: NextRequest) {
   // Cap the result count (production safety): an unbounded limit param is
   // meaningless because the sources are bounded, and a cap keeps the payload
   // predictable for every client.
-  const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 20)));
+  const limit = parseLimit(url.searchParams.get("limit"), 20);
 
   if (query.length < 2) {
     return NextResponse.json({

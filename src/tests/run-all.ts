@@ -19,6 +19,7 @@ const suites = [
   { name: "10. API Authorization & Rate-Limit Regressions", file: "src/tests/api-authorization.test.ts" },
   { name: "11. Database Schema Health & Index Coverage", file: "src/tests/schema-health.test.ts" },
   { name: "12. Concurrency Safety & Transaction Integrity", file: "src/tests/concurrency-safety.test.ts" },
+  { name: "13. Input Hardening & Pagination Bounds", file: "src/tests/input-hardening.test.ts" },
 ];
 
 console.log("\n=======================================================");

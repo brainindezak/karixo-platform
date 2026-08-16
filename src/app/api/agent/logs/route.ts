@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { agentAuditLogs, users } from "@/db/schema";
 import { requireAdmin } from "../../_lib/authorization";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
+import { parseLimit } from "../../_lib/pagination";
 
 export async function GET(req: NextRequest) {
   const staff = await requireAdmin(req, "system.status.view");
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const actionType = searchParams.get("actionType");
     const status = searchParams.get("status");
-    const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit") || 50)));
+    const limit = parseLimit(searchParams.get("limit"), 50, 100);
 
     const conditions = [];
     if (actionType) conditions.push(eq(agentAuditLogs.actionType, actionType));
