@@ -17,6 +17,7 @@ const suites = [
   { name: "8. Provider Failures & Graceful Recovery", file: "src/tests/provider-failures.test.ts" },
   { name: "9. External Integrations & Gateway Matrix", file: "src/tests/external-integrations.test.ts" },
   { name: "10. API Authorization & Rate-Limit Regressions", file: "src/tests/api-authorization.test.ts" },
+  { name: "11. Database Schema Health & Index Coverage", file: "src/tests/schema-health.test.ts" },
 ];
 
 console.log("\n=======================================================");

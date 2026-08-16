@@ -267,7 +267,12 @@ export const clientProfiles = pgTable("client_profiles", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_client_profiles_city_id").on(table.cityId),
+    index("idx_client_profiles_province_id").on(table.provinceId),
+  ]
+);
 
 // ─── SPECIALIST PROFILES ────────────────────────────────────────────────────
 
@@ -326,7 +331,12 @@ export const specialistProfiles = pgTable("specialist_profiles", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_specialist_profiles_city_id").on(table.cityId),
+    index("idx_specialist_profiles_province_id").on(table.provinceId),
+  ]
+);
 
 // ─── PROVINCES ─────────────────────────────────────────────────────────────
 
@@ -355,7 +365,11 @@ export const cities = pgTable("cities", {
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_cities_province_id").on(table.provinceId),
+  ]
+);
 
 // ─── CATEGORIES ─────────────────────────────────────────────────────────────
 
@@ -376,7 +390,11 @@ export const categories = pgTable("categories", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_categories_parent_id").on(table.parentId),
+  ]
+);
 
 // ─── SERVICES ───────────────────────────────────────────────────────────────
 
@@ -400,7 +418,11 @@ export const services = pgTable("services", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_services_category_id").on(table.categoryId),
+  ]
+);
 
 // ─── SPECIALIST SERVICES (many-to-many) ─────────────────────────────────────
 
@@ -421,6 +443,7 @@ export const specialistServices = pgTable(
       .defaultNow(),
   },
   (table) => [
+    index("idx_specialist_services_service_id").on(table.serviceId),
     uniqueIndex("idx_specialist_service_unique").on(
       table.specialistId,
       table.serviceId
@@ -471,6 +494,12 @@ export const requests = pgTable("requests", {
     .defaultNow(),
   },
   (table) => [
+    index("idx_requests_category_id").on(table.categoryId),
+    index("idx_requests_city_id").on(table.cityId),
+    index("idx_requests_client_id").on(table.clientId),
+    index("idx_requests_province_id").on(table.provinceId),
+    index("idx_requests_selected_specialist_id").on(table.selectedSpecialistId),
+    index("idx_requests_service_id").on(table.serviceId),
     index("idx_requests_user_id").on(table.userId),
     index("idx_requests_status").on(table.status),
     index("idx_requests_created_at").on(table.createdAt),
@@ -503,6 +532,7 @@ export const offers = pgTable("offers", {
     .defaultNow(),
   },
   (table) => [
+    index("idx_offers_user_id").on(table.userId),
     // DB-level duplicate-offer prevention: one active (pending/accepted)
     // offer per specialist per request. Application-level checks remain,
     // but concurrent submissions cannot bypass this constraint.
@@ -664,7 +694,13 @@ export const transactions = pgTable("transactions", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_transactions_offer_id").on(table.offerId),
+    index("idx_transactions_request_id").on(table.requestId),
+    index("idx_transactions_user_id").on(table.userId),
+  ]
+);
 
 // ─── ESCROW ─────────────────────────────────────────────────────────────────
 
@@ -709,6 +745,7 @@ export const escrows = pgTable(
     .defaultNow(),
   },
   (table) => [
+    index("idx_escrows_client_id").on(table.clientId),
     index("idx_escrows_request_id").on(table.requestId),
     index("idx_escrows_specialist_id").on(table.specialistId),
   ]
@@ -778,6 +815,8 @@ export const refunds = pgTable(
       .defaultNow(),
   },
   (table) => [
+    index("idx_refunds_payment_id").on(table.paymentId),
+    index("idx_refunds_reviewed_by").on(table.reviewedBy),
     uniqueIndex("idx_refunds_one_active_per_request")
       .on(table.requestId)
       .where(sql`${table.status} in ('requested', 'under_review', 'approved')`),
@@ -807,7 +846,12 @@ export const settlements = pgTable("settlements", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_settlements_specialist_id").on(table.specialistId),
+    index("idx_settlements_transaction_id").on(table.transactionId),
+  ]
+);
 
 // ─── SPECIALIST PORTFOLIO ───────────────────────────────────────────────────
 // Professional portfolio items (images + description + category + date).
@@ -833,6 +877,7 @@ export const specialistPortfolio = pgTable(
       .defaultNow(),
   },
   (table) => [
+    index("idx_specialist_portfolio_category_id").on(table.categoryId),
     index("idx_portfolio_specialist_id").on(table.specialistId),
   ]
 );
@@ -897,6 +942,7 @@ export const favorites = pgTable(
       .defaultNow(),
   },
   (table) => [
+    index("idx_favorites_specialist_id").on(table.specialistId),
     uniqueIndex("idx_favorites_user_specialist_unique").on(
       table.userId,
       table.specialistId
@@ -967,6 +1013,7 @@ export const userBlocks = pgTable(
       .defaultNow(),
   },
   (table) => [
+    index("idx_user_blocks_conversation_id").on(table.conversationId),
     uniqueIndex("idx_user_blocks_pair_unique").on(
       table.blockerId,
       table.blockedId
@@ -1007,6 +1054,9 @@ export const reviews = pgTable(
       .defaultNow(),
   },
   (table) => [
+    index("idx_reviews_reviewer_id").on(table.reviewerId),
+    index("idx_reviews_specialist_id").on(table.specialistId),
+    index("idx_reviews_transaction_id").on(table.transactionId),
     uniqueIndex("idx_review_request_specialist_unique").on(
       table.requestId,
       table.specialistId
@@ -1034,7 +1084,12 @@ export const verificationDocuments = pgTable("verification_documents", {
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_verification_documents_reviewed_by").on(table.reviewedBy),
+    index("idx_verification_documents_specialist_id").on(table.specialistId),
+  ]
+);
 
 // ─── TICKETS ────────────────────────────────────────────────────────────────
 
@@ -1056,7 +1111,13 @@ export const tickets = pgTable("tickets", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_tickets_assigned_to").on(table.assignedTo),
+    index("idx_tickets_related_request_id").on(table.relatedRequestId),
+    index("idx_tickets_user_id").on(table.userId),
+  ]
+);
 
 // ─── TICKET MESSAGES ────────────────────────────────────────────────────────
 
@@ -1073,7 +1134,12 @@ export const ticketMessages = pgTable("ticket_messages", {
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_ticket_messages_sender_id").on(table.senderId),
+    index("idx_ticket_messages_ticket_id").on(table.ticketId),
+  ]
+);
 
 // ─── DISPUTES ───────────────────────────────────────────────────────────────
 
@@ -1104,7 +1170,14 @@ export const disputes = pgTable("disputes", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_disputes_decided_by").on(table.decidedBy),
+    index("idx_disputes_filed_by_id").on(table.filedById),
+    index("idx_disputes_request_id").on(table.requestId),
+    index("idx_disputes_transaction_id").on(table.transactionId),
+  ]
+);
 
 // ─── NOTIFICATIONS ──────────────────────────────────────────────────────────
 
@@ -1206,7 +1279,11 @@ export const systemSettings = pgTable("system_settings", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_system_settings_updated_by").on(table.updatedBy),
+  ]
+);
 
 // ─── FEATURE FLAGS ──────────────────────────────────────────────────────────
 
@@ -1224,7 +1301,11 @@ export const featureFlags = pgTable("feature_flags", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_feature_flags_updated_by").on(table.updatedBy),
+  ]
+);
 
 // ─── AUDIT LOGS ─────────────────────────────────────────────────────────────
 
@@ -1241,7 +1322,11 @@ export const auditLogs = pgTable("audit_logs", {
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_audit_logs_user_id").on(table.userId),
+  ]
+);
 
 
 // ─── BOOKING SYSTEM — SMART RESERVATION INFRASTRUCTURE ─────────────────────
@@ -1323,6 +1408,7 @@ export const serviceBookingConfigs = pgTable("service_booking_configs", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
+    index("idx_service_booking_configs_service_id").on(table.serviceId),
   uniqueIndex("idx_service_booking_configs_specialist_service_unique").on(table.specialistId, table.serviceId),
   index("idx_service_booking_configs_specialist_id").on(table.specialistId),
 ]);
@@ -1386,6 +1472,11 @@ export const bookings = pgTable("bookings", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
+    index("idx_bookings_escrow_id").on(table.escrowId),
+    index("idx_bookings_offer_id").on(table.offerId),
+    index("idx_bookings_payment_id").on(table.paymentId),
+    index("idx_bookings_request_id").on(table.requestId),
+    index("idx_bookings_transaction_id").on(table.transactionId),
   index("idx_bookings_specialist_id").on(table.specialistId),
   index("idx_bookings_client_id").on(table.clientId),
   index("idx_bookings_service_id").on(table.serviceId),
@@ -1411,6 +1502,7 @@ export const bookingEvents = pgTable("booking_events", {
   metadata: jsonb("metadata").$type<Record<string, any>>().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
+    index("idx_booking_events_actor_id").on(table.actorId),
   index("idx_booking_events_booking_id").on(table.bookingId),
   index("idx_booking_events_created_at").on(table.createdAt),
 ]);
@@ -1423,7 +1515,11 @@ export const cancellationPolicies = pgTable("cancellation_policies", {
   description: varchar("description", { length: 200 }),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+},
+  (table) => [
+    index("idx_cancellation_policies_specialist_id").on(table.specialistId),
+  ]
+);
 
 export const specialistBookingStats = pgTable("specialist_booking_stats", {
   id: text("id").primaryKey(), // same as specialistId
@@ -1529,7 +1625,11 @@ export const specialistTrustBadges = pgTable("specialist_trust_badges", {
   metadata: jsonb("metadata").$type<Record<string, any>>().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  uniqueIndex("idx_specialist_trust_badges_specialist_id_badge_type_unique").on(table.specialistId, table.badgeType),
+  // Name matches the UNIQUE constraint created by migration 0017 exactly.
+  // Postgres backs a UNIQUE constraint with an index of the same name, so an
+  // `idx_`-prefixed declaration here described an index that does not exist —
+  // drizzle would have emitted a CREATE for it and a DROP for the real one.
+  uniqueIndex("specialist_trust_badges_specialist_id_badge_type_unique").on(table.specialistId, table.badgeType),
   index("idx_specialist_trust_badges_specialist_id").on(table.specialistId),
 ]);
 
@@ -1549,6 +1649,7 @@ export const verificationEvents = pgTable("verification_events", {
   metadata: jsonb("metadata").$type<Record<string, any>>().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
+    index("idx_verification_events_actor_id").on(table.actorId),
   index("idx_verification_events_specialist_id").on(table.specialistId),
   index("idx_verification_events_created_at").on(table.createdAt),
 ]);
@@ -1592,6 +1693,7 @@ export const appeals = pgTable("appeals", {
   reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
+    index("idx_appeals_reviewed_by").on(table.reviewedBy),
   index("idx_appeals_user_id").on(table.userId),
   index("idx_appeals_status").on(table.status),
   index("idx_appeals_related_id").on(table.relatedId),
@@ -1977,6 +2079,7 @@ export const rolePermissions = pgTable(
       .defaultNow(),
   },
   (table) => [
+    index("idx_role_permissions_permission_id").on(table.permissionId),
     uniqueIndex("idx_role_permission_unique").on(table.roleId, table.permissionId),
   ]
 );
@@ -2035,7 +2138,11 @@ export const systemUsers = pgTable("system_users", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_system_users_role_id").on(table.roleId),
+  ]
+);
 
 // ─── ADMIN ACTIVITY LOG ─────────────────────────────────────────────────────
 
@@ -2061,7 +2168,11 @@ export const adminActivityLogs = pgTable("admin_activity_logs", {
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_admin_activity_logs_system_user_id").on(table.systemUserId),
+  ]
+);
 
 // ─── RELATIONS (RBAC & STAFF) ───────────────────────────────────────────────
 
@@ -2121,7 +2232,11 @@ export const staffNotifications = pgTable("staff_notifications", {
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
-});
+},
+  (table) => [
+    index("idx_staff_notifications_target_user_id").on(table.targetUserId),
+  ]
+);
 
 export const staffNotificationsRelations = relations(
   staffNotifications,
