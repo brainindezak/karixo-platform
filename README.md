@@ -55,15 +55,7 @@ src/
 │   └── index.ts           # Database client
 │
 └── tests/                 # Unit tests
-```
-
-## 🔑 Demo Accounts
-
-| Role | Phone | OTP |
-|------|-------|-----|
-| Client | `09123456789` | `123456` |
-| Specialist | `09123456780` | `123456` |
-| Admin | `09123456781` | `123456` |
+```|
 
 ## 🚀 Getting Started
 
