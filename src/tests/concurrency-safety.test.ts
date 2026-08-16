@@ -206,6 +206,88 @@ async function main() {
     unlocked
   );
 
+  // ── Active-booking limit: enforced under a lock, not just pre-checked ────
+  // An anti-abuse limit that is checked before the write and enforced nowhere
+  // is not a limit. The booking handler does slot generation, permission and
+  // risk scoring between the two points, so the window is wide and trivially
+  // hit by firing requests in parallel. These tests reproduce the bypass on a
+  // throwaway table, prove the advisory-lock pattern closes it, and then assert
+  // the real route still uses that pattern.
+
+  await db.execute(sql`drop table if exists concurrency_limit_probe`);
+  await db.execute(sql`
+    create table concurrency_limit_probe (
+      id serial primary key,
+      user_id uuid not null,
+      status text not null
+    )`);
+
+  const probeUser = "11111111-1111-1111-1111-111111111111";
+  const LIMIT = 3;
+  const ATTEMPTS = 10;
+
+  /** The old shape: count, do unrelated work, then insert. */
+  async function unguardedAttempt(): Promise<void> {
+    const existing = await db.execute(sql`
+      select count(*)::int as n from concurrency_limit_probe
+      where user_id = ${probeUser} and status = 'pending'`);
+    if (Number((existing.rows[0] as { n: number }).n) >= LIMIT) return;
+    await new Promise((r) => setTimeout(r, 15)); // the work between check and write
+    await db.execute(sql`
+      insert into concurrency_limit_probe (user_id, status) values (${probeUser}, 'pending')`);
+  }
+
+  /** The fixed shape: lock the user, count inside the transaction, then insert. */
+  async function guardedAttempt(): Promise<void> {
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`booking:${probeUser}`}))`);
+      const existing = await tx.execute(sql`
+        select count(*)::int as n from concurrency_limit_probe
+        where user_id = ${probeUser} and status = 'pending'`);
+      if (Number((existing.rows[0] as { n: number }).n) >= LIMIT) return;
+      await new Promise((r) => setTimeout(r, 15));
+      await tx.execute(sql`
+        insert into concurrency_limit_probe (user_id, status) values (${probeUser}, 'pending')`);
+    });
+  }
+
+  async function countProbeRows(): Promise<number> {
+    const res = await db.execute(sql`select count(*)::int as n from concurrency_limit_probe`);
+    return Number((res.rows[0] as { n: number }).n);
+  }
+
+  await Promise.all(Array.from({ length: ATTEMPTS }, () => unguardedAttempt()));
+  const unguardedTotal = await countProbeRows();
+  check(
+    "a pre-check outside the write transaction does NOT enforce the limit (the bug)",
+    unguardedTotal > LIMIT,
+    `limit ${LIMIT}, ${ATTEMPTS} parallel requests → ${unguardedTotal} rows created`
+  );
+
+  await db.execute(sql`truncate concurrency_limit_probe`);
+  await Promise.all(Array.from({ length: ATTEMPTS }, () => guardedAttempt()));
+  const guardedTotal = await countProbeRows();
+  check(
+    "counting under pg_advisory_xact_lock enforces the limit exactly (the fix)",
+    guardedTotal === LIMIT,
+    `limit ${LIMIT}, ${ATTEMPTS} parallel requests → ${guardedTotal} rows created`
+  );
+
+  await db.execute(sql`drop table concurrency_limit_probe`);
+
+  const bookingRoute = read("src/app/api/bookings/route.ts");
+  check(
+    "the booking route re-checks the active-booking limit inside its transaction",
+    /pg_advisory_xact_lock/.test(bookingRoute) &&
+      /ActiveBookingLimitError/.test(bookingRoute),
+    "src/app/api/bookings/route.ts"
+  );
+  check(
+    "hitting the limit under lock returns 429, not a 500",
+    /e instanceof ActiveBookingLimitError[\s\S]{0,200}status:\s*429/.test(bookingRoute),
+    "src/app/api/bookings/route.ts"
+  );
+
   console.log("==================================================");
   const total = passed + failed;
   console.log(`📊 نتایج ایمنی همزمانی: ${passed} موفق، ${failed} ناموفق از ${total} تست`);
