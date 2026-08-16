@@ -2,6 +2,9 @@
 // Executes all 9 core test suites in sequence and prints an executive report.
 
 import { spawnSync } from "child_process";
+import { join } from "path";
+
+const tsxCli = join(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs");
 
 const suites = [
   { name: "1. Autonomous AI Agent Core", file: "src/tests/agent-core.test.ts" },
@@ -24,7 +27,7 @@ let totalPassedSuites = 0;
 
 for (const suite of suites) {
   console.log(`\n⏳ Running: ${suite.name}...`);
-  const result = spawnSync("node", ["--env-file=.env.local", "--import", "tsx", suite.file], {
+  const result = spawnSync("node", ["--env-file=.env.local", tsxCli, suite.file], {
     stdio: "inherit",
     env: process.env,
   });
