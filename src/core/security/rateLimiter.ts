@@ -72,4 +72,9 @@ export const RATE_LIMITS = {
   otpRequest: { max: 3, windowMs: 120_000 },
   otpVerify: { max: 5, windowMs: 120_000 },
   login: { max: 5, windowMs: 300_000 },
+  // Public AI endpoints: reachable without a session by design (pre-signup
+  // discovery), but each call runs real matching/generation work, so an
+  // anonymous caller must not be able to loop on them without a ceiling.
+  agentSearch: { max: 20, windowMs: 60_000 },
+  agentSupport: { max: 15, windowMs: 60_000 },
 } as const;
