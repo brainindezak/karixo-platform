@@ -21,6 +21,7 @@ const suites = [
   { name: "12. Concurrency Safety & Transaction Integrity", file: "src/tests/concurrency-safety.test.ts" },
   { name: "13. Input Hardening & Pagination Bounds", file: "src/tests/input-hardening.test.ts" },
   { name: "14. Connection Pool Resilience", file: "src/tests/pool-resilience.test.ts" },
+  { name: "15. Proxy Bundle Contract", file: "src/tests/proxy-bundle.test.ts" },
 ];
 
 console.log("\n=======================================================");

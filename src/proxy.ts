@@ -19,7 +19,11 @@
 // decision here.
 
 import { NextRequest, NextResponse } from "next/server";
-import { SESSION_COOKIE } from "@/app/api/_lib/session-manager";
+// Import from the dependency-free module, NOT from `session-manager`: that
+// path reaches `@/db` → `pg`, which Turbopack treats as an async external and
+// which would make this entry an async module with empty synchronous exports
+// (Netlify then fails with "nextHandler is not a function").
+import { SESSION_COOKIE } from "@/app/api/_lib/session-cookie";
 
 /** Page prefixes that make no sense without a session. */
 const PRIVATE_PREFIXES = [
