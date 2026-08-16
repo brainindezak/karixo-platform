@@ -146,17 +146,17 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
           </div>
 
           <div className="mb-6 space-y-2">
-            <label className="block text-xs font-medium text-zinc-300">
+            <label className="block text-xs font-medium text-zinc-300" htmlFor="client-requests-id-review-page-f1">
               متن نظر و جزئیات تجربه همکاری <span className="text-red-400">*</span>
             </label>
-            <textarea
+            <textarea id="client-requests-id-review-page-f1"
               placeholder="در مورد کیفیت کار، دقت در زمان‌بندی، اخلاق حرفه‌ای، تمیزی محیط و منصفانه بودن قیمت بنویسید..."
               value={comment}
               onChange={(e) => setComment(e.target.value)}
               rows={5}
               required
               className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-blue-500 transition-all resize-none"
-            />
+            aria-label="در مورد کیفیت کار، دقت در زمان‌بندی، اخلاق حرفه‌ای، تمیزی محیط و منصفانه بودن قیمت بنویسید" />
           </div>
 
           <div className="flex gap-2">

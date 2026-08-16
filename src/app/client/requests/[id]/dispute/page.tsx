@@ -99,7 +99,7 @@ export default function DisputePage({ params }: { params: Promise<{ id: string }
         {/* Form */}
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-6">
           <div>
-            <label className="block text-xs font-bold text-zinc-200 mb-3">
+            <label className="block text-xs font-bold text-zinc-200 mb-3" htmlFor="client-requests-id-dispute-page-f1">
               علت اصلی درخواست داوری و اختلاف <span className="text-red-400">*</span>
             </label>
             <div className="space-y-2">
@@ -131,17 +131,17 @@ export default function DisputePage({ params }: { params: Promise<{ id: string }
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-bold text-zinc-200">
+            <label className="block text-xs font-bold text-zinc-200" htmlFor="dispute-description">
               توضیحات کامل و شرح ماجرا <span className="text-red-400">*</span>
             </label>
-            <textarea
+            <textarea id="dispute-description"
               placeholder="شرح کامل رویداد، اقدامات انجام شده یا نشده توسط متخصص، و خواسته نهایی خود را بنویسید..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={5}
               required
               className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-red-500 transition-all resize-none"
-            />
+            aria-label="شرح کامل رویداد، اقدامات انجام شده یا نشده توسط متخصص، و خواسته نهایی خود را بنویسید" />
           </div>
 
           <div className="flex gap-2 pt-2">

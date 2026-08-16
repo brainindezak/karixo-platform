@@ -415,8 +415,8 @@ function SpecialistsContent() {
                   />
 
                   <div className="relative">
-                    <label className="block text-[11px] text-text-muted mb-1.5">حداقل امتیاز</label>
-                    <select
+                    <label className="block text-[11px] text-text-muted mb-1.5" htmlFor="specialists-page-f1">حداقل امتیاز</label>
+                    <select id="specialists-page-f1"
                       value={minRating}
                       onChange={(e) => setMinRating(e.target.value)}
                       className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent"
@@ -430,8 +430,8 @@ function SpecialistsContent() {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-text-muted mb-1.5">تجربه کاری</label>
-                    <select
+                    <label className="block text-[11px] text-text-muted mb-1.5" htmlFor="specialists-page-f2">تجربه کاری</label>
+                    <select id="specialists-page-f2"
                       value={minExperience}
                       onChange={(e) => setMinExperience(e.target.value)}
                       className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent"
@@ -445,8 +445,8 @@ function SpecialistsContent() {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-text-muted mb-1.5">وضعیت تایید</label>
-                    <select
+                    <label className="block text-[11px] text-text-muted mb-1.5" htmlFor="specialists-page-f3">وضعیت تایید</label>
+                    <select id="specialists-page-f3"
                       value={verification}
                       onChange={(e) => setVerification(e.target.value)}
                       className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent"
@@ -461,32 +461,32 @@ function SpecialistsContent() {
 
                   <div className="flex gap-2">
                     <div className="flex-1">
-                      <label className="block text-[11px] text-text-muted mb-1.5">حداقل قیمت (تومان)</label>
-                      <input
+                      <label className="block text-[11px] text-text-muted mb-1.5" htmlFor="specialists-page-f4">حداقل قیمت (تومان)</label>
+                      <input id="specialists-page-f4"
                         type="number"
                         dir="ltr"
                         value={minPrice}
                         onChange={(e) => setMinPrice(e.target.value)}
                         placeholder="از"
                         className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent placeholder:text-text-faint"
-                      />
+                      aria-label="از" />
                     </div>
                     <div className="flex-1">
-                      <label className="block text-[11px] text-text-muted mb-1.5">حداکثر قیمت</label>
-                      <input
+                      <label className="block text-[11px] text-text-muted mb-1.5" htmlFor="specialists-page-f5">حداکثر قیمت</label>
+                      <input id="specialists-page-f5"
                         type="number"
                         dir="ltr"
                         value={maxPrice}
                         onChange={(e) => setMaxPrice(e.target.value)}
                         placeholder="تا"
                         className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent placeholder:text-text-faint"
-                      />
+                      aria-label="تا" />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-text-muted mb-1.5">مرتب‌سازی</label>
-                    <select
+                    <label className="block text-[11px] text-text-muted mb-1.5" htmlFor="specialists-page-f6">مرتب‌سازی</label>
+                    <select id="specialists-page-f6"
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value)}
                       className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent"
@@ -500,8 +500,8 @@ function SpecialistsContent() {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-text-muted mb-1.5">ترتیب</label>
-                    <select
+                    <label className="block text-[11px] text-text-muted mb-1.5" htmlFor="specialists-page-f7">ترتیب</label>
+                    <select id="specialists-page-f7"
                       value={sortOrder}
                       onChange={(e) => setSortOrder(e.target.value as any)}
                       className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent"
@@ -514,6 +514,7 @@ function SpecialistsContent() {
                   <label className="flex items-center gap-2 cursor-pointer bg-bg border border-border rounded-xl px-3 py-2.5">
                     <input
                       type="checkbox"
+                      aria-label="فقط متخصصان در دسترس"
                       checked={availableOnly}
                       onChange={(e) => setAvailableOnly(e.target.checked)}
                       className="h-4 w-4 rounded border-border"

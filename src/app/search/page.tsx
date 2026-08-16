@@ -123,6 +123,9 @@ function SearchContent() {
           <div className="relative">
             <SearchIcon size={20} className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-400" />
             <input
+              // The sole purpose of /search is the query box, so focusing it
+              // on load matches user expectation rather than stealing focus.
+              // eslint-disable-next-line jsx-a11y/no-autofocus
               autoFocus
               value={query}
               onChange={(e) => handleChange(e.target.value)}

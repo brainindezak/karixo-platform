@@ -485,6 +485,7 @@ export default function SpecialistProfilePage() {
                 )}
                 <input
                   type="file"
+                  aria-label="انتخاب تصویر پروفایل"
                   accept="image/*"
                   className="hidden"
                   onChange={handleAvatarChange}
@@ -637,6 +638,7 @@ export default function SpecialistProfilePage() {
           {editing ? (
             <textarea
               value={bio}
+              aria-label="درباره من"
               onChange={(e) => setBio(e.target.value)}
               rows={4}
               className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white outline-none focus:border-blue-500 resize-none"
@@ -672,7 +674,7 @@ export default function SpecialistProfilePage() {
                 onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addSkill())}
                 placeholder="افزودن مهارت جدید..."
                 className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 text-xs text-white outline-none focus:border-blue-500"
-              />
+              aria-label="افزودن مهارت جدید" />
               <Button size="sm" onClick={addSkill} className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">
                 <Plus size={14} className="ml-1" />
                 افزودن
@@ -697,6 +699,7 @@ export default function SpecialistProfilePage() {
                 {portfolioImage ? "تغییر تصویر" : "بارگذاری تصویر نمونه‌کار"}
                 <input
                   type="file"
+                  aria-label="افزودن تصویر به نمونه‌کارها"
                   accept="image/*"
                   className="hidden"
                   disabled={portfolioUploading}
@@ -734,7 +737,7 @@ export default function SpecialistProfilePage() {
               rows={2}
               placeholder="توضیح کوتاه درباره جزئیات پروژه..."
               className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white outline-none focus:border-blue-500 resize-none"
-            />
+            aria-label="توضیح کوتاه درباره جزئیات پروژه" />
             <Button size="sm" loading={portfolioSaving} onClick={addPortfolio} disabled={!portfolioTitle.trim()} className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">
               <Plus size={14} className="ml-1" />
               ثبت و نمایش در رزومه

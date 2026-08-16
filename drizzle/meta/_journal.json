@@ -134,6 +134,13 @@
       "when": 1786613931858,
       "tag": "0018_trust_verification_reputation",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1786613932858,
+      "tag": "0019_foreign_key_index_coverage",
+      "breakpoints": true
     }
   ]
 }

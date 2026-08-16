@@ -17,7 +17,11 @@ import { db } from "@/db";
 import { sessions } from "@/db/schema";
 import type { NextRequest } from "next/server";
 
-export const SESSION_COOKIE = "karixo_session";
+// Canonical definition lives in `./session-cookie` so that `src/proxy.ts` can
+// read the cookie name without importing the database layer. Re-exported here
+// so existing importers keep working unchanged.
+import { SESSION_COOKIE } from "./session-cookie";
+export { SESSION_COOKIE };
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 export interface SessionUser {

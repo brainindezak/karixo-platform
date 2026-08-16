@@ -82,7 +82,7 @@ export default function AdminUsersPage() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="جستجوی نام، نام خانوادگی یا شماره..."
               className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pr-9 pl-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-blue-500"
-            />
+            aria-label="جستجوی نام، نام خانوادگی یا شماره" />
           </div>
           <Badge variant="info" size="sm">{users.length.toLocaleString("fa-IR")} کاربر ثبت شده</Badge>
         </div>
@@ -113,6 +113,8 @@ export default function AdminUsersPage() {
                   const role = roleLabels[u.role] || { label: u.role, variant: "default" as const };
                   return (
                     <tr key={u.id} className="border-b border-zinc-800/60 hover:bg-zinc-900/80 transition-colors">
+                      {/* The link inside is named by the user's name text. */}
+                      {/* eslint-disable-next-line jsx-a11y/control-has-associated-label */}
                       <td className="px-4 py-3.5">
                         <Link href={`/admin/users/${u.id}`} className="flex items-center gap-3 hover:text-blue-400">
                           <div className="w-9 h-9 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-xs shrink-0">

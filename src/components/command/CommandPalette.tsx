@@ -107,21 +107,29 @@ export function CommandPalette() {
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[200] flex items-start justify-center pt-[15vh] px-4"
-      onClick={() => setOpen(false)}
-    >
-      <div className="absolute inset-0 bg-black/80 backdrop-blur-md" />
+    // Presentational overlay: backdrop click closes, and Escape (handled in
+    // the global key listener) is the keyboard equivalent.
+    <div className="fixed inset-0 z-[200] flex items-start justify-center pt-[15vh] px-4">
+      {/* Backdrop is its own button so "click outside to dismiss" is a real
+          control; Escape is handled by the global key listener above. */}
+      <button
+        type="button"
+        aria-label="بستن"
+        tabIndex={-1}
+        onClick={() => setOpen(false)}
+        className="absolute inset-0 bg-black/80 backdrop-blur-md cursor-default"
+      />
       <div
         className="relative w-full max-w-lg bg-zinc-950/95 border border-blue-500/30 rounded-3xl shadow-2xl overflow-hidden backdrop-blur-2xl"
-        onClick={(e) => e.stopPropagation()}
         role="dialog"
+        aria-modal="true"
         aria-label="جستجوی سریع و اجرای فرامین"
       >
         <div className="flex items-center gap-3 px-4 border-b border-zinc-800 bg-zinc-900/40">
-          <Search size={18} className="text-zinc-400 shrink-0" />
+          <Search size={18} className="text-zinc-400 shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
+            aria-label="جستجوی سریع یا اجرای دستور"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);

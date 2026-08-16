@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { askLivingAiAgent } from "@/core/agent/realAiAgent";
 import { getCaller } from "../../_lib/session";
+import { enforceRateLimit } from "../../_lib/rate-limit";
+import { RATE_LIMITS } from "@/core/security/rateLimiter";
 
 export async function POST(req: NextRequest) {
   try {
@@ -13,6 +15,11 @@ export async function POST(req: NextRequest) {
     }
 
     const caller = await getCaller(req);
+
+    // Public endpoint (works before signup) — bound the cost per caller.
+    const limited = enforceRateLimit(req, "agent:support", RATE_LIMITS.agentSupport, caller?.id);
+    if (limited) return limited;
+
     const result = await askLivingAiAgent({
       userId: caller?.id,
       message,

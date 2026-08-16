@@ -103,7 +103,7 @@ export default function RefundRequestPage({ params }: { params: Promise<{ id: st
 
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-5">
           <div>
-            <label className="block text-xs font-bold text-zinc-200 mb-3">دلیل استرداد وجه <span className="text-red-400">*</span></label>
+            <label className="block text-xs font-bold text-zinc-200 mb-3" htmlFor="client-requests-id-refund-page-f1">دلیل استرداد وجه <span className="text-red-400">*</span></label>
             <div className="space-y-2">
               {REFUND_REASONS.map((r) => (
                 <button
@@ -133,16 +133,16 @@ export default function RefundRequestPage({ params }: { params: Promise<{ id: st
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-bold text-zinc-200">
+            <label className="block text-xs font-bold text-zinc-200" htmlFor="refund-description">
               توضیحات تکمیلی برای تیم مالی <span className="text-red-400">*</span>
             </label>
-            <textarea
+            <textarea id="refund-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={4}
               placeholder="شرح کامل علت درخواست بازگشت وجه (حداقل ۱۵ کاراکتر)..."
               className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-blue-500 transition-all resize-none"
-            />
+            aria-label="شرح کامل علت درخواست بازگشت وجه (حداقل ۱۵ کاراکتر)" />
           </div>
 
           <div className="flex gap-2 pt-2">

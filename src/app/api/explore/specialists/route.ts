@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { specialistProfiles, users } from "@/db/schema";
+import { parseBoundedInt, parsePage } from "../../_lib/pagination";
 
 // ─── KARIXO EXPLORE SPECIALISTS (PUBLIC) ───────────────────────────────────
 // Public specialist discovery: verified + available specialists only.
@@ -12,10 +13,12 @@ const PAGE_SIZE = 8;
 
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
-  const page = Math.max(1, Number(url.searchParams.get("page") || 1));
+  const page = parsePage(url.searchParams.get("page"));
   const search = url.searchParams.get("q")?.trim() || "";
   const sort = url.searchParams.get("sort") || "rating";
-  const minRating = Number(url.searchParams.get("minRating") || 0);
+  // Guarded: Number("abc") is NaN, and NaN silently disables the filter
+  // rather than being reported, so parse it explicitly.
+  const minRating = parseBoundedInt(url.searchParams.get("minRating"), { fallback: 0, min: 0, max: 5 });
   const province = url.searchParams.get("province") || "";
   const city = url.searchParams.get("city") || "";
 

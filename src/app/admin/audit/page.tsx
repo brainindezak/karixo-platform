@@ -103,7 +103,7 @@ export default function AdminAuditPage() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="جستجوی عملیات یا نام کاربر..."
               className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pr-9 pl-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-blue-500"
-            />
+            aria-label="جستجوی عملیات یا نام کاربر" />
           </div>
         </div>
 

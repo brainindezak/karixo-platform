@@ -434,7 +434,7 @@ export default function SpecialistProjectsPage() {
             rows={3}
             placeholder="شرح تکمیل..."
             className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-blue-500 resize-none"
-          />
+          aria-label="شرح تکمیل" />
           <div className="flex gap-2">
             <Button className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-xs font-bold" onClick={completeService} loading={completing}>
               ثبت تکمیل

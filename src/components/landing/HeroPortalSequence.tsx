@@ -393,6 +393,7 @@ export function HeroPortalSequence() {
     >
       {/* Canvas */}
       <canvas
+        aria-hidden="true"
         ref={canvasRef}
         className="absolute inset-0 w-full h-full object-cover"
       />

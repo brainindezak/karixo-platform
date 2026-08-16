@@ -47,9 +47,14 @@ export function FileUploader({
 
   return (
     <div className="w-full">
-      {label && <label className="block text-sm font-medium text-text-secondary mb-1.5">{label}</label>}
+      {/* Not a <label>: the control below is a button that already carries its
+          own accessible name via aria-label. */}
+      {label && <span className="block text-sm font-medium text-text-secondary mb-1.5">{label}</span>}
 
-      <div
+      {/* Native <button> so the dropzone is reachable by Tab and activated by
+          Enter/Space — drag-and-drop stays as a pointer enhancement. */}
+      <button
+        type="button"
         onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
         onDragLeave={() => setDragging(false)}
         onDrop={(e) => {
@@ -58,7 +63,9 @@ export function FileUploader({
           handleFiles(e.dataTransfer.files);
         }}
         onClick={() => inputRef.current?.click()}
-        className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all ${
+        aria-label={label ? `${label} — انتخاب فایل` : "انتخاب فایل"}
+        className={`w-full border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all
+          focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg ${
           dragging ? "border-accent bg-accent/5" : "border-border hover:border-border-light bg-bg"
         }`}
       >
@@ -69,14 +76,16 @@ export function FileUploader({
           multiple={multiple}
           onChange={(e) => handleFiles(e.target.files)}
           className="hidden"
+          tabIndex={-1}
+          aria-hidden="true"
         />
-        <Upload size={28} className="mx-auto text-text-muted mb-2" />
+        <Upload size={28} className="mx-auto text-text-muted mb-2" aria-hidden="true" />
         <p className="text-sm font-medium">فایل را اینجا رها کنید یا کلیک کنید</p>
         <p className="text-xs text-text-muted mt-1">
           حداکثر {maxSizeMB.toLocaleString("fa-IR")} مگابایت
           {hint && ` • ${hint}`}
         </p>
-      </div>
+      </button>
 
       {error && <p className="mt-2 text-xs text-danger">{error}</p>}
 

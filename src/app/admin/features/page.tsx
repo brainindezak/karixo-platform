@@ -154,6 +154,7 @@ export default function AdminFeatureFlagsPage() {
                   </div>
                   <input
                     type="range"
+                    aria-label={`درصد انتشار ${flag.key}`}
                     min={0}
                     max={100}
                     step={5}

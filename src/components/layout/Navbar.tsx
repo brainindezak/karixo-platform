@@ -248,8 +248,11 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
 
                   {userMenuOpen && (
                     <>
-                      <div
-                        className="fixed inset-0 z-10"
+                      <button
+                        type="button"
+                        aria-label="بستن منوی کاربر"
+                        tabIndex={-1}
+                        className="fixed inset-0 z-10 cursor-default"
                         onClick={() => setUserMenuOpen(false)}
                       />
 

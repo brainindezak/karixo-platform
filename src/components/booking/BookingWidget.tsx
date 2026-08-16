@@ -137,8 +137,8 @@ export function BookingWidget({ specialistId, services = [] }: BookingWidgetProp
       <div className="space-y-4">
         {/* Step 1: Service */}
         <div>
-          <label className="text-sm font-medium">۱. انتخاب خدمت</label>
-          <select
+          <label className="text-sm font-medium" htmlFor="booking-bookingwidget-f1">۱. انتخاب خدمت</label>
+          <select id="booking-bookingwidget-f1"
             value={selectedService}
             onChange={(e) => setSelectedService(e.target.value)}
             className="w-full mt-1 border rounded-lg p-2.5 bg-bg"
@@ -152,8 +152,10 @@ export function BookingWidget({ specialistId, services = [] }: BookingWidgetProp
 
         {/* Step 2: Date */}
         <div>
-          <label className="text-sm font-medium">۲. انتخاب تاریخ</label>
-          <input
+          <label className="text-sm font-medium" htmlFor="booking-bookingwidget-f2">۲. انتخاب تاریخ</label>
+          {/* Labelled by the sibling <label htmlFor> above. */}
+          {/* eslint-disable-next-line jsx-a11y/control-has-associated-label */}
+          <input id="booking-bookingwidget-f2"
             type="date"
             value={selectedDate}
             onChange={(e) => setSelectedDate(e.target.value)}
@@ -164,7 +166,7 @@ export function BookingWidget({ specialistId, services = [] }: BookingWidgetProp
 
         {/* Step 3: Time slots */}
         <div>
-          <label className="text-sm font-medium">۳. زمان‌های آزاد</label>
+          <span className="text-sm font-medium">۳. زمان‌های آزاد</span>
           {slots.length === 0 ? (
             <div className="mt-2 p-4 border rounded-lg text-center text-sm text-muted-foreground">
               <AlertCircle size={20} className="mx-auto mb-2" />

@@ -102,7 +102,7 @@ export default function ServicesListPage() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="جستجوی سریع بین تمام تخصص‌ها (مثلا: تعمیر پکیج، وکیل ملکی، طراحی سایت، نقاشی ساختمان)..."
                 className="w-full bg-zinc-900/90 border border-zinc-800/90 hover:border-zinc-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-2xl py-3.5 pr-11 pl-4 text-sm text-white placeholder:text-zinc-500 transition-all outline-none"
-              />
+              aria-label="جستجوی سریع بین تمام تخصص‌ها (مثلا: تعمیر پکیج، وکیل ملکی، طراحی سایت، نقاشی ساختمان)" />
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery("")}

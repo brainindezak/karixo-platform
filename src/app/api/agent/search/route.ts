@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { karixoAgent } from "@/core/agent/KarixoAgentCore";
 import { getCaller } from "../../_lib/session";
+import { enforceRateLimit } from "../../_lib/rate-limit";
+import { RATE_LIMITS } from "@/core/security/rateLimiter";
 
 export async function POST(req: NextRequest) {
   try {
@@ -13,6 +15,11 @@ export async function POST(req: NextRequest) {
     }
 
     const caller = await getCaller(req);
+
+    // Public endpoint (works before signup) — bound the cost per caller.
+    const limited = enforceRateLimit(req, "agent:search", RATE_LIMITS.agentSearch, caller?.id);
+    if (limited) return limited;
+
     const result = await karixoAgent.parseAndSearch(query, caller?.id);
 
     return NextResponse.json({

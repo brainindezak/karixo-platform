@@ -159,8 +159,8 @@ function RegisterForm() {
             <div className="space-y-5">
               {/* Role selection */}
               <div className="mb-8">
-                <label className="block text-sm font-medium text-text-secondary mb-3">نوع حساب</label>
-                <div className="grid grid-cols-2 gap-3">
+                <span id="account-type-label" className="block text-sm font-medium text-text-secondary mb-3">نوع حساب</span>
+                <div className="grid grid-cols-2 gap-3" role="group" aria-labelledby="account-type-label">
                   {([
                     { key: "client" as const, icon: User, title: "مشتری", desc: "دریافت خدمات" },
                     { key: "specialist" as const, icon: Briefcase, title: "متخصص", desc: "ارائه خدمات" },
@@ -246,6 +246,7 @@ function RegisterForm() {
                     <input
                       id="accept-terms"
                       type="checkbox"
+                      aria-label="پذیرش قوانین و شرایط استفاده"
                       checked={acceptedTerms}
                       onChange={(e) => {
                         setAcceptedTerms(e.target.checked);
@@ -264,6 +265,9 @@ function RegisterForm() {
                       aria-hidden="true"
                     />
                   </div>
+                  {/* Associated with the checkbox above via htmlFor; the rule
+                      only recognises nested controls. */}
+                  {/* eslint-disable-next-line jsx-a11y/label-has-associated-control */}
                   <label htmlFor="accept-terms" className="flex-1 cursor-pointer text-sm leading-relaxed">
                     <span id="terms-description" className="text-text-secondary">
                       <Link
@@ -325,6 +329,7 @@ function RegisterForm() {
                 <input
                   id="accept-terms-otp"
                   type="checkbox"
+                  aria-label="پذیرش قوانین و شرایط استفاده"
                   checked={acceptedTerms}
                   onChange={(e) => {
                     setAcceptedTerms(e.target.checked);

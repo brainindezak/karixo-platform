@@ -16,10 +16,16 @@ const suites = [
   { name: "7. Specialist Role & Bank Card Verification", file: "src/tests/specialist-role.test.ts" },
   { name: "8. Provider Failures & Graceful Recovery", file: "src/tests/provider-failures.test.ts" },
   { name: "9. External Integrations & Gateway Matrix", file: "src/tests/external-integrations.test.ts" },
+  { name: "10. API Authorization & Rate-Limit Regressions", file: "src/tests/api-authorization.test.ts" },
+  { name: "11. Database Schema Health & Index Coverage", file: "src/tests/schema-health.test.ts" },
+  { name: "12. Concurrency Safety & Transaction Integrity", file: "src/tests/concurrency-safety.test.ts" },
+  { name: "13. Input Hardening & Pagination Bounds", file: "src/tests/input-hardening.test.ts" },
+  { name: "14. Connection Pool Resilience", file: "src/tests/pool-resilience.test.ts" },
+  { name: "15. Proxy Bundle Contract", file: "src/tests/proxy-bundle.test.ts" },
 ];
 
 console.log("\n=======================================================");
-console.log("🚀 KARIXO PLATFORM 200/100 COMPREHENSIVE TEST SUITE");
+console.log("🚀 KARIXO PLATFORM COMPREHENSIVE TEST SUITE");
 console.log("=======================================================");
 
 let allPassed = true;
