@@ -101,7 +101,12 @@ export default function HomeClient() {
 
   return (
     <SmoothScrollProvider>
-      <div className="min-h-screen bg-[#050507] text-white flex flex-col selection:bg-blue-600/30 selection:text-white relative overflow-x-hidden">
+      {/* NOTE: no `overflow-x-hidden` here — an overflow value other than
+          `visible` on an ancestor turns it into the sticky header's scroll
+          container, which silently disables `position: sticky` on the Navbar.
+          Horizontal clipping is already handled globally by `body { overflow-x:
+          hidden }` in globals.css, so nothing is lost. */}
+      <div className="min-h-screen bg-[#050507] text-white flex flex-col selection:bg-blue-600/30 selection:text-white relative">
         {/* Hardware-accelerated Magnetic Cursor */}
         <InteractiveCursor />
 

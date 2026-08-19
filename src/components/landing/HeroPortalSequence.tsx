@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -66,6 +66,16 @@ const PARTICLES = Array.from({ length: 32 }, (_, i) => ({
   opacity: ((i * 13) % 40) / 100 + 0.15,
 }));
 
+/** True on touch/coarse-pointer devices (phones & tablets). */
+function isTouchDevice(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    "ontouchstart" in window ||
+    navigator.maxTouchPoints > 0 ||
+    window.matchMedia?.("(pointer: coarse)").matches === true
+  );
+}
+
 export function HeroPortalSequence() {
   const heroRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -78,6 +88,10 @@ export function HeroPortalSequence() {
   const currentProgressRef = useRef(0);
   const [displayProgress, setDisplayProgress] = useState(0);
   const [isFinished, setIsFinished] = useState(false);
+
+  // Touch devices never get the desktop scroll-jack: instead the sequence
+  // auto-plays once loaded and the page scrolls natively (no lock, no jank).
+  const isTouch = useMemo(() => isTouchDevice(), []);
 
   // Preload all 10 frames into memory
   useEffect(() => {
@@ -131,7 +145,10 @@ export function HeroPortalSequence() {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
-      const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+      const dpr =
+        typeof window !== "undefined"
+          ? Math.min(window.devicePixelRatio || 1, isTouch ? 1.5 : 2)
+          : 1;
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
 
@@ -192,9 +209,13 @@ export function HeroPortalSequence() {
         drawImageCover(nextImg, blend, nextScale);
       }
 
-      // Draw atmospheric 3D motion particles for organic spatial depth
+      // Draw atmospheric 3D motion particles for organic spatial depth.
+      // On touch devices we halve the count and skip the (expensive) canvas
+      // shadow-blur pass to keep the animation smooth at 60fps.
+      const particleSet = isTouch ? PARTICLES.slice(0, 16) : PARTICLES;
       const globalDrift = progress * 150;
-      PARTICLES.forEach((p) => {
+      for (let i = 0; i < particleSet.length; i++) {
+        const p = particleSet[i];
         const particleY = (p.y * height) / 100 - (globalDrift * p.z) % height;
         const wrappedY = particleY < 0 ? particleY + height : particleY;
         const particleX = (p.x * width) / 100 + Math.sin(progress * 4 + p.z * 10) * 15;
@@ -202,11 +223,13 @@ export function HeroPortalSequence() {
         ctx.beginPath();
         ctx.arc(particleX, wrappedY, p.size * (0.8 + p.z * 0.5), 0, Math.PI * 2);
         ctx.fillStyle = `rgba(147, 197, 253, ${p.opacity * (0.4 + blend * 0.6)})`;
-        ctx.shadowColor = "#60a5fa";
-        ctx.shadowBlur = 8;
+        if (!isTouch) {
+          ctx.shadowColor = "#60a5fa";
+          ctx.shadowBlur = 8;
+        }
         ctx.fill();
-        ctx.shadowBlur = 0;
-      });
+        if (!isTouch) ctx.shadowBlur = 0;
+      }
 
       // Subtle center light sweep during frame shifts
       if (blend > 0.1 && blend < 0.9) {
@@ -220,7 +243,7 @@ export function HeroPortalSequence() {
 
       ctx.restore();
     },
-    [images]
+    [images, isTouch]
   );
 
   // RAF loop for ultra-smooth 120fps progress interpolation (Sub-frame interpolation)
@@ -252,8 +275,36 @@ export function HeroPortalSequence() {
     return () => cancelAnimationFrame(animId);
   }, [isLoaded, drawCanvas]);
 
-  // Master Wheel & Scroll Intercept Lock
+  // Auto-play the sequence on touch devices once the frames are ready, so the
+  // cinematic intro still happens but never blocks native scrolling.
   useEffect(() => {
+    if (!isLoaded || !isTouch) return;
+
+    let rafId: number;
+    const startTime = performance.now();
+    const DURATION_MS = 2800;
+
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - startTime) / DURATION_MS);
+      targetProgressRef.current = t;
+      if (t >= 1) {
+        setIsFinished(true);
+        return;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isLoaded, isTouch]);
+
+  // Master Wheel & Scroll Intercept Lock — desktop (fine-pointer) only. Touch
+  // devices rely on native scrolling; intercepting `touchmove` here is what
+  // made the hero feel broken on mobile and, via `preventDefault`, could lock
+  // the page when scrolling toward the Escrow / Estimator sections.
+  useEffect(() => {
+    if (isTouch) return;
+
     if (window.__lenis && targetProgressRef.current < 0.99) {
       window.__lenis.stop();
     }
@@ -358,7 +409,7 @@ export function HeroPortalSequence() {
       window.removeEventListener("touchmove", handleTouchMove, { capture: true });
       if (window.__lenis) window.__lenis.start();
     };
-  }, []);
+  }, [isTouch]);
 
   // Window resize handler
   useEffect(() => {
@@ -389,7 +440,7 @@ export function HeroPortalSequence() {
   return (
     <div
       ref={heroRef}
-      className="relative w-full h-screen min-h-[600px] max-h-[1080px] bg-[#050507] overflow-hidden select-none font-sans"
+      className="relative w-full h-[100dvh] min-h-[600px] max-h-[1080px] bg-[#050507] overflow-hidden select-none font-sans"
     >
       {/* Canvas */}
       <canvas
@@ -435,11 +486,11 @@ export function HeroPortalSequence() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -15 }}
               transition={{ duration: 0.3, ease: "easeOut" }}
-              className="bg-zinc-950/85 border border-blue-500/25 backdrop-blur-xl rounded-3xl p-6 sm:p-8 shadow-2xl shadow-black/90 relative overflow-hidden"
+              className="bg-zinc-950/85 border border-blue-500/25 backdrop-blur-xl rounded-3xl p-5 sm:p-8 shadow-2xl shadow-black/90 relative overflow-hidden"
             >
               <div className="absolute top-0 right-0 w-48 h-48 bg-blue-500/10 rounded-full blur-2xl pointer-events-none" />
 
-              <div className="flex items-center gap-2 mb-3">
+              <div className="flex items-center gap-2 mb-2.5 sm:mb-3">
                 <div className="p-1.5 rounded-lg bg-blue-500/15 text-blue-400">
                   <activeMilestone.icon size={16} />
                 </div>
@@ -448,23 +499,23 @@ export function HeroPortalSequence() {
                 </span>
               </div>
 
-              <h2 className="text-2xl sm:text-4xl font-black tracking-tight text-white mb-3 leading-tight">
+              <h2 className="text-xl sm:text-4xl font-black tracking-tight text-white mb-2 sm:mb-3 leading-tight">
                 {activeMilestone.title}
               </h2>
 
-              <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed mb-6 max-w-xl">
+              <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed mb-4 sm:mb-6 max-w-xl">
                 {activeMilestone.description}
               </p>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <Link href="/explore">
-                  <Button size="lg" className="cta-shine rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-bold px-6 shadow-lg shadow-blue-600/30 text-xs sm:text-sm">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
+                <Link href="/explore" className="block">
+                  <Button size="lg" className="w-full sm:w-auto cta-shine rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-bold px-6 shadow-lg shadow-blue-600/30 text-xs sm:text-sm">
                     مشاهده بازار خدمات
                     <ArrowLeft size={16} className="mr-1.5" />
                   </Button>
                 </Link>
-                <Link href="/client/create-request">
-                  <Button size="lg" variant="outline" className="rounded-2xl border-zinc-700 hover:bg-zinc-800/60 text-zinc-200 backdrop-blur-md text-xs sm:text-sm">
+                <Link href="/client/create-request" className="block">
+                  <Button size="lg" variant="outline" className="w-full sm:w-auto rounded-2xl border-zinc-700 hover:bg-zinc-800/60 text-zinc-200 backdrop-blur-md text-xs sm:text-sm">
                     ثبت رایگان پروژه
                   </Button>
                 </Link>
@@ -473,10 +524,10 @@ export function HeroPortalSequence() {
           </div>
 
           {/* Minimalist Scroll Guide & Action */}
-          <div className="lg:col-span-4 flex flex-col items-end gap-3 pointer-events-auto">
+          <div className="lg:col-span-4 flex flex-col items-stretch sm:items-end gap-3 pointer-events-auto">
             <button
               onClick={unlockAndScrollDown}
-              className={`flex items-center gap-2 text-xs px-4 py-3 rounded-2xl border backdrop-blur-md transition-all group cursor-pointer ${
+              className={`flex items-center justify-center sm:justify-between gap-2 text-xs px-4 py-3 rounded-2xl border backdrop-blur-md transition-all group cursor-pointer ${
                 isFinished
                   ? "bg-blue-600/30 border-blue-500/50 text-white shadow-lg shadow-blue-500/20 font-bold"
                   : "bg-zinc-900/80 border-zinc-800/80 text-zinc-300 hover:text-white"

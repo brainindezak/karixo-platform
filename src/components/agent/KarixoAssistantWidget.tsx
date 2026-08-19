@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -53,6 +53,122 @@ export function KarixoAssistantWidget() {
   ]);
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // ─── Mobile floating / draggable orb ─────────────────────────────────────
+  // On mobile the launcher is a free-floating button the user can touch-drag
+  // anywhere on screen. It is clamped to safe bounds so it can never drift off
+  // the viewport or onto the fixed bottom navigation. Desktop keeps the
+  // classic anchored bottom-left position with the expanded label.
+  const orbRef = useRef<HTMLButtonElement>(null);
+  const [isMobile, setIsMobile] = useState(false);
+  const [orbPos, setOrbPos] = useState<{ x: number; y: number } | null>(null);
+  const boundsRef = useRef({ minX: 12, maxX: 12, minY: 12, maxY: 12 });
+  const dragRef = useRef({
+    active: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    originX: 0,
+    originY: 0,
+  });
+  const suppressClickRef = useRef(false);
+
+  // BottomNav occupies the bottom ~68px on mobile (it is `lg:hidden`); leave
+  // breathing room so the orb defaults to and stays above it.
+  const BOTTOM_NAV_OFFSET = 76;
+  const EDGE_MARGIN = 12;
+
+  // Detect coarse-pointer / narrow viewports (matches the BottomNav breakpoint).
+  useEffect(() => {
+    const mq = window.matchMedia("(pointer: coarse)");
+    const update = () => setIsMobile(mq.matches || window.innerWidth < 1024);
+    update();
+    mq.addEventListener?.("change", update);
+    window.addEventListener("resize", update);
+    return () => {
+      mq.removeEventListener?.("change", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+
+  // Measure the rendered orb and (re)clamp its position within safe bounds.
+  const measureAndClamp = useCallback(() => {
+    const orb = orbRef.current;
+    if (!orb) return;
+    const w = orb.offsetWidth;
+    const h = orb.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const navOffset = isMobile ? BOTTOM_NAV_OFFSET : 0;
+    const maxX = Math.max(EDGE_MARGIN, vw - w - EDGE_MARGIN);
+    const maxY = Math.max(EDGE_MARGIN, vh - h - navOffset - EDGE_MARGIN);
+    boundsRef.current = { minX: EDGE_MARGIN, maxX, minY: EDGE_MARGIN, maxY };
+
+    setOrbPos((prev) => {
+      if (!prev) return { x: EDGE_MARGIN, y: maxY };
+      return {
+        x: Math.min(Math.max(prev.x, EDGE_MARGIN), maxX),
+        y: Math.min(Math.max(prev.y, EDGE_MARGIN), maxY),
+      };
+    });
+  }, [isMobile]);
+
+  // Measure the orb after layout (before paint, so there is no flicker) and
+  // subscribe to resizes/orientation changes to keep it clamped on screen.
+  useLayoutEffect(() => {
+    if (!isMobile) return;
+    measureAndClamp();
+    window.addEventListener("resize", measureAndClamp);
+    return () => window.removeEventListener("resize", measureAndClamp);
+  }, [isMobile, measureAndClamp]);
+
+  const clampPosition = (x: number, y: number) => {
+    const b = boundsRef.current;
+    return {
+      x: Math.min(Math.max(x, b.minX), b.maxX),
+      y: Math.min(Math.max(y, b.minY), b.maxY),
+    };
+  };
+
+  const onOrbPointerDown = (e: React.PointerEvent) => {
+    if (!isMobile) return;
+    dragRef.current = {
+      active: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: orbPos?.x ?? boundsRef.current.minX,
+      originY: orbPos?.y ?? boundsRef.current.maxY,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const onOrbPointerMove = (e: React.PointerEvent) => {
+    const d = dragRef.current;
+    if (!isMobile || !d.active) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) d.moved = true;
+    if (d.moved) setOrbPos(clampPosition(d.originX + dx, d.originY + dy));
+  };
+
+  const endOrbDrag = (e: React.PointerEvent) => {
+    const d = dragRef.current;
+    if (!isMobile || !d.active) return;
+    if (d.moved) suppressClickRef.current = true;
+    d.active = false;
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  const onOrbClick = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    setIsOpen((v) => !v);
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -119,7 +235,7 @@ export function KarixoAssistantWidget() {
   const currentChips = lastAgentMsg?.followUpChips || DEFAULT_CHIPS;
 
   return (
-    <div className="fixed bottom-6 left-6 z-50 pointer-events-auto font-sans">
+    <div className="fixed inset-0 z-50 pointer-events-none font-sans">
       <AnimatePresence>
         {isOpen && (
           <motion.div
@@ -127,7 +243,11 @@ export function KarixoAssistantWidget() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.94 }}
             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-            className="mb-3 w-[94vw] sm:w-[410px] h-[570px] max-h-[82vh] bg-zinc-950/95 border border-blue-500/40 rounded-3xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.9),0_0_30px_rgba(59,130,246,0.15)] flex flex-col overflow-hidden backdrop-blur-2xl relative"
+            className={`pointer-events-auto absolute h-[520px] max-h-[76vh] w-[94vw] max-w-[410px] sm:h-[570px] sm:max-h-[82vh] bg-zinc-950/95 border border-blue-500/40 rounded-3xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.9),0_0_30px_rgba(59,130,246,0.15)] flex flex-col overflow-hidden backdrop-blur-2xl ${
+              isMobile
+                ? "left-0 right-0 mx-auto bottom-[88px]"
+                : "left-6 bottom-24"
+            }`}
           >
             {/* Header Ambient Glow */}
             <div className="absolute top-0 left-0 right-0 h-28 bg-gradient-to-b from-blue-600/15 via-cyan-500/5 to-transparent pointer-events-none" />
@@ -260,10 +380,26 @@ export function KarixoAssistantWidget() {
         )}
       </AnimatePresence>
 
-      {/* Floating AI Orb Button */}
+      {/* Floating AI Orb Button (draggable on mobile) */}
       <button
-        onClick={() => setIsOpen(!isOpen)}
-        className="relative group flex items-center gap-3 bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white px-4 py-3 rounded-full shadow-[0_10px_35px_rgba(37,99,235,0.4),0_0_20px_rgba(6,182,212,0.25)] transition-all duration-300 cursor-pointer card-lift border border-white/20"
+        ref={orbRef}
+        onClick={onOrbClick}
+        onPointerDown={onOrbPointerDown}
+        onPointerMove={onOrbPointerMove}
+        onPointerUp={endOrbDrag}
+        onPointerCancel={endOrbDrag}
+        style={
+          isMobile
+            ? {
+                left: orbPos?.x ?? 0,
+                top: orbPos?.y ?? 0,
+                opacity: orbPos ? 1 : 0,
+              }
+            : undefined
+        }
+        className={`absolute pointer-events-auto group flex items-center gap-3 bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white px-4 py-3 rounded-full shadow-[0_10px_35px_rgba(37,99,235,0.4),0_0_20px_rgba(6,182,212,0.25)] transition-colors duration-300 cursor-pointer card-lift border border-white/20 ${
+          isMobile ? "touch-none select-none" : "bottom-6 left-6"
+        }`}
         aria-label="گفتگو با دستیار هوشمند کاریکسو"
       >
         <div className="relative flex items-center justify-center">

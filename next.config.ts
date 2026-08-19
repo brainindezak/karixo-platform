@@ -3,10 +3,11 @@ import type { NextConfig } from "next";
 const isProduction = process.env.NODE_ENV === "production";
 
 // ─── CONTENT SECURITY POLICY ───────────────────────────────────────────────
-// Karixo serves every asset from its own origin: fonts come from the bundled
-// @fontsource/vazirmatn package, there is no analytics tag and no third-party
-// widget. Outbound calls to payment/SMS/AI providers happen server-side, so
-// the browser never needs to reach them and connect-src can stay on 'self'.
+// Karixo serves its own assets from its own origin: fonts come from the
+// bundled @fontsource/vazirmatn package. Outbound calls to payment/SMS/AI
+// providers happen server-side, so the browser never needs to reach them. The
+// single browser-side third party is Cloudflare Web Analytics (Insights),
+// allowlisted in script-src and connect-src below.
 //
 // 'unsafe-inline' for styles is required by Tailwind/React inline style props
 // and by Next.js critical-CSS injection. Script inline is required by the
@@ -15,13 +16,19 @@ const isProduction = process.env.NODE_ENV === "production";
 // forces every route dynamic — the tradeoff is documented here deliberately.
 //
 // 'unsafe-eval' is only allowed in development (React Refresh needs it).
+//
+// Cloudflare Web Analytics ("Cloudflare Insights") is the one third-party
+// script the browser is allowed to load: the beacon is served from
+// static.cloudflareinsights.com and reports telemetry back to
+// cloudflareinsights.com. Both origins are allowlisted here (script-src for
+// the beacon, connect-src for its sendBeacon payload).
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isProduction ? "" : " 'unsafe-eval'"}`,
+  `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com${isProduction ? "" : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self'",
+  "connect-src 'self' https://cloudflareinsights.com https://static.cloudflareinsights.com",
   "media-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
