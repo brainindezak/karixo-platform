@@ -24,7 +24,8 @@
 // the native "Add to Home Screen" share-sheet flow instead.
 
 import { useEffect, useRef, useState } from "react";
-import { Download, X } from "lucide-react";
+import Image from "next/image";
+import { X } from "lucide-react";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -181,9 +182,17 @@ export function PWAInstallPrompt() {
       className="sticky top-0 z-50 bg-zinc-950/95 border-b border-blue-500/25 backdrop-blur-xl animate-fade-in"
     >
       <div className="max-w-7xl mx-auto flex items-center gap-2.5 px-3 sm:px-4 py-2">
-        {/* Brand mark */}
-        <div className="w-8 h-8 shrink-0 rounded-lg bg-blue-600/15 border border-blue-500/25 flex items-center justify-center">
-          <Download size={15} className="text-blue-400" />
+        {/* App logo — padded, object-contain, centered in its frame, so it
+            never appears cropped or zoomed on mobile. */}
+        <div className="w-8 h-8 shrink-0 rounded-lg bg-blue-600/15 border border-blue-500/25 flex items-center justify-center p-1">
+          <Image
+            src="/brand/logo/karixo-logo.png"
+            alt="لوگوی کاریکسو"
+            width={24}
+            height={24}
+            priority
+            className="w-full h-full object-contain"
+          />
         </div>
 
         <div className="flex-1 min-w-0">
