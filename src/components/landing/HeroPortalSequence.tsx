@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useRef, useState, useCallback, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -76,6 +76,9 @@ function isTouchDevice(): boolean {
   );
 }
 
+/** Pointer type has no external store — subscribe is a stable no-op. */
+const subscribeToPointerType = () => () => {};
+
 export function HeroPortalSequence() {
   const heroRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -91,7 +94,17 @@ export function HeroPortalSequence() {
 
   // Touch devices never get the desktop scroll-jack: instead the sequence
   // auto-plays once loaded and the page scrolls natively (no lock, no jank).
-  const isTouch = useMemo(() => isTouchDevice(), []);
+  //
+  // Hydration-safe device detection via useSyncExternalStore: the server
+  // snapshot is `false` (matching the SSR layout) and the client snapshot
+  // reflects the real pointer type, so phones swap to the mobile layout right
+  // after mount with no hydration mismatch. The frame-loading overlay covers
+  // the brief moment before the mobile layout settles.
+  const isTouch = useSyncExternalStore(
+    subscribeToPointerType,
+    isTouchDevice,
+    () => false
+  );
 
   // Preload all 10 frames into memory
   useEffect(() => {
@@ -171,8 +184,15 @@ export function HeroPortalSequence() {
       const baseImg = images[baseIdx] || images[0];
       const nextImg = images[nextIdx] || baseImg;
 
-      // Draw image with smooth zoom scaling (Dolly In effect)
-      const drawImageCover = (img: HTMLImageElement, alpha: number, scaleMultiplier: number) => {
+      // Draw a frame with the correct fit semantics:
+      //   - Desktop (full-bleed viewport stage): object-cover with the subtle
+      //     cinematic dolly zoom.
+      //   - Touch (16:9 stage that matches the frame aspect ratio):
+      //     object-contain so the WHOLE frame is always visible — never
+      //     cropped, never over-zoomed. This is what previously made the
+      //     mobile hero look blown-up and misaligned: cover-fit of a 16:9
+      //     frame inside a tall portrait viewport cropped ~75% of the image.
+      const drawImageFitted = (img: HTMLImageElement, alpha: number, scaleMultiplier: number) => {
         if (!img || alpha <= 0.001) return;
         ctx.globalAlpha = alpha;
 
@@ -182,12 +202,24 @@ export function HeroPortalSequence() {
         let baseW = width;
         let baseH = height;
 
-        if (screenRatio > imgRatio) {
-          baseW = width;
-          baseH = width / imgRatio;
+        if (isTouch) {
+          // object-contain
+          if (screenRatio > imgRatio) {
+            baseH = height;
+            baseW = height * imgRatio;
+          } else {
+            baseW = width;
+            baseH = width / imgRatio;
+          }
         } else {
-          baseH = height;
-          baseW = height * imgRatio;
+          // object-cover
+          if (screenRatio > imgRatio) {
+            baseW = width;
+            baseH = width / imgRatio;
+          } else {
+            baseH = height;
+            baseW = height * imgRatio;
+          }
         }
 
         const drawW = baseW * scaleMultiplier;
@@ -198,15 +230,16 @@ export function HeroPortalSequence() {
         ctx.drawImage(img, offX, offY, drawW, drawH);
       };
 
-      // Base frame zooms slightly in (1.00 -> 1.04) as it fades out
-      const baseScale = 1.0 + blend * 0.045;
-      // Next frame enters with slight scale down (1.045 -> 1.00) to create seamless spatial continuation
-      const nextScale = 1.045 - (1 - blend) * 0.045;
+      // Desktop keeps the dolly zoom (1.00 -> 1.04 / 1.045 -> 1.00) for the
+      // seamless spatial continuation. Touch pins the scale to exactly 1 so
+      // the contain-fit frame is never enlarged or clipped.
+      const baseScale = isTouch ? 1 : 1.0 + blend * 0.045;
+      const nextScale = isTouch ? 1 : 1.045 - (1 - blend) * 0.045;
 
-      drawImageCover(baseImg, 1 - blend, baseScale);
+      drawImageFitted(baseImg, 1 - blend, baseScale);
 
       if (blend > 0.001 && baseIdx !== nextIdx) {
-        drawImageCover(nextImg, blend, nextScale);
+        drawImageFitted(nextImg, blend, nextScale);
       }
 
       // Draw atmospheric 3D motion particles for organic spatial depth.
@@ -440,44 +473,67 @@ export function HeroPortalSequence() {
   return (
     <div
       ref={heroRef}
-      className="relative w-full h-[100dvh] min-h-[600px] max-h-[1080px] bg-[#050507] overflow-hidden select-none font-sans"
+      className={`relative w-full bg-[#050507] overflow-hidden select-none font-sans ${
+        isTouch ? "" : "h-[100dvh] min-h-[600px] max-h-[1080px]"
+      }`}
     >
-      {/* Canvas */}
-      <canvas
-        aria-hidden="true"
-        ref={canvasRef}
-        className="absolute inset-0 w-full h-full object-cover"
-      />
+      {/* ── Frame stage ─────────────────────────────────────────────── */}
+      {/* Touch: a responsive 16:9 stage whose aspect ratio matches the
+          frames, so the canvas draws them with object-contain semantics —
+          the entire frame is visible, never cropped or over-zoomed, exactly
+          like the landonnorris mobile pattern. Desktop: full-bleed
+          viewport stage with the cinematic cover fit. */}
+      <div className={isTouch ? "relative w-full aspect-video" : "absolute inset-0"}>
+        {/* Canvas */}
+        <canvas
+          aria-hidden="true"
+          ref={canvasRef}
+          className="absolute inset-0 w-full h-full"
+        />
 
-      {/* Cinematic Vignette */}
-      <div className="absolute inset-0 bg-gradient-to-t from-[#050507] via-transparent to-[#050507]/80 pointer-events-none" />
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(5,5,7,0.75)_100%)] pointer-events-none" />
+        {/* Cinematic Vignette */}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#050507] via-transparent to-[#050507]/80 pointer-events-none" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(5,5,7,0.75)_100%)] pointer-events-none" />
 
-      {/* Clean, Elegant Loading Overlay */}
-      {!isLoaded && (
-        <div className="absolute inset-0 bg-[#050507] z-30 flex flex-col items-center justify-center">
-          <div className="w-12 h-12 rounded-full border-2 border-blue-500/20 border-t-blue-500 animate-spin mb-4" />
-          <div className="text-sm font-bold text-zinc-300 mb-2">
-            کاریکسو
+        {/* Clean, Elegant Loading Overlay */}
+        {!isLoaded && (
+          <div className="absolute inset-0 bg-[#050507] z-30 flex flex-col items-center justify-center">
+            <div className="w-12 h-12 rounded-full border-2 border-blue-500/20 border-t-blue-500 animate-spin mb-4" />
+            <div className="text-sm font-bold text-zinc-300 mb-2">
+              کاریکسو
+            </div>
+            <div className="text-xs text-zinc-500">
+              در حال آماده‌سازی... {loadPercent}٪
+            </div>
           </div>
-          <div className="text-xs text-zinc-500">
-            در حال آماده‌سازی... {loadPercent}٪
-          </div>
-        </div>
-      )}
+        )}
 
-      {/* Top subtle brand pill */}
-      <div className="absolute top-6 left-0 right-0 max-w-6xl mx-auto px-4 sm:px-8 flex items-center justify-between z-20 pointer-events-none">
-        <div className="flex items-center gap-2 pointer-events-auto">
-          <span className="px-3.5 py-1.5 rounded-full bg-zinc-950/80 border border-blue-500/30 text-xs font-bold text-blue-400 backdrop-blur-md">
-            کاریکسو • بازار آنلاین خدمات
-          </span>
+        {/* Top subtle brand pill */}
+        <div
+          className={`absolute left-0 right-0 max-w-6xl mx-auto px-4 sm:px-8 z-20 pointer-events-none flex items-center ${
+            isTouch ? "top-3 justify-center" : "top-6 justify-between"
+          }`}
+        >
+          <div className="flex items-center gap-2 pointer-events-auto">
+            <span className="px-3.5 py-1.5 rounded-full bg-zinc-950/80 border border-blue-500/30 text-xs font-bold text-blue-400 backdrop-blur-md">
+              کاریکسو • بازار آنلاین خدمات
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Floating Narrative Card & Hero Content Overlay */}
-      <div className="absolute inset-0 max-w-6xl mx-auto px-4 sm:px-8 flex flex-col justify-end pb-8 sm:pb-12 z-20 pointer-events-none">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
+      {/* ── Floating Narrative Card & Hero Content Overlay ────────────── */}
+      {/* Touch: lives in normal document flow BELOW the frame stage, so it
+          can never cover or misalign the animation. Desktop: cinematic
+          bottom overlay inside the locked viewport stage. */}
+      <div
+        className={
+          isTouch
+            ? "relative z-20 mx-auto w-full max-w-6xl px-4 pt-5 pb-8 sm:px-8 sm:pb-12"
+            : "absolute inset-0 max-w-6xl mx-auto px-4 sm:px-8 flex flex-col justify-end pb-8 sm:pb-12 z-20 pointer-events-none"
+        }
+      >
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-end">
           {/* Main Story Card */}
           <div className="lg:col-span-8 pointer-events-auto">
             <motion.div
@@ -499,7 +555,7 @@ export function HeroPortalSequence() {
                 </span>
               </div>
 
-              <h2 className="text-xl sm:text-4xl font-black tracking-tight text-white mb-2 sm:mb-3 leading-tight">
+              <h2 className="text-2xl sm:text-4xl font-black tracking-tight text-white mb-2 sm:mb-3 leading-tight">
                 {activeMilestone.title}
               </h2>
 

@@ -151,8 +151,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         />
       </head>
       <body className="min-h-screen bg-bg text-text antialiased font-sans">
-        {children}
+        {/* In-flow at the very top so `position: sticky` works and the banner
+            pushes content down instead of covering it. */}
         <PWAInstallPrompt />
+        {children}
         <KarixoAssistantWidget />
         <ToastContainer />
         <CommandPalette />

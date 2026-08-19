@@ -124,44 +124,47 @@ export function BottomNav() {
 
   return (
     <>
-      {/* Keeps page content from hiding behind the fixed bar on mobile. */}
-      <div aria-hidden="true" className="lg:hidden h-[68px]" />
+      {/* Keeps page content from hiding behind the floating bar on mobile. */}
+      <div aria-hidden="true" className="lg:hidden h-[76px]" />
 
+      {/* Centered floating pill: `left-1/2 -translate-x-1/2` keeps it dead
+          center on every viewport width (physical transform, RTL-safe), and
+          the safe-area-aware `bottom` keeps it clear of the home indicator. */}
       <nav
         aria-label="ناوبری اصلی موبایل"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-surface bg-bg/95 backdrop-blur-xl
-          pb-[env(safe-area-inset-bottom)]"
+        className="lg:hidden fixed left-1/2 z-40 w-[calc(100vw-1rem)] max-w-[26rem] -translate-x-1/2 rounded-2xl border border-border bg-bg/95 backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.55)]"
+        style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 0.5rem)" }}
       >
-      <div className="flex items-stretch justify-around px-1 py-1.5">
-        {items.map((item) => {
-          const active = isItemActive(pathname, item.href);
-          const badge = item.badgeKey === "notifications" ? unreadNotifications : 0;
+        <div className="flex items-stretch justify-around px-1 py-1.5">
+          {items.map((item) => {
+            const active = isItemActive(pathname, item.href);
+            const badge = item.badgeKey === "notifications" ? unreadNotifications : 0;
 
-          return (
-            <Link
-              key={item.href}
-              href={item.href as never}
-              aria-current={active ? "page" : undefined}
-              className={`relative flex flex-1 flex-col items-center justify-center gap-1 rounded-xl py-2
-                transition-colors ${
-                  active
-                    ? "text-accent"
-                    : "text-text-muted hover:text-text-secondary active:bg-surface"
-                }`}
-            >
-              <span className="relative">
-                {item.icon}
-                {badge > 0 && (
-                  <span
-                    className="absolute -top-1.5 -left-2 min-w-[16px] h-4 px-1 rounded-full bg-danger
-                      text-[9px] font-bold text-white flex items-center justify-center"
-                  >
-                    {badge > 9 ? "۹+" : badge.toLocaleString("fa-IR")}
-                  </span>
-                )}
-              </span>
+            return (
+              <Link
+                key={item.href}
+                href={item.href as never}
+                aria-current={active ? "page" : undefined}
+                className={`relative flex flex-1 flex-col items-center justify-center gap-1 rounded-xl py-2
+                  transition-colors ${
+                    active
+                      ? "text-accent"
+                      : "text-text-muted hover:text-text-secondary active:bg-surface"
+                  }`}
+              >
+                <span className="relative">
+                  {item.icon}
+                  {badge > 0 && (
+                    <span
+                      className="absolute -top-1.5 -left-2 min-w-[16px] h-4 px-1 rounded-full bg-danger
+                        text-[9px] font-bold text-white flex items-center justify-center"
+                    >
+                      {badge > 9 ? "۹+" : badge.toLocaleString("fa-IR")}
+                    </span>
+                  )}
+                </span>
 
-              <span className="text-[10px] leading-none">{item.label}</span>
+                <span className="text-[10px] leading-none">{item.label}</span>
 
                 {active && (
                   <span className="absolute top-0 h-0.5 w-8 rounded-full bg-accent" />
