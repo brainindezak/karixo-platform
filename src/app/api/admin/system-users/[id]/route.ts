@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { systemUsers, roles } from "@/db/schema";
 import { recordAudit, resolveActor } from "@/core/services/auditService";
+import { isUuid } from "@/core/validation/identifiers";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }
 ) {
@@ -11,6 +12,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "کاربر سیستمی یافت نشد" }, { status: 404 });
+  }
   const [user] = await db.select().from(systemUsers).where(eq(systemUsers.id, id)).limit(1);
 
   if (!user) {
@@ -31,6 +35,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "کاربر سیستمی یافت نشد" }, { status: 404 });
+  }
   const actor = resolveActor(req.headers);
 
   try {
@@ -142,6 +149,9 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "کاربر سیستمی یافت نشد" }, { status: 404 });
+  }
   const actor = resolveActor(req.headers);
 
   const [existing] = await db.select().from(systemUsers).where(eq(systemUsers.id, id)).limit(1);

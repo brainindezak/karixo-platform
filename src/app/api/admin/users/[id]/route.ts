@@ -1,135 +1,206 @@
 import { NextRequest, NextResponse } from "next/server";
+import { and, count, eq, inArray, sum } from "drizzle-orm";
+import { db } from "@/db";
+import { users, requests, payments, specialistProfiles, clientProfiles } from "@/db/schema";
 import { requireStaffAccess } from "../../../_lib/authorization";
-import type { Role } from "@/core/auth/rbac";
+import { logAdminAction, clientIp } from "../../../_lib/audit";
+import { createSpecialistProfileForUser } from "../../../_lib/slice";
 
-interface AdminUser {
-  id: string;
-  phone: string;
-  firstName: string;
-  lastName: string;
-  role: Role;
-  isActive: boolean;
-  isVerified: boolean;
-  registeredAt: string;
-  totalRequests: number;
-  totalSpent: number;
-  lastLoginAt: string;
+// ─── KARIXO ADMIN USER DETAIL / UPDATE ─────────────────────────────────────
+// GET   /api/admin/users/[id] → full profile of a REAL user from PostgreSQL
+// PATCH /api/admin/users/[id] → role / activation / verification changes
+//
+// This route used to serve a hardcoded in-memory USERS map: real accounts
+// answered 404 and every change was lost on the next deploy (and silently
+// mutated shared module state in the meantime). Everything below is backed by
+// the database and written to the admin audit trail.
+
+const ASSIGNABLE_ROLES = [
+  "client",
+  "specialist",
+  "moderator",
+  "support_agent",
+  "financial_manager",
+  "admin",
+] as const;
+
+type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
+
+async function loadUser(id: string) {
+  const [row] = await db
+    .select({
+      user: users,
+      specialistProfileId: specialistProfiles.id,
+      verificationStatus: specialistProfiles.verificationStatus,
+      clientProfileId: clientProfiles.id,
+    })
+    .from(users)
+    .leftJoin(specialistProfiles, eq(specialistProfiles.userId, users.id))
+    .leftJoin(clientProfiles, eq(clientProfiles.userId, users.id))
+    .where(eq(users.id, id))
+    .limit(1);
+  if (!row) return null;
+
+  const [requestStats] = await db
+    .select({ total: count() })
+    .from(requests)
+    .where(eq(requests.userId, id));
+
+  // "Spent" = money that actually left the client's hands (escrow included).
+  const [spentStats] = await db
+    .select({ total: sum(payments.amount) })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.userId, id),
+        inArray(payments.status, [
+          "paid",
+          "held_in_escrow",
+          "release_requested",
+          "service_completed",
+          "settled",
+        ]),
+      ),
+    );
+
+  return {
+    id: row.user.id,
+    phone: row.user.phone,
+    email: row.user.email,
+    firstName: row.user.firstName,
+    lastName: row.user.lastName,
+    avatarUrl: row.user.avatarUrl,
+    role: row.user.role,
+    isActive: row.user.isActive,
+    isVerified: row.user.isVerified,
+    acceptedTerms: row.user.acceptedTerms,
+    termsVersion: row.user.termsVersion,
+    registeredAt: row.user.createdAt.toISOString(),
+    lastLoginAt: row.user.lastLoginAt?.toISOString() ?? null,
+    phoneVerifiedAt: row.user.phoneVerifiedAt?.toISOString() ?? null,
+    specialistProfileId: row.specialistProfileId,
+    verificationStatus: row.verificationStatus,
+    clientProfileId: row.clientProfileId,
+    totalRequests: requestStats?.total ?? 0,
+    totalSpent: Number(spentStats?.total ?? 0),
+  };
 }
 
-const USERS: Record<string, AdminUser> = {
-  usr_client_1: {
-    id: "usr_client_1",
-    phone: "09123456789",
-    firstName: "علی",
-    lastName: "محمدی",
-    role: "client",
-    isActive: true,
-    isVerified: true,
-    registeredAt: "1404/01/15",
-    totalRequests: 12,
-    totalSpent: 4500000,
-    lastLoginAt: new Date(Date.now() - 3600000).toISOString(),
-  },
-  usr_specialist_1: {
-    id: "usr_specialist_1",
-    phone: "09123456780",
-    firstName: "حسین",
-    lastName: "رضایی",
-    role: "specialist",
-    isActive: true,
-    isVerified: true,
-    registeredAt: "1404/01/10",
-    totalRequests: 0,
-    totalSpent: 0,
-    lastLoginAt: new Date(Date.now() - 7200000).toISOString(),
-  },
-  usr_admin_1: {
-    id: "usr_admin_1",
-    phone: "09123456781",
-    firstName: "مدیر",
-    lastName: "سیستم",
-    role: "admin",
-    isActive: true,
-    isVerified: true,
-    registeredAt: "1404/01/01",
-    totalRequests: 0,
-    totalSpent: 0,
-    lastLoginAt: new Date(Date.now() - 1800000).toISOString(),
-  },
-  usr_client_2: {
-    id: "usr_client_2",
-    phone: "09356789012",
-    firstName: "مریم",
-    lastName: "حسینی",
-    role: "client",
-    isActive: true,
-    isVerified: true,
-    registeredAt: "1404/02/01",
-    totalRequests: 5,
-    totalSpent: 1850000,
-    lastLoginAt: new Date(Date.now() - 86400000).toISOString(),
-  },
-  usr_specialist_2: {
-    id: "usr_specialist_2",
-    phone: "09367890123",
-    firstName: "سارا",
-    lastName: "احمدی",
-    role: "specialist",
-    isActive: true,
-    isVerified: false,
-    registeredAt: "1404/02/05",
-    totalRequests: 0,
-    totalSpent: 0,
-    lastLoginAt: new Date(Date.now() - 43200000).toISOString(),
-  },
-  usr_client_3: {
-    id: "usr_client_3",
-    phone: "09189012345",
-    firstName: "رضا",
-    lastName: "کریمی",
-    role: "client",
-    isActive: false,
-    isVerified: true,
-    registeredAt: "1403/12/20",
-    totalRequests: 3,
-    totalSpent: 720000,
-    lastLoginAt: new Date(Date.now() - 2592000000).toISOString(),
-  },
-};
-
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }
-) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireStaffAccess(req, "admin.users.view");
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
-  const user = USERS[id];
+  const user = await loadUser(id);
   if (!user) {
     return NextResponse.json({ error: "NOT_FOUND", message: "کاربر یافت نشد" }, { status: 404 });
   }
   return NextResponse.json({ success: true, data: user });
 }
 
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }
-) {
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireStaffAccess(req, "admin.users.view");
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
-  const body = await req.json();
-  const user = USERS[id];
 
-  if (!user) {
+  let body: { role?: unknown; isActive?: unknown; isVerified?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: "VALIDATION_ERROR", message: "بدنه درخواست معتبر نیست" },
+      { status: 400 }
+    );
+  }
+
+  const [existing] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  if (!existing) {
     return NextResponse.json({ error: "NOT_FOUND", message: "کاربر یافت نشد" }, { status: 404 });
   }
 
-  if (typeof body.role === "string") user.role = body.role as Role;
-  if (typeof body.isActive === "boolean") user.isActive = body.isActive;
-  if (typeof body.isVerified === "boolean") user.isVerified = body.isVerified;
+  const patch: Partial<typeof users.$inferInsert> = {};
+
+  if (body.role !== undefined) {
+    if (typeof body.role !== "string" || !ASSIGNABLE_ROLES.includes(body.role as AssignableRole)) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "نقش انتخاب‌شده معتبر نیست" },
+        { status: 400 }
+      );
+    }
+    // super_admin is never granted or revoked through this endpoint.
+    if (existing.role === "super_admin") {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: "نقش مدیر ارشد از این مسیر قابل تغییر نیست" },
+        { status: 403 }
+      );
+    }
+    patch.role = body.role as AssignableRole;
+  }
+
+  if (body.isActive !== undefined) {
+    if (typeof body.isActive !== "boolean") {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "وضعیت فعال‌بودن باید بولین باشد" },
+        { status: 400 }
+      );
+    }
+    // An operator must not be able to lock themselves (or the super admin) out.
+    if (!body.isActive && (id === auth.ctx.user.id || existing.role === "super_admin")) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: "غیرفعال‌کردن این حساب مجاز نیست" },
+        { status: 403 }
+      );
+    }
+    patch.isActive = body.isActive;
+  }
+
+  if (body.isVerified !== undefined) {
+    if (typeof body.isVerified !== "boolean") {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "وضعیت تایید باید بولین باشد" },
+        { status: 400 }
+      );
+    }
+    patch.isVerified = body.isVerified;
+  }
+
+  if (Object.keys(patch).length === 0) {
+    return NextResponse.json(
+      { error: "VALIDATION_ERROR", message: "هیچ تغییری ارسال نشده است" },
+      { status: 400 }
+    );
+  }
+
+  patch.updatedAt = new Date();
+  await db.update(users).set(patch).where(eq(users.id, id));
+
+  // Promoting an account to specialist must also give it the profile row the
+  // whole specialist workspace is bound to.
+  if (patch.role === "specialist") {
+    await createSpecialistProfileForUser(id);
+  }
+
+  const updated = await loadUser(id);
+
+  await logAdminAction({
+    actorId: auth.ctx.user.id,
+    actorName: `${auth.ctx.user.firstName ?? ""} ${auth.ctx.user.lastName ?? ""}`.trim() || auth.ctx.user.id,
+    roleName: auth.ctx.user.role,
+    action: "user.update",
+    module: "users",
+    entityType: "user",
+    entityId: id,
+    ip: clientIp(req),
+    metadata: {
+      before: { role: existing.role, isActive: existing.isActive, isVerified: existing.isVerified },
+      after: { role: updated?.role, isActive: updated?.isActive, isVerified: updated?.isVerified },
+    },
+  });
 
   return NextResponse.json({
     success: true,
     message: "اطلاعات کاربر به‌روزرسانی شد",
-    data: user,
+    data: updated,
   });
 }

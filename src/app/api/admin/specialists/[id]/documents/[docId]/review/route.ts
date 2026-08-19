@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { verificationDocuments, specialistProfiles, users } from "@/db/schema";
 import { requireStaffAccess } from "../../../../../../_lib/authorization";
 import { logActivity } from "../../../../../../_lib/activity";
+import { isUuid } from "@/core/validation/identifiers";
 
 // ─── VERIFICATION DOCUMENT REVIEW (admin) ───────────────────────────────────
 // POST /api/admin/specialists/[id]/documents/[docId]/review  { action, note }
@@ -21,6 +22,9 @@ export async function POST(
   const { id, docId } = await params;
   const staff = await requireStaffAccess(req, "admin.specialists.verify");
   if (!staff.ok) return staff.res;
+  if (!isUuid(docId)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "مدرک یافت نشد" }, { status: 404 });
+  }
 
   try {
     const body = await req.json();

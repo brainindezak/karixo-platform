@@ -7,6 +7,7 @@ import { users } from "@/db/schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
 import { logActivity } from "../../../_lib/activity";
+import { createSpecialistProfileForUser } from "../../../_lib/slice";
 import { otpService } from "@/services/otp/otp-service";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
 
@@ -219,6 +220,14 @@ export async function POST(req: NextRequest) {
         { error: "USER_CREATION_FAILED", message: "خطا در ایجاد حساب کاربری" },
         { status: 500 }
       );
+    }
+
+    // A specialist account is worthless without its specialist profile row:
+    // offers, portfolio, bank cards, earnings and bookings are all bound to
+    // it. Provision it at registration (idempotent) instead of leaving the
+    // account half-created.
+    if (user.role === "specialist") {
+      await createSpecialistProfileForUser(user.id);
     }
 
     // Create a REAL server-side session; only the hash is stored. The raw

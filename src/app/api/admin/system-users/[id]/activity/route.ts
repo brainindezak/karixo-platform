@@ -3,6 +3,7 @@ import { requireStaffAccess } from "../../../../_lib/authorization";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { adminActivityLogs, systemUsers } from "@/db/schema";
+import { isUuid } from "@/core/validation/identifiers";
 
 /** Returns the audit trail for a single staff member. */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }
@@ -11,6 +12,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "کاربر سیستمی یافت نشد" }, { status: 404 });
+  }
 
   const [staff] = await db.select().from(systemUsers).where(eq(systemUsers.id, id)).limit(1);
   if (!staff) {

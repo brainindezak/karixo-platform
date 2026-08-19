@@ -66,7 +66,39 @@ export async function requireCallerUser(
   return { ok: true, callerUser: { caller: { id: user.id, role: user.role }, user } };
 }
 
-/** Specialist profile bound to a user account (or null). */
+/**
+ * Creates the specialist profile bound to a user account.
+ *
+ * Registration only writes the `users` row, so an account that signs up as a
+ * specialist used to have no `specialist_profiles` row at all — and every
+ * specialist feature (offers, portfolio, bank cards, earnings, bookings)
+ * answered 403/404 forever. The profile is therefore provisioned with safe
+ * defaults; the specialist completes it from the profile page.
+ *
+ * Idempotent: concurrent calls collapse onto the unique `user_id` constraint.
+ */
+export async function createSpecialistProfileForUser(
+  userId: string
+): Promise<(typeof specialistProfiles.$inferSelect) | null> {
+  await db
+    .insert(specialistProfiles)
+    .values({ id: `spc_${userId}`.slice(0, 255), userId })
+    .onConflictDoNothing();
+  const [profile] = await db
+    .select()
+    .from(specialistProfiles)
+    .where(eq(specialistProfiles.userId, userId))
+    .limit(1);
+  return profile ?? null;
+}
+
+/**
+ * Specialist profile bound to a user account (or null).
+ *
+ * Self-healing: an account whose role is `specialist` but which predates
+ * automatic provisioning gets its profile created on first use instead of
+ * being locked out of the specialist workspace.
+ */
 export async function getSpecialistProfileForUser(
   userId: string
 ): Promise<(typeof specialistProfiles.$inferSelect) | null> {
@@ -75,7 +107,16 @@ export async function getSpecialistProfileForUser(
     .from(specialistProfiles)
     .where(eq(specialistProfiles.userId, userId))
     .limit(1);
-  return profile ?? null;
+  if (profile) return profile;
+
+  const [user] = await db
+    .select({ role: users.role })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (user?.role !== "specialist") return null;
+
+  return createSpecialistProfileForUser(userId);
 }
 
 // ─── Request serialization ──────────────────────────────────────────────────

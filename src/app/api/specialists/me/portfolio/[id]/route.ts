@@ -5,6 +5,7 @@ import { specialistPortfolio } from "@/db/schema";
 import { requireCallerUser } from "../../../../_lib/slice";
 import { getSpecialistContext } from "../../../../_lib/specialist";
 import { logActivity } from "../../../../_lib/activity";
+import { isUuid } from "@/core/validation/identifiers";
 
 export async function DELETE(
   req: NextRequest,
@@ -13,6 +14,9 @@ export async function DELETE(
   const { id } = await params;
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "نمونه‌کار یافت نشد" }, { status: 404 });
+  }
 
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json(

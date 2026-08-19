@@ -22,6 +22,7 @@ const suites = [
   { name: "13. Input Hardening & Pagination Bounds", file: "src/tests/input-hardening.test.ts" },
   { name: "14. Connection Pool Resilience", file: "src/tests/pool-resilience.test.ts" },
   { name: "15. Proxy Bundle Contract", file: "src/tests/proxy-bundle.test.ts" },
+  { name: "16. API Robustness & Identifier Guards", file: "src/tests/api-robustness.test.ts" },
 ];
 
 console.log("\n=======================================================");

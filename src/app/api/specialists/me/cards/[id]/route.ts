@@ -5,6 +5,7 @@ import { specialistBankCards } from "@/db/schema";
 import { requireCallerUser } from "../../../../_lib/slice";
 import { getSpecialistContext } from "../../../../_lib/specialist";
 import { logActivity } from "../../../../_lib/activity";
+import { isUuid } from "@/core/validation/identifiers";
 
 // ─── SPECIALIST BANK CARD MANAGEMENT ───────────────────────────────────────
 // PATCH  /api/specialists/me/cards/[id]  → set as default (or update fields)
@@ -17,6 +18,9 @@ export async function PATCH(
   const { id } = await params;
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "کارت بانکی یافت نشد" }, { status: 404 });
+  }
 
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json(
@@ -106,6 +110,9 @@ export async function DELETE(
   const { id } = await params;
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "کارت بانکی یافت نشد" }, { status: 404 });
+  }
 
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json(

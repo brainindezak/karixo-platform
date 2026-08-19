@@ -3,6 +3,7 @@ import { requireStaffAccess } from "../../../_lib/authorization";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { roles, permissions, rolePermissions } from "@/db/schema";
+import { isUuid } from "@/core/validation/identifiers";
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }
 ) {
@@ -10,6 +11,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "نقش یافت نشد" }, { status: 404 });
+  }
   try {
     const body = await req.json();
 
@@ -52,6 +56,9 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "نقش یافت نشد" }, { status: 404 });
+  }
 
   const [existing] = await db.select().from(roles).where(eq(roles.id, id)).limit(1);
   if (!existing) {

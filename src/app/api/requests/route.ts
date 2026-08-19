@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { requests, categories } from "@/db/schema";
+import { analyticsService } from "@/core/services/analyticsService";
 import {
   ensureClientProfile,
   fetchRequestsForCaller,
@@ -117,13 +118,20 @@ export async function POST(req: NextRequest) {
       ...(body.budgetMax ? { budgetMax: String(body.budgetMax) } : {}),
       ...(body.isUrgent ? { isUrgent: Boolean(body.isUrgent) } : {}),
       attachments,
-      status: "created" as const,
+      // Published straight away so the request is actually visible in the
+      // marketplace. It used to be stored as "created" and published by a
+      // second, best-effort client call — when that call failed the client was
+      // told "منتشر شد" while the request stayed invisible to specialists
+      // forever. Publishing is part of creation now (one atomic write).
+      status: "waiting_for_offers" as const,
       offerCount: 0,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
 
     const [inserted] = await db.insert(requests).values(newRequest).returning();
+
+    analyticsService.trackRequestCreated(inserted.id, inserted.categoryId);
 
     return NextResponse.json({
       success: true,
