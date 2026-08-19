@@ -1,26 +1,39 @@
-// ─── KARIXO OTP SERVICE — FARAZSMS (IPPanel) PRODUCTION ───────────────────
+// ─── KARIXO OTP SERVICE — MELIPAYAMAK PRODUCTION ──────────────────────────
 // Single entry point for OTP. Environment-driven provider selection.
 // Hardening: timeout 5s, retry 2 for transient failures, error normalization.
-// Provider: FarazSMS/IPPanel via https://api2.ippanel.com/api/v1/sms/pattern/normal/send
-// with FARAZSMS_API_KEY, FARAZSMS_PATTERN_CODE and FARAZSMS_SENDER_NUMBER
-// Pattern variable: FARAZSMS_PATTERN_VARIABLE (default "OTP", 6-digit code)
+// Active provider: Melipayamak (ملی‌پیامک) shared service line pattern API
+//   https://rest.payamak-panel.com/api/SendSMS/BaseServiceNumber
+// with MELIPAYAMAK_USERNAME, MELIPAYAMAK_PASSWORD and MELIPAYAMAK_PATTERN_ID.
+// Legacy provider: FarazSMS/IPPanel — kept only for explicit opt-in via
+// OTP_PROVIDER=farazsms (or FARAZSMS_API_KEY when no Melipayamak config).
 
 import type { OtpProvider, OtpSendResult, OtpVerifyResult, OtpErrorCode } from "./otp-provider";
 import { MockOtpProvider } from "./otp-provider";
 import { FarazSmsProvider } from "./farazsms-provider";
+import { MelipayamakProvider } from "./melipayamak-provider";
 
 const OTP_TIMEOUT = 5000;
 const OTP_RETRIES = 2;
 
+function createMelipayamakProvider(): MelipayamakProvider {
+  return new MelipayamakProvider({
+    username: process.env.MELIPAYAMAK_USERNAME,
+    password: process.env.MELIPAYAMAK_PASSWORD,
+    patternId: process.env.MELIPAYAMAK_PATTERN_ID,
+  });
+}
+
 function resolveProvider(): OtpProvider {
-  const provider = (process.env.OTP_PROVIDER || "").toLowerCase();
+  const provider = (process.env.OTP_PROVIDER || "").toLowerCase().trim();
+  const hasMelipayamakCredentials = !!process.env.MELIPAYAMAK_USERNAME;
   const hasFarazSmsKey = !!process.env.FARAZSMS_API_KEY;
   const isProduction = process.env.NODE_ENV === "production";
 
-  // Explicit farazsms selection, presence of FARAZSMS_API_KEY, or production:
-  // in production the REAL provider is always used — the mock provider must
-  // never be reachable there, even if env vars are misconfigured.
-  if (provider === "farazsms" || provider === "ippanel" || hasFarazSmsKey || isProduction) {
+  // 1. Explicit provider selection always wins.
+  if (provider === "melipayamak" || provider === "meli" || provider === "payamak") {
+    return createMelipayamakProvider();
+  }
+  if (provider === "farazsms" || provider === "ippanel") {
     return new FarazSmsProvider({
       apiKey: process.env.FARAZSMS_API_KEY,
       patternCode: process.env.FARAZSMS_PATTERN_CODE,
@@ -29,7 +42,28 @@ function resolveProvider(): OtpProvider {
     });
   }
 
-  // Fallback to mock for development/preview only
+  // 2. Credential-driven selection — Melipayamak is the active provider.
+  if (hasMelipayamakCredentials) {
+    return createMelipayamakProvider();
+  }
+
+  // 3. Legacy FarazSMS credentials still present and no Melipayamak config.
+  if (hasFarazSmsKey) {
+    return new FarazSmsProvider({
+      apiKey: process.env.FARAZSMS_API_KEY,
+      patternCode: process.env.FARAZSMS_PATTERN_CODE,
+      senderNumber: process.env.FARAZSMS_SENDER_NUMBER,
+      patternVariable: process.env.FARAZSMS_PATTERN_VARIABLE,
+    });
+  }
+
+  // 4. In production the REAL provider is always used — the mock provider
+  // must never be reachable there, even if env vars are misconfigured.
+  if (isProduction) {
+    return createMelipayamakProvider();
+  }
+
+  // 5. Fallback to mock for development/preview only
   return new MockOtpProvider();
 }
 
@@ -107,6 +141,16 @@ class OtpService {
   get farazSmsProvider(): FarazSmsProvider | null {
     const p = this.getProvider();
     return p instanceof FarazSmsProvider ? (p as FarazSmsProvider) : null;
+  }
+
+  get melipayamakProvider(): MelipayamakProvider | null {
+    const p = this.getProvider();
+    return p instanceof MelipayamakProvider ? (p as MelipayamakProvider) : null;
+  }
+
+  /** Name of the currently active provider (mock | melipayamak | farazsms). */
+  get activeProviderName(): string {
+    return this.getProvider().name;
   }
 }
 

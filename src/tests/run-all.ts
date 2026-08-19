@@ -12,7 +12,7 @@ const suites = [
   { name: "3. Input Validation & Data Normalization", file: "src/tests/validation.test.ts" },
   { name: "4. Escrow & Business Rules Engine", file: "src/tests/business-rules.test.ts" },
   { name: "5. Platform Stability & Role Boundaries", file: "src/tests/stability.test.ts" },
-  { name: "6. OTP & FarazSMS Registration Flow", file: "src/tests/registration-flow.test.ts" },
+  { name: "6. OTP & Melipayamak Registration Flow", file: "src/tests/registration-flow.test.ts" },
   { name: "7. Specialist Role & Bank Card Verification", file: "src/tests/specialist-role.test.ts" },
   { name: "8. Provider Failures & Graceful Recovery", file: "src/tests/provider-failures.test.ts" },
   { name: "9. External Integrations & Gateway Matrix", file: "src/tests/external-integrations.test.ts" },

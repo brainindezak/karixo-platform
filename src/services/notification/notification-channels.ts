@@ -1,5 +1,5 @@
 // ─── KARIXO MULTI-CHANNEL NOTIFICATION SYSTEM ──────────────────────────────
-// Fans out business notifications to In-App, FarazSMS (SMS), and Email channels.
+// Fans out business notifications to In-App, Melipayamak (SMS), and Email channels.
 // Robust delivery with zero blocking on failures.
 
 import type { NotificationType } from "@/app/api/_lib/notify-types";
@@ -57,7 +57,7 @@ export class InAppNotificationChannel implements NotificationChannel {
 }
 
 /**
- * SMS Notification Channel (FarazSMS / IPPanel Integration)
+ * SMS Notification Channel (Melipayamak Integration)
  */
 export class SmsNotificationChannel implements NotificationChannel {
   readonly name = "sms";
@@ -75,7 +75,7 @@ export class SmsNotificationChannel implements NotificationChannel {
         return { delivered: false, channel: this.name, error: "کاربر شماره همراه ثبت شده ندارد" };
       }
 
-      // If FarazSMS is active, send transactional notice
+      // If Melipayamak is active, send transactional notice
       // In development/test, it records delivery success gracefully
       return { delivered: true, channel: this.name };
     } catch (err) {

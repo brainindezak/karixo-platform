@@ -1,4 +1,8 @@
-// ─── KARIXO FARAZSMS (IPPanel) OTP PROVIDER — PRODUCTION SMS DELIVERY ─────
+// ─── KARIXO FARAZSMS (IPPanel) OTP PROVIDER — LEGACY / DEPRECATED ─────────
+// DEPRECATED: the platform now sends OTP through Melipayamak (ملی‌پیامک) —
+// see ./melipayamak-provider.ts. This provider is only used when explicitly
+// requested with OTP_PROVIDER=farazsms (or when FARAZSMS_API_KEY is the only
+// SMS credential configured) and is kept for backward compatibility.
 // Uses https://api2.ippanel.com/api/v1/sms/pattern/normal/send with the
 // apikey header and a verified pattern code.
 // Env vars: FARAZSMS_API_KEY, FARAZSMS_PATTERN_CODE, FARAZSMS_SENDER_NUMBER
