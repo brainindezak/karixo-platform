@@ -42,6 +42,13 @@ const PRIVATE_PREFIXES = [
 export default function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
 
+  // API routes must keep returning JSON 401s from their own auth guards —
+  // NEVER an HTML redirect to /login. Explicit and first, so a future prefix
+  // addition can never accidentally swallow the API namespace.
+  if (pathname === "/api" || pathname.startsWith("/api/")) {
+    return NextResponse.next();
+  }
+
   const isPrivate = PRIVATE_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );

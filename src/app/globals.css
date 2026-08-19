@@ -82,6 +82,21 @@ body {
   min-width: 44px;
 }
 
+/* ─── PWA Install Banner: Sticky-Header Offset ───────────────────────────── */
+/* The install banner lives in-flow at the very top of <body> and sticks to
+   the viewport (`sticky top-0`). PWAInstallPrompt publishes its rendered
+   height as `--karixo-pwa-banner-h`; every `.sticky.top-0` header offsets
+   itself by that value so the banner NEVER covers main navigation. When the
+   banner is hidden/unmounted the variable is 0px and behaviour is identical
+   to before. */
+:root {
+  --karixo-pwa-banner-h: 0px;
+}
+
+.sticky.top-0 {
+  top: var(--karixo-pwa-banner-h, 0px) !important;
+}
+
 /* ─── Fluid Typography Helpers ─────────────────────────────────────────── */
 .text-fluid-hero {
   font-size: clamp(2rem, 5vw + 1rem, 4.5rem);
