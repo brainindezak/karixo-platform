@@ -4,7 +4,7 @@
 //   2. Zibal Shaparak Gateway (Request, TrackId, Verification)
 //   3. Shetab 30-Bank BIN Resolution & Account Verification
 //   4. Multi-Channel Notification Engine (In-App, SMS, Email)
-//   5. FarazSMS IPPanel Pattern Normalizer & Phone Formatter
+//   5. Melipayamak Shared-Service Pattern Contract & Phone Formatter
 //   6. Living AI Frontier Gateway & Specialized Tool Calls
 
 import { ZarinPalProvider } from "@/services/payment/zarinpal-provider";
@@ -13,11 +13,69 @@ import { getBankNameFromCardNumber, MockBankProvider } from "@/services/bank/ban
 import { notificationService } from "@/services/notification/notification-service";
 import { InAppNotificationChannel, SmsNotificationChannel, EmailNotificationChannel } from "@/services/notification/notification-channels";
 import { executeAgentTool, KARIXO_SPECIALIZED_SYSTEM_PROMPT } from "@/core/agent/realAiAgent";
-import { FarazSmsProvider } from "@/services/otp/farazsms-provider";
+import { otpService } from "@/services/otp/otp-service";
+import {
+  MelipayamakProvider,
+  MELIPAYAMAK_ENDPOINT,
+  toMelipayamakRecipient,
+} from "@/services/otp/melipayamak-provider";
 
 interface TestCase {
   name: string;
   test: () => boolean | Promise<boolean>;
+}
+
+/** Runs `fn` with `globalThis.fetch` replaced by `stub`, always restoring it. */
+async function withStubbedFetch<T>(
+  stub: (url: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const original = globalThis.fetch;
+  globalThis.fetch = stub as typeof fetch;
+  try {
+    return await fn();
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+/** Temporarily forces NODE_ENV=production (no dev fallbacks). */
+async function inProduction<T>(fn: () => Promise<T>): Promise<T> {
+  const env = process.env as Record<string, string | undefined>;
+  const original = env.NODE_ENV;
+  env.NODE_ENV = "production";
+  try {
+    return await fn();
+  } finally {
+    if (original === undefined) delete env.NODE_ENV;
+    else env.NODE_ENV = original;
+  }
+}
+
+/** Runs `fn` with the given env overrides applied, always restoring them. */
+function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => T): T {
+  const env = process.env as Record<string, string | undefined>;
+  const previous: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(overrides)) {
+    previous[key] = env[key];
+    if (value === undefined) delete env[key];
+    else env[key] = value;
+  }
+  try {
+    return fn();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete env[key];
+      else env[key] = value;
+    }
+  }
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 const tests: TestCase[] = [
@@ -118,6 +176,169 @@ const tests: TestCase[] = [
         KARIXO_SPECIALIZED_SYSTEM_PROMPT.includes("صندوق امانت")
       );
     },
+  },
+
+  // 6. Melipayamak (ملی‌پیامک) OTP Contract
+  {
+    name: "Melipayamak Provider: Normalizes +98/98/9xx phone forms to 09XXXXXXXXX",
+    test: () =>
+      toMelipayamakRecipient("+989123456789") === "09123456789" &&
+      toMelipayamakRecipient("989123456789") === "09123456789" &&
+      toMelipayamakRecipient("9123456789") === "09123456789" &&
+      toMelipayamakRecipient("0912 345 6789") === "09123456789",
+  },
+  {
+    name: "Melipayamak Provider: POSTs JSON body {username,password,text[],to,bodyId} to BaseServiceNumber",
+    test: async () => {
+      const captured: { url?: string; init?: RequestInit } = {};
+      const result = await withStubbedFetch(
+        async (url, init) => {
+          captured.url = String(url);
+          captured.init = init;
+          return jsonResponse({ Value: "123456789012345678", RetStatus: 1, StrRetStatus: "Ok" });
+        },
+        () =>
+          new MelipayamakProvider({ username: "u", password: "p", patternId: 4242 }).sendOTP(
+            "+989123456789",
+            "123456",
+          ),
+      );
+
+      const body = JSON.parse(String(captured.init?.body ?? "{}"));
+      const headers = (captured.init?.headers ?? {}) as Record<string, string>;
+      return (
+        captured.url === MELIPAYAMAK_ENDPOINT &&
+        captured.init?.method === "POST" &&
+        headers["Content-Type"] === "application/json" &&
+        body.username === "u" &&
+        body.password === "p" &&
+        Array.isArray(body.text) &&
+        body.text[0] === "123456" &&
+        body.to === "09123456789" &&
+        body.bodyId === 4242 &&
+        result.success === true &&
+        result.referenceId === "123456789012345678"
+      );
+    },
+  },
+  {
+    name: "Melipayamak Provider: HTTP 500 is handled and normalized to provider_unavailable",
+    test: async () => {
+      const result = await inProduction(() =>
+        withStubbedFetch(
+          async () => new Response("upstream failure", { status: 500 }),
+          () =>
+            new MelipayamakProvider({ username: "u", password: "p", patternId: 1 }).sendOTP(
+              "09123456789",
+              "123456",
+            ),
+        ),
+      );
+      return result.success === false && result.errorCode === "provider_unavailable";
+    },
+  },
+  {
+    name: "Melipayamak Provider: Network outage never throws and returns provider_unavailable",
+    test: async () => {
+      const result = await inProduction(() =>
+        withStubbedFetch(
+          async () => {
+            throw new TypeError("fetch failed");
+          },
+          () =>
+            new MelipayamakProvider({ username: "u", password: "p", patternId: 1 }).sendOTP(
+              "09123456789",
+              "123456",
+            ),
+        ),
+      );
+      return result.success === false && result.errorCode === "provider_unavailable";
+    },
+  },
+  {
+    name: "Melipayamak Provider: Gateway error code 18 maps to invalid_phone (شماره گیرنده نامعتبر)",
+    test: async () => {
+      const result = await inProduction(() =>
+        withStubbedFetch(
+          async () => jsonResponse({ Value: "18", RetStatus: 1, StrRetStatus: "Ok" }),
+          () =>
+            new MelipayamakProvider({ username: "u", password: "p", patternId: 1 }).sendOTP(
+              "09123456789",
+              "123456",
+            ),
+        ),
+      );
+      return result.success === false && result.errorCode === "invalid_phone";
+    },
+  },
+  {
+    name: "Melipayamak Provider: Missing credentials in production fail fast without a network call",
+    test: async () => {
+      let called = false;
+      const result = await inProduction(() =>
+        withStubbedFetch(
+          async () => {
+            called = true;
+            return jsonResponse({ Value: "123456789012345678", RetStatus: 1 });
+          },
+          () => new MelipayamakProvider({ username: "", password: "", patternId: 1 }).sendOTP("09123456789", "123456"),
+        ),
+      );
+      return called === false && result.success === false && result.errorCode === "provider_unavailable";
+    },
+  },
+  {
+    name: "Melipayamak Provider: Keeps no in-memory OTP — a sent code can never be replayed at provider level",
+    test: async () => {
+      const provider = new MelipayamakProvider({ username: "u", password: "p", patternId: 1 });
+      const sent = await withStubbedFetch(
+        async () => jsonResponse({ Value: "123456789012345678", RetStatus: 1 }),
+        () => provider.sendOTP("09123456789", "654321"),
+      );
+      // The challenge lives in PostgreSQL (users.otp_code), consumed exactly
+      // once by the auth route — the provider must not validate it again.
+      const replay = await provider.verifyOTP("09123456789", "654321");
+      return sent.success === true && replay.success === false && replay.errorCode === "invalid_code";
+    },
+  },
+  {
+    name: "Melipayamak Provider: Dev test OTP is allowlist-only (rejected for a normal number)",
+    test: async () => {
+      const provider = new MelipayamakProvider({ username: "u", password: "p", patternId: 1 });
+      const stranger = await provider.verifyOTP("09121234567", "603770");
+      const allowlisted = await provider.verifyOTP("09137347258", "603770");
+      return stranger.success === false && allowlisted.success === true;
+    },
+  },
+  {
+    name: "OTP Service Resolver: OTP_PROVIDER=melipayamak activates the Melipayamak provider",
+    test: async () =>
+      withEnv({ OTP_PROVIDER: "melipayamak", MELIPAYAMAK_USERNAME: undefined }, () => {
+        otpService.setProviderForTesting(null);
+        const active = otpService.activeProviderName;
+        otpService.setProviderForTesting(null);
+        return active === "melipayamak";
+      }),
+  },
+  {
+    name: "OTP Service Resolver: MELIPAYAMAK_USERNAME alone activates the Melipayamak provider",
+    test: async () =>
+      withEnv({ OTP_PROVIDER: undefined, MELIPAYAMAK_USERNAME: "karixo_user" }, () => {
+        otpService.setProviderForTesting(null);
+        const active = otpService.activeProviderName;
+        otpService.setProviderForTesting(null);
+        return active === "melipayamak";
+      }),
+  },
+  {
+    name: "OTP Service Resolver: legacy provider names never resolve to another gateway",
+    test: async () =>
+      withEnv({ OTP_PROVIDER: "farazsms", MELIPAYAMAK_USERNAME: undefined }, () => {
+        otpService.setProviderForTesting(null);
+        const legacy = otpService.activeProviderName;
+        otpService.setProviderForTesting(null);
+        return legacy === "melipayamak";
+      }),
   },
 ];
 

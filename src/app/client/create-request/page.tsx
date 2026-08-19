@@ -124,21 +124,8 @@ function CreateRequestForm() {
       });
       const data = await res.json();
       if (res.ok) {
-        const created = data.data as { id: string };
-        try {
-          await fetch("/api/workflows/request-transition", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", ...authHeaders() },
-            body: JSON.stringify({
-              requestId: created.id,
-              currentStatus: "created",
-              action: "publish",
-              actorRole: "client",
-            }),
-          });
-        } catch {
-          /* publish failure is non-fatal */
-        }
+        // The API publishes the request as part of creation, so there is no
+        // second best-effort call that can silently leave it unpublished.
         playEscrowTick();
         showToast("success", "درخواست شما با موفقیت ثبت و در بازار منتشر شد");
         setTimeout(() => router.push("/client/dashboard"), 1000);

@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { paymentMethods } from "@/db/schema";
 import { requireCallerUser } from "../../../_lib/slice";
 import { logActivity } from "../../../_lib/activity";
+import { isUuid } from "@/core/validation/identifiers";
 
 // ─── CUSTOMER PAYMENT METHOD MANAGEMENT (M14.1) ─────────────────────────────
 // PATCH  → set as default (ownership-checked)
@@ -16,6 +17,9 @@ export async function PATCH(
   const { id } = await params;
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "روش پرداخت یافت نشد" }, { status: 404 });
+  }
 
   const [card] = await db
     .select()
@@ -70,6 +74,9 @@ export async function DELETE(
   const { id } = await params;
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "روش پرداخت یافت نشد" }, { status: 404 });
+  }
 
   const [card] = await db
     .select()

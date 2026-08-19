@@ -6,6 +6,7 @@ import { requireStaffAccess } from "../../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
+import { isUuid } from "@/core/validation/identifiers";
 
 // ─── WITHDRAWAL PROCESSING (STAFF) ─────────────────────────────────────────
 // POST /api/finance/withdrawals/[id]/process  { action: "approve" | "reject" }
@@ -23,6 +24,9 @@ export async function POST(
   const { id } = await params;
   const staff = await requireStaffAccess(req, "finance.settlement.manage");
   if (!staff.ok) return staff.res;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "درخواست برداشت یافت نشد" }, { status: 404 });
+  }
 
   try {
     const body = await req.json();

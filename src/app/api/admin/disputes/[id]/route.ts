@@ -10,6 +10,7 @@ import {
   clientProfiles,
 } from "@/db/schema";
 import { requireStaffAccess } from "../../../_lib/authorization";
+import { isUuid } from "@/core/validation/identifiers";
 
 // ─── KARIXO ADMIN DISPUTE DETAIL (stability pass) ───────────────────────────
 // GET /api/admin/disputes/[id] — full dispute context from PostgreSQL:
@@ -23,6 +24,9 @@ export async function GET(
   const { id } = await params;
   const staff = await requireStaffAccess(req, "disputes.manage");
   if (!staff.ok) return staff.res;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "اختلاف یافت نشد" }, { status: 404 });
+  }
 
   const [row] = await db
     .select({

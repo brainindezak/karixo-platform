@@ -12,6 +12,7 @@ import { requireStaffAccess } from "../../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
+import { isUuid } from "@/core/validation/identifiers";
 
 // ─── KARIXO ADMIN DISPUTE DECISION (stability pass) ─────────────────────────
 // POST /api/admin/disputes/[id]/decision  { action: "close" | "release" | "refund", note }
@@ -32,6 +33,9 @@ export async function POST(
   const { id } = await params;
   const staff = await requireStaffAccess(req, "disputes.manage");
   if (!staff.ok) return staff.res;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "اختلاف یافت نشد" }, { status: 404 });
+  }
 
   try {
     const body = await req.json();

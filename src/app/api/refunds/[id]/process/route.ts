@@ -6,6 +6,7 @@ import { requireStaffAccess } from "../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../_lib/notify";
 import { logActivity } from "../../../_lib/activity";
+import { isUuid } from "@/core/validation/identifiers";
 
 // ─── REFUND PROCESSING (STAFF) — M14 hardening ─────────────────────────────
 // POST /api/refunds/[id]/process  { action: "approve" | "reject" | "complete" }
@@ -29,6 +30,9 @@ export async function POST(
   const { id } = await params;
   const staff = await requireStaffAccess(req, "finance.settlement.manage");
   if (!staff.ok) return staff.res;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "درخواست بازپرداخت یافت نشد" }, { status: 404 });
+  }
 
   try {
     const body = await req.json();

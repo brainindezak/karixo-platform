@@ -1,7 +1,7 @@
 // ─── KARIXO OTP PROVIDER INTERFACE ─────────────────────────────────────────
-// Integration seam for SMS/OTP providers. Auth code must NEVER call a
+// Integration seam for the SMS/OTP provider. Auth code must NEVER call a
 // provider directly — it goes through the OTP service, which delegates to
-// whichever provider is configured.
+// Melipayamak (the single configured provider).
 //
 // Security: Fixed test OTP 603770 is ONLY valid for allowlisted test phones
 // in Development / Preview, NEVER in Production, NEVER for normal numbers.
@@ -62,7 +62,11 @@ function isTestPhone(phone: string): boolean {
 }
 
 /**
- * Mock provider — development/demo behavior with strict allowlist.
+ * Mock provider — TEST DOUBLE ONLY.
+ *
+ * It is never selected from the environment (Melipayamak is the single real
+ * provider); tests inject it explicitly via otpService.setProviderForTesting().
+ * Behaviour mirrors the real provider with a strict allowlist:
  * - In Development/Preview: 603770 accepted ONLY for allowlisted 5 phones
  * - In Production: 603770 ALWAYS rejected
  * - For normal users: only issued code accepted (real OTP flow)

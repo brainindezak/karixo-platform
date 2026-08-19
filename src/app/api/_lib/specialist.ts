@@ -28,6 +28,7 @@ import {
 } from "@/db/schema";
 import { walletService } from "@/services/wallet/wallet-service";
 import type { CallerUser } from "./slice";
+import { getSpecialistProfileForUser } from "./slice";
 
 // ─── Trust score ────────────────────────────────────────────────────────────
 
@@ -132,11 +133,10 @@ export interface SpecialistContext {
 export async function getSpecialistContext(
   callerUser: CallerUser
 ): Promise<SpecialistContext | null> {
-  const [profile] = await db
-    .select()
-    .from(specialistProfiles)
-    .where(eq(specialistProfiles.userId, callerUser.user.id))
-    .limit(1);
+  // Self-healing: a `specialist` account without a profile row (registration
+  // before automatic provisioning existed) gets one created on first use
+  // instead of being locked out of its own workspace.
+  const profile = await getSpecialistProfileForUser(callerUser.user.id);
   if (!profile) return null;
   return { profile, user: callerUser.user };
 }

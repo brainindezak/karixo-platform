@@ -7,6 +7,7 @@ import { users } from "@/db/schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
 import { logActivity } from "../../../_lib/activity";
+import { createSpecialistProfileForUser } from "../../../_lib/slice";
 import { otpService } from "@/services/otp/otp-service";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
 
@@ -86,7 +87,12 @@ export async function POST(req: NextRequest) {
     if (otpUser) await db.update(users).set({ otpCode: null, otpExpiresAt: null, phoneVerifiedAt: new Date(), updatedAt: new Date() }).where(eq(users.id, otpUser.id));
 
     // ── Resolve existing user ──────────────────────────────────────────
-    let existingUser = otpUser;
+    const existingUser = otpUser;
+
+    // A row may exist merely because /otp/request persisted the challenge
+    // ("pending_…" placeholder). Only a VERIFIED row means a real account, so
+    // that is what decides login vs. registration in messages and audit logs.
+    const hadRealAccount = !!existingUser?.isVerified;
 
     // Terms enforcement only for explicit registration, not for login of existing users
     // Login existing user should NOT be blocked by terms
@@ -216,6 +222,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // A specialist account is worthless without its specialist profile row:
+    // offers, portfolio, bank cards, earnings and bookings are all bound to
+    // it. Provision it at registration (idempotent) instead of leaving the
+    // account half-created.
+    if (user.role === "specialist") {
+      await createSpecialistProfileForUser(user.id);
+    }
+
     // Create a REAL server-side session; only the hash is stored. The raw
     // token goes to the client as an HttpOnly cookie — never localStorage.
     const { token, expiresAt } = await createSession({
@@ -226,11 +240,11 @@ export async function POST(req: NextRequest) {
 
     await logActivity({
       userId: user.id,
-      action: existingUser ? "login_success" : "register_success",
+      action: hadRealAccount ? "login_success" : "register_success",
       entityType: "auth",
       metadata: {
         phone: cleanedPhone,
-        isNewUser: !existingUser,
+        isNewUser: !hadRealAccount,
         termsVersion: user.termsVersion,
         acceptedTerms: user.acceptedTerms,
       },
@@ -238,7 +252,7 @@ export async function POST(req: NextRequest) {
 
     const response = NextResponse.json({
       success: true,
-      message: existingUser ? "ورود موفقیت‌آمیز بود" : "ثبت‌نام با موفقیت انجام شد",
+      message: hadRealAccount ? "ورود موفقیت‌آمیز بود" : "ثبت‌نام با موفقیت انجام شد",
       data: {
         user: {
           id: user.id,

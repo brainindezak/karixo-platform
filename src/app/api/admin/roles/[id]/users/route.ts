@@ -3,6 +3,7 @@ import { requireStaffAccess } from "../../../../_lib/authorization";
 import { eq, isNull, and } from "drizzle-orm";
 import { db } from "@/db";
 import { systemUsers, roles } from "@/db/schema";
+import { isUuid } from "@/core/validation/identifiers";
 
 /** Lists every staff member currently assigned to a role. */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }
@@ -11,6 +12,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
+  if (!isUuid(id)) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "نقش یافت نشد" }, { status: 404 });
+  }
 
   const [role] = await db.select().from(roles).where(eq(roles.id, id)).limit(1);
   if (!role) {

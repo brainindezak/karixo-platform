@@ -12,7 +12,7 @@ const suites = [
   { name: "3. Input Validation & Data Normalization", file: "src/tests/validation.test.ts" },
   { name: "4. Escrow & Business Rules Engine", file: "src/tests/business-rules.test.ts" },
   { name: "5. Platform Stability & Role Boundaries", file: "src/tests/stability.test.ts" },
-  { name: "6. OTP & FarazSMS Registration Flow", file: "src/tests/registration-flow.test.ts" },
+  { name: "6. OTP & Melipayamak Registration Flow", file: "src/tests/registration-flow.test.ts" },
   { name: "7. Specialist Role & Bank Card Verification", file: "src/tests/specialist-role.test.ts" },
   { name: "8. Provider Failures & Graceful Recovery", file: "src/tests/provider-failures.test.ts" },
   { name: "9. External Integrations & Gateway Matrix", file: "src/tests/external-integrations.test.ts" },
@@ -22,6 +22,7 @@ const suites = [
   { name: "13. Input Hardening & Pagination Bounds", file: "src/tests/input-hardening.test.ts" },
   { name: "14. Connection Pool Resilience", file: "src/tests/pool-resilience.test.ts" },
   { name: "15. Proxy Bundle Contract", file: "src/tests/proxy-bundle.test.ts" },
+  { name: "16. API Robustness & Identifier Guards", file: "src/tests/api-robustness.test.ts" },
 ];
 
 console.log("\n=======================================================");

@@ -14,7 +14,7 @@ import {
   sanitizeInput,
 } from "../core/security/securityHelpers";
 import { checkRateLimit, resetRateLimit } from "../core/security/rateLimiter";
-import { FarazSmsProvider } from "../services/otp/farazsms-provider";
+import { MelipayamakProvider } from "../services/otp/melipayamak-provider";
 
 console.log("\n🔒 Karixo Platform Security Audit Tests");
 console.log("==================================================");
@@ -119,14 +119,14 @@ async function runTests() {
   });
 
   // 5. Test OTP Allowlist & Security Boundaries
-  await test("FarazSMS Provider: 603770 test OTP rejected for non-allowlisted phone numbers", async () => {
-    const provider = new FarazSmsProvider({ apiKey: "mock_key" });
+  await test("Melipayamak Provider: 603770 test OTP rejected for non-allowlisted phone numbers", async () => {
+    const provider = new MelipayamakProvider({ username: "mock_user", password: "mock_pass", patternId: 1 });
     const result = await provider.verifyOTP("09121234567", "603770");
     assert.equal(result.success, false);
   });
 
-  await test("FarazSMS Provider: 603770 test OTP accepted for allowlisted phone (superadmin)", async () => {
-    const provider = new FarazSmsProvider({ apiKey: "mock_key" });
+  await test("Melipayamak Provider: 603770 test OTP accepted for allowlisted phone (superadmin)", async () => {
+    const provider = new MelipayamakProvider({ username: "mock_user", password: "mock_pass", patternId: 1 });
     const result = await provider.verifyOTP("09137347258", "603770");
     assert.equal(result.success, true);
   });
