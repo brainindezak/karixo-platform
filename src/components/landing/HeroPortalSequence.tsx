@@ -79,6 +79,87 @@ function isTouchDevice(): boolean {
 /** Pointer type has no external store — subscribe is a stable no-op. */
 const subscribeToPointerType = () => () => {};
 
+// ─── Image fit math (exported for tests) ─────────────────────────────────
+// Pure, dependency-free mirrors of CSS `object-fit`. The mobile fix relies on
+// contain semantics inside a 16:9 stage: the whole frame is always visible.
+
+export interface ImageFitMetrics {
+  drawWidth: number;
+  drawHeight: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+/** object-fit: contain — entire image visible, letterboxed, centered. */
+export function computeContainFit(
+  imgW: number,
+  imgH: number,
+  viewW: number,
+  viewH: number
+): ImageFitMetrics {
+  if (!imgW || !imgH || !viewW || !viewH) {
+    return { drawWidth: 0, drawHeight: 0, offsetX: 0, offsetY: 0 };
+  }
+
+  const imgRatio = imgW / imgH;
+  const viewRatio = viewW / viewH;
+
+  if (viewRatio > imgRatio) {
+    const drawH = viewH;
+    const drawW = viewH * imgRatio;
+    return {
+      drawWidth: drawW,
+      drawHeight: drawH,
+      offsetX: (viewW - drawW) / 2,
+      offsetY: 0,
+    };
+  }
+
+  const drawW = viewW;
+  const drawH = viewW / imgRatio;
+  return {
+    drawWidth: drawW,
+    drawHeight: drawH,
+    offsetX: 0,
+    offsetY: (viewH - drawH) / 2,
+  };
+}
+
+/** object-fit: cover — fills the view, cropping the overflowing axis. */
+export function computeCoverFit(
+  imgW: number,
+  imgH: number,
+  viewW: number,
+  viewH: number
+): ImageFitMetrics {
+  if (!imgW || !imgH || !viewW || !viewH) {
+    return { drawWidth: 0, drawHeight: 0, offsetX: 0, offsetY: 0 };
+  }
+
+  const imgRatio = imgW / imgH;
+  const viewRatio = viewW / viewH;
+
+  if (viewRatio > imgRatio) {
+    const drawW = viewW;
+    const drawH = viewW / imgRatio;
+    return {
+      drawWidth: drawW,
+      drawHeight: drawH,
+      offsetX: 0,
+      offsetY: (viewH - drawH) / 2,
+    };
+  }
+
+  const drawH = viewH;
+  const drawW = viewH * imgRatio;
+  return {
+    drawWidth: drawW,
+    drawHeight: drawH,
+    offsetX: (viewW - drawW) / 2,
+    offsetY: 0,
+  };
+}
+
 export function HeroPortalSequence() {
   const heroRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -196,34 +277,12 @@ export function HeroPortalSequence() {
         if (!img || alpha <= 0.001) return;
         ctx.globalAlpha = alpha;
 
-        const imgRatio = img.width / img.height;
-        const screenRatio = width / height;
+        const base = isTouch
+          ? computeContainFit(img.width, img.height, width, height)
+          : computeCoverFit(img.width, img.height, width, height);
 
-        let baseW = width;
-        let baseH = height;
-
-        if (isTouch) {
-          // object-contain
-          if (screenRatio > imgRatio) {
-            baseH = height;
-            baseW = height * imgRatio;
-          } else {
-            baseW = width;
-            baseH = width / imgRatio;
-          }
-        } else {
-          // object-cover
-          if (screenRatio > imgRatio) {
-            baseW = width;
-            baseH = width / imgRatio;
-          } else {
-            baseH = height;
-            baseW = height * imgRatio;
-          }
-        }
-
-        const drawW = baseW * scaleMultiplier;
-        const drawH = baseH * scaleMultiplier;
+        const drawW = base.drawWidth * scaleMultiplier;
+        const drawH = base.drawHeight * scaleMultiplier;
         const offX = (width - drawW) / 2;
         const offY = (height - drawH) / 2;
 

@@ -205,7 +205,13 @@ for (const [route, budget] of [
     check("edge proxy covers all 10 private prefixes", covered.length === 10, covered);
     check("edge proxy preserves the intended destination", src.includes("next"));
     // API routes must keep returning JSON 401s instead of an HTML redirect.
-    check("edge proxy excludes /api from its matcher", /\(\?!api/.test(src));
+    // The proxy guarantees this with an explicit early-return guard (the
+    // legacy regex matcher form is also accepted).
+    const excludesApi =
+      /\(\?!api/.test(src) ||
+      /pathname === "\/api"/.test(src) ||
+      /startsWith\("\/api\/"\)/.test(src);
+    check("edge proxy excludes /api from its matcher", excludesApi);
   }
 }
 

@@ -32,22 +32,23 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-/** localStorage key: "1" means the banner must never show again. */
-const STORAGE_KEY = "karixo:pwa-install-banner-dismissed";
+/** localStorage key: "1" means the banner must never show again.
+ *  Exported for the regression test suite. */
+export const PWA_BANNER_STORAGE_KEY = "karixo:pwa-install-banner-dismissed";
 
-function readPersistedDismissal(): boolean {
+export function readPersistedDismissal(): boolean {
   if (typeof window === "undefined") return false;
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === "1";
+    return window.localStorage.getItem(PWA_BANNER_STORAGE_KEY) === "1";
   } catch {
     return false;
   }
 }
 
-function persistDismissal(): void {
+export function persistDismissal(): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, "1");
+    window.localStorage.setItem(PWA_BANNER_STORAGE_KEY, "1");
   } catch {
     // Storage may be blocked (private mode, quota) — in-session state still
     // hides the banner for the current visit.
