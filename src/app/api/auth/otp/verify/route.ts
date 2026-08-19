@@ -86,7 +86,12 @@ export async function POST(req: NextRequest) {
     if (otpUser) await db.update(users).set({ otpCode: null, otpExpiresAt: null, phoneVerifiedAt: new Date(), updatedAt: new Date() }).where(eq(users.id, otpUser.id));
 
     // ── Resolve existing user ──────────────────────────────────────────
-    let existingUser = otpUser;
+    const existingUser = otpUser;
+
+    // A row may exist merely because /otp/request persisted the challenge
+    // ("pending_…" placeholder). Only a VERIFIED row means a real account, so
+    // that is what decides login vs. registration in messages and audit logs.
+    const hadRealAccount = !!existingUser?.isVerified;
 
     // Terms enforcement only for explicit registration, not for login of existing users
     // Login existing user should NOT be blocked by terms
@@ -226,11 +231,11 @@ export async function POST(req: NextRequest) {
 
     await logActivity({
       userId: user.id,
-      action: existingUser ? "login_success" : "register_success",
+      action: hadRealAccount ? "login_success" : "register_success",
       entityType: "auth",
       metadata: {
         phone: cleanedPhone,
-        isNewUser: !existingUser,
+        isNewUser: !hadRealAccount,
         termsVersion: user.termsVersion,
         acceptedTerms: user.acceptedTerms,
       },
@@ -238,7 +243,7 @@ export async function POST(req: NextRequest) {
 
     const response = NextResponse.json({
       success: true,
-      message: existingUser ? "ورود موفقیت‌آمیز بود" : "ثبت‌نام با موفقیت انجام شد",
+      message: hadRealAccount ? "ورود موفقیت‌آمیز بود" : "ثبت‌نام با موفقیت انجام شد",
       data: {
         user: {
           id: user.id,

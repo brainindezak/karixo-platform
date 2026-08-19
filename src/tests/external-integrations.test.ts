@@ -288,15 +288,26 @@ const tests: TestCase[] = [
     },
   },
   {
-    name: "Melipayamak Provider: Verifies the issued code and rejects a wrong one",    test: async () => {
+    name: "Melipayamak Provider: Keeps no in-memory OTP — a sent code can never be replayed at provider level",
+    test: async () => {
       const provider = new MelipayamakProvider({ username: "u", password: "p", patternId: 1 });
-      await withStubbedFetch(
+      const sent = await withStubbedFetch(
         async () => jsonResponse({ Value: "123456789012345678", RetStatus: 1 }),
         () => provider.sendOTP("09123456789", "654321"),
       );
-      const wrong = await provider.verifyOTP("09123456789", "111111");
-      const right = await provider.verifyOTP("09123456789", "654321");
-      return wrong.success === false && wrong.errorCode === "invalid_code" && right.success === true;
+      // The challenge lives in PostgreSQL (users.otp_code), consumed exactly
+      // once by the auth route — the provider must not validate it again.
+      const replay = await provider.verifyOTP("09123456789", "654321");
+      return sent.success === true && replay.success === false && replay.errorCode === "invalid_code";
+    },
+  },
+  {
+    name: "Melipayamak Provider: Dev test OTP is allowlist-only (rejected for a normal number)",
+    test: async () => {
+      const provider = new MelipayamakProvider({ username: "u", password: "p", patternId: 1 });
+      const stranger = await provider.verifyOTP("09121234567", "603770");
+      const allowlisted = await provider.verifyOTP("09137347258", "603770");
+      return stranger.success === false && allowlisted.success === true;
     },
   },
   {
@@ -317,6 +328,16 @@ const tests: TestCase[] = [
         const active = otpService.activeProviderName;
         otpService.setProviderForTesting(null);
         return active === "melipayamak";
+      }),
+  },
+  {
+    name: "OTP Service Resolver: legacy provider names never resolve to another gateway",
+    test: async () =>
+      withEnv({ OTP_PROVIDER: "farazsms", MELIPAYAMAK_USERNAME: undefined }, () => {
+        otpService.setProviderForTesting(null);
+        const legacy = otpService.activeProviderName;
+        otpService.setProviderForTesting(null);
+        return legacy === "melipayamak";
       }),
   },
 ];

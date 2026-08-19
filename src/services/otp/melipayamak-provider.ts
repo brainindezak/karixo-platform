@@ -106,7 +106,6 @@ export class MelipayamakProvider implements OtpProvider {
   private password: string;
   private patternId: number;
   private endpoint: string;
-  private issuedCodes = new Map<string, { code: string; expiresAt: number }>();
 
   constructor(opts?: {
     username?: string;
@@ -137,9 +136,10 @@ export class MelipayamakProvider implements OtpProvider {
   async sendOTP(phone: string, code: string): Promise<OtpSendResult> {
     const cleanPhone = toMelipayamakRecipient(phone);
 
-    // Store the code with a 2 min expiry for verification — Melipayamak does
-    // not verify codes itself, verification happens server-side.
-    this.issuedCodes.set(cleanPhone, { code, expiresAt: Date.now() + 2 * 60 * 1000 });
+    // NOTE: the OTP challenge itself is persisted in PostgreSQL by the auth
+    // route (users.otp_code / users.otp_expires_at) — the single source of
+    // truth that also works across serverless instances. The provider keeps
+    // NO in-memory copy, otherwise a consumed code could be replayed.
 
     const isDev = process.env.NODE_ENV !== "production";
 
@@ -251,37 +251,22 @@ export class MelipayamakProvider implements OtpProvider {
     };
   }
 
+  /**
+   * Melipayamak does not verify codes itself — real OTP verification is done
+   * against the PostgreSQL challenge (users.otp_code) in the auth route, which
+   * consumes the code exactly once.
+   *
+   * This method therefore ONLY implements the development test-account path:
+   * the fixed OTP 603770 for the 5 allowlisted demo phones in dev/preview.
+   * Everything else is rejected — no in-memory codes, so a consumed OTP can
+   * never be replayed here.
+   */
   async verifyOTP(phone: string, code: string): Promise<OtpVerifyResult> {
     const cleaned = toMelipayamakRecipient(phone);
 
     // SECURITY: Development test OTP 603770 — ONLY for allowlisted phones AND only in dev/preview
-    if (code === DEV_TEST_OTP) {
-      if (!isDevToolsEnabled() || !isTestPhone(cleaned)) {
-        return {
-          success: false,
-          message: "کد تایید نامعتبر یا منقضی شده است",
-          errorCode: "invalid_code",
-        };
-      }
-      this.issuedCodes.delete(cleaned);
+    if (code === DEV_TEST_OTP && isDevToolsEnabled() && isTestPhone(cleaned)) {
       return { success: true, message: "کد تایید معتبر است (تست)", errorCode: "none" };
-    }
-
-    // Real OTP flow: check the issued code
-    const issued = this.issuedCodes.get(cleaned);
-    if (issued) {
-      if (issued.expiresAt < Date.now()) {
-        this.issuedCodes.delete(cleaned);
-        return {
-          success: false,
-          message: "کد تایید منقضی شده است",
-          errorCode: "expired_code",
-        };
-      }
-      if (issued.code === code) {
-        this.issuedCodes.delete(cleaned);
-        return { success: true, message: "کد تایید معتبر است", errorCode: "none" };
-      }
     }
 
     return {

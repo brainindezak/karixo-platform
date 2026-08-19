@@ -1,70 +1,48 @@
-// ─── KARIXO OTP SERVICE — MELIPAYAMAK PRODUCTION ──────────────────────────
-// Single entry point for OTP. Environment-driven provider selection.
+// ─── KARIXO OTP SERVICE — MELIPAYAMAK (SINGLE PROVIDER) ───────────────────
+// Single entry point for OTP. Auth code must NEVER call a provider directly.
+//
+// There is exactly ONE SMS provider in this platform: Melipayamak (ملی‌پیامک)
+//   POST https://rest.payamak-panel.com/api/SendSMS/BaseServiceNumber
+//   env: MELIPAYAMAK_USERNAME, MELIPAYAMAK_PASSWORD, MELIPAYAMAK_PATTERN_ID
+// No other gateway (FarazSMS/IPPanel, SMS.ir, …) exists any more, so the
+// platform can never pick the "wrong" provider by accident.
+//
 // Hardening: timeout 5s, retry 2 for transient failures, error normalization.
-// Active provider: Melipayamak (ملی‌پیامک) shared service line pattern API
-//   https://rest.payamak-panel.com/api/SendSMS/BaseServiceNumber
-// with MELIPAYAMAK_USERNAME, MELIPAYAMAK_PASSWORD and MELIPAYAMAK_PATTERN_ID.
-// Legacy provider: FarazSMS/IPPanel — kept only for explicit opt-in via
-// OTP_PROVIDER=farazsms (or FARAZSMS_API_KEY when no Melipayamak config).
+// MockOtpProvider is a TEST DOUBLE only — it is injected explicitly through
+// setProviderForTesting() and is never selected from the environment.
 
 import type { OtpProvider, OtpSendResult, OtpVerifyResult, OtpErrorCode } from "./otp-provider";
-import { MockOtpProvider } from "./otp-provider";
-import { FarazSmsProvider } from "./farazsms-provider";
 import { MelipayamakProvider } from "./melipayamak-provider";
 
 const OTP_TIMEOUT = 5000;
 const OTP_RETRIES = 2;
 
-function createMelipayamakProvider(): MelipayamakProvider {
+/**
+ * Resolves the active OTP provider.
+ *
+ * Melipayamak is the only provider. OTP_PROVIDER is still read so that a
+ * misconfigured/legacy value (e.g. "farazsms", "smsir") is logged loudly
+ * instead of silently changing behaviour — the returned provider is always
+ * Melipayamak.
+ *
+ * Without credentials the provider self-degrades: in development it logs the
+ * code locally, in production it returns a normalized `provider_unavailable`
+ * error (it never silently pretends to have sent an SMS).
+ */
+function resolveProvider(): OtpProvider {
+  const configured = (process.env.OTP_PROVIDER || "").toLowerCase().trim();
+  const recognized = ["", "melipayamak", "meli", "payamak", "mock"];
+  if (!recognized.includes(configured)) {
+    console.warn(
+      `[otp] OTP_PROVIDER="${configured}" is not supported any more — Melipayamak is the only SMS provider; using it.`,
+    );
+  }
+
   return new MelipayamakProvider({
     username: process.env.MELIPAYAMAK_USERNAME,
     password: process.env.MELIPAYAMAK_PASSWORD,
     patternId: process.env.MELIPAYAMAK_PATTERN_ID,
   });
-}
-
-function resolveProvider(): OtpProvider {
-  const provider = (process.env.OTP_PROVIDER || "").toLowerCase().trim();
-  const hasMelipayamakCredentials = !!process.env.MELIPAYAMAK_USERNAME;
-  const hasFarazSmsKey = !!process.env.FARAZSMS_API_KEY;
-  const isProduction = process.env.NODE_ENV === "production";
-
-  // 1. Explicit provider selection always wins.
-  if (provider === "melipayamak" || provider === "meli" || provider === "payamak") {
-    return createMelipayamakProvider();
-  }
-  if (provider === "farazsms" || provider === "ippanel") {
-    return new FarazSmsProvider({
-      apiKey: process.env.FARAZSMS_API_KEY,
-      patternCode: process.env.FARAZSMS_PATTERN_CODE,
-      senderNumber: process.env.FARAZSMS_SENDER_NUMBER,
-      patternVariable: process.env.FARAZSMS_PATTERN_VARIABLE,
-    });
-  }
-
-  // 2. Credential-driven selection — Melipayamak is the active provider.
-  if (hasMelipayamakCredentials) {
-    return createMelipayamakProvider();
-  }
-
-  // 3. Legacy FarazSMS credentials still present and no Melipayamak config.
-  if (hasFarazSmsKey) {
-    return new FarazSmsProvider({
-      apiKey: process.env.FARAZSMS_API_KEY,
-      patternCode: process.env.FARAZSMS_PATTERN_CODE,
-      senderNumber: process.env.FARAZSMS_SENDER_NUMBER,
-      patternVariable: process.env.FARAZSMS_PATTERN_VARIABLE,
-    });
-  }
-
-  // 4. In production the REAL provider is always used — the mock provider
-  // must never be reachable there, even if env vars are misconfigured.
-  if (isProduction) {
-    return createMelipayamakProvider();
-  }
-
-  // 5. Fallback to mock for development/preview only
-  return new MockOtpProvider();
 }
 
 function toErrorCode(err: unknown): OtpErrorCode {
@@ -129,18 +107,9 @@ class OtpService {
     }
   }
 
+  /** Test seam: inject a fake provider, pass null to restore the real one. */
   setProviderForTesting(p: OtpProvider | null) {
     this.provider = p;
-  }
-
-  get mockProvider(): MockOtpProvider | null {
-    const p = this.getProvider();
-    return p instanceof MockOtpProvider ? (p as MockOtpProvider) : null;
-  }
-
-  get farazSmsProvider(): FarazSmsProvider | null {
-    const p = this.getProvider();
-    return p instanceof FarazSmsProvider ? (p as FarazSmsProvider) : null;
   }
 
   get melipayamakProvider(): MelipayamakProvider | null {
@@ -148,7 +117,7 @@ class OtpService {
     return p instanceof MelipayamakProvider ? (p as MelipayamakProvider) : null;
   }
 
-  /** Name of the currently active provider (mock | melipayamak | farazsms). */
+  /** Name of the currently active provider (always "melipayamak" in runtime). */
   get activeProviderName(): string {
     return this.getProvider().name;
   }
