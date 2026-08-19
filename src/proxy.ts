@@ -62,10 +62,25 @@ export default function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // Pages only. API routes do their own DB-backed authorization and must keep
-  // returning JSON 401s rather than an HTML redirect, and static assets and
-  // image optimizer output are excluded so they stay cacheable.
+  // The proxy ONLY runs against the protected page prefixes listed above.
+  // Everything else — static assets, public files, the image optimizer, and
+  // metadata routes such as /manifest.webmanifest, /robots.txt, /sitemap.xml,
+  // /opengraph-image and /twitter-image — never reaches this file, so it can
+  // never be 401'd or bounced to /login by the edge layer.
+  //
+  // API routes are likewise untouched here: they do their own DB-backed
+  // authorization and must keep returning JSON 401s rather than an HTML
+  // redirect.
   matcher: [
-    "/((?!api|_next/static|_next/image|favicon.ico|manifest.webmanifest|robots.txt|sitemap.xml|.*\\.(?:png|jpg|jpeg|gif|webp|avif|svg|ico|woff|woff2|ttf)$).*)",
+    "/admin/:path*",
+    "/super-admin/:path*",
+    "/moderator/:path*",
+    "/specialist/:path*",
+    "/client/:path*",
+    "/finance/:path*",
+    "/profile/:path*",
+    "/chat/:path*",
+    "/notifications/:path*",
+    "/requests/:path*",
   ],
 };

@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCallerUser } from "../../_lib/slice";
 import { storageService } from "@/services/storage/storage-service";
+import { bucketForFolder } from "@/services/storage/storage-provider";
 
 // ─── KARIXO GLOBAL MEDIA UPLOAD ────────────────────────────────────────────
 // The ONE upload endpoint every feature uses (avatar, portfolio, request
 // images, chat attachments, verification files). Delegates to the storage
-// service (mock today; R2/S3 later — no route changes needed).
+// service, which routes the file to one of the four Supabase buckets
+// (avatars / portfolios / attachments / documents) based on the folder key.
 //
 // Security:
 //   - authenticated caller required
@@ -109,10 +111,12 @@ export async function POST(req: NextRequest) {
     }
 
     const ext = extFromMime(mime);
+    const bucket = bucketForFolder(folder);
     const key = `${folder}/${Date.now()}_${auth.callerUser.user.id.slice(-8)}.${ext}`;
 
     const result = await storageService.upload({
       key,
+      bucket,
       data: buf,
       contentType: mime,
       public: true,
@@ -125,12 +129,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const url = result.publicUrl ?? storageService.getPublicUrl(key, bucket) ?? "";
+
     return NextResponse.json({
       success: true,
       message: "فایل با موفقیت بارگذاری شد",
       data: {
-        url: result.publicUrl ?? `/mock-storage/${key}`,
+        url,
         key,
+        bucket,
         contentType: mime,
         size: file.size,
       },

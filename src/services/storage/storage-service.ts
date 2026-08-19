@@ -8,13 +8,15 @@ import type {
   UploadResult,
   StorageErrorCode,
 } from "./storage-provider";
-import { MockStorageProvider } from "./storage-provider";
+import { MockStorageProvider, SupabaseStorageProvider } from "./storage-provider";
 
 const STORAGE_TIMEOUT_MS = 15000;
 
 function resolveProvider(): StorageProvider {
-  const configured = process.env.STORAGE_PROVIDER;
+  const configured = (process.env.STORAGE_PROVIDER || "mock").trim().toLowerCase();
   switch (configured) {
+    case "supabase":
+      return new SupabaseStorageProvider();
     // case "cloudflare-r2": return new R2Provider({ accountId: ..., accessKeyId: ..., secretAccessKey: ... });
     // case "s3": return new S3Provider({ region: ..., bucket: ..., credentials: ... });
     default:
@@ -59,26 +61,26 @@ class StorageService {
     }
   }
 
-  async delete(key: string): Promise<{ success: boolean; errorCode?: StorageErrorCode }> {
+  async delete(key: string, bucket?: string): Promise<{ success: boolean; errorCode?: StorageErrorCode }> {
     try {
-      return await this.withTimeout(() => this.getProvider().delete(key));
+      return await this.withTimeout(() => this.getProvider().delete(key, bucket));
     } catch {
       return { success: false, errorCode: "provider_unavailable" };
     }
   }
 
-  async getSignedUrl(key: string, expiresInSeconds?: number): Promise<string | null> {
+  async getSignedUrl(key: string, expiresInSeconds?: number, bucket?: string): Promise<string | null> {
     const provider = this.getProvider();
     if (!provider.getSignedUrl) return null;
     try {
-      return await this.withTimeout(() => provider.getSignedUrl!(key, expiresInSeconds));
+      return await this.withTimeout(() => provider.getSignedUrl!(key, expiresInSeconds, bucket));
     } catch {
       return null;
     }
   }
 
-  getPublicUrl(key: string): string | null {
-    return this.getProvider().getPublicUrl?.(key) ?? null;
+  getPublicUrl(key: string, bucket?: string): string | null {
+    return this.getProvider().getPublicUrl?.(key, bucket) ?? null;
   }
 }
 

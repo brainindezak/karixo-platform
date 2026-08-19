@@ -108,9 +108,9 @@ export function InstantPriceEstimator() {
 
             {/* Step 1: Category Picker (All 25 Categories) */}
             <div>
-              <label className="block text-xs font-bold text-zinc-300 mb-2.5" htmlFor="landing-instantpriceestimator-f1">
+              <span className="block text-xs font-bold text-zinc-300 mb-2.5">
                 ۱. انتخاب دسته‌بندی اصلی خدمت (۲۵ دسته‌بندی فعال):
-              </label>
+              </span>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-48 overflow-y-auto pr-1 p-1 bg-zinc-950/60 border border-zinc-800 rounded-2xl">
                 {CATEGORIES.map((cat) => {
                   const isSelected = selectedCategorySlug === cat.slug;
@@ -139,10 +139,10 @@ export function InstantPriceEstimator() {
             {/* Step 2: Specialty / Service Picker inside the Chosen Category */}
             {availableSpecialties.length > 0 && (
               <div>
-                <label className="block text-xs font-bold text-zinc-300 mb-2">
+                <label className="block text-xs font-bold text-zinc-300 mb-2" htmlFor="landing-instantpriceestimator-specialty">
                   ۲. انتخاب خدمت یا تخصص دقیق در دسته «{selectedCategory.name}»:
                 </label>
-                <select id="landing-instantpriceestimator-f1"
+                <select id="landing-instantpriceestimator-specialty"
                   value={selectedSpecialtySlug || activeSpecialty?.slug || ""}
                   onChange={(e) => setSelectedSpecialtySlug(e.target.value)}
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white outline-none focus:border-blue-500 transition-colors"

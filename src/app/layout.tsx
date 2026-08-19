@@ -5,6 +5,7 @@ import { ToastContainer } from "@/components/ui/Toast";
 import { CommandPalette } from "@/components/command/CommandPalette";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { KarixoAssistantWidget } from "@/components/agent/KarixoAssistantWidget";
+import { PWAInstallPrompt } from "@/components/pwa/PWAInstallPrompt";
 import "./globals.css";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
@@ -151,6 +152,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body className="min-h-screen bg-bg text-text antialiased font-sans">
         {children}
+        <PWAInstallPrompt />
         <KarixoAssistantWidget />
         <ToastContainer />
         <CommandPalette />
