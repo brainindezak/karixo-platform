@@ -28,7 +28,10 @@ export async function GET(req: NextRequest) {
 
 /**
  * Create an adjustment REQUEST. This never edits a balance.
- * Posting requires a second actor (two-person approval architecture).
+ * Schema already has pending_approval → approved/rejected → posted plus
+ * requestedBy/approvedBy/ledgerEntryId for two-person approval.
+ * Execute/post is intentionally NOT implemented: posting without a second
+ * actor would recreate admin-prints-money. Do not add a silent execute path.
  */
 export async function POST(req: NextRequest) {
   const staff = await requireStaffAccess(req, "admin.finance.manage");

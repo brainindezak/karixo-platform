@@ -302,6 +302,42 @@ const tests: TestCase[] = [
       );
     },
   },
+  {
+    name: "Money-moving financial routes write financial_audit_logs",
+    test: () => {
+      const files = [
+        "src/app/api/_lib/payments.ts",
+        "src/app/api/payments/webhook/route.ts",
+        "src/app/api/refunds/[id]/process/route.ts",
+        "src/app/api/finance/escrows/[id]/process/route.ts",
+        "src/app/api/finance/withdrawals/[id]/process/route.ts",
+        "src/app/api/specialists/me/withdrawals/route.ts",
+        "src/app/api/admin/disputes/[id]/decision/route.ts",
+        "src/app/api/admin/finance/adjustments/route.ts",
+        "src/app/api/admin/finance/fee-policies/route.ts",
+      ];
+      return files.every((f) =>
+        readFileSync(join(process.cwd(), f), "utf8").includes("writeFinancialAudit")
+      );
+    },
+  },
+  {
+    name: "Adjustment HTTP path is request-only — no ledger post or wallet mutation",
+    test: () => {
+      const src = readFileSync(
+        join(process.cwd(), "src/app/api/admin/finance/adjustments/route.ts"),
+        "utf8"
+      );
+      return (
+        src.includes("pending_approval") &&
+        src.includes("writeFinancialAudit") &&
+        !src.includes("postLedgerEntry") &&
+        !src.includes("walletService") &&
+        !src.includes("status: \"posted\"") &&
+        !src.includes("status: \"approved\"")
+      );
+    },
+  },
 ];
 
 let passed = 0;

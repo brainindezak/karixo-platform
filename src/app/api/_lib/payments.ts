@@ -347,6 +347,17 @@ export async function confirmPaymentForRequest(
             .update(payments)
             .set({ status: "failed", updatedAt: new Date() })
             .where(eq(payments.id, paymentId));
+          await writeFinancialAudit({
+            actorId: callerUser.user.id,
+            actorRole: callerUser.user.role,
+            action: "payment_failed",
+            entityType: "payment",
+            entityId: paymentId,
+            amountMinor: expectedMinor,
+            currency,
+            reason: verified.errorCode ?? "VERIFICATION_FAILED",
+            metadata: { gatewayRef },
+          });
           return {
             ok: false,
             status: 400,

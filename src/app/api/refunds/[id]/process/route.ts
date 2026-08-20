@@ -6,6 +6,7 @@ import { requireStaffAccess } from "../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../_lib/notify";
 import { logActivity } from "../../../_lib/activity";
+import { writeFinancialAudit } from "@/services/finance/ledger-service";
 import { isUuid } from "@/core/validation/identifiers";
 import { toMinorAllowZero } from "@/core/finance/money";
 import { refundWouldExceedPaid } from "@/core/finance/refundBounds";
@@ -222,6 +223,16 @@ export async function POST(
           entityType: "refund",
           entityId: id,
           metadata: { requestId: result.requestId, amount: result.amount },
+        });
+
+        await writeFinancialAudit({
+          actorId: staff.ctx.user.id,
+          actorRole: staff.ctx.user.role,
+          action: `refund_${result.status}`,
+          entityType: "refund",
+          entityId: id,
+          amountMinor: toMinorAllowZero(result.amount),
+          metadata: { requestId: result.requestId },
         });
 
         return NextResponse.json({

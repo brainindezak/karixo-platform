@@ -59,6 +59,13 @@ export async function POST(req: NextRequest) {
     if (payment.status === "created" || payment.status === "payment_pending") {
       await db.update(payments).set({ status: "failed", updatedAt: new Date() }).where(eq(payments.id, payment.id));
     }
+    await writeFinancialAudit({
+      actorId: payment.userId,
+      action: "webhook_payment_failed",
+      entityType: "payment",
+      entityId: payment.id,
+      metadata: { gatewayRef: parsed.gatewayRef },
+    });
     return NextResponse.json({ success: true, data: { status: "failed", idempotent: true } });
   }
 

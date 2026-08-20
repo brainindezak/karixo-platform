@@ -6,6 +6,8 @@ import { requireStaffAccess } from "../../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
+import { writeFinancialAudit } from "@/services/finance/ledger-service";
+import { toMinorAllowZero } from "@/core/finance/money";
 import { isUuid } from "@/core/validation/identifiers";
 
 // ─── ESCROW SETTLEMENT PROCESSING (STAFF) ──────────────────────────────────
@@ -225,6 +227,16 @@ export async function POST(
               ? `${specialist.firstName ?? ""} ${specialist.lastName ?? ""}`.trim()
               : null,
           },
+        });
+
+        await writeFinancialAudit({
+          actorId: staff.ctx.user.id,
+          actorRole: staff.ctx.user.role,
+          action: action === "approve" ? "escrow_settled" : "escrow_release_rejected",
+          entityType: "escrow",
+          entityId: id,
+          amountMinor: toMinorAllowZero(result.amount),
+          metadata: { requestId: result.requestId, ledgerId: result.ledgerId },
         });
 
         return NextResponse.json({

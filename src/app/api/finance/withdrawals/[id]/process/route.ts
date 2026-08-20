@@ -6,6 +6,8 @@ import { requireStaffAccess } from "../../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
+import { writeFinancialAudit } from "@/services/finance/ledger-service";
+import { toMinorAllowZero } from "@/core/finance/money";
 import { isUuid } from "@/core/validation/identifiers";
 
 // ─── WITHDRAWAL PROCESSING (STAFF) ─────────────────────────────────────────
@@ -139,6 +141,16 @@ export async function POST(
             amount,
             specialistName: user ? `${user.firstName ?? ""} ${user.lastName ?? ""}`.trim() : null,
           },
+        });
+
+        await writeFinancialAudit({
+          actorId: staff.ctx.user.id,
+          actorRole: staff.ctx.user.role,
+          action: action === "approve" ? "withdrawal_approved" : "withdrawal_rejected",
+          entityType: "settlement",
+          entityId: result.settlement.id,
+          amountMinor: toMinorAllowZero(amount),
+          metadata: { specialistId: result.profile.id },
         });
 
         return NextResponse.json({

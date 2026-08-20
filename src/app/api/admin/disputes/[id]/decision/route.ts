@@ -12,6 +12,7 @@ import { requireStaffAccess } from "../../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
+import { writeFinancialAudit } from "@/services/finance/ledger-service";
 import { isUuid } from "@/core/validation/identifiers";
 
 // ─── KARIXO ADMIN DISPUTE DECISION (stability pass) ─────────────────────────
@@ -156,6 +157,17 @@ export async function POST(
           entityId: id,
           metadata: { requestId: result.requestId, resolution: result.resolution },
         });
+
+        if (result.resolution !== "close") {
+          await writeFinancialAudit({
+            actorId: staff.ctx.user.id,
+            actorRole: staff.ctx.user.role,
+            action: `dispute_${result.resolution}`,
+            entityType: "dispute",
+            entityId: id,
+            metadata: { requestId: result.requestId, resolution: result.resolution },
+          });
+        }
 
         // Notify the filer (non-fatal).
         if (result.resolution !== "close") {
