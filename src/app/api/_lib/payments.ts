@@ -19,11 +19,13 @@ import {
   requests,
   clientProfiles,
   specialistProfiles,
+  feePolicies,
 } from "@/db/schema";
 import type { CallerUser } from "./slice";
 import { createNotification } from "./notify";
 import { logActivity } from "./activity";
 import { walletService } from "@/services/wallet/wallet-service";
+import { calculateFees } from "@/core/finance/fee-engine";
 
 export interface PaymentOutput {
   id: string;
@@ -53,6 +55,7 @@ function serializePayment(p: typeof payments.$inferSelect): PaymentOutput {
   };
 }
 
+/** Compatibility export; authoritative rates now come from fee_policies. */
 export const COMMISSION_RATE = 0.1;
 
 /**
@@ -108,10 +111,24 @@ export async function createPaymentForRequest(
     };
   }
 
-  // Server-derived amount — never trust a client amount.
+  // Server-derived amount — never trust a client amount. The policy is loaded
+  // from the immutable versioned table; no fee is calculated from request data.
   const amount = Number(offer.price);
-  const commissionAmount = Math.round(amount * COMMISSION_RATE);
-  const settlementAmount = amount - commissionAmount;
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    return { ok: false, status: 422, error: "INVALID_CONTRACT_AMOUNT", message: "مبلغ قرارداد معتبر نیست" };
+  }
+  const [feePolicy] = await db.select().from(feePolicies).where(eq(feePolicies.version, 1)).limit(1);
+  if (!feePolicy) {
+    return { ok: false, status: 503, error: "FEE_POLICY_UNAVAILABLE", message: "سیاست کارمزد در دسترس نیست" };
+  }
+  const fee = calculateFees(BigInt(amount), {
+    version: feePolicy.version, currency: feePolicy.currency,
+    customerRateMinor: BigInt(0), specialistRateMinor: BigInt(0),
+    platformRateBps: feePolicy.specialistRateBps,
+    minimumFeeMinor: feePolicy.minimumFeeMinor, maximumFeeMinor: feePolicy.maximumFeeMinor,
+  });
+  const commissionAmount = Number(fee.specialistFeeMinor);
+  const settlementAmount = Number(fee.specialistNetMinor);
 
   // A timestamp alone collides under concurrent requests; payment IDs must be
   // unique before the database is reached as well as at the database boundary.

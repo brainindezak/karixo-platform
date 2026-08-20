@@ -27,3 +27,6 @@ CREATE TABLE IF NOT EXISTS financial_audit_logs (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), actor_id text NOT NULL REFERENCES users(id), actor_role varchar(40) NOT NULL, action varchar(100) NOT NULL, entity_type varchar(80) NOT NULL, entity_id varchar(255) NOT NULL, before_state jsonb, after_state jsonb, amount_minor bigint, currency varchar(3), reason text, metadata jsonb NOT NULL DEFAULT '{}'::jsonb, created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_financial_audit_entity ON financial_audit_logs(entity_type, entity_id); CREATE INDEX IF NOT EXISTS idx_financial_audit_actor ON financial_audit_logs(actor_id, created_at);
+
+-- Compatibility snapshot for the existing 10% specialist commission. New orders must reference a policy, never a code constant.
+INSERT INTO fee_policies (version, currency, specialist_rate_bps, fee_type, effective_from) VALUES (1, 'IRR', 1000, 'percentage', now()) ON CONFLICT (version) DO NOTHING;
