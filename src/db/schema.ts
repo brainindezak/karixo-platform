@@ -5,6 +5,7 @@ import {
   varchar,
   text,
   integer,
+  bigint,
   decimal,
   boolean,
   timestamp,
@@ -2288,3 +2289,18 @@ export const agentAuditLogsRelations = relations(agentAuditLogs, ({ one }) => ({
     references: [users.id],
   }),
 }));
+
+
+// ─── MARKETPLACE FINANCIAL CORE (additive migration 0020) ────────────────
+export const feeTypeEnum = pgEnum("fee_type", ["percentage", "fixed", "combined"]);
+export const paymentModeEnum = pgEnum("payment_mode", ["full", "milestone", "post_completion"]);
+export const ledgerEntryTypeEnum = pgEnum("ledger_entry_type", ["payment_created", "payment_pending", "payment_processing", "payment_succeeded", "payment_failed", "refund_requested", "refund_completed", "settlement_requested", "settlement_completed", "adjustment", "reversal", "dispute_hold"]);
+
+export const feePolicies = pgTable("fee_policies", {
+  id: uuid("id").primaryKey().defaultRandom(), version: integer("version").notNull().unique(), currency: varchar("currency", { length: 3 }).notNull(),
+  customerRateBps: integer("customer_rate_bps").notNull().default(0), specialistRateBps: integer("specialist_rate_bps").notNull().default(0), minimumFeeMinor: bigint("minimum_fee_minor", { mode: "bigint" }).notNull().default(BigInt(0)), maximumFeeMinor: bigint("maximum_fee_minor", { mode: "bigint" }), feeType: feeTypeEnum("fee_type").notNull(), categoryScope: text("category_scope"), serviceScope: text("service_scope"), effectiveFrom: timestamp("effective_from", { withTimezone: true }).notNull().defaultNow(), effectiveUntil: timestamp("effective_until", { withTimezone: true }), createdBy: text("created_by").references(() => users.id), createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export const serviceOrders = pgTable("service_orders", { id: uuid("id").primaryKey().defaultRandom(), requestId: text("request_id").notNull().references(() => requests.id), offerId: text("offer_id").notNull().references(() => offers.id), customerId: text("customer_id").notNull().references(() => users.id), specialistId: text("specialist_id").notNull().references(() => users.id), amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(), currency: varchar("currency", { length: 3 }).notNull(), paymentMode: paymentModeEnum("payment_mode").notNull(), feePolicyVersion: integer("fee_policy_version").notNull().references(() => feePolicies.version), customerFeeMinor: bigint("customer_fee_minor", { mode: "bigint" }).notNull(), specialistFeeMinor: bigint("specialist_fee_minor", { mode: "bigint" }).notNull(), platformFeeMinor: bigint("platform_fee_minor", { mode: "bigint" }).notNull(), totalPayableMinor: bigint("total_payable_minor", { mode: "bigint" }).notNull(), policySnapshot: jsonb("policy_snapshot").notNull().default({}), createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(), updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow() });
+export const paymentAttempts = pgTable("payment_attempts", { id: uuid("id").primaryKey().defaultRandom(), paymentId: text("payment_id").notNull().references(() => payments.id), idempotencyKey: varchar("idempotency_key", { length: 255 }).notNull().unique(), provider: varchar("provider", { length: 80 }).notNull(), providerTransactionId: varchar("provider_transaction_id", { length: 255 }), amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(), currency: varchar("currency", { length: 3 }).notNull(), status: varchar("status", { length: 40 }).notNull(), errorCode: varchar("error_code", { length: 80 }), createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(), updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow() });
+export const transactionEntries = pgTable("transaction_entries", { id: uuid("id").primaryKey().defaultRandom(), transactionId: uuid("transaction_id").notNull().references(() => transactions.id), serviceOrderId: uuid("service_order_id").references(() => serviceOrders.id), actorId: text("actor_id").notNull().references(() => users.id), entryType: ledgerEntryTypeEnum("entry_type").notNull(), amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(), currency: varchar("currency", { length: 3 }).notNull(), direction: varchar("direction", { length: 12 }).notNull(), reference: varchar("reference", { length: 255 }).notNull(), providerReference: varchar("provider_reference", { length: 255 }), status: varchar("status", { length: 40 }).notNull(), metadata: jsonb("metadata").notNull().default({}), createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow() });
+export const financialAuditLogs = pgTable("financial_audit_logs", { id: uuid("id").primaryKey().defaultRandom(), actorId: text("actor_id").notNull().references(() => users.id), actorRole: varchar("actor_role", { length: 40 }).notNull(), action: varchar("action", { length: 100 }).notNull(), entityType: varchar("entity_type", { length: 80 }).notNull(), entityId: varchar("entity_id", { length: 255 }).notNull(), beforeState: jsonb("before_state"), afterState: jsonb("after_state"), amountMinor: bigint("amount_minor", { mode: "bigint" }), currency: varchar("currency", { length: 3 }), reason: text("reason"), metadata: jsonb("metadata").notNull().default({}), createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow() });
