@@ -35,11 +35,14 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  if (!allowMockPaymentProvider() && paymentGatewayService.providerName === "mock") {
-    return NextResponse.json(
-      { error: "PROVIDER_UNAVAILABLE", message: "در محیط تولید درگاه آزمایشی مجاز نیست" },
-      { status: 503 }
-    );
+  if (!allowMockPaymentProvider()) {
+    const name = paymentGatewayService.providerName;
+    if (name === "mock" || name === "fail_closed") {
+      return NextResponse.json(
+        { error: "PROVIDER_UNAVAILABLE", message: "در محیط تولید درگاه آزمایشی مجاز نیست" },
+        { status: 503 }
+      );
+    }
   }
 
   const parsed = await paymentGatewayService.handleCallback(payload);

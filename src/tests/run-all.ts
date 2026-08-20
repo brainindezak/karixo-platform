@@ -28,6 +28,7 @@ const suites = [
   { name: "19. Specialist Delivery Capabilities", file: "src/tests/delivery-capabilities.test.ts" },
   { name: "20. Financial Language & Trust Messaging", file: "src/tests/financial-language.test.ts" },
   { name: "21. Customer Dashboard Journey", file: "src/tests/customer-dashboard.test.ts" },
+  { name: "22. Production Mock Payment Fail-Closed", file: "src/tests/production-mock-payment.test.ts" },
 ];
 
 console.log("\n=======================================================");

@@ -95,14 +95,12 @@ export interface PaymentProvider {
  * Test hooks: `failNextCreate` / `timeoutNextCreate` / `failNextVerify`.
  */
 /**
- * Mock payments are allowed only in development/test (or explicit staging
- * via NEXT_PUBLIC_USE_MOCK_API). Production is fail-closed.
+ * Mock payments are allowed only outside production (development / test).
+ * Production is fail-closed even if NEXT_PUBLIC_USE_MOCK_API=true — that flag
+ * must never mint money, confirm a payment, or parse a successful callback.
  */
 export function allowMockPaymentProvider(): boolean {
-  return (
-    process.env.NODE_ENV !== "production" ||
-    process.env.NEXT_PUBLIC_USE_MOCK_API === "true"
-  );
+  return process.env.NODE_ENV !== "production";
 }
 
 const MOCK_BLOCKED: CreatePaymentResult = {

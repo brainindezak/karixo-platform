@@ -51,9 +51,8 @@ function resolveProvider(): PaymentProvider {
     });
   }
 
-  // Production is fail-closed: mock cannot create a successful payment or
-  // settlement. Development/test (or explicit NEXT_PUBLIC_USE_MOCK_API) may
-  // use MockPaymentProvider.
+  // Production is fail-closed: mock cannot create, verify, refund, or parse a
+  // successful payment. NEXT_PUBLIC_USE_MOCK_API must not override this.
   if (configured === "mock" || configured === "") {
     if (!allowMockPaymentProvider()) return new FailClosedPaymentProvider();
     return new MockPaymentProvider();

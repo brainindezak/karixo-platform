@@ -283,11 +283,15 @@ const tests: TestCase[] = [
     test: () => {
       const src = readFileSync(join(process.cwd(), "src/services/payment/payment-service.ts"), "utf8");
       const mock = readFileSync(join(process.cwd(), "src/services/payment/payment-provider.ts"), "utf8");
+      const allowStart = mock.indexOf("export function allowMockPaymentProvider");
+      const allowEnd = mock.indexOf("export class FailClosedPaymentProvider");
+      const allowFn = allowStart >= 0 && allowEnd > allowStart ? mock.slice(allowStart, allowEnd) : "";
       return (
         src.includes("FailClosedPaymentProvider") &&
         src.includes("allowMockPaymentProvider") &&
         mock.includes("fail_closed") &&
-        mock.includes('NODE_ENV !== "production"')
+        allowFn.includes('NODE_ENV !== "production"') &&
+        !allowFn.includes("NEXT_PUBLIC_USE_MOCK_API")
       );
     },
   },
