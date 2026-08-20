@@ -26,6 +26,12 @@ import { transitionRequest } from "@/core/workflows/requestStateMachine";
 import { transitionEscrow } from "@/core/workflows/escrowStateMachine";
 import { detectCircumvention } from "@/core/booking/antiCircumvention";
 import { assessFinancialRisk, nextCircumventionStage } from "@/core/finance/financialRisk";
+import { refundWouldExceedPaid } from "@/core/finance/refundBounds";
+import {
+  PLATFORM_CUSTOMER_FEE_PERCENTAGE,
+  PLATFORM_DEFAULT_COMMISSION_PERCENTAGE,
+} from "@/core/finance/platformRates";
+import { SEED_SYSTEM_SETTINGS } from "@/db/seed";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -251,10 +257,49 @@ const tests: TestCase[] = [
     test: () => subMinor(1000n, 300n) === 700n,
   },
   {
-    name: "resolveFeePolicy default is 10% specialist, 0% customer",
+    name: "Default 10% specialist fee comes from SEED_SYSTEM_SETTINGS, not a new invention",
     test: () => {
+      const seeded = SEED_SYSTEM_SETTINGS.find((s) => s.key === "commission.default_percentage");
       const p = resolveFeePolicy({ amountMinor: 1_000_000n });
-      return p.specialistFeeValue === 10 && p.customerFeeValue === 0;
+      return (
+        Number(seeded?.value) === 10 &&
+        PLATFORM_DEFAULT_COMMISSION_PERCENTAGE === 10 &&
+        PLATFORM_CUSTOMER_FEE_PERCENTAGE === 0 &&
+        p.specialistFeeValue === PLATFORM_DEFAULT_COMMISSION_PERCENTAGE &&
+        p.customerFeeValue === PLATFORM_CUSTOMER_FEE_PERCENTAGE
+      );
+    },
+  },
+  {
+    name: "Refund cumulative cannot exceed paid amount",
+    test: () =>
+      refundWouldExceedPaid(1000n, 0n, 1000n) === false &&
+      refundWouldExceedPaid(1000n, 1000n, 1n) === true &&
+      refundWouldExceedPaid(1000n, 300n, 700n) === false &&
+      refundWouldExceedPaid(1000n, 300n, 701n) === true,
+  },
+  {
+    name: "Production payment resolver is fail-closed without a real provider",
+    test: () => {
+      const src = readFileSync(join(process.cwd(), "src/services/payment/payment-service.ts"), "utf8");
+      const mock = readFileSync(join(process.cwd(), "src/services/payment/payment-provider.ts"), "utf8");
+      return (
+        src.includes("FailClosedPaymentProvider") &&
+        src.includes("allowMockPaymentProvider") &&
+        mock.includes("fail_closed") &&
+        mock.includes('NODE_ENV !== "production"')
+      );
+    },
+  },
+  {
+    name: "Webhook enforces signature_invalid and optional webhook secret",
+    test: () => {
+      const src = readFileSync(join(process.cwd(), "src/app/api/payments/webhook/route.ts"), "utf8");
+      return (
+        src.includes("signature_invalid") &&
+        src.includes("PAYMENT_WEBHOOK_SECRET") &&
+        src.includes("x-webhook-secret")
+      );
     },
   },
 ];

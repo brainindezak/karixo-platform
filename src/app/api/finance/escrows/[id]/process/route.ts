@@ -45,6 +45,23 @@ export async function POST(
         .limit(1);
       if (!escrow) return { kind: "not_found" as const };
 
+      if (action === "approve" && escrow.status === "settled") {
+        const [settledProfile] = await tx
+          .select({ userId: specialistProfiles.userId })
+          .from(specialistProfiles)
+          .where(eq(specialistProfiles.id, escrow.specialistId))
+          .limit(1);
+        if (!settledProfile) return { kind: "specialist_not_found" as const };
+        return {
+          kind: "ok" as const,
+          action,
+          amount: Number(escrow.settlementAmount),
+          specialistUserId: settledProfile.userId,
+          requestId: escrow.requestId,
+          ledgerId: null,
+        };
+      }
+
       if (escrow.status !== "release_requested" && escrow.status !== "service_completed") {
         return { kind: "state_conflict" as const };
       }

@@ -22,7 +22,11 @@ import type {
   CallbackParsedResult,
   PaymentErrorCode,
 } from "./payment-provider";
-import { MockPaymentProvider } from "./payment-provider";
+import {
+  MockPaymentProvider,
+  FailClosedPaymentProvider,
+  allowMockPaymentProvider,
+} from "./payment-provider";
 import { ZarinPalProvider } from "./zarinpal-provider";
 import { ZibalProvider } from "./zibal-provider";
 
@@ -47,7 +51,15 @@ function resolveProvider(): PaymentProvider {
     });
   }
 
-  return new MockPaymentProvider();
+  // Production is fail-closed: mock cannot create a successful payment or
+  // settlement. Development/test (or explicit NEXT_PUBLIC_USE_MOCK_API) may
+  // use MockPaymentProvider.
+  if (configured === "mock" || configured === "") {
+    if (!allowMockPaymentProvider()) return new FailClosedPaymentProvider();
+    return new MockPaymentProvider();
+  }
+
+  return allowMockPaymentProvider() ? new MockPaymentProvider() : new FailClosedPaymentProvider();
 }
 
 function toErrorCode(err: unknown): PaymentErrorCode {
@@ -156,6 +168,10 @@ class PaymentGatewayService {
   get mockProvider(): MockPaymentProvider | null {
     const p = this.getProvider();
     return p instanceof MockPaymentProvider ? (p as MockPaymentProvider) : null;
+  }
+
+  get providerName(): string {
+    return this.getProvider().name;
   }
 }
 

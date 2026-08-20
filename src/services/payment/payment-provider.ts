@@ -94,6 +94,54 @@ export interface PaymentProvider {
  * interaction itself is simulated.
  * Test hooks: `failNextCreate` / `timeoutNextCreate` / `failNextVerify`.
  */
+/**
+ * Mock payments are allowed only in development/test (or explicit staging
+ * via NEXT_PUBLIC_USE_MOCK_API). Production is fail-closed.
+ */
+export function allowMockPaymentProvider(): boolean {
+  return (
+    process.env.NODE_ENV !== "production" ||
+    process.env.NEXT_PUBLIC_USE_MOCK_API === "true"
+  );
+}
+
+const MOCK_BLOCKED: CreatePaymentResult = {
+  success: false,
+  gatewayRef: "",
+  redirectUrl: "",
+  message: "در محیط تولید درگاه آزمایشی مجاز نیست",
+  errorCode: "provider_unavailable",
+};
+
+/** Production fallback when no real provider credentials are configured. */
+export class FailClosedPaymentProvider implements PaymentProvider {
+  readonly name = "fail_closed";
+
+  async createPayment(_input: CreatePaymentInput): Promise<CreatePaymentResult> {
+    return { ...MOCK_BLOCKED };
+  }
+
+  async verifyPayment(_input: VerifyPaymentInput): Promise<VerifyPaymentResult> {
+    return {
+      success: false,
+      message: "در محیط تولید بدون درگاه واقعی امکان تایید پرداخت وجود ندارد",
+      errorCode: "provider_unavailable",
+    };
+  }
+
+  async refundPayment(_input: RefundPaymentInput): Promise<RefundPaymentResult> {
+    return {
+      success: false,
+      message: "در محیط تولید بدون درگاه واقعی امکان بازگشت وجه وجود ندارد",
+      errorCode: "refund_failed",
+    };
+  }
+
+  async parseCallback(_payload: GatewayCallbackPayload): Promise<CallbackParsedResult> {
+    return { gatewayRef: "", success: false, errorCode: "signature_invalid" };
+  }
+}
+
 export class MockPaymentProvider implements PaymentProvider {
   readonly name = "mock";
 
@@ -103,6 +151,7 @@ export class MockPaymentProvider implements PaymentProvider {
   failNextVerify = false;
 
   async createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult> {
+    if (!allowMockPaymentProvider()) return { ...MOCK_BLOCKED };
     if (this.timeoutNextCreate) {
       this.timeoutNextCreate = false;
       throw new Error("mock-gateway: simulated timeout");
@@ -128,6 +177,13 @@ export class MockPaymentProvider implements PaymentProvider {
   }
 
   async verifyPayment(input: VerifyPaymentInput): Promise<VerifyPaymentResult> {
+    if (!allowMockPaymentProvider()) {
+      return {
+        success: false,
+        message: "در محیط تولید درگاه آزمایشی مجاز نیست",
+        errorCode: "provider_unavailable",
+      };
+    }
     if (this.failNextVerify) {
       this.failNextVerify = false;
       return {
@@ -145,11 +201,21 @@ export class MockPaymentProvider implements PaymentProvider {
     };
   }
 
-  async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentResult> {
+  async refundPayment(_input: RefundPaymentInput): Promise<RefundPaymentResult> {
+    if (!allowMockPaymentProvider()) {
+      return {
+        success: false,
+        message: "در محیط تولید درگاه آزمایشی مجاز نیست",
+        errorCode: "refund_failed",
+      };
+    }
     return { success: true, message: "بازگشت وجه انجام شد", errorCode: "none" };
   }
 
   async parseCallback(payload: GatewayCallbackPayload): Promise<CallbackParsedResult> {
+    if (!allowMockPaymentProvider()) {
+      return { gatewayRef: "", success: false, errorCode: "signature_invalid" };
+    }
     // Mock callback shape mirrors the redirect query params.
     const gatewayRef = String(payload.txn ?? payload.gatewayRef ?? "");
     return {

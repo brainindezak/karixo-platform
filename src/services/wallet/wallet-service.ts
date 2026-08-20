@@ -90,7 +90,7 @@ export class WalletService {
     const snap = await postPayable(conn, {
       userId,
       amount,
-      entryType: "adjustment",
+      entryType: "payout_reversed",
       account: "specialist_payable_settled",
       direction: "credit",
     });

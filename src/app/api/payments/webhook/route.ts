@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { payments } from "@/db/schema";
 import { paymentGatewayService } from "@/services/payment/payment-service";
+import { allowMockPaymentProvider } from "@/services/payment/payment-provider";
 import { confirmPaymentForRequest } from "../../_lib/payments";
 import { writeFinancialAudit } from "@/services/finance/ledger-service";
 import { PLATFORM_CURRENCY } from "@/core/finance/money";
@@ -18,6 +19,27 @@ export async function POST(req: NextRequest) {
     payload = (await req.json()) as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "INVALID_PAYLOAD", message: "بدنه وب‌هوک نامعتبر است" }, { status: 400 });
+  }
+
+  const webhookSecret = process.env.PAYMENT_WEBHOOK_SECRET;
+  if (webhookSecret) {
+    const provided =
+      req.headers.get("x-webhook-secret") ||
+      req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ||
+      "";
+    if (provided !== webhookSecret) {
+      return NextResponse.json(
+        { error: "SIGNATURE_INVALID", message: "امضای وب‌هوک نامعتبر است" },
+        { status: 401 }
+      );
+    }
+  }
+
+  if (!allowMockPaymentProvider() && paymentGatewayService.providerName === "mock") {
+    return NextResponse.json(
+      { error: "PROVIDER_UNAVAILABLE", message: "در محیط تولید درگاه آزمایشی مجاز نیست" },
+      { status: 503 }
+    );
   }
 
   const parsed = await paymentGatewayService.handleCallback(payload);

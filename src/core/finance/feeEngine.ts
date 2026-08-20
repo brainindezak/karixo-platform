@@ -18,6 +18,10 @@ import {
   DEFAULT_COMMISSION_RULES,
   type CommissionRule,
 } from "@/core/finance/commissionEngine";
+import {
+  PLATFORM_CUSTOMER_FEE_PERCENTAGE,
+  PLATFORM_DEFAULT_COMMISSION_PERCENTAGE,
+} from "@/core/finance/platformRates";
 
 export type FeeType = "percentage" | "fixed";
 
@@ -52,15 +56,19 @@ export interface FeeQuote {
   rateLabel: string;
 }
 
-/** Preserved platform default: 10% specialist fee, 0% customer fee, TOMAN. */
+/**
+ * Default policy = repository seed, not a newly invented rate.
+ * Specialist % ← SEED_SYSTEM_SETTINGS["commission.default_percentage"] (10).
+ * Customer % ← 0 because no customer-fee key exists in seed/product.
+ */
 export const DEFAULT_FEE_POLICY: FeePolicy = {
   id: "fee_policy_default_v1",
   version: 1,
   name: "سیاست کارمزد پیش‌فرض کاریکسو",
   customerFeeType: "percentage",
-  customerFeeValue: 0,
+  customerFeeValue: PLATFORM_CUSTOMER_FEE_PERCENTAGE,
   specialistFeeType: "percentage",
-  specialistFeeValue: 10,
+  specialistFeeValue: PLATFORM_DEFAULT_COMMISSION_PERCENTAGE,
   minFeeMinor: 0n,
   maxFeeMinor: null,
   currency: PLATFORM_CURRENCY,

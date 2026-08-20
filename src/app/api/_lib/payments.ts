@@ -23,6 +23,7 @@ import { walletService } from "@/services/wallet/wallet-service";
 import { paymentGatewayService } from "@/services/payment/payment-service";
 import {
   PLATFORM_CURRENCY,
+  assertCurrency,
   requireSameCurrency,
   toDecimalString,
   toMinor,
@@ -329,12 +330,11 @@ export async function confirmPaymentForRequest(
 
       const expectedMinor = toMinorAllowZero(payment.amountMinor ?? Number(payment.amount));
       const currency = payment.currency || PLATFORM_CURRENCY;
-      if (opts?.currency) {
-        try {
-          requireSameCurrency(currency, opts.currency);
-        } catch {
-          return { ok: false, status: 409, error: "CURRENCY_MISMATCH", message: "واحد پول با قرارداد یکسان نیست" };
-        }
+      try {
+        assertCurrency(currency);
+        if (opts?.currency) requireSameCurrency(currency, opts.currency);
+      } catch {
+        return { ok: false, status: 409, error: "CURRENCY_MISMATCH", message: "واحد پول با قرارداد یکسان نیست" };
       }
 
       if (!opts?.skipProviderVerify) {
