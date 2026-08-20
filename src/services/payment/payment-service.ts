@@ -47,6 +47,12 @@ function resolveProvider(): PaymentProvider {
     });
   }
 
+  // A simulated success provider is safe only for local/test environments.
+  // Production must fail closed instead of turning an unconfigured gateway into
+  // a successful financial event.
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("PAYMENT_PROVIDER_NOT_CONFIGURED");
+  }
   return new MockPaymentProvider();
 }
 

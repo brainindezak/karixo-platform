@@ -113,7 +113,9 @@ export async function createPaymentForRequest(
   const commissionAmount = Math.round(amount * COMMISSION_RATE);
   const settlementAmount = amount - commissionAmount;
 
-  const id = `pay_${Date.now()}`;
+  // A timestamp alone collides under concurrent requests; payment IDs must be
+  // unique before the database is reached as well as at the database boundary.
+  const id = `pay_${crypto.randomUUID()}`;
   try {
     const [payment] = await db
       .insert(payments)
