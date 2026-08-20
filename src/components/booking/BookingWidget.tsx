@@ -196,7 +196,7 @@ export function BookingWidget({ specialistId, services = [] }: BookingWidgetProp
         </Button>
 
         <p className="text-xs text-muted-foreground text-center">
-          رزرو شما با پرداخت امن و صندوق امانت کاریکسو محافظت می‌شود. در صورت اختلاف، وجه مسدود می‌ماند.
+          رزرو شما با قرارداد و پرداخت محافظت‌شده کاریکسو پیگیری می‌شود. در صورت اختلاف، تسویه تا تصمیم طبق سیاست متوقف می‌شود.
         </p>
       </div>
     </div>

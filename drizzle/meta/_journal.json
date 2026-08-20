@@ -141,6 +141,20 @@
       "when": 1786613932858,
       "tag": "0019_foreign_key_index_coverage",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1787222400000,
+      "tag": "0020_financial_architecture",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1787228800000,
+      "tag": "0021_service_delivery_capabilities",
+      "breakpoints": true
     }
   ]
 }

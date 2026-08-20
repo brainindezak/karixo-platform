@@ -183,7 +183,7 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
                 <DollarSign size={18} />
               </div>
               <div>
-                <div className="text-[10px] text-zinc-500">صندوق امانت مسدود</div>
+                <div className="text-[10px] text-zinc-500">تسویه متوقف‌شده</div>
                 <div className="font-bold text-emerald-400">
                   {dispute.escrowAmount != null ? formatToman(dispute.escrowAmount) : "—"}
                   <span className="text-zinc-500 text-xs mr-1 font-normal">({dispute.escrowStatus || "—"})</span>
@@ -220,7 +220,7 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
             <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 text-xs text-zinc-300">
               <span className="font-bold text-white">نتیجه نهایی داوری: </span>
               {dispute.resolution === "release_payment"
-                ? "وجه با تایید صحت کار به متخصص آزاد و تسویه شد."
+                ? "تسویه به نفع متخصص طبق رای داوری ثبت شد."
                 : dispute.resolution === "refund_client"
                 ? "وجه به کارفرما استرداد داده شد."
                 : "پرونده بدون جابجایی وجه مختومه شد."}
@@ -238,7 +238,7 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
               <div className="flex flex-col sm:flex-row gap-2 mt-4">
                 <Button variant="success" className="text-xs font-bold rounded-xl" onClick={() => setConfirm("release")}>
                   <CheckCircle size={14} className="ml-1" />
-                  آزادسازی وجه به نفع متخصص
+                  ثبت تسویه به نفع متخصص
                 </Button>
                 <Button variant="danger" className="text-xs font-bold rounded-xl" onClick={() => setConfirm("refund")}>
                   <RotateCcw size={14} className="ml-1" />
@@ -261,16 +261,16 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
         loading={submitting}
         title={
           confirm === "release"
-            ? "آزادسازی وجه به نفع متخصص"
+            ? "ثبت تسویه به نفع متخصص"
             : confirm === "refund"
             ? "استرداد وجه به مشتری"
             : "مختومه کردن پرونده اختلاف"
         }
         description={
           confirm === "release"
-            ? "مبلغ صندوق امانت به حساب متخصص آزاد و تسویه خواهد شد."
+            ? "تسویه معامله به نفع متخصص طبق سیاست قرارداد ثبت خواهد شد."
             : confirm === "refund"
-            ? "مبلغ امانت به مشتری مسترد خواهد شد."
+            ? "بازپرداخت به مشتری طبق سیاست قرارداد بررسی و ثبت خواهد شد."
             : "پرونده بدون تغییر مالی بسته می‌شود."
         }
         confirmText="ثبت رای نهایی"

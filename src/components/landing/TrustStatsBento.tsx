@@ -28,14 +28,14 @@ export function TrustStatsBento() {
             num: 2140,
             suffix: "+",
             label: "پروژه موفق و تسویه شده",
-            sub: "پرداخت ۱۰۰٪ امن در امانت",
+            sub: "پرداخت ثبت‌شده و قابل پیگیری",
           },
           {
             icon: Sparkles,
             num: 96,
             suffix: "٪",
             label: "رضایت ثبت‌شده مشتریان",
-            sub: "تضمین بازگشت وجه در صورت نارضایتی",
+            sub: "فرآیند بازگشت وجه و داوری طبق سیاست",
             useCommas: false,
           },
         ].map((item, idx) => (

@@ -37,12 +37,12 @@ export async function GET(req: NextRequest) {
 
   const byRole: Record<string, StaffKpi[]> = {
     financial_manager: [
-      { label: "درآمد امروز", value: "۱۸,۴۰۰,۰۰۰ تومان", tone: "green", hint: "۱۲٪ رشد نسبت به دیروز" },
-      { label: "تسویه‌های معلق", value: "۱۲", tone: "amber", hint: "۴,۸۶۰,۰۰۰ تومان" },
-      { label: "کمیسیون امروز", value: "۱,۸۴۰,۰۰۰ تومان", tone: "blue" },
-      { label: "موجودی Escrow", value: "۸۵,۲۰۰,۰۰۰ تومان", tone: "purple", hint: "۳۱ تراکنش فعال" },
-      { label: "بازگشت وجه در انتظار", value: "۳", tone: "red" },
-      { label: "پرداخت ناموفق امروز", value: "۲", tone: "red" },
+      { label: "گزارش مالی", value: "پنل مالی", tone: "green", hint: "اعداد از دفترکل — نه موجودی جعلی" },
+      { label: "تسویه‌های معلق", value: "مشاهده", tone: "amber", hint: "/admin/finance" },
+      { label: "کارمزد KARIXO", value: "از تراکنش‌ها", tone: "blue" },
+      { label: "در انتظار تسویه", value: "دفترکل", tone: "purple", hint: "پرداخت محافظت‌شده" },
+      { label: "بازگشت وجه", value: "بررسی", tone: "red" },
+      { label: "پرداخت ناموفق", value: "بررسی", tone: "red" },
     ],
     support_agent: [
       { label: "تیکت‌های باز", value: "۶", tone: "blue" },

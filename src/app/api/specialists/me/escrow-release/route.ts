@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { escrows, requests } from "@/db/schema";
+import { escrows, requests, disputes } from "@/db/schema";
 import { requireCallerUser } from "../../../_lib/slice";
 import { getSpecialistContext } from "../../../_lib/specialist";
 import { transitionEscrow } from "@/core/workflows/escrowStateMachine";
@@ -76,6 +76,24 @@ export async function POST(req: NextRequest) {
         .limit(1);
       if (!escrow) return { kind: "escrow_not_found" as const };
 
+      const [openDispute] = await tx
+        .select({ id: disputes.id })
+        .from(disputes)
+        .where(
+          and(
+            eq(disputes.requestId, requestId),
+            inArray(disputes.status, [
+              "opened",
+              "under_review",
+              "waiting_evidence",
+              "evidence_requested",
+              "decision_pending",
+            ])
+          )
+        )
+        .limit(1);
+      if (openDispute) return { kind: "disputed" as const };
+
       const escrowTransition = transitionEscrow(
         escrow.status as never,
         "request_release",
@@ -114,7 +132,7 @@ export async function POST(req: NextRequest) {
         );
       case "escrow_not_found":
         return NextResponse.json(
-          { error: "NOT_FOUND", message: "صندوق امانتی برای این درخواست ثبت نشده است" },
+          { error: "NOT_FOUND", message: "پرداخت ثبت‌شده‌ای برای این درخواست یافت نشد" },
           { status: 404 }
         );
       case "forbidden":
@@ -123,6 +141,15 @@ export async function POST(req: NextRequest) {
           { status: 403 }
         );
       case "request_state":
+        return NextResponse.json(
+          { error: "STATE_CONFLICT", message: result.message },
+          { status: 409 }
+        );
+      case "disputed":
+        return NextResponse.json(
+          { error: "DISPUTE_HOLD", message: "تا تعیین تکلیف اختلاف، تسویه متوقف است" },
+          { status: 409 }
+        );
       case "escrow_state":
         return NextResponse.json(
           { error: "STATE_CONFLICT", message: result.message },
@@ -138,7 +165,7 @@ export async function POST(req: NextRequest) {
         });
         return NextResponse.json({
           success: true,
-          message: "درخواست آزادسازی وجه ثبت شد و در انتظار پردازش مالی است",
+          message: "درخواست تسویه ثبت شد و در انتظار پردازش مالی است",
           data: { escrowId: result.escrowId, amount: result.amount, status: "release_requested" },
         });
     }

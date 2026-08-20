@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { paymentService } from "@/core/services/paymentService";
+import { authHeaders } from "@/components/auth/session";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 import { formatToman } from "@/core/utils/jalali";
 
@@ -28,10 +29,35 @@ function PaymentFlow() {
   const [step, setStep] = useState<"review" | "gateway" | "success">("review");
   const [processing, setProcessing] = useState(false);
   const [transactionId, setTransactionId] = useState<string>("");
-  const [amount, setAmount] = useState(Number(searchParams.get("amount") || 0));
+  const [quote, setQuote] = useState<{
+    currency: string;
+    serviceAmount: number;
+    customerFee: number;
+    specialistFee: number;
+    platformFee: number;
+    totalPayable: number;
+    specialistNet: number;
+    refundPolicySummary: string;
+    disputePolicySummary: string;
+    paymentMode: string;
+  } | null>(null);
 
-  const commission = Math.round(amount * 0.1);
-  const specialistShare = amount - commission;
+  useEffect(() => {
+    if (!requestId) return;
+    fetch(`/api/payments/quote?requestId=${encodeURIComponent(requestId)}`, {
+      headers: authHeaders(),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success) setQuote(d.data);
+      })
+      .catch(() => undefined);
+  }, [requestId]);
+
+  const amount = quote?.serviceAmount ?? 0;
+  const commission = quote?.platformFee ?? 0;
+  const specialistShare = quote?.specialistNet ?? 0;
+  const totalPayable = quote?.totalPayable ?? amount;
 
   const handlePay = async () => {
     setProcessing(true);
@@ -40,7 +66,9 @@ function PaymentFlow() {
       const result = await paymentService.createPrePayment(requestId);
       if (result.success && result.transaction && result.gatewayUrl) {
         setTransactionId(result.transaction.id);
-        if (result.transaction.amount) setAmount(Number(result.transaction.amount));
+        if (result.transaction.amount && quote) {
+          setQuote({ ...quote, totalPayable: Number(result.transaction.amount) });
+        }
         setStep("gateway");
         playEscrowTick();
         showToast("info", "در حال انتقال به درگاه پرداخت شاپرک...");
@@ -71,7 +99,7 @@ function PaymentFlow() {
           </Link>
           <div className="flex items-center gap-2 font-bold text-sm text-white">
             <ShieldCheck size={16} className="text-emerald-400" />
-            <span>صندوق امانت امن کاریکسو (Escrow)</span>
+            <span>پرداخت محافظت‌شده کاریکسو</span>
           </div>
           <div className="w-16" />
         </div>
@@ -82,7 +110,7 @@ function PaymentFlow() {
           <>
             {/* Steps indicator */}
             <div className="flex items-center justify-center gap-2 mb-8">
-              {["بررسی فاکتور", "پرداخت درگاه", "آزادسازی تماس"].map((s, i) => (
+              {["بررسی فاکتور", "پرداخت درگاه", "پیگیری معامله"].map((s, i) => (
                 <div key={s} className="flex items-center gap-2">
                   <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${i === 0 ? "bg-blue-600 text-white" : "bg-zinc-800 text-zinc-400"}`}>
                     {(i + 1).toLocaleString("fa-IR")}
@@ -99,30 +127,37 @@ function PaymentFlow() {
                   <ShieldCheck size={24} />
                 </div>
                 <div>
-                  <h2 className="font-bold text-base text-white">پیش‌فاکتور رسمی و ضمانت امانت وجه</h2>
+                  <h2 className="font-bold text-base text-white">پیش‌فاکتور شفاف پرداخت</h2>
                   <p className="text-xs text-zinc-400 mt-0.5">
-                    وجه پرداختی تا تایید نهایی کیفیت کار، در صندوق امانت کاریکسو محفوظ می‌ماند
+                    مبالغ توسط سرور از قرارداد محاسبه شده‌اند. کاریکسو کیف پول بانکی شما نیست.
                   </p>
                 </div>
               </div>
 
               <div className="space-y-3 pt-4 border-t border-zinc-800/80 text-xs sm:text-sm">
                 <div className="flex justify-between items-center text-zinc-300">
-                  <span>مبلغ توافق‌شده پروژه:</span>
+                  <span>مبلغ خدمت:</span>
                   <span className="font-bold text-white">{formatToman(amount)}</span>
                 </div>
                 <div className="flex justify-between items-center text-zinc-400">
-                  <span>کارمزد خدمات و پوشش بیمه‌ای کاریکسو:</span>
+                  <span>کارمزد KARIXO (از سهم متخصص):</span>
                   <span className="text-zinc-400">{formatToman(commission)}</span>
                 </div>
+                {(quote?.customerFee ?? 0) > 0 && (
+                  <div className="flex justify-between items-center text-zinc-400">
+                    <span>کارمزد مشتری:</span>
+                    <span className="text-zinc-400">{formatToman(quote?.customerFee ?? 0)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between items-center text-zinc-400">
-                  <span>سهم خالص متخصص پس از رضایت شما:</span>
+                  <span>مبلغ خالص متخصص:</span>
                   <span className="text-zinc-400">{formatToman(specialistShare)}</span>
                 </div>
                 <div className="flex justify-between items-center pt-3 border-t border-zinc-800 text-sm sm:text-base">
-                  <span className="font-bold text-white">مبلغ نهایی واریز به امانت:</span>
-                  <span className="text-xl font-black text-emerald-400">{formatToman(amount)}</span>
+                  <span className="font-bold text-white">مبلغ قابل پرداخت:</span>
+                  <span className="text-xl font-black text-emerald-400">{formatToman(totalPayable)}</span>
                 </div>
+                <p className="text-[10px] text-zinc-500">واحد پول: {quote?.currency === "IRR" ? "ریال" : "تومان"} — صریح و غیرقابل حدس</p>
               </div>
             </div>
 
@@ -130,20 +165,25 @@ function PaymentFlow() {
               <div className="flex items-start gap-3">
                 <Lock size={20} className="text-blue-400 shrink-0 mt-0.5" />
                 <div>
-                  <h3 className="font-bold text-sm text-white mb-2">تعهدات ۴ گانه صندوق امانت کاریکسو</h3>
+                  <h3 className="font-bold text-sm text-white mb-2">پرداخت محافظت‌شده کاریکسو</h3>
                   <ul className="space-y-1.5 text-xs text-zinc-300">
-                    <li>✓ مبلغ در حساب امانی امن شاپرکی نگهداری می‌شود</li>
-                    <li>✓ متخصص تا زمان تایید رضایت شما دسترسی به وجه ندارد</li>
-                    <li>✓ در صورت عدم انجام یا بروز اختلاف، ضمانت ۱۰۰٪ بازگشت وجه فعال است</li>
-                    <li>✓ اطلاعات تماس مستقیم بلافاصله پس از واریز آزاد می‌گردد</li>
+                    <li>✓ کاریکسو بانک یا کیف پول بانکی نیست؛ پرداخت از درگاه معتبر ثبت می‌شود</li>
+                    <li>✓ کارمزد و مبلغ خالص در قرارداد قفل می‌شوند و بعداً عوض نمی‌شوند</li>
+                    <li>✓ بازگشت وجه و اختلاف طبق سیاست قرارداد بررسی می‌شود</li>
+                    <li>✓ اطلاعات تماس فقط وقتی آزاد می‌شود که سیاست قرارداد اجازه دهد</li>
                   </ul>
+                  {quote && (
+                    <p className="text-[10px] text-zinc-500 mt-3 leading-relaxed">
+                      {quote.refundPolicySummary} {quote.disputePolicySummary}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
 
             <Button size="lg" className="w-full cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl py-4 shadow-xl shadow-blue-600/30 text-sm" onClick={handlePay} loading={processing}>
               <CreditCard size={18} className="ml-2" />
-              ورود به درگاه پرداخت و امانت وجه ({formatToman(amount)})
+              ورود به درگاه پرداخت معتبر ({formatToman(amount)})
             </Button>
           </>
         )}
@@ -173,12 +213,12 @@ function PaymentFlow() {
             </div>
             <h2 className="text-2xl font-black text-white mb-2">پرداخت با موفقیت انجام شد</h2>
             <p className="text-sm text-zinc-300 mb-6">
-              مبلغ {formatToman(amount)} با موفقیت در صندوق امانت کاریکسو قفل و محفوظ شد.
+              مبلغ {formatToman(totalPayable)} با موفقیت ثبت شد.
             </p>
 
             <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-4 mb-6 text-xs text-emerald-400 flex items-center justify-center gap-2">
               <ShieldCheck size={16} />
-              <span>اطلاعات تماس مستقیم متخصص هم‌اکنون در پنل شما آزاد شد</span>
+              <span>پرداخت ثبت شد. دسترسی تماس طبق سیاست قرارداد این خدمت تعیین می‌شود.</span>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

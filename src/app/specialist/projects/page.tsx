@@ -64,7 +64,7 @@ function ProjectTimeline({ project }: { project: Project }) {
   const steps = [
     { label: "ثبت درخواست", done: true, time: project.requestCreatedAt },
     { label: "پذیرش پیشنهاد", done: true, time: project.updatedAt },
-    { label: "پرداخت در امانت", done: Boolean(project.paymentPaidAt), time: project.paymentPaidAt },
+    { label: "پرداخت ثبت‌شده", done: Boolean(project.paymentPaidAt), time: project.paymentPaidAt },
     { label: "شروع خدمت", done: order >= 4, time: null },
     { label: "تکمیل خدمت", done: order >= 5, time: null },
     { label: "تایید مشتری", done: order >= 6, time: null },
@@ -373,7 +373,7 @@ export default function SpecialistProjectsPage() {
                       <h4 className="font-bold text-zinc-200">خط زمانی وضعیت پروژه</h4>
                       <span className="text-emerald-400 font-bold flex items-center gap-1">
                         <ShieldCheck size={13} />
-                        تضمین مالی ۱۰۰٪ Escrow
+                        پرداخت محافظت‌شده
                       </span>
                     </div>
                     <ProjectTimeline project={project} />
@@ -404,7 +404,7 @@ export default function SpecialistProjectsPage() {
                       <span className="text-xs text-zinc-300">پروژه به پایان رسیده و منتظر تسویه است:</span>
                       <Button size="sm" className="bg-emerald-600 hover:bg-emerald-500 text-xs font-bold" onClick={() => setReleaseTarget(project)}>
                         <Send size={13} className="ml-1" />
-                        ثبت درخواست تسویه و آزادسازی
+                        ثبت درخواست تسویه
                       </Button>
                     </div>
                   )}
@@ -451,10 +451,10 @@ export default function SpecialistProjectsPage() {
         onClose={() => setReleaseTarget(null)}
         onConfirm={requestRelease}
         loading={releasing}
-        title="درخواست آزادسازی وجه از امانت"
+        title="درخواست تسویه معامله"
         description={
           releaseTarget
-            ? `مبلغ ${formatToman(releaseTarget.price)} پس از تایید به موجودی قابل برداشت شما منتقل خواهد شد.`
+            ? `مبلغ ${formatToman(releaseTarget.price)} پس از بررسی مالی به‌عنوان مبلغ تسویه‌شده برای واریز به شبا ثبت می‌شود.`
             : ""
         }
         confirmText="ثبت درخواست تسویه"

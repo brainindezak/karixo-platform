@@ -164,9 +164,9 @@ function CreateRequestForm() {
               <ShieldCheck size={20} />
             </div>
             <div>
-              <h3 className="font-bold text-sm text-white">پوشش ۱۰۰٪ گارانتی صندوق امانت شاپرکی</h3>
+              <h3 className="font-bold text-sm text-white">پرداخت و قرارداد شفاف</h3>
               <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
-                وجه پروژه تا رضایت نهایی شما نزد کاریکسو محفوظ می‌ماند و پس از تایید کیفی کار تسویه خواهد شد.
+                روش پرداخت بر اساس نوع خدمت تعیین می‌شود. مبلغ، کارمزد و تسویه در کاریکسو ثبت و قابل پیگیری است.
               </p>
             </div>
           </div>

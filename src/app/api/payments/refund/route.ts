@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { refunds, payments, escrows, requests } from "@/db/schema";
 import { requireCallerUser } from "../../_lib/slice";
+import { toMinorAllowZero } from "@/core/finance/money";
+import { refundWouldExceedPaid } from "@/core/finance/refundBounds";
 import { createNotification } from "../../_lib/notify";
 import { logActivity } from "../../_lib/activity";
 
@@ -102,12 +104,31 @@ export async function POST(req: NextRequest) {
       ["settled", "refunded", "disputed", "cancelled"].includes(escrow.status)
     ) {
       return NextResponse.json(
-        { error: "ESCROW_NOT_REFUNDABLE", message: "صندوق امانت این درخواست قابل بازگشت نیست" },
+        { error: "ESCROW_NOT_REFUNDABLE", message: "پرداخت این درخواست طبق سیاست قابل بازگشت نیست" },
         { status: 409 }
       );
     }
 
     const amount = Number(payment.amount);
+    const completedRows = await db
+      .select({ amount: refunds.amount, status: refunds.status })
+      .from(refunds)
+      .where(eq(refunds.paymentId, payment.id));
+    const already = completedRows
+      .filter((r) => r.status === "completed")
+      .reduce((sum, r) => sum + Number(r.amount), 0);
+    if (
+      refundWouldExceedPaid(
+        toMinorAllowZero(amount),
+        toMinorAllowZero(already),
+        toMinorAllowZero(amount)
+      )
+    ) {
+      return NextResponse.json(
+        { error: "REFUND_EXCEEDS_PAID", message: "جمع بازپرداخت‌ها نمی‌تواند از مبلغ پرداخت‌شده بیشتر شود" },
+        { status: 409 }
+      );
+    }
 
     try {
       const [refund] = await db

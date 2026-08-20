@@ -48,7 +48,7 @@ const statusMap: Record<string, { label: string; variant: StatusVariant }> = {
 
 const CATEGORIES = [
   { id: "technical", label: "فنی و عیب‌یابی" },
-  { id: "financial", label: "مالی و صندوق امانت" },
+  { id: "financial", label: "مالی، پرداخت و تسویه" },
   { id: "dispute", label: "شکایت و داوری" },
   { id: "verification", label: "احراز هویت متخصص" },
   { id: "other", label: "سایر موارد" },
@@ -74,10 +74,10 @@ export default function SupportPage() {
     {
       id: "init",
       sender: "agent",
-      text: "سلام! من پشتیبان هوشمند ۲۴ ساعته کاریکسو هستم 🤖\nمی‌توانم به سوالات شما درباره قوانین صندوق امانت، عیب‌یابی فنی، برآورد قیمت یا راهنمای ثبت سفارش پاسخ دهم.",
+      text: "سلام! من پشتیبان هوشمند ۲۴ ساعته کاریکسو هستم 🤖\nمی‌توانم به سوالات شما درباره پرداخت و تسویه، عیب‌یابی فنی، برآورد قیمت یا راهنمای ثبت سفارش پاسخ دهم.",
       actions: [
         { label: "ثبت رایگان سفارش", href: "/client/create-request" },
-        { label: "قوانین صندوق امانت", href: "/terms#escrow" },
+        { label: "قوانین پرداخت و تسویه", href: "/terms#payments" },
       ],
     },
   ]);
@@ -194,7 +194,7 @@ export default function SupportPage() {
                   <span>گفتگوی زنده با پشتیبان هوشمند کاریکسو</span>
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                 </h2>
-                <p className="text-xs text-zinc-400 mt-0.5">پاسخگویی آنی، عیب‌یابی فنی و راهنمایی قوانین صندوق امانت</p>
+                <p className="text-xs text-zinc-400 mt-0.5">پاسخگویی آنی، عیب‌یابی فنی و راهنمایی پرداخت و تسویه</p>
               </div>
             </div>
             <Badge variant="info" size="sm">ONLINE 24/7</Badge>

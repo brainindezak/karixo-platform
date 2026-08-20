@@ -34,7 +34,7 @@ export function Footer() {
               <span className="text-white font-black tracking-tight">کاریکسو</span>
             </Link>
             <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-              پلتفرم مدرن و امن ارتباط کارفرمایان با برترین متخصصین سراسر کشور. با کاریکسو، هر پروژه‌ای با تضمین مالی و کیفیت تحویل می‌شود.
+              پلتفرم مدرن ارتباط کارفرمایان با برترین متخصصین سراسر کشور. پرداخت، قرارداد و وضعیت مالی معامله در کاریکسو شفاف و قابل پیگیری است.
             </p>
             <div className="flex items-center gap-2 text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1 rounded-full w-fit">
               <ShieldCheck size={14} />
@@ -106,7 +106,7 @@ export function Footer() {
               </li>
               <li>
                 <Link href="/terms" className="text-zinc-400 hover:text-blue-400 transition-colors">
-                  قوانین و صندوق امانت (Escrow)
+                  قوانین، پرداخت و تسویه
                 </Link>
               </li>
             </ul>

@@ -1,0 +1,131 @@
+// Production must never mint money via MockPaymentProvider — even when
+// NEXT_PUBLIC_USE_MOCK_API=true. No DB, no browser.
+
+import {
+  allowMockPaymentProvider,
+  FailClosedPaymentProvider,
+  MockPaymentProvider,
+} from "@/services/payment/payment-provider";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+let passed = 0;
+let failed = 0;
+
+function check(name: string, ok: boolean, extra?: unknown) {
+  if (ok) {
+    passed++;
+    console.log(`✅ ${name}`);
+  } else {
+    failed++;
+    console.log(`❌ ${name}`, extra ?? "");
+  }
+}
+
+async function withEnv<T>(
+  env: { NODE_ENV?: string; NEXT_PUBLIC_USE_MOCK_API?: string | undefined },
+  fn: () => Promise<T> | T
+): Promise<T> {
+  const runtimeEnv = process.env as Record<string, string | undefined>;
+  const prevNode = runtimeEnv.NODE_ENV;
+  const prevMock = runtimeEnv.NEXT_PUBLIC_USE_MOCK_API;
+  try {
+    if (env.NODE_ENV !== undefined) runtimeEnv.NODE_ENV = env.NODE_ENV;
+    if (env.NEXT_PUBLIC_USE_MOCK_API === undefined) {
+      delete runtimeEnv.NEXT_PUBLIC_USE_MOCK_API;
+    } else {
+      runtimeEnv.NEXT_PUBLIC_USE_MOCK_API = env.NEXT_PUBLIC_USE_MOCK_API;
+    }
+    return await fn();
+  } finally {
+    runtimeEnv.NODE_ENV = prevNode;
+    if (prevMock === undefined) delete runtimeEnv.NEXT_PUBLIC_USE_MOCK_API;
+    else runtimeEnv.NEXT_PUBLIC_USE_MOCK_API = prevMock;
+  }
+}
+
+async function main() {
+  console.log("\n🔒 Production mock payment fail-closed");
+  console.log("==================================================");
+
+  await withEnv({ NODE_ENV: "production", NEXT_PUBLIC_USE_MOCK_API: "true" }, async () => {
+    check(
+      "allowMockPaymentProvider is false in production even with NEXT_PUBLIC_USE_MOCK_API=true",
+      allowMockPaymentProvider() === false
+    );
+
+    const mock = new MockPaymentProvider();
+    const created = await mock.createPayment({ amount: 100000, requestId: "req_x" });
+    check("Mock createPayment fails closed in production", created.success === false && created.gatewayRef === "");
+
+    const verified = await mock.verifyPayment({ gatewayRef: "GW_x", amount: 100000 });
+    check("Mock verifyPayment fails closed in production", verified.success === false);
+
+    const refunded = await mock.refundPayment({ gatewayRef: "GW_x", amount: 100000 });
+    check("Mock refundPayment fails closed in production", refunded.success === false);
+
+    const parsed = await mock.parseCallback({ txn: "GW_x", status: "OK", amount: 100000 });
+    check(
+      "Mock parseCallback cannot succeed in production",
+      parsed.success === false && parsed.errorCode === "signature_invalid"
+    );
+  });
+
+  const closed = new FailClosedPaymentProvider();
+  check("FailClosed name is fail_closed", closed.name === "fail_closed");
+  check(
+    "FailClosed createPayment never succeeds",
+    (await closed.createPayment({ amount: 1, requestId: "r" })).success === false
+  );
+  check(
+    "FailClosed verifyPayment never succeeds",
+    (await closed.verifyPayment({ gatewayRef: "x", amount: 1 })).success === false
+  );
+  check(
+    "FailClosed refundPayment never succeeds",
+    (await closed.refundPayment({ gatewayRef: "x", amount: 1 })).success === false
+  );
+  check(
+    "FailClosed parseCallback is signature_invalid",
+    (await closed.parseCallback({})).errorCode === "signature_invalid"
+  );
+
+  await withEnv({ NODE_ENV: "development", NEXT_PUBLIC_USE_MOCK_API: undefined }, () => {
+    check("allowMockPaymentProvider is true in development", allowMockPaymentProvider() === true);
+  });
+
+  const allowSrc = readFileSync(join(process.cwd(), "src/services/payment/payment-provider.ts"), "utf8");
+  const allowStart = allowSrc.indexOf("export function allowMockPaymentProvider");
+  const allowEnd = allowSrc.indexOf("export class FailClosedPaymentProvider");
+  const allowFn = allowSrc.slice(allowStart, allowEnd);
+  check(
+    "allowMockPaymentProvider source does not read NEXT_PUBLIC_USE_MOCK_API",
+    allowFn.includes('NODE_ENV !== "production"') && !allowFn.includes("NEXT_PUBLIC_USE_MOCK_API")
+  );
+
+  const webhook = readFileSync(join(process.cwd(), "src/app/api/payments/webhook/route.ts"), "utf8");
+  check(
+    "production webhook rejects mock and fail_closed providers",
+    webhook.includes('name === "mock"') && webhook.includes('name === "fail_closed"')
+  );
+
+  const create = readFileSync(join(process.cwd(), "src/app/api/_lib/payments.ts"), "utf8");
+  check(
+    "payment create always calls the gateway service (no client amount)",
+    create.includes("paymentGatewayService.createPayment") && !/body\.amount/.test(create)
+  );
+  check(
+    "payment confirm always calls verifyPayment unless skipProviderVerify",
+    create.includes("paymentGatewayService.verifyPayment") && create.includes("skipProviderVerify")
+  );
+
+  console.log("==================================================");
+  console.log(
+    failed === 0
+      ? `🎉 PRODUCTION MOCK PAYMENT: ${passed}/${passed + failed} PASSED`
+      : `⚠️ ${failed} FAILED, ${passed} passed`
+  );
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+void main();

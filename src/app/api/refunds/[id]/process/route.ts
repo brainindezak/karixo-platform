@@ -6,7 +6,10 @@ import { requireStaffAccess } from "../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../_lib/notify";
 import { logActivity } from "../../../_lib/activity";
+import { writeFinancialAudit } from "@/services/finance/ledger-service";
 import { isUuid } from "@/core/validation/identifiers";
+import { toMinorAllowZero } from "@/core/finance/money";
+import { refundWouldExceedPaid } from "@/core/finance/refundBounds";
 
 // ─── REFUND PROCESSING (STAFF) — M14 hardening ─────────────────────────────
 // POST /api/refunds/[id]/process  { action: "approve" | "reject" | "complete" }
@@ -82,6 +85,27 @@ export async function POST(
           .where(eq(specialistProfiles.id, escrow.specialistId))
           .limit(1);
         if (!profile) return { kind: "specialist_not_found" as const };
+
+        const [paid] = refund.paymentId
+          ? await tx.select().from(payments).where(eq(payments.id, refund.paymentId)).limit(1)
+          : [undefined];
+        const paidAmount = paid?.amount ?? escrow.amount;
+        const prior = await tx
+          .select({ amount: refunds.amount, status: refunds.status, id: refunds.id })
+          .from(refunds)
+          .where(eq(refunds.requestId, refund.requestId));
+        const already = prior
+          .filter((r) => r.status === "completed" && r.id !== refund.id)
+          .reduce((sum, r) => sum + Number(r.amount), 0);
+        if (
+          refundWouldExceedPaid(
+            toMinorAllowZero(typeof paidAmount === "string" ? paidAmount : Number(paidAmount)),
+            toMinorAllowZero(already),
+            toMinorAllowZero(typeof refund.amount === "string" ? refund.amount : Number(refund.amount))
+          )
+        ) {
+          return { kind: "refund_exceeds" as const };
+        }
 
         // Remove the locked funds (escrow → customer) via the wallet service.
         const wallet = await walletService.refund(
@@ -160,7 +184,12 @@ export async function POST(
         );
       case "escrow_not_refundable":
         return NextResponse.json(
-          { error: "ESCROW_NOT_REFUNDABLE", message: "صندوق امانت این درخواست قابل بازگشت نیست" },
+          { error: "ESCROW_NOT_REFUNDABLE", message: "پرداخت این درخواست طبق سیاست قابل بازگشت نیست" },
+          { status: 409 }
+        );
+      case "refund_exceeds":
+        return NextResponse.json(
+          { error: "REFUND_EXCEEDS_PAID", message: "جمع بازپرداخت‌ها نمی‌تواند از مبلغ پرداخت‌شده بیشتر شود" },
           { status: 409 }
         );
       case "specialist_not_found":
@@ -196,11 +225,21 @@ export async function POST(
           metadata: { requestId: result.requestId, amount: result.amount },
         });
 
+        await writeFinancialAudit({
+          actorId: staff.ctx.user.id,
+          actorRole: staff.ctx.user.role,
+          action: `refund_${result.status}`,
+          entityType: "refund",
+          entityId: id,
+          amountMinor: toMinorAllowZero(result.amount),
+          metadata: { requestId: result.requestId },
+        });
+
         return NextResponse.json({
           success: true,
           message:
             result.status === "completed"
-              ? "بازگشت وجه انجام شد و صندوق امانت بسته شد"
+              ? "بازگشت وجه انجام شد و پرونده پرداخت بسته شد"
               : result.status === "approved"
               ? "درخواست بازگشت وجه تایید شد"
               : result.status === "rejected"

@@ -52,7 +52,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
       : SEED_CATEGORIES.filter((c) => c.slug === selectedCategory);
 
   return (
-    <section className="py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto relative">
+    <section className="relative mx-auto max-w-7xl overflow-x-clip px-4 py-24 sm:px-6 lg:overflow-x-visible lg:px-8">
       {/* Background ambient lighting */}
       <div className="absolute top-1/3 right-10 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-10 left-10 w-80 h-80 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -71,7 +71,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
         </h2>
         <p className="text-zinc-400 text-sm sm:text-base mt-4 max-w-2xl leading-relaxed">
           دسترسی مستقیم به دسته‌بندی‌های برتر بازار کاریکسو با شفافیت کامل قیمت‌ها،
-          سابقه متخصصان و ضمانت پرداخت در صندوق امانت.
+          سابقه متخصصان و پیگیری شفاف پرداخت و تسویه معامله.
         </p>
       </div>
 
@@ -147,14 +147,14 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
               <div>
                 <div className="flex items-center gap-2 text-xs font-bold text-cyan-400 mb-2">
                   <ShieldCheck size={16} />
-                  <span>تضمین ۱۰۰٪ امنیت معامله</span>
+                  <span>شفافیت مالی معامله</span>
                 </div>
                 <h4 className="text-xl sm:text-2xl font-black text-white mb-2">
-                  صندوق امانت مالی کاریکسو (Escrow)
+                  پرداخت محافظت‌شده کاریکسو
                 </h4>
                 <p className="text-xs sm:text-sm text-zinc-400 max-w-lg leading-relaxed">
-                  هزینه پروژه تا زمان تایید رضایت شما نزد کاریکسو به امانت می‌ماند و
-                  در صورت هرگونه عدم تطابق، وجه بازگردانده می‌شود.
+                  پرداخت، قرارداد و وضعیت مالی معامله در کاریکسو شفاف و قابل پیگیری است.
+                  بازگشت وجه و اختلاف طبق سیاست قرارداد بررسی می‌شود.
                 </p>
               </div>
 

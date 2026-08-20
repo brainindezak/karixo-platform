@@ -65,7 +65,7 @@ export async function GET(
     return NextResponse.json({
       success: true,
       data: null,
-      message: "صندوق امانتی برای این درخواست ثبت نشده است",
+      message: "پرداخت ثبت‌شده‌ای برای این درخواست یافت نشد",
     });
   }
 

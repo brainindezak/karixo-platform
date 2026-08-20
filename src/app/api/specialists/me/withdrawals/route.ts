@@ -5,6 +5,8 @@ import { settlements, transactions, specialistBankCards } from "@/db/schema";
 import { requireCallerUser } from "../../../_lib/slice";
 import { getSpecialistContext } from "../../../_lib/specialist";
 import { logActivity } from "../../../_lib/activity";
+import { writeFinancialAudit } from "@/services/finance/ledger-service";
+import { toMinorAllowZero } from "@/core/finance/money";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../_lib/notify";
 
@@ -147,7 +149,7 @@ export async function POST(req: NextRequest) {
             type: "settlement",
             method: "manual_settlement",
             status: "created",
-            description: "درخواست برداشت از کیف پول",
+            description: "درخواست واریز مبلغ تسویه‌شده به شبا",
           })
           .returning();
 
@@ -173,7 +175,7 @@ export async function POST(req: NextRequest) {
 
       if (result.kind === "insufficient") {
         return NextResponse.json(
-          { error: "INSUFFICIENT_BALANCE", message: "موجودی قابل برداشت کافی نیست" },
+          { error: "INSUFFICIENT_BALANCE", message: "مبلغ قابل واریز به شبا کافی نیست" },
           { status: 409 }
         );
       }
@@ -184,6 +186,15 @@ export async function POST(req: NextRequest) {
         entityType: "settlement",
         entityId: result.settlement.id,
         metadata: { amount: result.amount },
+      });
+
+      await writeFinancialAudit({
+        actorId: auth.callerUser.user.id,
+        actorRole: auth.callerUser.user.role,
+        action: "payout_requested",
+        entityType: "settlement",
+        entityId: result.settlement.id,
+        amountMinor: toMinorAllowZero(result.amount),
       });
 
       // Notify finance staff (role-targeted) + the specialist.

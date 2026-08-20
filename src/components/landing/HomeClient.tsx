@@ -106,7 +106,7 @@ export default function HomeClient() {
           container, which silently disables `position: sticky` on the Navbar.
           Horizontal clipping is already handled globally by `body { overflow-x:
           hidden }` in globals.css, so nothing is lost. */}
-      <div className="min-h-screen bg-[#050507] text-white flex flex-col selection:bg-blue-600/30 selection:text-white relative">
+      <div className="relative flex min-h-screen w-full min-w-0 max-w-full flex-col bg-[#050507] text-white selection:bg-blue-600/30 selection:text-white [&>*]:min-w-0">
         {/* Hardware-accelerated Magnetic Cursor */}
         <InteractiveCursor />
 
@@ -125,7 +125,7 @@ export default function HomeClient() {
         {/* 4. Instant AI Price & Timeline Estimator */}
         <InstantPriceEstimator />
 
-        {/* 4.5 Interactive Escrow 4-Stage Security Pipeline */}
+        {/* 4.5 Interactive payment 4-stage pipeline */}
         <EscrowInteractivePipeline />
 
         {/* 5. Process Timeline (4 Steps) */}
@@ -137,7 +137,7 @@ export default function HomeClient() {
         {/* 7. Massive Backdrop CTA */}
         <LandoFooterCTA />
 
-        {/* 8. Live Real-time Activity Pulse / Escrow Notifications */}
+        {/* 8. Live Real-time Activity Pulse */}
         <LiveCommunityFeed />
 
         {/* Footer */}

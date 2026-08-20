@@ -23,6 +23,12 @@ const suites = [
   { name: "14. Connection Pool Resilience", file: "src/tests/pool-resilience.test.ts" },
   { name: "15. Proxy Bundle Contract", file: "src/tests/proxy-bundle.test.ts" },
   { name: "16. API Robustness & Identifier Guards", file: "src/tests/api-robustness.test.ts" },
+  { name: "17. Financial Architecture & Ledger Guards", file: "src/tests/financial-architecture.test.ts" },
+  { name: "18. Mobile Landing Geometry", file: "src/tests/mobile-landing-geometry.test.ts" },
+  { name: "19. Specialist Delivery Capabilities", file: "src/tests/delivery-capabilities.test.ts" },
+  { name: "20. Financial Language & Trust Messaging", file: "src/tests/financial-language.test.ts" },
+  { name: "21. Customer Dashboard Journey", file: "src/tests/customer-dashboard.test.ts" },
+  { name: "22. Production Mock Payment Fail-Closed", file: "src/tests/production-mock-payment.test.ts" },
 ];
 
 console.log("\n=======================================================");

@@ -45,7 +45,7 @@ export class ZibalProvider implements PaymentProvider {
           merchant: this.merchantKey,
           amount: amountInRials,
           callbackUrl: `${this.callbackUrl}?requestId=${encodeURIComponent(input.requestId)}`,
-          description: input.description || `صندوق امانت کاریکسو - سفارش ${input.requestId}`,
+          description: input.description || `کاریکسو - سفارش ${input.requestId}`,
           orderId: input.requestId,
         }),
       });

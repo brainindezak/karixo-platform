@@ -26,7 +26,7 @@ interface Booking {
 const statusMap: Record<string, { label: string; variant: "default" | "success" | "warning" | "danger" | "info" }> = {
   pending: { label: "در انتظار بررسی شما", variant: "warning" },
   confirmed: { label: "تایید شده توسط شما", variant: "info" },
-  paid: { label: "پرداخت شده در امانت", variant: "success" },
+  paid: { label: "پرداخت ثبت‌شده", variant: "success" },
   in_progress: { label: "در حال اجرا", variant: "info" },
   completed: { label: "تکمیل و تسویه شده", variant: "success" },
 };
@@ -90,7 +90,7 @@ export default function SpecialistBookingsPage() {
             { key: "all", label: "همه رزروها" },
             { key: "pending", label: "در انتظار تایید" },
             { key: "confirmed", label: "تایید شده" },
-            { key: "paid", label: "پرداخت در امانت" },
+            { key: "paid", label: "پرداخت ثبت‌شده" },
             { key: "in_progress", label: "در حال انجام" },
             { key: "completed", label: "تکمیل شده" },
           ].map(f => (

@@ -194,25 +194,27 @@ async function main() {
   console.log("\n🧭 BottomNav centering contract");
   const bottomNavSource = read("src/components/layout/BottomNav.tsx");
   check(
-    "Uses fixed + left-1/2 + -translate-x-1/2 centering pattern",
-    bottomNavSource.includes("fixed left-1/2") &&
-      bottomNavSource.includes("-translate-x-1/2"),
+    "Uses fixed inset-x-0 + flex justify-center (no 100vw, no translateX)",
+    bottomNavSource.includes("fixed inset-x-0") &&
+      bottomNavSource.includes("flex justify-center") &&
+      bottomNavSource.includes("px-2") &&
+      !bottomNavSource.includes("100vw") &&
+      !bottomNavSource.includes("left-1/2")
   );
   check(
-    "Width bounded: w-[calc(100vw-1rem)] max-w-[26rem] (416px)",
-    bottomNavSource.includes("w-[calc(100vw-1rem)]") &&
-      bottomNavSource.includes("max-w-[26rem]")
+    "Width bounded: inner w-full max-w-[26rem] (416px)",
+    bottomNavSource.includes("w-full max-w-[26rem]")
   );
   check(
     "Safe-area-aware bottom offset present",
     bottomNavSource.includes("env(safe-area-inset-bottom")
   );
 
-  // Real math: for every common phone width the bar is EXACTLY centered.
+  // Real math: equal px-2 gutters, inner cap 26rem, left === right.
   const widths = [320, 360, 375, 390, 412, 414, 430, 768];
   const centered = widths.every((vw) => {
     const navW = Math.min(vw - 16, 416);
-    const leftMargin = (vw - navW) / 2; // left-1/2 then -translate-x-1/2
+    const leftMargin = (vw - navW) / 2;
     const rightMargin = vw - leftMargin - navW;
     return Math.abs(leftMargin - rightMargin) < 0.001;
   });

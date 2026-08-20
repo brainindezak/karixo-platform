@@ -41,7 +41,7 @@ interface PaymentRecord {
 type StatusVariant = "default" | "success" | "warning" | "danger" | "info";
 const statusMap: Record<string, { label: string; variant: StatusVariant; icon: React.ReactNode }> = {
   paid: { label: "پرداخت شده", variant: "info", icon: <CheckCircle size={14} /> },
-  held_in_escrow: { label: "در صندوق امانت", variant: "warning", icon: <ShieldCheck size={14} /> },
+  held_in_escrow: { label: "پرداخت محافظت‌شده", variant: "warning", icon: <ShieldCheck size={14} /> },
   settled: { label: "تسویه شده", variant: "success", icon: <CheckCircle size={14} /> },
   refunded: { label: "بازگشت داده شد", variant: "danger", icon: <ArrowDownLeft size={14} /> },
   cancelled: { label: "لغو شده", variant: "danger", icon: <XCircle size={14} /> },
@@ -107,7 +107,7 @@ export default function ClientPaymentsPage() {
           </Link>
           <div className="flex items-center gap-2 font-bold text-sm text-white">
             <ShieldCheck size={16} className="text-emerald-400" />
-            <span>تاریخچه پرداخت‌ها و صندوق امانت</span>
+            <span>تاریخچه تراکنش‌ها</span>
           </div>
           <div className="w-16" />
         </div>
@@ -129,7 +129,7 @@ export default function ClientPaymentsPage() {
               <ShieldCheck size={18} />
             </div>
             <div className="text-lg font-black text-amber-400">{formatToman(activeEscrow)}</div>
-            <div className="text-[10px] text-zinc-400 mt-0.5">موجود در صندوق امانت کاریکسو</div>
+            <div className="text-[10px] text-zinc-400 mt-0.5">پرداخت محافظت‌شده در جریان</div>
           </div>
 
           <div className="bg-gradient-to-br from-emerald-950/30 to-zinc-900/80 border border-emerald-500/30 rounded-2xl p-4 card-lift">
@@ -145,7 +145,7 @@ export default function ClientPaymentsPage() {
         <Tabs
           tabs={[
             { id: "all", label: "همه تراکنش‌ها", count: payments.length },
-            { id: "held_in_escrow", label: "در صندوق امانت" },
+            { id: "held_in_escrow", label: "پرداخت محافظت‌شده" },
             { id: "settled", label: "تسویه شده با متخصص" },
             { id: "refunded", label: "بازگشت داده شده" },
           ]}

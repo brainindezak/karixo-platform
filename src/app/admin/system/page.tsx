@@ -24,7 +24,7 @@ const serviceMeta: Record<string, { label: string; icon: React.ReactNode }> = {
   api: { label: "وب‌سرویس و هسته Next.js", icon: <Activity size={20} /> },
   database: { label: "پایگاه داده PostgreSQL", icon: <Database size={20} /> },
   auth: { label: "احراز هویت و امنیت Session", icon: <ShieldCheck size={20} /> },
-  payment: { label: "درگاه پرداخت شاپرک و اسکرو", icon: <CreditCard size={20} /> },
+  payment: { label: "درگاه پرداخت شاپرک", icon: <CreditCard size={20} /> },
   chat: { label: "پیام‌رسان امن کاریکسو", icon: <MessageSquare size={20} /> },
   storage: { label: "ذخیره‌سازی ابری فایل‌ها", icon: <HardDrive size={20} /> },
 };

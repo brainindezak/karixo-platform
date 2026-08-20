@@ -8,8 +8,8 @@
 - 👥 **Multi-Role:** Client, Specialist, Moderator, Support Agent, Financial Manager, Admin, Super Admin.
 - 🔐 **OTP Authentication:** Phone-based auth with Iranian mobile validation.
 - 📋 **Request/Offer Marketplace:** Clients create requests, specialists submit offers.
-- 💰 **Escrow Payment System:** Secure pre-payment held until service completion.
-- 🔒 **Contact Protection:** Phone numbers locked until payment confirmed.
+- 💰 **Protected Payment:** Gateway-tracked payments, policy-based fees, refunds, disputes and settlement — KARIXO is not a custodial wallet.
+- 🔒 **Contact Protection:** Direct contact unlocks according to contract and service policy, not payment alone.
 - ⚖️ **Dynamic Commission Engine:** Fully configurable rates per category/specialist.
 - 💬 **Real-time Chat:** Client ↔ Specialist messaging with unread counts.
 - ⭐ **Reviews & Ratings:** 5-star system with reputation tracking.
@@ -40,7 +40,7 @@ src/
 │   ├── services/          # API abstraction layer
 │   │   ├── apiService.ts        # HTTP client
 │   │   ├── authService.ts       # Auth + RBAC
-│   │   ├── paymentService.ts    # Escrow + commission engine
+│   │   ├── paymentService.ts    # Payment + commission engine
 │   │   ├── storageService.ts    # File uploads
 │   │   ├── notificationService.ts
 │   │   ├── analyticsService.ts
@@ -95,7 +95,7 @@ Copy `.env.example` to `.env` and configure:
 ## 💰 Payment Rules (All Configurable)
 
 - Default commission: **10%** (editable via admin panel)
-- Pre-payment: **100%** (held in escrow)
+- Payment mode: **policy-based** (full / milestone / post-completion)
 - Min transaction: **50,000 toman**
 - Max transaction: **100,000,000 toman**
 - Settlement delay: **24 hours**

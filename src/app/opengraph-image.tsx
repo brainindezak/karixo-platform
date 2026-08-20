@@ -65,7 +65,7 @@ export default async function OpenGraphImage() {
             marginBottom: "40px",
           }}
         >
-          ارتباط امن کارفرمایان با متخصصین احراز هویت شده با تضمین ۱۰۰٪ صندوق امانت مالی
+          ارتباط امن کارفرمایان با متخصصین احراز هویت شده؛ پرداخت و تسویه شفاف و قابل پیگیری
         </div>
 
         <div
@@ -79,7 +79,7 @@ export default async function OpenGraphImage() {
         >
           <span>✓ پوشش ۲۵ دسته‌بندی تخصصی</span>
           <span>•</span>
-          <span>✓ صندوق امانت مالی Escrow</span>
+          <span>✓ پرداخت محافظت‌شده</span>
           <span>•</span>
           <span>✓ ۳۱ استان کشور</span>
         </div>

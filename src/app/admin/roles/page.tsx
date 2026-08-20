@@ -36,7 +36,7 @@ interface PermissionItem {
 const moduleLabels: Record<string, string> = {
   users: "کاربران",
   specialists: "متخصصین",
-  finance: "مالی و اسکرو",
+  finance: "مالی و تسویه",
   requests: "درخواست‌ها",
   support: "پشتیبانی",
   system: "سیستم",

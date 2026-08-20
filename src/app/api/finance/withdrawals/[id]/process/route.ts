@@ -6,6 +6,8 @@ import { requireStaffAccess } from "../../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
+import { writeFinancialAudit } from "@/services/finance/ledger-service";
+import { toMinorAllowZero } from "@/core/finance/money";
 import { isUuid } from "@/core/validation/identifiers";
 
 // ─── WITHDRAWAL PROCESSING (STAFF) ─────────────────────────────────────────
@@ -107,7 +109,7 @@ export async function POST(
         );
       case "wallet_error":
         return NextResponse.json(
-          { error: "WALLET_ERROR", message: "خطا در بازگشت وجه به کیف پول" },
+          { error: "WALLET_ERROR", message: "خطا در بازگشت مبلغ به حسابداری تسویه" },
           { status: 500 }
         );
       case "ok": {
@@ -125,7 +127,7 @@ export async function POST(
           body:
             action === "approve"
               ? `مبلغ ${amount.toLocaleString("fa-IR")} تومان به حساب بانکی شما واریز شد`
-              : `مبلغ ${amount.toLocaleString("fa-IR")} تومان به کیف پول شما بازگشت`,
+              : `مبلغ ${amount.toLocaleString("fa-IR")} تومان به مبالغ تسویه‌شده بازگشت`,
           link: "/specialist/earnings",
         });
 
@@ -141,12 +143,22 @@ export async function POST(
           },
         });
 
+        await writeFinancialAudit({
+          actorId: staff.ctx.user.id,
+          actorRole: staff.ctx.user.role,
+          action: action === "approve" ? "withdrawal_approved" : "withdrawal_rejected",
+          entityType: "settlement",
+          entityId: result.settlement.id,
+          amountMinor: toMinorAllowZero(amount),
+          metadata: { specialistId: result.profile.id },
+        });
+
         return NextResponse.json({
           success: true,
           message:
             action === "approve"
               ? "برداشت تایید و پرداخت شد"
-              : "درخواست برداشت رد شد و مبلغ به کیف پول بازگشت",
+              : "درخواست برداشت رد شد و مبلغ به حسابداری تسویه بازگشت",
           data: {
             id: result.settlement.id,
             status: action === "approve" ? "completed" : "failed",

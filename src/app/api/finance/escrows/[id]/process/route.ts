@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { escrows, requests, specialistProfiles, users, transactions } from "@/db/schema";
+import { escrows, requests, specialistProfiles, users, transactions, disputes } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
+import { writeFinancialAudit } from "@/services/finance/ledger-service";
+import { toMinorAllowZero } from "@/core/finance/money";
 import { isUuid } from "@/core/validation/identifiers";
 
 // ─── ESCROW SETTLEMENT PROCESSING (STAFF) ──────────────────────────────────
@@ -45,6 +47,23 @@ export async function POST(
         .limit(1);
       if (!escrow) return { kind: "not_found" as const };
 
+      if (action === "approve" && escrow.status === "settled") {
+        const [settledProfile] = await tx
+          .select({ userId: specialistProfiles.userId })
+          .from(specialistProfiles)
+          .where(eq(specialistProfiles.id, escrow.specialistId))
+          .limit(1);
+        if (!settledProfile) return { kind: "specialist_not_found" as const };
+        return {
+          kind: "ok" as const,
+          action,
+          amount: Number(escrow.settlementAmount),
+          specialistUserId: settledProfile.userId,
+          requestId: escrow.requestId,
+          ledgerId: null,
+        };
+      }
+
       if (escrow.status !== "release_requested" && escrow.status !== "service_completed") {
         return { kind: "state_conflict" as const };
       }
@@ -68,6 +87,24 @@ export async function POST(
       const settlementAmount = Number(escrow.settlementAmount);
 
       if (action === "approve") {
+        const [openDispute] = await tx
+          .select({ id: disputes.id })
+          .from(disputes)
+          .where(
+            and(
+              eq(disputes.requestId, escrow.requestId),
+              inArray(disputes.status, [
+                "opened",
+                "under_review",
+                "waiting_evidence",
+                "evidence_requested",
+                "decision_pending",
+              ])
+            )
+          )
+          .limit(1);
+        if (openDispute) return { kind: "disputed" as const };
+
         await tx
           .update(escrows)
           .set({ status: "settled", releasedAt: now, updatedAt: now })
@@ -98,7 +135,7 @@ export async function POST(
             method: "manual_settlement",
             status: "settled",
             settledAt: now,
-            description: "تسویه پروژه از صندوق امانت",
+            description: "تسویه پروژه طبق سیاست قرارداد",
           })
           .returning();
 
@@ -137,7 +174,7 @@ export async function POST(
       case "not_found":
       case "specialist_not_found":
         return NextResponse.json(
-          { error: "NOT_FOUND", message: "صندوق امانت یافت نشد" },
+          { error: "NOT_FOUND", message: "پرونده پرداخت یافت نشد" },
           { status: 404 }
         );
       case "request_not_found":
@@ -145,14 +182,19 @@ export async function POST(
           { error: "NOT_FOUND", message: "درخواست مرتبط یافت نشد" },
           { status: 404 }
         );
+      case "disputed":
+        return NextResponse.json(
+          { error: "DISPUTE_HOLD", message: "تا تعیین تکلیف اختلاف، تسویه متوقف است" },
+          { status: 409 }
+        );
       case "state_conflict":
         return NextResponse.json(
-          { error: "STATE_CONFLICT", message: "وضعیت صندوق امانت اجازه پردازش را نمی‌دهد" },
+          { error: "STATE_CONFLICT", message: "وضعیت پرداخت محافظت‌شده اجازه پردازش را نمی‌دهد" },
           { status: 409 }
         );
       case "wallet_error":
         return NextResponse.json(
-          { error: "WALLET_ERROR", message: "خطا در آزادسازی وجه" },
+          { error: "WALLET_ERROR", message: "خطا در ثبت تسویه" },
           { status: 500 }
         );
       case "ok": {
@@ -168,7 +210,7 @@ export async function POST(
           title: action === "approve" ? "تسویه پروژه انجام شد" : "درخواست تسویه رد شد",
           body:
             action === "approve"
-              ? `مبلغ ${result.amount.toLocaleString("fa-IR")} تومان به کیف پول شما آزاد شد`
+              ? `مبلغ ${result.amount.toLocaleString("fa-IR")} تومان به‌عنوان مبلغ تسویه‌شده ثبت شد`
               : "درخواست تسویه بررسی شد و به حالت تکمیل‌شده بازگشت",
           link: "/specialist/earnings",
         });
@@ -187,11 +229,21 @@ export async function POST(
           },
         });
 
+        await writeFinancialAudit({
+          actorId: staff.ctx.user.id,
+          actorRole: staff.ctx.user.role,
+          action: action === "approve" ? "escrow_settled" : "escrow_release_rejected",
+          entityType: "escrow",
+          entityId: id,
+          amountMinor: toMinorAllowZero(result.amount),
+          metadata: { requestId: result.requestId, ledgerId: result.ledgerId },
+        });
+
         return NextResponse.json({
           success: true,
           message:
             action === "approve"
-              ? "تسویه انجام شد و وجه به کیف پول متخصص آزاد شد"
+              ? "تسویه انجام شد و مبلغ خالص متخصص ثبت شد"
               : "درخواست تسویه رد شد",
           data: {
             escrowId: id,

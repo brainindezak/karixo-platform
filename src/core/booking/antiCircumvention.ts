@@ -1,7 +1,18 @@
 // ─── MARKETPLACE ANTI CIRCUMVENTION PROTECTION — PHASE 3 ─────────────────
 // Detects sensitive info sharing before contract/payment: phone, email, links, Telegram, Instagram, direct address.
 
-export type DetectedType = "phone" | "mobile" | "email" | "url" | "telegram" | "instagram" | "address" | "none";
+export type DetectedType =
+  | "phone"
+  | "mobile"
+  | "email"
+  | "url"
+  | "telegram"
+  | "instagram"
+  | "whatsapp"
+  | "card"
+  | "iban"
+  | "address"
+  | "none";
 
 export interface DetectionResult {
   detected: boolean;
@@ -21,6 +32,9 @@ const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const URL_REGEX = /(https?:\/\/[^\s]+|www\.[^\s]+|[a-zA-Z0-9-]+\.(com|ir|net|org|co|app|io)[^\s]*)/gi;
 const TELEGRAM_REGEX = /(?:t\.me\/|@|telegram\.me\/)([a-zA-Z0-9_]{5,}|[a-zA-Z0-9_]+)/gi;
 const INSTAGRAM_REGEX = /(?:instagram\.com\/|@)([a-zA-Z0-9_.]{3,})/gi;
+const WHATSAPP_REGEX = /(?:wa\.me\/|whatsapp|واتساپ|واتس‌اپ)/gi;
+const CARD_REGEX = /\b(?:\d[ -]?){15,16}\d\b/g;
+const IBAN_REGEX = /\bIR[0-9]{24}\b/gi;
 
 // Tehran address patterns: خیابان, کوچه, پلاک, etc — but we should be careful not to flag normal addresses
 const ADDRESS_KEYWORDS = ["پلاک", "واحد", "طبقه"];
@@ -92,6 +106,48 @@ export function detectCircumvention(content: string, isBeforeContract: boolean =
         value: external[0],
         riskLevel: "MEDIUM",
         messageFa: "لینک خارجی شناسایی شد — برای امنیت معامله، لطفاً ارتباط و پرداخت را داخل KARIXO انجام دهید.",
+        shouldFlag: true,
+        shouldWarn: true,
+        shouldBlock: false,
+      };
+    }
+  }
+
+  if (isBeforeContract && (WHATSAPP_REGEX.test(trimmed) || trimmed.includes("واتساپ"))) {
+    return {
+      detected: true,
+      type: "whatsapp",
+      value: "whatsapp",
+      riskLevel: "HIGH",
+      messageFa: "شناسه واتساپ شناسایی شد — لطفاً ارتباط را داخل KARIXO نگه دارید.",
+      shouldFlag: true,
+      shouldWarn: true,
+      shouldBlock: false,
+    };
+  }
+
+  if (isBeforeContract && IBAN_REGEX.test(trimmed)) {
+    return {
+      detected: true,
+      type: "iban",
+      value: "iban",
+      riskLevel: "HIGH",
+      messageFa: "شماره شبا شناسایی شد — پرداخت مستقیم خارج از پلتفرم مجاز نیست.",
+      shouldFlag: true,
+      shouldWarn: true,
+      shouldBlock: false,
+    };
+  }
+
+  if (isBeforeContract) {
+    const cards = trimmed.match(CARD_REGEX);
+    if (cards && cards.some((c) => c.replace(/\D/g, "").length >= 16)) {
+      return {
+        detected: true,
+        type: "card",
+        value: "card",
+        riskLevel: "HIGH",
+        messageFa: "شماره کارت شناسایی شد — لطفاً پرداخت را فقط از درگاه KARIXO انجام دهید.",
         shouldFlag: true,
         shouldWarn: true,
         shouldBlock: false,

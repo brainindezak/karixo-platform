@@ -11,9 +11,9 @@ const ESCROW_STEPS: { key: EscrowStatus; label: string }[] = [
   { key: "created", label: "ایجاد" },
   { key: "payment_pending", label: "انتظار پرداخت" },
   { key: "paid", label: "پرداخت" },
-  { key: "held_in_escrow", label: "صندوق امانت" },
+  { key: "held_in_escrow", label: "پرداخت محافظت‌شده" },
   { key: "service_completed", label: "تکمیل خدمات" },
-  { key: "release_requested", label: "درخواست آزادسازی" },
+  { key: "release_requested", label: "درخواست تسویه" },
   { key: "settled", label: "تسویه" },
 ];
 
@@ -62,7 +62,7 @@ export function EscrowTracker({ requestId }: { requestId: string }) {
       <div className="flex items-center justify-between mb-5">
         <div className="flex items-center gap-2">
           <ShieldCheck size={18} className="text-success" />
-          <h3 className="font-bold">صندوق امانت</h3>
+          <h3 className="font-bold">پرداخت محافظت‌شده</h3>
         </div>
         <Badge variant={isTerminal ? "default" : "success"} size="sm">
           {getEscrowStatusLabel(escrow.status)}
@@ -124,7 +124,7 @@ export function EscrowTracker({ requestId }: { requestId: string }) {
 
       {checked && (
         <p className="text-[10px] text-text-faint mt-4 leading-relaxed">
-          مبلغ تا زمان تایید تکمیل خدمات، نزد کاریکسو امانت است و به متخصص پرداخت نمی‌شود.
+          پرداخت ثبت‌شده است. تسویه متخصص جدا از پرداخت و طبق سیاست قرارداد انجام می‌شود.
         </p>
       )}
     </div>

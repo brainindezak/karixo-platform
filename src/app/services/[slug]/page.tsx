@@ -40,8 +40,8 @@ export async function generateMetadata({
 
   const allSpecialties = category.subcategories.flatMap((s) => s.specialties);
   const sampleSpecialties = allSpecialties.slice(0, 6).map((s) => s.name).join("، ");
-  const title = `خدمات ${category.name} | سفارش آنلاین با ضمانت اسکرو کاریکسو`;
-  const description = `لیست کامل خدمات ${category.name} در کاریکسو شامل ${sampleSpecialties} و ${allSpecialties.length} خدمت تخصصی دیگر با ضمانت ۱۰۰٪ بازگشت وجه و متخصصین تایید شده در سراسر کشور.`;
+  const title = `خدمات ${category.name} | سفارش آنلاین با پرداخت محافظت‌شده کاریکسو`;
+  const description = `لیست کامل خدمات ${category.name} در کاریکسو شامل ${sampleSpecialties} و ${allSpecialties.length} خدمت تخصصی دیگر با قرارداد شفاف، پرداخت قابل پیگیری و متخصصین تایید شده در سراسر کشور.`;
   const url = `${baseUrl}/services/${category.slug}`;
 
   return {
@@ -272,7 +272,7 @@ export default async function ServiceCategoryPage({
                       <div className="mt-3 pt-2.5 border-t border-zinc-900 flex items-center justify-between text-[11px]">
                         <span className="text-emerald-400 flex items-center gap-1">
                           <CheckCircle2 size={12} />
-                          تضمین اسکرو
+                          پرداخت محافظت‌شده
                         </span>
                         <span className="text-blue-400 font-bold group-hover:underline">سفارش آنی</span>
                       </div>

@@ -174,7 +174,7 @@ export default function SpecialistBankCardsPage() {
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <Link href="/specialist/earnings" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
             <ArrowRight size={16} />
-            <span>بازگشت به کیف پول</span>
+            <span>بازگشت به تراکنش‌ها و تسویه</span>
           </Link>
           <div className="flex items-center gap-2 font-bold text-sm text-white">
             <Landmark size={16} className="text-emerald-400" />
@@ -190,7 +190,7 @@ export default function SpecialistBankCardsPage() {
           <div className="flex items-start gap-3.5">
             <ShieldCheck size={20} className="text-blue-400 shrink-0 mt-0.5" />
             <div className="text-xs text-zinc-300 leading-relaxed">
-              <p className="font-bold text-white mb-1">تسویه آنی پایا و ساتنا:</p>
+              <p className="font-bold text-white mb-1">واریز به شبا طبق بررسی مالی:</p>
               <p>
                 کارت‌های شما پس از ثبت، توسط الگوریتم‌های بانکی شاپرک (Luhn و شماره شبا) اعتبارسنجی می‌شوند. برای امنیت اطلاعات، شماره کامل کارت ذخیره نمی‌شود و تسویه‌ها به صورت مستقیم به شماره شبای شما واریز می‌گردد.
               </p>

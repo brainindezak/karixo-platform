@@ -7,7 +7,9 @@ import {
   reviews,
   specialistPortfolio,
   verificationDocuments,
+  serviceBookingConfigs,
 } from "@/db/schema";
+import { publicCapabilitySummary } from "@/core/specialist/deliveryCapabilities";
 
 // ─── KARIXO PUBLIC SPECIALIST PROFILE ──────────────────────────────────────
 // Professional marketplace profile for a specialist. Public data only:
@@ -79,6 +81,17 @@ export async function GET(
     .limit(20);
 
   // Approved certification count (public trust signal).
+  const capabilityRows = await db
+    .select({
+      deliveryModes: serviceBookingConfigs.deliveryModes,
+      requiresVisit: serviceBookingConfigs.requiresVisit,
+      acceptsUrgent: serviceBookingConfigs.acceptsUrgent,
+      isActive: serviceBookingConfigs.isActive,
+    })
+    .from(serviceBookingConfigs)
+    .where(eq(serviceBookingConfigs.specialistId, id));
+  const delivery = publicCapabilitySummary(capabilityRows);
+
   const [certCount] = await db
     .select({ value: sql<number>`count(*)` })
     .from(verificationDocuments)
