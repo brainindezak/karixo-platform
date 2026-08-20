@@ -20,6 +20,7 @@ import {
   clientProfiles,
   specialistProfiles,
   feePolicies,
+  serviceOrders,
 } from "@/db/schema";
 import type { CallerUser } from "./slice";
 import { createNotification } from "./notify";
@@ -113,15 +114,16 @@ export async function createPaymentForRequest(
 
   // Server-derived amount — never trust a client amount. The policy is loaded
   // from the immutable versioned table; no fee is calculated from request data.
-  const amount = Number(offer.price);
+  const [order] = await db.select().from(serviceOrders).where(eq(serviceOrders.offerId, offer.id)).limit(1);
+  const [feePolicy] = await db.select().from(feePolicies).where(eq(feePolicies.version, order?.feePolicyVersion ?? 1)).limit(1);
+  if (!order || !feePolicy) {
+    return { ok: false, status: 409, error: "SERVICE_ORDER_REQUIRED", message: "قرارداد مالی این پیشنهاد آماده نیست" };
+  }
+  const amount = Number(order.amountMinor);
   if (!Number.isSafeInteger(amount) || amount <= 0) {
     return { ok: false, status: 422, error: "INVALID_CONTRACT_AMOUNT", message: "مبلغ قرارداد معتبر نیست" };
   }
-  const [feePolicy] = await db.select().from(feePolicies).where(eq(feePolicies.version, 1)).limit(1);
-  if (!feePolicy) {
-    return { ok: false, status: 503, error: "FEE_POLICY_UNAVAILABLE", message: "سیاست کارمزد در دسترس نیست" };
-  }
-  const fee = calculateFees(BigInt(amount), {
+  const fee = calculateFees(order.amountMinor, {
     version: feePolicy.version, currency: feePolicy.currency,
     customerRateMinor: BigInt(0), specialistRateMinor: BigInt(0),
     platformRateBps: feePolicy.specialistRateBps,
