@@ -22,6 +22,7 @@ import {
   feePolicies,
   serviceOrders,
   transactionEntries,
+  paymentAttempts,
 } from "@/db/schema";
 import type { CallerUser } from "./slice";
 import { createNotification } from "./notify";
@@ -69,11 +70,20 @@ export const COMMISSION_RATE = 0.1;
  */
 export async function createPaymentForRequest(
   callerUser: CallerUser,
-  requestId: string
+  requestId: string,
+  idempotencyKey: string
 ): Promise<
   | { ok: true; payment: PaymentOutput; gatewayUrl: string }
   | { ok: false; status: number; error: string; message: string }
 > {
+  if (!idempotencyKey || idempotencyKey.length > 255) {
+    return { ok: false, status: 400, error: "IDEMPOTENCY_KEY_REQUIRED", message: "شناسه یکتای پرداخت الزامی است" };
+  }
+  const [existingAttempt] = await db.select().from(paymentAttempts).where(eq(paymentAttempts.idempotencyKey, idempotencyKey)).limit(1);
+  if (existingAttempt) {
+    const [existingPayment] = await db.select().from(payments).where(eq(payments.id, existingAttempt.paymentId)).limit(1);
+    if (existingPayment) return { ok: true, payment: serializePayment(existingPayment), gatewayUrl: `/payment-gateway?txn=${existingPayment.id}` };
+  }
   const [request] = await db
     .select()
     .from(requests)
@@ -150,6 +160,10 @@ export async function createPaymentForRequest(
         status: "created",
       })
       .returning();
+    await db.insert(paymentAttempts).values({
+      paymentId: payment.id, idempotencyKey, provider: process.env.PAYMENT_GATEWAY || "configured",
+      amountMinor: BigInt(amount), currency: feePolicy.currency, status: "created",
+    });
 
     return {
       ok: true,

@@ -9,11 +9,11 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const paymentId = String(body.transactionId ?? body.paymentId ?? "");
-    const gatewayRef = String(body.gatewayRef ?? `GW_${Date.now()}`);
+    const gatewayRef = String(body.gatewayRef ?? "");
 
-    if (!paymentId) {
+    if (!paymentId || !gatewayRef) {
       return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "شناسه تراکنش الزامی است" },
+        { error: "VALIDATION_ERROR", message: "شناسه تراکنش و ارجاع درگاه الزامی است" },
         { status: 400 }
       );
     }

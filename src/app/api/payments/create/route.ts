@@ -9,6 +9,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const requestId = String(body.requestId ?? "");
+    const idempotencyKey = req.headers.get("idempotency-key") || String(body.idempotencyKey ?? "");
 
     if (!requestId) {
       return NextResponse.json(
@@ -19,7 +20,7 @@ export async function POST(req: NextRequest) {
 
     // Amount is NEVER accepted from the client — the server derives it from
     // the persisted accepted offer.
-    const result = await createPaymentForRequest(auth.callerUser, requestId);
+    const result = await createPaymentForRequest(auth.callerUser, requestId, idempotencyKey);
     if (!result.ok) {
       return NextResponse.json(
         { error: result.error, message: result.message },
