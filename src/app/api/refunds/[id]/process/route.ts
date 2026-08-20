@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { refunds, escrows, payments, specialistProfiles } from "@/db/schema";
+import { refunds, escrows, payments, specialistProfiles, transactions, transactionEntries } from "@/db/schema";
 import { requireStaffAccess } from "../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../_lib/notify";
@@ -82,11 +82,20 @@ export async function POST(
           .where(eq(specialistProfiles.id, escrow.specialistId))
           .limit(1);
         if (!profile) return { kind: "specialist_not_found" as const };
+        const refundAmount = Number(refund.amount);
+        const heldAmount = Number(escrow.settlementAmount);
+        if (!Number.isSafeInteger(refundAmount) || refundAmount <= 0 || refundAmount > heldAmount) {
+          return { kind: "refund_exceeds_paid" as const };
+        }
+        const [paymentTransaction] = await tx.select({ id: transactions.id }).from(transactions).where(eq(transactions.id, escrow.transactionId)).limit(1);
+        if (!paymentTransaction) return { kind: "transaction_not_found" as const };
 
+        // Remove only the approved refund amount; partial refunds cannot consume
+        // the entire payable amount by accident.
         // Remove the locked funds (escrow → customer) via the wallet service.
         const wallet = await walletService.refund(
           profile.userId,
-          Number(escrow.settlementAmount),
+          refundAmount,
           tx as never
         );
         if (!wallet) return { kind: "wallet_error" as const };
@@ -100,6 +109,12 @@ export async function POST(
           .update(payments)
           .set({ status: "refunded", updatedAt: now })
           .where(eq(payments.id, refund.paymentId ?? ""));
+        await tx.insert(transactionEntries).values({
+          transactionId: paymentTransaction.id, serviceOrderId: null, actorId: staff.ctx.user.id,
+          entryType: "reversal", amountMinor: BigInt(refundAmount), currency: "IRR",
+          direction: "out", reference: `refund:${refund.id}:completed`, status: "posted",
+          metadata: { refundId: refund.id, partial: refundAmount < heldAmount },
+        });
 
         await tx
           .update(refunds)
@@ -163,6 +178,9 @@ export async function POST(
           { error: "ESCROW_NOT_REFUNDABLE", message: "صندوق امانت این درخواست قابل بازگشت نیست" },
           { status: 409 }
         );
+      case "refund_exceeds_paid":
+        return NextResponse.json({ error: "REFUND_EXCEEDS_PAID", message: "مبلغ بازپرداخت از مبلغ قابل بازپرداخت بیشتر است" }, { status: 409 });
+      case "transaction_not_found":
       case "specialist_not_found":
       case "wallet_error":
         return NextResponse.json(
