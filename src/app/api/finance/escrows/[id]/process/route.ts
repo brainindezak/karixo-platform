@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { escrows, requests, specialistProfiles, users, transactions } from "@/db/schema";
+import { escrows, requests, specialistProfiles, users, transactions, transactionEntries } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../../_lib/notify";
@@ -101,6 +101,12 @@ export async function POST(
             description: "تسویه پروژه از صندوق امانت",
           })
           .returning();
+        await tx.insert(transactionEntries).values({
+          transactionId: ledger.id, actorId: staff.ctx.user.id, entryType: "settlement_completed",
+          amountMinor: BigInt(Math.trunc(settlementAmount)), currency: "IRR", direction: "out",
+          reference: `settlement:${escrow.id}:completed`, providerReference: null,
+          status: "posted", metadata: { escrowId: escrow.id, requestId: escrow.requestId },
+        });
 
         return {
           kind: "ok" as const,
