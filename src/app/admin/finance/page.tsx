@@ -207,7 +207,7 @@ export default function AdminFinancePage() {
                 { label: "در انتظار تسویه", value: formatToman(data.summary.escrowHeldAmount), hint: `${data.summary.escrowHeldCount.toLocaleString("fa-IR")} پروژه فعال`, icon: <ShieldCheck size={20} />, color: "text-amber-400" },
                 { label: "برداشت متخصصان", value: formatToman(data.summary.withdrawnAmount), hint: `${data.summary.pendingWithdrawals.toLocaleString("fa-IR")} در انتظار`, icon: <Wallet size={20} />, color: "text-cyan-400" },
                 { label: "بازگشت وجه", value: formatToman(data.summary.refundedAmount), hint: `${data.summary.activeRefunds.toLocaleString("fa-IR")} درخواست فعال`, icon: <RotateCcw size={20} />, color: "text-red-400" },
-                { label: "تسویه صندوق‌ها", value: formatToman(data.summary.escrowSettledAmount), hint: "آزادسازی‌شده", icon: <CheckCircle size={20} />, color: "text-emerald-400" },
+                { label: "مبالغ تسویه‌شده", value: formatToman(data.summary.escrowSettledAmount), hint: "تسویه ثبت‌شده", icon: <CheckCircle size={20} />, color: "text-emerald-400" },
               ].map((s, i) => (
                 <div key={i} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 card-lift">
                   <div className={`${s.color} mb-2`}>{s.icon}</div>

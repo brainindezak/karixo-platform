@@ -102,7 +102,7 @@ export default function AdminSettingsPage() {
         <Tabs
           tabs={[
             { id: "general", label: "عمومی", icon: <Settings size={14} /> },
-            { id: "financial", label: "مالی و اسکرو", icon: <DollarSign size={14} /> },
+            { id: "financial", label: "مالی و تسویه", icon: <DollarSign size={14} /> },
             { id: "features", label: "قابلیت‌ها و هوش مصنوعی", icon: <ToggleLeft size={14} /> },
             { id: "security", label: "امنیت و نشست‌ها", icon: <Shield size={14} /> },
           ]}
@@ -163,7 +163,7 @@ export default function AdminSettingsPage() {
           {activeTab === "financial" && (
             <div className="space-y-4 pt-4">
               <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4">
-                <h3 className="font-bold text-sm text-white mb-2">قوانین کمیسیون و صندوق امانت</h3>
+                <h3 className="font-bold text-sm text-white mb-2">قوانین کمیسیون و پرداخت</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <Input
                     label="درصد کمیسیون پیش‌فرض پلتفرم (%)"
@@ -174,11 +174,11 @@ export default function AdminSettingsPage() {
                     className="bg-zinc-950"
                   />
                   <Input
-                    label="درصد پیش‌پرداخت امانی در صندوق (%)"
+                    label="درصد پیش‌پرداخت پیش‌فرض سیاست خدمت (%)"
                     type="number"
                     value={financial.prePaymentPercent}
                     onChange={(e) => setFinancial({ ...financial, prePaymentPercent: Number(e.target.value) })}
-                    hint="۱۰۰٪ وجه تا تایید رضایت در امانت قفل می‌ماند"
+                    hint="سیاست پرداخت هر خدمت می‌تواند کامل، مرحله‌ای یا پس از اتمام باشد"
                     className="bg-zinc-950"
                   />
                 </div>

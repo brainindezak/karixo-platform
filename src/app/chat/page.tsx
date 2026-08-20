@@ -440,7 +440,7 @@ export default function ChatWorkspace() {
                     <div className="font-bold text-sm text-white">{activeConv.participantName}</div>
                     <div className="text-[11px] text-zinc-400 flex items-center gap-1.5">
                       <span>{activeConv.participantRole === "specialist" ? "متخصص تایید شده" : "کارفرما"}</span>
-                      <span className="text-emerald-400 font-bold">• پوشش اسکرو</span>
+                      <span className="text-emerald-400 font-bold">• پرداخت محافظت‌شده</span>
                     </div>
                   </div>
                 </div>
@@ -658,7 +658,7 @@ export default function ChatWorkspace() {
               <div>
                 <div className="font-bold text-white text-base">اطلاعات تماس هنوز آزاد نشده است</div>
                 <p className="text-xs text-zinc-400 leading-relaxed mt-2">
-                  برای امنیت مالی و تضمین کیفیت کاریکسو، اطلاعات تماس مستقیم پس از تایید و واریز وجه در صندوق امانت آزاد خواهد شد.
+                  اطلاعات تماس مستقیم فقط وقتی آزاد می‌شود که قرارداد، سیاست پرداخت و سیاست خدمت اجازه بدهند. پرداخت به‌تنهایی بلیت خرید تماس نیست.
                 </p>
               </div>
               <Button variant="outline" className="w-full border-zinc-800 text-xs rounded-xl" onClick={() => setCallOpen(false)}>

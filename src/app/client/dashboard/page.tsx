@@ -172,7 +172,7 @@ export default function ClientDashboard() {
                 سلام، {firstName} گرامی 👋
               </h1>
               <p className="text-xs sm:text-sm text-zinc-400 mt-1">
-                سفارش‌های خود را پیگیری کنید، متخصصان برتر را انتخاب کنید و پروژه‌ها را با ضمانت امانت مالی انجام دهید.
+                سفارش‌های خود را پیگیری کنید، متخصصان برتر را انتخاب کنید و وضعیت مالی معامله را شفاف دنبال کنید.
               </p>
             </div>
 
@@ -206,8 +206,8 @@ export default function ClientDashboard() {
             </Link>
             <Link href="/client/trust" onClick={playClickTick} className="bg-zinc-950/60 border border-zinc-800/80 rounded-2xl p-4 text-center hover:border-blue-500/40 transition-all card-lift">
               <ShieldCheck size={18} className="mx-auto text-emerald-400 mb-1.5" />
-              <div className="text-xs font-bold text-white">صندوق امانت امن</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">ضمانت ۱۰۰٪ اسکرو</div>
+              <div className="text-xs font-bold text-white">اعتماد و شفافیت</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">پیگیری قرارداد و پرداخت</div>
             </Link>
             <Link href="/client/favorites" onClick={playClickTick} className="bg-zinc-950/60 border border-zinc-800/80 rounded-2xl p-4 text-center hover:border-blue-500/40 transition-all card-lift">
               <Star size={18} className="mx-auto text-amber-400 mb-1.5" />

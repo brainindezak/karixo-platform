@@ -110,7 +110,7 @@ function PaymentFlow() {
           <>
             {/* Steps indicator */}
             <div className="flex items-center justify-center gap-2 mb-8">
-              {["بررسی فاکتور", "پرداخت درگاه", "آزادسازی تماس"].map((s, i) => (
+              {["بررسی فاکتور", "پرداخت درگاه", "پیگیری معامله"].map((s, i) => (
                 <div key={s} className="flex items-center gap-2">
                   <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${i === 0 ? "bg-blue-600 text-white" : "bg-zinc-800 text-zinc-400"}`}>
                     {(i + 1).toLocaleString("fa-IR")}
@@ -183,7 +183,7 @@ function PaymentFlow() {
 
             <Button size="lg" className="w-full cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl py-4 shadow-xl shadow-blue-600/30 text-sm" onClick={handlePay} loading={processing}>
               <CreditCard size={18} className="ml-2" />
-              ورود به درگاه پرداخت و امانت وجه ({formatToman(amount)})
+              ورود به درگاه پرداخت معتبر ({formatToman(amount)})
             </Button>
           </>
         )}
@@ -218,7 +218,7 @@ function PaymentFlow() {
 
             <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-4 mb-6 text-xs text-emerald-400 flex items-center justify-center gap-2">
               <ShieldCheck size={16} />
-              <span>اطلاعات تماس مستقیم متخصص هم‌اکنون در پنل شما آزاد شد</span>
+              <span>پرداخت ثبت شد. دسترسی تماس طبق سیاست قرارداد این خدمت تعیین می‌شود.</span>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

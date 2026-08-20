@@ -74,7 +74,7 @@ export default function ServicesListPage() {
                 دایرکتوری خدمات <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-white">کاریکسو</span>
               </h1>
               <p className="text-sm sm:text-base text-zinc-400 max-w-2xl leading-relaxed">
-                تمام خدمات تخصصی مورد نیاز برای ساختمان، تاسیسات، خودرو، دیجیتال، زیبایی، آموزش و امور حقوقی با گارانتی ۱۰۰٪ بازگشت وجه در صندوق امانت.
+                تمام خدمات تخصصی مورد نیاز برای ساختمان، تاسیسات، خودرو، دیجیتال، زیبایی، آموزش و امور حقوقی با قرارداد شفاف و پرداخت قابل پیگیری.
               </p>
             </div>
 
@@ -246,7 +246,7 @@ export default function ServicesListPage() {
                   <div className="pt-3 border-t border-zinc-800/60 flex items-center justify-between text-xs">
                     <span className="text-emerald-400 flex items-center gap-1 text-[11px]">
                       <ShieldCheck size={13} />
-                      پوشش بیمه و ضمانت اسکرو
+                      پرداخت محافظت‌شده و قابل پیگیری
                     </span>
                     <Link
                       href={`/client/create-request?category=${cat.slug}`}

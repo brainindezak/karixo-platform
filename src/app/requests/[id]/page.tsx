@@ -211,7 +211,7 @@ export default function PublicRequestDetailPage({ params }: { params: Promise<{ 
               <div className="text-xl font-black text-emerald-400">{formatBudget(request.budgetMin, request.budgetMax)}</div>
               <div className="mt-3 pt-3 border-t border-zinc-800/80 flex items-center gap-1.5 text-[11px] text-zinc-400">
                 <ShieldCheck size={14} className="text-emerald-400 shrink-0" />
-                <span>تحت پوشش صندوق امانت کاریکسو</span>
+                <span>پرداخت و تسویه قابل پیگیری در کاریکسو</span>
               </div>
             </div>
 

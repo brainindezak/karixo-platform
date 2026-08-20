@@ -104,7 +104,7 @@ export async function POST(req: NextRequest) {
       ["settled", "refunded", "disputed", "cancelled"].includes(escrow.status)
     ) {
       return NextResponse.json(
-        { error: "ESCROW_NOT_REFUNDABLE", message: "صندوق امانت این درخواست قابل بازگشت نیست" },
+        { error: "ESCROW_NOT_REFUNDABLE", message: "پرداخت این درخواست طبق سیاست قابل بازگشت نیست" },
         { status: 409 }
       );
     }

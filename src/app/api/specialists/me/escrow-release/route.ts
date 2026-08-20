@@ -132,7 +132,7 @@ export async function POST(req: NextRequest) {
         );
       case "escrow_not_found":
         return NextResponse.json(
-          { error: "NOT_FOUND", message: "صندوق امانتی برای این درخواست ثبت نشده است" },
+          { error: "NOT_FOUND", message: "پرداخت ثبت‌شده‌ای برای این درخواست یافت نشد" },
           { status: 404 }
         );
       case "forbidden":
@@ -165,7 +165,7 @@ export async function POST(req: NextRequest) {
         });
         return NextResponse.json({
           success: true,
-          message: "درخواست آزادسازی وجه ثبت شد و در انتظار پردازش مالی است",
+          message: "درخواست تسویه ثبت شد و در انتظار پردازش مالی است",
           data: { escrowId: result.escrowId, amount: result.amount, status: "release_requested" },
         });
     }

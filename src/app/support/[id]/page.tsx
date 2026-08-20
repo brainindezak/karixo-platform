@@ -41,7 +41,7 @@ const statusMap: Record<string, { label: string; variant: Variant }> = {
 
 const categoryLabels: Record<string, string> = {
   technical: "پشتیبانی فنی",
-  financial: "امور مالی و صندوق امانت",
+  financial: "امور مالی، پرداخت و تسویه",
   dispute: "داوری و حل اختلاف",
   verification: "احراز هویت و مدارک",
   support: "پشتیبانی عمومی",

@@ -310,7 +310,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
 
             <div className="pt-3 border-t border-zinc-800/80 text-[11px] text-zinc-500 leading-relaxed flex items-center gap-1.5">
               <ShieldCheck size={14} className="text-emerald-400 shrink-0" />
-              <span>پوشش ۱۰۰٪ صندوق امانت کاریکسو تا رضایت کامل</span>
+              <span>پرداخت، قرارداد و تسویه این معامله در کاریکسو قابل پیگیری است</span>
             </div>
           </div>
         </aside>

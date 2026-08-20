@@ -16,7 +16,7 @@ const REFUND_REASONS = [
   { id: "quality_unacceptable", label: "کیفیت کار کاملاً نامطلوب و مغایر با توافق اولیه بود" },
   { id: "specialist_cancelled", label: "متخصص اعلام انصراف یا لغو همکاری کرد" },
   { id: "overcharged", label: "مغایرت در هزینه یا پرداخت اشتباهی" },
-  { id: "other", label: "سایر دلایل نیازمند استرداد وجه امانت" },
+  { id: "other", label: "سایر دلایل نیازمند استرداد وجه طبق سیاست قرارداد" },
 ];
 
 export default function RefundRequestPage({ params }: { params: Promise<{ id: string }> }) {
@@ -93,7 +93,7 @@ export default function RefundRequestPage({ params }: { params: Promise<{ id: st
         <div className="bg-gradient-to-r from-blue-950/40 via-zinc-900/60 to-blue-950/40 border border-blue-500/20 rounded-3xl p-5 flex items-start gap-3.5">
           <Info size={20} className="text-blue-400 shrink-0 mt-0.5" />
           <div className="text-xs text-zinc-300 leading-relaxed">
-            مبلغ وجه امانی پروژه:{" "}
+            مبلغ ثبت‌شده این قرارداد:{" "}
             <strong className="text-emerald-400 font-bold">
               {escrowAmount != null ? formatToman(escrowAmount) : "در حال استعلام..."}
             </strong>{" "}

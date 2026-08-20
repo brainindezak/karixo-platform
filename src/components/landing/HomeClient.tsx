@@ -125,7 +125,7 @@ export default function HomeClient() {
         {/* 4. Instant AI Price & Timeline Estimator */}
         <InstantPriceEstimator />
 
-        {/* 4.5 Interactive Escrow 4-Stage Security Pipeline */}
+        {/* 4.5 Interactive payment 4-stage pipeline */}
         <EscrowInteractivePipeline />
 
         {/* 5. Process Timeline (4 Steps) */}
@@ -137,7 +137,7 @@ export default function HomeClient() {
         {/* 7. Massive Backdrop CTA */}
         <LandoFooterCTA />
 
-        {/* 8. Live Real-time Activity Pulse / Escrow Notifications */}
+        {/* 8. Live Real-time Activity Pulse */}
         <LiveCommunityFeed />
 
         {/* Footer */}

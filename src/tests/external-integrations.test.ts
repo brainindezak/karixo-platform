@@ -168,12 +168,12 @@ const tests: TestCase[] = [
     },
   },
   {
-    name: "Living AI Agent: Guardrail system prompt defines strict Escrow & Karixo boundaries",
+    name: "Living AI Agent: Guardrail system prompt defines marketplace payment boundaries",
     test: () => {
       return (
         KARIXO_SPECIALIZED_SYSTEM_PROMPT.includes("کاریکسو") &&
-        KARIXO_SPECIALIZED_SYSTEM_PROMPT.includes("Escrow") &&
-        KARIXO_SPECIALIZED_SYSTEM_PROMPT.includes("صندوق امانت")
+        KARIXO_SPECIALIZED_SYSTEM_PROMPT.includes("پرداخت محافظت‌شده") &&
+        KARIXO_SPECIALIZED_SYSTEM_PROMPT.includes("اسکرو قانونی نیست")
       );
     },
   },

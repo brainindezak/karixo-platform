@@ -145,7 +145,7 @@ export default function ClientPaymentsPage() {
         <Tabs
           tabs={[
             { id: "all", label: "همه تراکنش‌ها", count: payments.length },
-            { id: "held_in_escrow", label: "در صندوق امانت" },
+            { id: "held_in_escrow", label: "پرداخت محافظت‌شده" },
             { id: "settled", label: "تسویه شده با متخصص" },
             { id: "refunded", label: "بازگشت داده شده" },
           ]}

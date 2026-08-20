@@ -261,7 +261,7 @@ export function InstantPriceEstimator() {
               <div className="text-xs text-zinc-400 leading-relaxed bg-zinc-900/50 p-3 rounded-2xl border border-zinc-800/60 flex items-start gap-2">
                 <ShieldCheck size={16} className="text-emerald-400 shrink-0 mt-0.5" />
                 <span>
-                  مبلغ در **صندوق امانت کاریکسو (Escrow)** قفل می‌شود و تنها پس از رضایت ۱۰۰ درصدی شما با متخصص تسویه خواهد شد.
+                  روش پرداخت بر اساس نوع خدمت و شرایط قرارداد تعیین می‌شود. مبلغ، کارمزد و تسویه در کاریکسو ثبت و قابل پیگیری است.
                 </span>
               </div>
             </div>

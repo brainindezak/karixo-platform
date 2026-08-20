@@ -184,7 +184,7 @@ export async function POST(
         );
       case "escrow_not_refundable":
         return NextResponse.json(
-          { error: "ESCROW_NOT_REFUNDABLE", message: "صندوق امانت این درخواست قابل بازگشت نیست" },
+          { error: "ESCROW_NOT_REFUNDABLE", message: "پرداخت این درخواست طبق سیاست قابل بازگشت نیست" },
           { status: 409 }
         );
       case "refund_exceeds":
@@ -239,7 +239,7 @@ export async function POST(
           success: true,
           message:
             result.status === "completed"
-              ? "بازگشت وجه انجام شد و صندوق امانت بسته شد"
+              ? "بازگشت وجه انجام شد و پرونده پرداخت بسته شد"
               : result.status === "approved"
               ? "درخواست بازگشت وجه تایید شد"
               : result.status === "rejected"

@@ -69,7 +69,7 @@ interface BankCard {
 const escrowStatusMap: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" | "info" }> = {
   held_in_escrow: { label: "در انتظار تسویه", variant: "info" },
   service_completed: { label: "تکمیل شده", variant: "warning" },
-  release_requested: { label: "در انتظار آزادسازی", variant: "warning" },
+  release_requested: { label: "درخواست تسویه ثبت شد", variant: "warning" },
   settled: { label: "تسویه شده", variant: "success" },
   refunded: { label: "بازگشت وجه", variant: "danger" },
   disputed: { label: "اختلاف", variant: "danger" },

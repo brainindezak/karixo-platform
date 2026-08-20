@@ -99,7 +99,7 @@ function GatewayForm() {
           <CheckCircle size={56} className="mx-auto text-emerald-400 mb-4" />
           <h1 className="text-2xl font-black text-white mb-2">پرداخت با موفقیت انجام شد</h1>
           <p className="text-xs sm:text-sm text-zinc-300">
-            مبلغ {formatToman(amount)} با موفقیت در صندوق امانت کاریکسو قفل شد. در حال هدایت به پنل کارفرما...
+            مبلغ {formatToman(amount)} با موفقیت به‌عنوان پرداخت این معامله ثبت شد. در حال هدایت به پنل کارفرما...
           </p>
         </div>
       </div>
@@ -126,7 +126,7 @@ function GatewayForm() {
         <div className="bg-zinc-900/90 border border-t-0 border-zinc-800 rounded-b-3xl p-6 sm:p-8 space-y-4 shadow-2xl">
           {/* Amount summary */}
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 text-center">
-            <div className="text-xs text-zinc-400 mb-1">مبلغ واریز به صندوق امانت کاریکسو</div>
+            <div className="text-xs text-zinc-400 mb-1">مبلغ قابل پرداخت این معامله</div>
             <div className="text-2xl font-black text-emerald-400">
               {formatToman(amount)}
             </div>
@@ -202,7 +202,7 @@ function GatewayForm() {
 
           <div className="flex items-center justify-center gap-2 pt-2 text-[10px] text-zinc-500">
             <ShieldCheck size={14} className="text-emerald-400" />
-            <span>اتصال امن رمزنگاری‌شده شاپرک و صندوق امانت کاریکسو</span>
+            <span>اتصال امن رمزنگاری‌شده شاپرک — کاریکسو مالک وجوه شما نیست</span>
           </div>
         </div>
       </div>

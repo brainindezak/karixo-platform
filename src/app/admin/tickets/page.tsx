@@ -35,7 +35,7 @@ const statusMeta: Record<string, { label: string; variant: "default" | "success"
 const categoryLabels: Record<string, string> = {
   dispute: "داوری و اختلاف",
   technical: "پشتیبانی فنی",
-  financial: "امور مالی و اسکرو",
+  financial: "امور مالی، پرداخت و تسویه",
   verification: "احراز هویت",
   other: "عمومی و سایر",
 };

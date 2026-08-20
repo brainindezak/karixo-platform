@@ -26,8 +26,8 @@ interface Booking {
 const statusMap: Record<string, { label: string; variant: "default" | "success" | "warning" | "danger" | "info" }> = {
   pending: { label: "در انتظار تایید متخصص", variant: "warning" },
   confirmed: { label: "تایید شده", variant: "info" },
-  payment_pending: { label: "در انتظار پرداخت امانت", variant: "warning" },
-  paid: { label: "پرداخت شده در امانت", variant: "success" },
+  payment_pending: { label: "در انتظار پرداخت", variant: "warning" },
+  paid: { label: "پرداخت ثبت‌شده", variant: "success" },
   in_progress: { label: "در حال انجام کار", variant: "info" },
   completed: { label: "تکمیل شده", variant: "success" },
   cancelled: { label: "لغو شده", variant: "danger" },
@@ -108,7 +108,7 @@ export default function ClientBookingsPage() {
                     {b.status === "payment_pending" && (
                       <Button size="sm" className="bg-blue-600 hover:bg-blue-500 text-xs font-bold">
                         <CreditCard size={13} className="ml-1" />
-                        پرداخت امن در صندوق امانت
+                        پرداخت محافظت‌شده
                       </Button>
                     )}
                   </div>

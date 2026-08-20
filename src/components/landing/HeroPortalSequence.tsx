@@ -43,9 +43,9 @@ const MILESTONES = [
   },
   {
     range: [0.50, 0.75],
-    tag: "امنیت مالی ۱۰۰٪",
-    title: "پرداخت امن در صندوق امانت کاریکسو",
-    description: "مبلغ پروژه تا زمان رضایت کامل از کیفیت کار، در حساب امانت محفوظ و تضمین‌شده می‌ماند.",
+    tag: "شفافیت مالی",
+    title: "پرداخت محافظت‌شده و قابل پیگیری",
+    description: "پرداخت، کارمزد و تسویه معامله در کاریکسو ثبت و حسابرسی می‌شود؛ کاریکسو مالک پول شما نیست.",
     icon: ShieldCheck,
   },
   {
@@ -393,7 +393,7 @@ export function HeroPortalSequence() {
   // Master Wheel & Scroll Intercept Lock — desktop (fine-pointer) only. Touch
   // devices rely on native scrolling; intercepting `touchmove` here is what
   // made the hero feel broken on mobile and, via `preventDefault`, could lock
-  // the page when scrolling toward the Escrow / Estimator sections.
+  // the page when scrolling toward the payment / Estimator sections.
   useEffect(() => {
     if (isTouch) return;
 

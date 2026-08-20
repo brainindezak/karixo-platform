@@ -48,12 +48,13 @@ async function runTests() {
   });
 
   // 2. 24/7 AI Support Chat
-  await test("Agent Support: Accurately explains Escrow and financial protection", async () => {
+  await test("Agent Support: Accurately explains protected payment without custodial claims", async () => {
     const res = await karixoAgent.handleSupportChat({
       message: "صندوق امانت چطور کار میکنه؟ پولم امنه؟",
     });
     assert.equal(res.category, "escrow_safety");
-    assert.equal(res.reply.includes("صندوق امانت کاریکسو"), true);
+    assert.equal(res.reply.includes("پرداخت محافظت‌شده"), true);
+    assert.equal(res.reply.includes("صندوق امانت کاریکسو"), false);
     assert.equal(res.suggestedActions.length > 0, true);
   });
 

@@ -149,7 +149,7 @@ export async function POST(req: NextRequest) {
             type: "settlement",
             method: "manual_settlement",
             status: "created",
-            description: "درخواست برداشت از کیف پول",
+            description: "درخواست واریز مبلغ تسویه‌شده به شبا",
           })
           .returning();
 

@@ -75,7 +75,7 @@ export class ZarinPalProvider implements PaymentProvider {
           description: input.description || `پرداخت امن پروژه کاریکسو - شناسه: ${input.requestId}`,
           metadata: {
             requestId: input.requestId,
-            platform: "Karixo Escrow",
+            platform: "Karixo",
           },
         }),
       });

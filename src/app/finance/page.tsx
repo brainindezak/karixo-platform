@@ -27,9 +27,9 @@ const navItems: PanelNavItem[] = [
 ];
 
 const escrowRows = [
-  { id: "ESC-118", client: "علی محمدی", specialist: "حسین رضایی", amount: 450000, status: "held", statusLabel: "در امانت" },
-  { id: "ESC-119", client: "مریم حسینی", specialist: "مهدی کریمی", amount: 1200000, status: "release", statusLabel: "درخواست آزادسازی" },
-  { id: "ESC-120", client: "احمد کریمی", specialist: "رضا احمدی", amount: 950000, status: "held", statusLabel: "در امانت" },
+  { id: "ESC-118", client: "علی محمدی", specialist: "حسین رضایی", amount: 450000, status: "held", statusLabel: "در انتظار تسویه" },
+  { id: "ESC-119", client: "مریم حسینی", specialist: "مهدی کریمی", amount: 1200000, status: "release", statusLabel: "درخواست تسویه" },
+  { id: "ESC-120", client: "احمد کریمی", specialist: "رضا احمدی", amount: 950000, status: "held", statusLabel: "در انتظار تسویه" },
 ];
 
 const settlementRows = [
@@ -59,7 +59,7 @@ export default function FinancePanel() {
     <RolePanelShell
       roleKey="financial_manager"
       roleLabel="مدیر مالی"
-      title="میز کار مدیریت مالی و خزانه‌داری"
+      title="میز کار مدیریت مالی"
       subtitle="مشاهده تراکنش‌ها، کارمزد KARIXO و تسویه — بدون ویرایش موجودی"
       navItems={navItems}
       accent="amber"
@@ -87,12 +87,12 @@ export default function FinancePanel() {
           </div>
         </section>
 
-        {/* Escrow */}
+        {/* Payments awaiting settlement */}
         <section>
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-base font-bold flex items-center gap-2 text-white">
               <ShieldCheck size={18} className="text-emerald-400" />
-              صندوق امانت فعال (Escrow Protection)
+              پرداخت‌های در انتظار تسویه
             </h2>
             <Link href="/admin/finance" className="text-xs text-blue-400 hover:underline flex items-center gap-1">
               همه تراکنش‌ها
@@ -108,8 +108,8 @@ export default function FinancePanel() {
                     <th className="text-right px-4 py-3.5 font-medium">شناسه پرونده</th>
                     <th className="text-right px-4 py-3.5 font-medium">کارفرما</th>
                     <th className="text-right px-4 py-3.5 font-medium">متخصص</th>
-                    <th className="text-right px-4 py-3.5 font-medium">مبلغ در امانت</th>
-                    <th className="text-right px-4 py-3.5 font-medium">وضعیت امانت</th>
+                    <th className="text-right px-4 py-3.5 font-medium">مبلغ معامله</th>
+                    <th className="text-right px-4 py-3.5 font-medium">وضعیت تسویه</th>
                   </tr>
                 </thead>
                 <tbody>

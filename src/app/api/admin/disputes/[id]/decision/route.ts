@@ -176,7 +176,7 @@ export async function POST(
             type: "system",
             title:
               result.resolution === "release_payment"
-                ? "نتیجه اختلاف: آزادسازی وجه متخصص"
+                ? "نتیجه اختلاف: ثبت تسویه به نفع متخصص"
                 : "نتیجه اختلاف: بازگشت وجه به شما",
             body:
               result.resolution === "release_payment"

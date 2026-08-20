@@ -65,7 +65,7 @@ export function LiveCommunityFeed() {
             <div className="flex items-center justify-between text-[10px] text-emerald-400 mt-1.5 pt-1.5 border-t border-zinc-800/80">
               <span className="flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                تسویه امن در امانت کاریکسو
+                معامله ثبت‌شده در کاریکسو
               </span>
               <span className="text-white font-bold">{current.amount}</span>
             </div>

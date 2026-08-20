@@ -109,7 +109,7 @@ export async function POST(
         );
       case "wallet_error":
         return NextResponse.json(
-          { error: "WALLET_ERROR", message: "خطا در بازگشت وجه به کیف پول" },
+          { error: "WALLET_ERROR", message: "خطا در بازگشت مبلغ به حسابداری تسویه" },
           { status: 500 }
         );
       case "ok": {
@@ -158,7 +158,7 @@ export async function POST(
           message:
             action === "approve"
               ? "برداشت تایید و پرداخت شد"
-              : "درخواست برداشت رد شد و مبلغ به کیف پول بازگشت",
+              : "درخواست برداشت رد شد و مبلغ به حسابداری تسویه بازگشت",
           data: {
             id: result.settlement.id,
             status: action === "approve" ? "completed" : "failed",

@@ -26,6 +26,7 @@ const suites = [
   { name: "17. Financial Architecture & Ledger Guards", file: "src/tests/financial-architecture.test.ts" },
   { name: "18. Mobile Landing Geometry", file: "src/tests/mobile-landing-geometry.test.ts" },
   { name: "19. Specialist Delivery Capabilities", file: "src/tests/delivery-capabilities.test.ts" },
+  { name: "20. Financial Language & Trust Messaging", file: "src/tests/financial-language.test.ts" },
 ];
 
 console.log("\n=======================================================");

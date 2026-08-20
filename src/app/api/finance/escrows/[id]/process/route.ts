@@ -135,7 +135,7 @@ export async function POST(
             method: "manual_settlement",
             status: "settled",
             settledAt: now,
-            description: "تسویه پروژه از صندوق امانت",
+            description: "تسویه پروژه طبق سیاست قرارداد",
           })
           .returning();
 
@@ -174,7 +174,7 @@ export async function POST(
       case "not_found":
       case "specialist_not_found":
         return NextResponse.json(
-          { error: "NOT_FOUND", message: "صندوق امانت یافت نشد" },
+          { error: "NOT_FOUND", message: "پرونده پرداخت یافت نشد" },
           { status: 404 }
         );
       case "request_not_found":
@@ -194,7 +194,7 @@ export async function POST(
         );
       case "wallet_error":
         return NextResponse.json(
-          { error: "WALLET_ERROR", message: "خطا در آزادسازی وجه" },
+          { error: "WALLET_ERROR", message: "خطا در ثبت تسویه" },
           { status: 500 }
         );
       case "ok": {

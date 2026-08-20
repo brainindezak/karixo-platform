@@ -86,7 +86,7 @@ export const bookingTransitions: Record<BookingAction, TransitionRule> = {
     to: "paid",
     permission: "payment.verify" as Permission,
     allowedRoles: ["client", "financial_manager", "admin", "super_admin"],
-    message: "پرداخت رزرو تایید شد و در صندوق امانت نگهداری می‌شود",
+    message: "پرداخت رزرو تایید و ثبت شد",
   },
   check_in: {
     from: ["confirmed", "paid"],
@@ -264,7 +264,7 @@ export function getBookingStatusLabel(status: BookingStatus): string {
     pending: "در انتظار تایید",
     confirmed: "تایید شده",
     payment_pending: "در انتظار پرداخت",
-    paid: "پرداخت شده - در صندوق امانت",
+    paid: "پرداخت ثبت‌شده",
     in_progress: "در حال انجام",
     completed: "تکمیل شده توسط متخصص",
     waiting_confirmation: "در انتظار تایید مشتری",

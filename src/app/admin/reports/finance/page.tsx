@@ -95,8 +95,8 @@ export default function AdminFinanceReportPage() {
             { label: "کمیسیون کاریکسو", value: formatToman(s.totalCommission), icon: <TrendingUp size={20} />, color: "text-emerald-400" },
             { label: "برداشت متخصصان", value: formatToman(s.withdrawnAmount), icon: <Wallet size={20} />, color: "text-cyan-400" },
             { label: "بازگشت وجه", value: formatToman(s.refundedAmount), icon: <RotateCcw size={20} />, color: "text-red-400" },
-            { label: "در صندوق امانت", value: formatToman(s.escrowHeldAmount), icon: <ShieldCheck size={20} />, color: "text-amber-400" },
-            { label: "تسویه صندوق‌ها", value: formatToman(s.escrowSettledAmount), icon: <TrendingUp size={20} />, color: "text-emerald-400" },
+            { label: "در انتظار تسویه", value: formatToman(s.escrowHeldAmount), icon: <ShieldCheck size={20} />, color: "text-amber-400" },
+            { label: "مبالغ تسویه‌شده", value: formatToman(s.escrowSettledAmount), icon: <TrendingUp size={20} />, color: "text-emerald-400" },
             { label: "در انتظار برداشت", value: formatToman(s.pendingWithdrawalAmount), icon: <Wallet size={20} />, color: "text-amber-400" },
             { label: "درخواست‌های فعال بازگشت", value: s.activeRefunds.toLocaleString("fa-IR"), icon: <RotateCcw size={20} />, color: "text-red-400" },
           ].map((r, i) => (
