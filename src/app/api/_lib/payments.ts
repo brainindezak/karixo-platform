@@ -147,22 +147,25 @@ export async function createPaymentForRequest(
   // unique before the database is reached as well as at the database boundary.
   const id = `pay_${crypto.randomUUID()}`;
   try {
-    const [payment] = await db
-      .insert(payments)
-      .values({
-        id,
-        requestId: request.id,
-        serviceOrderId: order.id,
-        userId: callerUser.user.id,
-        amount: amount.toFixed(2),
-        commissionAmount: commissionAmount.toFixed(2),
-        settlementAmount: settlementAmount.toFixed(2),
-        status: "created",
-      })
-      .returning();
-    await db.insert(paymentAttempts).values({
-      paymentId: payment.id, idempotencyKey, provider: process.env.PAYMENT_GATEWAY || "configured",
-      amountMinor: BigInt(amount), currency: feePolicy.currency, status: "created",
+    const payment = await db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(payments)
+        .values({
+          id,
+          requestId: request.id,
+          serviceOrderId: order.id,
+          userId: callerUser.user.id,
+          amount: amount.toFixed(2),
+          commissionAmount: commissionAmount.toFixed(2),
+          settlementAmount: settlementAmount.toFixed(2),
+          status: "created",
+        })
+        .returning();
+      await tx.insert(paymentAttempts).values({
+        paymentId: created.id, idempotencyKey, provider: process.env.PAYMENT_GATEWAY || "configured",
+        amountMinor: BigInt(amount), currency: feePolicy.currency, status: "created",
+      });
+      return created;
     });
 
     return {
