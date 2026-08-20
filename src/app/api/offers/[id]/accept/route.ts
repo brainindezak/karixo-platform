@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { offers, requests, conversations, specialistProfiles, users } from "@/db/schema";
+import { offers, requests, conversations, specialistProfiles, users, serviceOrders, feePolicies } from "@/db/schema";
+import { calculateFees } from "@/core/finance/fee-engine";
 import { createNotification } from "../../../_lib/notify";
 import { logActivity } from "../../../_lib/activity";
 import { requireCallerUser } from "../../../_lib/slice";
@@ -95,6 +96,27 @@ export async function POST(
           updatedAt: now,
         })
         .where(eq(requests.id, offer.requestId));
+
+      // Create the immutable financial anchor at selection time. The offer
+      // remains the marketplace record; the service order owns the monetary
+      // snapshot so later fee-policy changes cannot rewrite this deal.
+      const [policy] = await tx.select().from(feePolicies).where(eq(feePolicies.version, 1)).limit(1);
+      if (!policy) throw new Error("FEE_POLICY_UNAVAILABLE");
+      const amountMinor = BigInt(Math.trunc(Number(offer.price)));
+      const fees = calculateFees(amountMinor, {
+        version: policy.version, currency: policy.currency,
+        customerRateMinor: BigInt(0), specialistRateMinor: BigInt(0),
+        platformRateBps: policy.specialistRateBps,
+        minimumFeeMinor: policy.minimumFeeMinor, maximumFeeMinor: policy.maximumFeeMinor,
+      });
+      await tx.insert(serviceOrders).values({
+        requestId: request.id, offerId: offer.id, customerId: request.userId,
+        specialistId: offer.userId, amountMinor, currency: policy.currency,
+        paymentMode: "full", feePolicyVersion: policy.version,
+        customerFeeMinor: fees.customerFeeMinor, specialistFeeMinor: fees.specialistFeeMinor,
+        platformFeeMinor: fees.platformFeeMinor, totalPayableMinor: fees.totalPayableMinor,
+        policySnapshot: { version: policy.version, currency: policy.currency, paymentMode: "full" },
+      }).onConflictDoNothing();
 
       // Open the conversation channel as part of the same atomic operation:
       // request lifecycle (specialist_selected) → communication channel.
