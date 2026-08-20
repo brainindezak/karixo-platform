@@ -27,6 +27,7 @@ const suites = [
   { name: "18. Mobile Landing Geometry", file: "src/tests/mobile-landing-geometry.test.ts" },
   { name: "19. Specialist Delivery Capabilities", file: "src/tests/delivery-capabilities.test.ts" },
   { name: "20. Financial Language & Trust Messaging", file: "src/tests/financial-language.test.ts" },
+  { name: "21. Customer Dashboard Journey", file: "src/tests/customer-dashboard.test.ts" },
 ];
 
 console.log("\n=======================================================");
