@@ -21,6 +21,7 @@ import {
   specialistProfiles,
   feePolicies,
   serviceOrders,
+  transactionEntries,
 } from "@/db/schema";
 import type { CallerUser } from "./slice";
 import { createNotification } from "./notify";
@@ -141,6 +142,7 @@ export async function createPaymentForRequest(
       .values({
         id,
         requestId: request.id,
+        serviceOrderId: order.id,
         userId: callerUser.user.id,
         amount: amount.toFixed(2),
         commissionAmount: commissionAmount.toFixed(2),
@@ -283,6 +285,22 @@ export async function confirmPaymentForRequest(
           description: "پرداخت امن صندوق امانت",
         })
         .returning();
+
+      // Append the event to the immutable ledger. Aggregate transaction rows
+      // remain for compatibility, while entries are the audit authority.
+      await tx.insert(transactionEntries).values({
+        transactionId: txn.id,
+        serviceOrderId: payment.serviceOrderId,
+        actorId: callerUser.user.id,
+        entryType: "payment_succeeded",
+        amountMinor: BigInt(Math.trunc(Number(payment.amount))),
+        currency: "IRR",
+        direction: "in",
+        reference: `payment:${payment.id}:succeeded`,
+        providerReference: gatewayRef,
+        status: "posted",
+        metadata: { paymentId: payment.id },
+      });
 
       // Escrow record — funds are held until service completion.
       const [clientProfile] = await tx

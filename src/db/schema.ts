@@ -628,6 +628,7 @@ export const payments = pgTable(
     requestId: text("request_id")
       .notNull()
       .references(() => requests.id),
+    serviceOrderId: uuid("service_order_id").references(() => serviceOrders.id),
     userId: text("user_id")
       .notNull()
       .references(() => users.id),

@@ -30,3 +30,7 @@ CREATE INDEX IF NOT EXISTS idx_financial_audit_entity ON financial_audit_logs(en
 
 -- Compatibility snapshot for the existing 10% specialist commission. New orders must reference a policy, never a code constant.
 INSERT INTO fee_policies (version, currency, specialist_rate_bps, fee_type, effective_from) VALUES (1, 'IRR', 1000, 'percentage', now()) ON CONFLICT (version) DO NOTHING;
+
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS service_order_id uuid REFERENCES service_orders(id);
+CREATE INDEX IF NOT EXISTS idx_payments_service_order_id ON payments(service_order_id);
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS currency varchar(3) NOT NULL DEFAULT 'IRR';
