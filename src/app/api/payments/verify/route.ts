@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCallerUser } from "../../_lib/slice";
+import { db } from "@/db";
+import { payments } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { paymentGatewayService } from "@/services/payment/payment-service";
 import { confirmPaymentForRequest, notifyPaymentConfirmed } from "../../_lib/payments";
 
 export async function POST(req: NextRequest) {
@@ -18,6 +22,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const [payment] = await db.select().from(payments).where(eq(payments.id, paymentId)).limit(1);
+    if (!payment) {
+      return NextResponse.json({ error: "NOT_FOUND", message: "پرداخت یافت نشد" }, { status: 404 });
+    }
+    const verification = await paymentGatewayService.verifyPayment({
+      gatewayRef, amount: Number(payment.amount),
+    });
+    if (!verification.success || verification.paidAmount !== Number(payment.amount)) {
+      return NextResponse.json({ error: "PAYMENT_VERIFICATION_FAILED", message: "تطبیق پرداخت با درگاه ناموفق بود" }, { status: 409 });
+    }
     const result = await confirmPaymentForRequest(auth.callerUser, paymentId, gatewayRef);
     if (!result.ok) {
       return NextResponse.json(
