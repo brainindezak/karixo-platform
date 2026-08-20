@@ -54,7 +54,7 @@ export const escrowTransitions: Record<EscrowAction, EscrowTransition> = {
     to: "held_in_escrow",
     permission: "payment.verify",
     roles: ["financial_manager", "admin", "super_admin"],
-    message: "مبلغ در صندوق امانت نگهداری شد",
+    message: "پرداخت محافظت‌شده ثبت شد",
   },
   complete_service: {
     from: ["held_in_escrow"],

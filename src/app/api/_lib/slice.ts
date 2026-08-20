@@ -23,6 +23,8 @@ import {
   payments,
 } from "@/db/schema";
 import { getCaller, type Caller } from "./session";
+import { isContactUnlocked } from "@/core/finance/contactUnlock";
+import { getContractByRequest } from "@/services/finance/contract-service";
 
 // Second join onto users for the request owner (customer) display name.
 const clientUsers = alias(users, "client_users");
@@ -213,12 +215,17 @@ export async function fetchRequestDetail(id: string): Promise<RequestOutput | nu
       .where(eq(offers.id, r.selectedOfferId))
       .limit(1);
     if (offer) {
+      const contract = await getContractByRequest(r.id);
+      const unlocked = isContactUnlocked({
+        requestStatus: r.status,
+        contactUnlockRule: contract?.contactUnlockRule,
+      });
       selectedOffer = {
         id: offer.offer.id,
         price: Number(offer.offer.price),
         estimatedDays: offer.offer.estimatedDays,
         specialistName: `${offer.specialistFirstName ?? ""} ${offer.specialistLastName ?? ""}`.trim() || "متخصص",
-        specialistPhone: offer.specialistPhone,
+        specialistPhone: unlocked ? offer.specialistPhone : null,
         specialistRating: offer.specialistRating == null ? undefined : Number(offer.specialistRating),
       };
     }

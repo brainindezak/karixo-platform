@@ -83,7 +83,7 @@ export default function RefundRequestPage({ params }: { params: Promise<{ id: st
           </Link>
           <div className="flex items-center gap-2 font-bold text-sm text-emerald-400">
             <ShieldCheck size={16} />
-            <span>درخواست استرداد وجه از صندوق امانت</span>
+            <span>درخواست بازپرداخت</span>
           </div>
           <div className="w-16" />
         </div>
@@ -97,7 +97,7 @@ export default function RefundRequestPage({ params }: { params: Promise<{ id: st
             <strong className="text-emerald-400 font-bold">
               {escrowAmount != null ? formatToman(escrowAmount) : "در حال استعلام..."}
             </strong>{" "}
-            نزد صندوق امانت شاپرکی کاریکسو مسدود است. پس از تایید واحد مالی و داوری، کل مبلغ به حساب یا کیف پول شما عودت خواهد شد.
+            به‌عنوان پرداخت این قرارداد ثبت شده است. پس از تایید واحد مالی، بازپرداخت طبق سیاست قرارداد از طریق درگاه انجام می‌شود. کاریکسو کیف پول بانکی شما نیست.
           </div>
         </div>
 

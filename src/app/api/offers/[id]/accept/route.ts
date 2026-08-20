@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { offers, requests, conversations, specialistProfiles, users } from "@/db/schema";
+import { offers, requests, conversations, specialistProfiles } from "@/db/schema";
+import { createContractFromAcceptance } from "@/services/finance/contract-service";
 import { createNotification } from "../../../_lib/notify";
 import { logActivity } from "../../../_lib/activity";
 import { requireCallerUser } from "../../../_lib/slice";
@@ -110,6 +111,15 @@ export async function POST(
         })
         .onConflictDoNothing();
 
+      await createContractFromAcceptance(tx as never, {
+        requestId: request.id,
+        offerId: offer.id,
+        customerUserId: request.userId,
+        specialistId: offer.specialistId,
+        price: offer.price,
+        categoryId: request.categoryId,
+      });
+
       return { kind: "ok" as const, offerId: id, specialistId: offer.specialistId };
     });
 
@@ -157,7 +167,7 @@ export async function POST(
             userId: specProfile.userId,
             type: "offer",
             title: "پیشنهاد شما پذیرفته شد",
-            body: "مشتری پیشنهاد شما را پذیرفت. اطلاعات تماس به‌زودی آزاد می‌شود.",
+            body: "مشتری پیشنهاد شما را پذیرفت. قرارداد خدمت ثبت شد.",
             link: `/specialist/offers`,
           });
         }

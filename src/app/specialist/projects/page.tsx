@@ -373,7 +373,7 @@ export default function SpecialistProjectsPage() {
                       <h4 className="font-bold text-zinc-200">خط زمانی وضعیت پروژه</h4>
                       <span className="text-emerald-400 font-bold flex items-center gap-1">
                         <ShieldCheck size={13} />
-                        تضمین مالی ۱۰۰٪ Escrow
+                        پرداخت محافظت‌شده
                       </span>
                     </div>
                     <ProjectTimeline project={project} />

@@ -67,7 +67,7 @@ interface BankCard {
 }
 
 const escrowStatusMap: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" | "info" }> = {
-  held_in_escrow: { label: "در صندوق امانت", variant: "info" },
+  held_in_escrow: { label: "در انتظار تسویه", variant: "info" },
   service_completed: { label: "تکمیل شده", variant: "warning" },
   release_requested: { label: "در انتظار آزادسازی", variant: "warning" },
   settled: { label: "تسویه شده", variant: "success" },
@@ -159,7 +159,7 @@ export default function EarningsPage() {
           </Link>
           <div className="flex items-center gap-2 font-bold text-sm text-white">
             <Wallet size={16} className="text-emerald-400" />
-            <span>کیف پول و مدیریت مالی متخصص</span>
+            <span>تراکنش‌ها و تسویه متخصص</span>
           </div>
           <Link href="/specialist/bank-cards">
             <Button size="sm" variant="outline" className="text-xs border-zinc-800">
@@ -182,7 +182,7 @@ export default function EarningsPage() {
                     <DollarSign size={22} />
                   </div>
                   <div>
-                    <div className="text-xs text-zinc-400">موجودی قابل برداشت</div>
+                    <div className="text-xs text-zinc-400">مبالغ تسویه‌شده (قابل واریز به شبا)</div>
                     <div className="text-2xl font-bold text-emerald-400" dir="ltr">
                       {formatToman(earnings.wallet.availableBalance)}
                     </div>
@@ -206,8 +206,8 @@ export default function EarningsPage() {
               </div>
 
               {[
-                { label: "درآمد کل شما", value: earnings.totals.totalEarnings, icon: <TrendingUp size={18} />, color: "text-blue-400" },
-                { label: "در صندوق امانت", value: earnings.totals.escrowBalance, icon: <PiggyBank size={18} />, color: "text-cyan-400" },
+                { label: "درآمد ثبت‌شده", value: earnings.totals.totalEarnings, icon: <TrendingUp size={18} />, color: "text-blue-400" },
+                { label: "در انتظار تسویه", value: earnings.totals.escrowBalance, icon: <PiggyBank size={18} />, color: "text-cyan-400" },
                 { label: "برداشت شده", value: earnings.totals.withdrawnAmount, icon: <CheckCircle size={18} />, color: "text-emerald-400" },
                 { label: "در انتظار واریز", value: earnings.totals.pendingWithdrawals, icon: <Clock size={18} />, color: "text-amber-400" },
               ].map((s, i) => (
@@ -221,7 +221,7 @@ export default function EarningsPage() {
 
             <Tabs
               tabs={[
-                { id: "escrows", label: "پروژه‌ها و مبالغ امانت", count: earnings.escrows.length },
+                { id: "escrows", label: "پروژه‌ها و مبالغ قرارداد", count: earnings.escrows.length },
                 { id: "withdrawals", label: "تاریخچه برداشت‌ها", count: earnings.withdrawals.length },
               ]}
               activeTab={activeTab}
@@ -323,7 +323,7 @@ export default function EarningsPage() {
       <Modal open={withdrawOpen} onClose={() => setWithdrawOpen(false)} title="درخواست تسویه به حساب بانکی" size="sm">
         <div className="space-y-4 py-2">
           <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 flex items-center justify-between text-xs">
-            <span className="text-zinc-400">موجودی قابل برداشت:</span>
+            <span className="text-zinc-400">مبالغ تسویه‌شده:</span>
             <span className="font-bold text-emerald-400" dir="ltr">{formatToman(earnings?.wallet.availableBalance ?? 0)}</span>
           </div>
 

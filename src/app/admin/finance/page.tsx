@@ -84,7 +84,7 @@ interface FinanceData {
 }
 
 const escrowLabels: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" | "info" }> = {
-  held_in_escrow: { label: "در صندوق امانت", variant: "info" },
+  held_in_escrow: { label: "پرداخت محافظت‌شده", variant: "info" },
   service_completed: { label: "تکمیل شده", variant: "warning" },
   release_requested: { label: "در انتظار آزادسازی", variant: "warning" },
   settled: { label: "تسویه شده", variant: "success" },
@@ -186,7 +186,7 @@ export default function AdminFinancePage() {
               <span>پنل مدیریت</span>
             </Link>
             <span className="text-zinc-700">|</span>
-            <h1 className="font-bold text-sm text-white">مدیریت مالی و گزارشات خزانه کاریکسو</h1>
+            <h1 className="font-bold text-sm text-white">عملیات مالی بازار (مشاهده و بررسی)</h1>
           </div>
         </div>
       </header>
@@ -204,7 +204,7 @@ export default function AdminFinancePage() {
               {[
                 { label: "پرداخت‌های موفق", value: formatToman(data.summary.totalAmount), hint: `${data.summary.totalPayments.toLocaleString("fa-IR")} تراکنش`, icon: <DollarSign size={20} />, color: "text-blue-400" },
                 { label: "کمیسیون کاریکسو", value: formatToman(data.summary.totalCommission), hint: "۱۰٪ از پرداخت‌ها", icon: <TrendingUp size={20} />, color: "text-emerald-400" },
-                { label: "در صندوق امانت", value: formatToman(data.summary.escrowHeldAmount), hint: `${data.summary.escrowHeldCount.toLocaleString("fa-IR")} پروژه فعال`, icon: <ShieldCheck size={20} />, color: "text-amber-400" },
+                { label: "در انتظار تسویه", value: formatToman(data.summary.escrowHeldAmount), hint: `${data.summary.escrowHeldCount.toLocaleString("fa-IR")} پروژه فعال`, icon: <ShieldCheck size={20} />, color: "text-amber-400" },
                 { label: "برداشت متخصصان", value: formatToman(data.summary.withdrawnAmount), hint: `${data.summary.pendingWithdrawals.toLocaleString("fa-IR")} در انتظار`, icon: <Wallet size={20} />, color: "text-cyan-400" },
                 { label: "بازگشت وجه", value: formatToman(data.summary.refundedAmount), hint: `${data.summary.activeRefunds.toLocaleString("fa-IR")} درخواست فعال`, icon: <RotateCcw size={20} />, color: "text-red-400" },
                 { label: "تسویه صندوق‌ها", value: formatToman(data.summary.escrowSettledAmount), hint: "آزادسازی‌شده", icon: <CheckCircle size={20} />, color: "text-emerald-400" },
@@ -222,7 +222,7 @@ export default function AdminFinancePage() {
             <Tabs
               tabs={[
                 { id: "payments", label: "پرداخت‌ها", count: data.payments.length },
-                { id: "escrows", label: "صندوق امانت", count: data.escrows.length },
+                { id: "escrows", label: "پرداخت محافظت‌شده", count: data.escrows.length },
                 { id: "refunds", label: "بازگشت وجه", count: data.refunds.length },
                 { id: "withdrawals", label: "برداشت‌ها", count: data.withdrawals.length },
               ]}
@@ -271,7 +271,7 @@ export default function AdminFinancePage() {
 
               {activeTab === "escrows" && (
                 data.escrows.length === 0 ? (
-                  <EmptyState icon={<ShieldCheck size={40} className="text-zinc-600" />} title="صندوق امانتی ثبت نشده است" />
+                  <EmptyState icon={<ShieldCheck size={40} className="text-zinc-600" />} title="پرداخت محافظت‌شده‌ای ثبت نشده است" />
                 ) : (
                   <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl overflow-x-auto shadow-xl">
                     <table className="w-full text-xs min-w-[760px]">

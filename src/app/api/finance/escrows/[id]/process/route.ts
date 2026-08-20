@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { escrows, requests, specialistProfiles, users, transactions } from "@/db/schema";
+import { escrows, requests, specialistProfiles, users, transactions, disputes } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../../_lib/notify";
@@ -68,6 +68,24 @@ export async function POST(
       const settlementAmount = Number(escrow.settlementAmount);
 
       if (action === "approve") {
+        const [openDispute] = await tx
+          .select({ id: disputes.id })
+          .from(disputes)
+          .where(
+            and(
+              eq(disputes.requestId, escrow.requestId),
+              inArray(disputes.status, [
+                "opened",
+                "under_review",
+                "waiting_evidence",
+                "evidence_requested",
+                "decision_pending",
+              ])
+            )
+          )
+          .limit(1);
+        if (openDispute) return { kind: "disputed" as const };
+
         await tx
           .update(escrows)
           .set({ status: "settled", releasedAt: now, updatedAt: now })
@@ -145,9 +163,14 @@ export async function POST(
           { error: "NOT_FOUND", message: "درخواست مرتبط یافت نشد" },
           { status: 404 }
         );
+      case "disputed":
+        return NextResponse.json(
+          { error: "DISPUTE_HOLD", message: "تا تعیین تکلیف اختلاف، تسویه متوقف است" },
+          { status: 409 }
+        );
       case "state_conflict":
         return NextResponse.json(
-          { error: "STATE_CONFLICT", message: "وضعیت صندوق امانت اجازه پردازش را نمی‌دهد" },
+          { error: "STATE_CONFLICT", message: "وضعیت پرداخت محافظت‌شده اجازه پردازش را نمی‌دهد" },
           { status: 409 }
         );
       case "wallet_error":
@@ -168,7 +191,7 @@ export async function POST(
           title: action === "approve" ? "تسویه پروژه انجام شد" : "درخواست تسویه رد شد",
           body:
             action === "approve"
-              ? `مبلغ ${result.amount.toLocaleString("fa-IR")} تومان به کیف پول شما آزاد شد`
+              ? `مبلغ ${result.amount.toLocaleString("fa-IR")} تومان به‌عنوان مبلغ تسویه‌شده ثبت شد`
               : "درخواست تسویه بررسی شد و به حالت تکمیل‌شده بازگشت",
           link: "/specialist/earnings",
         });
@@ -191,7 +214,7 @@ export async function POST(
           success: true,
           message:
             action === "approve"
-              ? "تسویه انجام شد و وجه به کیف پول متخصص آزاد شد"
+              ? "تسویه انجام شد و مبلغ خالص متخصص ثبت شد"
               : "درخواست تسویه رد شد",
           data: {
             escrowId: id,

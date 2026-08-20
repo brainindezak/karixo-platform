@@ -32,6 +32,14 @@ export interface CommissionResult {
   rateLabel: string;
 }
 
+/** Integer percent (no IEEE-754 money). 8% of 1_000_000 = 80_000 exactly. */
+function percentInteger(amount: number, percent: number): number {
+  if (!Number.isFinite(amount) || !Number.isFinite(percent) || amount < 0 || percent < 0) return 0;
+  const minor = BigInt(Math.trunc(amount));
+  const bps = BigInt(Math.round(percent * 100));
+  return Number((minor * bps) / 10000n);
+}
+
 function matchesRule(rule: CommissionRule, input: CommissionInput): boolean {
   if (!rule.active) return false;
   if (rule.categoryId && rule.categoryId !== input.categoryId) return false;
@@ -51,7 +59,7 @@ export function calculateCommission(input: CommissionInput): CommissionResult {
 
   if (rule) {
     if (rule.type === "percentage") {
-      commissionAmount = Math.round(input.amount * (rule.value / 100));
+      commissionAmount = percentInteger(input.amount, rule.value);
       rateLabel = `${rule.value}%`;
     } else {
       commissionAmount = rule.value;
@@ -59,7 +67,7 @@ export function calculateCommission(input: CommissionInput): CommissionResult {
     }
     appliedRule = rule.name;
   } else {
-    commissionAmount = Math.round(input.amount * (input.defaultPercentage / 100));
+    commissionAmount = percentInteger(input.amount, input.defaultPercentage);
     appliedRule = "کمیسیون پیش‌فرض";
     rateLabel = `${input.defaultPercentage}%`;
   }

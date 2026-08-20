@@ -60,7 +60,7 @@ export default function FinancePanel() {
       roleKey="financial_manager"
       roleLabel="مدیر مالی"
       title="میز کار مدیریت مالی و خزانه‌داری"
-      subtitle="کنترل مبالغ صندوق امانت، تسویه‌های پایا و گزارش‌های کمیسیون"
+      subtitle="مشاهده تراکنش‌ها، کارمزد KARIXO و تسویه — بدون ویرایش موجودی"
       navItems={navItems}
       accent="amber"
     >
@@ -148,13 +148,11 @@ export default function FinancePanel() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="font-bold text-emerald-400">{formatToman(row.amount)}</span>
-                    <Button size="sm" variant="success" className="text-xs font-bold rounded-xl" onClick={() => {
-                      playClickTick();
-                      playSuccessChime();
-                      showToast("success", `تسویه ${row.id} با موفقیت به بانک ارسال شد`);
-                    }}>
-                      تایید حواله
-                    </Button>
+                    <Link href="/admin/finance">
+                      <Button size="sm" variant="success" className="text-xs font-bold rounded-xl">
+                        بررسی در دفترکل
+                      </Button>
+                    </Link>
                   </div>
                 </div>
               ))}

@@ -75,6 +75,10 @@ export const paymentStatusEnum = pgEnum("payment_status", [
   "refunded",
   "disputed",
   "cancelled",
+  "failed",
+  "refund_requested",
+  "refund_processing",
+  "partially_refunded",
 ]);
 
 export const paymentMethodEnum = pgEnum("payment_method", [
@@ -89,6 +93,11 @@ export const disputeStatusEnum = pgEnum("dispute_status", [
   "waiting_evidence",
   "decision_made",
   "closed",
+  "evidence_requested",
+  "decision_pending",
+  "resolved_customer",
+  "resolved_specialist",
+  "partially_resolved",
 ]);
 
 export const ticketStatusEnum = pgEnum("ticket_status", [
@@ -112,6 +121,8 @@ export const refundStatusEnum = pgEnum("refund_status", [
   "approved",
   "rejected",
   "completed",
+  "processing",
+  "failed",
 ]);
 
 export const notificationTypeEnum = pgEnum("notification_type", [
@@ -202,6 +213,31 @@ export const disputeFaultEnum = pgEnum("dispute_fault", [
   "mutual",
   "no_fault",
   "unresolved",
+]);
+
+export const paymentModeEnum = pgEnum("payment_mode", [
+  "full",
+  "milestone",
+  "post_completion",
+]);
+
+export const contactUnlockRuleEnum = pgEnum("contact_unlock_rule", [
+  "on_payment",
+  "on_contract",
+  "on_first_milestone",
+  "never",
+]);
+
+export const ledgerDirectionEnum = pgEnum("ledger_direction", [
+  "debit",
+  "credit",
+]);
+
+export const financialAdjustmentStatusEnum = pgEnum("financial_adjustment_status", [
+  "pending_approval",
+  "approved",
+  "rejected",
+  "posted",
 ]);
 
 // ─── USERS TABLE ────────────────────────────────────────────────────────────
@@ -642,6 +678,15 @@ export const payments = pgTable(
     status: paymentStatusEnum("status").notNull().default("created"),
     gatewayRef: varchar("gateway_ref", { length: 255 }),
     paidAt: timestamp("paid_at", { withTimezone: true }),
+    currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
+    amountMinor: integer("amount_minor"),
+    idempotencyKey: varchar("idempotency_key", { length: 180 }),
+    contractId: text("contract_id"),
+    provider: varchar("provider", { length: 50 }),
+    feePolicyVersion: integer("fee_policy_version"),
+    customerFeeAmount: decimal("customer_fee_amount", { precision: 15, scale: 2 }).notNull().default("0"),
+    specialistFeeAmount: decimal("specialist_fee_amount", { precision: 15, scale: 2 }).notNull().default("0"),
+    platformFeeAmount: decimal("platform_fee_amount", { precision: 15, scale: 2 }).notNull().default("0"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -656,6 +701,8 @@ export const payments = pgTable(
     // constraint makes repeated/parallel confirmations harmless at the DB
     // level (a second confirm cannot create a second financial effect).
     uniqueIndex("idx_payments_gateway_ref_unique").on(table.gatewayRef),
+    uniqueIndex("idx_payments_idempotency_key_unique").on(table.idempotencyKey),
+    index("idx_payments_contract_id").on(table.contractId),
   ]
 );
 
@@ -770,6 +817,7 @@ export const wallets = pgTable("wallets", {
     precision: 15,
     scale: 2,
   }).notNull().default("0"),
+  currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -807,6 +855,12 @@ export const refunds = pgTable(
     reviewNote: text("review_note"),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
+    requestedBy: text("requested_by").references(() => users.id, { onDelete: "set null" }),
+    feeAdjustment: decimal("fee_adjustment", { precision: 15, scale: 2 }).notNull().default("0"),
+    providerReference: varchar("provider_reference", { length: 255 }),
+    currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
+    amountMinor: integer("amount_minor"),
+    isPartial: boolean("is_partial").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -846,10 +900,301 @@ export const settlements = pgTable("settlements", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
+  contractId: text("contract_id"),
+  platformFeeAmount: decimal("platform_fee_amount", { precision: 15, scale: 2 }).notNull().default("0"),
+  currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
+  amountMinor: integer("amount_minor"),
+  providerReference: varchar("provider_reference", { length: 255 }),
 },
   (table) => [
     index("idx_settlements_specialist_id").on(table.specialistId),
     index("idx_settlements_transaction_id").on(table.transactionId),
+    uniqueIndex("idx_settlements_transaction_id_unique").on(table.transactionId),
+    index("idx_settlements_contract_id").on(table.contractId),
+  ]
+);
+
+// ─── FEE POLICIES (IMMUTABLE VERSIONS) ─────────────────────────────────────
+export const feePolicies = pgTable(
+  "fee_policies",
+  {
+    id: text("id").primaryKey(),
+    version: integer("version").notNull(),
+    name: varchar("name", { length: 200 }).notNull(),
+    customerFeeType: varchar("customer_fee_type", { length: 20 }).notNull().default("percentage"),
+    customerFeeValue: decimal("customer_fee_value", { precision: 15, scale: 2 }).notNull().default("0"),
+    specialistFeeType: varchar("specialist_fee_type", { length: 20 }).notNull().default("percentage"),
+    specialistFeeValue: decimal("specialist_fee_value", { precision: 15, scale: 2 }).notNull().default("10"),
+    minFee: decimal("min_fee", { precision: 15, scale: 2 }).notNull().default("0"),
+    maxFee: decimal("max_fee", { precision: 15, scale: 2 }),
+    categoryId: text("category_id").references(() => categories.id, { onDelete: "set null" }),
+    serviceId: text("service_id").references(() => services.id, { onDelete: "set null" }),
+    currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
+    effectiveFrom: timestamp("effective_from", { withTimezone: true }).notNull().defaultNow(),
+    effectiveUntil: timestamp("effective_until", { withTimezone: true }),
+    isActive: boolean("is_active").notNull().default(true),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_fee_policies_version_unique").on(table.version, table.categoryId),
+    index("idx_fee_policies_category_id").on(table.categoryId),
+    index("idx_fee_policies_service_id").on(table.serviceId),
+    index("idx_fee_policies_created_by").on(table.createdBy),
+  ]
+);
+
+// ─── PAYMENT POLICIES ──────────────────────────────────────────────────────
+export const paymentPolicies = pgTable(
+  "payment_policies",
+  {
+    id: text("id").primaryKey(),
+    version: integer("version").notNull().default(1),
+    name: varchar("name", { length: 200 }).notNull(),
+    paymentMode: paymentModeEnum("payment_mode").notNull().default("full"),
+    contactUnlockRule: contactUnlockRuleEnum("contact_unlock_rule").notNull().default("on_payment"),
+    milestoneEnabled: boolean("milestone_enabled").notNull().default(false),
+    minPayment: decimal("min_payment", { precision: 15, scale: 2 }).notNull().default("50000"),
+    refundPolicyVersion: integer("refund_policy_version").notNull().default(1),
+    disputeWindowHours: integer("dispute_window_hours").notNull().default(72),
+    reviewWindowHours: integer("review_window_hours").notNull().default(48),
+    settlementPolicy: varchar("settlement_policy", { length: 40 }).notNull().default("after_acceptance"),
+    feePolicyId: text("fee_policy_id").references(() => feePolicies.id, { onDelete: "set null" }),
+    categoryId: text("category_id").references(() => categories.id, { onDelete: "set null" }),
+    serviceId: text("service_id").references(() => services.id, { onDelete: "set null" }),
+    isDefault: boolean("is_default").notNull().default(false),
+    isActive: boolean("is_active").notNull().default(true),
+    currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_payment_policies_fee_policy_id").on(table.feePolicyId),
+    index("idx_payment_policies_category_id").on(table.categoryId),
+    index("idx_payment_policies_service_id").on(table.serviceId),
+  ]
+);
+
+// ─── SERVICE CONTRACTS (FINANCIAL SNAPSHOT) ────────────────────────────────
+export const serviceContracts = pgTable(
+  "service_contracts",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id")
+      .notNull()
+      .unique()
+      .references(() => requests.id, { onDelete: "cascade" }),
+    offerId: text("offer_id").references(() => offers.id, { onDelete: "set null" }),
+    customerUserId: text("customer_user_id")
+      .notNull()
+      .references(() => users.id),
+    specialistId: text("specialist_id")
+      .notNull()
+      .references(() => specialistProfiles.id),
+    totalAmount: decimal("total_amount", { precision: 15, scale: 2 }).notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
+    customerFee: decimal("customer_fee", { precision: 15, scale: 2 }).notNull().default("0"),
+    specialistFee: decimal("specialist_fee", { precision: 15, scale: 2 }).notNull().default("0"),
+    platformFee: decimal("platform_fee", { precision: 15, scale: 2 }).notNull().default("0"),
+    customerPayable: decimal("customer_payable", { precision: 15, scale: 2 }).notNull(),
+    specialistNet: decimal("specialist_net", { precision: 15, scale: 2 }).notNull(),
+    feePolicyId: text("fee_policy_id"),
+    feePolicyVersion: integer("fee_policy_version").notNull().default(1),
+    paymentMode: paymentModeEnum("payment_mode").notNull().default("full"),
+    contactUnlockRule: contactUnlockRuleEnum("contact_unlock_rule").notNull().default("on_payment"),
+    refundPolicyVersion: integer("refund_policy_version").notNull().default(1),
+    disputePolicyVersion: integer("dispute_policy_version").notNull().default(1),
+    paymentTerms: jsonb("payment_terms").$type<Record<string, unknown>>().default({}),
+    status: varchar("status", { length: 40 }).notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_service_contracts_offer_id").on(table.offerId),
+    index("idx_service_contracts_customer_user_id").on(table.customerUserId),
+    index("idx_service_contracts_specialist_id").on(table.specialistId),
+  ]
+);
+
+// ─── PAYMENT PLANS / MILESTONES ────────────────────────────────────────────
+export const paymentPlans = pgTable(
+  "payment_plans",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    contractId: text("contract_id")
+      .notNull()
+      .references(() => serviceContracts.id, { onDelete: "cascade" }),
+    mode: paymentModeEnum("mode").notNull().default("full"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("idx_payment_plans_contract_id").on(table.contractId)]
+);
+
+export const paymentMilestones = pgTable(
+  "payment_milestones",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    contractId: text("contract_id")
+      .notNull()
+      .references(() => serviceContracts.id, { onDelete: "cascade" }),
+    planId: uuid("plan_id").references(() => paymentPlans.id, { onDelete: "cascade" }),
+    sequence: integer("sequence").notNull(),
+    title: varchar("title", { length: 200 }).notNull(),
+    amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
+    status: varchar("status", { length: 40 }).notNull().default("pending"),
+    paymentId: text("payment_id").references(() => payments.id, { onDelete: "set null" }),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_payment_milestones_contract_seq_unique").on(table.contractId, table.sequence),
+    index("idx_payment_milestones_plan_id").on(table.planId),
+    index("idx_payment_milestones_payment_id").on(table.paymentId),
+  ]
+);
+
+// ─── IMMUTABLE LEDGER ──────────────────────────────────────────────────────
+export const ledgerEntries = pgTable(
+  "ledger_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    transactionId: uuid("transaction_id").notNull(),
+    contractId: text("contract_id"),
+    requestId: text("request_id").references(() => requests.id, { onDelete: "set null" }),
+    paymentId: text("payment_id"),
+    refundId: uuid("refund_id"),
+    settlementId: uuid("settlement_id"),
+    actorId: text("actor_id").references(() => users.id, { onDelete: "set null" }),
+    entryType: varchar("entry_type", { length: 50 }).notNull(),
+    amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
+    direction: ledgerDirectionEnum("direction").notNull(),
+    account: varchar("account", { length: 50 }).notNull(),
+    reference: varchar("reference", { length: 255 }),
+    providerReference: varchar("provider_reference", { length: 255 }),
+    status: varchar("status", { length: 40 }).notNull().default("posted"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_ledger_entries_transaction_id").on(table.transactionId),
+    index("idx_ledger_entries_contract_id").on(table.contractId),
+    index("idx_ledger_entries_request_id").on(table.requestId),
+    index("idx_ledger_entries_payment_id").on(table.paymentId),
+    index("idx_ledger_entries_actor_id").on(table.actorId),
+    index("idx_ledger_entries_entry_type").on(table.entryType),
+    index("idx_ledger_entries_account").on(table.account),
+  ]
+);
+
+export const paymentAttempts = pgTable(
+  "payment_attempts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    paymentId: text("payment_id")
+      .notNull()
+      .references(() => payments.id, { onDelete: "cascade" }),
+    idempotencyKey: varchar("idempotency_key", { length: 180 }),
+    provider: varchar("provider", { length: 50 }).notNull().default("mock"),
+    gatewayRef: varchar("gateway_ref", { length: 255 }),
+    status: varchar("status", { length: 40 }).notNull().default("created"),
+    amountMinor: integer("amount_minor").notNull(),
+    currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
+    errorCode: varchar("error_code", { length: 50 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_payment_attempts_payment_id").on(table.paymentId),
+    uniqueIndex("idx_payment_attempts_idempotency_unique").on(table.idempotencyKey),
+  ]
+);
+
+export const financialAdjustments = pgTable(
+  "financial_adjustments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    requestedBy: text("requested_by")
+      .notNull()
+      .references(() => users.id),
+    approvedBy: text("approved_by").references(() => users.id, { onDelete: "set null" }),
+    status: financialAdjustmentStatusEnum("status").notNull().default("pending_approval"),
+    amountMinor: integer("amount_minor").notNull(),
+    currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
+    reason: text("reason").notNull(),
+    ledgerEntryId: uuid("ledger_entry_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    postedAt: timestamp("posted_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("idx_financial_adjustments_user_id").on(table.userId),
+    index("idx_financial_adjustments_requested_by").on(table.requestedBy),
+    index("idx_financial_adjustments_approved_by").on(table.approvedBy),
+  ]
+);
+
+export const reconciliationRecords = pgTable(
+  "reconciliation_records",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    provider: varchar("provider", { length: 50 }).notNull(),
+    karixoRef: varchar("karixo_ref", { length: 255 }),
+    providerRef: varchar("provider_ref", { length: 255 }),
+    amountMinor: integer("amount_minor"),
+    currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
+    matchStatus: varchar("match_status", { length: 40 }).notNull(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_reconciliation_records_provider_ref").on(table.providerRef),
+    index("idx_reconciliation_records_karixo_ref").on(table.karixoRef),
+  ]
+);
+
+export const riskEvents = pgTable(
+  "risk_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    entityType: varchar("entity_type", { length: 50 }).notNull(),
+    entityId: text("entity_id"),
+    riskLevel: varchar("risk_level", { length: 16 }).notNull(),
+    factors: jsonb("factors").$type<string[]>().notNull().default([]),
+    action: varchar("action", { length: 40 }).notNull().default("none"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_risk_events_user_id").on(table.userId),
+    index("idx_risk_events_entity").on(table.entityType, table.entityId),
+  ]
+);
+
+export const financialAuditLogs = pgTable(
+  "financial_audit_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    actorId: text("actor_id").references(() => users.id, { onDelete: "set null" }),
+    actorRole: varchar("actor_role", { length: 40 }),
+    action: varchar("action", { length: 200 }).notNull(),
+    entityType: varchar("entity_type", { length: 50 }).notNull(),
+    entityId: text("entity_id"),
+    beforeState: jsonb("before_state"),
+    afterState: jsonb("after_state"),
+    amountMinor: integer("amount_minor"),
+    currency: varchar("currency", { length: 16 }),
+    reason: text("reason"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_financial_audit_logs_actor_id").on(table.actorId),
+    index("idx_financial_audit_logs_entity").on(table.entityType, table.entityId),
   ]
 );
 

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, count, desc, eq, ne, or } from "drizzle-orm";
 import { db } from "@/db";
-import { conversations, messages, requests, specialistProfiles, users, userBlocks } from "@/db/schema";
+import { conversations, messages, requests, specialistProfiles, users, userBlocks, serviceContracts } from "@/db/schema";
+import { isContactUnlocked } from "@/core/finance/contactUnlock";
 import { requireCallerUser } from "../../_lib/slice";
 
 export interface ConversationOutput {
@@ -27,7 +28,7 @@ export interface ConversationOutput {
   relatedRequestStatus: string | null;
 }
 
-/** Statuses where contact info is revealed to both parties. */
+/** @deprecated Use isContactUnlocked with the contract payment policy. */
 export const CONTACT_UNLOCKED_STATUSES = [
   "payment_confirmed",
   "contact_unlocked",
@@ -57,9 +58,11 @@ export async function getConversationsForCaller(userId: string, role: string) {
       conversation: conversations,
       requestTitle: requests.title,
       requestStatus: requests.status,
+      contactUnlockRule: serviceContracts.contactUnlockRule,
     })
     .from(conversations)
     .leftJoin(requests, eq(conversations.requestId, requests.id))
+    .leftJoin(serviceContracts, eq(serviceContracts.requestId, requests.id))
     .where(
       or(
         eq(conversations.customerId, userId),
@@ -132,8 +135,10 @@ export async function getConversationsForCaller(userId: string, role: string) {
     const counterpartUserId = isCustomer ? specialistUser.userId : conv.customerId;
     const counterpartProfileId = isCustomer ? conv.specialistId : null;
 
-    const contactUnlocked =
-      row.requestStatus != null && CONTACT_UNLOCKED_STATUSES.includes(row.requestStatus);
+    const contactUnlocked = isContactUnlocked({
+      requestStatus: row.requestStatus,
+      contactUnlockRule: row.contactUnlockRule ?? undefined,
+    });
     const counterpartPhone = contactUnlocked
       ? isCustomer
         ? specialistUser.phone

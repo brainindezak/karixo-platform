@@ -23,6 +23,7 @@ const suites = [
   { name: "14. Connection Pool Resilience", file: "src/tests/pool-resilience.test.ts" },
   { name: "15. Proxy Bundle Contract", file: "src/tests/proxy-bundle.test.ts" },
   { name: "16. API Robustness & Identifier Guards", file: "src/tests/api-robustness.test.ts" },
+  { name: "17. Financial Architecture & Ledger Guards", file: "src/tests/financial-architecture.test.ts" },
 ];
 
 console.log("\n=======================================================");

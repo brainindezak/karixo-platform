@@ -267,8 +267,8 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
             <div className="flex items-center gap-3 mb-4">
               <ShieldCheck size={22} className="text-emerald-400" />
               <div>
-                <h2 className="font-bold text-sm text-white">پرداخت در امانت انجام شد • اطلاعات تماس آزاد شد</h2>
-                <p className="text-xs text-zinc-400 mt-0.5">پروژه تحت پوشش ۱۰۰٪ تضمین کیفیت و صندوق امانت کاریکسو قرار دارد</p>
+                <h2 className="font-bold text-sm text-white">پرداخت ثبت شد • هماهنگی طبق قرارداد</h2>
+                <p className="text-xs text-zinc-400 mt-0.5">اطلاعات تماس فقط در صورت اجازه سیاست قرارداد نمایش داده می‌شود</p>
               </div>
             </div>
 
@@ -282,7 +282,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                   <div className="font-bold text-emerald-400 text-sm">
                     {formatToman(request.selectedOffer.price)}
                   </div>
-                  <div className="text-[10px] text-zinc-500">محفوظ در صندوق امانت</div>
+                    <div className="text-[10px] text-zinc-500">مبلغ قرارداد</div>
                 </div>
               </div>
 
@@ -397,7 +397,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
       <Modal open={confirmModal} onClose={() => setConfirmModal(false)} title="تایید پذیرش پیشنهاد" size="sm">
         <div className="space-y-4 py-2">
           <div className="text-xs text-zinc-300 leading-relaxed">
-            با پذیرش این آفر، وارد درگاه پرداخت امن کاریکسو می‌شوید و وجه در صندوق امانت تا رضایت شما نگهداری خواهد شد.
+            با پذیرش این پیشنهاد، قرارداد خدمت با کارمزد شفاف ثبت می‌شود. پرداخت طبق سیاست همان خدمت از درگاه معتبر انجام می‌گردد.
           </div>
           <div className="flex gap-2">
             <Button className="flex-1 bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl" loading={processing} onClick={handleAcceptOffer}>

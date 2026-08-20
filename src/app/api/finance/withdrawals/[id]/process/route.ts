@@ -125,7 +125,7 @@ export async function POST(
           body:
             action === "approve"
               ? `مبلغ ${amount.toLocaleString("fa-IR")} تومان به حساب بانکی شما واریز شد`
-              : `مبلغ ${amount.toLocaleString("fa-IR")} تومان به کیف پول شما بازگشت`,
+              : `مبلغ ${amount.toLocaleString("fa-IR")} تومان به مبالغ تسویه‌شده بازگشت`,
           link: "/specialist/earnings",
         });
 

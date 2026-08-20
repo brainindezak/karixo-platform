@@ -7,6 +7,7 @@ import { transitionRequest, type RequestAction, type RequestStatus } from "@/cor
 import { transitionEscrow } from "@/core/workflows/escrowStateMachine";
 import { getSpecialistProfileForUser, requireCallerUser } from "../../_lib/slice";
 import { notificationService } from "@/services/notification/notification-service";
+import { getContractByRequest } from "@/services/finance/contract-service";
 
 export async function POST(req: NextRequest) {
   try {
@@ -102,6 +103,25 @@ export async function POST(req: NextRequest) {
         { error: "STATE_CONFLICT", message: "وضعیت درخواست تغییر کرده است؛ صفحه را به‌روزرسانی کنید" },
         { status: 409 }
       );
+    }
+
+    if (action === "start_service" && request.status === "specialist_selected") {
+      const contract = await getContractByRequest(reqId);
+      if (!contract || contract.paymentMode !== "post_completion") {
+        return NextResponse.json(
+          { error: "PAYMENT_POLICY", message: "طبق سیاست پرداخت این خدمت، شروع کار پیش از پرداخت مجاز نیست" },
+          { status: 409 }
+        );
+      }
+    }
+    if (action === "unlock_contact" && request.status === "specialist_selected") {
+      const contract = await getContractByRequest(reqId);
+      if (!contract || contract.contactUnlockRule !== "on_contract") {
+        return NextResponse.json(
+          { error: "PAYMENT_POLICY", message: "آزادسازی تماس برای این قرارداد منوط به پرداخت است" },
+          { status: 409 }
+        );
+      }
     }
 
     // ── Persist the new status + completion metadata (if any) ────────────

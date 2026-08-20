@@ -139,7 +139,7 @@ export default function SpecialistDashboard() {
     {
       label: "پروژه‌های در حال اجرا",
       value: (summary?.activeProjects ?? 0).toLocaleString("fa-IR"),
-      hint: "پروژه فعال امانت",
+      hint: "پروژه فعال",
       icon: <Briefcase size={18} />,
       color: "text-cyan-400",
       href: "/specialist/projects",
@@ -164,9 +164,9 @@ export default function SpecialistDashboard() {
       href: summary?.id ? `/specialists/${summary.id}` : "/specialist/profile",
     },
     {
-      label: "موجودی قابل تسویه",
+      label: "مبالغ تسویه‌شده",
       value: formatToman(summary?.availableBalance ?? 0),
-      hint: "کیف پول کاریکسو",
+      hint: "قابل واریز به شبا",
       icon: <Wallet size={18} />,
       color: "text-emerald-400",
       href: "/specialist/earnings",

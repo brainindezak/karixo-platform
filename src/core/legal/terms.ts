@@ -13,19 +13,19 @@
  * Follow semver: MAJOR for substantive legal changes that require re-consent,
  * MINOR for clarifications, PATCH for typo/formatting.
  */
-export const CURRENT_TERMS_VERSION = "1.0.0";
+export const CURRENT_TERMS_VERSION = "1.1.0";
 
 /**
  * Last updated — Gregorian and Jalali for display.
  */
-export const TERMS_UPDATED_AT_GREGORIAN = "2025-05-13";
-export const TERMS_UPDATED_AT_JALALI = "۱۴۰۴/۰۲/۲۳";
+export const TERMS_UPDATED_AT_GREGORIAN = "2026-08-20";
+export const TERMS_UPDATED_AT_JALALI = "۱۴۰۵/۰۵/۲۹";
 
 /**
  * Effective date (when this version becomes enforceable).
  */
-export const TERMS_EFFECTIVE_AT_GREGORIAN = "2025-05-13";
-export const TERMS_EFFECTIVE_AT_JALALI = "۱۴۰۴/۰۲/۲۳";
+export const TERMS_EFFECTIVE_AT_GREGORIAN = "2026-08-20";
+export const TERMS_EFFECTIVE_AT_JALALI = "۱۴۰۵/۰۵/۲۹";
 
 /**
  * Minimal supported version that is still considered valid for old users.
