@@ -24,6 +24,7 @@ const suites = [
   { name: "15. Proxy Bundle Contract", file: "src/tests/proxy-bundle.test.ts" },
   { name: "16. API Robustness & Identifier Guards", file: "src/tests/api-robustness.test.ts" },
   { name: "17. Financial Architecture & Ledger Guards", file: "src/tests/financial-architecture.test.ts" },
+  { name: "18. Mobile Landing Geometry", file: "src/tests/mobile-landing-geometry.test.ts" },
 ];
 
 console.log("\n=======================================================");

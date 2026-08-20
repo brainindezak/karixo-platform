@@ -52,7 +52,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
       : SEED_CATEGORIES.filter((c) => c.slug === selectedCategory);
 
   return (
-    <section className="py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto relative">
+    <section className="relative mx-auto max-w-7xl overflow-x-clip px-4 py-24 sm:px-6 lg:overflow-x-visible lg:px-8">
       {/* Background ambient lighting */}
       <div className="absolute top-1/3 right-10 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-10 left-10 w-80 h-80 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />

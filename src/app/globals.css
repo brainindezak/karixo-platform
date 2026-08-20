@@ -35,6 +35,7 @@ html {
   scroll-behavior: smooth;
   text-rendering: optimizeLegibility;
   -webkit-tap-highlight-color: transparent;
+  max-width: 100%;
 }
 
 body {
@@ -46,6 +47,8 @@ body {
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
   min-height: 100vh;
+  max-width: 100%;
+  width: 100%;
 }
 
 /* ─── WebKit Scrollbar ─────────────────────────────────────────────────── */

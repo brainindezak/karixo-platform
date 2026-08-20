@@ -106,7 +106,7 @@ export default function HomeClient() {
           container, which silently disables `position: sticky` on the Navbar.
           Horizontal clipping is already handled globally by `body { overflow-x:
           hidden }` in globals.css, so nothing is lost. */}
-      <div className="min-h-screen bg-[#050507] text-white flex flex-col selection:bg-blue-600/30 selection:text-white relative">
+      <div className="relative flex min-h-screen w-full min-w-0 max-w-full flex-col bg-[#050507] text-white selection:bg-blue-600/30 selection:text-white [&>*]:min-w-0">
         {/* Hardware-accelerated Magnetic Cursor */}
         <InteractiveCursor />
 

@@ -16,7 +16,7 @@ const MARQUEE_ITEMS = [
 
 export function LandoMarquee() {
   return (
-    <div className="relative w-full overflow-hidden bg-zinc-950 border-y border-zinc-800/80 py-4 select-none font-sans">
+    <div className="relative w-full min-w-0 max-w-full overflow-hidden bg-zinc-950 border-y border-zinc-800/80 py-4 select-none font-sans">
       <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-blue-500/40 to-transparent" />
       <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-blue-500/40 to-transparent" />
 
