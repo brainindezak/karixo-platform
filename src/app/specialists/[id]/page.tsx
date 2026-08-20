@@ -39,6 +39,13 @@ interface Specialist {
   startingPrice: number | null;
   hourlyRate: number | null;
   workHours: { days: string[]; start: string; end: string } | null;
+  delivery?: {
+    modes: string[];
+    isHybrid: boolean;
+    requiresVisit: boolean;
+    acceptsUrgent: boolean;
+    configured: boolean;
+  };
   certificationsCount: number;
   portfolio: PortfolioItem[];
 }
@@ -79,6 +86,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
           startingPrice: d.data.startingPrice,
           hourlyRate: d.data.hourlyRate,
           workHours: d.data.workHours,
+          delivery: d.data.delivery,
           certificationsCount: d.data.certificationsCount,
           portfolio: d.data.portfolio || [],
         });

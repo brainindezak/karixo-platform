@@ -1750,6 +1750,18 @@ export const serviceBookingConfigs = pgTable("service_booking_configs", {
   durationMinutes: integer("duration_minutes"),
   priceOverride: decimal("price_override", { precision: 15, scale: 2 }),
   isActive: boolean("is_active").notNull().default(true),
+  // ── Service delivery capabilities (how THIS service is delivered) ────
+  // Empty deliveryModes = not configured yet (existing specialists stay listed).
+  deliveryModes: jsonb("delivery_modes").$type<string[]>().notNull().default([]),
+  requiresVisit: boolean("requires_visit").notNull().default(false),
+  requiresScheduling: boolean("requires_scheduling").notNull().default(false),
+  acceptsUrgent: boolean("accepts_urgent").notNull().default(false),
+  serviceAreaCityIds: jsonb("service_area_city_ids").$type<string[]>().notNull().default([]),
+  serviceRadiusKm: integer("service_radius_km"),
+  allowsOutsideArea: boolean("allows_outside_area").notNull().default(false),
+  customerPrerequisites: text("customer_prerequisites"),
+  // Preference only — contract payment mode stays on PaymentPolicy.
+  acceptsMilestoneWork: boolean("accepts_milestone_work").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [

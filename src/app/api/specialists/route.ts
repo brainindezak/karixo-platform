@@ -8,6 +8,7 @@ import {
   cities,
   specialistServices,
   services,
+  serviceBookingConfigs,
 } from "@/db/schema";
 import { CATEGORIES, CATEGORY_BY_SLUG, ALL_SUBCATEGORIES } from "@/db/taxonomy";
 
@@ -57,6 +58,7 @@ export async function GET(req: NextRequest) {
   const maxPrice = parseNumber(url.searchParams.get("maxPrice"));
   const verifiedParam = url.searchParams.get("verified"); // "true"/"false"/null
   const availableParam = url.searchParams.get("available");
+  const deliveryMode = url.searchParams.get("delivery")?.trim() || "";
   const sortByRaw = url.searchParams.get("sortBy") as SortBy | null;
   const sortOrderRaw = url.searchParams.get("sortOrder") as "asc" | "desc" | null;
   const page = Math.max(1, parseNumber(url.searchParams.get("page")) ?? 1);
@@ -151,6 +153,20 @@ export async function GET(req: NextRequest) {
         inner join ${services} on ${specialistServices.serviceId} = ${services.id}
         where ${specialistServices.specialistId} = ${specialistProfiles.id}
         and ${services.slug} = ${specialty}
+      )`
+    );
+  }
+
+  // Opt-in capability filter. Unconfigured specialists are NOT excluded from
+  // the default listing — only when the customer explicitly filters.
+  if (deliveryMode === "online" || deliveryMode === "in_person" || deliveryMode === "on_site") {
+    const needle = JSON.stringify([deliveryMode]);
+    conditions.push(
+      sql`exists (
+        select 1 from ${serviceBookingConfigs}
+        where ${serviceBookingConfigs.specialistId} = ${specialistProfiles.id}
+          and ${serviceBookingConfigs.isActive} = true
+          and ${serviceBookingConfigs.deliveryModes} @> ${needle}::jsonb
       )`
     );
   }

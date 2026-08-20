@@ -1,67 +1,258 @@
 import { NextRequest, NextResponse } from "next/server";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { serviceBookingConfigs } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import {
+  serviceBookingConfigs,
+  specialistServices,
+  services,
+  categories,
+} from "@/db/schema";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
+import { logActivity } from "../../../_lib/activity";
+import {
+  CapabilityError,
+  parseDeliveryInput,
+  toCapabilityView,
+} from "@/core/specialist/deliveryCapabilities";
+import { DEFAULT_PAYMENT_POLICY } from "@/core/finance/paymentPolicy";
 
-// ─── SERVICE BOOKING CONFIGS — LEVEL 2 ────────────────────────────────────
-// Per-service booking type: direct, approval_required, no_booking
+function serializeConfig(
+  row: typeof serviceBookingConfigs.$inferSelect,
+  service: { id: string; name: string; slug: string; categoryId: string; categoryName: string | null }
+) {
+  const view = toCapabilityView({
+    deliveryModes: row.deliveryModes ?? [],
+    requiresVisit: row.requiresVisit,
+    requiresScheduling: row.requiresScheduling,
+    acceptsUrgent: row.acceptsUrgent,
+    serviceArea: {
+      cityIds: row.serviceAreaCityIds ?? [],
+      radiusKm: row.serviceRadiusKm,
+      allowsOutsideArea: row.allowsOutsideArea,
+    },
+    durationMinutes: row.durationMinutes,
+    customerPrerequisites: row.customerPrerequisites ?? "",
+    acceptsMilestoneWork: row.acceptsMilestoneWork,
+    isActive: row.isActive,
+  });
+  return {
+    id: row.id,
+    serviceId: row.serviceId,
+    serviceName: service.name,
+    serviceSlug: service.slug,
+    categoryId: service.categoryId,
+    categoryName: service.categoryName,
+    bookingType: row.bookingType,
+    ...view,
+  };
+}
 
-export async function GET(req: NextRequest) {
+async function requireSpecialist(req: NextRequest) {
   const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  if (!auth.ok) return { ok: false as const, res: auth.res };
   if (auth.callerUser.user.role !== "specialist") {
-    return NextResponse.json({ error: "FORBIDDEN", message: "مخصوص متخصصین" }, { status: 403 });
+    return {
+      ok: false as const,
+      res: NextResponse.json({ error: "FORBIDDEN", message: "مخصوص متخصصین" }, { status: 403 }),
+    };
   }
   const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
-  if (!profile) return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل یافت نشد" }, { status: 404 });
+  if (!profile) {
+    return {
+      ok: false as const,
+      res: NextResponse.json({ error: "NOT_FOUND", message: "پروفایل یافت نشد" }, { status: 404 }),
+    };
+  }
+  return { ok: true as const, profile, userId: auth.callerUser.user.id };
+}
 
-  const configs = await db.select().from(serviceBookingConfigs).where(eq(serviceBookingConfigs.specialistId, profile.id));
-  return NextResponse.json({ success: true, data: configs });
+export async function GET(req: NextRequest) {
+  const staff = await requireSpecialist(req);
+  if (!staff.ok) return staff.res;
+
+  const rows = await db
+    .select({
+      config: serviceBookingConfigs,
+      serviceId: services.id,
+      serviceName: services.name,
+      serviceSlug: services.slug,
+      categoryId: services.categoryId,
+      categoryName: categories.name,
+    })
+    .from(serviceBookingConfigs)
+    .innerJoin(services, eq(serviceBookingConfigs.serviceId, services.id))
+    .leftJoin(categories, eq(services.categoryId, categories.id))
+    .where(eq(serviceBookingConfigs.specialistId, staff.profile.id));
+
+  const offered = await db
+    .select({
+      id: specialistServices.id,
+      serviceId: services.id,
+      serviceName: services.name,
+      serviceSlug: services.slug,
+      categoryId: services.categoryId,
+      categoryName: categories.name,
+      isActive: specialistServices.isActive,
+    })
+    .from(specialistServices)
+    .innerJoin(services, eq(specialistServices.serviceId, services.id))
+    .leftJoin(categories, eq(services.categoryId, categories.id))
+    .where(eq(specialistServices.specialistId, staff.profile.id));
+
+  const catalog = await db
+    .select({
+      id: services.id,
+      name: services.name,
+      slug: services.slug,
+      categoryId: services.categoryId,
+      categoryName: categories.name,
+    })
+    .from(services)
+    .leftJoin(categories, eq(services.categoryId, categories.id))
+    .where(eq(services.isActive, true));
+
+  return NextResponse.json({
+    success: true,
+    data: {
+      configs: rows.map((r) =>
+        serializeConfig(r.config, {
+          id: r.serviceId,
+          name: r.serviceName,
+          slug: r.serviceSlug,
+          categoryId: r.categoryId,
+          categoryName: r.categoryName,
+        })
+      ),
+      offered,
+      catalog,
+      platformPayment: {
+        paymentMode: DEFAULT_PAYMENT_POLICY.paymentMode,
+        contactUnlockRule: DEFAULT_PAYMENT_POLICY.contactUnlockRule,
+        note: "شیوه پرداخت و آزادسازی تماس توسط سیاست پلتفرم تعیین می‌شود و از این صفحه قابل تغییر نیست.",
+      },
+      specialistFallback: {
+        cityId: staff.profile.cityId,
+        maxTravelDistance: staff.profile.maxTravelDistance,
+      },
+    },
+  });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
-  if (auth.callerUser.user.role !== "specialist") {
-    return NextResponse.json({ error: "FORBIDDEN", message: "مخصوص متخصصین" }, { status: 403 });
-  }
-  const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
-  if (!profile) return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل یافت نشد" }, { status: 404 });
+  const staff = await requireSpecialist(req);
+  if (!staff.ok) return staff.res;
 
-  const body = await req.json().catch(() => ({}));
-  const { serviceId, bookingType, durationMinutes, priceOverride, isActive } = body;
-
-  if (!serviceId || typeof serviceId !== "string") {
-    return NextResponse.json({ error: "VALIDATION", message: "serviceId الزامی است" }, { status: 400 });
-  }
-  const validTypes = ["direct", "approval_required", "no_booking"];
-  if (!validTypes.includes(bookingType)) {
-    return NextResponse.json({ error: "VALIDATION", message: "bookingType نامعتبر است" }, { status: 400 });
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "VALIDATION_ERROR", message: "بدنه نامعتبر است" }, { status: 400 });
   }
 
-  // Upsert
-  const existing = await db.select().from(serviceBookingConfigs).where(and(eq(serviceBookingConfigs.specialistId, profile.id), eq(serviceBookingConfigs.serviceId, serviceId))).limit(1);
-  if (existing.length > 0) {
-    const [updated] = await db.update(serviceBookingConfigs).set({
-      bookingType,
-      durationMinutes: durationMinutes ? Number(durationMinutes) : null,
-      priceOverride: priceOverride ? String(priceOverride) : null,
-      isActive: typeof isActive === "boolean" ? isActive : true,
-      updatedAt: new Date(),
-    } as any).where(eq(serviceBookingConfigs.id, existing[0].id)).returning();
-    return NextResponse.json({ success: true, data: updated, message: "تنظیمات خدمت به‌روزرسانی شد" });
-  } else {
-    const [inserted] = await db.insert(serviceBookingConfigs).values({
-      specialistId: profile.id,
+  const serviceId = String(body.serviceId ?? "").trim();
+  if (!serviceId) {
+    return NextResponse.json({ error: "VALIDATION_ERROR", message: "شناسه خدمت الزامی است" }, { status: 400 });
+  }
+
+  const [service] = await db.select().from(services).where(eq(services.id, serviceId)).limit(1);
+  if (!service || !service.isActive) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" }, { status: 404 });
+  }
+
+  let parsed;
+  try {
+    parsed = parseDeliveryInput(body, {
+      cityId: staff.profile.cityId,
+      maxTravelDistance: staff.profile.maxTravelDistance,
+    });
+  } catch (err) {
+    if (err instanceof CapabilityError) {
+      return NextResponse.json({ error: err.code, message: err.message }, { status: 400 });
+    }
+    throw err;
+  }
+
+  const bookingType: "direct" | "approval_required" | "no_booking" =
+    body.bookingType === "direct" || body.bookingType === "approval_required" || body.bookingType === "no_booking"
+      ? body.bookingType
+      : parsed.requiresScheduling
+        ? "approval_required"
+        : "no_booking";
+
+  const values = {
+    bookingType,
+    durationMinutes: parsed.durationMinutes,
+    isActive: parsed.isActive,
+    deliveryModes: parsed.deliveryModes,
+    requiresVisit: parsed.requiresVisit,
+    requiresScheduling: parsed.requiresScheduling,
+    acceptsUrgent: parsed.acceptsUrgent,
+    serviceAreaCityIds: parsed.serviceArea.cityIds,
+    serviceRadiusKm: parsed.serviceArea.radiusKm,
+    allowsOutsideArea: parsed.serviceArea.allowsOutsideArea,
+    customerPrerequisites: parsed.customerPrerequisites || null,
+    acceptsMilestoneWork: parsed.acceptsMilestoneWork,
+    updatedAt: new Date(),
+  };
+
+  await db
+    .insert(specialistServices)
+    .values({
+      specialistId: staff.profile.id,
       serviceId,
-      bookingType,
-      durationMinutes: durationMinutes ? Number(durationMinutes) : null,
-      priceOverride: priceOverride ? String(priceOverride) : null,
-      isActive: typeof isActive === "boolean" ? isActive : true,
-    } as any).returning();
-    return NextResponse.json({ success: true, data: inserted, message: "تنظیمات خدمت ایجاد شد" });
+      isActive: parsed.isActive,
+    })
+    .onConflictDoNothing();
+
+  const [existing] = await db
+    .select()
+    .from(serviceBookingConfigs)
+    .where(
+      and(eq(serviceBookingConfigs.specialistId, staff.profile.id), eq(serviceBookingConfigs.serviceId, serviceId))
+    )
+    .limit(1);
+
+  let saved: typeof serviceBookingConfigs.$inferSelect;
+  if (existing) {
+    const [updated] = await db
+      .update(serviceBookingConfigs)
+      .set(values)
+      .where(eq(serviceBookingConfigs.id, existing.id))
+      .returning();
+    saved = updated;
+  } else {
+    const [inserted] = await db
+      .insert(serviceBookingConfigs)
+      .values({
+        specialistId: staff.profile.id,
+        serviceId,
+        ...values,
+      })
+      .returning();
+    saved = inserted;
   }
+
+  const [category] = await db.select({ name: categories.name }).from(categories).where(eq(categories.id, service.categoryId)).limit(1);
+
+  await logActivity({
+    userId: staff.userId,
+    action: "service_capability_saved",
+    entityType: "service_booking_config",
+    entityId: saved.id,
+    metadata: { serviceId, deliveryModes: parsed.deliveryModes },
+  });
+
+  return NextResponse.json({
+    success: true,
+    message: "نحوه ارائه این خدمت ذخیره شد",
+    data: serializeConfig(saved, {
+      id: service.id,
+      name: service.name,
+      slug: service.slug,
+      categoryId: service.categoryId,
+      categoryName: category?.name ?? null,
+    }),
+  });
 }
 
 export async function PUT(req: NextRequest) {

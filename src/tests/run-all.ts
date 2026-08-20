@@ -25,6 +25,7 @@ const suites = [
   { name: "16. API Robustness & Identifier Guards", file: "src/tests/api-robustness.test.ts" },
   { name: "17. Financial Architecture & Ledger Guards", file: "src/tests/financial-architecture.test.ts" },
   { name: "18. Mobile Landing Geometry", file: "src/tests/mobile-landing-geometry.test.ts" },
+  { name: "19. Specialist Delivery Capabilities", file: "src/tests/delivery-capabilities.test.ts" },
 ];
 
 console.log("\n=======================================================");

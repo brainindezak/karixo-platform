@@ -194,6 +194,9 @@ export default function SpecialistDashboard() {
                 پیام‌ها
               </Button>
             </Link>
+            <Link href="/specialist/services" onClick={playClickTick}>
+              <Button variant="ghost" size="sm" className="text-xs text-zinc-300 hover:text-white">نحوه ارائه</Button>
+            </Link>
             <Link href="/specialist/profile" onClick={playClickTick}>
               <Button variant="ghost" size="sm" className="text-xs text-zinc-300 hover:text-white">پروفایل</Button>
             </Link>
@@ -265,6 +268,22 @@ export default function SpecialistDashboard() {
             ))}
           </div>
         )}
+
+        <Link
+          href="/specialist/services"
+          onClick={playClickTick}
+          className="block bg-zinc-900/60 border border-zinc-800/80 hover:border-blue-500/40 rounded-3xl p-5 card-lift"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-white">نحوه ارائه خدمات</h2>
+              <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                آنلاین، حضوری یا در محل مشتری — فقط تنظیمات مرتبط هر خدمت نمایش داده می‌شود.
+              </p>
+            </div>
+            <ChevronLeft size={16} className="text-zinc-500 shrink-0" />
+          </div>
+        </Link>
 
         {/* Opportunities Feed Preview */}
         <div>
