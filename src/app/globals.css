@@ -48,6 +48,18 @@ body {
   min-height: 100vh;
 }
 
+/* Keep the mobile layout in the viewport's physical containing block. In RTL,
+   viewport units can include the classic scrollbar gutter; using percentages
+   for viewport-bound children avoids a one-sided remainder while retaining the
+   scrollbar for desktop. */
+@media (max-width: 1023px) {
+  html,
+  body {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
 /* ─── WebKit Scrollbar ─────────────────────────────────────────────────── */
 ::-webkit-scrollbar {
   width: 6px;

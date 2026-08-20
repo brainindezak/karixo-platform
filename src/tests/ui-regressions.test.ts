@@ -199,8 +199,8 @@ async function main() {
       bottomNavSource.includes("-translate-x-1/2"),
   );
   check(
-    "Width bounded: w-[calc(100vw-1rem)] max-w-[26rem] (416px)",
-    bottomNavSource.includes("w-[calc(100vw-1rem)]") &&
+    "Width bounded: w-[calc(100%_-_1rem)] max-w-[26rem] (416px)",
+    bottomNavSource.includes("w-[calc(100%_-_1rem)]") &&
       bottomNavSource.includes("max-w-[26rem]")
   );
   check(

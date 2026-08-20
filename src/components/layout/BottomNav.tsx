@@ -128,11 +128,13 @@ export function BottomNav() {
       <div aria-hidden="true" className="lg:hidden h-[76px]" />
 
       {/* Centered floating pill: `left-1/2 -translate-x-1/2` keeps it dead
-          center on every viewport width (physical transform, RTL-safe), and
-          the safe-area-aware `bottom` keeps it clear of the home indicator. */}
+          center on every viewport width (physical transform, RTL-safe). The
+          percentage width is intentional: unlike 100vw it excludes a classic
+          scrollbar gutter, so RTL cannot introduce a one-sided remainder.
+          The safe-area-aware `bottom` only affects vertical placement. */}
       <nav
         aria-label="ناوبری اصلی موبایل"
-        className="lg:hidden fixed left-1/2 z-40 w-[calc(100vw-1rem)] max-w-[26rem] -translate-x-1/2 rounded-2xl border border-border bg-bg/95 backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.55)]"
+        className="lg:hidden fixed left-1/2 z-40 w-[calc(100%_-_1rem)] max-w-[26rem] -translate-x-1/2 rounded-2xl border border-border bg-bg/95 backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.55)]"
         style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 0.5rem)" }}
       >
         <div className="flex items-stretch justify-around px-1 py-1.5">
