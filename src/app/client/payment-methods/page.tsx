@@ -146,7 +146,7 @@ export default function ClientPaymentMethodsPage() {
         <div className="bg-gradient-to-r from-blue-950/40 via-zinc-900/60 to-blue-950/40 border border-blue-500/20 rounded-3xl p-5 flex items-center gap-3">
           <ShieldCheck size={20} className="text-blue-400 shrink-0" />
           <p className="text-xs text-zinc-300 leading-relaxed">
-            امنیت ۱۰۰٪: شماره کامل کارت هرگز در دیتابیس ذخیره نمی‌شود و تنها ۴ رقم پایانی به صورت ماسک‌شده نگهداری می‌شود.
+            شماره کامل کارت ذخیره نمی‌شود؛ فقط ۴ رقم پایانی به‌صورت ماسک‌شده نمایش داده می‌شود.
           </p>
         </div>
 

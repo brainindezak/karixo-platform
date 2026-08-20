@@ -37,6 +37,11 @@ const MARKETING_FILES = [
   "src/app/client/payments/page.tsx",
   "src/app/payment-gateway/page.tsx",
   "src/app/chat/page.tsx",
+  "src/app/specialist/dashboard/page.tsx",
+  "src/app/specialist/earnings/page.tsx",
+  "src/app/services/page.tsx",
+  "src/app/support/desk/page.tsx",
+  "src/app/client/payment-methods/page.tsx",
 ];
 
 const TERMS_FILE = "src/app/terms/page.tsx";
@@ -55,7 +60,7 @@ function check(name: string, ok: boolean, extra?: unknown) {
 }
 
 function hasCustodialClaim(src: string): string | null {
-  if (src.includes("صندوق امانت")) return "صندوق امانت";
+  if (src.includes("صندوق امانت") || src.includes("تراکنش امانتی")) return "صندوق امانت";
   if (/پرداخت امن Escrow|Escrow Protection|Escrow System|\(Escrow\)/.test(src)) {
     return "Escrow marketing";
   }
@@ -141,6 +146,15 @@ async function main() {
   check(
     "Footer links to قوانین، پرداخت و تسویه",
     footer.includes("قوانین، پرداخت و تسویه") && !footer.includes("صندوق امانت")
+  );
+  check(
+    "Specialist dashboard does not promise income guarantee",
+    !read("src/app/specialist/dashboard/page.tsx").includes("با تضمین کاریکسو")
+  );
+  check(
+    "Support canned replies do not promise a refund/dispute SLA",
+    !read("src/app/support/desk/page.tsx").includes("حداکثر تا ۲۴ ساعت") &&
+      !read("src/app/support/desk/page.tsx").includes("حداکثر تا ۲ ساعت")
   );
 
   console.log("==================================================");

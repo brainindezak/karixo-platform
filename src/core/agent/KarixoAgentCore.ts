@@ -424,7 +424,7 @@ ${priceEstimateText}
         followUpChips: [
           "آیا پرداخت قبل از شروع کار به حساب متخصصه؟",
           "چند تا آفر برام میاد؟",
-          "تضمین کیفیت کاریکسو چیه؟",
+          "بازگشت وجه طبق سیاست چطوره؟",
         ],
         confidence: 0.96,
         category: "pricing_estimate",

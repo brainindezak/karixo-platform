@@ -230,7 +230,7 @@ export default function EarningsPage() {
               {activeTab === "escrows" ? (
                 earnings.escrows.length === 0 ? (
                   <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center text-xs text-zinc-500">
-                    تراکنش امانتی در حال حاضر وجود ندارد.
+                    هنوز تراکنش قراردادی برای نمایش وجود ندارد.
                   </div>
                 ) : (
                   <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl overflow-hidden mt-4">

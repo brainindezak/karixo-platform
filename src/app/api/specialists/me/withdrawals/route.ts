@@ -175,7 +175,7 @@ export async function POST(req: NextRequest) {
 
       if (result.kind === "insufficient") {
         return NextResponse.json(
-          { error: "INSUFFICIENT_BALANCE", message: "موجودی قابل برداشت کافی نیست" },
+          { error: "INSUFFICIENT_BALANCE", message: "مبلغ قابل واریز به شبا کافی نیست" },
           { status: 409 }
         );
       }

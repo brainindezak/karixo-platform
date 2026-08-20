@@ -219,7 +219,7 @@ export default function SpecialistDashboard() {
               سلام، {summary?.name?.split(" ")[0] || session.user?.firstName || "متخصص"} گرامی 👋
             </h1>
             <p className="text-xs sm:text-sm text-zinc-400 mt-1">
-              فرصت‌های جدید را بررسی کنید، برای درخواست‌ها آفر ارسال کنید و درآمد خود را با تضمین کاریکسو افزایش دهید.
+              فرصت‌های جدید را بررسی کنید، برای درخواست‌ها آفر ارسال کنید و درآمد ثبت‌شده و تسویه را شفاف پیگیری کنید.
             </p>
           </div>
 

@@ -268,7 +268,7 @@ export default function ServicesListPage() {
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-xs font-bold text-emerald-400">
               <CheckCircle2 size={13} />
-              <span>استاندارد تضمین کیفیت کاریکسو</span>
+              <span>استاندارد کیفیت و شفافیت کاریکسو</span>
             </div>
             <h3 className="text-xl font-bold text-white">خدمت مورد نظر خود را پیدا نکردید؟</h3>
             <p className="text-xs sm:text-sm text-zinc-400 max-w-xl leading-relaxed">
