@@ -34,3 +34,8 @@ INSERT INTO fee_policies (version, currency, specialist_rate_bps, fee_type, effe
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS service_order_id uuid REFERENCES service_orders(id);
 CREATE INDEX IF NOT EXISTS idx_payments_service_order_id ON payments(service_order_id);
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS currency varchar(3) NOT NULL DEFAULT 'IRR';
+
+CREATE TABLE IF NOT EXISTS payment_webhook_receipts (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(), provider varchar(80) NOT NULL, provider_event_id varchar(255) NOT NULL, payload_hash varchar(128) NOT NULL, status varchar(40) NOT NULL DEFAULT 'received', processed_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(provider, provider_event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_payment_webhook_hash ON payment_webhook_receipts(payload_hash);
