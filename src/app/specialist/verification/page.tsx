@@ -149,7 +149,7 @@ export default function VerificationPage() {
         </div>
       </header>
 
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full min-w-0">
         {loading ? (
           <div className="text-zinc-400 text-xs text-center py-8">در حال بارگذاری وضعیت مدارک...</div>
         ) : (

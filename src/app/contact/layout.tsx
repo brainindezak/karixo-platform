@@ -5,7 +5,7 @@ const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export const metadata: Metadata = {
   title: "تماس با ما | کاریکسو",
-  description: "با تیم پشتیبانی کاریکسو تماس بگیرید — تلفن ۰۲۱-۱۲۳۴۵۶۷۸، ایمیل support@karixo.ir، آدرس تهران، پشتیبانی شنبه تا پنجشنبه ۹ تا ۱۸.",
+  description: "با تیم پشتیبانی کاریکسو تماس بگیرید — ایمیل support@karixo.ir، پشتیبانی شنبه تا پنجشنبه ۹ تا ۱۸.",
   alternates: { canonical: `${baseUrl}/contact` },
   openGraph: {
     title: "تماس با کاریکسو",

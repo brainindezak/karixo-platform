@@ -148,7 +148,7 @@ export default function EarningsPage() {
   const verifiedCards = cards.filter((c) => c.verificationStatus === "approved");
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
+    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col">
       <ToastContainer />
 
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
@@ -170,7 +170,7 @@ export default function EarningsPage() {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full min-w-0">
         {loading ? (
           <div className="text-zinc-500 text-xs text-center py-10">در حال بارگذاری اطلاعات مالی...</div>
         ) : earnings ? (

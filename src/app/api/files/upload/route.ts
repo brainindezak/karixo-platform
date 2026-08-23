@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCallerUser } from "../../_lib/slice";
+import { enforceRateLimit } from "../../_lib/rate-limit";
+import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { storageService } from "@/services/storage/storage-service";
 import { bucketForFolder } from "@/services/storage/storage-provider";
 
@@ -15,6 +17,7 @@ import { bucketForFolder } from "@/services/storage/storage-provider";
 //     (e.g. .png containing a script) is rejected
 //   - extension allowlist + size limits
 //   - random file name (never user-controlled path)
+//   - rate limited (30 uploads per hour per user)
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5 MB for images
@@ -62,6 +65,15 @@ function extFromMime(mime: string): string {
 export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
+
+  // Rate limit: 30 uploads per hour per user
+  const rateLimitResponse = enforceRateLimit(
+    req,
+    "file:upload",
+    RATE_LIMITS.fileUpload,
+    auth.callerUser.user.id
+  );
+  if (rateLimitResponse) return rateLimitResponse;
 
   try {
     const formData = await req.formData();

@@ -118,7 +118,7 @@ export default function SpecialistOffersPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
+    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col">
       <ToastContainer />
       <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">

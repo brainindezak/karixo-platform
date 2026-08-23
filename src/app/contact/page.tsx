@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Phone, Mail, MapPin, MessageSquare, Send, Sparkles } from "lucide-react";
+import { Mail, MapPin, MessageSquare, Send, Sparkles } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Button } from "@/components/ui/Button";
@@ -14,19 +14,38 @@ export default function ContactPage() {
   const [form, setForm] = useState({ name: "", email: "", message: "" });
   const [sending, setSending] = useState(false);
 
-  const send = () => {
+  const send = async () => {
     if (!form.name || !form.message) {
       showToast("error", "نام و پیام الزامی هستند");
       return;
     }
     setSending(true);
     playClickTick();
-    setTimeout(() => {
-      playSuccessChime();
-      showToast("success", "پیام شما با موفقیت دریافت شد. همکاران ما به‌زودی با شما تماس می‌گیرند.");
-      setForm({ name: "", email: "", message: "" });
+    try {
+      // Create a support ticket via the real API
+      const res = await fetch("/api/tickets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject: `پیام از صفحه تماس: ${form.name}`,
+          description: `ایمیل/تماس: ${form.email || "ندارد"}\n\n${form.message}`,
+          category: "other",
+          priority: "normal",
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        playSuccessChime();
+        showToast("success", "پیام شما با موفقیت ثبت شد. همکاران ما به‌زودی با شما تماس می‌گیرند.");
+        setForm({ name: "", email: "", message: "" });
+      } else {
+        showToast("error", data.message || "خطا در ارسال پیام");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    } finally {
       setSending(false);
-    }, 600);
+    }
   };
 
   return (
@@ -54,16 +73,6 @@ export default function ContactPage() {
           <h2 className="text-base font-bold text-white mb-4">راه‌های ارتباط مستقیم</h2>
 
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 flex items-center gap-4 card-lift">
-            <div className="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0">
-              <Phone size={22} />
-            </div>
-            <div>
-              <div className="text-xs text-zinc-400 mb-0.5 font-medium">تلفن پشتیبانی مرکزی</div>
-              <a href="tel:02112345678" className="font-bold text-base hover:text-blue-400 transition-colors" dir="ltr">021-12345678</a>
-            </div>
-          </div>
-
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 flex items-center gap-4 card-lift">
             <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
               <Mail size={22} />
             </div>
@@ -78,14 +87,14 @@ export default function ContactPage() {
               <MapPin size={22} />
             </div>
             <div>
-              <div className="text-xs text-zinc-400 mb-0.5 font-medium">مرکز عملیات و ستاد مرکزی</div>
-              <p className="font-bold text-sm text-zinc-200">تهران، خیابان ولیعصر، برج فناوری کاریکسو</p>
+              <div className="text-xs text-zinc-400 mb-0.5 font-medium">دفتر مرکزی</div>
+              <p className="font-bold text-sm text-zinc-200">ایران — پشتیبانی آنلاین در سراسر کشور</p>
             </div>
           </div>
 
           <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-3xl p-5 text-xs text-zinc-400 leading-relaxed">
-            <span className="text-white font-bold block mb-1">ساعات کاری و پاسخگویی تلفنی:</span>
-            شنبه تا چهارشنبه: ۹:۰۰ الی ۱۸:۰۰ | پنجشنبه: ۹:۰۰ الی ۱۴:۰۰
+            <span className="text-white font-bold block mb-1">ساعات کاری و پاسخگویی:</span>
+            شنبه تا پنجشنبه: ۹:۰۰ الی ۱۸:۰۰ — پشتیبانی آنلاین ۲۴ ساعته
           </div>
         </div>
 

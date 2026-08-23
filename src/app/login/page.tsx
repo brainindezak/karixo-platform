@@ -174,9 +174,9 @@ function LoginForm() {
 
       const data = await res.json();
 
-      if (res.ok && data.data?.token) {
-        // Session is an HttpOnly cookie.
-        // The raw token is never stored client-side.
+      if (res.ok && data.data?.user) {
+        // Session is an HttpOnly cookie — the raw token is never stored
+        // client-side. We only persist the user profile for UI display.
         localStorage.setItem(
           "karixo_user",
           JSON.stringify(data.data.user)
@@ -221,7 +221,7 @@ function LoginForm() {
   };
 
   return (
-    <div className="min-h-screen flex">
+    <div className="min-h-screen w-full min-w-0 max-w-full flex">
       {/* Single, continuous background for the whole screen */}
       <LoginPageBackground />
 

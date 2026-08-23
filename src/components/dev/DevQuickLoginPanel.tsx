@@ -44,7 +44,7 @@ export function DevQuickLoginPanel() {
       });
       const data = await res.json();
 
-      if (res.ok && data.data?.token) {
+      if (res.ok && data.data?.user) {
         // Session is an HttpOnly cookie — the raw token is never stored client-side.
         localStorage.setItem("karixo_user", JSON.stringify(data.data.user));
         broadcastAuthChange();

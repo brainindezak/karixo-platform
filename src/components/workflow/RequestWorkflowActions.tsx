@@ -29,6 +29,7 @@ const actionLabels: Record<RequestAction, string> = {
   settle: "تسویه نهایی",
   open_dispute: "ثبت اختلاف",
   cancel: "لغو درخواست",
+  expire: "انقضای درخواست",
 };
 
 const destructiveActions: RequestAction[] = ["cancel", "open_dispute"];

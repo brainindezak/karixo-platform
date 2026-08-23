@@ -2057,6 +2057,95 @@ export const appeals = pgTable("appeals", {
 ]);
 
 
+// ─── REPORTS — User Safety ──────────────────────────────────────────────────
+// Users can report other users, messages, reviews, or offers for moderation.
+// Reports are reviewed by staff (moderator/support_agent/admin).
+
+export const reportStatusEnum = pgEnum("report_status", [
+  "pending",
+  "under_review",
+  "resolved",
+  "dismissed",
+]);
+
+export const reports = pgTable(
+  "reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reporterId: text("reporter_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // What is being reported
+    entityType: varchar("entity_type", { length: 50 }).notNull(),
+    // user, message, review, offer
+    entityId: text("entity_id").notNull(),
+    // The reported user (if reporting a user directly, or derived from entity)
+    reportedUserId: text("reported_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    category: varchar("category", { length: 50 }).notNull(),
+    // fraud, inappropriate_content, impersonation, spam, violation, other
+    description: text("description"),
+    evidence: jsonb("evidence").$type<string[]>().notNull().default([]),
+    status: reportStatusEnum("status").notNull().default("pending"),
+    reviewedBy: text("reviewed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    reviewNote: text("review_note"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_reports_reporter_id").on(table.reporterId),
+    index("idx_reports_entity").on(table.entityType, table.entityId),
+    index("idx_reports_reported_user_id").on(table.reportedUserId),
+    index("idx_reports_status").on(table.status),
+    // Prevent duplicate reports: one report per user per entity
+    uniqueIndex("idx_reports_unique_per_user_entity").on(
+      table.reporterId,
+      table.entityType,
+      table.entityId
+    ),
+  ]
+);
+
+// ─── ACCOUNT DELETION REQUESTS ─────────────────────────────────────────────
+// Users can request account deletion. Soft-delete with audit trail.
+
+export const accountDeletionStatusEnum = pgEnum("account_deletion_status", [
+  "requested",
+  "processing",
+  "completed",
+  "cancelled",
+]);
+
+export const accountDeletions = pgTable(
+  "account_deletions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    reason: text("reason"),
+    status: accountDeletionStatusEnum("status")
+      .notNull()
+      .default("requested"),
+    processedBy: text("processed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_account_deletions_user_id").on(table.userId),
+    index("idx_account_deletions_status").on(table.status),
+  ]
+);
+
 // ─── RELATIONS ──────────────────────────────────────────────────────────────
 
 export const usersRelations = relations(users, ({ one, many }) => ({

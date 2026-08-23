@@ -88,7 +88,7 @@ export default function SpecialistTrustCenter() {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full min-w-0">
         {/* Trust Score Hero */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="bg-gradient-to-br from-blue-950/40 via-zinc-900/80 to-zinc-950 border border-blue-500/30 rounded-3xl p-6 text-center card-lift">

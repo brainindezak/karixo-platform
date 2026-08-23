@@ -317,7 +317,172 @@ export default function ProfilePage() {
             </Button>
           </div>
         </div>
+
+        {/* Account Deletion Card */}
+        <AccountDeletionCard />
       </main>
+    </div>
+  );
+}
+
+// ─── Account Deletion Component ─────────────────────────────────────────────
+function AccountDeletionCard() {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [confirmText, setConfirmText] = useState("");
+
+  const handleDelete = async () => {
+    if (confirmText !== "حذف حساب") {
+      showToast("error", "لطفاً عبارت تأیید را دقیق وارد کنید");
+      return;
+    }
+
+    setLoading(true);
+    playClickTick();
+    try {
+      const res = await fetch("/api/users/profile/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ reason: reason.trim() || undefined }),
+      });
+      const data = await res.json();
+
+      if (res.ok) {
+        playSuccessChime();
+        showToast("success", data.message || "حساب شما حذف شد");
+        // Clear local session data
+        try {
+          localStorage.removeItem("karixo_user");
+          localStorage.removeItem("karixo_cookie_consent");
+        } catch {}
+        broadcastAuthChange();
+        setTimeout(() => router.push("/"), 2000);
+      } else if (data.error === "ACTIVE_PROJECT") {
+        showToast("error", data.message);
+        setOpen(false);
+      } else {
+        showToast("error", data.message || "خطا در حذف حساب");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="bg-zinc-900/60 border border-red-500/20 rounded-3xl p-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="font-bold text-sm text-white mb-0.5 flex items-center gap-2">
+            <Trash2 size={16} className="text-red-400" />
+            حذف حساب کاربری
+          </h3>
+          <p className="text-xs text-zinc-400">
+            حذف دائمی حساب و اطلاعات شخصی. اطلاعات مالی طبق مقررات نگهداری می‌شود.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setOpen(true)}
+          className="rounded-xl text-xs border-red-500/30 text-red-400 hover:bg-red-500/10"
+        >
+          درخواست حذف حساب
+        </Button>
+      </div>
+
+      {/* Deletion Dialog */}
+      {open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => !loading && setOpen(false)} />
+          <div className="relative w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-3xl p-6 shadow-2xl">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">
+                <Trash2 size={18} className="text-red-400" />
+              </div>
+              <div>
+                <h3 className="font-bold text-white">حذف حساب کاربری</h3>
+                <p className="text-xs text-zinc-500">این عمل غیرقابل بازگشت است</p>
+              </div>
+            </div>
+
+            {/* Warning */}
+            <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-4 mb-4">
+              <p className="text-xs text-amber-300 leading-relaxed">
+                <strong>توجه:</strong> پس از حذف حساب:
+              </p>
+              <ul className="text-xs text-amber-300/80 mt-2 space-y-1 list-disc list-inside">
+                <li>اطلاعات شخصی شما (نام، ایمیل، تصویر) حذف می‌شود</li>
+                <li>تمام نشست‌های فعال شما باطل می‌شود</li>
+                <li>اطلاعات مالی و تراکنش‌ها طبق مقررات نگهداری می‌شود</li>
+                <li>پیام‌ها و نظرات قبلی حفظ می‌شوند</li>
+              </ul>
+            </div>
+
+            {/* Active project warning */}
+            <div className="bg-blue-500/10 border border-blue-500/20 rounded-xl p-3 mb-4">
+              <p className="text-xs text-blue-300">
+                اگر پروژه فعال یا پرداخت در جریان دارید، ابتدا باید آن‌ها را تکمیل یا لغو کنید.
+              </p>
+            </div>
+
+            {/* Reason */}
+            <div className="mb-4">
+              <label className="block text-xs font-medium text-zinc-400 mb-2">
+                دلیل حذف (اختیاری)
+              </label>
+              <textarea
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="دلیل حذف حساب خود را بنویسید..."
+                rows={2}
+                maxLength={500}
+                disabled={loading}
+                className="w-full bg-zinc-950/60 border border-zinc-800 rounded-xl p-3 text-xs text-white placeholder:text-zinc-600 outline-none focus:border-red-500/50 transition-colors resize-none"
+              />
+            </div>
+
+            {/* Confirm */}
+            <div className="mb-4">
+              <label className="block text-xs font-medium text-zinc-400 mb-2">
+                برای تأیید، عبارت <span className="text-red-400 font-bold">حذف حساب</span> را وارد کنید
+              </label>
+              <input
+                type="text"
+                value={confirmText}
+                onChange={(e) => setConfirmText(e.target.value)}
+                placeholder="حذف حساب"
+                disabled={loading}
+                dir="rtl"
+                className="w-full bg-zinc-950/60 border border-zinc-800 rounded-xl p-3 text-xs text-white placeholder:text-zinc-600 outline-none focus:border-red-500/50 transition-colors"
+              />
+            </div>
+
+            {/* Actions */}
+            <div className="flex gap-2">
+              <Button
+                onClick={() => setOpen(false)}
+                disabled={loading}
+                className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-xl"
+              >
+                انصراف
+              </Button>
+              <Button
+                onClick={handleDelete}
+                loading={loading}
+                disabled={confirmText !== "حذف حساب"}
+                className="flex-1 bg-red-600 hover:bg-red-500 text-white rounded-xl"
+              >
+                <Trash2 size={14} className="ml-1.5" />
+                حذف دائمی حساب
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

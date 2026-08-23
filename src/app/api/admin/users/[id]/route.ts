@@ -5,6 +5,7 @@ import { users, requests, payments, specialistProfiles, clientProfiles } from "@
 import { requireStaffAccess } from "../../../_lib/authorization";
 import { logAdminAction, clientIp } from "../../../_lib/audit";
 import { createSpecialistProfileForUser } from "../../../_lib/slice";
+import { revokeAllUserSessions } from "../../../_lib/session-manager";
 
 // ─── KARIXO ADMIN USER DETAIL / UPDATE ─────────────────────────────────────
 // GET   /api/admin/users/[id] → full profile of a REAL user from PostgreSQL
@@ -174,6 +175,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   patch.updatedAt = new Date();
   await db.update(users).set(patch).where(eq(users.id, id));
+
+  // SECURITY: When a user's role changes or they are deactivated, revoke all
+  // existing sessions. This prevents privilege escalation through stale sessions
+  // and ensures deactivated users cannot continue accessing the platform.
+  const roleChanged = patch.role !== undefined && patch.role !== existing.role;
+  const deactivated = patch.isActive === false && existing.isActive === true;
+  if (roleChanged || deactivated) {
+    await revokeAllUserSessions(id);
+  }
 
   // Promoting an account to specialist must also give it the profile row the
   // whole specialist workspace is bound to.

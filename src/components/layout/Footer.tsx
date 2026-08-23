@@ -1,6 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
-import { Phone, Mail, Clock, ShieldCheck, Heart } from "lucide-react";
+import { Mail, Clock, ShieldCheck } from "lucide-react";
 
 function getCurrentJalaliYear(): string {
   try {
@@ -109,6 +109,11 @@ export function Footer() {
                   قوانین، پرداخت و تسویه
                 </Link>
               </li>
+              <li>
+                <Link href="/privacy" className="text-zinc-400 hover:text-blue-400 transition-colors">
+                  حریم خصوصی
+                </Link>
+              </li>
             </ul>
           </div>
 
@@ -120,16 +125,17 @@ export function Footer() {
             </h4>
             <ul className="space-y-3 text-xs sm:text-sm">
               <li className="flex items-center gap-2.5 text-zinc-400">
-                <Phone size={15} aria-hidden="true" className="shrink-0 text-blue-400" />
-                <span dir="ltr" className="font-bold">۰۲۱-۱۲۳۴۵۶۷۸</span>
-              </li>
-              <li className="flex items-center gap-2.5 text-zinc-400">
                 <Mail size={15} aria-hidden="true" className="shrink-0 text-blue-400" />
                 <span>support@karixo.ir</span>
               </li>
               <li className="flex items-center gap-2.5 text-zinc-400">
                 <Clock size={15} aria-hidden="true" className="shrink-0 text-blue-400" />
                 <span>شنبه تا پنجشنبه ۹ الی ۱۸</span>
+              </li>
+              <li>
+                <Link href="/contact" className="text-blue-400 hover:text-blue-300 font-medium transition-colors">
+                  صفحه تماس و ارتباط با ما ←
+                </Link>
               </li>
             </ul>
           </div>
@@ -141,16 +147,18 @@ export function Footer() {
             © {currentJalaliYear} کاریکسو. تمامی حقوق محفوظ است.
           </p>
 
-          <div className="flex items-center gap-2" aria-label="مجوزهای رسمی">
-            {["اینماد", "ساماندهی", "اتحادیه کشوری"].map((label) => (
-              <div
-                key={label}
-                title={`${label} — دارای تاییدیه‌های رسمی`}
-                className="h-8 px-3 rounded-lg border border-zinc-800 bg-zinc-900/60 flex items-center justify-center text-[11px] text-zinc-400 font-medium"
-              >
-                {label}
-              </div>
-            ))}
+          <div className="flex items-center gap-3">
+            <Link href="/privacy" className="text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors">
+              حریم خصوصی
+            </Link>
+            <span className="text-zinc-700">|</span>
+            <Link href="/terms" className="text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors">
+              قوانین
+            </Link>
+            <span className="text-zinc-700">|</span>
+            <Link href="/contact" className="text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors">
+              تماس
+            </Link>
           </div>
         </div>
       </div>

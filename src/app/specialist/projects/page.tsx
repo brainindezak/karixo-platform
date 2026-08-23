@@ -254,7 +254,7 @@ export default function SpecialistProjectsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
+    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col">
       <ToastContainer />
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">

@@ -4,6 +4,9 @@ import { PROVINCES, ALL_CITIES } from "@/db/geography";
 import { querySpecialists } from "@/db/specialists";
 import { matchesQuery, relevanceScore } from "@/core/utils/persianSearch";
 import { parseLimit } from "../_lib/pagination";
+import { enforceRateLimit } from "../_lib/rate-limit";
+import { RATE_LIMITS } from "@/core/security/rateLimiter";
+import { extractIp } from "@/core/utils/userAgent";
 
 export interface SearchResult {
   id: string;
@@ -20,6 +23,15 @@ export interface SearchResult {
  * digit variants) and every source is the single source of truth.
  */
 export async function GET(req: NextRequest) {
+  // Rate limit: 60 searches per minute per IP
+  const rateLimitResponse = enforceRateLimit(
+    req,
+    "search",
+    RATE_LIMITS.search,
+    extractIp(req.headers)
+  );
+  if (rateLimitResponse) return rateLimitResponse;
+
   const url = new URL(req.url);
   const query = (url.searchParams.get("q") || "").trim();
   // Cap the result count (production safety): an unbounded limit param is

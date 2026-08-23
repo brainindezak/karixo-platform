@@ -71,14 +71,9 @@ export function BookingWidget({ specialistId, services = [] }: BookingWidgetProp
     setBookingLoading(true);
     setMessage("");
     try {
-      const stored = typeof window !== "undefined" ? localStorage.getItem("karixo_session") : null;
+      // Session is an HttpOnly cookie — no manual Authorization header needed.
+      // The browser sends the cookie automatically with same-origin requests.
       const headers: Record<string,string> = { "Content-Type": "application/json" };
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored);
-          if (parsed.token) headers["Authorization"] = `Bearer ${parsed.token}`;
-        } catch {}
-      }
       const res = await fetch("/api/bookings", {
         method: "POST",
         headers,
