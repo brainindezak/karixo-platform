@@ -73,36 +73,50 @@ export async function POST(req: NextRequest) {
     const [otpUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
 
     // ── New challenge-based verification (primary path) ─────────────────
-    const purpose = body.register === true ? "register" : "login";
-    const challengeResult = await verifyOtpChallenge({
-      phone: cleanedPhone,
-      code: String(code).trim(),
-      purpose,
-    });
-
+    // If the otp_challenges table doesn't exist yet (migration not applied),
+    // silently fall back to the legacy users table.
     let otpResult: { success: boolean; message: string };
-    if (challengeResult.valid) {
-      otpResult = { success: true, message: "کد تایید معتبر است" };
-    } else if (challengeResult.reason === "locked") {
-      const retryAfterSec = Math.ceil((challengeResult.retryAfterMs ?? 30000) / 1000);
-      return NextResponse.json(
-        {
-          error: "OTP_LOCKED",
-          message: `به دلیل تلاش‌های ناموفق، لطفا ${retryAfterSec} ثانیه صبر کنید`,
-          retryAfterSeconds: retryAfterSec,
-        },
-        { status: 429 }
-      );
-    } else if (challengeResult.reason === "max_attempts") {
-      return NextResponse.json(
-        {
-          error: "OTP_MAX_ATTEMPTS",
-          message: "تعداد تلاش‌های مجاز تمام شد. لطفا کد جدید دریافت کنید",
-        },
-        { status: 429 }
-      );
-    } else {
-      // ── Legacy fallback: check users table (backward compatibility) ───
+    let challengeUsed = false;
+    try {
+      const purpose = body.register === true ? "register" : "login";
+      const challengeResult = await verifyOtpChallenge({
+        phone: cleanedPhone,
+        code: String(code).trim(),
+        purpose,
+      });
+
+      if (challengeResult.valid) {
+        otpResult = { success: true, message: "کد تایید معتبر است" };
+        challengeUsed = true;
+      } else if (challengeResult.reason === "locked") {
+        const retryAfterSec = Math.ceil((challengeResult.retryAfterMs ?? 30000) / 1000);
+        return NextResponse.json(
+          {
+            error: "OTP_LOCKED",
+            message: `به دلیل تلاش‌های ناموفق، لطفا ${retryAfterSec} ثانیه صبر کنید`,
+            retryAfterSeconds: retryAfterSec,
+          },
+          { status: 429 }
+        );
+      } else if (challengeResult.reason === "max_attempts") {
+        return NextResponse.json(
+          {
+            error: "OTP_MAX_ATTEMPTS",
+            message: "تعداد تلاش‌های مجاز تمام شد. لطفا کد جدید دریافت کنید",
+          },
+          { status: 429 }
+        );
+      } else {
+        // Challenge says invalid — fall back to legacy check
+        otpResult = { success: false, message: "invalid" };
+      }
+    } catch {
+      // otp_challenges table may not exist yet — fall back to legacy path
+      otpResult = { success: false, message: "fallback" };
+    }
+
+    // ── Legacy fallback: check users table (backward compatibility) ───
+    if (!challengeUsed) {
       const storedOtpIsValid = !!otpUser?.otpCode && otpUser.otpCode === String(code).trim() && !!otpUser.otpExpiresAt && otpUser.otpExpiresAt.getTime() > Date.now();
       otpResult = storedOtpIsValid ? { success: true, message: "کد تایید معتبر است" } : await otpService.verifyOTP(cleanedPhone, String(code).trim());
     }

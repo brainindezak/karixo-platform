@@ -51,22 +51,30 @@ export async function POST(req: NextRequest) {
     // Cryptographically secure 6-digit code (never Math.random in auth paths).
     const generatedCode = String(randomInt(100000, 1000000));
 
-    // Persist the challenge in the dedicated otp_challenges table (isolated
-    // from the users entity). Also persist in users table for backward
-    // compatibility during the migration period.
-    const purpose = register === true ? "register" : "login";
-    const challenge = await createOtpChallenge({
-      phone: normalizedPhone,
-      code: generatedCode,
-      purpose,
-    });
+    // Persist the challenge before calling the SMS provider (Melipayamak) so
+    // verification is durable across instances.
+    const expiresAt = new Date(Date.now() + 2 * 60 * 1000);
 
-    // Backward-compatible: also store in users table during migration period.
+    // Try to persist in the new otp_challenges table (non-blocking).
+    // If the table doesn't exist yet (migration not applied), this silently
+    // fails and we fall back to the users table only.
+    const purpose = register === true ? "register" : "login";
+    try {
+      await createOtpChallenge({
+        phone: normalizedPhone,
+        code: generatedCode,
+        purpose,
+      });
+    } catch {
+      // otp_challenges table may not exist yet — non-fatal, users table is the fallback
+    }
+
+    // Backward-compatible: always store in users table during migration period.
     // This ensures existing verify flow works while both paths coexist.
     if (existingUser) {
-      await db.update(users).set({ otpCode: generatedCode, otpExpiresAt: challenge.expiresAt, updatedAt: new Date() }).where(eq(users.id, existingUser.id));
+      await db.update(users).set({ otpCode: generatedCode, otpExpiresAt: expiresAt, updatedAt: new Date() }).where(eq(users.id, existingUser.id));
     } else {
-      await db.insert(users).values({ id: `pending_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, phone: normalizedPhone, otpCode: generatedCode, otpExpiresAt: challenge.expiresAt, role: "client", isActive: true, isVerified: false });
+      await db.insert(users).values({ id: `pending_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, phone: normalizedPhone, otpCode: generatedCode, otpExpiresAt: expiresAt, role: "client", isActive: true, isVerified: false });
     }
 
     const result = await otpService.sendOTP(normalizedPhone, generatedCode);
