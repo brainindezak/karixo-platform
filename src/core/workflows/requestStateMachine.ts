@@ -33,7 +33,8 @@ export type RequestAction =
   | "settle"
   | "open_dispute"
   | "confirm_completion"
-  | "cancel";
+  | "cancel"
+  | "expire";
 
 interface TransitionRule {
   from: RequestStatus[];
@@ -134,6 +135,13 @@ export const requestTransitions: Record<RequestAction, TransitionRule> = {
     permission: "request.cancel_own",
     allowedRoles: ["client", "admin", "super_admin"],
     message: "درخواست لغو شد",
+  },
+  expire: {
+    from: ["created", "waiting_for_offers", "offers_received"],
+    to: "cancelled",
+    permission: "request.cancel_own",
+    allowedRoles: ["admin", "super_admin"],
+    message: "درخواست به دلیل عدم فعالیت منقضی شد",
   },
 };
 

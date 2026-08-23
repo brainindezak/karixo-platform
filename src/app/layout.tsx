@@ -6,6 +6,7 @@ import { CommandPalette } from "@/components/command/CommandPalette";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { KarixoAssistantWidget } from "@/components/agent/KarixoAssistantWidget";
 import { PWAInstallPrompt } from "@/components/pwa/PWAInstallPrompt";
+import { CookieConsent } from "@/components/ui/CookieConsent";
 import "./globals.css";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
@@ -160,6 +161,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <CommandPalette />
         <PremiumCursor />
         <BottomNav />
+        <CookieConsent />
       </body>
     </html>
   );

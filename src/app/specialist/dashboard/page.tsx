@@ -174,28 +174,28 @@ export default function SpecialistDashboard() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
+    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col">
       <ToastContainer />
 
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Link href="/" className="text-white text-lg font-black tracking-tight flex items-center gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link href="/" className="text-white text-lg font-black tracking-tight flex items-center gap-2 shrink-0">
               <span className="text-blue-500">✦</span>
               کاریکسو
             </Link>
-            <span className="text-zinc-700">|</span>
-            <span className="text-xs font-medium text-zinc-400">میز کار متخصص</span>
+            <span className="text-zinc-700 hidden sm:inline">|</span>
+            <span className="text-xs font-medium text-zinc-400 hidden sm:inline">میز کار متخصص</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <Link href="/chat" onClick={playClickTick}>
               <Button variant="ghost" size="sm" className="text-xs text-zinc-300 hover:text-white">
                 <MessageSquare size={15} className="ml-1" />
-                پیام‌ها
+                <span className="hidden sm:inline">پیام‌ها</span>
               </Button>
             </Link>
             <Link href="/specialist/services" onClick={playClickTick}>
-              <Button variant="ghost" size="sm" className="text-xs text-zinc-300 hover:text-white">نحوه ارائه</Button>
+              <Button variant="ghost" size="sm" className="text-xs text-zinc-300 hover:text-white hidden sm:inline-flex">نحوه ارائه</Button>
             </Link>
             <Link href="/specialist/profile" onClick={playClickTick}>
               <Button variant="ghost" size="sm" className="text-xs text-zinc-300 hover:text-white">پروفایل</Button>
@@ -207,7 +207,7 @@ export default function SpecialistDashboard() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8 flex-1 w-full">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8 flex-1 w-full min-w-0">
         {/* Welcome & Status Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div>

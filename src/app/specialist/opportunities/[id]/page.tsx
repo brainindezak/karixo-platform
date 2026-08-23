@@ -201,7 +201,7 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
   const isPending = myOffer?.status === "pending";
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
+    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col">
       <ToastContainer />
 
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">

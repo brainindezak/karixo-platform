@@ -441,7 +441,7 @@ export default function SpecialistProfilePage() {
   const isVerified = profile.verificationStatus === "approved";
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
+    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col font-sans">
       <ToastContainer />
 
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">

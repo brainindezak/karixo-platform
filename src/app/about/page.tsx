@@ -66,10 +66,10 @@ export default function AboutPage() {
         {/* Metric Badges */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[
-            { icon: Users, value: "۱۰۰۰+", label: "متخصص تایید شده" },
+            { icon: Users, value: "۳۱", label: "استان تحت پوشش" },
             { icon: ShieldCheck, value: "۱۰۰٪", label: "پیگیری مالی معامله" },
-            { icon: Star, value: "۴.۸", label: "میانگین رضایت" },
-            { icon: TrendingUp, value: "۲۱۰۰+", label: "پروژه موفق" },
+            { icon: Star, value: "۵.۰", label: "هدف رضایت کاربران" },
+            { icon: TrendingUp, value: "۲۴/۷", label: "پشتیبانی آنلاین" },
           ].map((s, i) => (
             <div
               key={i}

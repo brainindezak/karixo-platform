@@ -280,7 +280,7 @@ export default function SpecialistServicesPage() {
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full min-w-0">
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <p className="text-xs text-zinc-300 leading-relaxed">
             مشخص کنید هر خدمت را چطور انجام می‌دهید. فقط گزینه‌های مرتبط نمایش داده می‌شود. شیوه پرداخت توسط کاریکسو تعیین می‌شود.

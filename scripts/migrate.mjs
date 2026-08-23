@@ -94,6 +94,8 @@ try {
         "0019_foreign_key_index_coverage": `SELECT 1 FROM pg_indexes WHERE schemaname='public' AND indexname='idx_requests_client_id'`,
         "0020_financial_architecture": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='ledger_entries'`,
         "0021_service_delivery_capabilities": `SELECT 1 FROM information_schema.columns WHERE table_name='service_booking_configs' AND column_name='delivery_modes'`,
+        "0022_otp_challenges_integrity_constraints": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='otp_challenges'`,
+        "0023_reports_account_deletion": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='reports'`,
       };
       for (const tag of tags) {
         const marker = markers[tag];

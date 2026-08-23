@@ -9,6 +9,7 @@ import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_l
 import { logActivity } from "../../../_lib/activity";
 import { createSpecialistProfileForUser } from "../../../_lib/slice";
 import { otpService } from "@/services/otp/otp-service";
+import { verifyOtpChallenge } from "@/services/otp/otp-challenge-service";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
 
 // Dev-only identity aliases (roles/names of seeded demo accounts). Used ONLY
@@ -66,10 +67,60 @@ export async function POST(req: NextRequest) {
     }
 
     // OTP is persisted in PostgreSQL so verification works across serverless instances.
+    // Try the new otp_challenges table first (with exponential backoff),
+    // then fall back to the legacy users table for backward compatibility.
     await ensureAuthSchema();
     const [otpUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
-    const storedOtpIsValid = !!otpUser?.otpCode && otpUser.otpCode === String(code).trim() && !!otpUser.otpExpiresAt && otpUser.otpExpiresAt.getTime() > Date.now();
-    const otpResult = storedOtpIsValid ? { success: true, message: "کد تایید معتبر است" } : await otpService.verifyOTP(cleanedPhone, String(code).trim());
+
+    // ── New challenge-based verification (primary path) ─────────────────
+    // If the otp_challenges table doesn't exist yet (migration not applied),
+    // silently fall back to the legacy users table.
+    let otpResult: { success: boolean; message: string };
+    let challengeUsed = false;
+    try {
+      const purpose = body.register === true ? "register" : "login";
+      const challengeResult = await verifyOtpChallenge({
+        phone: cleanedPhone,
+        code: String(code).trim(),
+        purpose,
+      });
+
+      if (challengeResult.valid) {
+        otpResult = { success: true, message: "کد تایید معتبر است" };
+        challengeUsed = true;
+      } else if (challengeResult.reason === "locked") {
+        const retryAfterSec = Math.ceil((challengeResult.retryAfterMs ?? 30000) / 1000);
+        return NextResponse.json(
+          {
+            error: "OTP_LOCKED",
+            message: `به دلیل تلاش‌های ناموفق، لطفا ${retryAfterSec} ثانیه صبر کنید`,
+            retryAfterSeconds: retryAfterSec,
+          },
+          { status: 429 }
+        );
+      } else if (challengeResult.reason === "max_attempts") {
+        return NextResponse.json(
+          {
+            error: "OTP_MAX_ATTEMPTS",
+            message: "تعداد تلاش‌های مجاز تمام شد. لطفا کد جدید دریافت کنید",
+          },
+          { status: 429 }
+        );
+      } else {
+        // Challenge says invalid — fall back to legacy check
+        otpResult = { success: false, message: "invalid" };
+      }
+    } catch {
+      // otp_challenges table may not exist yet — fall back to legacy path
+      otpResult = { success: false, message: "fallback" };
+    }
+
+    // ── Legacy fallback: check users table (backward compatibility) ───
+    if (!challengeUsed) {
+      const storedOtpIsValid = !!otpUser?.otpCode && otpUser.otpCode === String(code).trim() && !!otpUser.otpExpiresAt && otpUser.otpExpiresAt.getTime() > Date.now();
+      otpResult = storedOtpIsValid ? { success: true, message: "کد تایید معتبر است" } : await otpService.verifyOTP(cleanedPhone, String(code).trim());
+    }
+
     if (!otpResult.success) {
       await logActivity({
         userId: "unknown",
@@ -250,6 +301,10 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    // SECURITY: Token is set ONLY as an HttpOnly cookie — never in the response
+    // body. The response body contains user info for the client to store in
+    // memory (not localStorage). The HttpOnly cookie handles authentication
+    // automatically on subsequent requests.
     const response = NextResponse.json({
       success: true,
       message: hadRealAccount ? "ورود موفقیت‌آمیز بود" : "ثبت‌نام با موفقیت انجام شد",
@@ -265,7 +320,6 @@ export async function POST(req: NextRequest) {
           acceptedTerms: user.acceptedTerms,
           termsVersion: user.termsVersion,
         },
-        token,
         expiresAt: expiresAt.toISOString(),
       },
     });

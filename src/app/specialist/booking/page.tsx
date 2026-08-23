@@ -141,7 +141,7 @@ export default function SpecialistBookingPage() {
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full min-w-0">
         {/* Trust & Reliability Score Card */}
         {statsData && (
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">

@@ -92,12 +92,13 @@ class AuthService {
     phone: string,
     code: string
   ): Promise<{ success: boolean; message: string; user?: User }> {
-    const res = await apiService.post<{ user: User; token: string }>("/auth/otp/verify", {
+    const res = await apiService.post<{ user: User }>("/auth/otp/verify", {
       phone,
       code,
     });
     if (res.success && res.data) {
-      apiService.setToken(res.data.token);
+      // Session is an HttpOnly cookie — no token to store client-side.
+      // The browser sends the cookie automatically on subsequent requests.
       this.state.user = res.data.user;
       this.state.isAuthenticated = true;
       this.notify();
@@ -114,12 +115,12 @@ class AuthService {
     phone: string,
     password: string
   ): Promise<{ success: boolean; message: string }> {
-    const res = await apiService.post<{ user: User; token: string }>("/auth/login", {
+    const res = await apiService.post<{ user: User }>("/auth/login", {
       phone,
       password,
     });
     if (res.success && res.data) {
-      apiService.setToken(res.data.token);
+      // Session is an HttpOnly cookie — no token to store client-side.
       this.state.user = res.data.user;
       this.state.isAuthenticated = true;
       this.notify();
@@ -137,9 +138,9 @@ class AuthService {
     lastName?: string;
     role?: UserRole;
   }): Promise<{ success: boolean; message: string }> {
-    const res = await apiService.post<{ user: User; token: string }>("/auth/register", data);
+    const res = await apiService.post<{ user: User }>("/auth/register", data);
     if (res.success && res.data) {
-      apiService.setToken(res.data.token);
+      // Session is an HttpOnly cookie — no token to store client-side.
       this.state.user = res.data.user;
       this.state.isAuthenticated = true;
       this.notify();

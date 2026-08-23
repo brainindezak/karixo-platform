@@ -1,5 +1,10 @@
 // ─── KARIXO RATE LIMITER ──────────────────────────────────────────────────
 // In-memory sliding-window limiter for OTP and sensitive endpoints.
+//
+// NOTE: This is an in-memory limiter that resets on serverless cold starts.
+// For production at scale, consider Upstash Redis or Cloudflare Rate Limiting.
+// The current implementation provides per-instance protection which is
+// sufficient for the initial launch scale.
 
 interface WindowEntry {
   timestamps: number[];
@@ -77,4 +82,17 @@ export const RATE_LIMITS = {
   // anonymous caller must not be able to loop on them without a ceiling.
   agentSearch: { max: 20, windowMs: 60_000 },
   agentSupport: { max: 15, windowMs: 60_000 },
+  // Financial operations — per-user, not per-IP
+  paymentCreate: { max: 10, windowMs: 3_600_000 }, // 10 per hour
+  paymentVerify: { max: 10, windowMs: 3_600_000 }, // 10 per hour
+  refundRequest: { max: 5, windowMs: 3_600_000 }, // 5 per hour
+  // Content creation — per-user
+  requestCreate: { max: 20, windowMs: 3_600_000 }, // 20 per hour
+  offerCreate: { max: 30, windowMs: 3_600_000 }, // 30 per hour
+  reviewCreate: { max: 10, windowMs: 3_600_000 }, // 10 per hour
+  messageSend: { max: 100, windowMs: 3_600_000 }, // 100 per hour
+  fileUpload: { max: 30, windowMs: 3_600_000 }, // 30 per hour
+  // Public browsing — per-IP
+  search: { max: 60, windowMs: 60_000 }, // 60 per minute
+  specialistsList: { max: 60, windowMs: 60_000 }, // 60 per minute
 } as const;

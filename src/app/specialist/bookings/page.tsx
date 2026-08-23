@@ -84,7 +84,7 @@ export default function SpecialistBookingsPage() {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full min-w-0">
         <div className="flex gap-2 mb-6 flex-wrap">
           {[
             { key: "all", label: "همه رزروها" },

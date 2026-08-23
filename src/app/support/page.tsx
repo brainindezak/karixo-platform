@@ -7,7 +7,6 @@ import {
   HelpCircle,
   MessageCircle,
   Plus,
-  Phone,
   Mail,
   Bot,
   Send,
@@ -264,11 +263,6 @@ export default function SupportPage() {
 
         {/* 2. Direct Channels */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <a href="tel:02112345678" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift block">
-            <Phone size={22} className="text-blue-400 mb-3" />
-            <h3 className="font-bold text-sm text-white mb-1">تماس تلفنی با کارشناسان</h3>
-            <p className="text-xs text-zinc-400" dir="ltr">021-12345678</p>
-          </a>
           <a href="mailto:support@karixo.ir" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift block">
             <Mail size={22} className="text-emerald-400 mb-3" />
             <h3 className="font-bold text-sm text-white mb-1">مکاتبه رسمی ایمیل</h3>
@@ -278,6 +272,11 @@ export default function SupportPage() {
             <HelpCircle size={22} className="text-amber-400 mb-3" />
             <h3 className="font-bold text-sm text-white mb-1">سوالات متداول (FAQ)</h3>
             <p className="text-xs text-zinc-400">پاسخ به سوالات پرتکرار کاربران</p>
+          </Link>
+          <Link href="/contact" onClick={playClickTick} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift block">
+            <MessageCircle size={22} className="text-blue-400 mb-3" />
+            <h3 className="font-bold text-sm text-white mb-1">تماس و ارتباط با ما</h3>
+            <p className="text-xs text-zinc-400">ارسال پیام مستقیم به تیم پشتیبانی</p>
           </Link>
         </div>
 

@@ -2,6 +2,7 @@ import { randomInt } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { otpService } from "@/services/otp/otp-service";
+import { createOtpChallenge } from "@/services/otp/otp-challenge-service";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
@@ -48,19 +49,35 @@ export async function POST(req: NextRequest) {
 
     // OTP is always random - real OTP flow for all users
     // Cryptographically secure 6-digit code (never Math.random in auth paths).
-    // Development test OTP 603770 is handled in verify layer via allowlist, not here
-    const otp = String(randomInt(100000, 1000000));
+    const generatedCode = String(randomInt(100000, 1000000));
 
     // Persist the challenge before calling the SMS provider (Melipayamak) so
     // verification is durable across instances.
     const expiresAt = new Date(Date.now() + 2 * 60 * 1000);
-    if (existingUser) {
-      await db.update(users).set({ otpCode: otp, otpExpiresAt: expiresAt, updatedAt: new Date() }).where(eq(users.id, existingUser.id));
-    } else {
-      await db.insert(users).values({ id: `pending_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, phone: normalizedPhone, otpCode: otp, otpExpiresAt: expiresAt, role: "client", isActive: true, isVerified: false });
+
+    // Try to persist in the new otp_challenges table (non-blocking).
+    // If the table doesn't exist yet (migration not applied), this silently
+    // fails and we fall back to the users table only.
+    const purpose = register === true ? "register" : "login";
+    try {
+      await createOtpChallenge({
+        phone: normalizedPhone,
+        code: generatedCode,
+        purpose,
+      });
+    } catch {
+      // otp_challenges table may not exist yet — non-fatal, users table is the fallback
     }
 
-    const result = await otpService.sendOTP(normalizedPhone, otp);
+    // Backward-compatible: always store in users table during migration period.
+    // This ensures existing verify flow works while both paths coexist.
+    if (existingUser) {
+      await db.update(users).set({ otpCode: generatedCode, otpExpiresAt: expiresAt, updatedAt: new Date() }).where(eq(users.id, existingUser.id));
+    } else {
+      await db.insert(users).values({ id: `pending_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, phone: normalizedPhone, otpCode: generatedCode, otpExpiresAt: expiresAt, role: "client", isActive: true, isVerified: false });
+    }
+
+    const result = await otpService.sendOTP(normalizedPhone, generatedCode);
     if (!result.success) {
       // Invalidate the stored challenge and tell the client the truth with a
       // non-2xx status — returning 200 + success:false made the UI advance to
@@ -79,9 +96,9 @@ export async function POST(req: NextRequest) {
       success: true,
       message: result.message,
       data: { expiresIn: 120, phone: normalizedPhone },
-      // In dev/preview, include OTP for testing convenience (only random, not fixed 603770)
+      // In dev/preview, include OTP for testing convenience
       // Frontend auto-fill uses this only in dev
-      ...(process.env.NODE_ENV !== "production" && { _dev_otp: otp }),
+      ...(process.env.NODE_ENV !== "production" && { _dev_otp: generatedCode }),
     });
   } catch (err) {
     // Log the real cause server-side (no secrets in this path) — a silent
