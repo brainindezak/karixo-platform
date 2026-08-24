@@ -56,11 +56,14 @@ export async function createNotification(input: {
 export async function getUserNotifications(
   userId: string
 ): Promise<NotificationOutput[]> {
+  // Bounded: the panel shows recent notifications; an account that has
+  // accumulated years of rows must not pull them all on every poll.
   const rows = await db
     .select()
     .from(notifications)
     .where(eq(notifications.userId, userId))
-    .orderBy(desc(notifications.createdAt));
+    .orderBy(desc(notifications.createdAt))
+    .limit(100);
 
   return rows.map((n) => ({
     id: n.id,

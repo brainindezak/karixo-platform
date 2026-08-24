@@ -94,6 +94,12 @@ class AiService {
       entertainment: [1500000, 14000000],
     };
 
+    // HONESTY: this is a HEURISTIC estimate from a static per-category price
+    // table plus an urgency multiplier — no transaction history, no ML and
+    // no geographic model are involved (yet). The factors below say exactly
+    // that, and the confidence reflects a rough heuristic, not a model
+    // score. When a real pricing model is connected, this method is the
+    // single seam to replace.
     const [min, max] = base[input.categoryId] || [500000, 3000000];
     const urgentFactor = input.description.includes("فوری") ? 1.25 : 1;
     const adjustedMin = Math.round(min * urgentFactor);
@@ -103,8 +109,13 @@ class AiService {
       min: adjustedMin,
       max: adjustedMax,
       suggested: Math.round((adjustedMin + adjustedMax) / 2),
-      confidence: 0.88,
-      factors: ["پوشش ۲۵ دسته‌بندی تخصصی", "میانگین تراکنش‌های ثبت‌شده", "شاخص‌های جغرافیایی", input.city ? "شهر انتخابی" : ""].filter(Boolean),
+      // Heuristic band — deliberately modest; never presented as ML output.
+      confidence: 0.5,
+      factors: [
+        "بازه قیمت پایه دسته‌بندی",
+        urgentFactor > 1 ? "ضریب فوریت" : "",
+        "برآورد تقریبی — قیمت نهایی با توافق شما و متخصص تعیین می‌شود",
+      ].filter(Boolean),
     };
   }
 }

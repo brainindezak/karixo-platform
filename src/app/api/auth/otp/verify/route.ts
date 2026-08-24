@@ -1,3 +1,4 @@
+import { randomBytes } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
@@ -220,7 +221,9 @@ export async function POST(req: NextRequest) {
       await db
         .insert(users)
         .values({
-          id: devIdentity?.id ?? `usr_${Date.now()}`,
+          // Collision-proof id: Date.now() alone can collide when two users
+          // register in the same millisecond across serverless instances.
+          id: devIdentity?.id ?? `usr_${Date.now()}_${randomBytes(4).toString("hex")}`,
           phone: cleanedPhone,
           firstName,
           lastName,
