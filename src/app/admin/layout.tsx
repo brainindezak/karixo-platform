@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { AdminGuard } from "@/components/auth/RouteGuard";
 
 export const metadata: Metadata = {
-  title: "پنل مدیریت | کاریکسو",
+  title: "پنل مدیریت",
   robots: {
     index: false,
     follow: false,

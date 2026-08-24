@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { ClientGuard } from "@/components/auth/RouteGuard";
 
 export const metadata: Metadata = {
-  title: "پنل مشتری | کاریکسو",
+  title: "پنل مشتری",
   robots: {
     index: false,
     follow: false,

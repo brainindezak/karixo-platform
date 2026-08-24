@@ -36,7 +36,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const category = CATEGORIES.find((c) => c.slug === slug);
-  if (!category) return { title: "دسته یافت نشد | کاریکسو", robots: { index: false, follow: false } };
+  if (!category) return { title: "دسته یافت نشد", robots: { index: false, follow: false } };
 
   const allSpecialties = category.subcategories.flatMap((s) => s.specialties);
   const sampleSpecialties = allSpecialties.slice(0, 6).map((s) => s.name).join("، ");

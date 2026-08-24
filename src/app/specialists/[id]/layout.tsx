@@ -14,7 +14,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   if (!specialist) {
     return {
-      title: "متخصص یافت نشد | کاریکسو",
+      title: "متخصص یافت نشد",
       robots: { index: false, follow: false },
     };
   }

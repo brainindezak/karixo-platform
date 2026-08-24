@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export const metadata: Metadata = {
-  title: "بازار خدمات | کاریکسو",
+  title: "بازار خدمات",
   description:
     "درخواست‌های واقعی مشتریان و متخصصین برتر را در بازار خدمات کاریکسو کشف کنید. فیلتر بر اساس استان، شهر، دسته‌بندی، بودجه و امتیاز.",
   alternates: {

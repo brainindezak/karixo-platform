@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 export const metadata: Metadata = {
-  title: "ورود | کاریکسو",
+  title: "ورود",
   description: "ورود به حساب کاربری کاریکسو با شماره موبایل و کد تایید",
   robots: {
     index: false,

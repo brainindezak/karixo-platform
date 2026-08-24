@@ -13,7 +13,7 @@ import { ShieldCheck, Scale, Lock, FileText, ArrowLeft, Sparkles } from "lucide-
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export const metadata: Metadata = {
-  title: "قوانین و مقررات | کاریکسو",
+  title: "قوانین و مقررات",
   description: "قوانین و مقررات استفاده از پلتفرم کاریکسو — نقش مشتری، متخصص و کاریکسو به‌عنوان بازار خدمات، پرداخت محافظت‌شده، کمیسیون، بازگشت وجه و قانون حاکم ایران",
   alternates: { canonical: `${baseUrl}/terms` },
   openGraph: {

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { SpecialistGuard } from "@/components/auth/RouteGuard";
 
 export const metadata: Metadata = {
-  title: "پنل متخصص | کاریکسو",
+  title: "پنل متخصص",
   robots: {
     index: false,
     follow: false,
