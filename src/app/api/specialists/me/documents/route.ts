@@ -47,7 +47,14 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    if (!fileUrl || fileUrl.length > 500) {
+    // Only references produced by our own upload pipeline are acceptable:
+    // the private-file broker (KYC bucket), mock storage (dev), or an https
+    // URL. Anything else (javascript:, data:, file:, …) is rejected.
+    const isSafeRef =
+      fileUrl.startsWith("/api/files/private?key=") ||
+      fileUrl.startsWith("/mock-storage/") ||
+      fileUrl.startsWith("https://");
+    if (!fileUrl || fileUrl.length > 500 || !isSafeRef) {
       return NextResponse.json(
         { error: "VALIDATION_ERROR", message: "فایل مدرک معتبر نیست" },
         { status: 400 }

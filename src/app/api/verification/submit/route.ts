@@ -23,18 +23,28 @@ export async function POST(req: NextRequest) {
   if (!allowedTypes.includes(documentType)) {
     return NextResponse.json({ error: "VALIDATION", message: "نوع مدرک نامعتبر است" }, { status: 400 });
   }
-  if (!fileUrl || typeof fileUrl !== "string") {
-    return NextResponse.json({ error: "VALIDATION", message: "fileUrl الزامی است" }, { status: 400 });
+  const isSafeRef =
+    typeof fileUrl === "string" &&
+    (fileUrl.startsWith("/api/files/private?key=") ||
+      fileUrl.startsWith("/mock-storage/") ||
+      fileUrl.startsWith("https://"));
+  if (!fileUrl || typeof fileUrl !== "string" || fileUrl.length > 500 || !isSafeRef) {
+    return NextResponse.json({ error: "VALIDATION", message: "فایل مدرک معتبر نیست" }, { status: 400 });
   }
 
-  // Check duplicate pending verification for same type
-  const [existing] = await db.select().from(verificationDocuments)
+  // Reject a duplicate PENDING document of the same type (re-submission is
+  // allowed once the previous one was reviewed).
+  const pendingSameType = await db
+    .select({ id: verificationDocuments.id, documentType: verificationDocuments.documentType, status: verificationDocuments.status })
+    .from(verificationDocuments)
     .where(eq(verificationDocuments.specialistId, profile.id))
-    .limit(100);
-  // Allow multiple but not duplicate pending same type
-  const pendingSameType = existing && (await db.select().from(verificationDocuments)
-    .where(eq(verificationDocuments.specialistId, profile.id))
-    .then(rows => rows.filter(r => r.documentType === documentType && r.status === "pending")));
+    .then((rows) => rows.filter((r) => r.documentType === documentType && r.status === "pending"));
+  if (pendingSameType.length > 0) {
+    return NextResponse.json(
+      { error: "DUPLICATE_PENDING", message: "مدرکی از این نوع در انتظار بررسی است" },
+      { status: 409 }
+    );
+  }
 
   // Insert document
   const [doc] = await db.insert(verificationDocuments).values({

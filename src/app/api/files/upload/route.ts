@@ -1,3 +1,4 @@
+import { randomBytes } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { requireCallerUser } from "../../_lib/slice";
 import { enforceRateLimit } from "../../_lib/rate-limit";
@@ -124,14 +125,25 @@ export async function POST(req: NextRequest) {
 
     const ext = extFromMime(mime);
     const bucket = bucketForFolder(folder);
-    const key = `${folder}/${Date.now()}_${auth.callerUser.user.id.slice(-8)}.${ext}`;
+
+    // Cryptographically random object key. Never derived from timestamps or
+    // user ids — an unguessable key is the last line of defense, not the
+    // first, but it must still be unguessable.
+    const key = `${folder}/${randomBytes(16).toString("hex")}.${ext}`;
+
+    // PRIVACY: the `documents` bucket holds verification/KYC material and is
+    // NEVER public. Access goes through /api/files/private, which authorizes
+    // the caller (owner or verification staff) and issues a short-lived
+    // signed URL. All other buckets (avatars/portfolios/attachments) remain
+    // publicly readable by design.
+    const isPrivate = bucket === "documents";
 
     const result = await storageService.upload({
       key,
       bucket,
       data: buf,
       contentType: mime,
-      public: true,
+      public: !isPrivate,
     });
 
     if (!result.success) {
@@ -141,7 +153,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const url = result.publicUrl ?? storageService.getPublicUrl(key, bucket) ?? "";
+    const url = isPrivate
+      ? `/api/files/private?key=${encodeURIComponent(key)}`
+      : result.publicUrl ?? storageService.getPublicUrl(key, bucket) ?? "";
 
     return NextResponse.json({
       success: true,

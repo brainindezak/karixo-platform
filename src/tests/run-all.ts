@@ -30,6 +30,7 @@ const suites = [
   { name: "21. Customer Dashboard Journey", file: "src/tests/customer-dashboard.test.ts" },
   { name: "22. Production Mock Payment Fail-Closed", file: "src/tests/production-mock-payment.test.ts" },
   { name: "23. OTP Security (hashing, replay, concurrency)", file: "src/tests/otp-security.test.ts" },
+  { name: "24. Storage Privacy (KYC never public, random keys)", file: "src/tests/storage-privacy.test.ts" },
 ];
 
 console.log("\n=======================================================");
