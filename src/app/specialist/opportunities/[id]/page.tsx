@@ -3,33 +3,19 @@
 import { useState, useEffect, use } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
-import {
-  ArrowRight,
-  MapPin,
-  Calendar,
-  DollarSign,
-  Send,
-  Clock,
-  Lock,
-  AlertCircle,
-  CheckCircle,
-  XCircle,
-  MessageSquare,
-  Paperclip,
-  Trash2,
-  Pencil,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import { MapPin, DollarSign, Send, AlertCircle, CheckCircle, MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { Textarea } from "@/components/ui/Textarea";
 import { Badge } from "@/components/ui/Badge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
-import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
-import { processImage, uploadImage } from "@/core/utils/image";
+import { Alert } from "@/components/ui/Alert";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { AppPage } from "@/components/layout/AppPage";
+import { showToast } from "@/components/ui/Toast";
+import { formatToman } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
 
 interface OpportunityData {
@@ -64,17 +50,12 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
   const { id } = use(params);
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user } = useCurrentUser();
 
   const [opportunity, setOpportunity] = useState<OpportunityData | null>(null);
   const [myOffer, setMyOffer] = useState<MyOffer | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [editMode, setEditMode] = useState(searchParams.get("edit") === "1");
   const [cancelTarget, setCancelTarget] = useState(false);
-  const [releaseTarget, setReleaseTarget] = useState(false);
-  const [releasing, setReleasing] = useState(false);
   const [offer, setOffer] = useState({
     price: "",
     estimatedDays: "",
@@ -178,21 +159,25 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#050507] flex items-center justify-center text-zinc-400 text-xs">
-        در حال بارگذاری جزئیات پروژه...
-      </div>
+      <AppPage maxWidth="5xl">
+        <p className="py-16 text-center text-sm text-text-muted">در حال بارگذاری جزئیات پروژه...</p>
+      </AppPage>
     );
   }
 
   if (!opportunity) {
     return (
-      <div className="min-h-screen bg-[#050507] flex items-center justify-center flex-col gap-4 text-white">
-        <span className="text-4xl">❌</span>
-        <p className="text-zinc-400">فرصت شغلی یافت نشد</p>
-        <Link href="/specialist/dashboard">
-          <Button variant="outline" className="border-zinc-800">بازگشت به داشبورد</Button>
-        </Link>
-      </div>
+      <AppPage maxWidth="5xl">
+        <ErrorState
+          title="فرصت شغلی یافت نشد"
+          description="این درخواست وجود ندارد یا دیگر در بازار باز نیست."
+          action={
+            <Link href="/specialist/dashboard">
+              <Button variant="outline">بازگشت به داشبورد</Button>
+            </Link>
+          }
+        />
+      </AppPage>
     );
   }
 
@@ -201,174 +186,143 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
   const isPending = myOffer?.status === "pending";
 
   return (
-    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col">
-      <ToastContainer />
+    <AppPage maxWidth="5xl">
+      <div className="space-y-6">
+        <PageHeader
+          backHref="/specialist/opportunities"
+          backLabel="بازگشت به فرصت‌ها"
+          title="جزئیات درخواست کارفرما"
+        />
 
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/opportunities" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به فرصت‌ها</span>
-          </Link>
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
-            <span>جزئیات درخواست کارفرما</span>
-          </div>
-          <div className="w-16" />
-        </div>
-      </header>
-
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1 w-full">
-        {/* Details Column */}
-        <div className="lg:col-span-2 space-y-6">
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
-            <div className="flex items-center gap-2 flex-wrap mb-3 text-xs">
-              <Badge variant="info">{opportunity.categoryName}</Badge>
-              {opportunity.isUrgent && <Badge variant="danger">فوری</Badge>}
-              <Badge variant="default">
-                {opportunity.offerCount.toLocaleString("fa-IR")} پیشنهاد ثبت شده
-              </Badge>
-              {isAccepted && (
-                <Badge variant="success">
-                  <CheckCircle size={12} className="ml-1" />
-                  پیشنهاد شما پذیرفته شد
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="space-y-6 lg:col-span-2">
+            <div className="surface-card p-6">
+              <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+                <Badge variant="info">{opportunity.categoryName}</Badge>
+                {opportunity.isUrgent && <Badge variant="danger">فوری</Badge>}
+                <Badge variant="default">
+                  {opportunity.offerCount.toLocaleString("fa-IR")} پیشنهاد ثبت شده
                 </Badge>
-              )}
-            </div>
+                {isAccepted && (
+                  <Badge variant="success">
+                    <CheckCircle size={12} className="ml-1" />
+                    پیشنهاد شما پذیرفته شد
+                  </Badge>
+                )}
+              </div>
 
-            <h1 className="text-xl font-bold text-white mb-3">{opportunity.title}</h1>
-            <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">{opportunity.description}</p>
+              <h1 className="mb-3 text-xl font-bold text-text">{opportunity.title}</h1>
+              <p className="text-sm leading-relaxed text-text-secondary">{opportunity.description}</p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6 pt-6 border-t border-zinc-800/80 text-xs">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center">
-                  <MapPin size={16} />
+              <div className="mt-6 grid grid-cols-1 gap-4 border-t border-border pt-6 text-xs sm:grid-cols-2">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent/10 text-accent">
+                    <MapPin size={16} />
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-text-faint">موقعیت مکانی</div>
+                    <div className="font-bold text-text">
+                      {opportunity.provinceName || "سراسر کشور"} {opportunity.cityName && `، ${opportunity.cityName}`}
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <div className="text-[10px] text-zinc-500">موقعیت مکانی</div>
-                  <div className="font-bold text-white">
-                    {opportunity.provinceName || "سراسر کشور"} {opportunity.cityName && `، ${opportunity.cityName}`}
+
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-success/10 text-success">
+                    <DollarSign size={16} />
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-text-faint">بودجه پیشنهادی کارفرما</div>
+                    <div className="font-bold text-success">
+                      {formatToman(opportunity.budgetMin ?? 0)} — {formatToman(opportunity.budgetMax ?? 0)}
+                    </div>
                   </div>
                 </div>
               </div>
-
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
-                  <DollarSign size={16} />
-                </div>
-                <div>
-                  <div className="text-[10px] text-zinc-500">بودجه پیشنهادی کارفرما</div>
-                  <div className="font-bold text-emerald-400">
-                    {formatToman(opportunity.budgetMin ?? 0)} — {formatToman(opportunity.budgetMax ?? 0)}
-                  </div>
-                </div>
-              </div>
             </div>
+
+            {isAccepted && (
+              <Alert tone="success" title="پیشنهاد شما پذیرفته شده است">
+                مبلغ توافق: {formatToman(myOffer?.price ?? 0)} | مدت: {myOffer?.estimatedDays?.toLocaleString("fa-IR")} روز.
+                <div className="mt-3">
+                  <Link href="/chat">
+                    <Button size="sm">
+                      <MessageSquare size={13} />
+                      گفتگو و هماهنگی
+                    </Button>
+                  </Link>
+                </div>
+              </Alert>
+            )}
           </div>
 
-          {/* Accepted Banner */}
-          {isAccepted && (
-            <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-3xl p-5">
-              <div className="flex items-start gap-3">
-                <ShieldCheck size={20} className="text-emerald-400 shrink-0 mt-0.5" />
-                <div>
-                  <h4 className="font-bold text-white text-sm mb-1">پیشنهاد شما پذیرفته شده است 🎉</h4>
-                  <p className="text-xs text-zinc-400 leading-relaxed">
-                    مبلغ توافق: {formatToman(myOffer?.price ?? 0)} | مدت: {myOffer?.estimatedDays} روز.
-                  </p>
-                  <div className="flex items-center gap-2 mt-3">
-                    <Link href="/chat">
-                      <Button size="sm" className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">
-                        <MessageSquare size={13} className="ml-1" />
-                        گفتگو و هماهنگی
-                      </Button>
-                    </Link>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Offer Form / Status Column */}
-        <div className="lg:sticky lg:top-24 h-fit">
-          {!myOffer && isMarketplace ? (
-            <form onSubmit={handleSubmit} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
-              <h3 className="font-bold text-base text-white mb-2">ثبت پیشنهاد اختصاصی</h3>
-
-              <Input
-                label="قیمت پیشنهادی (تومان)"
-                type="number"
-                placeholder="۳۰۰,۰۰۰"
-                value={offer.price}
-                onChange={(e) => setOffer({ ...offer, price: e.target.value })}
-                dir="ltr"
-                required
-                className="bg-zinc-950"
-              />
-
-              <Input
-                label="زمان تخمینی انجام (روز)"
-                type="number"
-                placeholder="۱"
-                value={offer.estimatedDays}
-                onChange={(e) => setOffer({ ...offer, estimatedDays: e.target.value })}
-                dir="ltr"
-                required
-                className="bg-zinc-950"
-              />
-
-              <div>
-                <label className="block text-xs font-medium text-zinc-400 mb-1.5" htmlFor="specialist-opportunities-id-page-f1">
-                  شرح و توضیحات پیشنهاد <span className="text-red-400">*</span>
-                </label>
-                <textarea id="specialist-opportunities-id-page-f1"
+          <div className="h-fit lg:sticky lg:top-24">
+            {!myOffer && isMarketplace ? (
+              <form onSubmit={handleSubmit} className="surface-card space-y-4 p-6">
+                <h3 className="mb-2 text-base font-bold text-text">ثبت پیشنهاد اختصاصی</h3>
+                <Input
+                  label="قیمت پیشنهادی (تومان)"
+                  type="number"
+                  placeholder="۳۰۰,۰۰۰"
+                  value={offer.price}
+                  onChange={(e) => setOffer({ ...offer, price: e.target.value })}
+                  dir="ltr"
+                  required
+                />
+                <Input
+                  label="زمان تخمینی انجام (روز)"
+                  type="number"
+                  placeholder="۱"
+                  value={offer.estimatedDays}
+                  onChange={(e) => setOffer({ ...offer, estimatedDays: e.target.value })}
+                  dir="ltr"
+                  required
+                />
+                <Textarea
+                  label="شرح و توضیحات پیشنهاد"
                   value={offer.description}
                   onChange={(e) => setOffer({ ...offer, description: e.target.value })}
                   rows={4}
                   placeholder="توضیح دهید کار چگونه انجام می‌شود و چه ضمانتی ارائه می‌دهید..."
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-xs text-white outline-none focus:border-blue-500 resize-none"
                   required
-                aria-label="توضیح دهید کار چگونه انجام می‌شود و چه ضمانتی ارائه می‌دهید" />
-              </div>
-
-              <Button type="submit" className="w-full cta-shine bg-blue-600 hover:bg-blue-500 font-bold rounded-2xl py-3.5 shadow-lg shadow-blue-600/25 text-xs" size="lg" loading={submitting}>
-                <Send size={15} className="ml-2" />
-                ارسال پیشنهاد به کارفرما
-              </Button>
-            </form>
-          ) : myOffer && isPending ? (
-            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4 text-xs">
-              <div className="flex items-center justify-between pb-3 border-b border-zinc-800/80">
-                <h3 className="font-bold text-sm text-white">پیشنهاد فعال شما</h3>
-                <Badge variant="warning" size="sm">در انتظار بررسی</Badge>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex justify-between">
-                  <span className="text-zinc-400">مبلغ پیشنهادی:</span>
-                  <span className="font-bold text-emerald-400">{formatToman(myOffer.price)}</span>
+                />
+                <Button type="submit" className="cta-shine w-full" size="lg" loading={submitting}>
+                  <Send size={15} />
+                  ارسال پیشنهاد به کارفرما
+                </Button>
+              </form>
+            ) : myOffer && isPending ? (
+              <div className="surface-card space-y-4 p-6 text-xs">
+                <div className="flex items-center justify-between border-b border-border pb-3">
+                  <h3 className="text-sm font-bold text-text">پیشنهاد فعال شما</h3>
+                  <Badge variant="warning" size="sm">در انتظار بررسی</Badge>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-zinc-400">مدت اجرا:</span>
-                  <span className="text-white">{myOffer.estimatedDays} روز</span>
+                <div className="space-y-2">
+                  <div className="flex justify-between">
+                    <span className="text-text-muted">مبلغ پیشنهادی:</span>
+                    <span className="font-bold text-success">{formatToman(myOffer.price)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-text-muted">مدت اجرا:</span>
+                    <span className="text-text">{myOffer.estimatedDays?.toLocaleString("fa-IR")} روز</span>
+                  </div>
                 </div>
+                <Button variant="danger" size="sm" className="w-full" onClick={() => setCancelTarget(true)}>
+                  لغو و پس گرفتن پیشنهاد
+                </Button>
               </div>
-
-              <Button variant="danger" size="sm" className="w-full rounded-xl" onClick={() => setCancelTarget(true)}>
-                لغو و پس گرفتن پیشنهاد
-              </Button>
-            </div>
-          ) : (
-            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 text-center space-y-3 text-xs text-zinc-400">
-              <AlertCircle size={28} className="mx-auto text-zinc-500" />
-              <p>این درخواست دیگر امکان دریافت پیشنهاد ندارد.</p>
-              <Link href="/specialist/opportunities" className="block">
-                <Button variant="outline" size="sm" className="w-full rounded-xl border-zinc-800">بازگشت به فرصت‌ها</Button>
-              </Link>
-            </div>
-          )}
+            ) : (
+              <div className="surface-card space-y-3 p-6 text-center text-xs text-text-muted">
+                <AlertCircle size={28} className="mx-auto text-text-faint" />
+                <p>این درخواست دیگر امکان دریافت پیشنهاد ندارد.</p>
+                <Link href="/specialist/opportunities" className="block">
+                  <Button variant="outline" size="sm" className="w-full">بازگشت به فرصت‌ها</Button>
+                </Link>
+              </div>
+            )}
+          </div>
         </div>
-      </main>
+      </div>
 
       <ConfirmDialog
         open={cancelTarget}
@@ -379,6 +333,6 @@ export default function OpportunityDetailPage({ params }: { params: Promise<{ id
         confirmText="بله، لغو شود"
         variant="danger"
       />
-    </div>
+    </AppPage>
   );
 }

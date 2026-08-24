@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { KarixoLogo } from "@/components/ui/KarixoLogo";
 import {
   Menu,
   X,
@@ -13,7 +13,6 @@ import {
   LogOut,
   Settings,
   MessageSquare,
-  Sparkles,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -36,16 +35,23 @@ interface NavbarProps {
   onLogout?: () => void;
 }
 
+function roleLabel(role?: string): string {
+  if (role === "client") return "کارفرما";
+  if (role === "specialist") return "متخصص";
+  if (role === "admin" || role === "super_admin") return "مدیریت سیستم";
+  return "کاربر";
+}
+
 export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [muted, setMuted] = useState(false);
 
   const router = useRouter();
   const pathname = usePathname();
   const session = useCurrentUser();
 
-  // Boot notification polling when a user is authenticated.
   useEffect(() => {
     if (session.isAuthenticated && session.user?.id) {
       notificationService.fetchNotifications();
@@ -57,7 +63,6 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
     };
   }, [session.isAuthenticated, session.user?.id]);
 
-  // Real unread count for the notification bell.
   useEffect(() => {
     if (!session.isAuthenticated) return;
 
@@ -70,9 +75,7 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
       .then((d) => {
         if (!active || !d?.success) return;
 
-        const unread = (
-          d.data as Array<{ isRead: boolean }>
-        ).filter((n) => !n.isRead).length;
+        const unread = (d.data as Array<{ isRead: boolean }>).filter((n) => !n.isRead).length;
 
         setUnreadNotifications(unread);
       })
@@ -83,7 +86,6 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
     };
   }, [session.isAuthenticated]);
 
-  // Live session drives the UI unless a caller explicitly overrides it.
   const user: NavbarUser | null =
     userOverride ??
     (session.isAuthenticated && session.user
@@ -102,8 +104,6 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
     }
 
     session.logout();
-
-    // Mission rule: logout always lands on the public landing page.
     router.push("/");
   };
 
@@ -116,46 +116,36 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
   ];
 
   return (
-    <nav className="sticky top-0 z-40 bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 transition-all">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6">
-        <div className="flex items-center justify-between h-16">
-          {/* KARIXO OFFICIAL BRAND LOGO */}
+    <nav className="sticky top-0 z-40 border-b border-border/80 bg-bg/80 backdrop-blur-xl transition-all">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6">
+        <div className="flex h-16 items-center justify-between">
           <div className="flex items-center gap-8">
             <Link
               href="/"
               onClick={() => setMobileOpen(false)}
               aria-label="کاریکسو"
-              className="flex items-center gap-2.5 font-black text-xl text-white shrink-0 group"
+              className="group flex shrink-0 items-center"
             >
-              <div className="relative">
-                <div className="absolute inset-0 bg-blue-500/30 rounded-full blur-md opacity-0 group-hover:opacity-100 transition-opacity" />
-                <Image
-                  src="/brand/logo/karixo-logo.png"
-                  alt="کاریکسو"
-                  width={38}
-                  height={38}
-                  priority
-                  className="relative h-9 w-9 object-contain"
+              <span className="relative inline-flex items-center">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-1 rounded-full bg-accent/25 opacity-0 blur-md transition-opacity group-hover:opacity-100"
                 />
-              </div>
-
-              <span className="text-white font-black tracking-tight text-lg">
-                کاریکسو
+                <KarixoLogo size={36} priority />
               </span>
             </Link>
 
-            {/* Desktop Nav Links */}
-            <div className="hidden md:flex items-center gap-1">
+            <div className="hidden items-center gap-1 md:flex">
               {navLinks.map((link) => {
                 const isActive = pathname === link.href;
                 return (
                   <Link
                     key={link.href}
                     href={link.href}
-                    className={`px-3.5 py-1.5 text-xs sm:text-sm font-medium rounded-xl transition-all ${
+                    className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition-all sm:text-sm ${
                       isActive
-                        ? "text-white bg-zinc-800/80 border border-zinc-700/80 shadow-xs"
-                        : "text-zinc-400 hover:text-white hover:bg-zinc-900/60"
+                        ? "border border-border bg-surface text-text"
+                        : "text-text-muted hover:bg-surface-hover hover:text-text"
                     }`}
                   >
                     {link.label}
@@ -165,83 +155,68 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
             </div>
           </div>
 
-          {/* Global search */}
           <Link
             href="/search"
             aria-label="جستجوی سراسری"
-            className="hidden lg:flex items-center gap-2.5 px-4 py-2 mx-4 flex-1 max-w-xs rounded-xl border border-zinc-800
-              bg-zinc-900/60 text-xs text-zinc-400 transition-all hover:border-blue-500/40 hover:text-zinc-200 backdrop-blur-xs"
+            className="mx-4 hidden max-w-xs flex-1 items-center gap-2.5 rounded-xl border border-border bg-surface-muted px-4 py-2 text-xs text-text-muted transition-all hover:border-accent/40 hover:text-text-secondary lg:flex"
           >
-            <Search size={15} aria-hidden="true" className="text-zinc-400" />
+            <Search size={15} aria-hidden="true" className="text-text-muted" />
             <span>جستجو در خدمات، متخصصین و...</span>
           </Link>
 
-          {/* Right side Actions */}
-          <div className="flex items-center gap-2">
-            {/* Sound Micro-Interaction Toggle */}
+          <div className="flex items-center gap-1.5">
             <button
               onClick={() => {
-                soundEngine.toggleMute();
-                soundEngine.playClick();
-                // Force update
-                setMobileOpen((v) => v);
+                const next = soundEngine.toggleMute();
+                setMuted(next);
+                if (!next) soundEngine.playClick();
               }}
-              aria-label="تنظیم صدای تعاملات سایت"
-              title="فیدبک صوتی لوکس (روشن/خاموش)"
-              className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-900 transition-colors cursor-pointer hidden sm:flex items-center justify-center border border-transparent hover:border-zinc-800"
+              aria-label={muted ? "روشن کردن صدای تعاملات" : "خاموش کردن صدای تعاملات"}
+              title="فیدبک صوتی"
+              className="hidden h-10 w-10 items-center justify-center rounded-xl text-text-muted transition-colors hover:bg-surface-hover hover:text-text sm:flex"
             >
-              <Volume2 size={16} />
+              {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
             </button>
 
             {user?.isAuthenticated ? (
               <>
-                {/* Notifications */}
                 <Link
                   href="/notifications"
                   aria-label={
                     unreadNotifications > 0
-                      ? `اعلان‌ها (${unreadNotifications.toLocaleString(
-                          "fa-IR"
-                        )} خوانده نشده)`
+                      ? `اعلان‌ها (${unreadNotifications.toLocaleString("fa-IR")} خوانده نشده)`
                       : "اعلان‌ها"
                   }
-                  className="relative p-2 rounded-xl hover:bg-zinc-900 text-zinc-400 hover:text-white transition-colors"
+                  className="relative rounded-xl p-2 text-text-muted transition-colors hover:bg-surface-hover hover:text-text"
                 >
                   <Bell size={18} aria-hidden="true" />
                   {unreadNotifications > 0 && (
-                    <span
-                      className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500
-                      text-[9px] font-bold text-white flex items-center justify-center animate-pulse"
-                    >
-                      {unreadNotifications > 9
-                        ? "۹+"
-                        : unreadNotifications.toLocaleString("fa-IR")}
+                    <span className="absolute top-1.5 right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger px-1 text-[9px] font-bold text-white">
+                      {unreadNotifications > 9 ? "۹+" : unreadNotifications.toLocaleString("fa-IR")}
                     </span>
                   )}
                 </Link>
 
-                {/* Messages */}
                 <Link
                   href="/chat"
                   aria-label="پیام‌ها"
-                  className="p-2 rounded-xl hover:bg-zinc-900 text-zinc-400 hover:text-white transition-colors"
+                  className="rounded-xl p-2 text-text-muted transition-colors hover:bg-surface-hover hover:text-text"
                 >
                   <MessageSquare size={18} aria-hidden="true" />
                 </Link>
 
-                {/* User menu */}
                 <div className="relative">
                   <button
                     onClick={() => setUserMenuOpen(!userMenuOpen)}
                     aria-label="منوی حساب کاربری"
                     aria-expanded={userMenuOpen}
-                    className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-zinc-900 border border-zinc-800 transition-colors"
+                    className="flex items-center gap-2 rounded-xl border border-border p-1.5 transition-colors hover:bg-surface-hover"
                   >
-                    <div className="w-7 h-7 rounded-lg bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 font-black text-xs">
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-accent/30 bg-accent/15 text-xs font-black text-accent">
                       {user.firstName?.[0] || "ک"}
                     </div>
 
-                    <span className="hidden sm:block text-xs font-bold text-zinc-200">
+                    <span className="hidden text-xs font-bold text-text sm:block">
                       {user.firstName || "کاربر"}
                     </span>
                   </button>
@@ -256,28 +231,18 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                         onClick={() => setUserMenuOpen(false)}
                       />
 
-                      <div className="absolute left-0 top-full mt-2 w-56 bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl z-20 overflow-hidden backdrop-blur-xl">
-                        <div className="p-3 border-b border-zinc-800 bg-zinc-900/40">
-                          <p className="text-sm font-bold text-white">
-                            {user.firstName || "کاربر"}
-                          </p>
-                          <p className="text-xs text-blue-400 mt-0.5">
-                            {user.role === "client"
-                              ? "کارفرما"
-                              : user.role === "specialist"
-                              ? "متخصص تایید شده"
-                              : user.role === "admin"
-                              ? "مدیریت سیستم"
-                              : "کاربر"}
-                          </p>
+                      <div className="absolute top-full left-0 z-20 mt-2 w-56 overflow-hidden rounded-2xl border border-border bg-surface shadow-elevated">
+                        <div className="border-b border-border bg-surface-muted p-3">
+                          <p className="text-sm font-bold text-text">{user.firstName || "کاربر"}</p>
+                          <p className="mt-0.5 text-xs text-accent">{roleLabel(user.role)}</p>
                         </div>
 
-                        <div className="p-2 space-y-0.5">
+                        <div className="space-y-0.5 p-2">
                           {user.role === "client" && (
                             <Link
                               href="/client/dashboard"
                               onClick={() => setUserMenuOpen(false)}
-                              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-white transition-colors"
+                              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text"
                             >
                               <User size={15} aria-hidden="true" />
                               میز کار کارفرما
@@ -288,7 +253,7 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                             <Link
                               href="/specialist/dashboard"
                               onClick={() => setUserMenuOpen(false)}
-                              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-white transition-colors"
+                              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text"
                             >
                               <User size={15} aria-hidden="true" />
                               میز کار متخصص
@@ -299,7 +264,7 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                             <Link
                               href="/admin/dashboard"
                               onClick={() => setUserMenuOpen(false)}
-                              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-white transition-colors"
+                              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text"
                             >
                               <Settings size={15} aria-hidden="true" />
                               پنل مدیریت
@@ -309,7 +274,7 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                           <Link
                             href="/profile"
                             onClick={() => setUserMenuOpen(false)}
-                            className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-white transition-colors"
+                            className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text"
                           >
                             <User size={15} aria-hidden="true" />
                             پروفایل و تنظیمات
@@ -320,7 +285,7 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                               setUserMenuOpen(false);
                               handleLogout();
                             }}
-                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-red-400 hover:bg-red-500/10 transition-colors"
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-danger transition-colors hover:bg-danger/10"
                           >
                             <LogOut size={15} aria-hidden="true" />
                             خروج از حساب
@@ -334,25 +299,24 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
             ) : (
               <div className="flex items-center gap-2">
                 <Link href="/login">
-                  <Button variant="ghost" size="sm" className="text-zinc-300 hover:text-white text-xs">
+                  <Button variant="ghost" size="sm" className="text-xs">
                     ورود
                   </Button>
                 </Link>
 
                 <Link href="/register">
-                  <Button size="sm" className="cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs shadow-md shadow-blue-600/20">
+                  <Button size="sm" className="cta-shine text-xs font-bold">
                     ثبت‌نام
                   </Button>
                 </Link>
               </div>
             )}
 
-            {/* Mobile menu trigger */}
             <button
               onClick={() => setMobileOpen(!mobileOpen)}
               aria-label={mobileOpen ? "بستن منو" : "باز کردن منو"}
               aria-expanded={mobileOpen}
-              className="md:hidden p-2 rounded-xl hover:bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800"
+              className="rounded-xl border border-border p-2 text-text-muted hover:bg-surface-hover hover:text-text md:hidden"
             >
               {mobileOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
             </button>
@@ -360,15 +324,22 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
         </div>
       </div>
 
-      {/* Mobile drawer */}
       {mobileOpen && (
-        <div className="md:hidden border-t border-zinc-800 bg-zinc-950/95 backdrop-blur-2xl p-4 space-y-2">
+        <div className="animate-fade-in space-y-1 border-t border-border bg-surface-muted/95 p-3 backdrop-blur-2xl md:hidden">
+          <Link
+            href="/search"
+            onClick={() => setMobileOpen(false)}
+            className="flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-medium text-text-secondary hover:bg-surface-hover"
+          >
+            <Search size={16} aria-hidden="true" />
+            جستجو
+          </Link>
           {navLinks.map((link) => (
             <Link
               key={link.href}
               href={link.href}
               onClick={() => setMobileOpen(false)}
-              className="block px-4 py-3 rounded-xl hover:bg-zinc-900 text-sm font-medium text-zinc-200"
+              className="block rounded-xl px-4 py-3 text-sm font-medium text-text-secondary hover:bg-surface-hover hover:text-text"
             >
               {link.label}
             </Link>

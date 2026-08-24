@@ -3,11 +3,12 @@
 import { useState, use } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, AlertCircle, Send, ShieldAlert, FileText, CheckCircle2 } from "lucide-react";
+import { Send, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { Textarea } from "@/components/ui/Textarea";
-import { FileUploader } from "@/components/ui/FileUploader";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { Alert } from "@/components/ui/Alert";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { AppPage } from "@/components/layout/AppPage";
+import { showToast } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { playClickTick } from "@/core/sound/soundEngine";
 
@@ -65,42 +66,22 @@ export default function DisputePage({ params }: { params: Promise<{ id: string }
   };
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
-      <ToastContainer />
+    <AppPage maxWidth="3xl">
+      <div className="space-y-6">
+        <PageHeader
+          backHref={`/client/requests/${id}`}
+          backLabel="بازگشت به سفارش"
+          title="مرکز داوری و حل اختلاف"
+        />
 
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-2xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href={`/client/requests/${id}`} className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به سفارش</span>
-          </Link>
-          <div className="flex items-center gap-2 font-bold text-sm text-red-400">
-            <ShieldAlert size={16} />
-            <span>مرکز داوری و حل اختلاف کاریکسو</span>
-          </div>
-          <div className="w-16" />
-        </div>
-      </header>
+        <Alert tone="danger" title="هشدار داوری و توقف موقت تسویه">
+          با ثبت این فرم، تسویه معامله تا تصمیم طبق سیاست قرارداد متوقف می‌شود. کارشناسان کاریکسو مستندات طرفین را بررسی می‌کنند. نتیجه اختلاف به نفع هیچ طرفی از پیش تضمین نمی‌شود.
+        </Alert>
 
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
-        {/* Warning card */}
-        <div className="bg-red-500/10 border border-red-500/20 rounded-3xl p-5">
-          <div className="flex items-start gap-3.5">
-            <ShieldAlert size={22} className="text-red-400 shrink-0 mt-0.5" />
-            <div>
-              <h3 className="font-bold text-sm text-red-300 mb-1">هشدار داوری و توقف موقت تسویه:</h3>
-              <p className="text-xs text-zinc-300 leading-relaxed">
-                با ثبت این فرم، تسویه معامله تا تصمیم طبق سیاست قرارداد متوقف می‌شود. کارشناسان کاریکسو مستندات طرفین را بررسی می‌کنند. نتیجه اختلاف به نفع هیچ طرفی از پیش تضمین نمی‌شود.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Form */}
-        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-6">
+        <div className="surface-card space-y-6 p-6 sm:p-8">
           <div>
-            <label className="block text-xs font-bold text-zinc-200 mb-3" htmlFor="client-requests-id-dispute-page-f1">
-              علت اصلی درخواست داوری و اختلاف <span className="text-red-400">*</span>
+            <label className="mb-3 block text-xs font-bold text-text" htmlFor="client-requests-id-dispute-page-f1">
+              علت اصلی درخواست داوری و اختلاف <span className="text-danger">*</span>
             </label>
             <div className="space-y-2">
               {DISPUTE_REASONS.map((r) => (
@@ -111,15 +92,15 @@ export default function DisputePage({ params }: { params: Promise<{ id: string }
                     playClickTick();
                     setReason(r.id);
                   }}
-                  className={`w-full flex items-center gap-3 p-3 rounded-2xl border transition-all text-right cursor-pointer ${
+                  className={`flex w-full cursor-pointer items-center gap-3 rounded-2xl border p-3 text-right transition-all ${
                     reason === r.id
-                      ? "border-red-500/60 bg-red-500/10 text-white shadow-md shadow-red-500/10"
-                      : "border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:text-white hover:border-zinc-700"
+                      ? "border-danger/60 bg-danger/10 text-text"
+                      : "border-border bg-surface-muted text-text-muted hover:border-border-light hover:text-text"
                   }`}
                 >
                   <div
-                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                      reason === r.id ? "border-red-500 bg-red-500" : "border-zinc-700"
+                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                      reason === r.id ? "border-danger bg-danger" : "border-border-light"
                     }`}
                   >
                     {reason === r.id && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
@@ -131,8 +112,8 @@ export default function DisputePage({ params }: { params: Promise<{ id: string }
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-bold text-zinc-200" htmlFor="dispute-description">
-              توضیحات کامل و شرح ماجرا <span className="text-red-400">*</span>
+            <label className="block text-xs font-bold text-text" htmlFor="dispute-description">
+              توضیحات کامل و شرح ماجرا <span className="text-danger">*</span>
             </label>
             <textarea id="dispute-description"
               placeholder="شرح کامل رویداد، اقدامات انجام شده یا نشده توسط متخصص، و خواسته نهایی خود را بنویسید..."
@@ -140,21 +121,21 @@ export default function DisputePage({ params }: { params: Promise<{ id: string }
               onChange={(e) => setDescription(e.target.value)}
               rows={5}
               required
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-red-500 transition-all resize-none"
+              className="w-full resize-none rounded-2xl border border-border bg-surface-muted px-4 py-3 text-sm text-text outline-none placeholder:text-text-faint focus:border-danger"
             aria-label="شرح کامل رویداد، اقدامات انجام شده یا نشده توسط متخصص، و خواسته نهایی خود را بنویسید" />
           </div>
 
           <div className="flex gap-2 pt-2">
-            <Button variant="danger" className="flex-1 rounded-2xl py-3.5 text-xs font-bold shadow-lg shadow-red-600/20" size="lg" onClick={handleSubmit} loading={submitting}>
-              <Send size={15} className="ml-1.5" />
+            <Button variant="danger" className="flex-1" size="lg" onClick={handleSubmit} loading={submitting}>
+              <Send size={15} />
               ثبت و ارجاع به شورای داوری کاریکسو
             </Button>
             <Link href={`/client/requests/${id}`}>
-              <Button variant="outline" size="lg" className="rounded-2xl border-zinc-800 text-zinc-300 text-xs">انصراف</Button>
+              <Button variant="outline" size="lg">انصراف</Button>
             </Link>
           </div>
         </div>
       </div>
-    </div>
+    </AppPage>
   );
 }

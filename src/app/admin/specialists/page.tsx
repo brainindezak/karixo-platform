@@ -1,25 +1,22 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import Link from "next/link";
 import {
-  ArrowRight,
   Search,
   Eye,
   CheckCircle,
   XCircle,
   Star,
-  Briefcase,
   ShieldCheck,
   FileText,
-  UserCheck,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { showToast } from "@/components/ui/Toast";
+import { StaffPage } from "@/components/layout/StaffPage";
 import { authHeaders } from "@/components/auth/session";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
@@ -128,34 +125,17 @@ export default function AdminSpecialistsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
-      <ToastContainer />
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-              <ArrowRight size={16} />
-              <span>پنل مدیریت</span>
-            </Link>
-            <span className="text-zinc-700">|</span>
-            <div className="flex items-center gap-2 font-bold text-sm text-white">
-              <UserCheck size={16} className="text-emerald-400" />
-              <span>مدیریت و احراز هویت متخصصین کاریکسو</span>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+    <StaffPage title="مدیریت و احراز هویت متخصصین کاریکسو" maxWidth="6xl">
+      <div className="space-y-6">
         {/* Filters */}
-        <div className="flex items-center gap-3 flex-wrap bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4">
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface p-4">
           <div className="relative flex-1 max-w-sm">
-            <Search size={15} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-500" />
+            <Search size={15} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-text-faint" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="جستجوی متخصص با نام، مهارت..."
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pr-9 pl-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-blue-500"
+              className="w-full rounded-xl border border-border bg-surface-muted py-2 pr-9 pl-3 text-xs text-text outline-none placeholder:text-text-faint focus:border-accent"
             aria-label="جستجوی متخصص با نام، مهارت" />
           </div>
           {["all", "approved", "pending", "rejected"].map((s) => (
@@ -169,7 +149,7 @@ export default function AdminSpecialistsPage() {
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 statusFilter === s
                   ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
-                  : "bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white"
+                  : "border border-border bg-surface-muted text-text-muted hover:text-text"
               }`}
             >
               {s === "all" ? "همه وضعیت‌ها" : statusMeta[s]?.label || s}
@@ -182,8 +162,8 @@ export default function AdminSpecialistsPage() {
             {Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} />)}
           </div>
         ) : specialists.length === 0 ? (
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
-            <EmptyState icon={<ShieldCheck size={40} className="text-zinc-600" />} title="متخصصی با این مشخصات یافت نشد" />
+          <div className="surface-card p-8 text-center">
+            <EmptyState icon={<ShieldCheck size={40} />} title="متخصصی با این مشخصات یافت نشد" />
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -191,7 +171,7 @@ export default function AdminSpecialistsPage() {
               const meta = statusMeta[spc.verificationStatus] || statusMeta.pending;
               const pendingDocs = spc.documents.filter((d) => d.status === "pending");
               return (
-                <div key={spc.id} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift">
+                <div key={spc.id} className="surface-card surface-card-hover card-lift p-5">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="w-12 h-12 rounded-2xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-lg shrink-0">
@@ -203,12 +183,12 @@ export default function AdminSpecialistsPage() {
                         )}
                       </div>
                       <div className="min-w-0">
-                        <div className="font-bold text-sm text-white flex items-center gap-2">
+                        <div className="flex items-center gap-2 text-sm font-bold text-text">
                           <span>{spc.name}</span>
                           <Badge variant={meta.variant} size="sm">{meta.label}</Badge>
                         </div>
-                        <div className="text-xs text-zinc-400 mt-0.5" dir="ltr">{spc.phone}</div>
-                        <div className="flex items-center gap-3 text-xs text-zinc-400 mt-1.5 flex-wrap">
+                        <div className="mt-0.5 text-xs text-text-muted" dir="ltr">{spc.phone}</div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-text-muted">
                           <span className="flex items-center gap-0.5 text-amber-400 font-bold">
                             <Star size={11} className="fill-amber-400" />
                             {spc.rating.toFixed(1)}
@@ -222,7 +202,7 @@ export default function AdminSpecialistsPage() {
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-                      <Button variant="outline" size="sm" className="text-xs border-zinc-800" onClick={() => setReviewTarget(spc)}>
+                      <Button variant="outline" size="sm" className="text-xs" onClick={() => setReviewTarget(spc)}>
                         <Eye size={13} className="ml-1" />
                         بررسی مدارک
                         {pendingDocs.length > 0 && (
@@ -250,7 +230,6 @@ export default function AdminSpecialistsPage() {
             })}
           </div>
         )}
-      </main>
 
       {/* Document review modal */}
       <Modal
@@ -290,11 +269,12 @@ export default function AdminSpecialistsPage() {
               );
             })
           )}
-          <p className="text-[10px] text-zinc-500 pt-2">
-            با تایید کارت ملی هوشمند و عکس سلفی، نشان احراز هویت طلایی به صورت خودکار به متخصص اعطا می‌گردد.
+          <p className="pt-2 text-[10px] text-text-faint">
+            پس از تایید مدارک ضروری، وضعیت احراز هویت متخصص در پروفایل عمومی به‌روز می‌شود.
           </p>
         </div>
       </Modal>
-    </div>
+      </div>
+    </StaffPage>
   );
 }

@@ -4,21 +4,20 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import {
   ArrowDownLeft,
-  ArrowRight,
   ArrowUpRight,
   CheckCircle,
-  ChevronLeft,
   Clock,
   CreditCard,
   DollarSign,
   ShieldCheck,
   XCircle,
-  Wallet,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { AppPage } from "@/components/layout/AppPage";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
@@ -98,50 +97,38 @@ export default function ClientPaymentsPage() {
     .reduce((s, p) => s + p.amount, 0);
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/client/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به میز کار</span>
-          </Link>
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
-            <ShieldCheck size={16} className="text-emerald-400" />
-            <span>تاریخچه تراکنش‌ها</span>
-          </div>
-          <div className="w-16" />
-        </div>
-      </header>
+    <AppPage maxWidth="4xl">
+      <div className="space-y-6">
+        <PageHeader
+          backHref="/client/dashboard"
+          backLabel="بازگشت به میز کار"
+          title="تاریخچه تراکنش‌ها"
+        />
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
-        {/* Summary Metric Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="bg-gradient-to-br from-blue-950/40 to-zinc-900/80 border border-blue-500/30 rounded-2xl p-4 card-lift">
-            <div className="w-9 h-9 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center mb-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="surface-card p-4">
+            <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-accent/15 text-accent">
               <DollarSign size={18} />
             </div>
-            <div className="text-lg font-black text-white">{formatToman(totalSpent)}</div>
-            <div className="text-[10px] text-zinc-400 mt-0.5">مجموع پرداختی‌های شما</div>
+            <div className="num-tabular text-lg font-black text-text">{formatToman(totalSpent)}</div>
+            <div className="mt-0.5 text-[11px] text-text-muted">مجموع پرداختی‌های شما</div>
           </div>
-
-          <div className="bg-gradient-to-br from-amber-950/30 to-zinc-900/80 border border-amber-500/30 rounded-2xl p-4 card-lift">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center mb-2">
+          <div className="surface-card p-4">
+            <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-warning/15 text-warning">
               <ShieldCheck size={18} />
             </div>
-            <div className="text-lg font-black text-amber-400">{formatToman(activeEscrow)}</div>
-            <div className="text-[10px] text-zinc-400 mt-0.5">پرداخت محافظت‌شده در جریان</div>
+            <div className="num-tabular text-lg font-black text-warning">{formatToman(activeEscrow)}</div>
+            <div className="mt-0.5 text-[11px] text-text-muted">پرداخت محافظت‌شده در جریان</div>
           </div>
-
-          <div className="bg-gradient-to-br from-emerald-950/30 to-zinc-900/80 border border-emerald-500/30 rounded-2xl p-4 card-lift">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center mb-2">
+          <div className="surface-card p-4">
+            <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-success/15 text-success">
               <ArrowDownLeft size={18} />
             </div>
-            <div className="text-lg font-black text-emerald-400">{formatToman(totalRefunded)}</div>
-            <div className="text-[10px] text-zinc-400 mt-0.5">مجموع مبالغ عودت داده شده</div>
+            <div className="num-tabular text-lg font-black text-success">{formatToman(totalRefunded)}</div>
+            <div className="mt-0.5 text-[11px] text-text-muted">مجموع مبالغ عودت داده شده</div>
           </div>
         </div>
 
-        {/* Transactions list */}
         <Tabs
           tabs={[
             { id: "all", label: "همه تراکنش‌ها", count: payments.length },
@@ -156,21 +143,19 @@ export default function ClientPaymentsPage() {
           }}
         >
           {loading ? (
-            <div className="space-y-3 pt-4">
+            <div className="space-y-3 pt-1">
               {Array.from({ length: 3 }).map((_, i) => <CardSkeleton key={i} />)}
             </div>
           ) : filtered.length === 0 ? (
-            <div className="pt-4">
-              <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
-                <EmptyState
-                  icon={<CreditCard size={36} className="text-zinc-600" />}
-                  title="تراکنشی در این وضعیت یافت نشد"
-                  description="پس از پرداخت امن برای پروژه‌ها، جزئیات تراکنش‌ها اینجا نمایش داده می‌شود."
-                />
-              </div>
+            <div className="surface-card">
+              <EmptyState
+                icon={<CreditCard size={32} />}
+                title="تراکنشی در این وضعیت یافت نشد"
+                description="پس از پرداخت برای پروژه‌ها، جزئیات تراکنش‌ها اینجا نمایش داده می‌شود."
+              />
             </div>
           ) : (
-            <div className="space-y-2.5 pt-4">
+            <div className="space-y-2.5">
               {filtered.map((p) => {
                 const eff = effectiveStatus(p);
                 const isRefund = eff === "refunded";
@@ -180,29 +165,29 @@ export default function ClientPaymentsPage() {
                 const refundMeta = p.refundStatus ? refundStatusMap[p.refundStatus] : null;
 
                 return (
-                  <div key={p.id} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 hover:border-blue-500/40 transition-all card-lift">
+                  <div key={p.id} className="surface-card surface-card-hover p-4">
                     <div className="flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-3 flex-1 min-w-0">
-                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                          isRefund ? "bg-emerald-500/15 text-emerald-400" : "bg-blue-500/15 text-blue-400"
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                          isRefund ? "bg-success/15 text-success" : "bg-accent/15 text-accent"
                         }`}>
                           {isRefund ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
                         </div>
                         <div className="min-w-0">
-                          <Link href={`/client/requests/${p.requestId}`} onClick={playClickTick} className="font-bold text-xs sm:text-sm text-white truncate hover:text-blue-400 block">
+                          <Link href={`/client/requests/${p.requestId}`} onClick={playClickTick} className="block truncate text-sm font-bold text-text hover:text-accent">
                             {p.requestTitle || p.requestId}
                           </Link>
-                          <div className="text-[10px] text-zinc-400 mt-0.5">
+                          <div className="mt-0.5 text-[11px] text-text-muted">
                             {formatJalaliDate(p.paidAt || p.createdAt)}
                           </div>
                         </div>
                       </div>
 
-                      <div className="text-left shrink-0">
-                        <div className={`font-bold text-xs sm:text-sm ${isRefund ? "text-emerald-400" : "text-white"}`}>
-                          {isRefund ? "+" : "-"}{formatToman(p.amount)}
+                      <div className="shrink-0 text-left">
+                        <div className={`num-tabular text-sm font-bold ${isRefund ? "text-success" : "text-text"}`}>
+                          {isRefund ? "+" : "−"}{formatToman(p.amount)}
                         </div>
-                        <div className="flex items-center gap-1 justify-end mt-1">
+                        <div className="mt-1 flex items-center justify-end gap-1">
                           {refundMeta && (
                             <Badge variant={refundMeta.variant} size="sm">{refundMeta.label}</Badge>
                           )}
@@ -218,7 +203,7 @@ export default function ClientPaymentsPage() {
             </div>
           )}
         </Tabs>
-      </main>
-    </div>
+      </div>
+    </AppPage>
   );
 }

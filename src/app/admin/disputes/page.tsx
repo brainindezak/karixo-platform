@@ -2,13 +2,13 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { ArrowRight, Scale, ShieldAlert, CheckCircle2 } from "lucide-react";
+import { Scale } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
+import { StaffPage } from "@/components/layout/StaffPage";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate } from "@/core/utils/jalali";
-import { playClickTick } from "@/core/sound/soundEngine";
 
 interface Dispute {
   id: string;
@@ -54,29 +54,16 @@ export default function AdminDisputesPage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-              <ArrowRight size={16} />
-              <span>پنل مدیریت</span>
-            </Link>
-            <span className="text-zinc-700">|</span>
-            <h1 className="font-bold text-sm text-white">مرکز داوری و حل اختلاف کاریکسو</h1>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+    <StaffPage title="مرکز داوری و حل اختلاف کاریکسو" maxWidth="5xl">
+      <div className="space-y-6">
         {loading ? (
           <div className="space-y-4">
             {Array.from({ length: 3 }).map((_, i) => <CardSkeleton key={i} />)}
           </div>
         ) : disputes.length === 0 ? (
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-10 text-center">
+          <div className="surface-card p-10 text-center">
             <EmptyState
-              icon={<Scale size={40} className="text-zinc-600" />}
+              icon={<Scale size={40} />}
               title="پرونده اختلاف بازی وجود ندارد"
               description="تمام پروژه‌ها در سلامت کامل و با تایید طرفین در جریان هستند."
             />
@@ -86,19 +73,19 @@ export default function AdminDisputesPage() {
             {disputes.map((d) => {
               const meta = statusMeta[d.status] || { label: d.status, variant: "default" as const };
               return (
-                <div key={d.id} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 hover:border-red-500/30 transition-all card-lift">
+                <div key={d.id} className="surface-card card-lift p-5">
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap mb-1.5">
-                        <Link href={`/requests/${d.requestId}`} className="font-bold text-sm text-white hover:text-blue-400">
+                        <Link href={`/requests/${d.requestId}`} className="text-sm font-bold text-text hover:text-accent">
                           {d.requestTitle || d.requestId}
                         </Link>
                         <Badge variant={meta.variant} size="sm">{meta.label}</Badge>
                       </div>
-                      <p className="text-xs text-zinc-300">شاکی ({roleLabels[d.filedByRole] || d.filedByRole}): {d.filedByName || "—"}</p>
-                      <p className="text-xs text-red-400 mt-1 font-bold">علت: {d.reason}</p>
-                      {d.description && <p className="text-xs text-zinc-400 mt-1 leading-relaxed">{d.description}</p>}
-                      <p className="text-[10px] text-zinc-500 mt-2">{formatJalaliDate(d.createdAt)}</p>
+                      <p className="text-xs text-text-secondary">شاکی ({roleLabels[d.filedByRole] || d.filedByRole}): {d.filedByName || "—"}</p>
+                      <p className="mt-1 text-xs font-bold text-danger">علت: {d.reason}</p>
+                      {d.description && <p className="mt-1 text-xs leading-relaxed text-text-muted">{d.description}</p>}
+                      <p className="mt-2 text-[10px] text-text-faint">{formatJalaliDate(d.createdAt)}</p>
                     </div>
                     {d.resolution && (
                       <Badge variant="info" size="sm" className="shrink-0">{d.resolution}</Badge>
@@ -109,7 +96,7 @@ export default function AdminDisputesPage() {
             })}
           </div>
         )}
-      </main>
-    </div>
+      </div>
+    </StaffPage>
   );
 }

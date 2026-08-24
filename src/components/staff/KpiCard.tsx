@@ -16,20 +16,21 @@ interface KpiCardProps {
   tone?: KpiTone;
   hint?: string;
   icon?: ReactNode;
+  href?: string;
 }
 
 export function KpiCard({ label, value, tone = "blue", hint, icon }: KpiCardProps) {
   const style = toneStyles[tone];
   return (
-    <div className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all">
+    <div className="surface-card surface-card-hover p-4 sm:p-5">
       {icon && (
-        <div className={`w-10 h-10 rounded-2xl ${style.bg} ${style.text} flex items-center justify-center mb-3`}>
+        <div className={`mb-3 flex h-9 w-9 items-center justify-center rounded-xl ${style.bg} ${style.text}`}>
           {icon}
         </div>
       )}
-      <div className={`text-xl font-bold ${icon ? "" : style.text}`}>{value}</div>
-      <div className="text-xs text-text-muted mt-1">{label}</div>
-      {hint && <div className="text-[10px] text-text-faint mt-1.5">{hint}</div>}
+      <div className={`num-tabular text-lg font-bold ${icon ? "text-text" : style.text}`}>{value}</div>
+      <div className="mt-1 text-xs text-text-muted">{label}</div>
+      {hint && <div className="mt-1 text-[11px] text-text-faint">{hint}</div>}
     </div>
   );
 }

@@ -23,7 +23,7 @@ import { extractIp } from "@/core/utils/userAgent";
  */
 export async function POST(req: NextRequest) {
   // Rate limit: 100 webhook calls per minute per IP (providers may retry)
-  const rateLimitResponse = enforceRateLimit(
+  const rateLimitResponse = await enforceRateLimit(
     req,
     "payment:webhook",
     { max: 100, windowMs: 60_000 },
@@ -55,7 +55,8 @@ export async function POST(req: NextRequest) {
       req.headers.get("x-webhook-secret") ||
       req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ||
       "";
-    if (provided !== webhookSecret) {
+    const { constantTimeEqual } = await import("@/core/security/securityHelpers");
+    if (!constantTimeEqual(provided, webhookSecret)) {
       return NextResponse.json(
         { error: "SIGNATURE_INVALID", message: "امضای وب‌هوک نامعتبر است" },
         { status: 401 }

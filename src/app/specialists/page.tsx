@@ -5,14 +5,8 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Search,
-  Star,
-  CheckCircle,
-  MapPin,
-  Briefcase,
   SlidersHorizontal,
   BadgeCheck,
-  Coins,
-  Clock,
   AlertCircle,
   X,
 } from "lucide-react";
@@ -25,10 +19,9 @@ import { SearchPicker } from "@/components/ui/SearchPicker";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FavoriteButton } from "@/components/ui/FavoriteButton";
-import { HighlightMatch } from "@/components/ui/HighlightMatch";
+import { SpecialistCard } from "@/components/marketplace/SpecialistCard";
 import { CATEGORIES, getSubcategoriesByCategory } from "@/db/taxonomy";
 import { PROVINCES, getCitiesByProvince } from "@/db/geography";
-import { formatToman } from "@/core/utils/jalali";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 
 interface Specialist {
@@ -593,88 +586,24 @@ function SpecialistsContent() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
               {specialists.map((spc) => (
-                <div
+                <SpecialistCard
                   key={spc.id}
-                  className="group bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all hover:shadow-lg hover:shadow-black/10 flex flex-col"
-                >
-                  <div className="flex items-start gap-3 mb-3">
-                    <div className="w-14 h-14 rounded-full bg-gradient-to-br from-accent to-[#1d4ed8] flex items-center justify-center text-white text-xl font-bold shrink-0">
-                      {spc.firstName[0]}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="font-bold text-sm">
-                          <HighlightMatch text={spc.fullName} query={search} />
-                        </h3>
-                        {spc.isVerified && <CheckCircle size={14} className="text-success" aria-label="تایید شده" />}
-                      </div>
-                      <div className="flex items-center gap-2 text-xs text-text-secondary mt-1 flex-wrap">
-                        <span className="flex items-center gap-1">
-                          <Star size={12} className="fill-warning text-warning" />
-                          {spc.rating.toFixed(1)}
-                        </span>
-                        <span className="text-text-muted">({spc.totalReviews.toLocaleString("fa-IR")} نظر)</span>
-                        <span className="flex items-center gap-1">
-                          <Clock size={10} />
-                          {spc.experienceYears} سال تجربه
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-text-secondary line-clamp-2 mb-3 leading-relaxed min-h-[2.5em]">
-                    {spc.bio}
-                  </p>
-
-                  <div className="flex flex-wrap gap-1.5 mb-3">
-                    {spc.skills.slice(0, 3).map((skill) => (
-                      <Badge key={skill} variant="default" size="sm">
-                        <HighlightMatch text={skill} query={search} />
-                      </Badge>
-                    ))}
-                    {spc.skills.length > 3 && (
-                      <Badge variant="default" size="sm" className="opacity-60">
-                        +{spc.skills.length - 3}
-                      </Badge>
-                    )}
-                  </div>
-
-                  <div className="mt-auto space-y-3">
-                    <div className="flex items-center justify-between pt-3 border-t border-border text-xs text-text-muted">
-                      <span className="flex items-center gap-1 min-w-0 truncate">
-                        <MapPin size={12} />
-                        <HighlightMatch text={`${spc.cityName}، ${spc.provinceName}`} query={search} />
-                      </span>
-                      <span className="flex items-center gap-1 shrink-0">
-                        <Briefcase size={12} />
-                        {spc.completedJobs.toLocaleString("fa-IR")} پروژه
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="flex items-center gap-1 text-text-secondary">
-                        <Coins size={12} />
-                        از {formatToman(spc.basePrice)}
-                      </span>
-                      <span className="flex items-center gap-1 text-success">
-                        <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse-soft" />
-                        آماده همکاری
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <Link
-                        href={`/specialists/${spc.id}`}
-                        className="flex-1 flex items-center justify-center rounded-xl border border-border px-4 py-2.5 text-sm font-medium text-text-secondary transition-all hover:border-accent/50 hover:text-accent hover:bg-accent/5"
-                      >
-                        مشاهده پروفایل
-                      </Link>
-                      <FavoriteButton specialistId={spc.id} />
-                    </div>
-                  </div>
-                </div>
+                  href={`/specialists/${spc.id}`}
+                  name={spc.fullName}
+                  rating={spc.rating}
+                  totalReviews={spc.totalReviews}
+                  completedJobs={spc.completedJobs}
+                  skills={spc.skills}
+                  bio={spc.bio}
+                  verified={spc.isVerified}
+                  location={`${spc.cityName}، ${spc.provinceName}`}
+                  basePrice={spc.basePrice}
+                  available={spc.isAvailable !== false}
+                  highlightQuery={search}
+                  action={<FavoriteButton specialistId={spc.id} />}
+                />
               ))}
             </div>
 

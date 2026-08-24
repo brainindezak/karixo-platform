@@ -22,9 +22,10 @@ import {
   CreditCard,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { showToast } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { processImage, uploadImage } from "@/core/utils/image";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
@@ -317,34 +318,34 @@ export default function ChatWorkspace() {
     const now = new Date();
     const diff = now.getTime() - date.getTime();
     if (diff < 60000) return "همین الان";
-    if (diff < 3600000) return `${Math.floor(diff / 60000)} دقیقه پیش`;
+    if (diff < 3600000) return `${Math.floor(diff / 60000).toLocaleString("fa-IR")} دقیقه پیش`;
     if (diff < 86400000) return formatJalaliTime(date);
     return formatJalaliDate(date);
   };
 
   return (
-    <div className="h-screen flex flex-col bg-[#050507] text-white overflow-hidden">
-      <ToastContainer />
-
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 shrink-0">
-        <div className="px-4 sm:px-6 h-16 flex items-center justify-between">
+    <div className="flex h-screen flex-col overflow-hidden bg-bg text-text">
+      <header className="shrink-0 border-b border-border bg-bg/85 backdrop-blur-xl">
+        <div className="flex h-16 items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-3">
+            <KarixoBrandLink size={28} />
+            <span className="text-border-light">|</span>
             <Link
               href={session.user?.role === "specialist" ? "/specialist/dashboard" : "/client/dashboard"}
-              className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors"
+              className="flex items-center gap-2 text-xs font-medium text-text-muted transition-colors hover:text-text"
             >
               <ArrowRight size={16} />
               <span>بازگشت به میز کار</span>
             </Link>
-            <span className="text-zinc-700">|</span>
-            <div className="flex items-center gap-2 font-bold text-sm text-white">
-              <MessageSquare size={16} className="text-blue-400" />
-              <span>پیام‌رسان امن و اختصاصی کاریکسو</span>
+            <span className="text-border-light">|</span>
+            <div className="flex items-center gap-2 text-sm font-bold text-text">
+              <MessageSquare size={16} className="text-accent" />
+              <span className="hidden sm:inline">پیام‌رسان امن کاریکسو</span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-xs text-emerald-400 flex items-center gap-1">
+            <span className="flex items-center gap-1 text-xs text-success">
               <ShieldCheck size={14} />
               <span className="hidden sm:inline">تحت نظارت گاردین هوش مصنوعی</span>
             </span>
@@ -354,24 +355,24 @@ export default function ChatWorkspace() {
 
       <div className="flex-1 flex overflow-hidden">
         {/* Conversation list */}
-        <aside className={`${activeId ? "hidden md:flex" : "flex"} flex-col w-full md:w-80 border-l border-zinc-800/80 bg-[#07070a] shrink-0`}>
-          <div className="p-4 border-b border-zinc-800/80">
+        <aside className={`${activeId ? "hidden md:flex" : "flex"} w-full shrink-0 flex-col border-l border-border bg-surface-muted md:w-80`}>
+          <div className="border-b border-border p-4">
             <div className="relative">
-              <Search size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+              <Search size={15} className="absolute top-1/2 right-3 -translate-y-1/2 text-text-faint" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="جستجوی مکالمات..."
-                className="w-full bg-zinc-900/80 border border-zinc-800 rounded-xl pr-9 pl-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-blue-500"
+                className="w-full rounded-xl border border-border bg-surface py-2 pr-9 pl-3 text-xs text-text outline-none placeholder:text-text-faint focus:border-accent"
               aria-label="جستجوی مکالمات" />
             </div>
           </div>
 
           <div className="flex-1 overflow-y-auto">
             {loading ? (
-              <div className="p-6 text-center text-xs text-zinc-500">در حال بارگذاری گفتگوها...</div>
+              <div className="p-6 text-center text-xs text-text-muted">در حال بارگذاری گفتگوها...</div>
             ) : filteredConvs.length === 0 ? (
-              <div className="p-8 text-center text-xs text-zinc-500">مکالمه‌ای یافت نشد</div>
+              <div className="p-8 text-center text-xs text-text-muted">مکالمه‌ای یافت نشد</div>
             ) : (
               filteredConvs.map((conv) => (
                 <button
@@ -380,11 +381,11 @@ export default function ChatWorkspace() {
                     playClickTick();
                     setActiveId(conv.id);
                   }}
-                  className={`w-full flex items-start gap-3 p-4 text-right border-b border-zinc-800/60 transition-all cursor-pointer
-                    ${activeId === conv.id ? "bg-zinc-900 border-r-2 border-r-blue-500" : "hover:bg-zinc-900/50"}`}
+                  className={`flex w-full cursor-pointer items-start gap-3 border-b border-border p-4 text-right transition-all
+                    ${activeId === conv.id ? "border-r-2 border-r-accent bg-surface" : "hover:bg-surface/60"}`}
                 >
                   <div className="relative shrink-0">
-                    <div className="w-10 h-10 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-sm">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-accent/30 bg-accent/15 text-sm font-bold text-accent">
                       {conv.participantName[0]}
                     </div>
                     {conv.unreadCount > 0 && (
@@ -395,15 +396,15 @@ export default function ChatWorkspace() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between mb-0.5">
-                      <span className="font-bold text-xs text-white truncate">{conv.participantName}</span>
-                      <span className="text-[10px] text-zinc-500 shrink-0 mr-1">
+                      <span className="truncate text-xs font-bold text-text">{conv.participantName}</span>
+                      <span className="mr-1 shrink-0 text-[10px] text-text-faint">
                         {formatTime(conv.lastMessageAt || new Date().toISOString())}
                       </span>
                     </div>
-                    <p className="text-xs text-zinc-400 truncate">{conv.lastMessagePreview || "—"}</p>
+                    <p className="truncate text-xs text-text-muted">{conv.lastMessagePreview || "—"}</p>
                     <div className="flex items-center gap-1 mt-1.5 flex-wrap">
                       {conv.relatedRequestTitle && (
-                        <span className="text-[10px] text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-md truncate max-w-[140px]">
+                        <span className="max-w-[140px] truncate rounded-md bg-accent/10 px-2 py-0.5 text-[10px] text-accent">
                           {conv.relatedRequestTitle}
                         </span>
                       )}
@@ -416,15 +417,15 @@ export default function ChatWorkspace() {
         </aside>
 
         {/* Chat area */}
-        <main className={`${activeId ? "flex" : "hidden md:flex"} flex-col flex-1 min-w-0 bg-[#050507]`}>
+        <main className={`${activeId ? "flex" : "hidden md:flex"} min-w-0 flex-1 flex-col bg-bg`}>
           {!activeConv ? (
-            <div className="flex-1 flex items-center justify-center p-8 text-center text-zinc-500 text-xs">
+            <div className="flex flex-1 items-center justify-center p-8 text-center text-xs text-text-muted">
               یک گفتگو را از لیست سمت راست انتخاب کنید
             </div>
           ) : (
             <>
               {/* Chat header */}
-              <div className="flex items-center justify-between px-5 py-3 border-b border-zinc-800/80 bg-[#07070a]">
+              <div className="flex items-center justify-between border-b border-border bg-surface-muted px-5 py-3">
                 <div className="flex items-center gap-3">
                   <button
                     onClick={() => setActiveId(null)}
@@ -433,14 +434,14 @@ export default function ChatWorkspace() {
                   >
                     <ArrowRight size={18} />
                   </button>
-                  <div className="w-9 h-9 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-sm">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-accent/30 bg-accent/15 text-sm font-bold text-accent">
                     {activeConv.participantName[0]}
                   </div>
                   <div>
-                    <div className="font-bold text-sm text-white">{activeConv.participantName}</div>
-                    <div className="text-[11px] text-zinc-400 flex items-center gap-1.5">
+                    <div className="text-sm font-bold text-text">{activeConv.participantName}</div>
+                    <div className="flex items-center gap-1.5 text-[11px] text-text-muted">
                       <span>{activeConv.participantRole === "specialist" ? "متخصص تایید شده" : "کارفرما"}</span>
-                      <span className="text-emerald-400 font-bold">• پرداخت محافظت‌شده</span>
+                      <span className="font-bold text-success">• پرداخت محافظت‌شده</span>
                     </div>
                   </div>
                 </div>
@@ -449,7 +450,7 @@ export default function ChatWorkspace() {
                   {activeConv.relatedRequestId && (
                     <Link
                       href={`/requests/${activeConv.relatedRequestId}`}
-                      className="hidden sm:inline-flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 bg-blue-500/10 px-3 py-1.5 rounded-xl border border-blue-500/20"
+                      className="hidden items-center gap-1 rounded-xl border border-accent/20 bg-accent/10 px-3 py-1.5 text-xs text-accent hover:text-accent-hover sm:inline-flex"
                     >
                       <CreditCard size={13} />
                       <span>مشاهده جزئیات سفارش</span>
@@ -457,7 +458,7 @@ export default function ChatWorkspace() {
                   )}
 
                   <button
-                    className="p-2 rounded-xl hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                    className="cursor-pointer rounded-xl p-2 text-text-muted transition-colors hover:bg-surface-hover hover:text-text"
                     aria-label="تماس"
                     onClick={() => setCallOpen(true)}
                   >
@@ -465,7 +466,7 @@ export default function ChatWorkspace() {
                   </button>
                   <div className="relative">
                     <button
-                      className="p-2 rounded-xl hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                      className="cursor-pointer rounded-xl p-2 text-text-muted transition-colors hover:bg-surface-hover hover:text-text"
                       aria-label="گزینه‌ها"
                       onClick={() => setMenuOpen((v) => !v)}
                     >
@@ -480,13 +481,13 @@ export default function ChatWorkspace() {
                           className="fixed inset-0 z-10 cursor-default"
                           onClick={() => setMenuOpen(false)}
                         />
-                        <div className="absolute left-0 top-full mt-1 w-56 bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl z-20 overflow-hidden backdrop-blur-xl">
+                        <div className="absolute top-full left-0 z-20 mt-1 w-56 overflow-hidden rounded-2xl border border-border bg-surface shadow-elevated">
                           <button
                             onClick={() => {
                               setMenuOpen(false);
                               setClearTarget(true);
                             }}
-                            className="w-full flex items-center gap-3 px-4 py-2.5 text-xs text-zinc-300 hover:bg-zinc-900 transition-colors"
+                            className="flex w-full items-center gap-3 px-4 py-2.5 text-xs text-text-secondary transition-colors hover:bg-surface-hover"
                           >
                             <Trash2 size={14} />
                             پاک کردن گفتگو
@@ -496,7 +497,7 @@ export default function ChatWorkspace() {
                               setMenuOpen(false);
                               setReportOpen(true);
                             }}
-                            className="w-full flex items-center gap-3 px-4 py-2.5 text-xs text-zinc-300 hover:bg-zinc-900 transition-colors"
+                            className="flex w-full items-center gap-3 px-4 py-2.5 text-xs text-text-secondary transition-colors hover:bg-surface-hover"
                           >
                             <Flag size={14} />
                             گزارش تخلف به پشتیبانی
@@ -507,7 +508,7 @@ export default function ChatWorkspace() {
                               void handleBlock();
                             }}
                             disabled={blocking}
-                            className="w-full flex items-center gap-3 px-4 py-2.5 text-xs text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-50"
+                            className="flex w-full items-center gap-3 px-4 py-2.5 text-xs text-danger transition-colors hover:bg-danger/10 disabled:opacity-50"
                           >
                             {activeConv.isBlocked ? <Unlock size={14} /> : <Ban size={14} />}
                             {activeConv.isBlocked ? "رفع مسدودیت" : "مسدودسازی این کاربر"}
@@ -527,10 +528,10 @@ export default function ChatWorkspace() {
                   return (
                     <div key={msg.id} className={`flex ${isMine ? "justify-end" : "justify-start"}`}>
                       <div
-                        className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm ${
+                        className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm sm:max-w-[70%] ${
                           isMine
-                            ? "bg-blue-600 text-white rounded-tl-sm shadow-md shadow-blue-600/20"
-                            : "bg-zinc-900 border border-zinc-800 text-zinc-200 rounded-tr-sm"
+                            ? "rounded-tl-sm bg-accent text-white shadow-md shadow-accent/20"
+                            : "rounded-tr-sm border border-border bg-surface text-text-secondary"
                         }`}
                       >
                         {msg.attachmentUrl && isImage && (
@@ -574,10 +575,10 @@ export default function ChatWorkspace() {
               </div>
 
               {/* Input bar */}
-              <div className="border-t border-zinc-800/80 p-4 bg-[#07070a]">
+              <div className="border-t border-border bg-surface-muted p-4">
                 <div className="flex items-center gap-2">
                   <button
-                    className="p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-white shrink-0 disabled:opacity-50 transition-colors cursor-pointer"
+                    className="shrink-0 cursor-pointer rounded-xl border border-border bg-surface p-2.5 text-text-muted transition-colors hover:border-border-light hover:text-text disabled:opacity-50"
                     aria-label="پیوست فایل"
                     disabled={uploading}
                     onClick={() => fileInputRef.current?.click()}
@@ -605,14 +606,14 @@ export default function ChatWorkspace() {
                     }}
                     placeholder={activeConv.isBlocked ? "این گفتگو مسدود شده است" : "پیام خود را بنویسید..."}
                     disabled={activeConv.isBlocked}
-                    className="flex-1 bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-blue-500 transition-colors"
+                    className="min-h-11 flex-1 rounded-xl border border-border bg-surface px-4 py-2.5 text-sm text-text outline-none placeholder:text-text-faint focus:border-accent"
                   />
                   <Button
                     onClick={handleSend}
                     loading={sending}
                     disabled={!newMessage.trim() || activeConv.isBlocked}
                     size="sm"
-                    className="cta-shine bg-blue-600 hover:bg-blue-500 text-white rounded-xl px-4 font-bold"
+                    className="cta-shine rounded-xl px-4 font-bold"
                   >
                     <Send size={15} />
                   </Button>
@@ -628,23 +629,23 @@ export default function ChatWorkspace() {
         <div className="text-center space-y-4 py-3">
           {activeConv?.contactUnlocked && activeConv.counterpartPhone ? (
             <>
-              <div className="w-14 h-14 mx-auto rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-accent/20 bg-accent/10 text-accent">
                 <Phone size={24} />
               </div>
               <div>
-                <div className="font-bold text-white text-base">{activeConv.participantName}</div>
-                <div className="text-sm font-bold text-cyan-400 mt-1" dir="ltr">
+                <div className="text-base font-bold text-text">{activeConv.participantName}</div>
+                <div className="mt-1 text-sm font-bold text-info" dir="ltr">
                   {activeConv.counterpartPhone}
                 </div>
               </div>
               <div className="flex gap-2 pt-2">
                 <a href={`tel:${activeConv.counterpartPhone}`} className="flex-1">
-                  <Button className="w-full bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">
+                  <Button className="w-full">
                     <Phone size={14} className="ml-1" />
                     تماس مستقیم
                   </Button>
                 </a>
-                <Button variant="outline" className="border-zinc-700 text-xs rounded-xl" onClick={() => void copyPhone(activeConv.counterpartPhone || "")}>
+                <Button variant="outline" onClick={() => void copyPhone(activeConv.counterpartPhone || "")}>
                   <Copy size={14} className="ml-1" />
                   کپی
                 </Button>
@@ -652,16 +653,16 @@ export default function ChatWorkspace() {
             </>
           ) : (
             <>
-              <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-warning/20 bg-warning/10 text-warning">
                 <Ban size={24} />
               </div>
               <div>
-                <div className="font-bold text-white text-base">اطلاعات تماس هنوز آزاد نشده است</div>
-                <p className="text-xs text-zinc-400 leading-relaxed mt-2">
+                <div className="text-base font-bold text-text">اطلاعات تماس هنوز آزاد نشده است</div>
+                <p className="mt-2 text-xs leading-relaxed text-text-muted">
                   اطلاعات تماس مستقیم فقط وقتی آزاد می‌شود که قرارداد، سیاست پرداخت و سیاست خدمت اجازه بدهند. پرداخت به‌تنهایی بلیت خرید تماس نیست.
                 </p>
               </div>
-              <Button variant="outline" className="w-full border-zinc-800 text-xs rounded-xl" onClick={() => setCallOpen(false)}>
+              <Button variant="outline" className="w-full" onClick={() => setCallOpen(false)}>
                 متوجه شدم
               </Button>
             </>
@@ -672,7 +673,7 @@ export default function ChatWorkspace() {
       {/* Report modal */}
       <Modal open={reportOpen} onClose={() => setReportOpen(false)} title="گزارش تخلف به داوری کاریکسو" size="md">
         <div className="space-y-4">
-          <p className="text-xs text-zinc-400 leading-relaxed">
+          <p className="text-xs leading-relaxed text-text-muted">
             لطفاً علت گزارش خود در مورد گفتگوی با {activeConv?.participantName} را شرح دهید.
           </p>
           <textarea
@@ -680,7 +681,7 @@ export default function ChatWorkspace() {
             onChange={(e) => setReportReason(e.target.value)}
             rows={4}
             placeholder="شرح تخلف یا مشکل..."
-            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-xs text-white outline-none focus:border-blue-500 resize-none"
+            className="w-full resize-none rounded-xl border border-border bg-surface-muted px-4 py-3 text-xs text-text outline-none focus:border-accent"
           aria-label="شرح تخلف یا مشکل" />
           <div className="flex gap-2">
             <Button className="flex-1 bg-red-600 hover:bg-red-500 text-xs font-bold rounded-xl" loading={reporting} onClick={handleReport}>

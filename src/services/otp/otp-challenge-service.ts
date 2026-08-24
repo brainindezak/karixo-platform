@@ -1,19 +1,17 @@
 // ─── OTP CHALLENGE SERVICE ─────────────────────────────────────────────────
-// Database-backed OTP challenge management with exponential backoff.
-// Replaces direct OTP storage in the users table.
+// Database-backed OTP challenges. The digest is HMAC-SHA256; plaintext is
+// never persisted. Consume is atomic (UPDATE … WHERE consumed_at IS NULL)
+// so two concurrent verifications cannot both succeed.
 
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { otpChallenges } from "@/db/otp-schema";
+import { hmacEquals, hmacOtpCode } from "./otp-crypto";
 
-const OTP_TTL_MS = 2 * 60 * 1000; // 2 minutes
+const OTP_TTL_MS = 2 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
-const BASE_LOCKOUT_MS = 30_000; // 30 seconds
+const BASE_LOCKOUT_MS = 30_000;
 
-/**
- * Creates a new OTP challenge for the given phone number.
- * Invalidates any previous active challenges for the same phone+purpose.
- */
 export async function createOtpChallenge(input: {
   phone: string;
   code: string;
@@ -22,8 +20,8 @@ export async function createOtpChallenge(input: {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + OTP_TTL_MS);
   const purpose = input.purpose ?? "login";
+  const codeHash = hmacOtpCode(input.phone, purpose, input.code);
 
-  // Invalidate previous active challenges for this phone+purpose
   await db
     .update(otpChallenges)
     .set({ consumedAt: now })
@@ -32,7 +30,7 @@ export async function createOtpChallenge(input: {
         eq(otpChallenges.phone, input.phone),
         eq(otpChallenges.purpose, purpose),
         gt(otpChallenges.expiresAt, now),
-        sql`${otpChallenges.consumedAt} IS NULL`
+        isNull(otpChallenges.consumedAt)
       )
     );
 
@@ -40,7 +38,7 @@ export async function createOtpChallenge(input: {
     .insert(otpChallenges)
     .values({
       phone: input.phone,
-      code: input.code,
+      codeHash,
       purpose,
       expiresAt,
       attempts: 0,
@@ -51,6 +49,23 @@ export async function createOtpChallenge(input: {
   return { id: challenge.id, expiresAt: challenge.expiresAt };
 }
 
+export async function invalidateActiveOtpChallenges(input: {
+  phone: string;
+  purpose?: string;
+}): Promise<void> {
+  const purpose = input.purpose ?? "login";
+  await db
+    .update(otpChallenges)
+    .set({ consumedAt: new Date() })
+    .where(
+      and(
+        eq(otpChallenges.phone, input.phone),
+        eq(otpChallenges.purpose, purpose),
+        isNull(otpChallenges.consumedAt)
+      )
+    );
+}
+
 export interface OtpVerifyResult {
   valid: boolean;
   reason?: "expired" | "consumed" | "invalid" | "locked" | "max_attempts";
@@ -58,111 +73,105 @@ export interface OtpVerifyResult {
 }
 
 /**
- * Verifies an OTP code against the active challenge for the given phone.
- * Implements:
- *   - Exponential backoff on failed attempts
- *   - Max attempt enforcement
- *   - One-time consumption
- *   - Expiration check
+ * Verifies an OTP against the latest active challenge.
+ *
+ * Concurrency: the selected row is locked FOR UPDATE. The consume UPDATE is
+ * constrained to `consumed_at IS NULL`, so a lost race returns `consumed`
+ * and only one caller ever observes `valid: true`.
  */
 export async function verifyOtpChallenge(input: {
   phone: string;
   code: string;
   purpose?: string;
 }): Promise<OtpVerifyResult> {
-  const now = new Date();
   const purpose = input.purpose ?? "login";
+  const providedHash = hmacOtpCode(input.phone, purpose, String(input.code).trim());
 
-  // Find the most recent active (non-expired, non-consumed) challenge
-  const [challenge] = await db
-    .select()
-    .from(otpChallenges)
-    .where(
-      and(
-        eq(otpChallenges.phone, input.phone),
-        eq(otpChallenges.purpose, purpose),
-        gt(otpChallenges.expiresAt, now),
-        sql`${otpChallenges.consumedAt} IS NULL`
+  return db.transaction(async (tx) => {
+    const now = new Date();
+
+    const [challenge] = await tx
+      .select()
+      .from(otpChallenges)
+      .where(
+        and(
+          eq(otpChallenges.phone, input.phone),
+          eq(otpChallenges.purpose, purpose),
+          gt(otpChallenges.expiresAt, now),
+          isNull(otpChallenges.consumedAt)
+        )
       )
-    )
-    .orderBy(sql`${otpChallenges.createdAt} DESC`)
-    .limit(1);
+      .orderBy(desc(otpChallenges.createdAt))
+      .limit(1)
+      .for("update");
 
-  if (!challenge) {
-    return { valid: false, reason: "expired" };
-  }
+    if (!challenge) {
+      return { valid: false, reason: "expired" };
+    }
 
-  // Check if locked out (exponential backoff)
-  if (challenge.lockedUntil && challenge.lockedUntil.getTime() > now.getTime()) {
-    return {
-      valid: false,
-      reason: "locked",
-      retryAfterMs: challenge.lockedUntil.getTime() - now.getTime(),
-    };
-  }
+    if (challenge.lockedUntil && challenge.lockedUntil.getTime() > now.getTime()) {
+      return {
+        valid: false,
+        reason: "locked",
+        retryAfterMs: challenge.lockedUntil.getTime() - now.getTime(),
+      };
+    }
 
-  // Check max attempts
-  if (challenge.attempts >= challenge.maxAttempts) {
-    return { valid: false, reason: "max_attempts" };
-  }
-
-  // Increment attempt count
-  const newAttempts = challenge.attempts + 1;
-
-  if (challenge.code !== String(input.code).trim()) {
-    // Wrong code — apply exponential backoff
-    const lockoutMs = calculateBackoff(newAttempts);
-    const lockedUntil = lockoutMs > 0 ? new Date(now.getTime() + lockoutMs) : null;
-
-    await db
-      .update(otpChallenges)
-      .set({
-        attempts: newAttempts,
-        lockedUntil,
-      })
-      .where(eq(otpChallenges.id, challenge.id));
-
-    if (newAttempts >= challenge.maxAttempts) {
+    if (challenge.attempts >= challenge.maxAttempts) {
       return { valid: false, reason: "max_attempts" };
     }
 
-    return {
-      valid: false,
-      reason: "invalid",
-      retryAfterMs: lockoutMs > 0 ? lockoutMs : undefined,
-    };
-  }
+    const matches = hmacEquals(challenge.codeHash, providedHash);
+    const newAttempts = challenge.attempts + 1;
 
-  // Correct code — consume it (one-time use)
-  await db
-    .update(otpChallenges)
-    .set({
-      attempts: newAttempts,
-      consumedAt: now,
-    })
-    .where(eq(otpChallenges.id, challenge.id));
+    if (!matches) {
+      const lockoutMs = calculateBackoff(newAttempts);
+      const lockedUntil = lockoutMs > 0 ? new Date(now.getTime() + lockoutMs) : null;
 
-  return { valid: true };
+      await tx
+        .update(otpChallenges)
+        .set({
+          attempts: newAttempts,
+          lockedUntil,
+        })
+        .where(eq(otpChallenges.id, challenge.id));
+
+      if (newAttempts >= challenge.maxAttempts) {
+        return { valid: false, reason: "max_attempts" };
+      }
+
+      return {
+        valid: false,
+        reason: "invalid",
+        retryAfterMs: lockoutMs > 0 ? lockoutMs : undefined,
+      };
+    }
+
+    const [consumed] = await tx
+      .update(otpChallenges)
+      .set({
+        attempts: newAttempts,
+        consumedAt: now,
+      })
+      .where(and(eq(otpChallenges.id, challenge.id), isNull(otpChallenges.consumedAt)))
+      .returning({ id: otpChallenges.id });
+
+    if (!consumed) {
+      return { valid: false, reason: "consumed" };
+    }
+
+    return { valid: true };
+  });
 }
 
-/**
- * Exponential backoff: 30s → 60s → 120s → 240s
- * Only kicks in after the 2nd failed attempt.
- */
 function calculateBackoff(attemptNumber: number): number {
-  if (attemptNumber <= 2) return 0; // First 2 attempts: no lockout
-  const exponent = Math.min(attemptNumber - 2, 4); // Cap at 2^4 = 16x
+  if (attemptNumber <= 2) return 0;
+  const exponent = Math.min(attemptNumber - 2, 4);
   return BASE_LOCKOUT_MS * Math.pow(2, exponent - 1);
 }
 
-/**
- * Cleanup expired and consumed OTP challenges.
- * Call periodically (e.g., via cron or on-demand).
- */
 export async function cleanupExpiredOtpChallenges(): Promise<number> {
-  const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000); // 24 hours old
-  const result = await db
-    .delete(otpChallenges)
-    .where(lt(otpChallenges.createdAt, cutoff));
+  const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const result = await db.delete(otpChallenges).where(lt(otpChallenges.createdAt, cutoff));
   return result.rowCount ?? 0;
 }

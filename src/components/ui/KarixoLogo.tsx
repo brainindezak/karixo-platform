@@ -1,50 +1,103 @@
 import Image from "next/image";
+import Link from "next/link";
 
 // ─── KARIXO BRAND LOGO (official asset) ──────────────────────────────────
-// Centralized KARIXO brand component.
-// Uses the official 3D KARIXO logo asset from /public/brand/logo.
-// Used across login / register / landing / hero sections.
-// RTL-aware and theme-consistent.
+// Single lockup for navbar / dashboards / auth / hero.
+// Asset: /public/brand/logo/karixo-logo.png (3D K, transparent padding).
+// Small sizes optically scale so the mark sits next to the wordmark
+// instead of looking like a padded square.
+
+export const KARIXO_LOGO_SRC = "/brand/logo/karixo-logo.png";
+
+const sizedByClassName = (className: string) =>
+  /(?:^|\s)(?:h-|w-|size-|min-h-|min-w-)/.test(className);
 
 export function KarixoLogo({
   size = 40,
   withWordmark = true,
+  showTagline,
   className = "",
+  priority = false,
 }: {
   size?: number;
   withWordmark?: boolean;
+  showTagline?: boolean;
   className?: string;
+  priority?: boolean;
 }) {
+  const tagline = showTagline ?? (withWordmark && size >= 48);
+  const fillParent = !withWordmark && sizedByClassName(className);
+  const compact = size < 32;
+  const wordClass = compact
+    ? "text-sm"
+    : size >= 48
+      ? "text-2xl"
+      : "text-[17px] sm:text-lg";
+
   return (
-    <span
-      className={`inline-flex items-center gap-2.5 select-none ${className}`}
-    >
-      <Image
-        src="/brand/logo/karixo-logo.png"
-        alt="KARIXO"
-        width={size}
-        height={size}
-        priority
-        className="
-          shrink-0
-          object-contain
-          drop-shadow-[0_4px_14px_rgba(0,180,255,0.45)]
-        "
-      />
+    <span className={`inline-flex items-center select-none ${withWordmark ? "gap-2" : ""} ${className}`}>
+      <span
+        className={
+          fillParent
+            ? "relative block h-full w-full shrink-0"
+            : "relative inline-block shrink-0"
+        }
+        style={fillParent ? undefined : { width: size, height: size }}
+      >
+        <Image
+          src={KARIXO_LOGO_SRC}
+          alt={withWordmark ? "" : "KARIXO"}
+          width={size}
+          height={size}
+          priority={priority}
+          className={`h-full w-full object-contain ${
+            size <= 56 ? "origin-center scale-[1.18]" : ""
+          } ${
+            size <= 64
+              ? "drop-shadow-[0_2px_8px_rgba(37,99,235,0.35)]"
+              : "drop-shadow-[0_4px_14px_rgba(0,180,255,0.45)]"
+          }`}
+        />
+      </span>
 
       {withWordmark && (
-        <span className="flex flex-col leading-none">
-          <span className="font-black text-2xl tracking-tight text-text">
+        <span className={`${compact ? "hidden sm:flex" : "flex"} flex-col leading-none`}>
+          <span className={`font-black tracking-tight text-text ${wordClass}`}>
             کاریکسو
           </span>
-
-          {size >= 40 && (
-            <span className="text-[10px] font-medium text-text-faint mt-1">
+          {tagline && (
+            <span className="mt-1 text-[10px] font-medium text-text-faint">
               بازار هوشمند خدمات
             </span>
           )}
         </span>
       )}
     </span>
+  );
+}
+
+/** Home-linked lockup for dashboard / staff / chat chrome. */
+export function KarixoBrandLink({
+  href = "/",
+  size = 36,
+  className = "",
+  priority = false,
+  onClick,
+}: {
+  href?: string;
+  size?: number;
+  className?: string;
+  priority?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <Link
+      href={href as never}
+      aria-label="کاریکسو"
+      onClick={onClick}
+      className={`inline-flex shrink-0 items-center ${className}`}
+    >
+      <KarixoLogo size={size} withWordmark priority={priority} />
+    </Link>
   );
 }

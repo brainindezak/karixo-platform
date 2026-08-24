@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { authHeaders } from "@/components/auth/session";
 import { Button } from "@/components/ui/Button";
+import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { Badge } from "@/components/ui/Badge";
 import { ShieldCheck, Award, Clock, TrendingUp, AlertTriangle, ArrowRight, Sparkles } from "lucide-react";
@@ -129,10 +130,13 @@ export default function SpecialistBookingPage() {
       <ToastContainer />
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به میز کار</span>
-          </Link>
+          <div className="flex min-w-0 items-center gap-3">
+            <KarixoBrandLink size={28} />
+            <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+              <ArrowRight size={16} />
+              <span>بازگشت به میز کار</span>
+            </Link>
+          </div>
           <div className="flex items-center gap-2 font-bold text-sm text-white">
             <Clock size={16} className="text-cyan-400" />
             <span>پیکربندی زمان‌بندی و رزرو آنلاین</span>

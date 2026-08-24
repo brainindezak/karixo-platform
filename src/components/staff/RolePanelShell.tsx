@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { AlertTriangle, RefreshCcw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { KpiCard, type KpiTone } from "@/components/staff/KpiCard";
@@ -105,15 +106,15 @@ export function RolePanelShell({
 
   return (
     <div className="min-h-screen bg-bg">
-      <header className="sticky top-0 z-30 border-b border-surface bg-bg/80 backdrop-blur-xl">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0">
-            <Link href="/" className="text-accent text-xl font-black shrink-0">کاریکسو</Link>
+      <header className="sticky top-0 z-30 border-b border-border bg-bg/80 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-[1400px] items-center justify-between px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <KarixoBrandLink size={32} priority />
             <span className="text-text-faint">|</span>
-            <span className="text-sm text-text-secondary truncate">{title}</span>
+            <span className="truncate text-sm text-text-secondary">{title}</span>
             <Badge variant={accentBadge[accent]} size="sm">{roleLabel}</Badge>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex shrink-0 items-center gap-2">
             <StaffNotificationBell roleKey={roleKey} />
             <Link href="/">
               <Button variant="ghost" size="sm">سایت</Button>
@@ -126,18 +127,18 @@ export function RolePanelShell({
       </header>
 
       <div className="flex">
-        <aside className="hidden lg:block w-60 min-h-[calc(100vh-64px)] border-l border-surface bg-bg p-4 shrink-0">
-          <nav className="space-y-1">
+        <aside className="hidden min-h-[calc(100vh-64px)] w-60 shrink-0 border-l border-border bg-surface-muted p-3 lg:block">
+          <nav className="space-y-0.5">
             {navItems.map((item) => {
               const active = pathname === item.href;
               return (
                 <Link
                   key={item.href}
                   href={item.href as never}
-                  className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm transition-all ${
+                  className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all ${
                     active
-                      ? "bg-surface text-text"
-                      : "text-text-secondary hover:text-text hover:bg-surface"
+                      ? "bg-surface text-text shadow-card"
+                      : "text-text-secondary hover:bg-surface hover:text-text"
                   }`}
                 >
                   {item.icon}
@@ -148,11 +149,10 @@ export function RolePanelShell({
           </nav>
         </aside>
 
-        <main className="flex-1 min-w-0 px-4 sm:px-6 py-8 space-y-8 max-w-[1200px]">
-          {/* Panel header */}
-          <div className="bg-surface border border-border rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <main className="min-w-0 max-w-[1200px] flex-1 space-y-8 px-4 py-8 sm:px-6">
+          <div className="surface-card flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
             <div>
-              <h1 className="text-2xl font-bold mb-1">{title}</h1>
+              <h1 className="mb-1 text-2xl font-bold">{title}</h1>
               <p className="text-sm text-text-secondary">{subtitle}</p>
             </div>
             <span className="text-xs text-text-muted">{formatJalaliLong(new Date())}</span>
@@ -175,18 +175,18 @@ export function RolePanelShell({
                 ))}
               </div>
             ) : error ? (
-              <div className="bg-danger/10 border border-danger/20 rounded-3xl p-6 flex items-center gap-3">
-                <AlertTriangle size={20} className="text-danger shrink-0" />
+              <div className="flex items-center gap-3 rounded-2xl border border-danger/20 bg-danger/10 p-6">
+                <AlertTriangle size={20} className="shrink-0 text-danger" />
                 <div className="flex-1">
                   <p className="text-sm font-bold">خطا در دریافت شاخص‌ها</p>
-                  <p className="text-xs text-text-secondary mt-0.5">لطفا دوباره تلاش کنید.</p>
+                  <p className="mt-0.5 text-xs text-text-secondary">لطفا دوباره تلاش کنید.</p>
                 </div>
                 <Button variant="outline" size="sm" onClick={loadKpis}>تلاش مجدد</Button>
               </div>
             ) : kpis.length === 0 ? (
-              <EmptyState icon="📊" title="شاخصی برای نمایش نیست" description="هنوز داده‌ای برای این نقش ثبت نشده است" />
+              <EmptyState title="شاخصی برای نمایش نیست" description="هنوز داده‌ای برای این نقش ثبت نشده است" />
             ) : (
-              <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
                 {kpis.map((kpi) => (
                   <KpiCard key={kpi.label} label={kpi.label} value={kpi.value} tone={kpi.tone} hint={kpi.hint} />
                 ))}

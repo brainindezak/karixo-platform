@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return auth.res;
 
   // Rate limit: 10 reports per hour per user
-  const rateLimitResponse = enforceRateLimit(
+  const rateLimitResponse = await enforceRateLimit(
     req,
     "report:create",
     { max: 10, windowMs: 3_600_000 },

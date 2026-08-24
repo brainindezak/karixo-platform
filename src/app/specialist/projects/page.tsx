@@ -23,7 +23,9 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { showToast } from "@/components/ui/Toast";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { AppPage } from "@/components/layout/AppPage";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
@@ -77,18 +79,18 @@ function ProjectTimeline({ project }: { project: Project }) {
           <div className="flex flex-col items-center">
             <div
               className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
-                step.done ? "bg-emerald-500/20 text-emerald-400" : "bg-zinc-800 text-zinc-600"
+                step.done ? "bg-success/20 text-success" : "bg-surface-hover text-text-faint"
               }`}
             >
               {step.done ? <CheckCircle size={11} aria-hidden="true" /> : <span className="text-[9px]">{i + 1}</span>}
             </div>
             {i < steps.length - 1 && (
-              <div className={`w-0.5 h-4 ${step.done ? "bg-emerald-500/40" : "bg-zinc-800"}`} />
+              <div className={`h-4 w-0.5 ${step.done ? "bg-success/40" : "bg-border"}`} />
             )}
           </div>
           <div className="text-xs">
-            <span className={step.done ? "font-medium text-zinc-200" : "text-zinc-500"}>{step.label}</span>
-            {step.time && <span className="text-zinc-500 mr-2 text-[10px]">{formatJalaliDate(step.time)}</span>}
+            <span className={step.done ? "font-medium text-text" : "text-text-muted"}>{step.label}</span>
+            {step.time && <span className="mr-2 text-[10px] text-text-faint">{formatJalaliDate(step.time)}</span>}
           </div>
         </div>
       ))}
@@ -254,23 +256,13 @@ export default function SpecialistProjectsPage() {
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col">
-      <ToastContainer />
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به میز کار</span>
-          </Link>
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
-            <Briefcase size={16} className="text-cyan-400" />
-            <span>پروژه‌های فعال من</span>
-          </div>
-          <div className="w-16" />
-        </div>
-      </header>
-
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+    <AppPage maxWidth="5xl">
+      <div className="space-y-6">
+        <PageHeader
+          backHref="/specialist/dashboard"
+          backLabel="بازگشت به میز کار"
+          title="پروژه‌های فعال من"
+        />
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
             { label: "کل پروژه‌ها", value: stats.total.toLocaleString("fa-IR"), color: "text-blue-400" },
@@ -278,9 +270,9 @@ export default function SpecialistProjectsPage() {
             { label: "در انتظار پرداخت", value: stats.awaitingPayment.toLocaleString("fa-IR"), color: "text-amber-400" },
             { label: "در حال اجرا", value: stats.inProgress.toLocaleString("fa-IR"), color: "text-emerald-400" },
           ].map((s) => (
-            <div key={s.label} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 card-lift">
-              <div className={`text-base font-bold ${s.color}`}>{s.value}</div>
-              <div className="text-[10px] text-zinc-400 mt-0.5">{s.label}</div>
+            <div key={s.label} className="surface-card p-4">
+              <div className={`num-tabular text-base font-bold ${s.color}`}>{s.value}</div>
+              <div className="mt-0.5 text-[10px] text-text-muted">{s.label}</div>
             </div>
           ))}
         </div>
@@ -300,8 +292,8 @@ export default function SpecialistProjectsPage() {
               }}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 activeTab === tab.id
-                  ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
-                  : "bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white"
+                  ? "bg-accent text-white shadow-sm"
+                  : "border border-border bg-surface text-text-muted hover:text-text"
               }`}
             >
               {tab.label}
@@ -314,14 +306,14 @@ export default function SpecialistProjectsPage() {
             {Array.from({ length: 3 }).map((_, i) => <CardSkeleton key={i} />)}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
+          <div className="surface-card">
             <EmptyState
-              icon={<Briefcase size={36} className="text-zinc-600" />}
+              icon={<Briefcase size={32} />}
               title="پروژه‌ای در این وضعیت یافت نشد"
               description="هنگامی که پیشنهاد شما توسط کارفرما پذیرفته شود، پروژه در این بخش فعال خواهد شد."
               action={
-                <Link href="/specialist/opportunities">
-                  <Button className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">مشاهده فرصت‌ها</Button>
+                    <Link href="/specialist/opportunities">
+                      <Button size="sm">مشاهده فرصت‌ها</Button>
                 </Link>
               }
             />
@@ -334,33 +326,33 @@ export default function SpecialistProjectsPage() {
                 variant: "default" as const,
               };
               return (
-                <div key={project.id} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 card-lift">
+                <div key={project.id} className="surface-card p-5">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap text-xs">
-                        <h3 className="font-bold text-sm text-white">{project.requestTitle || "پروژه"}</h3>
+                        <h3 className="text-sm font-bold text-text">{project.requestTitle || "پروژه"}</h3>
                         <Badge variant={status.variant} size="sm">{status.label}</Badge>
                       </div>
-                      <p className="text-xs text-zinc-300 line-clamp-2 mb-3">{project.description}</p>
-                      <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400">
+                      <p className="mb-3 line-clamp-2 text-xs text-text-secondary">{project.description}</p>
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-text-muted">
                         {project.categoryName && <Badge variant="info" size="sm">{project.categoryName}</Badge>}
-                        <span className="text-emerald-400 font-bold">{formatToman(project.price)}</span>
+                        <span className="font-bold text-success">{formatToman(project.price)}</span>
                         <span>{project.estimatedDays?.toLocaleString("fa-IR")} روز کاری</span>
                         {project.clientName && (
-                          <span className="text-emerald-400">کارفرما: {project.clientName}</span>
+                          <span className="text-success">کارفرما: {project.clientName}</span>
                         )}
-                        <span className="text-zinc-500">{formatJalaliDate(project.createdAt)}</span>
+                        <span className="text-text-faint">{formatJalaliDate(project.createdAt)}</span>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
                       <Link href={`/specialist/opportunities/${project.requestId}`}>
-                        <Button variant="outline" size="sm" className="text-xs border-zinc-800">
+                        <Button variant="outline" size="sm">
                           مشاهده جزئیات
                         </Button>
                       </Link>
                       <Link href="/chat">
-                        <Button size="sm" className="bg-blue-600 hover:bg-blue-500 text-xs font-bold">
+                        <Button size="sm">
                           <MessageSquare size={13} className="ml-1" />
                           گفتگو
                         </Button>
@@ -368,10 +360,10 @@ export default function SpecialistProjectsPage() {
                     </div>
                   </div>
 
-                  <div className="mt-4 pt-4 border-t border-zinc-800/80">
-                    <div className="flex items-center justify-between mb-3 text-xs text-zinc-400">
-                      <h4 className="font-bold text-zinc-200">خط زمانی وضعیت پروژه</h4>
-                      <span className="text-emerald-400 font-bold flex items-center gap-1">
+                  <div className="mt-4 border-t border-border pt-4">
+                    <div className="mb-3 flex items-center justify-between text-xs text-text-muted">
+                      <h4 className="font-bold text-text">خط زمانی وضعیت پروژه</h4>
+                      <span className="flex items-center gap-1 font-bold text-success">
                         <ShieldCheck size={13} />
                         پرداخت محافظت‌شده
                       </span>
@@ -380,9 +372,9 @@ export default function SpecialistProjectsPage() {
                   </div>
 
                   {canStart(project) && (
-                    <div className="mt-4 pt-4 border-t border-zinc-800/80 flex items-center justify-between gap-3 flex-wrap">
-                      <span className="text-xs text-zinc-300">پرداخت انجام شده است. شروع خدمت را اعلام کنید:</span>
-                      <Button size="sm" className="bg-blue-600 hover:bg-blue-500 text-xs font-bold" onClick={() => startService(project)}>
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                      <span className="text-xs text-text-secondary">پرداخت انجام شده است. شروع خدمت را اعلام کنید:</span>
+                      <Button size="sm" onClick={() => startService(project)}>
                         <Clock size={13} className="ml-1" />
                         ثبت شروع خدمت
                       </Button>
@@ -390,9 +382,9 @@ export default function SpecialistProjectsPage() {
                   )}
 
                   {canComplete(project) && (
-                    <div className="mt-4 pt-4 border-t border-zinc-800/80 flex items-center justify-between gap-3 flex-wrap">
-                      <span className="text-xs text-zinc-300">کار شما به پایان رسیده است؟</span>
-                      <Button size="sm" className="bg-emerald-600 hover:bg-emerald-500 text-xs font-bold" onClick={() => setCompleteTarget(project)}>
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                      <span className="text-xs text-text-secondary">کار شما به پایان رسیده است؟</span>
+                      <Button size="sm" variant="success" onClick={() => setCompleteTarget(project)}>
                         <CheckCircle size={13} className="ml-1" />
                         اعلام اتمام و تکمیل کار
                       </Button>
@@ -400,9 +392,9 @@ export default function SpecialistProjectsPage() {
                   )}
 
                   {canRequestRelease(project) && (
-                    <div className="mt-4 pt-4 border-t border-zinc-800/80 flex items-center justify-between gap-3 flex-wrap">
-                      <span className="text-xs text-zinc-300">پروژه به پایان رسیده و منتظر تسویه است:</span>
-                      <Button size="sm" className="bg-emerald-600 hover:bg-emerald-500 text-xs font-bold" onClick={() => setReleaseTarget(project)}>
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                      <span className="text-xs text-text-secondary">پروژه به پایان رسیده و منتظر تسویه است:</span>
+                      <Button size="sm" variant="success" onClick={() => setReleaseTarget(project)}>
                         <Send size={13} className="ml-1" />
                         ثبت درخواست تسویه
                       </Button>
@@ -413,7 +405,6 @@ export default function SpecialistProjectsPage() {
             })}
           </div>
         )}
-      </main>
 
       <Modal
         open={completeTarget !== null}
@@ -425,7 +416,7 @@ export default function SpecialistProjectsPage() {
         size="sm"
       >
         <div className="space-y-4 py-2">
-          <p className="text-xs text-zinc-300 leading-relaxed">
+          <p className="text-xs leading-relaxed text-text-secondary">
             لطفاً یادداشت کوتاهی درباره انجام کار بنویسید (برای کارفرما ارسال می‌شود):
           </p>
           <textarea
@@ -433,13 +424,13 @@ export default function SpecialistProjectsPage() {
             onChange={(e) => setCompletionNote(e.target.value)}
             rows={3}
             placeholder="شرح تکمیل..."
-            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-blue-500 resize-none"
+            className="w-full resize-none rounded-xl border border-border bg-surface-muted px-3 py-2 text-xs text-text outline-none focus:border-accent"
           aria-label="شرح تکمیل" />
           <div className="flex gap-2">
-            <Button className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-xs font-bold" onClick={completeService} loading={completing}>
+            <Button className="flex-1" variant="success" onClick={completeService} loading={completing}>
               ثبت تکمیل
             </Button>
-            <Button variant="outline" className="border-zinc-800 text-xs" onClick={() => setCompleteTarget(null)}>
+            <Button variant="outline" onClick={() => setCompleteTarget(null)}>
               انصراف
             </Button>
           </div>
@@ -460,6 +451,7 @@ export default function SpecialistProjectsPage() {
         confirmText="ثبت درخواست تسویه"
         variant="success"
       />
-    </div>
+      </div>
+    </AppPage>
   );
 }

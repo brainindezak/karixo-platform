@@ -202,7 +202,7 @@ export default async function ServiceCategoryPage({
                   )}
                 </div>
                 <p className="text-xs sm:text-sm text-zinc-400 mt-1">
-                  {category.subcategories.length} زیرشاخه • {allSpecialties.length.toLocaleString("fa-IR")} تخصص فعال با گارانتی کاریکسو
+                  {category.subcategories.length} زیرشاخه • {allSpecialties.length.toLocaleString("fa-IR")} تخصص فعال در بازار کاریکسو
                 </p>
               </div>
             </div>

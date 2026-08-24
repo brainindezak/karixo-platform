@@ -26,11 +26,13 @@ import {
   Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { AppPage } from "@/components/layout/AppPage";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { LocationPicker } from "@/components/ui/LocationPicker";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { showToast } from "@/components/ui/Toast";
 import { PROVINCE_BY_SLUG, CITY_BY_SLUG } from "@/db/geography";
 import { CATEGORIES } from "@/db/taxonomy";
 import { useCurrentUser, broadcastAuthChange } from "@/core/hooks/useCurrentUser";
@@ -423,44 +425,41 @@ export default function SpecialistProfilePage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center text-xs text-zinc-400">
-        در حال بارگذاری اطلاعات پروفایل متخصص...
-      </div>
+      <AppPage maxWidth="4xl">
+        <p className="py-16 text-center text-sm text-text-muted">در حال بارگذاری اطلاعات پروفایل متخصص...</p>
+      </AppPage>
     );
   }
 
   if (!profile) {
     return (
-      <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center flex-col gap-4">
-        <p className="text-zinc-400">پروفایل متخصص یافت نشد</p>
-        <Link href="/specialist/dashboard"><Button variant="outline" className="border-zinc-800">بازگشت به داشبورد</Button></Link>
-      </div>
+      <AppPage maxWidth="4xl">
+        <div className="flex flex-col items-center gap-4 py-16">
+          <p className="text-text-secondary">پروفایل متخصص یافت نشد</p>
+          <Link href="/specialist/dashboard"><Button variant="outline">بازگشت به داشبورد</Button></Link>
+        </div>
+      </AppPage>
     );
   }
 
   const isVerified = profile.verificationStatus === "approved";
 
   return (
-    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col font-sans">
-      <ToastContainer />
-
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به میز کار</span>
-          </Link>
-          <h1 className="font-bold text-sm text-white">پروفایل حرفه‌ای و رزومه متخصص</h1>
-          <Link href={`/specialists/${profile.id}`}>
-            <Button size="sm" variant="outline" className="text-xs border-zinc-800">
-              <BadgeCheck size={14} className="ml-1 text-blue-400" />
-              نمای عمومی
-            </Button>
-          </Link>
-        </div>
-      </header>
-
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+    <AppPage maxWidth="4xl">
+      <div className="space-y-6">
+        <PageHeader
+          backHref="/specialist/dashboard"
+          backLabel="بازگشت به میز کار"
+          title="پروفایل حرفه‌ای و رزومه متخصص"
+          actions={
+            <Link href={`/specialists/${profile.id}`}>
+              <Button size="sm" variant="outline">
+                <BadgeCheck size={14} className="text-accent" />
+                نمای عمومی
+              </Button>
+            </Link>
+          }
+        />
         {/* Profile Header */}
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div className="flex flex-col sm:flex-row items-center gap-6">
@@ -799,6 +798,6 @@ export default function SpecialistProfilePage() {
         confirmText="حذف"
         variant="danger"
       />
-    </div>
+    </AppPage>
   );
 }

@@ -4,6 +4,7 @@ import { verificationDocuments } from "@/db/schema";
 import { requireCallerUser } from "../../../_lib/slice";
 import { getSpecialistContext } from "../../../_lib/specialist";
 import { logActivity } from "../../../_lib/activity";
+import { resolveOwnedPrivateDocumentUrl } from "../../../_lib/files";
 
 // ─── SPECIALIST VERIFICATION DOCUMENTS ─────────────────────────────────────
 // POST /api/specialists/me/documents
@@ -54,12 +55,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const privateUrl = await resolveOwnedPrivateDocumentUrl(fileUrl, auth.callerUser.user.id);
+    if (!privateUrl) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "مدرک باید از مسیر بارگذاری خصوصی کاریکسو باشد" },
+        { status: 400 }
+      );
+    }
+
     const [inserted] = await db
       .insert(verificationDocuments)
       .values({
         specialistId: ctx.profile.id,
         documentType,
-        fileUrl,
+        fileUrl: privateUrl,
         status: "pending",
       })
       .returning();

@@ -23,6 +23,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی غیرمجاز" }, { status: 403 });
     }
   }
+  if (
+    auth.callerUser.user.role !== "client" &&
+    auth.callerUser.user.role !== "specialist" &&
+    !["admin", "super_admin", "moderator", "support_agent", "financial_manager"].includes(
+      auth.callerUser.user.role
+    )
+  ) {
+    return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی غیرمجاز" }, { status: 403 });
+  }
 
   const events = await db.select().from(bookingEvents).where(eq(bookingEvents.bookingId, id)).orderBy(bookingEvents.createdAt as any);
   return NextResponse.json({ success: true, data: { booking, events } });
@@ -35,6 +44,24 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   const [booking] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
   if (!booking) return NextResponse.json({ error: "NOT_FOUND", message: "رزرو یافت نشد" }, { status: 404 });
+
+  const callerRole = auth.callerUser.user.role;
+  if (callerRole === "client" && booking.userId !== auth.callerUser.user.id) {
+    return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی غیرمجاز" }, { status: 403 });
+  }
+  if (callerRole === "specialist") {
+    const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
+    if (!profile || profile.id !== booking.specialistId) {
+      return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی غیرمجاز" }, { status: 403 });
+    }
+  }
+  if (
+    callerRole !== "client" &&
+    callerRole !== "specialist" &&
+    !["admin", "super_admin", "moderator", "support_agent", "financial_manager"].includes(callerRole)
+  ) {
+    return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی غیرمجاز" }, { status: 403 });
+  }
 
   const body = await req.json().catch(() => ({}));
   const { action, reason, location, qrCode } = body as { action: BookingAction; reason?: string; location?: { lat: number; lng: number }; qrCode?: string };

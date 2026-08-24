@@ -6,6 +6,9 @@
 // Security: Fixed test OTP 603770 is ONLY valid for allowlisted test phones
 // in Development / Preview, NEVER in Production, NEVER for normal numbers.
 
+import { isDevToolsEnabled } from "@/core/dev/devMode";
+import { maskMobile } from "./otp-phone";
+
 export type OtpErrorCode =
   | "none"
   | "provider_unavailable"
@@ -45,16 +48,6 @@ const DEV_TEST_PHONES_ALLOWLIST = [
 ];
 
 const DEV_TEST_OTP = "603770";
-
-function isDevToolsEnabled(): boolean {
-  // Local development is always allowed. On Netlify, NEXT_PUBLIC_USE_MOCK_API
-  // may enable dev accounts ONLY outside the production context. The real
-  // production site (CONTEXT === "production") NEVER accepts the fixed test
-  // OTP, even when the env var is misconfigured.
-  if (process.env.NODE_ENV !== "production") return true;
-  const isNetlifyProduction = process.env.CONTEXT === "production";
-  return process.env.NEXT_PUBLIC_USE_MOCK_API === "true" && !isNetlifyProduction;
-}
 
 function isTestPhone(phone: string): boolean {
   const cleaned = phone.replace(/[\s\-()]+/g, "");
@@ -96,7 +89,7 @@ export class MockOtpProvider implements OtpProvider {
     this.issuedCodes.set(phone, { code, expiresAt: Date.now() + 2 * 60 * 1000 });
     // Only log in development, never in production
     if (process.env.NODE_ENV !== "production") {
-      console.info(`[mock-otp] code for ${phone}: ${code}`);
+      console.info(`[mock-otp] OTP issued for ${maskMobile(phone)}`);
     }
     return {
       success: true,

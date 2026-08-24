@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createHash } from "crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -10,35 +11,10 @@ import {
   favorites,
   accountDeletions,
   requests,
-  payments,
+  bookings,
 } from "@/db/schema";
 import { requireCallerUser } from "@/app/api/_lib/slice";
-import { revokeAllUserSessions } from "@/app/api/_lib/session-manager";
 import { logActivity } from "@/app/api/_lib/activity";
-
-// ─── KARIXO ACCOUNT DELETION ───────────────────────────────────────────────
-// Allows a user to request deletion of their account.
-//
-// What gets deleted/anonymized:
-//   - Personal info (name, email, avatar) → anonymized
-//   - Sessions → revoked
-//   - Notifications → deleted
-//   - Favorites → deleted
-//   - OTP data → cleared
-//
-// What is preserved (legal/operational requirement):
-//   - Financial records (payments, transactions, ledger) → immutable
-//   - Messages → preserved for dispute resolution
-//   - Reviews → preserved (anonymized reviewer name)
-//   - Requests/Offers → preserved for audit
-//   - Verification documents → preserved for compliance
-//
-// Security:
-//   - Only the account owner can delete their account
-//   - Requires valid session
-//   - Idempotent (repeated requests are harmless)
-//   - All sessions are revoked after deletion
-//   - Audit trail is preserved
 
 export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
@@ -47,54 +23,166 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const reason = body.reason ? String(body.reason).trim().slice(0, 500) : null;
-
     const userId = auth.callerUser.user.id;
 
-    // Check if deletion already requested
-    const [existingDeletion] = await db
-      .select({ id: accountDeletions.id, status: accountDeletions.status })
-      .from(accountDeletions)
-      .where(eq(accountDeletions.userId, userId))
-      .limit(1);
+    const result = await db.transaction(async (tx) => {
+      const [locked] = await tx.select().from(users).where(eq(users.id, userId)).for("update").limit(1);
+      if (!locked) {
+        return { status: "missing" as const };
+      }
+      if (locked.deletedAt) {
+        return { status: "completed" as const };
+      }
 
-    if (existingDeletion && existingDeletion.status === "processing") {
-      return NextResponse.json({
-        success: true,
-        message: "درخواست حذف حساب شما در حال پردازش است.",
-        data: { status: "processing" },
-      });
-    }
+      const [existingDeletion] = await tx
+        .select({ id: accountDeletions.id, status: accountDeletions.status })
+        .from(accountDeletions)
+        .where(eq(accountDeletions.userId, userId))
+        .limit(1);
 
-    if (existingDeletion && existingDeletion.status === "completed") {
-      return NextResponse.json({
-        success: true,
-        message: "حساب شما قبلاً حذف شده است.",
-        data: { status: "completed" },
-      });
-    }
+      if (existingDeletion?.status === "processing") {
+        return { status: "processing" as const };
+      }
+      if (existingDeletion?.status === "completed") {
+        return { status: "completed" as const };
+      }
 
-    // Check for active financial obligations before deletion
-    const activeStatuses = [
-      "waiting_payment",
-      "payment_confirmed",
-      "contact_unlocked",
-      "service_started",
-      "service_completed",
-      "customer_confirmed",
-      "waiting_settlement",
-    ];
-    const [activeRequest] = await db
-      .select({ id: requests.id })
-      .from(requests)
-      .where(
-        and(
-          eq(requests.userId, userId),
-          inArray(requests.status, activeStatuses as never[])
-        )
-      )
-      .limit(1);
+      const activeStatuses = [
+        "waiting_payment",
+        "payment_confirmed",
+        "contact_unlocked",
+        "service_started",
+        "service_completed",
+        "customer_confirmed",
+        "waiting_settlement",
+      ];
+      const [activeRequest] = await tx
+        .select({ id: requests.id })
+        .from(requests)
+        .where(and(eq(requests.userId, userId), inArray(requests.status, activeStatuses as never[])))
+        .limit(1);
 
-    if (activeRequest) {
+      if (activeRequest) {
+        return { status: "active_project" as const };
+      }
+
+      const activeBookingStatuses = [
+        "pending",
+        "confirmed",
+        "payment_pending",
+        "paid",
+        "in_progress",
+        "disputed",
+      ];
+      const [activeBooking] = await tx
+        .select({ id: bookings.id })
+        .from(bookings)
+        .where(and(eq(bookings.userId, userId), inArray(bookings.status, activeBookingStatuses as never[])))
+        .limit(1);
+      if (activeBooking) {
+        return { status: "active_project" as const };
+      }
+
+      const [spec] = await tx
+        .select({ id: specialistProfiles.id })
+        .from(specialistProfiles)
+        .where(eq(specialistProfiles.userId, userId))
+        .limit(1);
+      if (spec) {
+        const [activeAsSpecialist] = await tx
+          .select({ id: requests.id })
+          .from(requests)
+          .where(
+            and(
+              eq(requests.selectedSpecialistId, spec.id),
+              inArray(requests.status, activeStatuses as never[])
+            )
+          )
+          .limit(1);
+        if (activeAsSpecialist) {
+          return { status: "active_project" as const };
+        }
+
+        const [activeSpecialistBooking] = await tx
+          .select({ id: bookings.id })
+          .from(bookings)
+          .where(
+            and(eq(bookings.specialistId, spec.id), inArray(bookings.status, activeBookingStatuses as never[]))
+          )
+          .limit(1);
+        if (activeSpecialistBooking) {
+          return { status: "active_project" as const };
+        }
+      }
+
+      if (!existingDeletion) {
+        await tx.insert(accountDeletions).values({
+          userId,
+          reason,
+          status: "processing",
+        });
+      } else {
+        await tx
+          .update(accountDeletions)
+          .set({ status: "processing" })
+          .where(eq(accountDeletions.userId, userId));
+      }
+
+      const now = new Date();
+      const phoneHash = createHash("sha256").update(userId).digest("hex").slice(0, 14);
+      const anonymizedPhone = `d${phoneHash}`;
+
+      await tx
+        .update(users)
+        .set({
+          firstName: "کاربر حذف‌شده",
+          lastName: "",
+          email: null,
+          avatarUrl: null,
+          otpCode: null,
+          otpExpiresAt: null,
+          refreshToken: null,
+          phone: anonymizedPhone.slice(0, 15),
+          isActive: false,
+          deletedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(users.id, userId));
+
+      await tx.update(sessions).set({ revokedAt: now }).where(eq(sessions.userId, userId));
+      await tx.delete(notifications).where(eq(notifications.userId, userId));
+      await tx.delete(favorites).where(eq(favorites.userId, userId));
+
+      await tx
+        .update(clientProfiles)
+        .set({
+          nationalCode: null,
+          birthDate: null,
+          address: null,
+          postalCode: null,
+          updatedAt: now,
+        })
+        .where(eq(clientProfiles.userId, userId));
+
+      await tx
+        .update(specialistProfiles)
+        .set({
+          nationalCode: null,
+          address: null,
+          bio: null,
+          updatedAt: now,
+        })
+        .where(eq(specialistProfiles.userId, userId));
+
+      await tx
+        .update(accountDeletions)
+        .set({ status: "completed", processedAt: now })
+        .where(eq(accountDeletions.userId, userId));
+
+      return { status: "completed" as const };
+    });
+
+    if (result.status === "active_project") {
       return NextResponse.json(
         {
           error: "ACTIVE_PROJECT",
@@ -105,73 +193,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Create deletion request record
-    if (!existingDeletion) {
-      await db.insert(accountDeletions).values({
-        userId,
-        reason,
-        status: "requested",
+    if (result.status === "processing") {
+      return NextResponse.json({
+        success: true,
+        message: "درخواست حذف حساب شما در حال پردازش است.",
+        data: { status: "processing" },
       });
     }
 
-    // ── Anonymize personal data ─────────────────────────────────────────
-    const anonymizedId = `deleted_${Date.now()}`;
-
-    await db
-      .update(users)
-      .set({
-        firstName: "کاربر حذف‌شده",
-        lastName: "",
-        email: null,
-        avatarUrl: null,
-        otpCode: null,
-        otpExpiresAt: null,
-        refreshToken: null,
-        isActive: false,
-        updatedAt: new Date(),
-      })
-      .where(eq(users.id, userId));
-
-    // ── Revoke all sessions ─────────────────────────────────────────────
-    await revokeAllUserSessions(userId);
-
-    // ── Delete non-essential personal data ──────────────────────────────
-    // Notifications
-    await db.delete(notifications).where(eq(notifications.userId, userId));
-
-    // Favorites
-    await db.delete(favorites).where(eq(favorites.userId, userId));
-
-    // Client profile personal data (preserve the row for FK integrity)
-    await db
-      .update(clientProfiles)
-      .set({
-        nationalCode: null,
-        birthDate: null,
-        address: null,
-        postalCode: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(clientProfiles.userId, userId));
-
-    // Specialist profile personal data (preserve the row for FK integrity)
-    await db
-      .update(specialistProfiles)
-      .set({
-        nationalCode: null,
-        address: null,
-        bio: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(specialistProfiles.userId, userId));
-
-    // ── Update deletion request status ──────────────────────────────────
-    await db
-      .update(accountDeletions)
-      .set({ status: "completed", processedAt: new Date() })
-      .where(eq(accountDeletions.userId, userId));
-
-    // ── Audit trail ─────────────────────────────────────────────────────
     await logActivity({
       userId,
       action: "account_deleted",
@@ -180,14 +209,22 @@ export async function POST(req: NextRequest) {
       metadata: { reason },
     });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       message:
         "حساب شما با موفقیت حذف شد. اطلاعات مالی طبق مقررات نگهداری می‌شود. امیدواریم دوباره شما را ببینیم.",
       data: { status: "completed" },
     });
+    response.cookies.set("karixo_session", "", {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: 0,
+    });
+    return response;
   } catch (err) {
-    console.error("[account-deletion] Error:", err);
+    console.error("[account-deletion] Error:", err instanceof Error ? err.message : err);
     return NextResponse.json(
       { error: "DELETION_ERROR", message: "خطا در حذف حساب" },
       { status: 500 }

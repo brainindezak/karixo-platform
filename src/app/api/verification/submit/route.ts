@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { verificationDocuments, verificationEvents, specialistProfiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../_lib/slice";
+import { resolveOwnedPrivateDocumentUrl } from "../../_lib/files";
 
 // ─── VERIFICATION SUBMISSION — SERVER-SIDE, EVENT LOGGED ──────────────────
 
@@ -25,6 +26,10 @@ export async function POST(req: NextRequest) {
   }
   if (!fileUrl || typeof fileUrl !== "string") {
     return NextResponse.json({ error: "VALIDATION", message: "fileUrl الزامی است" }, { status: 400 });
+  }
+  const privateUrl = await resolveOwnedPrivateDocumentUrl(fileUrl, auth.callerUser.user.id);
+  if (!privateUrl) {
+    return NextResponse.json({ error: "VALIDATION", message: "مدرک باید از مسیر بارگذاری خصوصی کاریکسو باشد" }, { status: 400 });
   }
 
   // Check duplicate pending verification for same type

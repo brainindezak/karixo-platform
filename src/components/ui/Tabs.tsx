@@ -31,7 +31,7 @@ export function Tabs({ tabs, activeTab: controlledTab, onChange, children }: Tab
       <div
         role="tablist"
         aria-label="فیلترها"
-        className="flex gap-1 p-1 bg-bg rounded-2xl border border-border overflow-x-auto"
+        className="flex gap-1 overflow-x-auto rounded-2xl border border-border bg-surface-muted p-1"
       >
         {tabs.map((tab) => {
           const selected = active === tab.id;
@@ -43,19 +43,19 @@ export function Tabs({ tabs, activeTab: controlledTab, onChange, children }: Tab
               aria-selected={selected}
               aria-controls={panelId}
               onClick={() => handleChange(tab.id)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap
-                transition-all duration-200 flex-shrink-0
+              className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-medium
+                transition-all duration-200
                 ${
                   selected
-                    ? "bg-accent text-white shadow-md"
-                    : "text-text-secondary hover:text-text hover:bg-surface-hover"
+                    ? "bg-accent text-white shadow-sm"
+                    : "text-text-secondary hover:bg-surface-hover hover:text-text"
                 }`}
             >
               {tab.icon}
               {tab.label}
               {tab.count !== undefined && (
                 <span
-                  className={`text-xs px-1.5 py-0.5 rounded-full ${
+                  className={`num-tabular rounded-full px-1.5 py-0.5 text-[11px] ${
                     selected ? "bg-white/20" : "bg-surface-hover"
                   }`}
                 >

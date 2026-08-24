@@ -3,10 +3,12 @@
 import { useState, useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, RotateCcw, Info, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { Textarea } from "@/components/ui/Textarea";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { Alert } from "@/components/ui/Alert";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { AppPage } from "@/components/layout/AppPage";
+import { showToast } from "@/components/ui/Toast";
 import { formatToman } from "@/core/utils/jalali";
 import { authHeaders } from "@/components/auth/session";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
@@ -73,37 +75,27 @@ export default function RefundRequestPage({ params }: { params: Promise<{ id: st
   };
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
-      <ToastContainer />
-      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
-        <div className="max-w-2xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href={`/client/requests/${id}`} className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به سفارش</span>
-          </Link>
-          <div className="flex items-center gap-2 font-bold text-sm text-emerald-400">
-            <ShieldCheck size={16} />
-            <span>درخواست بازپرداخت</span>
-          </div>
-          <div className="w-16" />
-        </div>
-      </header>
+    <AppPage maxWidth="3xl">
+      <div className="space-y-6">
+        <PageHeader
+          backHref={`/client/requests/${id}`}
+          backLabel="بازگشت به سفارش"
+          title="درخواست بازپرداخت"
+        />
 
-      <main className="max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
-        <div className="bg-gradient-to-r from-blue-950/40 via-zinc-900/60 to-blue-950/40 border border-blue-500/20 rounded-3xl p-5 flex items-start gap-3.5">
-          <Info size={20} className="text-blue-400 shrink-0 mt-0.5" />
-          <div className="text-xs text-zinc-300 leading-relaxed">
+        <Alert tone="info">
+          <div className="text-xs leading-relaxed">
             مبلغ ثبت‌شده این قرارداد:{" "}
             <strong className="text-emerald-400 font-bold">
               {escrowAmount != null ? formatToman(escrowAmount) : "در حال استعلام..."}
             </strong>{" "}
             به‌عنوان پرداخت این قرارداد ثبت شده است. پس از تایید واحد مالی، بازپرداخت طبق سیاست قرارداد از طریق درگاه انجام می‌شود. کاریکسو کیف پول بانکی شما نیست.
           </div>
-        </div>
+        </Alert>
 
-        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-5">
+        <div className="surface-card space-y-5 p-6 sm:p-8">
           <div>
-            <label className="block text-xs font-bold text-zinc-200 mb-3" htmlFor="client-requests-id-refund-page-f1">دلیل استرداد وجه <span className="text-red-400">*</span></label>
+            <label className="mb-3 block text-xs font-bold text-text" htmlFor="client-requests-id-refund-page-f1">دلیل استرداد وجه <span className="text-danger">*</span></label>
             <div className="space-y-2">
               {REFUND_REASONS.map((r) => (
                 <button
@@ -113,15 +105,15 @@ export default function RefundRequestPage({ params }: { params: Promise<{ id: st
                     playClickTick();
                     setReason(r.label);
                   }}
-                  className={`w-full flex items-center gap-3 p-3 rounded-2xl border text-right text-xs transition-all cursor-pointer ${
+                  className={`flex w-full cursor-pointer items-center gap-3 rounded-2xl border p-3 text-right text-xs transition-all ${
                     reason === r.label
-                      ? "border-blue-500/60 bg-blue-500/10 text-white"
-                      : "border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700 hover:text-white"
+                      ? "border-accent/60 bg-accent/10 text-text"
+                      : "border-border bg-surface-muted text-text-muted hover:border-border-light hover:text-text"
                   }`}
                 >
                   <span
-                    className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                      reason === r.label ? "border-blue-500 bg-blue-500" : "border-zinc-700"
+                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                      reason === r.label ? "border-accent bg-accent" : "border-border-light"
                     }`}
                   >
                     {reason === r.label && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
@@ -133,29 +125,29 @@ export default function RefundRequestPage({ params }: { params: Promise<{ id: st
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-bold text-zinc-200" htmlFor="refund-description">
-              توضیحات تکمیلی برای تیم مالی <span className="text-red-400">*</span>
+            <label className="block text-xs font-bold text-text" htmlFor="refund-description">
+              توضیحات تکمیلی برای تیم مالی <span className="text-danger">*</span>
             </label>
             <textarea id="refund-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={4}
               placeholder="شرح کامل علت درخواست بازگشت وجه (حداقل ۱۵ کاراکتر)..."
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-blue-500 transition-all resize-none"
+              className="w-full resize-none rounded-2xl border border-border bg-surface-muted px-4 py-3 text-sm text-text outline-none placeholder:text-text-faint focus:border-accent"
             aria-label="شرح کامل علت درخواست بازگشت وجه (حداقل ۱۵ کاراکتر)" />
           </div>
 
           <div className="flex gap-2 pt-2">
-            <Button className="flex-1 cta-shine bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-2xl py-3.5 text-xs shadow-lg shadow-emerald-600/25" size="lg" loading={submitting} onClick={handleSubmit}>
-              <RotateCcw size={15} className="ml-1.5" />
+            <Button className="cta-shine flex-1" variant="success" size="lg" loading={submitting} onClick={handleSubmit}>
+              <RotateCcw size={15} />
               ثبت نهایی درخواست استرداد وجه
             </Button>
             <Link href={`/client/requests/${id}`}>
-              <Button variant="outline" size="lg" className="rounded-2xl border-zinc-800 text-zinc-300 text-xs">انصراف</Button>
+              <Button variant="outline" size="lg">انصراف</Button>
             </Link>
           </div>
         </div>
-      </main>
-    </div>
+      </div>
+    </AppPage>
   );
 }

@@ -154,6 +154,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       );
     }
     patch.isActive = body.isActive;
+    patch.suspendedAt = body.isActive ? null : existing.suspendedAt ?? new Date();
   }
 
   if (body.isVerified !== undefined) {

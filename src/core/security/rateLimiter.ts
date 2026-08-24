@@ -1,10 +1,13 @@
 // ─── KARIXO RATE LIMITER ──────────────────────────────────────────────────
-// In-memory sliding-window limiter for OTP and sensitive endpoints.
+// Two backends:
+//   - in-memory sliding window (dev / tests / fallback when nothing configured)
+//   - durable Postgres fixed window (production default when DATABASE_URL is set)
 //
-// NOTE: This is an in-memory limiter that resets on serverless cold starts.
-// For production at scale, consider Upstash Redis or Cloudflare Rate Limiting.
-// The current implementation provides per-instance protection which is
-// sufficient for the initial launch scale.
+// Optional Redis/Upstash: if UPSTASH_REDIS_REST_URL + TOKEN are both set,
+// that backend is preferred. A configured durable backend that fails
+// MUST NOT be bypassed in production — the request is denied.
+
+import { sql } from "drizzle-orm";
 
 interface WindowEntry {
   timestamps: number[];
@@ -15,7 +18,7 @@ const buckets = new Map<string, WindowEntry>();
 let operationCount = 0;
 
 function pruneExpiredBuckets(now: number): void {
-  const maxAge = 600_000; // 10 minutes
+  const maxAge = 600_000;
   for (const [key, entry] of buckets.entries()) {
     if (now - entry.lastAccessed > maxAge || entry.timestamps.length === 0) {
       buckets.delete(key);
@@ -29,12 +32,6 @@ export interface RateLimitResult {
   retryAfterSeconds: number;
 }
 
-/**
- * Checks and records a request hit for the given key.
- * @param key unique identifier (e.g. phone number or IP)
- * @param maxHits maximum allowed hits within the window
- * @param windowMs window length in milliseconds
- */
 export function checkRateLimit(
   key: string,
   maxHits: number,
@@ -48,8 +45,6 @@ export function checkRateLimit(
 
   const entry = buckets.get(key) || { timestamps: [], lastAccessed: now };
   entry.lastAccessed = now;
-
-  // Drop timestamps outside the current window.
   entry.timestamps = entry.timestamps.filter((t) => now - t < windowMs);
 
   if (entry.timestamps.length >= maxHits) {
@@ -73,26 +68,132 @@ export function resetRateLimit(key: string): void {
   buckets.delete(key);
 }
 
+function configuredDurableBackend(): "redis" | "postgres" | null {
+  const explicit = (process.env.RATE_LIMIT_BACKEND || "").trim().toLowerCase();
+  if (explicit === "memory") return null;
+  if (explicit === "redis") return "redis";
+  if (explicit === "postgres") return "postgres";
+  // Redis is only selected when the REST credentials the implementation
+  // actually uses are present. A lone RATE_LIMIT_REDIS_URL must not flip
+  // production into a backend that immediately throws (and then 429s everyone).
+  if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) return "redis";
+  if (process.env.NODE_ENV === "production" && process.env.DATABASE_URL) return "postgres";
+  return null;
+}
+
+const DENY: RateLimitResult = { allowed: false, remaining: 0, retryAfterSeconds: 30 };
+
+async function redisLimit(key: string, maxHits: number, windowMs: number): Promise<RateLimitResult> {
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) {
+    throw new Error("redis rate limiter configured without REST credentials");
+  }
+  const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
+  const res = await fetch(`${url.replace(/\/+$/, "")}/pipeline`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify([
+      ["INCR", key],
+      ["EXPIRE", key, String(windowSec), "NX"],
+      ["PTTL", key],
+    ]),
+  });
+  if (!res.ok) throw new Error(`redis rate limiter HTTP ${res.status}`);
+  const payload = (await res.json()) as Array<{ result: number }>;
+  const count = Number(payload?.[0]?.result ?? 0);
+  const pttl = Number(payload?.[2]?.result ?? windowMs);
+  if (count > maxHits) {
+    return {
+      allowed: false,
+      remaining: 0,
+      retryAfterSeconds: Math.max(1, Math.ceil(Math.max(pttl, 0) / 1000)),
+    };
+  }
+  return {
+    allowed: true,
+    remaining: Math.max(0, maxHits - count),
+    retryAfterSeconds: 0,
+  };
+}
+
+async function postgresLimit(key: string, maxHits: number, windowMs: number): Promise<RateLimitResult> {
+  const { db } = await import("@/db");
+  const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+  const result = await db.execute<{ hit_count: number; window_start: Date | string }>(sql`
+    INSERT INTO rate_limit_buckets (bucket_key, window_start, hit_count, updated_at)
+    VALUES (${key}, now(), 1, now())
+    ON CONFLICT (bucket_key) DO UPDATE
+    SET
+      hit_count = CASE
+        WHEN rate_limit_buckets.window_start > now() - (${windowSeconds}::text || ' seconds')::interval
+          THEN rate_limit_buckets.hit_count + 1
+        ELSE 1
+      END,
+      window_start = CASE
+        WHEN rate_limit_buckets.window_start > now() - (${windowSeconds}::text || ' seconds')::interval
+          THEN rate_limit_buckets.window_start
+        ELSE now()
+      END,
+      updated_at = now()
+    RETURNING hit_count, window_start
+  `);
+  const row = result.rows[0];
+  const count = Number(row?.hit_count ?? 0);
+  if (count > maxHits) {
+    const started = row?.window_start ? new Date(row.window_start).getTime() : Date.now();
+    const retryAfterSeconds = Math.max(1, Math.ceil((started + windowMs - Date.now()) / 1000));
+    return { allowed: false, remaining: 0, retryAfterSeconds };
+  }
+  return { allowed: true, remaining: Math.max(0, maxHits - count), retryAfterSeconds: 0 };
+}
+
+/**
+ * Production-facing limiter. Uses a configured durable backend when present.
+ * A configured backend that errors in production denies the request
+ * (fail-closed). Development falls back to the in-memory window.
+ */
+export async function consumeRateLimit(
+  key: string,
+  maxHits: number,
+  windowMs: number
+): Promise<RateLimitResult> {
+  const backend = configuredDurableBackend();
+  if (!backend) return checkRateLimit(key, maxHits, windowMs);
+
+  try {
+    if (backend === "redis") return await redisLimit(key, maxHits, windowMs);
+    return await postgresLimit(key, maxHits, windowMs);
+  } catch (err) {
+    if (process.env.NODE_ENV === "production") {
+      console.error(
+        "[rate-limit] durable backend failed — denying request (fail-closed)",
+        err instanceof Error ? err.message : err
+      );
+      return DENY;
+    }
+    return checkRateLimit(key, maxHits, windowMs);
+  }
+}
+
 export const RATE_LIMITS = {
   otpRequest: { max: 3, windowMs: 120_000 },
   otpVerify: { max: 5, windowMs: 120_000 },
   login: { max: 5, windowMs: 300_000 },
-  // Public AI endpoints: reachable without a session by design (pre-signup
-  // discovery), but each call runs real matching/generation work, so an
-  // anonymous caller must not be able to loop on them without a ceiling.
   agentSearch: { max: 20, windowMs: 60_000 },
   agentSupport: { max: 15, windowMs: 60_000 },
-  // Financial operations — per-user, not per-IP
-  paymentCreate: { max: 10, windowMs: 3_600_000 }, // 10 per hour
-  paymentVerify: { max: 10, windowMs: 3_600_000 }, // 10 per hour
-  refundRequest: { max: 5, windowMs: 3_600_000 }, // 5 per hour
-  // Content creation — per-user
-  requestCreate: { max: 20, windowMs: 3_600_000 }, // 20 per hour
-  offerCreate: { max: 30, windowMs: 3_600_000 }, // 30 per hour
-  reviewCreate: { max: 10, windowMs: 3_600_000 }, // 10 per hour
-  messageSend: { max: 100, windowMs: 3_600_000 }, // 100 per hour
-  fileUpload: { max: 30, windowMs: 3_600_000 }, // 30 per hour
-  // Public browsing — per-IP
-  search: { max: 60, windowMs: 60_000 }, // 60 per minute
-  specialistsList: { max: 60, windowMs: 60_000 }, // 60 per minute
+  paymentCreate: { max: 10, windowMs: 3_600_000 },
+  paymentVerify: { max: 10, windowMs: 3_600_000 },
+  refundRequest: { max: 5, windowMs: 3_600_000 },
+  requestCreate: { max: 20, windowMs: 3_600_000 },
+  offerCreate: { max: 30, windowMs: 3_600_000 },
+  reviewCreate: { max: 10, windowMs: 3_600_000 },
+  messageSend: { max: 100, windowMs: 3_600_000 },
+  fileUpload: { max: 30, windowMs: 3_600_000 },
+  fileAccess: { max: 60, windowMs: 60_000 },
+  search: { max: 60, windowMs: 60_000 },
+  specialistsList: { max: 60, windowMs: 60_000 },
 } as const;

@@ -14,6 +14,7 @@ import {
   Plus,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { Badge } from "@/components/ui/Badge";
 import { LocationPicker } from "@/components/ui/LocationPicker";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
@@ -268,13 +269,16 @@ export default function SpecialistServicesPage() {
       <ToastContainer />
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link
-            href="/specialist/dashboard"
-            className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors"
-          >
-            <ArrowRight size={16} />
-            <span>بازگشت به میز کار</span>
-          </Link>
+          <div className="flex min-w-0 items-center gap-3">
+            <KarixoBrandLink size={28} />
+            <Link
+              href="/specialist/dashboard"
+              className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors"
+            >
+              <ArrowRight size={16} />
+              <span>بازگشت به میز کار</span>
+            </Link>
+          </div>
           <h1 className="font-bold text-sm text-white">نحوه ارائه خدمات</h1>
           <div className="w-16" />
         </div>

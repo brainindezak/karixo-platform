@@ -265,6 +265,8 @@ export const users = pgTable(
     acceptedTerms: boolean("accepted_terms").notNull().default(false),
     termsVersion: varchar("terms_version", { length: 20 }),
     termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    suspendedAt: timestamp("suspended_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -276,6 +278,8 @@ export const users = pgTable(
     index("idx_users_phone").on(table.phone),
     index("idx_users_role").on(table.role),
     index("idx_users_created_at").on(table.createdAt),
+    index("idx_users_deleted_at").on(table.deletedAt),
+    index("idx_users_suspended_at").on(table.suspendedAt),
   ]
 );
 
@@ -2101,6 +2105,7 @@ export const reports = pgTable(
     index("idx_reports_reporter_id").on(table.reporterId),
     index("idx_reports_entity").on(table.entityType, table.entityId),
     index("idx_reports_reported_user_id").on(table.reportedUserId),
+    index("idx_reports_reviewed_by").on(table.reviewedBy),
     index("idx_reports_status").on(table.status),
     // Prevent duplicate reports: one report per user per entity
     uniqueIndex("idx_reports_unique_per_user_entity").on(
@@ -2143,8 +2148,44 @@ export const accountDeletions = pgTable(
   (table) => [
     index("idx_account_deletions_user_id").on(table.userId),
     index("idx_account_deletions_status").on(table.status),
+    index("idx_account_deletions_processed_by").on(table.processedBy),
   ]
 );
+
+// ─── STORED FILES (private-object catalog) ────────────────────────────────
+export const storedFiles = pgTable(
+  "stored_files",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    bucket: varchar("bucket", { length: 40 }).notNull(),
+    objectKey: text("object_key").notNull(),
+    folder: varchar("folder", { length: 40 }).notNull(),
+    contentType: varchar("content_type", { length: 100 }).notNull(),
+    byteSize: integer("byte_size").notNull(),
+    visibility: varchar("visibility", { length: 20 }).notNull().default("private"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_stored_files_object_key_unique").on(table.objectKey),
+    index("idx_stored_files_owner_user_id").on(table.ownerUserId),
+    index("idx_stored_files_folder").on(table.folder),
+  ]
+);
+
+// ─── RATE LIMIT BUCKETS (durable limiter) ─────────────────────────────────
+export const rateLimitBuckets = pgTable("rate_limit_buckets", {
+  bucketKey: text("bucket_key").primaryKey(),
+  windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+  hitCount: integer("hit_count").notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
 
 // ─── RELATIONS ──────────────────────────────────────────────────────────────
 

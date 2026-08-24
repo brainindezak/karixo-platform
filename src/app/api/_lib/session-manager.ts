@@ -12,9 +12,10 @@
 //   - multi-device supported (one session row per login)
 
 import { createHash, randomBytes } from "crypto";
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lt } from "drizzle-orm";
 import { db } from "@/db";
-import { sessions } from "@/db/schema";
+import { sessions, users } from "@/db/schema";
+import { isAccountUsable } from "@/core/security/accountStatus";
 import type { NextRequest } from "next/server";
 
 // Canonical definition lives in `./session-cookie` so that `src/proxy.ts` can
@@ -103,21 +104,27 @@ export async function validateSession(
 
   if (!session) return null;
 
-  // Refresh last_used_at (best-effort, non-blocking).
+  const [user] = await db
+    .select({
+      id: users.id,
+      role: users.role,
+      isActive: users.isActive,
+      deletedAt: users.deletedAt,
+      suspendedAt: users.suspendedAt,
+    })
+    .from(users)
+    .where(eq(users.id, session.userId))
+    .limit(1);
+
+  if (!user || !isAccountUsable(user)) return null;
+
   await db
     .update(sessions)
     .set({ lastUsedAt: new Date() })
     .where(eq(sessions.id, session.id))
     .catch(() => undefined);
 
-  // Resolve the user's CURRENT role from the database (never from a token).
-  const [user] = await db
-    .select({ id: sessions.userId, role: sql<string>`(select role from users where id = ${sessions.userId})` })
-    .from(sessions)
-    .where(eq(sessions.id, session.id))
-    .limit(1);
-
-  return user ? { id: user.id, role: user.role } : null;
+  return { id: user.id, role: user.role };
 }
 
 /** Revokes a session (logout / forced logout). */

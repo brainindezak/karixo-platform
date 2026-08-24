@@ -11,6 +11,8 @@
 // Credentials must ONLY ever come from the environment — never hardcode them.
 
 import type { OtpProvider, OtpSendResult, OtpVerifyResult, OtpErrorCode } from "./otp-provider";
+import { isDevToolsEnabled } from "@/core/dev/devMode";
+import { maskMobile } from "./otp-phone";
 
 export const MELIPAYAMAK_ENDPOINT = "https://rest.payamak-panel.com/api/SendSMS/BaseServiceNumber";
 
@@ -25,16 +27,7 @@ const DEV_TEST_PHONES_ALLOWLIST = [
 
 const DEV_TEST_OTP = "603770";
 
-function isDevToolsEnabled(): boolean {
-  // Local development is always allowed. On Netlify, NEXT_PUBLIC_USE_MOCK_API
-  // may enable dev accounts ONLY outside the production context (deploy
-  // previews / branch deploys set CONTEXT accordingly). The real production
-  // site (CONTEXT === "production") NEVER accepts the fixed test OTP, even
-  // when the env var is misconfigured.
-  if (process.env.NODE_ENV !== "production") return true;
-  const isNetlifyProduction = process.env.CONTEXT === "production";
-  return process.env.NEXT_PUBLIC_USE_MOCK_API === "true" && !isNetlifyProduction;
-}
+// isDevToolsEnabled is imported from @/core/dev/devMode (production-safe).
 
 function isTestPhone(phone: string): boolean {
   const cleaned = phone.replace(/[\s\-()]+/g, "");
@@ -146,7 +139,7 @@ export class MelipayamakProvider implements OtpProvider {
     // In development/preview without credentials, simulate a successful send
     // instead of hitting the real gateway.
     if (isDev && !this.isConfigured) {
-      console.info(`[melipayamak dev mock] code for ${cleanPhone}: ${code}`);
+      console.info(`[melipayamak dev mock] OTP issued for ${maskMobile(cleanPhone)}`);
       return {
         success: true,
         message: "کد تایید به شماره شما ارسال شد",
@@ -242,7 +235,7 @@ export class MelipayamakProvider implements OtpProvider {
    */
   private devFallbackOr(result: OtpSendResult, cleanPhone: string, code: string): OtpSendResult {
     if (process.env.NODE_ENV === "production") return result;
-    console.info(`[melipayamak dev fallback] code for ${cleanPhone}: ${code}`);
+    console.info(`[melipayamak dev fallback] OTP issued for ${maskMobile(cleanPhone)}`);
     return {
       success: true,
       message: "کد تایید به شماره شما ارسال شد",

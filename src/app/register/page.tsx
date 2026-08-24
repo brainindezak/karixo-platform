@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, Suspense } from "react";
+import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Phone, User, Briefcase, ArrowLeft, ShieldCheck, Check, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { OtpInput } from "@/components/ui/OtpInput";
 import { showToast } from "@/components/ui/Toast";
 import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
@@ -16,6 +17,7 @@ function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const defaultRole = (searchParams.get("role") as "client" | "specialist") || "client";
+  const prefillPhone = searchParams.get("phone") || "";
 
   const [role, setRole] = useState<"client" | "specialist">(defaultRole);
   const [step, setStep] = useState<"info" | "otp">("info");
@@ -23,11 +25,20 @@ function RegisterForm() {
   const [form, setForm] = useState({
     firstName: "",
     lastName: "",
-    phone: "",
+    phone: prefillPhone,
   });
-  const [otp, setOtp] = useState("");
+  const [otp, setOtp] = useState(["", "", "", "", "", ""]);
+  const [otpError, setOtpError] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<{ firstName?: string; lastName?: string; phone?: string }>({});
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [termsError, setTermsError] = useState<string | null>(null);
+  const [timer, setTimer] = useState(0);
+
+  useEffect(() => {
+    if (timer <= 0) return;
+    const interval = setInterval(() => setTimer((t) => t - 1), 1000);
+    return () => clearInterval(interval);
+  }, [timer]);
 
   const validateTerms = (): boolean => {
     if (!acceptedTerms) {
@@ -40,13 +51,14 @@ function RegisterForm() {
   };
 
   const handleRegister = async () => {
-    if (!form.firstName.trim() || !form.lastName.trim()) {
-      showToast("error", "نام و نام خانوادگی الزامی است");
-      return;
-    }
+    const nextErrors: typeof fieldErrors = {};
+    if (!form.firstName.trim()) nextErrors.firstName = "نام الزامی است";
+    if (!form.lastName.trim()) nextErrors.lastName = "نام خانوادگی الزامی است";
     const cleaned = form.phone.replace(/[\s\-()]+/g, "");
-    if (!/^09\d{9}$/.test(cleaned)) {
-      showToast("error", "شماره موبایل معتبر نیست");
+    if (!/^09\d{9}$/.test(cleaned)) nextErrors.phone = "شماره موبایل معتبر نیست";
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      showToast("error", "لطفا اطلاعات را کامل و صحیح وارد کنید");
       return;
     }
     if (!validateTerms()) return;
@@ -62,7 +74,8 @@ function RegisterForm() {
       if (res.ok) {
         showToast("success", "کد تایید ارسال شد");
         setStep("otp");
-        if (data._dev_otp) setOtp(data._dev_otp);
+        setTimer(120);
+        if (data._dev_otp) setOtp(String(data._dev_otp).split(""));
       } else {
         showToast("error", data.message || "خطا");
       }
@@ -73,14 +86,17 @@ function RegisterForm() {
     }
   };
 
-  const handleVerify = async () => {
-    if (otp.length !== 6) {
+  const handleVerify = async (code?: string) => {
+    const finalCode = code || otp.join("");
+    if (finalCode.length !== 6) {
+      setOtpError(true);
       showToast("error", "کد ۶ رقمی را وارد کنید");
       return;
     }
     if (!validateTerms()) return;
 
     setLoading(true);
+    setOtpError(false);
     try {
       const cleaned = form.phone.replace(/[\s\-()]+/g, "");
       const res = await fetch("/api/auth/otp/verify", {
@@ -88,7 +104,7 @@ function RegisterForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           phone: cleaned,
-          code: otp,
+          code: finalCode,
           register: true,
           firstName: form.firstName,
           lastName: form.lastName,
@@ -98,8 +114,7 @@ function RegisterForm() {
         }),
       });
       const data = await res.json();
-      if (res.ok && data.data?.token) {
-        // Session is an HttpOnly cookie — the raw token is never stored client-side.
+      if (res.ok && data.data?.user) {
         localStorage.setItem(
           "karixo_user",
           JSON.stringify({ ...data.data.user, firstName: form.firstName, lastName: form.lastName, role })
@@ -114,6 +129,7 @@ function RegisterForm() {
         if (data.error === "TERMS_NOT_ACCEPTED" || data.error === "TERMS_VERSION_MISMATCH") {
           setTermsError(data.message);
         }
+        setOtpError(true);
         showToast("error", data.message || "کد تایید نامعتبر است");
       }
     } catch {
@@ -125,14 +141,11 @@ function RegisterForm() {
 
   return (
     <div
-      className="min-h-screen flex"
+      className="flex min-h-screen"
       style={{
         background: "linear-gradient(180deg, #080d1c 0%, #0a1226 100%)",
       }}
     >
-      {/* ToastContainer is rendered once globally in the root layout —
-          mounting a second one here used to steal/null the shared toast
-          handler and silently swallow login-page error toasts. */}
       <LoginPageBackground />
       <LoginHeroPanel
         title="شروع همکاری با کاریکسو"
@@ -140,14 +153,14 @@ function RegisterForm() {
         tagline={null}
       />
 
-      <div className="relative z-10 flex-1 flex items-center justify-center p-6 sm:p-12 overflow-y-auto">
-        <div className="w-full max-w-md">
-          <div className="lg:hidden flex justify-center mb-8">
+      <div className="relative z-10 flex flex-1 items-center justify-center overflow-y-auto p-6 sm:p-12">
+        <div className="w-full max-w-md rounded-2xl border border-white/8 bg-[#080d1c]/70 p-6 shadow-elevated backdrop-blur-md sm:p-8 lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none lg:backdrop-blur-none">
+          <div className="mb-8 flex justify-center lg:hidden">
             <KarixoLogo size={48} />
           </div>
 
           <div className="mb-8">
-            <h2 className="text-2xl font-bold mb-2">
+            <h2 className="mb-2 text-2xl font-bold">
               {step === "info" ? "ایجاد حساب کاربری" : "تایید شماره موبایل"}
             </h2>
             <p className="text-sm text-text-secondary">
@@ -157,14 +170,17 @@ function RegisterForm() {
 
           {step === "info" ? (
             <div className="space-y-5">
-              {/* Role selection */}
               <div className="mb-8">
-                <span id="account-type-label" className="block text-sm font-medium text-text-secondary mb-3">نوع حساب</span>
+                <span id="account-type-label" className="mb-3 block text-sm font-medium text-text-secondary">
+                  نوع حساب
+                </span>
                 <div className="grid grid-cols-2 gap-3" role="group" aria-labelledby="account-type-label">
-                  {([
-                    { key: "client" as const, icon: User, title: "مشتری", desc: "دریافت خدمات" },
-                    { key: "specialist" as const, icon: Briefcase, title: "متخصص", desc: "ارائه خدمات" },
-                  ]).map((option) => {
+                  {(
+                    [
+                      { key: "client" as const, icon: User, title: "مشتری", desc: "دریافت خدمات" },
+                      { key: "specialist" as const, icon: Briefcase, title: "متخصص", desc: "ارائه خدمات" },
+                    ]
+                  ).map((option) => {
                     const OptionIcon = option.icon;
                     const selected = role === option.key;
                     return (
@@ -174,7 +190,7 @@ function RegisterForm() {
                         aria-pressed={selected}
                         onClick={() => setRole(option.key)}
                         className={`group relative min-h-[132px] rounded-2xl border-2 p-6 text-right
-                          transition-all duration-200 ease-out outline-none
+                          outline-none transition-all duration-200 ease-out
                           focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2
                           focus-visible:ring-offset-[#0a1226] active:scale-[0.985] ${
                             selected
@@ -183,11 +199,9 @@ function RegisterForm() {
                           }`}
                       >
                         <span
-                          className={`absolute left-4 top-4 flex h-5 w-5 items-center justify-center rounded-full
+                          className={`absolute top-4 left-4 flex h-5 w-5 items-center justify-center rounded-full
                             transition-all duration-200 ${
-                              selected
-                                ? "scale-100 bg-accent opacity-100"
-                                : "scale-75 bg-transparent opacity-0"
+                              selected ? "scale-100 bg-accent opacity-100" : "scale-75 bg-transparent opacity-0"
                             }`}
                         >
                           <Check size={12} className="text-white" />
@@ -212,15 +226,23 @@ function RegisterForm() {
                   label="نام"
                   placeholder="علی"
                   value={form.firstName}
-                  onChange={(e) => setForm({ ...form, firstName: e.target.value })}
+                  onChange={(e) => {
+                    setForm({ ...form, firstName: e.target.value });
+                    setFieldErrors((prev) => ({ ...prev, firstName: undefined }));
+                  }}
                   required
+                  error={fieldErrors.firstName}
                 />
                 <Input
                   label="نام خانوادگی"
                   placeholder="محمدی"
                   value={form.lastName}
-                  onChange={(e) => setForm({ ...form, lastName: e.target.value })}
+                  onChange={(e) => {
+                    setForm({ ...form, lastName: e.target.value });
+                    setFieldErrors((prev) => ({ ...prev, lastName: undefined }));
+                  }}
                   required
+                  error={fieldErrors.lastName}
                 />
               </div>
 
@@ -230,12 +252,16 @@ function RegisterForm() {
                 type="tel"
                 dir="ltr"
                 value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                onChange={(e) => {
+                  setForm({ ...form, phone: e.target.value });
+                  setFieldErrors((prev) => ({ ...prev, phone: undefined }));
+                }}
                 icon={<Phone size={18} />}
                 required
+                error={fieldErrors.phone}
+                hint="کد تایید به این شماره پیامک می‌شود"
               />
 
-              {/* Terms Acceptance — Production ready, accessible */}
               <div className="pt-2">
                 <div
                   className={`group relative flex items-start gap-3 rounded-2xl border p-4 transition-all
@@ -254,14 +280,14 @@ function RegisterForm() {
                       }}
                       aria-describedby={termsError ? "terms-error" : "terms-description"}
                       aria-invalid={!!termsError}
-                      className="peer h-5 w-5 shrink-0 appearance-none rounded-md border-2 border-border bg-bg
-                        checked:border-accent checked:bg-accent transition-all
-                        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2
-                        focus-visible:ring-offset-[#0a1226] cursor-pointer"
+                      className="peer h-5 w-5 shrink-0 cursor-pointer appearance-none rounded-md border-2 border-border bg-bg
+                        transition-all checked:border-accent checked:bg-accent
+                        focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2
+                        focus-visible:ring-offset-[#0a1226] focus-visible:outline-none"
                     />
                     <Check
                       size={14}
-                      className="pointer-events-none absolute text-white opacity-0 peer-checked:opacity-100 transition-opacity"
+                      className="pointer-events-none absolute text-white opacity-0 transition-opacity peer-checked:opacity-100"
                       aria-hidden="true"
                     />
                   </div>
@@ -274,7 +300,7 @@ function RegisterForm() {
                         href={TERMS_ROUTE}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="font-semibold text-accent underline-offset-4 hover:underline focus-visible:underline outline-none"
+                        className="font-semibold text-accent underline-offset-4 outline-none hover:underline focus-visible:underline"
                         onClick={(e) => e.stopPropagation()}
                       >
                         شرایط و ضوابط KARIXO
@@ -293,14 +319,14 @@ function RegisterForm() {
                     {termsError}
                   </p>
                 )}
-                <p className="mt-2 text-[11px] text-text-faint leading-relaxed">
+                <p className="mt-2 text-[11px] leading-relaxed text-text-faint">
                   با ثبت‌نام، نسخه {CURRENT_TERMS_VERSION} شرایط و ضوابط را می‌پذیرید. این پذیرش در حساب شما ذخیره می‌شود.
                 </p>
               </div>
 
               <Button
                 className="mt-2 w-full py-[1.125rem] shadow-lg shadow-accent/20 transition-all
-                  duration-200 ease-out hover:shadow-xl hover:shadow-accent/25 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed"
+                  duration-200 ease-out hover:shadow-xl hover:shadow-accent/25 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
                 size="lg"
                 loading={loading}
                 onClick={handleRegister}
@@ -313,19 +339,23 @@ function RegisterForm() {
             </div>
           ) : (
             <div className="space-y-5">
-              <Input
-                label="کد تایید"
-                placeholder="۱۲۳۴۵۶"
-                type="text"
-                dir="ltr"
-                maxLength={6}
+              <OtpInput
                 value={otp}
-                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
-                className="text-center text-2xl font-bold tracking-widest"
+                onChange={(next) => {
+                  setOtp(next);
+                  setOtpError(false);
+                }}
+                onComplete={(code) => handleVerify(code)}
+                disabled={loading}
+                error={otpError}
               />
+              {otpError && (
+                <p className="text-center text-xs text-danger" role="alert">
+                  کد وارد شده نامعتبر است
+                </p>
+              )}
 
-              {/* Terms reminder on OTP step */}
-              <div className="flex items-start gap-2 rounded-xl bg-surface border border-border p-3">
+              <div className="flex items-start gap-2 rounded-xl border border-border bg-surface p-3">
                 <input
                   id="accept-terms-otp"
                   type="checkbox"
@@ -335,9 +365,9 @@ function RegisterForm() {
                     setAcceptedTerms(e.target.checked);
                     if (e.target.checked) setTermsError(null);
                   }}
-                  className="mt-0.5 h-4 w-4 rounded border-2 border-border bg-bg checked:border-accent checked:bg-accent cursor-pointer"
+                  className="mt-0.5 h-4 w-4 cursor-pointer rounded border-2 border-border bg-bg checked:border-accent checked:bg-accent"
                 />
-                <label htmlFor="accept-terms-otp" className="text-xs text-text-secondary leading-relaxed cursor-pointer">
+                <label htmlFor="accept-terms-otp" className="cursor-pointer text-xs leading-relaxed text-text-secondary">
                   تایید می‌کنم
                   <Link href={TERMS_ROUTE} target="_blank" className="mx-1 font-semibold text-accent hover:underline">
                     شرایط و ضوابط
@@ -357,15 +387,33 @@ function RegisterForm() {
                   duration-200 ease-out hover:shadow-xl hover:shadow-accent/25 active:scale-[0.99] disabled:opacity-50"
                 size="lg"
                 loading={loading}
-                onClick={handleVerify}
+                onClick={() => handleVerify()}
                 disabled={!acceptedTerms}
               >
                 <ShieldCheck size={18} />
                 تایید و ثبت‌نام
               </Button>
+
+              <div className="text-center">
+                {timer > 0 ? (
+                  <p className="num-tabular text-sm text-text-muted">
+                    ارسال مجدد تا {Math.floor(timer / 60).toLocaleString("fa-IR")}:
+                    {(timer % 60).toLocaleString("fa-IR", { minimumIntegerDigits: 2 })}
+                  </p>
+                ) : (
+                  <button onClick={handleRegister} className="text-sm text-accent hover:underline">
+                    ارسال مجدد کد
+                  </button>
+                )}
+              </div>
+
               <button
-                onClick={() => setStep("info")}
-                className="w-full text-sm text-text-secondary hover:text-text transition-colors"
+                onClick={() => {
+                  setStep("info");
+                  setOtp(["", "", "", "", "", ""]);
+                  setOtpError(false);
+                }}
+                className="w-full text-sm text-text-secondary transition-colors hover:text-text"
               >
                 اصلاح اطلاعات
               </button>

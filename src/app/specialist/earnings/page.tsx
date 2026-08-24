@@ -3,14 +3,12 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import {
-  ArrowRight,
   CheckCircle,
   Clock,
   CreditCard,
   DollarSign,
   TrendingUp,
   Wallet,
-  Landmark,
   PiggyBank,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -19,7 +17,9 @@ import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { showToast } from "@/components/ui/Toast";
+import { AppPage } from "@/components/layout/AppPage";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
@@ -148,49 +148,42 @@ export default function EarningsPage() {
   const verifiedCards = cards.filter((c) => c.verificationStatus === "approved");
 
   return (
-    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col">
-      <ToastContainer />
+    <AppPage maxWidth="5xl">
+      <div className="space-y-6">
+        <PageHeader
+          backHref="/specialist/dashboard"
+          backLabel="بازگشت به میز کار"
+          title="تراکنش‌ها و تسویه متخصص"
+          actions={
+            <Link href="/specialist/bank-cards">
+              <Button size="sm" variant="outline">
+                <CreditCard size={13} />
+                کارت‌های بانکی
+              </Button>
+            </Link>
+          }
+        />
 
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به میز کار</span>
-          </Link>
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
-            <Wallet size={16} className="text-emerald-400" />
-            <span>تراکنش‌ها و تسویه متخصص</span>
-          </div>
-          <Link href="/specialist/bank-cards">
-            <Button size="sm" variant="outline" className="text-xs border-zinc-800">
-              <CreditCard size={13} className="ml-1" />
-              کارت‌های بانکی
-            </Button>
-          </Link>
-        </div>
-      </header>
-
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full min-w-0">
         {loading ? (
-          <div className="text-zinc-500 text-xs text-center py-10">در حال بارگذاری اطلاعات مالی...</div>
+          <div className="py-10 text-center text-xs text-text-muted">در حال بارگذاری اطلاعات مالی...</div>
         ) : earnings ? (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-              <div className="sm:col-span-2 bg-gradient-to-br from-emerald-950/30 to-zinc-900/80 border border-emerald-500/30 rounded-3xl p-6 shadow-xl">
+              <div className="rounded-2xl border border-success/30 bg-success/8 p-6 sm:col-span-2">
                 <div className="flex items-center gap-3 mb-3">
                   <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 flex items-center justify-center text-emerald-400">
                     <DollarSign size={22} />
                   </div>
                   <div>
-                    <div className="text-xs text-zinc-400">مبالغ تسویه‌شده (قابل واریز به شبا)</div>
-                    <div className="text-2xl font-bold text-emerald-400" dir="ltr">
+                    <div className="text-xs text-text-muted">مبالغ تسویه‌شده (قابل واریز به شبا)</div>
+                    <div className="num-tabular text-2xl font-bold text-success" dir="ltr">
                       {formatToman(earnings.wallet.availableBalance)}
                     </div>
                   </div>
                 </div>
 
                 <Button
-                  className="w-full cta-shine bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-2xl py-3 text-xs shadow-lg shadow-emerald-600/20"
+                  className="cta-shine w-full"
                   size="sm"
                   disabled={verifiedCards.length === 0 || earnings.wallet.availableBalance < 50000}
                   onClick={() => setWithdrawOpen(true)}
@@ -206,15 +199,15 @@ export default function EarningsPage() {
               </div>
 
               {[
-                { label: "درآمد ثبت‌شده", value: earnings.totals.totalEarnings, icon: <TrendingUp size={18} />, color: "text-blue-400" },
-                { label: "در انتظار تسویه", value: earnings.totals.escrowBalance, icon: <PiggyBank size={18} />, color: "text-cyan-400" },
-                { label: "برداشت شده", value: earnings.totals.withdrawnAmount, icon: <CheckCircle size={18} />, color: "text-emerald-400" },
-                { label: "در انتظار واریز", value: earnings.totals.pendingWithdrawals, icon: <Clock size={18} />, color: "text-amber-400" },
-              ].map((s, i) => (
-                <div key={i} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 card-lift">
+                { label: "درآمد ثبت‌شده", value: earnings.totals.totalEarnings, icon: <TrendingUp size={18} />, color: "text-accent" },
+                { label: "در انتظار تسویه", value: earnings.totals.escrowBalance, icon: <PiggyBank size={18} />, color: "text-info" },
+                { label: "برداشت شده", value: earnings.totals.withdrawnAmount, icon: <CheckCircle size={18} />, color: "text-success" },
+                { label: "در انتظار واریز", value: earnings.totals.pendingWithdrawals, icon: <Clock size={18} />, color: "text-warning" },
+              ].map((s) => (
+                <div key={s.label} className="surface-card surface-card-hover p-4">
                   <div className={`${s.color} mb-1.5`}>{s.icon}</div>
-                  <div className="text-base font-bold text-white" dir="ltr">{formatToman(s.value)}</div>
-                  <div className="text-[10px] text-zinc-400 mt-0.5">{s.label}</div>
+                  <div className="num-tabular text-base font-bold text-text" dir="ltr">{formatToman(s.value)}</div>
+                  <div className="mt-0.5 text-[10px] text-text-muted">{s.label}</div>
                 </div>
               ))}
             </div>
@@ -229,11 +222,11 @@ export default function EarningsPage() {
             >
               {activeTab === "escrows" ? (
                 earnings.escrows.length === 0 ? (
-                  <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center text-xs text-zinc-500">
+                  <div className="surface-card p-8 text-center text-xs text-text-muted">
                     هنوز تراکنش قراردادی برای نمایش وجود ندارد.
                   </div>
                 ) : (
-                  <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl overflow-hidden mt-4">
+                  <div className="mt-4 overflow-hidden rounded-2xl border border-border bg-surface">
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs">
                         <thead>
@@ -315,16 +308,15 @@ export default function EarningsPage() {
             </Tabs>
           </>
         ) : (
-          <div className="p-8 text-center text-xs text-zinc-500">اطلاعات مالی در دسترس نیست.</div>
+          <div className="p-8 text-center text-xs text-text-muted">اطلاعات مالی در دسترس نیست.</div>
         )}
-      </main>
+      </div>
 
-      {/* Withdrawal Modal */}
       <Modal open={withdrawOpen} onClose={() => setWithdrawOpen(false)} title="درخواست تسویه به حساب بانکی" size="sm">
         <div className="space-y-4 py-2">
-          <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3 flex items-center justify-between text-xs">
-            <span className="text-zinc-400">مبالغ تسویه‌شده:</span>
-            <span className="font-bold text-emerald-400" dir="ltr">{formatToman(earnings?.wallet.availableBalance ?? 0)}</span>
+          <div className="flex items-center justify-between rounded-2xl border border-border bg-surface-muted p-3 text-xs">
+            <span className="text-text-muted">مبالغ تسویه‌شده:</span>
+            <span className="font-bold text-success" dir="ltr">{formatToman(earnings?.wallet.availableBalance ?? 0)}</span>
           </div>
 
           <Input
@@ -335,22 +327,22 @@ export default function EarningsPage() {
             onChange={(e) => setWithdrawAmount(e.target.value)}
             dir="ltr"
             min={50000}
-            className="bg-zinc-950"
           />
 
           <div className="flex gap-2 pt-2">
             <Button
-              className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-xs font-bold"
+              className="flex-1"
+              variant="success"
               loading={submitting}
               disabled={verifiedCards.length === 0}
               onClick={submitWithdrawal}
             >
               ثبت درخواست واریز
             </Button>
-            <Button variant="outline" className="border-zinc-800 text-xs" onClick={() => setWithdrawOpen(false)}>انصراف</Button>
+            <Button variant="outline" onClick={() => setWithdrawOpen(false)}>انصراف</Button>
           </div>
         </div>
       </Modal>
-    </div>
+    </AppPage>
   );
 }
