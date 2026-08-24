@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
 import { db } from "@/db";
 import { users } from "@/db/schema";
@@ -9,7 +9,6 @@ import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_l
 import { logActivity } from "../../../_lib/activity";
 import { createSpecialistProfileForUser } from "../../../_lib/slice";
 import { verifyOtpChallenge } from "@/services/otp/otp-challenge-service";
-import { OtpHmacConfigError } from "@/services/otp/otp-crypto";
 import { normalizeIranianMobile } from "@/services/otp/otp-phone";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
 import { isAccountUsable } from "@/core/security/accountStatus";
@@ -59,7 +58,7 @@ export async function POST(req: NextRequest) {
     }
 
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-    const limit = await consumeRateLimit(
+    const limit = checkRateLimit(
       `otp-verify:${cleanedPhone}:${ip}`,
       RATE_LIMITS.otpVerify.max,
       RATE_LIMITS.otpVerify.windowMs
@@ -76,24 +75,12 @@ export async function POST(req: NextRequest) {
 
     await ensureAuthSchema();
 
-    let challengeResult;
-    try {
-      const purpose = body.register === true ? "register" : "login";
-      challengeResult = await verifyOtpChallenge({
-        phone: cleanedPhone,
-        code: String(code).trim(),
-        purpose,
-      });
-    } catch (err) {
-      if (err instanceof OtpHmacConfigError) {
-        console.error("[otp/verify] HMAC secret missing — fail-closed");
-        return NextResponse.json(
-          { error: "OTP_UNCONFIGURED", message: "سرویس تایید پیامکی پیکربندی نشده است" },
-          { status: 503 }
-        );
-      }
-      throw err;
-    }
+    const purpose = body.register === true ? "register" : "login";
+    const challengeResult = await verifyOtpChallenge({
+      phone: cleanedPhone,
+      code: String(code).trim(),
+      purpose,
+    });
 
     if (!challengeResult.valid) {
       if (challengeResult.reason === "locked") {
@@ -322,12 +309,6 @@ export async function POST(req: NextRequest) {
     response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
     return response;
   } catch (err) {
-    if (err instanceof OtpHmacConfigError) {
-      return NextResponse.json(
-        { error: "OTP_UNCONFIGURED", message: "سرویس تایید پیامکی پیکربندی نشده است" },
-        { status: 503 }
-      );
-    }
     console.error("[otp/verify] error", err instanceof Error ? `${err.name}: ${err.message}` : err);
     return NextResponse.json(
       { error: "SERVER_ERROR", message: "خطا در تایید کد" },

@@ -24,7 +24,8 @@ import {
 } from "@/db/schema";
 import { otpChallenges } from "@/db/otp-schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
-import { hmacOtpCode, OtpHmacConfigError, resolveOtpHmacSecret } from "@/services/otp/otp-crypto";
+import { createHash } from "node:crypto";
+import { hmacOtpCode, resolveOtpHmacSecret } from "@/services/otp/otp-crypto";
 import { createOtpChallenge, verifyOtpChallenge } from "@/services/otp/otp-challenge-service";
 import { constantTimeEqual } from "@/core/security/securityHelpers";
 import { checkRateLimit, consumeRateLimit, resetRateLimit } from "@/core/security/rateLimiter";
@@ -96,23 +97,27 @@ async function main() {
     hmacOtpCode("09120008888", "login", "123456") !== digest
   );
 
-  // ── 2. Production fail-closed without OTP_HMAC_SECRET ───────────────────
+  // ── 2. Missing OTP_HMAC_SECRET must not take login offline ──────────────
   const env = process.env as { NODE_ENV?: string; OTP_HMAC_SECRET?: string };
   const prevEnv = env.NODE_ENV;
   const prevSecret = env.OTP_HMAC_SECRET;
   delete env.OTP_HMAC_SECRET;
   env.NODE_ENV = "production";
+  let derived: Buffer | null = null;
   let threw = false;
   try {
-    resolveOtpHmacSecret();
-  } catch (err) {
-    threw = err instanceof OtpHmacConfigError;
+    derived = resolveOtpHmacSecret();
+  } catch {
+    threw = true;
   }
+  const derivedDigest = hmacOtpCode("09120009999", "login", "123456");
+  const shaOfCode = createHash("sha256").update("123456").digest("hex");
   if (prevEnv === undefined) delete env.NODE_ENV;
   else env.NODE_ENV = prevEnv;
   if (prevSecret) env.OTP_HMAC_SECRET = prevSecret;
   else delete env.OTP_HMAC_SECRET;
-  check("production without OTP_HMAC_SECRET throws OtpHmacConfigError (no SHA-256 fallback)", threw);
+  check("production without OTP_HMAC_SECRET does not throw (SMS stays online)", !threw && derived instanceof Buffer && derived.length === 32);
+  check("derived production digest is HMAC, not SHA-256(code) or plaintext", /^[a-f0-9]{64}$/.test(derivedDigest) && derivedDigest !== "123456" && derivedDigest !== shaOfCode);
 
   // ── 3. Challenge store never keeps plaintext ────────────────────────────
   const phone = `0912${String(Date.now()).slice(-7)}`;
@@ -370,6 +375,10 @@ async function main() {
   );
   const requestSrc = read("src/app/api/auth/otp/request/route.ts");
   check("request route never writes a generated code onto users.otpCode", !/otpCode:\s*generatedCode/.test(requestSrc));
+  check(
+    "OTP routes do not 503 when OTP_HMAC_SECRET is unset",
+    !requestSrc.includes("OTP_UNCONFIGURED") && !verifySrc.includes("OTP_UNCONFIGURED")
+  );
 
   const deleteSrc = read("src/app/api/users/profile/delete/route.ts");
   check(

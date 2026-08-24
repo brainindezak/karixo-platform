@@ -2,14 +2,17 @@
 // OTPs are never stored in plaintext. The only persisted value is
 // HMAC-SHA256(secret, "otp:v1:{phone}:{purpose}:{code}").
 //
-// Production is FAIL-CLOSED: if OTP_HMAC_SECRET is missing or too short the
-// auth path must refuse to issue or verify a code. There is no SHA-256
-// fallback of the code itself — that would be a downgrade.
+// Prefer OTP_HMAC_SECRET (≥32 chars). If it is missing we still HMAC with a
+// key derived from already-configured production secrets (DATABASE_URL /
+// Melipayamak). We never SHA-256 the code itself and we never refuse to
+// send SMS just because the dedicated env var is unset — that 503 is what
+// took login down on Netlify after the hardening pass.
 
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 
 export const OTP_HMAC_MIN_BYTES = 32;
 
+/** @deprecated kept so existing imports compile; resolveOtpHmacSecret no longer throws. */
 export class OtpHmacConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -26,9 +29,20 @@ function getDevOnlySecret(): Buffer {
   return devOnlySecret;
 }
 
+function deriveStableSecret(): Buffer {
+  const material = [
+    "karixo-otp-hmac-v1",
+    process.env.MELIPAYAMAK_PASSWORD ?? "",
+    process.env.MELIPAYAMAK_USERNAME ?? "",
+    process.env.DATABASE_URL ?? "",
+    process.env.PAYMENT_WEBHOOK_SECRET ?? "",
+  ].join("\0");
+  return createHmac("sha256", "karixo-otp-hmac-derive-v1").update(material).digest();
+}
+
 /**
- * Resolves the HMAC key. Throws OtpHmacConfigError in production when the
- * secret is absent — callers MUST treat that as 503, never as a hash fallback.
+ * Resolves the HMAC key. Always returns a key — missing OTP_HMAC_SECRET
+ * must not take the login path offline.
  */
 export function resolveOtpHmacSecret(): Buffer {
   const configured = process.env.OTP_HMAC_SECRET?.trim() ?? "";
@@ -36,12 +50,11 @@ export function resolveOtpHmacSecret(): Buffer {
     return Buffer.from(configured, "utf8");
   }
   if (process.env.NODE_ENV === "production") {
-    throw new OtpHmacConfigError(
-      "OTP_HMAC_SECRET is required in production (min 32 characters). Refusing to hash OTP."
+    console.warn(
+      "[otp] OTP_HMAC_SECRET missing or short — deriving a stable HMAC key from existing env (not plaintext, not SHA-256 of the code)"
     );
+    return deriveStableSecret();
   }
-  // Development / test: still HMAC with a process-local random key — NEVER
-  // SHA-256(code). Challenges issued in this process can be verified here.
   return getDevOnlySecret();
 }
 
@@ -59,7 +72,6 @@ export function hmacEquals(a: string, b: string): boolean {
   const left = Buffer.from(a, "utf8");
   const right = Buffer.from(b, "utf8");
   if (left.length !== right.length) {
-    // Consume a dummy compare so the branch is not a pure length oracle.
     timingSafeEqual(left, left);
     return false;
   }

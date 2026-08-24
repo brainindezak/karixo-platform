@@ -11,7 +11,7 @@
 // Credentials must ONLY ever come from the environment — never hardcode them.
 
 import type { OtpProvider, OtpSendResult, OtpVerifyResult, OtpErrorCode } from "./otp-provider";
-import { isDevToolsEnabled } from "@/core/dev/devMode";
+import { isDevToolsEnabled, isProductionRuntime } from "@/core/dev/devMode";
 import { maskMobile } from "./otp-phone";
 
 export const MELIPAYAMAK_ENDPOINT = "https://rest.payamak-panel.com/api/SendSMS/BaseServiceNumber";
@@ -134,11 +134,11 @@ export class MelipayamakProvider implements OtpProvider {
     // truth that also works across serverless instances. The provider keeps
     // NO in-memory copy, otherwise a consumed code could be replayed.
 
-    const isDev = process.env.NODE_ENV !== "production";
+    // Local + Netlify deploy-preview/branch without credentials: simulate send.
+    // Real production (CONTEXT=production) never pretends to have sent SMS.
+    const allowUnconfiguredMock = !isProductionRuntime();
 
-    // In development/preview without credentials, simulate a successful send
-    // instead of hitting the real gateway.
-    if (isDev && !this.isConfigured) {
+    if (allowUnconfiguredMock && !this.isConfigured) {
       console.info(`[melipayamak dev mock] OTP issued for ${maskMobile(cleanPhone)}`);
       return {
         success: true,
@@ -234,7 +234,7 @@ export class MelipayamakProvider implements OtpProvider {
    * production the real (failed) result is always returned.
    */
   private devFallbackOr(result: OtpSendResult, cleanPhone: string, code: string): OtpSendResult {
-    if (process.env.NODE_ENV === "production") return result;
+    if (isProductionRuntime()) return result;
     console.info(`[melipayamak dev fallback] OTP issued for ${maskMobile(cleanPhone)}`);
     return {
       success: true,
