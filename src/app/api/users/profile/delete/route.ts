@@ -13,7 +13,6 @@ import {
   payments,
 } from "@/db/schema";
 import { requireCallerUser } from "@/app/api/_lib/slice";
-import { revokeAllUserSessions } from "@/app/api/_lib/session-manager";
 import { logActivity } from "@/app/api/_lib/activity";
 
 // ─── KARIXO ACCOUNT DELETION ───────────────────────────────────────────────
@@ -105,71 +104,78 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Create deletion request record
-    if (!existingDeletion) {
-      await db.insert(accountDeletions).values({
-        userId,
-        reason,
-        status: "requested",
-      });
-    }
+    // ── Transactionally consistent deletion ─────────────────────────────
+    // Every related database mutation happens inside ONE transaction: either
+    // the account is fully anonymized, its sessions revoked, and the deletion
+    // record completed — or nothing changed and the request can be retried.
+    // A partial deletion (anonymized user but live sessions, or a "completed"
+    // record with personal data still present) is impossible.
+    await db.transaction(async (tx) => {
+      // Deletion request record (idempotent).
+      if (!existingDeletion) {
+        await tx.insert(accountDeletions).values({
+          userId,
+          reason,
+          status: "requested",
+        });
+      }
 
-    // ── Anonymize personal data ─────────────────────────────────────────
-    const anonymizedId = `deleted_${Date.now()}`;
+      // Anonymize personal data.
+      await tx
+        .update(users)
+        .set({
+          firstName: "کاربر حذف‌شده",
+          lastName: "",
+          email: null,
+          avatarUrl: null,
+          otpCode: null,
+          otpExpiresAt: null,
+          refreshToken: null,
+          isActive: false,
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, userId));
 
-    await db
-      .update(users)
-      .set({
-        firstName: "کاربر حذف‌شده",
-        lastName: "",
-        email: null,
-        avatarUrl: null,
-        otpCode: null,
-        otpExpiresAt: null,
-        refreshToken: null,
-        isActive: false,
-        updatedAt: new Date(),
-      })
-      .where(eq(users.id, userId));
+      // Revoke all sessions (inside the SAME transaction so a deleted user
+      // can never keep an authenticated session).
+      await tx
+        .update(sessions)
+        .set({ revokedAt: new Date() })
+        .where(eq(sessions.userId, userId));
 
-    // ── Revoke all sessions ─────────────────────────────────────────────
-    await revokeAllUserSessions(userId);
+      // Delete non-essential personal data.
+      await tx.delete(notifications).where(eq(notifications.userId, userId));
+      await tx.delete(favorites).where(eq(favorites.userId, userId));
 
-    // ── Delete non-essential personal data ──────────────────────────────
-    // Notifications
-    await db.delete(notifications).where(eq(notifications.userId, userId));
+      // Client profile personal data (preserve the row for FK integrity).
+      await tx
+        .update(clientProfiles)
+        .set({
+          nationalCode: null,
+          birthDate: null,
+          address: null,
+          postalCode: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(clientProfiles.userId, userId));
 
-    // Favorites
-    await db.delete(favorites).where(eq(favorites.userId, userId));
+      // Specialist profile personal data (preserve the row for FK integrity).
+      await tx
+        .update(specialistProfiles)
+        .set({
+          nationalCode: null,
+          address: null,
+          bio: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(specialistProfiles.userId, userId));
 
-    // Client profile personal data (preserve the row for FK integrity)
-    await db
-      .update(clientProfiles)
-      .set({
-        nationalCode: null,
-        birthDate: null,
-        address: null,
-        postalCode: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(clientProfiles.userId, userId));
-
-    // Specialist profile personal data (preserve the row for FK integrity)
-    await db
-      .update(specialistProfiles)
-      .set({
-        nationalCode: null,
-        address: null,
-        bio: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(specialistProfiles.userId, userId));
-
-    // ── Update deletion request status ──────────────────────────────────
-    await db
-      .update(accountDeletions)
-      .set({ status: "completed", processedAt: new Date() })
-      .where(eq(accountDeletions.userId, userId));
+      // Mark completed only after every step above has succeeded.
+      await tx
+        .update(accountDeletions)
+        .set({ status: "completed", processedAt: new Date() })
+        .where(eq(accountDeletions.userId, userId));
+    });
 
     // ── Audit trail ─────────────────────────────────────────────────────
     await logActivity({

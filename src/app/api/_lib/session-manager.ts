@@ -12,9 +12,9 @@
 //   - multi-device supported (one session row per login)
 
 import { createHash, randomBytes } from "crypto";
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lt } from "drizzle-orm";
 import { db } from "@/db";
-import { sessions } from "@/db/schema";
+import { sessions, users } from "@/db/schema";
 import type { NextRequest } from "next/server";
 
 // Canonical definition lives in `./session-cookie` so that `src/proxy.ts` can
@@ -89,9 +89,19 @@ export async function validateSession(
   if (!token || token.length < 32) return null;
 
   const tokenHash = hashToken(token);
-  const [session] = await db
-    .select({ id: sessions.id, userId: sessions.userId, expiresAt: sessions.expiresAt })
+  // One joined query resolves the session AND the user's CURRENT state
+  // (never from a token): role always comes from the users table, and a
+  // deactivated (suspended/deleted) account fails validation even if a
+  // session row somehow survived revocation.
+  const [row] = await db
+    .select({
+      sessionId: sessions.id,
+      userId: sessions.userId,
+      role: users.role,
+      isActive: users.isActive,
+    })
     .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
     .where(
       and(
         eq(sessions.tokenHash, tokenHash),
@@ -101,23 +111,17 @@ export async function validateSession(
     )
     .limit(1);
 
-  if (!session) return null;
+  if (!row) return null;
+  if (row.isActive === false) return null;
 
   // Refresh last_used_at (best-effort, non-blocking).
   await db
     .update(sessions)
     .set({ lastUsedAt: new Date() })
-    .where(eq(sessions.id, session.id))
+    .where(eq(sessions.id, row.sessionId))
     .catch(() => undefined);
 
-  // Resolve the user's CURRENT role from the database (never from a token).
-  const [user] = await db
-    .select({ id: sessions.userId, role: sql<string>`(select role from users where id = ${sessions.userId})` })
-    .from(sessions)
-    .where(eq(sessions.id, session.id))
-    .limit(1);
-
-  return user ? { id: user.id, role: user.role } : null;
+  return { id: row.userId, role: row.role };
 }
 
 /** Revokes a session (logout / forced logout). */

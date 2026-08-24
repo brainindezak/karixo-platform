@@ -396,8 +396,14 @@ function AccountDeletionCard() {
 
       {/* Deletion Dialog */}
       {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => !loading && setOpen(false)} />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="حذف حساب کاربری">
+          <button
+            type="button"
+            aria-label="بستن"
+            tabIndex={-1}
+            className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-default"
+            onClick={() => !loading && setOpen(false)}
+          />
           <div className="relative w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-3xl p-6 shadow-2xl">
             <div className="flex items-center gap-3 mb-4">
               <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">
@@ -431,10 +437,12 @@ function AccountDeletionCard() {
 
             {/* Reason */}
             <div className="mb-4">
-              <label className="block text-xs font-medium text-zinc-400 mb-2">
+              <label htmlFor="delete-reason" className="block text-xs font-medium text-zinc-400 mb-2">
                 دلیل حذف (اختیاری)
               </label>
               <textarea
+                id="delete-reason"
+                aria-label="دلیل حذف (اختیاری)"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="دلیل حذف حساب خود را بنویسید..."
@@ -447,11 +455,13 @@ function AccountDeletionCard() {
 
             {/* Confirm */}
             <div className="mb-4">
-              <label className="block text-xs font-medium text-zinc-400 mb-2">
+              <label htmlFor="delete-confirm" className="block text-xs font-medium text-zinc-400 mb-2">
                 برای تأیید، عبارت <span className="text-red-400 font-bold">حذف حساب</span> را وارد کنید
               </label>
               <input
+                id="delete-confirm"
                 type="text"
+                aria-label="عبارت تأیید حذف حساب"
                 value={confirmText}
                 onChange={(e) => setConfirmText(e.target.value)}
                 placeholder="حذف حساب"

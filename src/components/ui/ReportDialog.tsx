@@ -82,7 +82,14 @@ export function ReportDialog({ entityType, entityId, entityName, trigger }: Repo
     <>
       {/* Trigger */}
       {trigger ? (
-        <div onClick={() => setOpen(true)}>{trigger}</div>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="appearance-none bg-transparent border-0 p-0 m-0 text-inherit text-right w-full"
+          aria-label={`گزارش ${entityLabel}`}
+        >
+          {trigger}
+        </button>
       ) : (
         <button
           onClick={() => setOpen(true)}
@@ -96,10 +103,13 @@ export function ReportDialog({ entityType, entityId, entityName, trigger }: Repo
 
       {/* Dialog */}
       {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={`گزارش ${entityLabel}`}>
           {/* Backdrop */}
-          <div
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+          <button
+            type="button"
+            aria-label="بستن"
+            tabIndex={-1}
+            className="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-default"
             onClick={handleClose}
           />
 
@@ -153,10 +163,10 @@ export function ReportDialog({ entityType, entityId, entityName, trigger }: Repo
 
                 {/* Category */}
                 <div className="mb-4">
-                  <label className="block text-xs font-medium text-zinc-400 mb-2">
+                  <span id="report-category-label" className="block text-xs font-medium text-zinc-400 mb-2">
                     دلیل گزارش
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  </span>
+                  <div className="grid grid-cols-2 gap-2" role="group" aria-labelledby="report-category-label">
                     {REPORT_CATEGORIES.map((cat) => (
                       <button
                         key={cat.value}
@@ -176,10 +186,12 @@ export function ReportDialog({ entityType, entityId, entityName, trigger }: Repo
 
                 {/* Description */}
                 <div className="mb-6">
-                  <label className="block text-xs font-medium text-zinc-400 mb-2">
+                  <label htmlFor="report-description" className="block text-xs font-medium text-zinc-400 mb-2">
                     توضیحات (اختیاری)
                   </label>
                   <textarea
+                    id="report-description"
+                    aria-label="توضیحات (اختیاری)"
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="جزئیات بیشتر درباره مشکل..."
