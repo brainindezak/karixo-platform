@@ -3,18 +3,12 @@
 import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import {
-  ArrowRight,
-  ShieldCheck,
-  CreditCard,
-  Lock,
-  CheckCircle,
-  AlertCircle,
-  Sparkles,
-} from "lucide-react";
+import { ShieldCheck, CreditCard, Lock, CheckCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Badge";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { Alert } from "@/components/ui/Alert";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { AppPage } from "@/components/layout/AppPage";
+import { showToast } from "@/components/ui/Toast";
 import { paymentService } from "@/core/services/paymentService";
 import { authHeaders } from "@/components/auth/session";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
@@ -24,7 +18,6 @@ function PaymentFlow() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const requestId = searchParams.get("request") || "";
-  const offerId = searchParams.get("offer") || "";
 
   const [step, setStep] = useState<"review" | "gateway" | "success">("review");
   const [processing, setProcessing] = useState(false);
@@ -88,161 +81,137 @@ function PaymentFlow() {
   };
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
-      <ToastContainer />
+    <AppPage maxWidth="3xl">
+      <div className="space-y-6">
+        <PageHeader
+          backHref={`/client/requests/${requestId}`}
+          backLabel="بازگشت به درخواست"
+          title="پرداخت محافظت‌شده"
+          description="مبالغ توسط سرور از قرارداد محاسبه شده‌اند."
+        />
 
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href={`/client/requests/${requestId}`} className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به درخواست</span>
-          </Link>
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
-            <ShieldCheck size={16} className="text-emerald-400" />
-            <span>پرداخت محافظت‌شده کاریکسو</span>
-          </div>
-          <div className="w-16" />
-        </div>
-      </header>
-
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 flex-1 w-full">
         {step === "review" && (
           <>
-            {/* Steps indicator */}
-            <div className="flex items-center justify-center gap-2 mb-8">
-              {["بررسی فاکتور", "پرداخت درگاه", "پیگیری معامله"].map((s, i) => (
-                <div key={s} className="flex items-center gap-2">
-                  <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${i === 0 ? "bg-blue-600 text-white" : "bg-zinc-800 text-zinc-400"}`}>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {["بررسی فاکتور", "پرداخت درگاه", "پیگیری معامله"].map((label, i) => (
+                <div key={label} className="flex items-center gap-2">
+                  <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${i === 0 ? "bg-accent text-white" : "bg-surface-hover text-text-muted"}`}>
                     {(i + 1).toLocaleString("fa-IR")}
                   </div>
-                  <span className={`text-xs font-medium ${i === 0 ? "text-white" : "text-zinc-400"}`}>{s}</span>
-                  {i < 2 && <span className="w-6 h-0.5 bg-zinc-800 mx-1" />}
+                  <span className={`text-xs font-medium ${i === 0 ? "text-text" : "text-text-muted"}`}>{label}</span>
+                  {i < 2 && <span className="mx-1 h-0.5 w-6 bg-border" />}
                 </div>
               ))}
             </div>
 
-            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 mb-6">
-              <div className="flex items-center gap-3 mb-6">
-                <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+            <div className="surface-card p-6 sm:p-8">
+              <div className="mb-6 flex items-center gap-3">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-success/20 bg-success/10 text-success">
                   <ShieldCheck size={24} />
                 </div>
                 <div>
-                  <h2 className="font-bold text-base text-white">پیش‌فاکتور شفاف پرداخت</h2>
-                  <p className="text-xs text-zinc-400 mt-0.5">
+                  <h2 className="text-base font-bold text-text">پیش‌فاکتور شفاف پرداخت</h2>
+                  <p className="mt-0.5 text-xs text-text-muted">
                     مبالغ توسط سرور از قرارداد محاسبه شده‌اند. کاریکسو کیف پول بانکی شما نیست.
                   </p>
                 </div>
               </div>
 
-              <div className="space-y-3 pt-4 border-t border-zinc-800/80 text-xs sm:text-sm">
-                <div className="flex justify-between items-center text-zinc-300">
+              <div className="space-y-3 border-t border-border pt-4 text-sm">
+                <div className="flex items-center justify-between text-text-secondary">
                   <span>مبلغ خدمت:</span>
-                  <span className="font-bold text-white">{formatToman(amount)}</span>
+                  <span className="num-tabular font-bold text-text">{formatToman(amount)}</span>
                 </div>
-                <div className="flex justify-between items-center text-zinc-400">
+                <div className="flex items-center justify-between text-text-muted">
                   <span>کارمزد KARIXO (از سهم متخصص):</span>
-                  <span className="text-zinc-400">{formatToman(commission)}</span>
+                  <span className="num-tabular">{formatToman(commission)}</span>
                 </div>
                 {(quote?.customerFee ?? 0) > 0 && (
-                  <div className="flex justify-between items-center text-zinc-400">
+                  <div className="flex items-center justify-between text-text-muted">
                     <span>کارمزد مشتری:</span>
-                    <span className="text-zinc-400">{formatToman(quote?.customerFee ?? 0)}</span>
+                    <span className="num-tabular">{formatToman(quote?.customerFee ?? 0)}</span>
                   </div>
                 )}
-                <div className="flex justify-between items-center text-zinc-400">
+                <div className="flex items-center justify-between text-text-muted">
                   <span>مبلغ خالص متخصص:</span>
-                  <span className="text-zinc-400">{formatToman(specialistShare)}</span>
+                  <span className="num-tabular">{formatToman(specialistShare)}</span>
                 </div>
-                <div className="flex justify-between items-center pt-3 border-t border-zinc-800 text-sm sm:text-base">
-                  <span className="font-bold text-white">مبلغ قابل پرداخت:</span>
-                  <span className="text-xl font-black text-emerald-400">{formatToman(totalPayable)}</span>
+                <div className="flex items-center justify-between border-t border-border pt-3">
+                  <span className="font-bold text-text">مبلغ قابل پرداخت:</span>
+                  <span className="num-tabular text-xl font-black text-success">{formatToman(totalPayable)}</span>
                 </div>
-                <p className="text-[10px] text-zinc-500">واحد پول: {quote?.currency === "IRR" ? "ریال" : "تومان"} — صریح و غیرقابل حدس</p>
+                <p className="text-[11px] text-text-faint">واحد پول: {quote?.currency === "IRR" ? "ریال" : "تومان"}</p>
               </div>
             </div>
 
-            <div className="bg-gradient-to-r from-blue-950/40 via-zinc-900/60 to-blue-950/40 border border-blue-500/20 rounded-3xl p-5 mb-6">
-              <div className="flex items-start gap-3">
-                <Lock size={20} className="text-blue-400 shrink-0 mt-0.5" />
-                <div>
-                  <h3 className="font-bold text-sm text-white mb-2">پرداخت محافظت‌شده کاریکسو</h3>
-                  <ul className="space-y-1.5 text-xs text-zinc-300">
-                    <li>✓ کاریکسو بانک یا کیف پول بانکی نیست؛ پرداخت از درگاه معتبر ثبت می‌شود</li>
-                    <li>✓ کارمزد و مبلغ خالص در قرارداد قفل می‌شوند و بعداً عوض نمی‌شوند</li>
-                    <li>✓ بازگشت وجه و اختلاف طبق سیاست قرارداد بررسی می‌شود</li>
-                    <li>✓ اطلاعات تماس فقط وقتی آزاد می‌شود که سیاست قرارداد اجازه دهد</li>
-                  </ul>
-                  {quote && (
-                    <p className="text-[10px] text-zinc-500 mt-3 leading-relaxed">
-                      {quote.refundPolicySummary} {quote.disputePolicySummary}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
+            <Alert tone="info" title="پرداخت محافظت‌شده کاریکسو">
+              <ul className="space-y-1.5">
+                <li>کاریکسو بانک یا کیف پول بانکی نیست؛ پرداخت از درگاه معتبر ثبت می‌شود</li>
+                <li>کارمزد و مبلغ خالص در قرارداد قفل می‌شوند و بعداً عوض نمی‌شوند</li>
+                <li>بازگشت وجه و اختلاف طبق سیاست قرارداد بررسی می‌شود</li>
+                <li>اطلاعات تماس فقط وقتی آزاد می‌شود که سیاست قرارداد اجازه دهد</li>
+              </ul>
+              {quote && (
+                <p className="mt-3 text-[11px] text-text-faint leading-relaxed">
+                  {quote.refundPolicySummary} {quote.disputePolicySummary}
+                </p>
+              )}
+            </Alert>
 
-            <Button size="lg" className="w-full cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl py-4 shadow-xl shadow-blue-600/30 text-sm" onClick={handlePay} loading={processing}>
-              <CreditCard size={18} className="ml-2" />
-              ورود به درگاه پرداخت معتبر ({formatToman(amount)})
+            <Button size="lg" className="cta-shine w-full" onClick={handlePay} loading={processing}>
+              <CreditCard size={18} />
+              ورود به درگاه پرداخت معتبر ({formatToman(totalPayable)})
             </Button>
           </>
         )}
 
         {step === "gateway" && (
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-10 text-center">
-            <div className="w-20 h-20 mx-auto rounded-full bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 mb-6">
+          <div className="surface-card p-10 text-center">
+            <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full border border-accent/20 bg-accent/10 text-accent">
               <CreditCard size={36} />
             </div>
-            <h2 className="text-xl font-bold text-white mb-2">در حال اتصال به درگاه پرداخت شاپرک</h2>
-            <p className="text-xs sm:text-sm text-zinc-400 mb-6">
-              لطفا شکیبا باشید... تراکنش در حال ارسال به بستر امن بانکی است
-            </p>
+            <h2 className="mb-2 text-xl font-bold text-text">در حال اتصال به درگاه پرداخت شاپرک</h2>
+            <p className="mb-6 text-sm text-text-muted">لطفا شکیبا باشید... تراکنش در حال ارسال به بستر امن بانکی است</p>
             <div className="flex items-center justify-center gap-2">
-              <span className="w-2.5 h-2.5 bg-blue-500 rounded-full animate-pulse" />
-              <span className="w-2.5 h-2.5 bg-blue-500 rounded-full animate-pulse" style={{ animationDelay: "0.2s" }} />
-              <span className="w-2.5 h-2.5 bg-blue-500 rounded-full animate-pulse" style={{ animationDelay: "0.4s" }} />
+              <span className="h-2.5 w-2.5 rounded-full bg-accent animate-pulse" />
+              <span className="h-2.5 w-2.5 rounded-full bg-accent animate-pulse" style={{ animationDelay: "0.2s" }} />
+              <span className="h-2.5 w-2.5 rounded-full bg-accent animate-pulse" style={{ animationDelay: "0.4s" }} />
             </div>
-            <p className="text-xs text-zinc-400 mt-8" dir="ltr">شناسه تراکنش: {transactionId}</p>
+            <p className="mt-8 text-xs text-text-muted" dir="ltr">شناسه تراکنش: {transactionId}</p>
           </div>
         )}
 
         {step === "success" && (
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-10 text-center">
-            <div className="w-20 h-20 mx-auto rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mb-6">
+          <div className="surface-card p-10 text-center">
+            <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full border border-success/20 bg-success/10 text-success">
               <CheckCircle size={40} />
             </div>
-            <h2 className="text-2xl font-black text-white mb-2">پرداخت با موفقیت انجام شد</h2>
-            <p className="text-sm text-zinc-300 mb-6">
+            <h2 className="mb-2 text-2xl font-black text-text">پرداخت با موفقیت انجام شد</h2>
+            <p className="mb-6 text-sm text-text-secondary">
               مبلغ {formatToman(totalPayable)} با موفقیت ثبت شد.
             </p>
-
-            <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-4 mb-6 text-xs text-emerald-400 flex items-center justify-center gap-2">
+            <div className="mb-6 flex items-center justify-center gap-2 rounded-2xl border border-success/20 bg-success/10 p-4 text-xs text-success">
               <ShieldCheck size={16} />
               <span>پرداخت ثبت شد. دسترسی تماس طبق سیاست قرارداد این خدمت تعیین می‌شود.</span>
             </div>
-
             <div className="grid grid-cols-2 gap-3">
               <Link href={`/client/requests/${requestId}`}>
-                <Button variant="secondary" className="w-full rounded-2xl text-xs font-bold">
-                  مشاهده سفارش
-                </Button>
+                <Button variant="secondary" className="w-full">مشاهده سفارش</Button>
               </Link>
               <Link href="/client/dashboard">
-                <Button className="w-full bg-blue-600 hover:bg-blue-500 text-white rounded-2xl text-xs font-bold">
-                  میز کار کارفرما
-                </Button>
+                <Button className="w-full">میز کار کارفرما</Button>
               </Link>
             </div>
           </div>
         )}
       </div>
-    </div>
+    </AppPage>
   );
 }
 
 export default function PaymentPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#050507]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-bg" />}>
       <PaymentFlow />
     </Suspense>
   );

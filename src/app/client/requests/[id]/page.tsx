@@ -4,49 +4,26 @@ import { useState, useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  ArrowRight,
   MapPin,
-  Calendar,
   DollarSign,
   Star,
   CheckCircle,
-  Lock,
   Phone,
   MessageSquare,
   Clock,
   ShieldCheck,
-  AlertCircle,
-  FileText,
-  Sparkles,
-  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
-import { RequestWorkflowActions } from "@/components/workflow/RequestWorkflowActions";
+import { showToast } from "@/components/ui/Toast";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { AppPage } from "@/components/layout/AppPage";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { authHeaders } from "@/components/auth/session";
-import type { RequestStatus } from "@/core/workflows/requestStateMachine";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
-
-type StatusVariant = "default" | "success" | "warning" | "danger" | "info" | "accent";
-const statusMap: Record<string, { label: string; variant: StatusVariant }> = {
-  created: { label: "ایجاد شده", variant: "default" },
-  waiting_for_offers: { label: "در انتظار پیشنهاد", variant: "warning" },
-  offers_received: { label: "دریافت پیشنهاد", variant: "info" },
-  specialist_selected: { label: "متخصص انتخاب شد", variant: "accent" },
-  waiting_payment: { label: "در انتظار پرداخت", variant: "warning" },
-  payment_confirmed: { label: "پرداخت تایید شد", variant: "success" },
-  contact_unlocked: { label: "اطلاعات تماس آزاد", variant: "success" },
-  service_started: { label: "خدمات آغاز شد", variant: "info" },
-  service_completed: { label: "خدمات تکمیل شد", variant: "success" },
-  customer_confirmed: { label: "تایید نهایی مشتری", variant: "success" },
-  waiting_settlement: { label: "در انتظار تسویه", variant: "warning" },
-  settled: { label: "تسویه شد", variant: "success" },
-  disputed: { label: "مورد اختلاف", variant: "danger" },
-  cancelled: { label: "لغو شد", variant: "danger" },
-};
 
 interface RequestData {
   id: string;
@@ -168,57 +145,46 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#050507] flex items-center justify-center text-zinc-400 text-xs">
-        در حال بارگذاری اطلاعات سفارش...
-      </div>
+      <AppPage maxWidth="5xl">
+        <p className="py-16 text-center text-sm text-text-muted">در حال بارگذاری اطلاعات سفارش...</p>
+      </AppPage>
     );
   }
 
   if (!request) {
     return (
-      <div className="min-h-screen bg-[#050507] flex items-center justify-center flex-col gap-4 text-white">
-        <span className="text-4xl">❌</span>
-        <p className="text-zinc-400">سفارش یافت نشد</p>
-        <Link href="/client/dashboard">
-          <Button variant="outline" className="border-zinc-800">بازگشت به میز کار</Button>
-        </Link>
-      </div>
+      <AppPage maxWidth="5xl">
+        <ErrorState
+          title="سفارش یافت نشد"
+          description="این سفارش وجود ندارد یا به آن دسترسی ندارید."
+          action={
+            <Link href="/client/dashboard">
+              <Button variant="outline">بازگشت به میز کار</Button>
+            </Link>
+          }
+        />
+      </AppPage>
     );
   }
 
-  const status = statusMap[request.status] || { label: request.status, variant: "default" as const };
   const isPaid = ["payment_confirmed", "contact_unlocked", "service_started", "service_completed", "customer_confirmed", "waiting_settlement", "settled"].includes(request.status);
   const canAcceptOffer = ["waiting_for_offers", "offers_received"].includes(request.status);
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
-      <ToastContainer />
+    <AppPage maxWidth="5xl">
+      <div className="space-y-6">
+        <PageHeader backHref="/client/requests" backLabel="بازگشت به لیست سفارش‌ها" title="جزئیات و پیگیری سفارش" />
 
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/client/requests" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به لیست سفارش‌ها</span>
-          </Link>
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
-            <span>جزئیات و پیگیری سفارش</span>
-          </div>
-          <div className="w-16" />
-        </div>
-      </header>
-
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
-        {/* Request Overview Card */}
-        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
-          <div className="flex items-start justify-between gap-4 mb-4">
+        <div className="surface-card p-6">
+          <div className="mb-4 flex items-start justify-between gap-4">
             <div className="flex-1">
-              <div className="flex items-center gap-2 flex-wrap mb-2 text-xs">
-                <Badge variant={status.variant}>{status.label}</Badge>
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+                <StatusBadge status={request.status} />
                 {request.isUrgent && <Badge variant="danger">فوری</Badge>}
                 <Badge variant="default">{request.categoryName}</Badge>
               </div>
-              <h1 className="text-xl font-bold text-white mb-2">{request.title}</h1>
-              <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">{request.description}</p>
+              <h1 className="mb-2 text-xl font-bold text-text">{request.title}</h1>
+              <p className="text-xs leading-relaxed text-text-secondary sm:text-sm">{request.description}</p>
             </div>
           </div>
 
@@ -263,41 +229,41 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
         {/* Selected Specialist (if paid) */}
         {isPaid && request.selectedOffer && (
-          <div className="bg-emerald-950/20 border border-emerald-500/30 rounded-3xl p-6">
+          <div className="rounded-2xl border border-success/30 bg-success/8 p-6">
             <div className="flex items-center gap-3 mb-4">
               <ShieldCheck size={22} className="text-emerald-400" />
               <div>
-                <h2 className="font-bold text-sm text-white">پرداخت ثبت شد • هماهنگی طبق قرارداد</h2>
-                <p className="text-xs text-zinc-400 mt-0.5">اطلاعات تماس فقط در صورت اجازه سیاست قرارداد نمایش داده می‌شود</p>
+                <h2 className="text-sm font-bold text-text">پرداخت ثبت شد • هماهنگی طبق قرارداد</h2>
+                <p className="mt-0.5 text-xs text-text-muted">اطلاعات تماس فقط در صورت اجازه سیاست قرارداد نمایش داده می‌شود</p>
               </div>
             </div>
 
-            <div className="bg-zinc-950/80 border border-zinc-800 rounded-2xl p-4">
-              <div className="flex items-center justify-between mb-3">
+            <div className="rounded-2xl border border-border bg-surface-muted p-4">
+              <div className="mb-3 flex items-center justify-between">
                 <div>
-                  <div className="font-bold text-sm text-white">{request.selectedOffer.specialistName}</div>
-                  <div className="text-[10px] text-zinc-400">متخصص منتخب</div>
+                  <div className="text-sm font-bold text-text">{request.selectedOffer.specialistName}</div>
+                  <div className="text-[10px] text-text-muted">متخصص منتخب</div>
                 </div>
                 <div className="text-left">
-                  <div className="font-bold text-emerald-400 text-sm">
+                  <div className="text-sm font-bold text-success">
                     {formatToman(request.selectedOffer.price)}
                   </div>
-                    <div className="text-[10px] text-zinc-500">مبلغ قرارداد</div>
+                    <div className="text-[10px] text-text-faint">مبلغ قرارداد</div>
                 </div>
               </div>
 
               {request.selectedOffer.specialistPhone && (
-                <div className="grid grid-cols-2 gap-2 pt-3 border-t border-zinc-800">
+                <div className="grid grid-cols-2 gap-2 border-t border-border pt-3">
                   <a
                     href={`tel:${request.selectedOffer.specialistPhone}`}
-                    className="flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded-xl text-white text-xs font-bold transition-colors"
+                    className="flex items-center justify-center gap-2 rounded-xl bg-success px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#059669]"
                   >
                     <Phone size={14} />
                     تماس مستقیم
                   </a>
                   <Link
                     href={`/chat?with=${request.selectedSpecialistId}`}
-                    className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded-xl text-white text-xs font-bold transition-colors"
+                    className="flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-accent-hover"
                   >
                     <MessageSquare size={14} />
                     چت درون‌برنامه
@@ -312,13 +278,13 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
         {canAcceptOffer && (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-sm text-white">
+              <h2 className="text-sm font-bold text-text">
                 پیشنهادهای دریافت شده ({offers.length.toLocaleString("fa-IR")})
               </h2>
             </div>
 
             {offers.length === 0 ? (
-              <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center text-xs text-zinc-400">
+              <div className="surface-card p-8 text-center text-xs text-text-muted">
                 در انتظار ارسال پیشنهاد توسط متخصصان واجد شرایط...
               </div>
             ) : (
@@ -326,35 +292,35 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                 {offers.map((offer) => (
                   <div
                     key={offer.id}
-                    className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 hover:border-blue-500/40 transition-all card-lift"
+                    className="surface-card surface-card-hover card-lift p-5"
                   >
-                    <div className="flex items-start justify-between gap-4 mb-3">
+                    <div className="mb-3 flex items-start justify-between gap-4">
                       <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-sm">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-accent/30 bg-accent/20 text-sm font-bold text-accent">
                           {offer.specialistName?.[0] || "م"}
                         </div>
                         <div>
-                          <div className="font-bold text-sm text-white">{offer.specialistName}</div>
-                          <div className="flex items-center gap-1 text-xs text-amber-400">
-                            <Star size={11} className="fill-amber-400" />
+                          <div className="text-sm font-bold text-text">{offer.specialistName}</div>
+                          <div className="flex items-center gap-1 text-xs text-warning">
+                            <Star size={11} className="fill-warning" />
                             {offer.specialistRating?.toFixed(1) || "۵.۰"}
                           </div>
                         </div>
                       </div>
                       <div className="text-left">
-                        <div className="text-base font-bold text-emerald-400">
+                        <div className="text-base font-bold text-success">
                           {formatToman(offer.price)}
                         </div>
-                        <div className="text-[10px] text-zinc-500">مدت: {offer.estimatedDays} روز</div>
+                        <div className="text-[10px] text-text-faint">مدت: {offer.estimatedDays} روز</div>
                       </div>
                     </div>
 
-                    <p className="text-xs text-zinc-300 mb-4 leading-relaxed">{offer.description}</p>
+                    <p className="mb-4 text-xs leading-relaxed text-text-secondary">{offer.description}</p>
 
-                    <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-800/80">
+                    <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
                       <Button
                         size="sm"
-                        className="cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs"
+                        className="cta-shine"
                         onClick={() => {
                           setSelectedOfferId(offer.id);
                           setConfirmModal(true);
@@ -373,27 +339,26 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
         {/* Workflow Action Buttons */}
         {request.status === "service_completed" && (
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 text-center">
-            <h3 className="font-bold text-sm text-white mb-1">خدمات به پایان رسید</h3>
-            <p className="text-xs text-zinc-400 mb-4">
+          <div className="surface-card p-6 text-center">
+            <h3 className="mb-1 text-sm font-bold text-text">خدمات به پایان رسید</h3>
+            <p className="mb-4 text-xs text-text-muted">
               در صورت رضایت کامل، پایان کار را تایید نمایید تا تسویه با متخصص انجام شود.
             </p>
-            <div className="flex gap-2 justify-center">
-              <Button className="bg-emerald-600 hover:bg-emerald-500 text-xs font-bold rounded-xl" onClick={handleConfirmCompletion} loading={completing}>
+            <div className="flex justify-center gap-2">
+              <Button variant="success" size="sm" onClick={handleConfirmCompletion} loading={completing}>
                 <CheckCircle size={14} className="ml-1" />
                 تایید نهایی پایان کار
               </Button>
               <Link href={`/client/requests/${request.id}/dispute`}>
-                <Button variant="danger" size="sm" className="rounded-xl text-xs">
+                <Button variant="danger" size="sm">
                   ثبت اختلاف و شکایت
                 </Button>
               </Link>
             </div>
           </div>
         )}
-      </main>
+      </div>
 
-      {/* Confirm Modal */}
       <Modal open={confirmModal} onClose={() => setConfirmModal(false)} title="تایید پذیرش پیشنهاد" size="sm">
         <div className="space-y-4 py-2">
           <div className="text-xs text-zinc-300 leading-relaxed">
@@ -409,6 +374,6 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
           </div>
         </div>
       </Modal>
-    </div>
+    </AppPage>
   );
 }

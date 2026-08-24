@@ -3,7 +3,6 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import {
-  ArrowRight,
   CheckCircle,
   CreditCard,
   DollarSign,
@@ -18,7 +17,8 @@ import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { Button } from "@/components/ui/Button";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { showToast } from "@/components/ui/Toast";
+import { StaffPage } from "@/components/layout/StaffPage";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
@@ -176,22 +176,8 @@ export default function AdminFinancePage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
-      <ToastContainer />
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Link href="/admin/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-              <ArrowRight size={16} />
-              <span>پنل مدیریت</span>
-            </Link>
-            <span className="text-zinc-700">|</span>
-            <h1 className="font-bold text-sm text-white">عملیات مالی بازار (مشاهده و بررسی)</h1>
-          </div>
-        </div>
-      </header>
-
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+    <StaffPage title="عملیات مالی بازار (مشاهده و بررسی)" maxWidth="full">
+      <div className="space-y-6">
         {loading ? (
           <div className="space-y-4">
             <CardSkeleton />
@@ -209,11 +195,11 @@ export default function AdminFinancePage() {
                 { label: "بازگشت وجه", value: formatToman(data.summary.refundedAmount), hint: `${data.summary.activeRefunds.toLocaleString("fa-IR")} درخواست فعال`, icon: <RotateCcw size={20} />, color: "text-red-400" },
                 { label: "مبالغ تسویه‌شده", value: formatToman(data.summary.escrowSettledAmount), hint: "تسویه ثبت‌شده", icon: <CheckCircle size={20} />, color: "text-emerald-400" },
               ].map((s, i) => (
-                <div key={i} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 card-lift">
+                <div key={i} className="surface-card card-lift p-5">
                   <div className={`${s.color} mb-2`}>{s.icon}</div>
-                  <div className="text-lg font-bold text-white truncate" dir="ltr">{s.value}</div>
-                  <div className="text-xs text-zinc-300 mt-1">{s.label}</div>
-                  <div className="text-[10px] text-zinc-400 mt-0.5">{s.hint}</div>
+                  <div className="truncate text-lg font-bold text-text" dir="ltr">{s.value}</div>
+                  <div className="mt-1 text-xs text-text-secondary">{s.label}</div>
+                  <div className="mt-0.5 text-[10px] text-text-muted">{s.hint}</div>
                 </div>
               ))}
             </div>
@@ -236,10 +222,10 @@ export default function AdminFinancePage() {
                 data.payments.length === 0 ? (
                   <EmptyState icon={<CreditCard size={40} className="text-zinc-600" />} title="پرداختی ثبت نشده است" />
                 ) : (
-                  <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl overflow-x-auto shadow-xl">
-                    <table className="w-full text-xs min-w-[720px]">
+                  <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
+                    <table className="data-table min-w-[720px]">
                       <thead>
-                        <tr className="border-b border-zinc-800 bg-zinc-950/80 text-zinc-400">
+                        <tr>
                           <th className="text-right px-4 py-3.5 font-medium">درخواست</th>
                           <th className="text-right px-4 py-3.5 font-medium">مشتری</th>
                           <th className="text-right px-4 py-3.5 font-medium">مبلغ</th>
@@ -402,9 +388,9 @@ export default function AdminFinancePage() {
             </Tabs>
           </>
         ) : (
-          <EmptyState icon={<DollarSign size={40} className="text-zinc-600" />} title="خطا در دریافت اطلاعات مالی" />
+          <EmptyState icon={<DollarSign size={40} />} title="خطا در دریافت اطلاعات مالی" />
         )}
       </div>
-    </div>
+    </StaffPage>
   );
 }

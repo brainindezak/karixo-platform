@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { ArrowRight, CreditCard, Plus, Trash2, Star, CheckCircle, ShieldCheck, Landmark } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { Input } from "@/components/ui/Input";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { EmptyState } from "@/components/ui/EmptyState";

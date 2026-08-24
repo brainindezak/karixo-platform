@@ -7,22 +7,37 @@
 
 @theme {
   --font-sans: "Vazirmatn", system-ui, -apple-system, sans-serif;
+
   --color-bg: #050507;
-  --color-surface: #0f0f14;
+  --color-surface: #101016;
   --color-surface-hover: #181822;
   --color-surface-active: #232332;
-  --color-border: #1f1f2e;
-  --color-border-light: #2e2e42;
+  --color-surface-elevated: #16161f;
+  --color-surface-muted: #0b0b10;
+  --color-border: #232333;
+  --color-border-light: #323248;
   --color-accent: #2563eb;
   --color-accent-hover: #1d4ed8;
   --color-accent-soft: rgba(37, 99, 235, 0.15);
   --color-success: #10b981;
   --color-warning: #f59e0b;
   --color-danger: #ef4444;
-  --color-text: #ffffff;
+  --color-info: #38bdf8;
+  --color-text: #f7f7f8;
   --color-text-secondary: #a1a1aa;
   --color-text-muted: #71717a;
   --color-text-faint: #52525b;
+  --color-ring: rgba(37, 99, 235, 0.42);
+
+  --radius-control: 0.75rem;
+  --radius-card: 1rem;
+  --radius-panel: 1.25rem;
+
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.035), 0 14px 36px -20px rgba(0, 0, 0, 0.7);
+  --shadow-elevated: 0 1px 0 rgba(255, 255, 255, 0.045), 0 28px 56px -24px rgba(0, 0, 0, 0.75);
+  --shadow-focus: 0 0 0 3px rgba(37, 99, 235, 0.22);
+
+  --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 * {
@@ -43,12 +58,27 @@ body {
   font-family: var(--font-sans);
   background-color: var(--color-bg);
   color: var(--color-text);
+  line-height: 1.7;
+  letter-spacing: 0;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
   min-height: 100vh;
   max-width: 100%;
   width: 100%;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  line-height: 1.35;
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
 }
 
 /* ─── WebKit Scrollbar ─────────────────────────────────────────────────── */
@@ -86,12 +116,6 @@ body {
 }
 
 /* ─── PWA Install Banner: Sticky-Header Offset ───────────────────────────── */
-/* The install banner lives in-flow at the very top of <body> and sticks to
-   the viewport (`sticky top-0`). PWAInstallPrompt publishes its rendered
-   height as `--karixo-pwa-banner-h`; every `.sticky.top-0` header offsets
-   itself by that value so the banner NEVER covers main navigation. When the
-   banner is hidden/unmounted the variable is 0px and behaviour is identical
-   to before. */
 :root {
   --karixo-pwa-banner-h: 0px;
 }
@@ -111,6 +135,77 @@ body {
   line-height: 1.2;
 }
 
+.num-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── Surface / page primitives ─────────────────────────────────────────── */
+.surface-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+.surface-card-hover {
+  transition:
+    border-color 0.2s var(--ease-out-soft),
+    background-color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.2s var(--ease-out-soft);
+}
+
+.surface-card-hover:hover {
+  border-color: var(--color-border-light);
+  background: var(--color-surface-elevated);
+}
+
+.page-gutter {
+  padding-inline: 1rem;
+}
+
+@media (min-width: 640px) {
+  .page-gutter {
+    padding-inline: 1.5rem;
+  }
+}
+
+/* Dense admin tables — keep width on the parent, never the viewport unit */
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.data-table th {
+  text-align: right;
+  padding: 0.7rem 1rem;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  background: var(--color-surface-muted);
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.data-table td {
+  padding: 0.8rem 1rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+  vertical-align: middle;
+}
+
+.data-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--color-surface-hover) 70%, transparent);
+}
+
+/* Native form controls used outside the Input component */
+select:not([multiple]) {
+  appearance: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>");
+  background-repeat: no-repeat;
+  background-position: left 0.75rem center;
+  padding-left: 2.25rem;
+}
+
 /* ─── Keyframe Animations ──────────────────────────────────────────────── */
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(8px); }
@@ -124,12 +219,68 @@ body {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
 }
+@keyframes slide-in-right {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@keyframes slide-in-left {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+@keyframes hero-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+@keyframes hero-particle {
+  0%, 100% { transform: translateY(0); opacity: var(--particle-opacity, 0.25); }
+  50% { transform: translateY(-10px); opacity: calc(var(--particle-opacity, 0.25) * 0.45); }
+}
+@keyframes hero-mesh {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-24px, -12px, 0); }
+}
+@keyframes hero-lines {
+  0%, 100% { opacity: 0.32; }
+  50% { opacity: 0.52; }
+}
+@keyframes hero-wave {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(6px); }
+}
+@keyframes hero-logo {
+  0%, 100% { filter: drop-shadow(0 8px 22px rgba(37, 99, 235, 0.22)); }
+  50% { filter: drop-shadow(0 14px 30px rgba(37, 99, 235, 0.38)); }
+}
 
 .animate-fade-in {
-  animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: fadeIn 0.3s var(--ease-out-soft);
 }
 .animate-pulse-soft {
   animation: pulse-soft 2s ease-in-out infinite;
+}
+.animate-slide-in-right {
+  animation: slide-in-right 0.28s var(--ease-out-soft);
+}
+.animate-slide-in-left {
+  animation: slide-in-left 0.28s var(--ease-out-soft);
+}
+.animate-hero-float {
+  animation: hero-float 7s ease-in-out infinite;
+}
+.animate-hero-particle {
+  animation: hero-particle ease-in-out infinite;
+}
+.animate-hero-mesh {
+  animation: hero-mesh 28s linear infinite alternate;
+}
+.animate-hero-lines {
+  animation: hero-lines 8s ease-in-out infinite;
+}
+.animate-hero-wave {
+  animation: hero-wave 10s ease-in-out infinite;
+}
+.animate-hero-logo {
+  animation: hero-logo 5.5s ease-in-out infinite;
 }
 
 /* ─── Skeleton Loading Shimmer ─────────────────────────────────────────── */
@@ -149,19 +300,20 @@ body {
   from { opacity: 1; transform: translateY(0) scale(1); }
   to { opacity: 0; transform: translateY(-100%) scale(0.95); }
 }
-.toast-enter { animation: toastIn 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
-.toast-exit { animation: toastOut 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.toast-enter { animation: toastIn 0.3s var(--ease-out-soft); }
+.toast-exit { animation: toastOut 0.2s var(--ease-out-soft) forwards; }
 
 /* ─── Card Hover Lift ──────────────────────────────────────────────────── */
 .card-lift {
   transition:
-    transform 0.35s cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 0.3s ease,
-    box-shadow 0.3s ease;
+    transform 0.28s var(--ease-out-soft),
+    border-color 0.22s ease,
+    box-shadow 0.22s ease,
+    background-color 0.22s ease;
 }
 .card-lift:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 16px 40px -12px rgba(37, 99, 235, 0.25);
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px -16px rgba(0, 0, 0, 0.55);
 }
 
 /* ─── CTA Shine ────────────────────────────────────────────────────────── */
@@ -176,11 +328,11 @@ body {
   background: linear-gradient(
     120deg,
     transparent 30%,
-    rgba(255, 255, 255, 0.2) 50%,
+    rgba(255, 255, 255, 0.16) 50%,
     transparent 70%
   );
   transform: translateX(-100%);
-  transition: transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.7s var(--ease-out-soft);
   pointer-events: none;
 }
 .cta-shine:hover::before {

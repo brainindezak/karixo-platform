@@ -6,6 +6,7 @@ import { authHeaders } from "@/components/auth/session";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { ShieldCheck, Award, Clock, Star, CheckCircle, AlertTriangle, Briefcase, TrendingUp, ArrowRight, Sparkles } from "lucide-react";
 import { formatJalaliDate } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
@@ -76,10 +77,13 @@ export default function SpecialistTrustCenter() {
     <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به میز کار</span>
-          </Link>
+          <div className="flex min-w-0 items-center gap-3">
+            <KarixoBrandLink size={28} />
+            <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+              <ArrowRight size={16} />
+              <span>بازگشت به میز کار</span>
+            </Link>
+          </div>
           <div className="flex items-center gap-2 font-bold text-sm text-white">
             <ShieldCheck size={16} className="text-emerald-400" />
             <span>مرکز اعتبار و شفافیت متخصص (Trust Center)</span>

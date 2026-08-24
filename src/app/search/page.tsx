@@ -107,21 +107,21 @@ function SearchContent() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#050507] text-white font-sans">
+    <div className="flex min-h-screen flex-col bg-bg text-text">
       <Navbar />
 
-      <section className="relative border-b border-zinc-800/80 bg-gradient-to-b from-blue-950/20 to-transparent py-14 overflow-hidden">
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
+      <section className="relative overflow-hidden border-b border-border bg-gradient-to-b from-accent/10 to-transparent py-14">
+        <div className="pointer-events-none absolute top-0 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-accent/10 blur-3xl" />
 
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 relative z-10 text-center">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-bold text-blue-400 mb-4">
+        <div className="relative z-10 mx-auto max-w-3xl px-4 text-center sm:px-6">
+          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-accent/20 bg-accent/10 px-3.5 py-1 text-xs font-bold text-accent">
             <Sparkles size={14} />
             <span>جستجوی هوشمند و سراسری کاریکسو</span>
           </div>
 
-          <h1 className="text-3xl sm:text-4xl font-black mb-6 tracking-tight">جستجو در بازار کاریکسو</h1>
+          <h1 className="mb-6 text-3xl font-black tracking-tight sm:text-4xl">جستجو در بازار کاریکسو</h1>
           <div className="relative">
-            <SearchIcon size={20} className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-400" />
+            <SearchIcon size={20} className="absolute top-1/2 right-4 -translate-y-1/2 text-text-muted" />
             <input
               // The sole purpose of /search is the query box, so focusing it
               // on load matches user expectation rather than stealing focus.
@@ -131,29 +131,29 @@ function SearchContent() {
               onChange={(e) => handleChange(e.target.value)}
               placeholder="جستجوی خدمت، نام متخصص، دسته‌بندی یا شهر..."
               aria-label="جستجو"
-              className="w-full bg-zinc-900/80 border border-zinc-800 rounded-2xl pr-12 pl-4 py-4 text-sm text-white placeholder:text-zinc-400 outline-none
-                focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 transition-all backdrop-blur-xl"
+              className="w-full rounded-2xl border border-border bg-surface py-4 pr-12 pl-4 text-sm text-text outline-none
+                placeholder:text-text-muted transition-all focus:border-accent focus:ring-4 focus:ring-accent/10"
             />
           </div>
         </div>
       </section>
 
-      <section className="flex-1 max-w-3xl mx-auto w-full px-4 sm:px-6 py-10">
+      <section className="mx-auto w-full max-w-3xl flex-1 px-4 py-10 sm:px-6">
         {loading ? (
           <div className="space-y-3">
             {Array.from({ length: 5 }).map((_, i) => (
-              <Skeleton key={i} className="h-20 w-full rounded-2xl bg-zinc-900/60" />
+              <Skeleton key={i} className="h-20 w-full rounded-2xl" />
             ))}
           </div>
         ) : results.length === 0 ? (
           <EmptyState
-            icon={<SearchIcon size={40} className="text-zinc-600" />}
+            icon={<SearchIcon size={40} />}
             title={query.length < 2 ? "جستجوی خود را آغاز کنید" : "نتیجه‌ای یافت نشد"}
             description={message || "عبارت دیگری را امتحان کنید یا درخواست خود را ثبت کنید"}
           />
         ) : (
           <>
-            <p className="text-xs text-zinc-400 mb-4">
+            <p className="mb-4 text-xs text-text-muted">
               {total.toLocaleString("fa-IR")} نتیجه در کاریکسو یافت شد
             </p>
             <div className="space-y-2.5">
@@ -162,22 +162,21 @@ function SearchContent() {
                   key={result.id}
                   href={result.href as never}
                   onClick={playClickTick}
-                  className="flex items-center gap-4 bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4
-                    hover:border-blue-500/40 hover:bg-zinc-900 transition-all group card-lift"
+                  className="surface-card surface-card-hover card-lift group flex items-center gap-4 p-4"
                 >
-                  <span className="text-2xl shrink-0">{result.icon}</span>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-sm text-white group-hover:text-blue-400 transition-colors">
+                  <span className="shrink-0 text-2xl">{result.icon}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-text transition-colors group-hover:text-accent">
                         <HighlightMatch text={result.title} query={query} />
                       </span>
                       <Badge variant="default" size="sm">{typeLabels[result.type]}</Badge>
                     </div>
                     {result.subtitle && (
-                      <p className="text-xs text-zinc-400 mt-1">{result.subtitle}</p>
+                      <p className="mt-1 text-xs text-text-muted">{result.subtitle}</p>
                     )}
                   </div>
-                  <ChevronLeft size={18} className="text-zinc-500 shrink-0" />
+                  <ChevronLeft size={18} className="shrink-0 text-text-faint" />
                 </Link>
               ))}
             </div>
@@ -192,7 +191,7 @@ function SearchContent() {
 
 export default function SearchPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#050507]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-bg" />}>
       <SearchContent />
     </Suspense>
   );

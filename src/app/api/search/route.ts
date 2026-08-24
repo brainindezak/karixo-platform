@@ -24,7 +24,7 @@ export interface SearchResult {
  */
 export async function GET(req: NextRequest) {
   // Rate limit: 60 searches per minute per IP
-  const rateLimitResponse = enforceRateLimit(
+  const rateLimitResponse = await enforceRateLimit(
     req,
     "search",
     RATE_LIMITS.search,

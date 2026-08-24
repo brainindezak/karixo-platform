@@ -3,12 +3,17 @@
 import { useState, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, Save, MapPin, Calendar, Paperclip, Trash2, Sparkles, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { Save, Paperclip, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { Textarea } from "@/components/ui/Textarea";
+import { Checkbox } from "@/components/ui/Checkbox";
 import { SearchPicker } from "@/components/ui/SearchPicker";
 import { LocationPicker } from "@/components/ui/LocationPicker";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Alert } from "@/components/ui/Alert";
+import { AppPage } from "@/components/layout/AppPage";
+import { showToast } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { CATEGORIES, getSubcategoriesByCategory } from "@/db/taxonomy";
 import { processImage, uploadImage } from "@/core/utils/image";
@@ -20,6 +25,7 @@ function CreateRequestForm() {
   const [loading, setLoading] = useState(false);
   const [attachments, setAttachments] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [errors, setErrors] = useState<{ title?: string; description?: string }>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const uploadAttachment = async (file: File) => {
@@ -30,13 +36,13 @@ function CreateRequestForm() {
         const processed = await processImage(file, { maxDimension: 1280, quality: 0.82 });
         url = await uploadImage(processed.blob, "requests", authHeaders);
       } else {
-        const form = new FormData();
-        form.append("file", file);
-        form.append("folder", "requests");
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("folder", "requests");
         const res = await fetch("/api/files/upload", {
           method: "POST",
           headers: authHeaders(),
-          body: form,
+          body: formData,
         });
         const data = await res.json();
         if (res.ok && data.success) url = data.data.url;
@@ -94,12 +100,12 @@ function CreateRequestForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.title.trim()) {
-      showToast("error", "عنوان درخواست الزامی است");
-      return;
-    }
-    if (!form.description.trim()) {
-      showToast("error", "توضیحات درخواست الزامی است");
+    const nextErrors: typeof errors = {};
+    if (!form.title.trim()) nextErrors.title = "عنوان درخواست الزامی است";
+    if (!form.description.trim()) nextErrors.description = "توضیحات درخواست الزامی است";
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      showToast("error", nextErrors.title || nextErrors.description || "فرم را کامل کنید");
       return;
     }
     setLoading(true);
@@ -124,8 +130,6 @@ function CreateRequestForm() {
       });
       const data = await res.json();
       if (res.ok) {
-        // The API publishes the request as part of creation, so there is no
-        // second best-effort call that can silently leave it unpublished.
         playEscrowTick();
         showToast("success", "درخواست شما با موفقیت ثبت و در بازار منتشر شد");
         setTimeout(() => router.push("/client/dashboard"), 1000);
@@ -139,242 +143,222 @@ function CreateRequestForm() {
     }
   };
 
+  const steps = [
+    { n: "۱", title: "دسته‌بندی و حوزه خدمت" },
+    { n: "۲", title: "شرح درخواست و جزئیات کار" },
+    { n: "۳", title: "بازه بودجه پیشنهادی" },
+    { n: "۴", title: "استان و شهر محل اجرا" },
+  ];
+
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
-      <ToastContainer />
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/client/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به میز کار</span>
-          </Link>
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
-            <Sparkles size={16} className="text-blue-400" />
-            <span>ثبت سفارش پروژه در کاریکسو</span>
-          </div>
-          <div className="w-16" />
+    <AppPage maxWidth="3xl">
+      <form onSubmit={handleSubmit} className="space-y-6">
+        <PageHeader
+          backHref="/client/dashboard"
+          backLabel="بازگشت به میز کار"
+          title="ثبت سفارش پروژه"
+          description="نیاز خود را شفاف بنویسید تا متخصصان واجد شرایط پیشنهاد دقیق بدهند."
+        />
+
+        <Alert tone="info" title="پرداخت و قرارداد شفاف">
+          روش پرداخت بر اساس نوع خدمت تعیین می‌شود. مبلغ، کارمزد و تسویه در کاریکسو ثبت و قابل پیگیری است.
+        </Alert>
+
+        <div className="hidden gap-2 sm:grid sm:grid-cols-4">
+          {steps.map((step) => (
+            <div key={step.n} className="flex items-center gap-2 rounded-xl border border-border bg-surface-muted px-3 py-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-accent/15 text-[11px] font-bold text-accent">
+                {step.n}
+              </span>
+              <span className="truncate text-[11px] text-text-secondary">{step.title}</span>
+            </div>
+          ))}
         </div>
-      </header>
 
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 flex-1 w-full">
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Trust Banner */}
-          <div className="bg-gradient-to-r from-blue-950/40 via-zinc-900/60 to-blue-950/40 border border-blue-500/20 rounded-3xl p-5 flex items-center gap-4">
-            <div className="w-10 h-10 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0">
-              <ShieldCheck size={20} />
-            </div>
-            <div>
-              <h3 className="font-bold text-sm text-white">پرداخت و قرارداد شفاف</h3>
-              <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
-                روش پرداخت بر اساس نوع خدمت تعیین می‌شود. مبلغ، کارمزد و تسویه در کاریکسو ثبت و قابل پیگیری است.
-              </p>
-            </div>
-          </div>
+        <section className="surface-card space-y-4 p-5 sm:p-6">
+          <h2 className="text-sm font-bold text-text-secondary">۱. دسته‌بندی و حوزه خدمت</h2>
+          <SearchPicker
+            options={categoryOptions}
+            value={form.categoryId}
+            onChange={(opt) =>
+              setForm({
+                ...form,
+                categoryId: opt?.id || "",
+                subcategoryId: "",
+                specialtyId: "",
+              })
+            }
+            placeholder="انتخاب دسته‌بندی اصلی (۲۵ دسته)..."
+            searchPlaceholder="جستجوی دسته‌بندی..."
+            emptyMessage="دسته‌بندی یافت نشد"
+            label="نوع خدمات"
+            required
+          />
 
-          {/* Category Selection */}
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
-            <h2 className="font-bold text-sm text-zinc-300">۱. دسته‌بندی و حوزه خدمت</h2>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <SearchPicker
-              options={categoryOptions}
-              value={form.categoryId}
-              onChange={(opt) =>
-                setForm({
-                  ...form,
-                  categoryId: opt?.id || "",
-                  subcategoryId: "",
-                  specialtyId: "",
-                })
-              }
-              placeholder="انتخاب دسته‌بندی اصلی (۲۵ دسته)..."
-              searchPlaceholder="جستجوی دسته‌بندی..."
-              emptyMessage="دسته‌بندی یافت نشد"
-              label="نوع خدمات"
-              required
+              options={subcategoryOptions}
+              value={form.subcategoryId}
+              onChange={(opt) => setForm({ ...form, subcategoryId: opt?.id || "", specialtyId: "" })}
+              label="زیرشاخه تخصصی"
+              placeholder={form.categoryId ? "انتخاب زیرشاخه" : "ابتدا دسته‌بندی"}
+              searchPlaceholder="جستجوی زیرشاخه..."
+              emptyMessage="زیرشاخه‌ای یافت نشد"
+              disabled={!form.categoryId}
             />
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <SearchPicker
-                options={subcategoryOptions}
-                value={form.subcategoryId}
-                onChange={(opt) =>
-                  setForm({ ...form, subcategoryId: opt?.id || "", specialtyId: "" })
-                }
-                label="زیرشاخه تخصصی"
-                placeholder={form.categoryId ? "انتخاب زیرشاخه" : "ابتدا دسته‌بندی"}
-                searchPlaceholder="جستجوی زیرشاخه..."
-                emptyMessage="زیرشاخه‌ای یافت نشد"
-                disabled={!form.categoryId}
-              />
-              <SearchPicker
-                options={specialtyOptions}
-                value={form.specialtyId}
-                onChange={(opt) => setForm({ ...form, specialtyId: opt?.id || "" })}
-                label="تخصص مورد نظر"
-                placeholder={form.categoryId ? "انتخاب تخصص" : "ابتدا دسته‌بندی"}
-                searchPlaceholder="جستجوی تخصص..."
-                emptyMessage="تخصصی یافت نشد"
-                disabled={!form.categoryId}
-              />
-            </div>
+            <SearchPicker
+              options={specialtyOptions}
+              value={form.specialtyId}
+              onChange={(opt) => setForm({ ...form, specialtyId: opt?.id || "" })}
+              label="تخصص مورد نظر"
+              placeholder={form.categoryId ? "انتخاب تخصص" : "ابتدا دسته‌بندی"}
+              searchPlaceholder="جستجوی تخصص..."
+              emptyMessage="تخصصی یافت نشد"
+              disabled={!form.categoryId}
+            />
           </div>
+        </section>
 
-          {/* Details */}
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
-            <h2 className="font-bold text-sm text-zinc-300">۲. شرح درخواست و جزئیات کار</h2>
+        <section className="surface-card space-y-4 p-5 sm:p-6">
+          <h2 className="text-sm font-bold text-text-secondary">۲. شرح درخواست و جزئیات کار</h2>
+          <Input
+            label="عنوان درخواست"
+            placeholder="مثلا: سرویس و تعمیر پکیج دیواری ایران رادیاتور"
+            value={form.title}
+            onChange={(e) => {
+              setForm({ ...form, title: e.target.value });
+              setErrors((prev) => ({ ...prev, title: undefined }));
+            }}
+            required
+            error={errors.title}
+          />
+          <Textarea
+            label="توضیحات تکمیلی"
+            value={form.description}
+            onChange={(e) => {
+              setForm({ ...form, description: e.target.value });
+              setErrors((prev) => ({ ...prev, description: undefined }));
+            }}
+            rows={4}
+            placeholder="توضیح دهید به چه خدمتی نیاز دارید، چه مواردی باید انجام شود و چه زمان‌بندی مدنظرتان است..."
+            required
+            error={errors.description}
+          />
+        </section>
+
+        <section className="surface-card space-y-4 p-5 sm:p-6">
+          <h2 className="text-sm font-bold text-text-secondary">۳. بازه بودجه پیشنهادی (تومان - اختیاری)</h2>
+          <div className="grid grid-cols-2 gap-3">
             <Input
-              label="عنوان درخواست"
-              placeholder="مثلا: سرویس و تعمیر پکیج دیواری ایران رادیاتور"
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-              required
-              className="bg-zinc-950/60"
+              label="حداقل بودجه"
+              placeholder="۵۰۰,۰۰۰"
+              value={form.budgetMin}
+              onChange={(e) => setForm({ ...form, budgetMin: e.target.value })}
+              type="number"
+              dir="ltr"
             />
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5" htmlFor="client-create-request-page-f1">
-                توضیحات تکمیلی <span className="text-red-400">*</span>
-              </label>
-              <textarea id="client-create-request-page-f1"
-                value={form.description}
-                onChange={(e) => setForm({ ...form, description: e.target.value })}
-                rows={4}
-                placeholder="توضیح دهید به چه خدمتی نیاز دارید، چه مواردی باید انجام شود و چه زمان‌بندی مدنظرتان است..."
-                className="w-full bg-zinc-950/60 border border-zinc-800 rounded-2xl px-4 py-3 text-sm text-white 
-                  placeholder:text-zinc-500 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20
-                  transition-all resize-none"
-                required
-              aria-label="توضیح دهید به چه خدمتی نیاز دارید، چه مواردی باید انجام شود و چه زمان‌بندی مدنظرتان است" />
-            </div>
-          </div>
-
-          {/* Budget */}
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
-            <h2 className="font-bold text-sm text-zinc-300">۳. بازه بودجه پیشنهادی (تومان - اختیاری)</h2>
-            <div className="grid grid-cols-2 gap-3">
-              <Input
-                label="حداقل بودجه"
-                placeholder="۵۰۰,۰۰۰"
-                value={form.budgetMin}
-                onChange={(e) => setForm({ ...form, budgetMin: e.target.value })}
-                type="number"
-                dir="ltr"
-                className="bg-zinc-950/60"
-              />
-              <Input
-                label="حداکثر بودجه"
-                placeholder="۲,۰۰۰,۰۰۰"
-                value={form.budgetMax}
-                onChange={(e) => setForm({ ...form, budgetMax: e.target.value })}
-                type="number"
-                dir="ltr"
-                className="bg-zinc-950/60"
-              />
-            </div>
-          </div>
-
-          {/* Location */}
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
-            <h2 className="font-bold text-sm text-zinc-300">۴. استان و شهر محل اجرا</h2>
-            <LocationPicker
-              provinceSlug={form.provinceId}
-              citySlug={form.cityId}
-              onChange={({ provinceSlug, citySlug }) =>
-                setForm({ ...form, provinceId: provinceSlug, cityId: citySlug })
-              }
+            <Input
+              label="حداکثر بودجه"
+              placeholder="۲,۰۰۰,۰۰۰"
+              value={form.budgetMax}
+              onChange={(e) => setForm({ ...form, budgetMax: e.target.value })}
+              type="number"
+              dir="ltr"
             />
           </div>
+        </section>
 
-          {/* Urgency */}
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5">
-            <label className="flex items-center gap-3 cursor-pointer">
+        <section className="surface-card space-y-4 p-5 sm:p-6">
+          <h2 className="text-sm font-bold text-text-secondary">۴. استان و شهر محل اجرا</h2>
+          <LocationPicker
+            provinceSlug={form.provinceId}
+            citySlug={form.cityId}
+            onChange={({ provinceSlug, citySlug }) =>
+              setForm({ ...form, provinceId: provinceSlug, cityId: citySlug })
+            }
+          />
+        </section>
+
+        <Checkbox
+          label="سفارش فوری (زیر ۲۴ ساعت)"
+          description="سفارش شما با برچسب فوری در اولویت پیشنهادات متخصصان قرار می‌گیرد"
+          checked={form.isUrgent}
+          onChange={(e) => setForm({ ...form, isUrgent: e.target.checked })}
+        />
+
+        <section className="surface-card space-y-4 p-5 sm:p-6">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-text-secondary">تصاویر و فایل‌های پیوست (اختیاری)</h2>
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs font-bold text-accent hover:underline">
+              <Paperclip size={14} />
+              {uploading ? "در حال بارگذاری..." : "افزودن تصویر / مدرک"}
               <input
-                type="checkbox"
-                aria-label="سفارش فوری (زیر ۲۴ ساعت)"
-                checked={form.isUrgent}
-                onChange={(e) => setForm({ ...form, isUrgent: e.target.checked })}
-                className="w-5 h-5 rounded-lg border-zinc-700 bg-zinc-950 text-blue-500 focus:ring-blue-500"
+                ref={fileInputRef}
+                type="file"
+                aria-label="بارگذاری تصویر یا فایل سفارش"
+                accept="image/*,.pdf"
+                className="hidden"
+                disabled={uploading}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void uploadAttachment(file);
+                }}
               />
-              <div>
-                <span className="text-sm font-bold text-white">سفارش فوری (زیر ۲۴ ساعت)</span>
-                <p className="text-xs text-zinc-400 mt-0.5">سفارش شما با برچسب فوری در اولویت پیشنهادات متخصصان قرار می‌گیرد</p>
-              </div>
             </label>
           </div>
-
-          {/* Attachments */}
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-bold text-sm text-zinc-300">تصاویر و فایل‌های پیوست (اختیاری)</h2>
-              <label className="flex items-center gap-1.5 text-xs text-blue-400 cursor-pointer hover:underline font-bold">
-                <Paperclip size={14} />
-                {uploading ? "در حال بارگذاری..." : "افزودن تصویر / مدرک"}
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  aria-label="بارگذاری تصویر یا فایل سفارش"
-                  accept="image/*,.pdf"
-                  className="hidden"
-                  disabled={uploading}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void uploadAttachment(file);
-                  }}
-                />
-              </label>
-            </div>
-            {attachments.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {attachments.map((url) => (
-                  <div key={url} className="relative group bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden">
-                    {url.toLowerCase().endsWith(".pdf") ? (
-                      <a href={url} target="_blank" rel="noreferrer" className="flex flex-col items-center justify-center h-24 gap-1 text-zinc-400 hover:text-white">
-                        <Paperclip size={20} />
-                        <span className="text-[10px]" dir="ltr">فایل سند PDF</span>
-                      </a>
-                    ) : (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={url} alt="پیوست درخواست" className="w-full h-24 object-cover" />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setAttachments((prev) => prev.filter((a) => a !== url))}
-                      aria-label="حذف پیوست"
-                      className="absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-black/80 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+          {attachments.length > 0 && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {attachments.map((url) => (
+                <div key={url} className="group relative overflow-hidden rounded-2xl border border-border bg-surface-muted">
+                  {url.toLowerCase().endsWith(".pdf") ? (
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex h-24 flex-col items-center justify-center gap-1 text-text-muted hover:text-text"
                     >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+                      <Paperclip size={20} />
+                      <span className="text-[10px]" dir="ltr">
+                        فایل سند PDF
+                      </span>
+                    </a>
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={url} alt="پیوست درخواست" className="h-24 w-full object-cover" />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setAttachments((prev) => prev.filter((a) => a !== url))}
+                    aria-label="حذف پیوست"
+                    className="absolute top-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/80 text-white opacity-0 transition-opacity group-hover:opacity-100"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
-          {/* Submit */}
-          <div className="flex gap-3 pt-2">
-            <Button type="submit" size="lg" loading={loading} className="flex-1 cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl py-4 shadow-xl shadow-blue-600/30 text-sm">
-              <Save size={18} className="ml-2" />
-              ثبت و انتشار رایگان پروژه در بازار
+        <div className="flex gap-3 pt-2">
+          <Button type="submit" size="lg" loading={loading} className="cta-shine flex-1">
+            <Save size={18} />
+            ثبت و انتشار رایگان پروژه در بازار
+          </Button>
+          <Link href="/client/dashboard">
+            <Button type="button" variant="outline" size="lg">
+              انصراف
             </Button>
-            <Link href="/client/dashboard">
-              <Button type="button" variant="outline" size="lg" className="rounded-2xl border-zinc-800 text-zinc-300">
-                انصراف
-              </Button>
-            </Link>
-          </div>
-        </form>
-      </main>
-    </div>
+          </Link>
+        </div>
+      </form>
+    </AppPage>
   );
 }
 
 export default function CreateRequestPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-[#050507] flex items-center justify-center text-zinc-400">
-          در حال بارگذاری...
-        </div>
-      }
-    >
+    <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-bg text-text-muted">در حال بارگذاری...</div>}>
       <CreateRequestForm />
     </Suspense>
   );

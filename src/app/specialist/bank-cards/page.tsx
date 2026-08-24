@@ -15,6 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
@@ -172,10 +173,13 @@ export default function SpecialistBankCardsPage() {
 
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/earnings" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به تراکنش‌ها و تسویه</span>
-          </Link>
+          <div className="flex min-w-0 items-center gap-3">
+            <KarixoBrandLink size={28} />
+            <Link href="/specialist/earnings" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+              <ArrowRight size={16} />
+              <span>بازگشت به تراکنش‌ها و تسویه</span>
+            </Link>
+          </div>
           <div className="flex items-center gap-2 font-bold text-sm text-white">
             <Landmark size={16} className="text-emerald-400" />
             <span>مدیریت حساب‌ها و کارت‌های بانکی تسویه</span>

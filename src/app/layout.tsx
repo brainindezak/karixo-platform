@@ -152,6 +152,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         />
       </head>
       <body className="min-h-screen bg-bg text-text antialiased font-sans">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:right-3 focus:z-[200] focus:rounded-xl focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-white"
+        >
+          پرش به محتوای اصلی
+        </a>
         {/* In-flow at the very top so `position: sticky` works and the banner
             pushes content down instead of covering it. */}
         <PWAInstallPrompt />

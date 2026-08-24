@@ -48,46 +48,46 @@ export default function ServicesListPage() {
   const totalSpecialtiesCount = ALL_SPECIALTIES.length;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#050507] text-white">
+    <div className="flex min-h-screen flex-col bg-bg text-text">
       <Navbar />
 
       {/* Hero Header Section */}
-      <section className="relative border-b border-zinc-800/80 bg-gradient-to-b from-blue-950/20 via-[#050507] to-transparent py-14 overflow-hidden">
-        <div className="absolute top-0 right-1/4 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-1/4 w-80 h-80 bg-cyan-600/10 rounded-full blur-3xl pointer-events-none" />
+      <section className="relative overflow-hidden border-b border-border bg-gradient-to-b from-accent/10 to-transparent py-14">
+        <div className="pointer-events-none absolute top-0 right-1/4 h-96 w-96 rounded-full bg-accent/10 blur-3xl" />
+        <div className="pointer-events-none absolute bottom-0 left-1/4 h-80 w-80 rounded-full bg-info/10 blur-3xl" />
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 relative z-10">
-          <nav aria-label="breadcrumb" className="flex items-center gap-2 text-xs text-zinc-400 mb-5 font-medium">
-            <Link href="/" className="hover:text-white transition-colors">خانه</Link>
+          <nav aria-label="breadcrumb" className="mb-5 flex items-center gap-2 text-xs font-medium text-text-muted">
+            <Link href="/" className="transition-colors hover:text-text">خانه</Link>
             <span>/</span>
-            <span className="text-blue-400 font-bold">دسته‌بندی جامع خدمات</span>
+            <span className="font-bold text-accent">دسته‌بندی جامع خدمات</span>
           </nav>
 
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-bold text-blue-400 mb-4">
+          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-accent/20 bg-accent/10 px-3 py-1 text-xs font-bold text-accent">
             <Layers size={14} />
             <span>پوشش کامل ۲۵ دسته‌بندی و بیش از {totalSpecialtiesCount.toLocaleString("fa-IR")} تخصص</span>
           </div>
 
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
             <div>
-              <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-white mb-3">
-                دایرکتوری خدمات <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-white">کاریکسو</span>
+              <h1 className="mb-3 text-3xl font-black tracking-tight text-text sm:text-5xl">
+                دایرکتوری خدمات <span className="text-accent">کاریکسو</span>
               </h1>
-              <p className="text-sm sm:text-base text-zinc-400 max-w-2xl leading-relaxed">
+              <p className="max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-base">
                 تمام خدمات تخصصی مورد نیاز برای ساختمان، تاسیسات، خودرو، دیجیتال، زیبایی، آموزش و امور حقوقی با قرارداد شفاف و پرداخت قابل پیگیری.
               </p>
             </div>
 
             {/* Quick Stats Pill */}
-            <div className="flex items-center gap-3 bg-zinc-900/80 border border-zinc-800/80 rounded-2xl px-5 py-3 shrink-0">
+            <div className="flex shrink-0 items-center gap-3 rounded-2xl border border-border bg-surface px-5 py-3">
               <div className="text-right">
-                <div className="text-xl font-black text-white">{CATEGORIES.length.toLocaleString("fa-IR")}</div>
-                <div className="text-[11px] text-zinc-400">دسته‌بندی فعال</div>
+                <div className="num-tabular text-xl font-black text-text">{CATEGORIES.length.toLocaleString("fa-IR")}</div>
+                <div className="text-[11px] text-text-muted">دسته‌بندی فعال</div>
               </div>
-              <div className="h-8 w-px bg-zinc-800" />
+              <div className="h-8 w-px bg-border" />
               <div className="text-right">
-                <div className="text-xl font-black text-blue-400">{totalSpecialtiesCount.toLocaleString("fa-IR")}</div>
-                <div className="text-[11px] text-zinc-400">زیرخدمت تخصصی</div>
+                <div className="num-tabular text-xl font-black text-accent">{totalSpecialtiesCount.toLocaleString("fa-IR")}</div>
+                <div className="text-[11px] text-text-muted">زیرخدمت تخصصی</div>
               </div>
             </div>
           </div>
@@ -123,8 +123,8 @@ export default function ServicesListPage() {
               }}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                 selectedCategorySlug === "all"
-                  ? "bg-blue-600 text-white shadow-lg shadow-blue-600/20"
-                  : "bg-zinc-900/80 border border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700"
+                  ? "bg-accent text-white shadow-lg shadow-accent/20"
+                  : "border border-border bg-surface text-text-muted hover:border-border-light hover:text-text"
               }`}
             >
               همه دسته‌ها ({CATEGORIES.length.toLocaleString("fa-IR")})
@@ -153,10 +153,10 @@ export default function ServicesListPage() {
       {/* Main Categories Grid */}
       <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 py-10 space-y-8">
         {filteredCategories.length === 0 ? (
-          <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-3xl p-12 text-center">
-            <Search size={40} className="mx-auto text-zinc-600 mb-3" />
-            <h3 className="font-bold text-base text-white mb-1">خدمتی با این مشخصات یافت نشد</h3>
-            <p className="text-xs text-zinc-400 max-w-md mx-auto mb-4">
+          <div className="surface-card p-12 text-center">
+            <Search size={40} className="mx-auto mb-3 text-text-faint" />
+            <h3 className="mb-1 text-base font-bold text-text">خدمتی با این مشخصات یافت نشد</h3>
+            <p className="mx-auto mb-4 max-w-md text-xs text-text-muted">
               عبارت جستجو را تغییر دهید یا مستقیماً از طریق دستیار هوشمند کاریکسو سفارش خود را ثبت کنید.
             </p>
             <button
@@ -164,7 +164,7 @@ export default function ServicesListPage() {
                 setSearchQuery("");
                 setSelectedCategorySlug("all");
               }}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded-xl text-xs font-bold text-white transition-colors cursor-pointer"
+              className="cursor-pointer rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-accent-hover"
             >
               مشاهده تمام خدمات
             </button>
@@ -176,23 +176,23 @@ export default function ServicesListPage() {
               return (
                 <div
                   key={cat.slug}
-                  className="bg-zinc-900/50 border border-zinc-800/80 hover:border-blue-500/40 rounded-3xl p-6 transition-all duration-300 flex flex-col justify-between"
+                  className="surface-card surface-card-hover flex flex-col justify-between p-6"
                 >
                   <div>
                     {/* Header */}
-                    <div className="flex items-center justify-between mb-4 pb-4 border-b border-zinc-800/60">
+                    <div className="mb-4 flex items-center justify-between border-b border-border pb-4">
                       <div className="flex items-center gap-3.5">
-                        <div className="w-12 h-12 rounded-2xl bg-zinc-950 border border-zinc-800 flex items-center justify-center text-2xl shrink-0 shadow-inner">
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-border bg-surface-muted text-2xl">
                           {cat.icon}
                         </div>
                         <div>
                           <div className="flex items-center gap-2">
-                            <h2 className="font-bold text-base text-white">{cat.name}</h2>
+                            <h2 className="text-base font-bold text-text">{cat.name}</h2>
                             {cat.nameEn && (
-                              <span className="text-[10px] text-zinc-400 hidden sm:inline">{cat.nameEn}</span>
+                              <span className="hidden text-[10px] text-text-muted sm:inline">{cat.nameEn}</span>
                             )}
                           </div>
-                          <p className="text-xs text-zinc-400 mt-0.5">
+                          <p className="mt-0.5 text-xs text-text-muted">
                             {cat.subcategories.length} زیرشاخه • {allSpecialtiesInCat.length} تخصص فعال
                           </p>
                         </div>
@@ -201,7 +201,7 @@ export default function ServicesListPage() {
                       <Link
                         href={`/services/${cat.slug}`}
                         onClick={playClickTick}
-                        className="text-xs font-bold text-blue-400 hover:text-blue-300 flex items-center gap-1 bg-blue-500/10 hover:bg-blue-500/20 px-3 py-1.5 rounded-xl border border-blue-500/20 transition-all shrink-0"
+                        className="flex shrink-0 items-center gap-1 rounded-xl border border-accent/20 bg-accent/10 px-3 py-1.5 text-xs font-bold text-accent transition-all hover:bg-accent/20"
                       >
                         <span>صفحه دسته</span>
                         <ChevronLeft size={14} />
@@ -211,10 +211,10 @@ export default function ServicesListPage() {
                     {/* Subcategories list & specialties */}
                     <div className="space-y-3.5 mb-4">
                       {cat.subcategories.map((sub) => (
-                        <div key={sub.slug} className="bg-zinc-950/40 rounded-2xl p-3.5 border border-zinc-800/50">
-                          <div className="text-xs font-bold text-zinc-300 mb-2 flex items-center justify-between">
+                        <div key={sub.slug} className="rounded-2xl border border-border bg-surface-muted p-3.5">
+                          <div className="mb-2 flex items-center justify-between text-xs font-bold text-text-secondary">
                             <span>{sub.name}</span>
-                            <span className="text-[10px] text-zinc-400">{sub.specialties.length} تخصص</span>
+                            <span className="text-[10px] text-text-muted">{sub.specialties.length} تخصص</span>
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {sub.specialties.slice(0, 6).map((sp) => (
@@ -222,7 +222,7 @@ export default function ServicesListPage() {
                                 key={sp.slug}
                                 href={`/client/create-request?category=${cat.slug}&subcategory=${sub.slug}&service=${encodeURIComponent(sp.name)}`}
                                 onClick={playClickTick}
-                                className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px] text-zinc-300 hover:text-white hover:border-blue-500/40 hover:bg-blue-500/10 transition-all truncate"
+                                className="truncate rounded-lg border border-border bg-surface px-2.5 py-1 text-[11px] text-text-secondary transition-all hover:border-accent/40 hover:bg-accent/10 hover:text-text"
                                 title={sp.name}
                               >
                                 {sp.name}
@@ -231,7 +231,7 @@ export default function ServicesListPage() {
                             {sub.specialties.length > 6 && (
                               <Link
                                 href={`/services/${cat.slug}`}
-                                className="px-2 py-1 rounded-lg bg-zinc-900/60 text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
+                                className="rounded-lg bg-surface px-2 py-1 text-[10px] text-accent transition-colors hover:text-accent-hover"
                               >
                                 +{sub.specialties.length - 6} مورد دیگر
                               </Link>
@@ -243,15 +243,15 @@ export default function ServicesListPage() {
                   </div>
 
                   {/* Card bottom CTA */}
-                  <div className="pt-3 border-t border-zinc-800/60 flex items-center justify-between text-xs">
-                    <span className="text-emerald-400 flex items-center gap-1 text-[11px]">
+                  <div className="flex items-center justify-between border-t border-border pt-3 text-xs">
+                    <span className="flex items-center gap-1 text-[11px] text-success">
                       <ShieldCheck size={13} />
                       پرداخت محافظت‌شده و قابل پیگیری
                     </span>
                     <Link
-                      href={`/client/create-request?category=${cat.slug}`}
+                      href={`/clientslug}`}
                       onClick={playClickTick}
-                      className="font-bold text-blue-400 hover:text-blue-300 flex items-center gap-1 transition-colors"
+                      className="flex items-center gap-1 font-bold text-accent transition-colors hover:text-accent-hover"
                     >
                       <span>ثبت سفارش در این دسته</span>
                       <ArrowLeft size={13} />
@@ -264,14 +264,14 @@ export default function ServicesListPage() {
         )}
 
         {/* Guaranteed Trust Banner */}
-        <section className="bg-gradient-to-r from-blue-950/30 via-zinc-900/60 to-blue-950/30 border border-blue-500/20 rounded-3xl p-6 sm:p-8 text-center sm:text-right flex flex-col sm:flex-row items-center justify-between gap-6">
+        <section className="flex flex-col items-center justify-between gap-6 rounded-2xl border border-accent/20 bg-accent/5 p-6 text-center sm:flex-row sm:p-8 sm:text-right">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-xs font-bold text-emerald-400">
+            <div className="inline-flex items-center gap-2 rounded-full border border-success/20 bg-success/10 px-3 py-1 text-xs font-bold text-success">
               <CheckCircle2 size={13} />
               <span>استاندارد کیفیت و شفافیت کاریکسو</span>
             </div>
-            <h3 className="text-xl font-bold text-white">خدمت مورد نظر خود را پیدا نکردید؟</h3>
-            <p className="text-xs sm:text-sm text-zinc-400 max-w-xl leading-relaxed">
+            <h3 className="text-xl font-bold text-text">خدمت مورد نظر خود را پیدا نکردید؟</h3>
+            <p className="max-w-xl text-xs leading-relaxed text-text-muted sm:text-sm">
               با استفاده از ایجنت هوشمند کاریکسو یا فرم ثبت سفارش باز، نیاز خود را به زبان ساده بنویسید تا متخصصین تاییدشده سریعاً برای شما پیشنهاد ارسال کنند.
             </p>
           </div>

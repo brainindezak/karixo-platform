@@ -57,7 +57,6 @@ export async function POST(req: NextRequest) {
           isActive: true,
           isVerified: true,
         },
-        token,
         redirectPath: account.redirectPath,
       },
     });

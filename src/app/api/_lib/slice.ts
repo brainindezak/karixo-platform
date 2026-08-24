@@ -25,6 +25,7 @@ import {
 import { getCaller, type Caller } from "./session";
 import { isContactUnlocked } from "@/core/finance/contactUnlock";
 import { getContractByRequest } from "@/services/finance/contract-service";
+import { isAccountUsable, isStaffRole } from "@/core/security/accountStatus";
 
 // Second join onto users for the request owner (customer) display name.
 const clientUsers = alias(users, "client_users");
@@ -55,7 +56,7 @@ export async function requireCallerUser(
   }
 
   const [user] = await db.select().from(users).where(eq(users.id, caller.id)).limit(1);
-  if (!user) {
+  if (!user || !isAccountUsable(user)) {
     return {
       ok: false,
       res: NextResponse.json(

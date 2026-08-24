@@ -22,8 +22,10 @@ import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
-import { formatJalaliDate, formatRelativeTime, formatToman } from "@/core/utils/jalali";
+import { showToast } from "@/components/ui/Toast";
+import { AppPage } from "@/components/layout/AppPage";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
 import { authHeaders } from "@/components/auth/session";
 import { playClickTick } from "@/core/sound/soundEngine";
 
@@ -118,35 +120,29 @@ export default function SpecialistOffersPage() {
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col">
-      <ToastContainer />
-      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/specialist/dashboard" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>بازگشت به میز کار</span>
-          </Link>
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
-            <Send size={15} className="text-blue-400" />
-            <span>پیشنهادهای ارسالی من</span>
-          </div>
-          <Link href="/specialist/opportunities">
-            <Button size="sm" variant="outline" className="text-xs border-zinc-800">فرصت‌های جدید</Button>
-          </Link>
-        </div>
-      </header>
+    <AppPage maxWidth="4xl">
+      <div className="space-y-6">
+        <PageHeader
+          backHref="/specialist/dashboard"
+          backLabel="بازگشت به میز کار"
+          title="پیشنهادهای ارسالی من"
+          actions={
+            <Link href="/specialist/opportunities">
+              <Button size="sm" variant="outline">فرصت‌های جدید</Button>
+            </Link>
+          }
+        />
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
-            { label: "کل پیشنهادها", value: offers.length.toLocaleString("fa-IR"), color: "text-blue-400" },
-            { label: "در انتظار بررسی", value: offers.filter((o) => o.status === "pending").length.toLocaleString("fa-IR"), color: "text-amber-400" },
-            { label: "پذیرفته شده", value: offers.filter((o) => o.status === "accepted").length.toLocaleString("fa-IR"), color: "text-emerald-400" },
-            { label: "ارزش موفق", value: formatToman(totalValue), color: "text-emerald-400" },
+            { label: "کل پیشنهادها", value: offers.length.toLocaleString("fa-IR"), color: "text-accent" },
+            { label: "در انتظار بررسی", value: offers.filter((o) => o.status === "pending").length.toLocaleString("fa-IR"), color: "text-warning" },
+            { label: "پذیرفته شده", value: offers.filter((o) => o.status === "accepted").length.toLocaleString("fa-IR"), color: "text-success" },
+            { label: "ارزش موفق", value: formatToman(totalValue), color: "text-success" },
           ].map((stat) => (
-            <div key={stat.label} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 card-lift">
-              <div className={`text-base font-bold ${stat.color}`}>{stat.value}</div>
-              <div className="text-[10px] text-zinc-400 mt-0.5">{stat.label}</div>
+            <div key={stat.label} className="surface-card p-4">
+              <div className={`num-tabular text-base font-bold ${stat.color}`}>{stat.value}</div>
+              <div className="mt-0.5 text-[10px] text-text-muted">{stat.label}</div>
             </div>
           ))}
         </div>
@@ -168,9 +164,9 @@ export default function SpecialistOffersPage() {
             </div>
           ) : filtered.length === 0 ? (
             <div className="pt-4">
-              <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
+              <div className="surface-card">
                 <EmptyState
-                  icon={<Send size={36} className="text-zinc-600" />}
+                  icon={<Send size={32} />}
                   title="پیشنهادی در این وضعیت یافت نشد"
                   description="از بخش فرصت‌ها برای درخواست‌های جدید پیشنهاد ارسال کنید."
                   action={
@@ -188,7 +184,7 @@ export default function SpecialistOffersPage() {
                 return (
                   <div
                     key={offer.id}
-                    className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-5 hover:border-blue-500/40 transition-all card-lift"
+                    className="surface-card surface-card-hover card-lift p-5"
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex-1 min-w-0">
@@ -243,7 +239,7 @@ export default function SpecialistOffersPage() {
             </div>
           )}
         </Tabs>
-      </main>
+      </div>
 
       <ConfirmDialog
         open={cancelTarget !== null}
@@ -259,6 +255,6 @@ export default function SpecialistOffersPage() {
         confirmText="بله، لغو شود"
         variant="danger"
       />
-    </div>
+    </AppPage>
   );
 }

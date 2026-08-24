@@ -29,6 +29,7 @@ const csp = [
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
   "connect-src 'self' https://cloudflareinsights.com https://static.cloudflareinsights.com",
+  "frame-src 'self' https://app.netlify.com",
   "media-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",

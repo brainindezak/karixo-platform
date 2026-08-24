@@ -21,6 +21,7 @@ const MARKETING_FILES = [
   "src/app/faq/layout.tsx",
   "src/app/opengraph-image.tsx",
   "src/app/twitter-image.tsx",
+  "src/core/og/brandShareImage.tsx",
   "src/components/landing/EscrowInteractivePipeline.tsx",
   "src/components/landing/ProcessTimeline.tsx",
   "src/components/landing/LandoMarquee.tsx",

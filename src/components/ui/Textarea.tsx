@@ -14,17 +14,20 @@ const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
     return (
       <div className="w-full">
         {label && (
-          <label htmlFor={labelId} className="block text-sm font-medium text-text-secondary mb-1.5">
+          <label htmlFor={labelId} className="mb-1.5 block text-sm font-medium text-text-secondary">
             {label}
-            {props.required && <span className="text-danger mr-1">*</span>}
+            {props.required && <span className="mr-1 text-danger">*</span>}
           </label>
         )}
         <textarea
           ref={ref}
           id={label ? labelId : undefined}
-          dir="auto"
-          className={`w-full bg-surface border rounded-xl px-4 py-3 text-sm text-text
-            placeholder:text-text-faint transition-all duration-200 outline-none resize-none
+          dir={props.dir ?? "auto"}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${labelId}-error` : hint ? `${labelId}-hint` : undefined}
+          className={`w-full resize-none rounded-xl border bg-surface px-4 py-3 text-sm leading-relaxed text-text
+            placeholder:text-text-faint outline-none transition-all duration-200
+            disabled:cursor-not-allowed disabled:opacity-55
             ${
               error
                 ? "border-danger focus:ring-2 focus:ring-danger/20"
@@ -33,8 +36,16 @@ const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
             ${className}`}
           {...props}
         />
-        {error && <p className="mt-1.5 text-xs text-danger">{error}</p>}
-        {hint && !error && <p className="mt-1.5 text-xs text-text-muted">{hint}</p>}
+        {error && (
+          <p id={`${labelId}-error`} className="mt-1.5 text-xs text-danger" role="alert">
+            {error}
+          </p>
+        )}
+        {hint && !error && (
+          <p id={`${labelId}-hint`} className="mt-1.5 text-xs text-text-muted">
+            {hint}
+          </p>
+        )}
       </div>
     );
   }

@@ -15,6 +15,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
 import { Modal } from "@/components/ui/Modal";
@@ -165,10 +166,13 @@ export default function SupportPage() {
 
       <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>صفحه اصلی</span>
-          </Link>
+          <div className="flex min-w-0 items-center gap-3">
+            <KarixoBrandLink size={28} />
+            <Link href="/" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
+              <ArrowRight size={16} />
+              <span>صفحه اصلی</span>
+            </Link>
+          </div>
           <div className="flex items-center gap-2 font-bold text-sm text-white">
             <MessageCircle size={16} className="text-blue-400" />
             <span>مرکز پشتیبانی ۲۴ ساعته کاریکسو</span>

@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useRef, useEffect, Suspense } from "react";
+import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Phone, ArrowLeft, KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { OtpInput } from "@/components/ui/OtpInput";
 import { showToast } from "@/components/ui/Toast";
 import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
@@ -25,10 +26,10 @@ function LoginForm() {
   const [step, setStep] = useState<"phone" | "otp">("phone");
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
+  const [phoneError, setPhoneError] = useState("");
+  const [otpError, setOtpError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [timer, setTimer] = useState(0);
-
-  const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   useEffect(() => {
     if (timer > 0) {
@@ -40,16 +41,15 @@ function LoginForm() {
     }
   }, [timer]);
 
-  const handleRequestOtp = async () => {
-    const cleaned = phone.replace(/[\s\-()]+/g, "");
+  const cleanedPhone = phone.replace(/[\s\-()]+/g, "");
 
-    if (!/^09\d{9}$/.test(cleaned)) {
-      showToast(
-        "error",
-        "شماره موبایل معتبر نیست. مثال: ۰۹۱۲۳۴۵۶۷۸۹"
-      );
+  const handleRequestOtp = async () => {
+    if (!/^09\d{9}$/.test(cleanedPhone)) {
+      setPhoneError("شماره موبایل معتبر نیست. مثال: ۰۹۱۲۳۴۵۶۷۸۹");
+      showToast("error", "شماره موبایل معتبر نیست. مثال: ۰۹۱۲۳۴۵۶۷۸۹");
       return;
     }
+    setPhoneError("");
 
     setLoading(true);
 
@@ -60,7 +60,7 @@ function LoginForm() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          phone: cleaned,
+          phone: cleanedPhone,
           register: false,
         }),
       });
@@ -70,133 +70,67 @@ function LoginForm() {
       if (res.ok) {
         setStep("otp");
         setTimer(120);
+        setOtpError(false);
 
         showToast("success", "کد تأیید ارسال شد");
 
-        // Auto-fill only when the backend explicitly provides a dev OTP.
-        // This does not render any development UI.
         if (data._dev_otp) {
-          setOtp(data._dev_otp.split(""));
+          setOtp(String(data._dev_otp).split(""));
         }
-
-        setTimeout(() => {
-          otpRefs.current[0]?.focus();
-        }, 100);
       } else {
-        showToast(
-          "error",
-          data.message || "خطا در ارسال کد"
-        );
+        showToast("error", data.message || "خطا در ارسال کد");
       }
     } catch {
-      showToast(
-        "error",
-        "خطا در ارتباط با سرور"
-      );
+      showToast("error", "خطا در ارتباط با سرور");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleOtpChange = (
-    index: number,
-    value: string
-  ) => {
-    if (!/^\d*$/.test(value)) return;
-
-    const newOtp = [...otp];
-
-    newOtp[index] = value.slice(-1);
-
-    setOtp(newOtp);
-
-    // Auto-advance
-    if (value && index < 5) {
-      otpRefs.current[index + 1]?.focus();
-    }
-
-    // Auto-submit
-    if (
-      newOtp.every((d) => d) &&
-      newOtp.join("").length === 6
-    ) {
-      handleVerifyOtp(newOtp.join(""));
-    }
-  };
-
-  const handleKeyDown = (
-    index: number,
-    e: React.KeyboardEvent
-  ) => {
-    if (
-      e.key === "Backspace" &&
-      !otp[index] &&
-      index > 0
-    ) {
-      otpRefs.current[index - 1]?.focus();
-    }
-  };
-
-  const handleVerifyOtp = async (
-    code?: string
-  ) => {
+  const handleVerifyOtp = async (code?: string) => {
     const finalCode = code || otp.join("");
 
     if (finalCode.length !== 6) {
-      showToast(
-        "error",
-        "کد تأیید ۶ رقمی را وارد کنید"
-      );
+      setOtpError(true);
+      showToast("error", "کد تأیید ۶ رقمی را وارد کنید");
       return;
     }
 
     setLoading(true);
+    setOtpError(false);
 
     try {
-      const cleaned = phone.replace(
-        /[\s\-()]+/g,
-        ""
-      );
-
-      const res = await fetch(
-        "/api/auth/otp/verify",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            phone: cleaned,
-            code: finalCode,
-          }),
-        }
-      );
+      const res = await fetch("/api/auth/otp/verify", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          phone: cleanedPhone,
+          code: finalCode,
+        }),
+      });
 
       const data = await res.json();
 
+      if (data.error === "REGISTRATION_REQUIRED") {
+        showToast("error", data.message || "ابتدا ثبت‌نام کنید");
+        router.push(`/register?phone=${encodeURIComponent(cleanedPhone)}`);
+        return;
+      }
+
       if (res.ok && data.data?.user) {
-        // Session is an HttpOnly cookie — the raw token is never stored
-        // client-side. We only persist the user profile for UI display.
-        localStorage.setItem(
-          "karixo_user",
-          JSON.stringify(data.data.user)
-        );
+        localStorage.setItem("karixo_user", JSON.stringify(data.data.user));
 
         broadcastAuthChange();
 
-        showToast(
-          "success",
-          "خوش آمدید!"
-        );
+        showToast("success", "خوش آمدید!");
 
         const role = data.data.user.role;
 
         if (nextUrl) {
           router.push(nextUrl as never);
-        } else if (
-          role === "admin" ||
-          role === "super_admin"
-        ) {
+        } else if (role === "admin" || role === "super_admin") {
           router.push("/admin/dashboard");
         } else if (role === "specialist") {
           router.push("/specialist/dashboard");
@@ -204,45 +138,31 @@ function LoginForm() {
           router.push("/client/dashboard");
         }
       } else {
-        showToast(
-          "error",
-          data.message ||
-            "کد تأیید نامعتبر است"
-        );
+        setOtpError(true);
+        showToast("error", data.message || "کد تأیید نامعتبر است");
       }
     } catch {
-      showToast(
-        "error",
-        "خطا در ارتباط با سرور"
-      );
+      showToast("error", "خطا در ارتباط با سرور");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen w-full min-w-0 max-w-full flex">
-      {/* Single, continuous background for the whole screen */}
+    <div className="flex min-h-screen w-full min-w-0 max-w-full">
       <LoginPageBackground />
 
-      {/* Right desktop / brand hero */}
       <LoginHeroPanel />
 
-      {/* Left desktop / full-width mobile login form */}
-      <div className="relative z-10 flex-1 flex items-center justify-center p-6 sm:p-12">
-        <div className="w-full max-w-md">
-
-          {/* Mobile logo */}
-          <div className="lg:hidden flex justify-center mb-10">
+      <div className="relative z-10 flex flex-1 items-center justify-center p-6 sm:p-12">
+        <div className="w-full max-w-md rounded-2xl border border-border/70 bg-bg/70 p-6 shadow-elevated backdrop-blur-md sm:p-8 lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none lg:backdrop-blur-none">
+          <div className="mb-10 flex justify-center lg:hidden">
             <KarixoLogo size={48} />
           </div>
 
-          {/* Header */}
           <div className="mb-8">
-            <h2 className="text-2xl font-bold mb-2">
-              {step === "phone"
-                ? "ورود به حساب"
-                : "تأیید کد"}
+            <h2 className="mb-2 text-2xl font-bold">
+              {step === "phone" ? "ورود به حساب" : "تأیید کد"}
             </h2>
 
             <p className="text-sm text-text-secondary">
@@ -252,143 +172,95 @@ function LoginForm() {
             </p>
           </div>
 
-          {/* Phone step */}
           {step === "phone" ? (
             <div className="space-y-4">
               <Input
                 label="شماره موبایل"
                 placeholder="۰۹۱۲۳۴۵۶۷۸۹"
                 value={phone}
-                onChange={(e) =>
-                  setPhone(e.target.value)
-                }
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  if (phoneError) setPhoneError("");
+                }}
                 icon={<Phone size={18} />}
                 type="tel"
                 dir="ltr"
                 required
+                error={phoneError}
+                hint="شماره باید با ۰۹ شروع شود"
               />
 
-              <Button
-                className="w-full"
-                size="lg"
-                onClick={handleRequestOtp}
-                loading={loading}
-              >
+              <Button className="w-full" size="lg" onClick={handleRequestOtp} loading={loading}>
                 دریافت کد تأیید
-                <ArrowLeft
-                  size={18}
-                  className="mr-1"
-                />
+                <ArrowLeft size={18} className="mr-1" />
               </Button>
             </div>
           ) : (
-            /* OTP step */
             <div className="space-y-6">
+              <OtpInput
+                value={otp}
+                onChange={(next) => {
+                  setOtp(next);
+                  setOtpError(false);
+                }}
+                onComplete={(code) => handleVerifyOtp(code)}
+                disabled={loading}
+                error={otpError}
+              />
+              {otpError && (
+                <p className="text-center text-xs text-danger" role="alert">
+                  کد وارد شده نامعتبر است
+                </p>
+              )}
 
-              {/* OTP inputs */}
-              <div
-                className="flex justify-center gap-2"
-                dir="ltr"
-              >
-                {otp.map((digit, i) => (
-                  <input
-                    key={i}
-                    ref={(el) => {
-                      otpRefs.current[i] = el;
-                    }}
-                    value={digit}
-                    onChange={(e) =>
-                      handleOtpChange(
-                        i,
-                        e.target.value
-                      )
-                    }
-                    onKeyDown={(e) =>
-                      handleKeyDown(i, e)
-                    }
-                    maxLength={1}
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    aria-label={`رقم ${
-                      i + 1
-                    } کد تأیید`}
-                    className="w-12 h-14 bg-surface border border-border rounded-2xl text-center text-xl
-                      font-bold text-text outline-none focus:border-accent focus:ring-2 focus:ring-accent/20
-                      transition-all"
-                  />
-                ))}
-              </div>
-
-              {/* Verify */}
               <Button
                 className="w-full"
                 size="lg"
-                onClick={() =>
-                  handleVerifyOtp()
-                }
+                onClick={() => handleVerifyOtp()}
                 loading={loading}
-                disabled={otp.some(
-                  (d) => !d
-                )}
+                disabled={otp.some((d) => !d)}
               >
                 تأیید و ورود
-                <KeyRound
-                  size={18}
-                  className="mr-1"
-                />
+                <KeyRound size={18} className="mr-1" />
               </Button>
 
-              {/* Resend timer */}
               <div className="text-center">
                 {timer > 0 ? (
-                  <p className="text-sm text-text-muted">
+                  <p className="num-tabular text-sm text-text-muted">
                     ارسال مجدد کد تا{" "}
-                    {Math.floor(
-                      timer / 60
-                    ).toLocaleString("fa-IR")}
-                    :
-                    {(timer % 60).toLocaleString(
-                      "fa-IR",
-                      {
-                        minimumIntegerDigits: 2,
-                      }
-                    )}
+                    {Math.floor(timer / 60).toLocaleString("fa-IR")}:
+                    {(timer % 60).toLocaleString("fa-IR", {
+                      minimumIntegerDigits: 2,
+                    })}
                   </p>
                 ) : (
-                  <button
-                    onClick={handleRequestOtp}
-                    className="text-sm text-accent hover:underline"
-                  >
+                  <button onClick={handleRequestOtp} className="text-sm text-accent hover:underline">
                     ارسال مجدد کد
                   </button>
                 )}
               </div>
 
-              {/* Change phone */}
               <button
-                onClick={() =>
-                  setStep("phone")
-                }
-                className="w-full text-sm text-text-secondary hover:text-text transition-colors"
+                onClick={() => {
+                  setStep("phone");
+                  setOtp(["", "", "", "", "", ""]);
+                  setOtpError(false);
+                }}
+                className="w-full text-sm text-text-secondary transition-colors hover:text-text"
               >
                 اصلاح شماره موبایل
               </button>
             </div>
           )}
 
-          {/* Register link */}
-          <div className="mt-8 pt-8 border-t border-border text-center">
+          <div className="mt-8 border-t border-border pt-8 text-center">
             <p className="text-sm text-text-muted">
               حساب کاربری ندارید؟{" "}
-              <Link
-                href="/register"
-                className="text-accent hover:underline font-medium"
-              >
+              <Link href="/register" className="font-medium text-accent hover:underline">
                 ثبت‌نام کنید
               </Link>
             </p>
           </div>
-
         </div>
       </div>
     </div>
@@ -397,11 +269,7 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-bg" />
-      }
-    >
+    <Suspense fallback={<div className="min-h-screen bg-bg" />}>
       <LoginForm />
     </Suspense>
   );

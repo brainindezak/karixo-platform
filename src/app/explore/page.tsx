@@ -5,15 +5,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Search,
-  MapPin,
-  Clock,
   FileText,
   Star,
   CheckCircle,
   Filter,
-  ChevronLeft,
-  ShieldCheck,
-  Briefcase,
   Zap,
   AlertCircle,
   Handshake,
@@ -24,7 +19,9 @@ import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { showToast } from "@/components/ui/Toast";
+import { RequestCard } from "@/components/marketplace/RequestCard";
+import { SpecialistCard } from "@/components/marketplace/SpecialistCard";
 import { authHeaders } from "@/components/auth/session";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
 import { PROVINCES, getCitiesByProvince } from "@/db/geography";
@@ -88,19 +85,6 @@ interface CategoryOption {
   slug: string;
   icon: string | null;
   openRequestCount: number;
-}
-
-const STATUS_LABELS: Record<string, string> = {
-  waiting_for_offers: "در انتظار پیشنهاد",
-  offers_received: "دریافت پیشنهاد",
-};
-
-function formatBudget(min: number | null, max: number | null): string {
-  if (min == null && max == null) return "توافقی";
-  if (min != null && max != null && min === max) return `${min.toLocaleString("fa-IR")} تومان`;
-  const lo = min ?? 0;
-  const hi = max ?? min ?? 0;
-  return `${lo.toLocaleString("fa-IR")} - ${hi.toLocaleString("fa-IR")} تومان`;
 }
 
 function ExplorePageContent() {
@@ -326,7 +310,6 @@ function ExplorePageContent() {
   return (
     <div className="min-h-screen flex flex-col bg-bg">
       <Navbar />
-      <ToastContainer />
 
       {selectionRequestId && (
         <section className="border-b border-border bg-accent/5">
@@ -647,48 +630,20 @@ function ExplorePageContent() {
             ) : (
               <div className="space-y-3">
                 {requests.map((r) => (
-                  <Link
+                  <RequestCard
                     key={r.id}
                     href={`/requests/${r.id}`}
-                    className="block bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap mb-1.5">
-                          <h3 className="font-bold">{r.title}</h3>
-                          {r.isUrgent && <Badge variant="danger">فوری</Badge>}
-                        </div>
-                        <p className="text-sm text-text-secondary line-clamp-2 mb-3">{r.excerpt}</p>
-                        <div className="flex items-center gap-3 flex-wrap text-xs text-text-muted">
-                          {r.categoryName && <Badge variant="info" size="sm">{r.categoryName}</Badge>}
-                          {r.cityName && (
-                            <span className="flex items-center gap-1">
-                              <MapPin size={12} aria-hidden="true" />
-                              {r.cityName}
-                              {r.provinceName ? `، ${r.provinceName}` : ""}
-                            </span>
-                          )}
-                          <span className="flex items-center gap-1">
-                            <Clock size={12} aria-hidden="true" />
-                            {formatRelativeTime(r.createdAt)}
-                          </span>
-                          <span className="flex items-center gap-1">
-                            <FileText size={12} aria-hidden="true" />
-                            {r.offerCount.toLocaleString("fa-IR")} پیشنهاد
-                          </span>
-                          {r.status && (
-                            <Badge variant={r.status === "offers_received" ? "success" : "warning"} size="sm">
-                              {STATUS_LABELS[r.status] ?? r.status}
-                            </Badge>
-                          )}
-                        </div>
-                      </div>
-                      <div className="text-left shrink-0">
-                        <div className="font-bold text-accent">{formatBudget(r.budgetMin, r.budgetMax)}</div>
-                        <ChevronLeft size={16} className="text-text-muted mr-auto mt-1" aria-hidden="true" />
-                      </div>
-                    </div>
-                  </Link>
+                    title={r.title}
+                    description={r.excerpt}
+                    categoryName={r.categoryName}
+                    status={r.status}
+                    isUrgent={r.isUrgent}
+                    offerCount={r.offerCount}
+                    createdAt={r.createdAt}
+                    budgetMin={r.budgetMin}
+                    budgetMax={r.budgetMax}
+                    location={[r.cityName, r.provinceName].filter(Boolean).join("، ") || undefined}
+                  />
                 ))}
               </div>
             )}
@@ -756,49 +711,19 @@ function ExplorePageContent() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {specialists.map((sp) => (
-              <Link
+              <SpecialistCard
                 key={sp.id}
                 href={`/specialists/${sp.id}`}
-                className="bg-surface border border-border rounded-3xl p-5 hover:border-border-light transition-all"
-              >
-                <div className="flex items-center gap-3 mb-3">
-                  <div className="w-12 h-12 rounded-full bg-accent/20 flex items-center justify-center text-accent font-bold shrink-0">
-                    {sp.name[0]}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="font-bold text-sm truncate">{sp.name}</div>
-                    <div className="flex items-center gap-1 text-xs text-text-muted">
-                      <Star size={11} className="fill-warning text-warning" aria-hidden="true" />
-                      {sp.rating?.toLocaleString("fa-IR", { maximumFractionDigits: 1 }) ?? "—"}
-                      <span>({sp.totalReviews.toLocaleString("fa-IR")} نظر)</span>
-                    </div>
-                  </div>
-                </div>
-                {sp.skills.slice(0, 2).map((s) => (
-                  <span key={s} className="inline-block text-[11px] bg-bg border border-border rounded-full px-2 py-0.5 ml-1 mb-1 text-text-secondary">
-                    {s}
-                  </span>
-                ))}
-                <div className="flex items-center justify-between mt-3 pt-3 border-t border-border text-xs text-text-muted">
-                  <span className="flex items-center gap-1">
-                    <Briefcase size={12} aria-hidden="true" />
-                    {sp.completedJobs.toLocaleString("fa-IR")} پروژه
-                  </span>
-                  <span className="flex items-center gap-1 text-success">
-                    <ShieldCheck size={12} aria-hidden="true" />
-                    {sp.trustScore} امتیاز اعتماد
-                  </span>
-                </div>
-                <div className="mt-3 flex items-center justify-between">
-                  <span className="text-[11px] text-success flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true" />
-                    آماده همکاری
-                  </span>
-                  <span className="text-accent text-xs font-medium">مشاهده پروفایل</span>
-                </div>
-              </Link>
+                name={sp.name}
+                rating={sp.rating}
+                totalReviews={sp.totalReviews}
+                completedJobs={sp.completedJobs}
+                skills={sp.skills}
+                trustScore={sp.trustScore}
+                compact
+              />
             ))}
           </div>
         </section>

@@ -8,14 +8,11 @@ import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
 import { logActivity } from "../../../_lib/activity";
 import { createSpecialistProfileForUser } from "../../../_lib/slice";
-import { otpService } from "@/services/otp/otp-service";
 import { verifyOtpChallenge } from "@/services/otp/otp-challenge-service";
+import { normalizeIranianMobile } from "@/services/otp/otp-phone";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
+import { isAccountUsable } from "@/core/security/accountStatus";
 
-// Dev-only identity aliases (roles/names of seeded demo accounts). Used ONLY
-// as a fallback when a dev phone has no users row yet (e.g. fresh database
-// without the seed script). The production path is fully database-driven:
-// the users table is the single source of truth.
 const DEV_USERS: Record<string, { id: string; phone: string; firstName: string; lastName: string; role: string }> =
   Object.fromEntries(
     TEST_ACCOUNTS.map((a) => [
@@ -25,6 +22,11 @@ const DEV_USERS: Record<string, { id: string; phone: string; firstName: string; 
   );
 
 const ALLOWED_REGISTER_ROLES = ["client", "specialist"] as const;
+
+const INVALID_OTP = {
+  error: "INVALID_OTP",
+  message: "کد تایید نامعتبر یا منقضی شده است",
+};
 
 export async function POST(req: NextRequest) {
   try {
@@ -47,8 +49,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rawPhone = phone.replace(/[\s\-()]+/g, "");
-    const cleanedPhone = rawPhone.startsWith("+98") ? `0${rawPhone.slice(3)}` : rawPhone.startsWith("98") ? `0${rawPhone.slice(2)}` : rawPhone;
+    const cleanedPhone = normalizeIranianMobile(phone);
+    if (!cleanedPhone) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "شماره موبایل معتبر نیست" },
+        { status: 400 }
+      );
+    }
 
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
     const limit = checkRateLimit(
@@ -62,33 +69,21 @@ export async function POST(req: NextRequest) {
           error: "RATE_LIMITED",
           message: `تلاش‌های شما بیش از حد مجاز است. لطفا ${limit.retryAfterSeconds} ثانیه صبر کنید.`,
         },
-        { status: 429 }
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
       );
     }
 
-    // OTP is persisted in PostgreSQL so verification works across serverless instances.
-    // Try the new otp_challenges table first (with exponential backoff),
-    // then fall back to the legacy users table for backward compatibility.
     await ensureAuthSchema();
-    const [otpUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
 
-    // ── New challenge-based verification (primary path) ─────────────────
-    // If the otp_challenges table doesn't exist yet (migration not applied),
-    // silently fall back to the legacy users table.
-    let otpResult: { success: boolean; message: string };
-    let challengeUsed = false;
-    try {
-      const purpose = body.register === true ? "register" : "login";
-      const challengeResult = await verifyOtpChallenge({
-        phone: cleanedPhone,
-        code: String(code).trim(),
-        purpose,
-      });
+    const purpose = body.register === true ? "register" : "login";
+    const challengeResult = await verifyOtpChallenge({
+      phone: cleanedPhone,
+      code: String(code).trim(),
+      purpose,
+    });
 
-      if (challengeResult.valid) {
-        otpResult = { success: true, message: "کد تایید معتبر است" };
-        challengeUsed = true;
-      } else if (challengeResult.reason === "locked") {
+    if (!challengeResult.valid) {
+      if (challengeResult.reason === "locked") {
         const retryAfterSec = Math.ceil((challengeResult.retryAfterMs ?? 30000) / 1000);
         return NextResponse.json(
           {
@@ -96,9 +91,10 @@ export async function POST(req: NextRequest) {
             message: `به دلیل تلاش‌های ناموفق، لطفا ${retryAfterSec} ثانیه صبر کنید`,
             retryAfterSeconds: retryAfterSec,
           },
-          { status: 429 }
+          { status: 429, headers: { "Retry-After": String(retryAfterSec) } }
         );
-      } else if (challengeResult.reason === "max_attempts") {
+      }
+      if (challengeResult.reason === "max_attempts") {
         return NextResponse.json(
           {
             error: "OTP_MAX_ATTEMPTS",
@@ -106,52 +102,44 @@ export async function POST(req: NextRequest) {
           },
           { status: 429 }
         );
-      } else {
-        // Challenge says invalid — fall back to legacy check
-        otpResult = { success: false, message: "invalid" };
       }
-    } catch {
-      // otp_challenges table may not exist yet — fall back to legacy path
-      otpResult = { success: false, message: "fallback" };
-    }
-
-    // ── Legacy fallback: check users table (backward compatibility) ───
-    if (!challengeUsed) {
-      const storedOtpIsValid = !!otpUser?.otpCode && otpUser.otpCode === String(code).trim() && !!otpUser.otpExpiresAt && otpUser.otpExpiresAt.getTime() > Date.now();
-      otpResult = storedOtpIsValid ? { success: true, message: "کد تایید معتبر است" } : await otpService.verifyOTP(cleanedPhone, String(code).trim());
-    }
-
-    if (!otpResult.success) {
       await logActivity({
         userId: "unknown",
         action: "login_failed",
         entityType: "auth",
-        metadata: { phone: cleanedPhone, reason: "invalid_otp" },
+        metadata: { phone: cleanedPhone, reason: challengeResult.reason ?? "invalid_otp" },
       });
-      return NextResponse.json(
-        { error: "INVALID_OTP", message: "کد تایید نامعتبر یا منقضی شده است" },
-        { status: 400 }
-      );
+      return NextResponse.json(INVALID_OTP, { status: 400 });
     }
 
-    // Consume the OTP once it has been verified.
-    if (otpUser) await db.update(users).set({ otpCode: null, otpExpiresAt: null, phoneVerifiedAt: new Date(), updatedAt: new Date() }).where(eq(users.id, otpUser.id));
+    const [otpUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
 
-    // ── Resolve existing user ──────────────────────────────────────────
+    if (otpUser && !isAccountUsable(otpUser)) {
+      return NextResponse.json(INVALID_OTP, { status: 400 });
+    }
+
+    if (otpUser && (otpUser.otpCode || otpUser.otpExpiresAt)) {
+      await db
+        .update(users)
+        .set({ otpCode: null, otpExpiresAt: null, phoneVerifiedAt: new Date(), updatedAt: new Date() })
+        .where(eq(users.id, otpUser.id));
+    } else if (otpUser) {
+      await db
+        .update(users)
+        .set({ phoneVerifiedAt: new Date(), updatedAt: new Date() })
+        .where(eq(users.id, otpUser.id));
+    }
+
     const existingUser = otpUser;
-
-    // A row may exist merely because /otp/request persisted the challenge
-    // ("pending_…" placeholder). Only a VERIFIED row means a real account, so
-    // that is what decides login vs. registration in messages and audit logs.
     const hadRealAccount = !!existingUser?.isVerified;
-
-    // Terms enforcement only for explicit registration, not for login of existing users
-    // Login existing user should NOT be blocked by terms
     const isExplicitRegistration = body.register === true;
 
     if (isExplicitRegistration) {
       if (existingUser?.isVerified) {
-        return NextResponse.json({ error: "ALREADY_REGISTERED", message: "این شماره قبلاً ثبت‌نام شده است؛ لطفاً وارد شوید" }, { status: 409 });
+        return NextResponse.json(
+          { error: "ALREADY_REGISTERED", message: "این شماره قبلاً ثبت‌نام شده است؛ لطفاً وارد شوید" },
+          { status: 409 }
+        );
       }
       if (!body.firstName?.trim() || !body.lastName?.trim()) {
         return NextResponse.json(
@@ -165,8 +153,6 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-
-      // Terms must be explicitly accepted with correct version for registration
       if (body.acceptedTerms !== true) {
         return NextResponse.json(
           {
@@ -191,16 +177,16 @@ export async function POST(req: NextRequest) {
     let user = existingUser;
 
     if (!user) {
-      // Dev fallback: a seeded demo/staff account whose row is missing
-      // (e.g. database not seeded yet) is re-created from the registry so
-      // development tools keep working. Everything else becomes a real user
-      // with data from the registration form.
-      const devIdentity = DEV_USERS[cleanedPhone];
+      if (!isExplicitRegistration) {
+        return NextResponse.json(
+          { error: "REGISTRATION_REQUIRED", message: "این شماره هنوز ثبت‌نام نشده است؛ لطفاً ابتدا ثبت‌نام کنید" },
+          { status: 409 }
+        );
+      }
 
-      const firstName =
-        (body.firstName?.trim() || devIdentity?.firstName || "کاربر").slice(0, 100);
-      const lastName =
-        (body.lastName?.trim() || devIdentity?.lastName || "کاریکسو").slice(0, 100);
+      const devIdentity = DEV_USERS[cleanedPhone];
+      const firstName = (body.firstName?.trim() || devIdentity?.firstName || "کاربر").slice(0, 100);
+      const lastName = (body.lastName?.trim() || devIdentity?.lastName || "کاریکسو").slice(0, 100);
       const requestedRole = body.role as typeof users.$inferInsert.role;
       const role =
         requestedRole && ALLOWED_REGISTER_ROLES.includes(requestedRole as never)
@@ -208,7 +194,6 @@ export async function POST(req: NextRequest) {
           : (devIdentity?.role as typeof users.$inferInsert.role) ?? "client";
 
       const now = new Date();
-
       await db
         .insert(users)
         .values({
@@ -218,21 +203,25 @@ export async function POST(req: NextRequest) {
           lastName,
           role,
           isActive: true,
-          isVerified: devIdentity ? devIdentity.role !== "specialist" : true,
+          isVerified: true,
           acceptedTerms: true,
           termsVersion: CURRENT_TERMS_VERSION,
           termsAcceptedAt: now,
+          phoneVerifiedAt: now,
         })
         .onConflictDoNothing();
 
       [user] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
-    } else {
-      // A pending row was created only to persist OTP across serverless requests.
-      if (!existingUser.isVerified) {
-        if (!isExplicitRegistration) {
-          return NextResponse.json({ error: "REGISTRATION_REQUIRED", message: "این شماره هنوز ثبت‌نام نشده است؛ لطفاً ابتدا ثبت‌نام کنید" }, { status: 409 });
-        }
-        await db.update(users).set({
+    } else if (!existingUser.isVerified) {
+      if (!isExplicitRegistration) {
+        return NextResponse.json(
+          { error: "REGISTRATION_REQUIRED", message: "این شماره هنوز ثبت‌نام نشده است؛ لطفاً ابتدا ثبت‌نام کنید" },
+          { status: 409 }
+        );
+      }
+      await db
+        .update(users)
+        .set({
           firstName: body.firstName!.trim().slice(0, 100),
           lastName: body.lastName!.trim().slice(0, 100),
           role: (body.role as typeof users.$inferInsert.role) || "client",
@@ -241,28 +230,23 @@ export async function POST(req: NextRequest) {
           termsVersion: CURRENT_TERMS_VERSION,
           termsAcceptedAt: new Date(),
           updatedAt: new Date(),
-        }).where(eq(users.id, existingUser.id));
-        [user] = await db.select().from(users).where(eq(users.id, existingUser.id)).limit(1);
-      }
-      // Existing user re-registering or accepting terms now: update acceptance
-      // if they explicitly accepted the current version.
-      if (body.acceptedTerms === true && body.termsVersion === CURRENT_TERMS_VERSION) {
-        if (!user.acceptedTerms || user.termsVersion !== CURRENT_TERMS_VERSION) {
-          await db
-            .update(users)
-            .set({
-              acceptedTerms: true,
-              termsVersion: CURRENT_TERMS_VERSION,
-              termsAcceptedAt: new Date(),
-              updatedAt: new Date(),
-              // If registration form provided updated names/role for a client account,
-              // allow safe profile refresh only for client/specialist roles.
-              ...(body.firstName?.trim() ? { firstName: body.firstName.trim().slice(0, 100) } : {}),
-              ...(body.lastName?.trim() ? { lastName: body.lastName.trim().slice(0, 100) } : {}),
-            })
-            .where(eq(users.id, user.id));
-          [user] = await db.select().from(users).where(eq(users.id, user.id)).limit(1);
-        }
+        })
+        .where(eq(users.id, existingUser.id));
+      [user] = await db.select().from(users).where(eq(users.id, existingUser.id)).limit(1);
+    } else if (body.acceptedTerms === true && body.termsVersion === CURRENT_TERMS_VERSION) {
+      if (!user.acceptedTerms || user.termsVersion !== CURRENT_TERMS_VERSION) {
+        await db
+          .update(users)
+          .set({
+            acceptedTerms: true,
+            termsVersion: CURRENT_TERMS_VERSION,
+            termsAcceptedAt: new Date(),
+            updatedAt: new Date(),
+            ...(body.firstName?.trim() ? { firstName: body.firstName.trim().slice(0, 100) } : {}),
+            ...(body.lastName?.trim() ? { lastName: body.lastName.trim().slice(0, 100) } : {}),
+          })
+          .where(eq(users.id, user.id));
+        [user] = await db.select().from(users).where(eq(users.id, user.id)).limit(1);
       }
     }
 
@@ -273,21 +257,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // A specialist account is worthless without its specialist profile row:
-    // offers, portfolio, bank cards, earnings and bookings are all bound to
-    // it. Provision it at registration (idempotent) instead of leaving the
-    // account half-created.
+    if (!isAccountUsable(user)) {
+      return NextResponse.json(INVALID_OTP, { status: 400 });
+    }
+
     if (user.role === "specialist") {
       await createSpecialistProfileForUser(user.id);
     }
 
-    // Create a REAL server-side session; only the hash is stored. The raw
-    // token goes to the client as an HttpOnly cookie — never localStorage.
     const { token, expiresAt } = await createSession({
       userId: user.id,
       ip,
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
+
+    await db
+      .update(users)
+      .set({ lastLoginAt: new Date(), updatedAt: new Date() })
+      .where(eq(users.id, user.id));
 
     await logActivity({
       userId: user.id,
@@ -301,10 +288,6 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    // SECURITY: Token is set ONLY as an HttpOnly cookie — never in the response
-    // body. The response body contains user info for the client to store in
-    // memory (not localStorage). The HttpOnly cookie handles authentication
-    // automatically on subsequent requests.
     const response = NextResponse.json({
       success: true,
       message: hadRealAccount ? "ورود موفقیت‌آمیز بود" : "ثبت‌نام با موفقیت انجام شد",
@@ -326,7 +309,7 @@ export async function POST(req: NextRequest) {
     response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
     return response;
   } catch (err) {
-    console.error("[otp/verify] error", err);
+    console.error("[otp/verify] error", err instanceof Error ? `${err.name}: ${err.message}` : err);
     return NextResponse.json(
       { error: "SERVER_ERROR", message: "خطا در تایید کد" },
       { status: 500 }

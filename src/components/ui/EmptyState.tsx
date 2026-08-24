@@ -9,14 +9,14 @@ interface EmptyStateProps {
   action?: ReactNode;
 }
 
-export function EmptyState({ icon = <Inbox size={40} />, title, description, action }: EmptyStateProps) {
+export function EmptyState({ icon = <Inbox size={32} />, title, description, action }: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
-      <div className="w-20 h-20 rounded-3xl bg-surface-hover/60 border border-border flex items-center justify-center mb-5 text-text-muted">
+    <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
+      <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-border bg-surface-hover/70 text-text-muted">
         {icon}
       </div>
-      <h3 className="text-lg font-bold text-text mb-2">{title}</h3>
-      {description && <p className="text-sm text-text-secondary max-w-sm mb-6">{description}</p>}
+      <h3 className="mb-1.5 text-base font-bold text-text">{title}</h3>
+      {description && <p className="mb-6 max-w-sm text-sm leading-relaxed text-text-secondary">{description}</p>}
       {action}
     </div>
   );

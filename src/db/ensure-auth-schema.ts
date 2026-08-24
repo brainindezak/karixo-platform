@@ -109,6 +109,86 @@ async function ensureTermsColumns(): Promise<void> {
   );
 }
 
+/** Account-lifecycle columns used by session / OTP blockers. */
+async function ensureAccountLifecycleColumns(): Promise<void> {
+  await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "deleted_at" timestamp with time zone`);
+  await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "suspended_at" timestamp with time zone`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_users_deleted_at" ON "users" ("deleted_at")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_users_suspended_at" ON "users" ("suspended_at")`);
+}
+
+/** HMAC-backed OTP challenges. Idempotent on both fresh and drifted databases. */
+async function ensureOtpChallengesTable(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "otp_challenges" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "phone" varchar(15) NOT NULL,
+      "code" varchar(10),
+      "code_hash" varchar(64) NOT NULL,
+      "purpose" varchar(30) NOT NULL DEFAULT 'login',
+      "expires_at" timestamp with time zone NOT NULL,
+      "attempts" integer NOT NULL DEFAULT 0,
+      "max_attempts" integer NOT NULL DEFAULT 5,
+      "consumed_at" timestamp with time zone,
+      "locked_until" timestamp with time zone,
+      "created_at" timestamp with time zone NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`ALTER TABLE "otp_challenges" ADD COLUMN IF NOT EXISTS "code_hash" varchar(64)`);
+  await db.execute(sql`ALTER TABLE "otp_challenges" ALTER COLUMN "code" DROP NOT NULL`);
+  await db.execute(sql`
+    UPDATE "otp_challenges"
+    SET consumed_at = COALESCE(consumed_at, now()),
+        code_hash = COALESCE(code_hash, 'invalidated')
+    WHERE code_hash IS NULL
+  `);
+  // NOT NULL only after every row has a digest — skip if the column is already constrained.
+  await db.execute(sql`
+    DO $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'otp_challenges'
+          AND column_name = 'code_hash' AND is_nullable = 'YES'
+      ) THEN
+        ALTER TABLE "otp_challenges" ALTER COLUMN "code_hash" SET NOT NULL;
+      END IF;
+    END $$
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_otp_challenges_phone" ON "otp_challenges" ("phone")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_otp_challenges_expires_at" ON "otp_challenges" ("expires_at")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_otp_challenges_phone_active" ON "otp_challenges" ("phone", "expires_at")`);
+}
+
+async function ensureStoredFilesTable(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "stored_files" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "owner_user_id" text NOT NULL,
+      "bucket" varchar(40) NOT NULL,
+      "object_key" text NOT NULL,
+      "folder" varchar(40) NOT NULL,
+      "content_type" varchar(100) NOT NULL,
+      "byte_size" integer NOT NULL,
+      "visibility" varchar(20) NOT NULL DEFAULT 'private',
+      "created_at" timestamp with time zone NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "idx_stored_files_object_key_unique" ON "stored_files" ("object_key")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_stored_files_owner_user_id" ON "stored_files" ("owner_user_id")`);
+}
+
+async function ensureRateLimitBucketsTable(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "rate_limit_buckets" (
+      "bucket_key" text PRIMARY KEY,
+      "window_start" timestamp with time zone NOT NULL,
+      "hit_count" integer NOT NULL DEFAULT 0,
+      "updated_at" timestamp with time zone NOT NULL DEFAULT now()
+    )
+  `);
+}
+
 /** Creates the `agent_audit_logs` table if it does not exist (idempotent). */
 async function ensureAgentAuditLogsTable(): Promise<void> {
   await db.execute(sql`

@@ -1,14 +1,15 @@
 "use client";
 
 import { useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, User, Phone, Mail, MapPin, Save, LogOut, Camera, Trash2, ShieldCheck, Sparkles } from "lucide-react";
+import { User, Phone, Mail, MapPin, Save, LogOut, Camera, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { showToast } from "@/components/ui/Toast";
 import { LocationPicker } from "@/components/ui/LocationPicker";
+import { AppPage } from "@/components/layout/AppPage";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { broadcastAuthChange, useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
 import { processImage, uploadImage } from "@/core/utils/image";
@@ -166,32 +167,17 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
-      <ToastContainer />
+    <AppPage maxWidth="3xl">
+      <div className="space-y-6">
+        <PageHeader backHref="/" backLabel="صفحه اصلی" title="تنظیمات حساب کاربری و پروفایل" />
 
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
-            <span>صفحه اصلی</span>
-          </Link>
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
-            <User size={16} className="text-blue-400" />
-            <span>تنظیمات حساب کاربری و پروفایل</span>
-          </div>
-          <div className="w-16" />
-        </div>
-      </header>
-
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
-        {/* Profile Header Card */}
-        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 flex items-center gap-5">
+        <div className="surface-card flex items-center gap-5 p-6">
           <div className="relative shrink-0">
             {avatar ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={avatar} alt="تصویر پروفایل" className="w-20 h-20 rounded-full object-cover border-2 border-blue-500/40" />
+              <img src={avatar} alt="تصویر پروفایل" className="h-20 w-20 rounded-full border-2 border-accent/40 object-cover" />
             ) : (
-              <div className="w-20 h-20 rounded-full bg-blue-600/20 border-2 border-blue-500/40 flex items-center justify-center text-blue-400 text-2xl font-bold">
+              <div className="flex h-20 w-20 items-center justify-center rounded-full border-2 border-accent/40 bg-accent/20 text-2xl font-bold text-accent">
                 {form.firstName?.[0] || "ک"}
               </div>
             )}
@@ -200,7 +186,7 @@ export default function ProfilePage() {
                 onClick={() => fileInputRef.current?.click()}
                 disabled={avatarUploading}
                 aria-label="تغییر تصویر"
-                className="w-7 h-7 rounded-full bg-blue-600 flex items-center justify-center text-white shadow-lg hover:bg-blue-500 transition-colors disabled:opacity-50 cursor-pointer"
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-accent text-white shadow-lg transition-colors hover:bg-accent-hover disabled:opacity-50"
               >
                 <Camera size={12} aria-hidden="true" />
               </button>
@@ -226,32 +212,30 @@ export default function ProfilePage() {
 
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 mb-1 flex-wrap">
-              <h2 className="text-xl font-bold text-white truncate">{form.firstName} {form.lastName}</h2>
+              <h2 className="truncate text-xl font-bold text-text">{form.firstName} {form.lastName}</h2>
               <Badge variant={role === "super_admin" || role === "admin" ? "danger" : role === "specialist" ? "info" : "default"}>
                 {roleLabels[role] || "کاربر"}
               </Badge>
             </div>
-            <p className="text-xs text-zinc-400" dir="ltr">{form.phone}</p>
+            <p className="text-xs text-text-muted" dir="ltr">{form.phone}</p>
           </div>
         </div>
 
         {/* Edit Form */}
-        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4">
-          <h3 className="font-bold text-sm text-zinc-200 mb-2">اطلاعات هویتی و مشخصات فردی</h3>
+        <div className="surface-card space-y-4 p-6 sm:p-8">
+          <h3 className="mb-2 text-sm font-bold text-text">اطلاعات هویتی و مشخصات فردی</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input
               label="نام"
               value={form.firstName}
               onChange={(e) => setForm({ ...form, firstName: e.target.value })}
               icon={<User size={16} />}
-              className="bg-zinc-950/60"
             />
             <Input
               label="نام خانوادگی"
               value={form.lastName}
               onChange={(e) => setForm({ ...form, lastName: e.target.value })}
               icon={<User size={16} />}
-              className="bg-zinc-950/60"
             />
             <Input
               label="شماره تلفن همراه"
@@ -260,7 +244,6 @@ export default function ProfilePage() {
               dir="ltr"
               icon={<Phone size={16} />}
               hint="شماره همراه احراز شده غیرقابل تغییر است"
-              className="bg-zinc-950/40 text-zinc-400"
             />
             <Input
               label="آدرس ایمیل"
@@ -269,7 +252,6 @@ export default function ProfilePage() {
               type="email"
               dir="ltr"
               icon={<Mail size={16} />}
-              className="bg-zinc-950/60"
             />
             <Input
               label="کد ملی (اختیاری)"
@@ -277,7 +259,6 @@ export default function ProfilePage() {
               onChange={(e) => setForm({ ...form, nationalCode: e.target.value })}
               maxLength={10}
               dir="ltr"
-              className="bg-zinc-950/60"
             />
             <LocationPicker
               provinceSlug={form.provinceId}
@@ -293,23 +274,21 @@ export default function ProfilePage() {
             value={form.address}
             onChange={(e) => setForm({ ...form, address: e.target.value })}
             icon={<MapPin size={16} />}
-            className="bg-zinc-950/60"
           />
 
           <div className="flex justify-end pt-3">
-            <Button onClick={save} loading={saving} className="cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl px-6 text-xs">
-              <Save size={15} className="ml-2" />
+            <Button onClick={save} loading={saving} className="cta-shine">
+              <Save size={15} />
               ذخیره تغییرات حساب
             </Button>
           </div>
         </div>
 
-        {/* Security & Logout Card */}
-        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
+        <div className="surface-card p-6">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="font-bold text-sm text-white mb-0.5">خروج از حساب کاربری</h3>
-              <p className="text-xs text-zinc-400">نشست امن شما در این دستگاه پایان می‌یابد</p>
+              <h3 className="mb-0.5 text-sm font-bold text-text">خروج از حساب کاربری</h3>
+              <p className="text-xs text-text-muted">نشست امن شما در این دستگاه پایان می‌یابد</p>
             </div>
             <Button variant="danger" size="sm" onClick={logout} className="rounded-xl text-xs">
               <LogOut size={14} className="ml-1.5" />
@@ -320,8 +299,8 @@ export default function ProfilePage() {
 
         {/* Account Deletion Card */}
         <AccountDeletionCard />
-      </main>
-    </div>
+      </div>
+    </AppPage>
   );
 }
 
@@ -373,14 +352,14 @@ function AccountDeletionCard() {
   };
 
   return (
-    <div className="bg-zinc-900/60 border border-red-500/20 rounded-3xl p-6">
-      <div className="flex items-center justify-between">
+    <div className="rounded-2xl border border-danger/20 bg-surface p-6">
+      <div className="flex items-center justify-between gap-4">
         <div>
-          <h3 className="font-bold text-sm text-white mb-0.5 flex items-center gap-2">
-            <Trash2 size={16} className="text-red-400" />
+          <h3 className="mb-0.5 flex items-center gap-2 text-sm font-bold text-text">
+            <Trash2 size={16} className="text-danger" />
             حذف حساب کاربری
           </h3>
-          <p className="text-xs text-zinc-400">
+          <p className="text-xs text-text-muted">
             حذف دائمی حساب و اطلاعات شخصی. اطلاعات مالی طبق مقررات نگهداری می‌شود.
           </p>
         </div>
@@ -397,14 +376,24 @@ function AccountDeletionCard() {
       {/* Deletion Dialog */}
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => !loading && setOpen(false)} />
-          <div className="relative w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-3xl p-6 shadow-2xl">
+          <button
+            type="button"
+            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            aria-label="بستن پنجره حذف حساب"
+            onClick={() => !loading && setOpen(false)}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-account-title"
+            className="relative w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-3xl p-6 shadow-2xl"
+          >
             <div className="flex items-center gap-3 mb-4">
               <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">
                 <Trash2 size={18} className="text-red-400" />
               </div>
               <div>
-                <h3 className="font-bold text-white">حذف حساب کاربری</h3>
+                <h3 id="delete-account-title" className="font-bold text-white">حذف حساب کاربری</h3>
                 <p className="text-xs text-zinc-500">این عمل غیرقابل بازگشت است</p>
               </div>
             </div>
@@ -431,34 +420,38 @@ function AccountDeletionCard() {
 
             {/* Reason */}
             <div className="mb-4">
-              <label className="block text-xs font-medium text-zinc-400 mb-2">
-                دلیل حذف (اختیاری)
+              <label className="block text-xs font-medium text-zinc-400">
+                <span className="mb-2 block">دلیل حذف (اختیاری)</span>
+                <textarea
+                  aria-label="دلیل حذف حساب"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="دلیل حذف حساب خود را بنویسید..."
+                  rows={2}
+                  maxLength={500}
+                  disabled={loading}
+                  className="w-full bg-zinc-950/60 border border-zinc-800 rounded-xl p-3 text-xs text-white placeholder:text-zinc-600 outline-none focus:border-red-500/50 transition-colors resize-none"
+                />
               </label>
-              <textarea
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="دلیل حذف حساب خود را بنویسید..."
-                rows={2}
-                maxLength={500}
-                disabled={loading}
-                className="w-full bg-zinc-950/60 border border-zinc-800 rounded-xl p-3 text-xs text-white placeholder:text-zinc-600 outline-none focus:border-red-500/50 transition-colors resize-none"
-              />
             </div>
 
             {/* Confirm */}
             <div className="mb-4">
-              <label className="block text-xs font-medium text-zinc-400 mb-2">
-                برای تأیید، عبارت <span className="text-red-400 font-bold">حذف حساب</span> را وارد کنید
+              <label className="block text-xs font-medium text-zinc-400">
+                <span className="mb-2 block">
+                  برای تأیید، عبارت <span className="text-red-400 font-bold">حذف حساب</span> را وارد کنید
+                </span>
+                <input
+                  type="text"
+                  aria-label="تأیید حذف حساب"
+                  value={confirmText}
+                  onChange={(e) => setConfirmText(e.target.value)}
+                  placeholder="حذف حساب"
+                  disabled={loading}
+                  dir="rtl"
+                  className="w-full bg-zinc-950/60 border border-zinc-800 rounded-xl p-3 text-xs text-white placeholder:text-zinc-600 outline-none focus:border-red-500/50 transition-colors"
+                />
               </label>
-              <input
-                type="text"
-                value={confirmText}
-                onChange={(e) => setConfirmText(e.target.value)}
-                placeholder="حذف حساب"
-                disabled={loading}
-                dir="rtl"
-                className="w-full bg-zinc-950/60 border border-zinc-800 rounded-xl p-3 text-xs text-white placeholder:text-zinc-600 outline-none focus:border-red-500/50 transition-colors"
-              />
             </div>
 
             {/* Actions */}

@@ -36,7 +36,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
-import { ToastContainer } from "@/components/ui/Toast";
+import { KarixoLogo } from "@/components/ui/KarixoLogo";
+import { KpiSkeleton } from "@/components/ui/Skeleton";
 import { formatJalaliLong, formatRelativeTime } from "@/core/utils/jalali";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { playClickTick } from "@/core/sound/soundEngine";
@@ -130,41 +131,37 @@ export default function AdminDashboard() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col">
-      <ToastContainer />
-
-      <header className="bg-[#050507]/80 backdrop-blur-xl border-b border-zinc-800/80 sticky top-0 z-30">
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+    <div className="flex min-h-screen flex-col bg-bg text-text">
+      <header className="sticky top-0 z-30 border-b border-border bg-bg/80 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-[1600px] items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-3">
-            <Link href="/" className="text-white text-lg font-black tracking-tight flex items-center gap-2">
-              <span className="text-blue-500">✦</span>
-              کاریکسو
+            <Link href="/" aria-label="کاریکسو" className="inline-flex shrink-0 items-center">
+              <KarixoLogo size={32} priority />
             </Link>
-            <span className="text-zinc-700">|</span>
-            <span className="text-xs font-medium text-zinc-400">مرکز فرماندهی مدیریت</span>
+            <span className="text-border-light">|</span>
+            <span className="text-xs font-medium text-text-muted">مرکز فرماندهی مدیریت</span>
             <Badge variant="danger" size="sm">SUPER ADMIN</Badge>
           </div>
           <div className="flex items-center gap-2">
             <Link href="/">
-              <Button variant="ghost" size="sm" className="text-xs text-zinc-300">مشاهده سایت</Button>
+              <Button variant="ghost" size="sm">مشاهده سایت</Button>
             </Link>
-            <Button variant="ghost" size="sm" onClick={handleLogout} className="text-xs text-red-400 hover:bg-red-500/10">
+            <Button variant="ghost" size="sm" onClick={handleLogout} className="text-danger hover:bg-danger/10">
               خروج
             </Button>
           </div>
         </div>
       </header>
 
-      <div className="flex flex-1 max-w-[1600px] mx-auto w-full">
-        {/* Sidebar */}
-        <aside className="hidden lg:block w-64 min-h-[calc(100vh-64px)] border-l border-zinc-800/80 bg-[#050507] p-4 shrink-0">
-          <nav className="space-y-1">
+      <div className="mx-auto flex w-full max-w-[1600px] flex-1">
+        <aside className="hidden min-h-[calc(100vh-64px)] w-64 shrink-0 border-l border-border bg-surface-muted p-3 lg:block">
+          <nav className="space-y-0.5">
             {adminLinks.map((link) => (
               <Link
                 key={link.href}
                 href={link.href}
                 onClick={playClickTick}
-                className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-900/80 border border-transparent hover:border-zinc-800 transition-all"
+                className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-medium text-text-muted transition-all hover:bg-surface hover:text-text"
               >
                 <span className={link.color}>{link.icon}</span>
                 {link.label}
@@ -173,12 +170,11 @@ export default function AdminDashboard() {
           </nav>
         </aside>
 
-        {/* Main Workspace */}
-        <main className="flex-1 min-w-0 px-4 sm:px-8 py-8 space-y-8">
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <main className="min-w-0 flex-1 space-y-8 px-4 py-8 sm:px-8">
+          <div className="surface-card flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
             <div>
-              <h1 className="text-xl font-bold text-white mb-1">داشبورد مدیریت کل کاریکسو</h1>
-              <p className="text-xs text-zinc-400">{formatJalaliLong(new Date())}</p>
+              <h1 className="mb-1 text-xl font-bold text-text">داشبورد مدیریت کل کاریکسو</h1>
+              <p className="text-xs text-text-muted">{formatJalaliLong(new Date())}</p>
             </div>
             <Badge variant={data?.systemHealth?.database?.ok === false ? "danger" : "success"} size="sm">
               <CheckCircle size={13} className="ml-1" />
@@ -188,36 +184,40 @@ export default function AdminDashboard() {
 
           {/* KPIs Grid */}
           <section>
-            <h2 className="text-sm font-bold text-zinc-400 mb-3">شاخص‌های کلیدی عملکرد پلتفرم</h2>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-              {data && [
-                { label: "کل کاربران ثبت‌شده", value: data.kpis.totalUsers.toLocaleString("fa-IR"), icon: <Users size={18} />, color: "text-blue-400" },
-                { label: "متخصصین فعال", value: data.kpis.activeSpecialists.toLocaleString("fa-IR"), icon: <UserCheck size={18} />, color: "text-emerald-400" },
-                { label: "درخواست‌های باز", value: data.kpis.activeRequests.toLocaleString("fa-IR"), icon: <FileText size={18} />, color: "text-amber-400" },
-                { label: "گردش مالی کل", value: `${(data.kpis.totalRevenue / 1000000).toLocaleString("fa-IR")}M تومان`, icon: <DollarSign size={18} />, color: "text-emerald-400" },
-                { label: "کمیسیون پلتفرم", value: `${(data.kpis.totalCommission / 1000000).toLocaleString("fa-IR")}M تومان`, icon: <TrendingUp size={18} />, color: "text-blue-400" },
-                { label: "تسویه‌های معلق", value: data.kpis.pendingSettlements.toLocaleString("fa-IR"), icon: <Clock size={18} />, color: "text-amber-400" },
-                { label: "دعاوی و اختلافات", value: data.kpis.openDisputes.toLocaleString("fa-IR"), icon: <AlertCircle size={18} />, color: "text-red-400" },
-                { label: "احراز هویت در انتظار", value: data.kpis.pendingVerifications.toLocaleString("fa-IR"), icon: <ShieldCheck size={18} />, color: "text-purple-400" },
-              ].map((stat, i) => (
-                <div key={i} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 hover:border-blue-500/40 transition-all card-lift">
+            <h2 className="mb-3 text-sm font-bold text-text-muted">شاخص‌های کلیدی عملکرد پلتفرم</h2>
+            {!data ? (
+              <KpiSkeleton count={8} />
+            ) : (
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
+              {[
+                { label: "کل کاربران ثبت‌شده", value: data.kpis.totalUsers.toLocaleString("fa-IR"), icon: <Users size={18} />, color: "text-accent" },
+                { label: "متخصصین فعال", value: data.kpis.activeSpecialists.toLocaleString("fa-IR"), icon: <UserCheck size={18} />, color: "text-success" },
+                { label: "درخواست‌های باز", value: data.kpis.activeRequests.toLocaleString("fa-IR"), icon: <FileText size={18} />, color: "text-warning" },
+                { label: "گردش مالی کل", value: `${(data.kpis.totalRevenue / 1000000).toLocaleString("fa-IR")}M تومان`, icon: <DollarSign size={18} />, color: "text-success" },
+                { label: "کمیسیون پلتفرم", value: `${(data.kpis.totalCommission / 1000000).toLocaleString("fa-IR")}M تومان`, icon: <TrendingUp size={18} />, color: "text-accent" },
+                { label: "تسویه‌های معلق", value: data.kpis.pendingSettlements.toLocaleString("fa-IR"), icon: <Clock size={18} />, color: "text-warning" },
+                { label: "دعاوی و اختلافات", value: data.kpis.openDisputes.toLocaleString("fa-IR"), icon: <AlertCircle size={18} />, color: "text-danger" },
+                { label: "احراز هویت در انتظار", value: data.kpis.pendingVerifications.toLocaleString("fa-IR"), icon: <ShieldCheck size={18} />, color: "text-[#a855f7]" },
+              ].map((stat) => (
+                <div key={stat.label} className="surface-card surface-card-hover card-lift p-4">
                   <div className={`${stat.color} mb-2`}>{stat.icon}</div>
-                  <div className="text-lg font-bold text-white">{stat.value}</div>
-                  <div className="text-xs text-zinc-400 mt-0.5">{stat.label}</div>
+                  <div className="num-tabular text-lg font-bold text-text">{stat.value}</div>
+                  <div className="mt-0.5 text-xs text-text-muted">{stat.label}</div>
                 </div>
               ))}
             </div>
+            )}
           </section>
 
           {/* Charts */}
           {data && (
             <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5">
-                <h3 className="font-bold text-xs text-zinc-300 mb-4">روند درآمد پلتفرم (۶ ماه گذشته)</h3>
+              <div className="surface-card p-5">
+                <h3 className="mb-4 text-xs font-bold text-text-secondary">روند درآمد پلتفرم (۶ ماه گذشته)</h3>
                 <MiniBarChart data={data.charts.revenueTrend} color="#22c55e" moneyFormat />
               </div>
-              <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5">
-                <h3 className="font-bold text-xs text-zinc-300 mb-4">روند ثبت درخواست‌های کاربران</h3>
+              <div className="surface-card p-5">
+                <h3 className="mb-4 text-xs font-bold text-text-secondary">روند ثبت درخواست‌های کاربران</h3>
                 <MiniBarChart data={data.charts.requestTrend} color="#3b82f6" />
               </div>
             </section>
@@ -234,13 +234,13 @@ export default function AdminDashboard() {
                   { label: "تسویه‌های مالی معلق", value: data.urgentActions.pendingSettlements, href: "/admin/finance", color: "text-amber-400", icon: <DollarSign size={18} /> },
                   { label: "تیکت‌های بی‌پاسخ", value: data.urgentActions.unansweredTickets, href: "/admin/tickets", color: "text-cyan-400", icon: <MessageSquare size={18} /> },
                 ].map((item) => (
-                  <Link key={item.label} href={item.href as never} onClick={playClickTick} className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 hover:border-blue-500/40 transition-all card-lift block">
+                  <Link key={item.label} href={item.href as never} onClick={playClickTick} className="surface-card surface-card-hover card-lift block p-4">
                     <div className={`${item.color} mb-2`}>{item.icon}</div>
                     <div className="flex items-center justify-between">
-                      <div className="text-2xl font-bold text-white">{item.value.toLocaleString("fa-IR")}</div>
-                      <ChevronLeft size={16} className="text-zinc-500" />
+                      <div className="text-2xl font-bold text-text">{item.value.toLocaleString("fa-IR")}</div>
+                      <ChevronLeft size={16} className="text-text-faint" />
                     </div>
-                    <div className="text-xs text-zinc-400 mt-1">{item.label}</div>
+                    <div className="mt-1 text-xs text-text-muted">{item.label}</div>
                   </Link>
                 ))}
               </div>

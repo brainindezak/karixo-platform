@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return auth.res;
 
   // Rate limit: 10 payment creations per hour per user
-  const rateLimitResponse = enforceRateLimit(
+  const rateLimitResponse = await enforceRateLimit(
     req,
     "payment:create",
     RATE_LIMITS.paymentCreate,

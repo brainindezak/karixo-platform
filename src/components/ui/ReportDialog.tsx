@@ -82,7 +82,9 @@ export function ReportDialog({ entityType, entityId, entityName, trigger }: Repo
     <>
       {/* Trigger */}
       {trigger ? (
-        <div onClick={() => setOpen(true)}>{trigger}</div>
+        <button type="button" onClick={() => setOpen(true)} className="contents">
+          {trigger}
+        </button>
       ) : (
         <button
           onClick={() => setOpen(true)}
@@ -98,13 +100,20 @@ export function ReportDialog({ entityType, entityId, entityName, trigger }: Repo
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           {/* Backdrop */}
-          <div
+          <button
+            type="button"
             className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            aria-label="بستن پنجره گزارش"
             onClick={handleClose}
           />
 
           {/* Dialog */}
-          <div className="relative w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-3xl p-6 shadow-2xl">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="report-dialog-title"
+            className="relative w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-3xl p-6 shadow-2xl"
+          >
             {/* Close */}
             <button
               onClick={handleClose}
@@ -120,7 +129,7 @@ export function ReportDialog({ entityType, entityId, entityName, trigger }: Repo
                 <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
                   <CheckCircle2 size={32} className="text-emerald-400" />
                 </div>
-                <h3 className="text-lg font-bold text-white mb-2">
+                <h3 id="report-dialog-title" className="text-lg font-bold text-white mb-2">
                   گزارش شما ثبت شد
                 </h3>
                 <p className="text-sm text-zinc-400 leading-relaxed mb-6">
@@ -142,7 +151,7 @@ export function ReportDialog({ entityType, entityId, entityName, trigger }: Repo
                     <Flag size={18} className="text-red-400" />
                   </div>
                   <div>
-                    <h3 className="font-bold text-white">
+                    <h3 id="report-dialog-title" className="font-bold text-white">
                       گزارش {entityLabel}
                     </h3>
                     {entityName && (
@@ -153,14 +162,15 @@ export function ReportDialog({ entityType, entityId, entityName, trigger }: Repo
 
                 {/* Category */}
                 <div className="mb-4">
-                  <label className="block text-xs font-medium text-zinc-400 mb-2">
+                  <p id="report-category-label" className="block text-xs font-medium text-zinc-400 mb-2">
                     دلیل گزارش
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  </p>
+                  <div className="grid grid-cols-2 gap-2" role="group" aria-labelledby="report-category-label">
                     {REPORT_CATEGORIES.map((cat) => (
                       <button
                         key={cat.value}
                         type="button"
+                        aria-pressed={category === cat.value}
                         onClick={() => setCategory(cat.value)}
                         className={`p-2.5 rounded-xl border text-xs text-right transition-all ${
                           category === cat.value
@@ -176,17 +186,18 @@ export function ReportDialog({ entityType, entityId, entityName, trigger }: Repo
 
                 {/* Description */}
                 <div className="mb-6">
-                  <label className="block text-xs font-medium text-zinc-400 mb-2">
-                    توضیحات (اختیاری)
+                  <label className="block text-xs font-medium text-zinc-400">
+                    <span className="mb-2 block">توضیحات (اختیاری)</span>
+                    <textarea
+                      aria-label="توضیحات گزارش"
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="جزئیات بیشتر درباره مشکل..."
+                      rows={3}
+                      maxLength={1000}
+                      className="w-full bg-zinc-950/60 border border-zinc-800 rounded-xl p-3 text-xs text-white placeholder:text-zinc-600 outline-none focus:border-red-500/50 transition-colors resize-none"
+                    />
                   </label>
-                  <textarea
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="جزئیات بیشتر درباره مشکل..."
-                    rows={3}
-                    maxLength={1000}
-                    className="w-full bg-zinc-950/60 border border-zinc-800 rounded-xl p-3 text-xs text-white placeholder:text-zinc-600 outline-none focus:border-red-500/50 transition-colors resize-none"
-                  />
                 </div>
 
                 {/* Notice */}
