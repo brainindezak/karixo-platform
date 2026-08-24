@@ -10,6 +10,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit } from "@/core/security/rateLimiter";
+import { consumeRateLimit } from "@/core/security/rate-limit-store";
 import { extractIp } from "@/core/utils/userAgent";
 
 export interface RateLimitBudget {
@@ -17,8 +18,19 @@ export interface RateLimitBudget {
   readonly windowMs: number;
 }
 
+function tooManyRequests(retryAfterSeconds: number): NextResponse {
+  return NextResponse.json(
+    {
+      error: "RATE_LIMITED",
+      message: `تعداد درخواست‌های شما بیش از حد مجاز است. لطفا ${retryAfterSeconds} ثانیه صبر کنید.`,
+      retryAfterSeconds,
+    },
+    { status: 429, headers: { "Retry-After": String(retryAfterSeconds) } }
+  );
+}
+
 /**
- * Applies a sliding-window budget to the request.
+ * Applies a sliding-window budget to the request (per-instance store).
  *
  * @param req    the incoming request (used for the caller IP)
  * @param scope  a stable name for the endpoint, e.g. "agent:search"
@@ -40,13 +52,25 @@ export function enforceRateLimit(
   const limit = checkRateLimit(key, budget.max, budget.windowMs);
 
   if (limit.allowed) return null;
+  return tooManyRequests(limit.retryAfterSeconds);
+}
 
-  return NextResponse.json(
-    {
-      error: "RATE_LIMITED",
-      message: `تعداد درخواست‌های شما بیش از حد مجاز است. لطفا ${limit.retryAfterSeconds} ثانیه صبر کنید.`,
-      retryAfterSeconds: limit.retryAfterSeconds,
-    },
-    { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
-  );
+/**
+ * Distributed-aware variant of {@link enforceRateLimit}: routes the budget
+ * through the configured rate-limit store (RATE_LIMIT_PROVIDER — Upstash
+ * Redis in serverless production, in-memory locally). Prefer this for
+ * security-sensitive budgets (OTP, payments, uploads); it falls back to
+ * per-instance limiting if the shared store is unreachable.
+ */
+export async function enforceSharedRateLimit(
+  req: NextRequest,
+  scope: string,
+  budget: RateLimitBudget,
+  subject?: string | null
+): Promise<NextResponse | null> {
+  const key = `${scope}:${subject || extractIp(req.headers)}`;
+  const limit = await consumeRateLimit(key, budget.max, budget.windowMs);
+
+  if (limit.allowed) return null;
+  return tooManyRequests(limit.retryAfterSeconds);
 }

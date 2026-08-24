@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import { RATE_LIMITS } from "@/core/security/rateLimiter";
+import { consumeRateLimit } from "@/core/security/rate-limit-store";
 import { extractIp } from "@/core/utils/userAgent";
 import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
 import { db } from "@/db";
@@ -52,7 +53,7 @@ export async function POST(req: NextRequest) {
     const cleanedPhone = rawPhone.startsWith("+98") ? `0${rawPhone.slice(3)}` : rawPhone.startsWith("98") ? `0${rawPhone.slice(2)}` : rawPhone;
 
     const ip = extractIp(req.headers);
-    const limit = checkRateLimit(
+    const limit = await consumeRateLimit(
       `otp-verify:${cleanedPhone}:${ip}`,
       RATE_LIMITS.otpVerify.max,
       RATE_LIMITS.otpVerify.windowMs

@@ -1,6 +1,7 @@
 import { randomInt } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import { RATE_LIMITS } from "@/core/security/rateLimiter";
+import { consumeRateLimit } from "@/core/security/rate-limit-store";
 import { extractIp } from "@/core/utils/userAgent";
 import { otpService } from "@/services/otp/otp-service";
 import {
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest) {
     // enumeration through the ALREADY_REGISTERED / REGISTRATION_REQUIRED
     // responses.
     const ip = extractIp(req.headers);
-    const limit = checkRateLimit(
+    const limit = await consumeRateLimit(
       `otp:${normalizedPhone}:${ip}`,
       RATE_LIMITS.otpRequest.max,
       RATE_LIMITS.otpRequest.windowMs
