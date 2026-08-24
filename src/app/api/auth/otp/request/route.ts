@@ -1,8 +1,12 @@
 import { randomInt } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import { extractIp } from "@/core/utils/userAgent";
 import { otpService } from "@/services/otp/otp-service";
-import { createOtpChallenge } from "@/services/otp/otp-challenge-service";
+import {
+  createOtpChallenge,
+  invalidateOtpChallenges,
+} from "@/services/otp/otp-challenge-service";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
@@ -12,7 +16,7 @@ export async function POST(req: NextRequest) {
   try {
     const { phone, register } = await req.json();
 
-    if (!phone || !/^09\d{9}$/.test((phone.replace(/[\s\-()]+/g, "").replace(/^\+98/, "0").replace(/^98/, "0")))) {
+    if (!phone || typeof phone !== "string" || !/^09\d{9}$/.test((phone.replace(/[\s\-()]+/g, "").replace(/^\+98/, "0").replace(/^98/, "0")))) {
       return NextResponse.json(
         { error: "VALIDATION_ERROR", message: "شماره موبایل معتبر نیست" },
         { status: 400 }
@@ -21,16 +25,12 @@ export async function POST(req: NextRequest) {
 
     const cleaned = phone.replace(/[\s\-()]+/g, "");
     const normalizedPhone = cleaned.startsWith("+98") ? `0${cleaned.slice(3)}` : cleaned.startsWith("98") ? `0${cleaned.slice(2)}` : cleaned;
-    await ensureAuthSchema();
-    const [existingUser] = await db.select().from(users).where(eq(users.phone, normalizedPhone)).limit(1);
-    if (register === true && existingUser?.isVerified) {
-      return NextResponse.json({ error: "ALREADY_REGISTERED", message: "این شماره قبلاً ثبت‌نام شده است؛ لطفاً وارد شوید" }, { status: 409 });
-    }
-    if (register === false && !existingUser?.isVerified) {
-      return NextResponse.json({ error: "REGISTRATION_REQUIRED", message: "این شماره ثبت‌نام نشده است؛ لطفاً ابتدا ثبت‌نام کنید" }, { status: 404 });
-    }
 
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    // Rate limit FIRST — before any database lookup. Running the
+    // existence check ahead of the limiter allowed unthrottled account
+    // enumeration through the ALREADY_REGISTERED / REGISTRATION_REQUIRED
+    // responses.
+    const ip = extractIp(req.headers);
     const limit = checkRateLimit(
       `otp:${normalizedPhone}:${ip}`,
       RATE_LIMITS.otpRequest.max,
@@ -43,7 +43,24 @@ export async function POST(req: NextRequest) {
           error: "RATE_LIMITED",
           message: `تعداد درخواست‌های شما بیش از حد مجاز است. لطفا ${limit.retryAfterSeconds} ثانیه صبر کنید.`,
         },
-        { status: 429 }
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
+      );
+    }
+
+    await ensureAuthSchema();
+    const [existingUser] = await db.select().from(users).where(eq(users.phone, normalizedPhone)).limit(1);
+    if (register === true && existingUser?.isVerified) {
+      return NextResponse.json({ error: "ALREADY_REGISTERED", message: "این شماره قبلاً ثبت‌نام شده است؛ لطفاً وارد شوید" }, { status: 409 });
+    }
+    if (register === false && !existingUser?.isVerified) {
+      return NextResponse.json({ error: "REGISTRATION_REQUIRED", message: "این شماره ثبت‌نام نشده است؛ لطفاً ابتدا ثبت‌نام کنید" }, { status: 404 });
+    }
+    // A deactivated (suspended or deleted) account must not be able to
+    // start a login flow at all.
+    if (existingUser && existingUser.isVerified && existingUser.isActive === false) {
+      return NextResponse.json(
+        { error: "ACCOUNT_DISABLED", message: "این حساب غیرفعال شده است؛ لطفاً با پشتیبانی تماس بگیرید" },
+        { status: 403 }
       );
     }
 
@@ -51,38 +68,22 @@ export async function POST(req: NextRequest) {
     // Cryptographically secure 6-digit code (never Math.random in auth paths).
     const generatedCode = String(randomInt(100000, 1000000));
 
-    // Persist the challenge before calling the SMS provider (Melipayamak) so
-    // verification is durable across instances.
-    const expiresAt = new Date(Date.now() + 2 * 60 * 1000);
-
-    // Try to persist in the new otp_challenges table (non-blocking).
-    // If the table doesn't exist yet (migration not applied), this silently
-    // fails and we fall back to the users table only.
+    // Persist the challenge (HMAC digest only — never plaintext) BEFORE
+    // calling the SMS provider so verification is durable across instances.
+    // otp_challenges is the single authoritative OTP store; the legacy
+    // users.otpCode path has been removed (it bypassed attempt limits and
+    // consumption).
     const purpose = register === true ? "register" : "login";
-    try {
-      await createOtpChallenge({
-        phone: normalizedPhone,
-        code: generatedCode,
-        purpose,
-      });
-    } catch {
-      // otp_challenges table may not exist yet — non-fatal, users table is the fallback
-    }
-
-    // Backward-compatible: always store in users table during migration period.
-    // This ensures existing verify flow works while both paths coexist.
-    if (existingUser) {
-      await db.update(users).set({ otpCode: generatedCode, otpExpiresAt: expiresAt, updatedAt: new Date() }).where(eq(users.id, existingUser.id));
-    } else {
-      await db.insert(users).values({ id: `pending_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, phone: normalizedPhone, otpCode: generatedCode, otpExpiresAt: expiresAt, role: "client", isActive: true, isVerified: false });
-    }
+    await createOtpChallenge({
+      phone: normalizedPhone,
+      code: generatedCode,
+      purpose,
+    });
 
     const result = await otpService.sendOTP(normalizedPhone, generatedCode);
     if (!result.success) {
-      // Invalidate the stored challenge and tell the client the truth with a
-      // non-2xx status — returning 200 + success:false made the UI advance to
-      // the OTP step even though no SMS was ever sent.
-      await db.update(users).set({ otpCode: null, otpExpiresAt: null, updatedAt: new Date() }).where(eq(users.phone, normalizedPhone));
+      // The SMS never went out — the challenge must never become verifiable.
+      await invalidateOtpChallenges(normalizedPhone, purpose);
       return NextResponse.json(
         {
           error: "SMS_SEND_FAILED",

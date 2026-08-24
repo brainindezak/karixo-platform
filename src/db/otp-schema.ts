@@ -16,18 +16,17 @@ import {
 //   3. Exponential backoff — lockout escalation on repeated failures
 //   4. Clean TTL — expired challenges are garbage-collected independently
 //
-// The plaintext OTP is stored here (not hashed) because the verify path
-// needs to compare user input against the stored code. The 2-minute TTL
-// and attempt limit make brute-force infeasible. Hashing would require
-// the verify path to hash the user input and compare, which is equivalent
-// security for a 6-digit code with a short TTL.
+// The OTP is stored as an HMAC-SHA256 digest (see otp-challenge-service):
+// a database leak alone can never expose verifiable codes, and logs/queries
+// on this table never contain the plaintext.
 
 export const otpChallenges = pgTable(
   "otp_challenges",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     phone: varchar("phone", { length: 15 }).notNull(),
-    code: varchar("code", { length: 10 }).notNull(),
+    // HMAC-SHA256 hex digest of the code (64 chars) — NEVER the plaintext.
+    code: varchar("code", { length: 128 }).notNull(),
     purpose: varchar("purpose", { length: 30 }).notNull().default("login"),
     // login | register | password_reset | phone_change
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

@@ -96,6 +96,7 @@ try {
         "0021_service_delivery_capabilities": `SELECT 1 FROM information_schema.columns WHERE table_name='service_booking_configs' AND column_name='delivery_modes'`,
         "0022_otp_challenges_integrity_constraints": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='otp_challenges'`,
         "0023_reports_account_deletion": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='reports'`,
+        "0024_otp_hash_fk_indexes": `SELECT 1 FROM information_schema.columns WHERE table_name='otp_challenges' AND column_name='code' AND character_maximum_length >= 128`,
       };
       for (const tag of tags) {
         const marker = markers[tag];
@@ -167,11 +168,22 @@ try {
       try {
         await client.query(s);
       } catch (err) {
-        // Tolerate strictly idempotency-class errors (already exists /
-        // duplicate) so a partially-applied migration can be completed.
+        // Tolerate an error ONLY when both hold:
+        //   1. the pg error code is an "object already exists" class, AND
+        //   2. the statement is a creation statement for that object class,
+        //      so the error genuinely means "this DDL already ran".
+        // Anything else (including 23505 unique violations — those signal a
+        // real data problem, e.g. CREATE UNIQUE INDEX over duplicate rows)
+        // fails the migration loudly. A partially-applied migration must
+        // never be silently marked as applied.
         const code = err && err.code;
-        const idempotent = ["42701", "42P07", "42710", "23505"].includes(code);
-        if (!idempotent) throw new Error(`migration ${tag} failed (pg code ${code}): ${err.message}`);
+        const upper = s.toUpperCase();
+        const tolerable =
+          (code === "42P07" && /^CREATE\s+(UNIQUE\s+)?(TABLE|INDEX)/.test(upper)) ||
+          (code === "42701" && /^ALTER\s+TABLE[\s\S]*ADD\s+COLUMN/.test(upper)) ||
+          (code === "42710" &&
+            /^(CREATE\s+(TYPE|EXTENSION|TRIGGER)|ALTER\s+(TYPE|TABLE))/.test(upper));
+        if (!tolerable) throw new Error(`migration ${tag} failed (pg code ${code}): ${err.message}`);
         console.warn(`[migrate]   skipped already-applied statement in ${tag} (pg ${code})`);
       }
     }

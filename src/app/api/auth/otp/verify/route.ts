@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import { extractIp } from "@/core/utils/userAgent";
 import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
 import { db } from "@/db";
 import { users } from "@/db/schema";
@@ -50,7 +51,7 @@ export async function POST(req: NextRequest) {
     const rawPhone = phone.replace(/[\s\-()]+/g, "");
     const cleanedPhone = rawPhone.startsWith("+98") ? `0${rawPhone.slice(3)}` : rawPhone.startsWith("98") ? `0${rawPhone.slice(2)}` : rawPhone;
 
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    const ip = extractIp(req.headers);
     const limit = checkRateLimit(
       `otp-verify:${cleanedPhone}:${ip}`,
       RATE_LIMITS.otpVerify.max,
@@ -62,63 +63,52 @@ export async function POST(req: NextRequest) {
           error: "RATE_LIMITED",
           message: `تلاش‌های شما بیش از حد مجاز است. لطفا ${limit.retryAfterSeconds} ثانیه صبر کنید.`,
         },
-        { status: 429 }
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
       );
     }
 
-    // OTP is persisted in PostgreSQL so verification works across serverless instances.
-    // Try the new otp_challenges table first (with exponential backoff),
-    // then fall back to the legacy users table for backward compatibility.
+    // OTP is persisted in PostgreSQL so verification works across serverless
+    // instances. otp_challenges is the SINGLE authoritative OTP store:
+    // hashed at rest, atomic consumption, attempt limits, backoff. The old
+    // users.otpCode fallback is gone — it stored plaintext codes with no
+    // attempt limit and no one-time consumption, so it silently bypassed
+    // every control the challenge table enforces.
     await ensureAuthSchema();
     const [otpUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
 
-    // ── New challenge-based verification (primary path) ─────────────────
-    // If the otp_challenges table doesn't exist yet (migration not applied),
-    // silently fall back to the legacy users table.
     let otpResult: { success: boolean; message: string };
-    let challengeUsed = false;
-    try {
-      const purpose = body.register === true ? "register" : "login";
-      const challengeResult = await verifyOtpChallenge({
-        phone: cleanedPhone,
-        code: String(code).trim(),
-        purpose,
-      });
+    const purpose = body.register === true ? "register" : "login";
+    const challengeResult = await verifyOtpChallenge({
+      phone: cleanedPhone,
+      code: String(code).trim(),
+      purpose,
+    });
 
-      if (challengeResult.valid) {
-        otpResult = { success: true, message: "کد تایید معتبر است" };
-        challengeUsed = true;
-      } else if (challengeResult.reason === "locked") {
-        const retryAfterSec = Math.ceil((challengeResult.retryAfterMs ?? 30000) / 1000);
-        return NextResponse.json(
-          {
-            error: "OTP_LOCKED",
-            message: `به دلیل تلاش‌های ناموفق، لطفا ${retryAfterSec} ثانیه صبر کنید`,
-            retryAfterSeconds: retryAfterSec,
-          },
-          { status: 429 }
-        );
-      } else if (challengeResult.reason === "max_attempts") {
-        return NextResponse.json(
-          {
-            error: "OTP_MAX_ATTEMPTS",
-            message: "تعداد تلاش‌های مجاز تمام شد. لطفا کد جدید دریافت کنید",
-          },
-          { status: 429 }
-        );
-      } else {
-        // Challenge says invalid — fall back to legacy check
-        otpResult = { success: false, message: "invalid" };
-      }
-    } catch {
-      // otp_challenges table may not exist yet — fall back to legacy path
-      otpResult = { success: false, message: "fallback" };
-    }
-
-    // ── Legacy fallback: check users table (backward compatibility) ───
-    if (!challengeUsed) {
-      const storedOtpIsValid = !!otpUser?.otpCode && otpUser.otpCode === String(code).trim() && !!otpUser.otpExpiresAt && otpUser.otpExpiresAt.getTime() > Date.now();
-      otpResult = storedOtpIsValid ? { success: true, message: "کد تایید معتبر است" } : await otpService.verifyOTP(cleanedPhone, String(code).trim());
+    if (challengeResult.valid) {
+      otpResult = { success: true, message: "کد تایید معتبر است" };
+    } else if (challengeResult.reason === "locked") {
+      const retryAfterSec = Math.ceil((challengeResult.retryAfterMs ?? 30000) / 1000);
+      return NextResponse.json(
+        {
+          error: "OTP_LOCKED",
+          message: `به دلیل تلاش‌های ناموفق، لطفا ${retryAfterSec} ثانیه صبر کنید`,
+          retryAfterSeconds: retryAfterSec,
+        },
+        { status: 429, headers: { "Retry-After": String(retryAfterSec) } }
+      );
+    } else if (challengeResult.reason === "max_attempts") {
+      return NextResponse.json(
+        {
+          error: "OTP_MAX_ATTEMPTS",
+          message: "تعداد تلاش‌های مجاز تمام شد. لطفا کد جدید دریافت کنید",
+        },
+        { status: 429 }
+      );
+    } else {
+      // Dev-only escape hatch: the fixed test OTP for allowlisted phones.
+      // otpService.verifyOTP is hard-gated server-side (DEV_TOOLS_ENABLED +
+      // phone allowlist) and always fails in production.
+      otpResult = await otpService.verifyOTP(cleanedPhone, String(code).trim());
     }
 
     if (!otpResult.success) {
@@ -134,11 +124,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Consume the OTP once it has been verified.
+    // Challenge consumption already happened atomically inside
+    // verifyOtpChallenge. Here we only record phone verification and clear
+    // any residue in the legacy columns.
     if (otpUser) await db.update(users).set({ otpCode: null, otpExpiresAt: null, phoneVerifiedAt: new Date(), updatedAt: new Date() }).where(eq(users.id, otpUser.id));
 
     // ── Resolve existing user ──────────────────────────────────────────
     const existingUser = otpUser;
+
+    // A deactivated (suspended/deleted) account cannot log in even with a
+    // valid OTP.
+    if (existingUser?.isVerified && existingUser.isActive === false) {
+      await logActivity({
+        userId: existingUser.id,
+        action: "login_blocked_inactive",
+        entityType: "auth",
+        metadata: { phone: cleanedPhone },
+      });
+      return NextResponse.json(
+        { error: "ACCOUNT_DISABLED", message: "این حساب غیرفعال شده است؛ لطفاً با پشتیبانی تماس بگیرید" },
+        { status: 403 }
+      );
+    }
 
     // A row may exist merely because /otp/request persisted the challenge
     // ("pending_…" placeholder). Only a VERIFIED row means a real account, so

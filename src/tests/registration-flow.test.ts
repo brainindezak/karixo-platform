@@ -11,7 +11,9 @@ import { POST as requestOtp } from "@/app/api/auth/otp/request/route";
 import { POST as verifyOtp } from "@/app/api/auth/otp/verify/route";
 import { db } from "@/db";
 import { users } from "@/db/schema";
+import { otpChallenges } from "@/db/otp-schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
+import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
 import { eq } from "drizzle-orm";
 
 function fakeReq(body: unknown, headers: Record<string, string> = {}): any {
@@ -44,29 +46,35 @@ async function main() {
 
   // Clean slate for a deterministic run.
   await db.delete(users).where(eq(users.phone, PHONE));
+  await db.delete(otpChallenges).where(eq(otpChallenges.phone, PHONE));
 
   // 1. Request OTP for registration.
   const reqRes = await requestOtp(fakeReq({ phone: PHONE, register: true }, { "x-forwarded-for": "1.2.3.4" }));
   const reqBody = await reqRes.json();
   check("OTP request returns 200", reqRes.status === 200, reqBody);
 
-  // 2. Read the persisted OTP directly from the DB (source of truth), rather
-  //    than relying on the dev-only `_dev_otp` echo.
-  const [pending] = await db.select().from(users).where(eq(users.phone, PHONE)).limit(1);
-  check("pending row created before verify", !!pending?.otpCode);
+  // 2. The OTP is stored ONLY as an HMAC digest in otp_challenges — the
+  //    plaintext code is available exclusively through the dev-only echo
+  //    (`_dev_otp`, absent in production builds).
+  const [challenge] = await db.select().from(otpChallenges).where(eq(otpChallenges.phone, PHONE)).limit(1);
+  check("otp challenge persisted before verify", !!challenge);
+  check(
+    "otp is NOT stored in plaintext",
+    !!challenge && !!reqBody._dev_otp && challenge.code !== reqBody._dev_otp
+  );
 
   // 3. Verify (register) with profile fields.
   const verRes = await verifyOtp(
     fakeReq(
       {
         phone: PHONE,
-        code: pending?.otpCode,
+        code: reqBody._dev_otp,
         register: true,
         firstName: "علی",
         lastName: "محمدی",
         role: "client",
         acceptedTerms: true,
-        termsVersion: "1.0.0",
+        termsVersion: CURRENT_TERMS_VERSION,
       },
       { "x-forwarded-for": "1.2.3.4" }
     )
@@ -86,6 +94,7 @@ async function main() {
 
   // Cleanup so repeated runs stay deterministic.
   await db.delete(users).where(eq(users.phone, PHONE));
+  await db.delete(otpChallenges).where(eq(otpChallenges.phone, PHONE));
 
   console.log(`\n📊 نتایج: ${passed} موفق، ${failed} ناموفق از ${passed + failed} تست`);
   process.exit(failed > 0 ? 1 : 0);

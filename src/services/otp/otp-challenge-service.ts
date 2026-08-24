@@ -1,8 +1,22 @@
 // ─── OTP CHALLENGE SERVICE ─────────────────────────────────────────────────
 // Database-backed OTP challenge management with exponential backoff.
 // Replaces direct OTP storage in the users table.
+//
+// Security properties (hardened):
+//   - The OTP is NEVER stored in plaintext. Only an HMAC-SHA256 digest keyed
+//     with OTP_HMAC_SECRET (falls back to SHA-256 when unset — set the secret
+//     in production so a database leak alone cannot be brute-forced offline).
+//   - Attempt accounting is ATOMIC: a conditional UPDATE claims an attempt
+//     slot, so two concurrent wrong guesses can never both read the same
+//     counter value (no lost updates on `attempts`).
+//   - Consumption is ATOMIC and one-time: the winning verification is the
+//     single row-level UPDATE that flips `consumed_at` from NULL. Concurrent
+//     verifications of the same code cannot both succeed (replay-safe).
+//   - Expiration and max attempts are enforced in the SQL predicates, not
+//     just in JS, so they hold under concurrency.
 
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { otpChallenges } from "@/db/otp-schema";
 
@@ -11,8 +25,30 @@ const MAX_ATTEMPTS = 5;
 const BASE_LOCKOUT_MS = 30_000; // 30 seconds
 
 /**
+ * Digest used at rest. HMAC-SHA256 with a server-side secret when available;
+ * plain SHA-256 otherwise. The digest binds phone+purpose so a code issued
+ * for one phone can never validate for another.
+ */
+export function hashOtpCode(phone: string, purpose: string, code: string): string {
+  const material = `${phone}:${purpose}:${code}`;
+  const secret = process.env.OTP_HMAC_SECRET || process.env.SESSION_SECRET || "";
+  if (secret) {
+    return createHmac("sha256", secret).update(material).digest("hex");
+  }
+  return createHash("sha256").update(material).digest("hex");
+}
+
+function digestsEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+/**
  * Creates a new OTP challenge for the given phone number.
  * Invalidates any previous active challenges for the same phone+purpose.
+ * Only the HMAC digest of the code is persisted — never the code itself.
  */
 export async function createOtpChallenge(input: {
   phone: string;
@@ -32,7 +68,7 @@ export async function createOtpChallenge(input: {
         eq(otpChallenges.phone, input.phone),
         eq(otpChallenges.purpose, purpose),
         gt(otpChallenges.expiresAt, now),
-        sql`${otpChallenges.consumedAt} IS NULL`
+        isNull(otpChallenges.consumedAt)
       )
     );
 
@@ -40,7 +76,7 @@ export async function createOtpChallenge(input: {
     .insert(otpChallenges)
     .values({
       phone: input.phone,
-      code: input.code,
+      code: hashOtpCode(input.phone, purpose, String(input.code).trim()),
       purpose,
       expiresAt,
       attempts: 0,
@@ -51,6 +87,24 @@ export async function createOtpChallenge(input: {
   return { id: challenge.id, expiresAt: challenge.expiresAt };
 }
 
+/**
+ * Marks the active challenge for phone+purpose as consumed (e.g. when the
+ * SMS could not be delivered, so the code must never become verifiable).
+ */
+export async function invalidateOtpChallenges(phone: string, purpose?: string): Promise<void> {
+  const now = new Date();
+  await db
+    .update(otpChallenges)
+    .set({ consumedAt: now })
+    .where(
+      and(
+        eq(otpChallenges.phone, phone),
+        purpose ? eq(otpChallenges.purpose, purpose) : undefined,
+        isNull(otpChallenges.consumedAt)
+      )
+    );
+}
+
 export interface OtpVerifyResult {
   valid: boolean;
   reason?: "expired" | "consumed" | "invalid" | "locked" | "max_attempts";
@@ -59,11 +113,15 @@ export interface OtpVerifyResult {
 
 /**
  * Verifies an OTP code against the active challenge for the given phone.
- * Implements:
- *   - Exponential backoff on failed attempts
- *   - Max attempt enforcement
- *   - One-time consumption
- *   - Expiration check
+ *
+ * Concurrency-safe by construction:
+ *   1. A conditional UPDATE (`attempts = attempts + 1 WHERE … attempts <
+ *      max_attempts AND consumed_at IS NULL AND not locked`) atomically
+ *      claims an attempt slot. If no row is claimed, the challenge is
+ *      already consumed, locked, or out of attempts.
+ *   2. On a correct code, consumption is a second conditional UPDATE that
+ *      only succeeds while `consumed_at IS NULL` — exactly one concurrent
+ *      caller can win it. Everyone else gets `reason: "consumed"`.
  */
 export async function verifyOtpChallenge(input: {
   phone: string;
@@ -82,7 +140,7 @@ export async function verifyOtpChallenge(input: {
         eq(otpChallenges.phone, input.phone),
         eq(otpChallenges.purpose, purpose),
         gt(otpChallenges.expiresAt, now),
-        sql`${otpChallenges.consumedAt} IS NULL`
+        isNull(otpChallenges.consumedAt)
       )
     )
     .orderBy(sql`${otpChallenges.createdAt} DESC`)
@@ -101,26 +159,55 @@ export async function verifyOtpChallenge(input: {
     };
   }
 
-  // Check max attempts
-  if (challenge.attempts >= challenge.maxAttempts) {
+  // Atomically claim an attempt slot. The predicates re-check consumption,
+  // attempt budget and lockout INSIDE the UPDATE so concurrent callers
+  // cannot exceed the limits between our read above and this write.
+  const [claimed] = await db
+    .update(otpChallenges)
+    .set({ attempts: sql`${otpChallenges.attempts} + 1` })
+    .where(
+      and(
+        eq(otpChallenges.id, challenge.id),
+        isNull(otpChallenges.consumedAt),
+        lt(otpChallenges.attempts, challenge.maxAttempts),
+        sql`(${otpChallenges.lockedUntil} IS NULL OR ${otpChallenges.lockedUntil} <= now())`
+      )
+    )
+    .returning({ attempts: otpChallenges.attempts });
+
+  if (!claimed) {
+    // Someone else consumed it, locked it, or exhausted the attempts first.
+    const [current] = await db
+      .select({
+        consumedAt: otpChallenges.consumedAt,
+        lockedUntil: otpChallenges.lockedUntil,
+      })
+      .from(otpChallenges)
+      .where(eq(otpChallenges.id, challenge.id))
+      .limit(1);
+    if (current?.consumedAt) return { valid: false, reason: "consumed" };
+    if (current?.lockedUntil && current.lockedUntil.getTime() > Date.now()) {
+      return {
+        valid: false,
+        reason: "locked",
+        retryAfterMs: current.lockedUntil.getTime() - Date.now(),
+      };
+    }
     return { valid: false, reason: "max_attempts" };
   }
 
-  // Increment attempt count
-  const newAttempts = challenge.attempts + 1;
+  const submittedDigest = hashOtpCode(input.phone, purpose, String(input.code).trim());
 
-  if (challenge.code !== String(input.code).trim()) {
-    // Wrong code — apply exponential backoff
+  if (!digestsEqual(challenge.code, submittedDigest)) {
+    // Wrong code — apply exponential backoff based on the attempt we claimed.
+    const newAttempts = claimed.attempts;
     const lockoutMs = calculateBackoff(newAttempts);
-    const lockedUntil = lockoutMs > 0 ? new Date(now.getTime() + lockoutMs) : null;
-
-    await db
-      .update(otpChallenges)
-      .set({
-        attempts: newAttempts,
-        lockedUntil,
-      })
-      .where(eq(otpChallenges.id, challenge.id));
+    if (lockoutMs > 0) {
+      await db
+        .update(otpChallenges)
+        .set({ lockedUntil: new Date(Date.now() + lockoutMs) })
+        .where(eq(otpChallenges.id, challenge.id));
+    }
 
     if (newAttempts >= challenge.maxAttempts) {
       return { valid: false, reason: "max_attempts" };
@@ -133,14 +220,17 @@ export async function verifyOtpChallenge(input: {
     };
   }
 
-  // Correct code — consume it (one-time use)
-  await db
+  // Correct code — consume it atomically (one-time use). Only ONE concurrent
+  // verification can flip consumed_at from NULL; all others fail here.
+  const [consumed] = await db
     .update(otpChallenges)
-    .set({
-      attempts: newAttempts,
-      consumedAt: now,
-    })
-    .where(eq(otpChallenges.id, challenge.id));
+    .set({ consumedAt: new Date() })
+    .where(and(eq(otpChallenges.id, challenge.id), isNull(otpChallenges.consumedAt)))
+    .returning({ id: otpChallenges.id });
+
+  if (!consumed) {
+    return { valid: false, reason: "consumed" };
+  }
 
   return { valid: true };
 }

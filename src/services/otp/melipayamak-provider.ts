@@ -137,7 +137,7 @@ export class MelipayamakProvider implements OtpProvider {
     const cleanPhone = toMelipayamakRecipient(phone);
 
     // NOTE: the OTP challenge itself is persisted in PostgreSQL by the auth
-    // route (users.otp_code / users.otp_expires_at) — the single source of
+    // route (otp_challenges, HMAC digest at rest) — the single source of
     // truth that also works across serverless instances. The provider keeps
     // NO in-memory copy, otherwise a consumed code could be replayed.
 
