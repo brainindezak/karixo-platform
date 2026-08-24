@@ -381,6 +381,26 @@ async function main() {
     deleteSrc.includes("eq(bookings.specialistId")
   );
 
+  // ── 13. OG prerender must not hit Google Fonts / dingbat fallbacks ──────
+  const ogSrc = read("src/app/opengraph-image.tsx");
+  const twSrc = read("src/app/twitter-image.tsx");
+  const ogFontsSrc = read("src/core/og/fonts.ts");
+  const ogCardSrc = read("src/core/og/brandShareImage.tsx");
+  check(
+    "OG/Twitter routes render through the bundled-font helper",
+    ogSrc.includes("renderBrandShareImage") && twSrc.includes("renderBrandShareImage")
+  );
+  check(
+    "OG fonts are local Vazirmatn WOFF (no Google Fonts URL)",
+    ogFontsSrc.includes("@fontsource/vazirmatn/files") &&
+      !ogFontsSrc.includes("fonts.googleapis.com") &&
+      !ogCardSrc.includes("fonts.googleapis.com")
+  );
+  check(
+    "OG markup has no dingbats that trigger Noto Symbols download",
+    !ogCardSrc.includes("✦") && !ogCardSrc.includes("✓") && !ogSrc.includes("✦") && !twSrc.includes("✓")
+  );
+
   // cleanup
   await db.delete(otpChallenges).where(eq(otpChallenges.phone, phone));
   await db.delete(otpChallenges).where(eq(otpChallenges.phone, concPhone));
