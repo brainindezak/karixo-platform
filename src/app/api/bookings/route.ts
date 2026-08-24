@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { extractIp } from "@/core/utils/userAgent";
 import { db } from "@/db";
 import {
   bookings,
@@ -411,7 +412,7 @@ export async function POST(req: NextRequest) {
         bookingMode: finalBookingMode,
         deposit: depositCalc,
         risk: riskAssessment,
-        ip: req.headers.get("x-forwarded-for") || null,
+        ip: extractIp(req.headers),
       },
     } as any);
 

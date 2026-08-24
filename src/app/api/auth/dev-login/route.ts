@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
 import { findTestAccountByPhone } from "@/core/dev/testAccounts";
 import { loggerService } from "@/core/services/loggerService";
+import { extractIp } from "@/core/utils/userAgent";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../_lib/session-manager";
 
 /**
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest) {
 
     const { token } = await createSession({
       userId: account.id,
-      ip: req.headers.get("x-forwarded-for")?.split(",")[0]?.trim(),
+      ip: extractIp(req.headers),
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
 

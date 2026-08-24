@@ -4,6 +4,7 @@
 
 import { db } from "@/db";
 import { adminActivityLogs } from "@/db/schema";
+import { extractIp } from "@/core/utils/userAgent";
 
 export async function logAdminAction(input: {
   actorId: string;
@@ -35,9 +36,8 @@ export async function logAdminAction(input: {
   }
 }
 
-/** Extracts a client IP from the request when available. */
+/** Extracts a client IP from the request when available (spoof-resistant). */
 export function clientIp(req: Request): string | undefined {
-  const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0].trim();
-  return undefined;
+  const ip = extractIp(req.headers);
+  return ip === "نامشخص" ? undefined : ip;
 }

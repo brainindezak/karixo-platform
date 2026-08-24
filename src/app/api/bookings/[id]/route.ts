@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { extractIp } from "@/core/utils/userAgent";
 import { db } from "@/db";
 import { bookings, bookingEvents, specialistBookingStats, systemSettings } from "@/db/schema";
 import { eq, and, sql } from "drizzle-orm";
@@ -144,7 +145,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       qrCode,
       confirmationDeadline: updates.confirmationDeadline,
       autoReleaseAt: updates.autoReleaseAt,
-      ip: req.headers.get("x-forwarded-for") || null,
+      ip: extractIp(req.headers),
     },
   } as any);
 
