@@ -109,6 +109,34 @@ async function ensureTermsColumns(): Promise<void> {
   );
 }
 
+/**
+ * Creates the `otp_challenges` table if it does not exist (idempotent).
+ * The auth flow hard-depends on it (it is the single authoritative OTP
+ * store), so it must exist even when deploy-time migrations were skipped.
+ * The code column is wide enough for the HMAC-SHA256 digest.
+ */
+async function ensureOtpChallengesTable(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "otp_challenges" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "phone" varchar(15) NOT NULL,
+      "code" varchar(128) NOT NULL,
+      "purpose" varchar(30) NOT NULL DEFAULT 'login',
+      "expires_at" timestamptz NOT NULL,
+      "attempts" integer NOT NULL DEFAULT 0,
+      "max_attempts" integer NOT NULL DEFAULT 5,
+      "consumed_at" timestamptz,
+      "locked_until" timestamptz,
+      "created_at" timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_otp_challenges_phone" ON "otp_challenges" ("phone");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_otp_challenges_expires_at" ON "otp_challenges" ("expires_at");`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_otp_challenges_phone_active" ON "otp_challenges" ("phone", "expires_at");`);
+  // Pre-0024 databases have a varchar(10) code column — widen it for digests.
+  await db.execute(sql`ALTER TABLE "otp_challenges" ALTER COLUMN "code" TYPE varchar(128);`);
+}
+
 /** Creates the `agent_audit_logs` table if it does not exist (idempotent). */
 async function ensureAgentAuditLogsTable(): Promise<void> {
   await db.execute(sql`
@@ -141,6 +169,7 @@ async function applyAuthSchema(): Promise<void> {
   await ensureUsersTable();
   await ensureSessionsTable();
   await ensureTermsColumns();
+  await ensureOtpChallengesTable();
   await ensureAgentAuditLogsTable();
 }
 

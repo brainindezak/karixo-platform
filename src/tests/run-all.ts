@@ -1,5 +1,5 @@
 // ─── KARIXO COMPREHENSIVE TEST SUITE RUNNER ─────────────────────────────────
-// Executes all 9 core test suites in sequence and prints an executive report.
+// Executes all registered test suites in sequence and prints an executive report.
 
 import { spawnSync } from "child_process";
 import { join } from "path";
