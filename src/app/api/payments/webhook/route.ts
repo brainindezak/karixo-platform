@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -55,7 +56,12 @@ export async function POST(req: NextRequest) {
       req.headers.get("x-webhook-secret") ||
       req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ||
       "";
-    if (provided !== webhookSecret) {
+    // Constant-time comparison — a byte-by-byte !== leaks how many leading
+    // characters of the secret matched.
+    const a = Buffer.from(provided, "utf8");
+    const b = Buffer.from(webhookSecret, "utf8");
+    const match = a.length === b.length && timingSafeEqual(a, b);
+    if (!match) {
       return NextResponse.json(
         { error: "SIGNATURE_INVALID", message: "امضای وب‌هوک نامعتبر است" },
         { status: 401 }

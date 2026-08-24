@@ -21,6 +21,19 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // HARD production gate: even when DEV_TOOLS_ENABLED is true through the
+  // NEXT_PUBLIC_USE_MOCK_API staging flag, an OTP-less login that mints a
+  // super_admin session must NEVER work in a production build unless the
+  // operator has ALSO set the server-only ALLOW_DEV_LOGIN flag. A single
+  // misconfigured public env var must not become an authentication bypass.
+  if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEV_LOGIN !== "true") {
+    loggerService.warn("Blocked dev-login in production build (ALLOW_DEV_LOGIN is not set)");
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "این قابلیت فقط در محیط توسعه در دسترس است" },
+      { status: 403 }
+    );
+  }
+
   try {
     const { phone } = await req.json();
     if (!phone) {
@@ -57,7 +70,8 @@ export async function POST(req: NextRequest) {
           isActive: true,
           isVerified: true,
         },
-        token,
+        // SECURITY: the raw token is set ONLY as the HttpOnly cookie — it is
+        // never echoed in the body (nothing client-side needs it).
         redirectPath: account.redirectPath,
       },
     });
