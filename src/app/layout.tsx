@@ -1,24 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import dynamic from "next/dynamic";
+import { PremiumCursor } from "@/components/ui/PremiumCursor";
 import { ToastContainer } from "@/components/ui/Toast";
+import { CommandPalette } from "@/components/command/CommandPalette";
 import { BottomNav } from "@/components/layout/BottomNav";
+import { KarixoAssistantWidget } from "@/components/agent/KarixoAssistantWidget";
 import { PWAInstallPrompt } from "@/components/pwa/PWAInstallPrompt";
 import { CookieConsent } from "@/components/ui/CookieConsent";
 import "./globals.css";
-
-const PremiumCursor = dynamic(
-  () => import("@/components/ui/PremiumCursor").then((m) => m.PremiumCursor),
-  { ssr: false }
-);
-const CommandPalette = dynamic(
-  () => import("@/components/command/CommandPalette").then((m) => m.CommandPalette),
-  { ssr: false }
-);
-const KarixoAssistantWidget = dynamic(
-  () => import("@/components/agent/KarixoAssistantWidget").then((m) => m.KarixoAssistantWidget),
-  { ssr: false }
-);
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
