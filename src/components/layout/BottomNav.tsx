@@ -158,7 +158,7 @@ export function BottomNav() {
                     {item.icon}
                     {badge > 0 && (
                       <span
-                        className="absolute -top-1.5 -left-2 min-w-[16px] h-4 px-1 rounded-full bg-danger
+                        className="absolute -top-1.5 -left-2 min-w-[16px] h-4 px-1 rounded-full bg-danger-strong
                           text-[9px] font-bold text-white flex items-center justify-center"
                       >
                         {badge > 9 ? "۹+" : badge.toLocaleString("fa-IR")}

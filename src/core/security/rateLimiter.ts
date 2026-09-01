@@ -196,4 +196,10 @@ export const RATE_LIMITS = {
   fileAccess: { max: 60, windowMs: 60_000 },
   search: { max: 60, windowMs: 60_000 },
   specialistsList: { max: 60, windowMs: 60_000 },
+  realtimeToken: { max: 30, windowMs: 60_000 },
+  bookingSlotReserve: { max: 60, windowMs: 60_000 },
+  bookingSlotRelease: { max: 60, windowMs: 60_000 },
+  recoveryGenerate: { max: 3, windowMs: 600_000 },
+  recoveryVerify: { max: 5, windowMs: 120_000 },
+  totpVerify: { max: 5, windowMs: 120_000 },
 } as const;

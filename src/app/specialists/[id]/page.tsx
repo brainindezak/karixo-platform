@@ -49,6 +49,14 @@ interface Specialist {
   };
   certificationsCount: number;
   portfolio: PortfolioItem[];
+  qualifications: {
+    serviceSlug: string;
+    serviceName: string;
+    riskLabelFa: string;
+    qualified: boolean;
+    badges: string[];
+    needsReview: boolean;
+  }[];
 }
 
 interface Review {
@@ -90,6 +98,7 @@ function SpecialistProfileContent({ id }: { id: string }) {
           delivery: d.data.delivery,
           certificationsCount: d.data.certificationsCount,
           portfolio: d.data.portfolio || [],
+          qualifications: d.data.qualifications ?? [],
         });
         setReviews(
           (d.data.reviews || []).map((r: { id: string; rating: number; comment: string | null; createdAt: string }) => ({
@@ -185,6 +194,31 @@ function SpecialistProfileContent({ id }: { id: string }) {
                       <Badge key={skill} variant="info" size="sm">{skill}</Badge>
                     ))}
                   </div>
+
+                  {/* Per-service qualification badges — server-derived, public-safe. */}
+                  {specialist.qualifications.length > 0 && (
+                    <div className="mt-5 border-t border-zinc-800 pt-4">
+                      <h4 className="mb-2 text-xs font-bold text-text-secondary">
+                        وضعیت تاییدیه خدمات ({specialist.qualifications.length.toLocaleString("fa-IR")})
+                      </h4>
+                      <div className="flex flex-wrap gap-2">
+                        {specialist.qualifications.map((q) => (
+                          <span
+                            key={q.serviceSlug}
+                            title={`سطح ریسک: ${q.riskLabelFa}`}
+                            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium ${
+                              q.qualified
+                                ? "bg-emerald-500/10 text-emerald-300 ring-1 ring-emerald-500/30"
+                                : "bg-amber-500/10 text-amber-300 ring-1 ring-amber-500/30"
+                            }`}
+                          >
+                            {q.qualified ? <CheckCircle size={11} /> : <Clock size={11} />}
+                            {q.serviceName}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

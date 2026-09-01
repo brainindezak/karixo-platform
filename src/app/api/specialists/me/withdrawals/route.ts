@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { settlements, transactions, specialistBankCards } from "@/db/schema";
+import { settlements, transactions, specialistBankCards, wallets } from "@/db/schema";
 import { requireCallerUser } from "../../../_lib/slice";
 import { getSpecialistContext } from "../../../_lib/specialist";
 import { logActivity } from "../../../_lib/activity";
 import { writeFinancialAudit } from "@/services/finance/ledger-service";
-import { toMinorAllowZero } from "@/core/finance/money";
+import { PLATFORM_CURRENCY, toMinorAllowZero } from "@/core/finance/money";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../_lib/notify";
 
@@ -134,6 +134,28 @@ export async function POST(req: NextRequest) {
     // create the ledger row. Insufficient balance → nothing is written.
     try {
       const result = await db.transaction(async (tx) => {
+        // Serialize concurrent payout requests per specialist. The available
+        // balance is derived from SUM(ledger), so without a row lock two
+        // parallel requests could both pass the balance check and overspend
+        // (ledger would end up negative). Locking the payable-cache row makes
+        // the read-then-write atomic.
+        await tx
+          .insert(wallets)
+          .values({
+            id: `wal_${ctx.user.id}`,
+            userId: ctx.user.id,
+            availableBalance: "0",
+            lockedBalance: "0",
+            currency: PLATFORM_CURRENCY,
+          })
+          .onConflictDoNothing();
+        await tx
+          .select()
+          .from(wallets)
+          .where(eq(wallets.userId, ctx.user.id))
+          .for("update")
+          .limit(1);
+
         const snapshot = await walletService.debit(ctx.user.id, amount, tx as never);
         if (!snapshot) {
           return { kind: "insufficient" as const };

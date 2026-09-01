@@ -33,6 +33,7 @@ export async function GET(req: NextRequest) {
       dailyCapacity: 8,
       minAdvanceHours: 12,
       maxAdvanceDays: 30,
+      timezone: "Asia/Tehran",
     },
   });
 }
@@ -81,11 +82,26 @@ export async function POST(req: NextRequest) {
     dailyCapacity,
     minAdvanceHours,
     maxAdvanceDays,
+    timezone,
   } = body;
 
   // Basic validation
   if (typeof isBookingEnabled !== "boolean") {
     return NextResponse.json({ error: "VALIDATION", message: "isBookingEnabled باید boolean باشد" }, { status: 400 });
+  }
+
+  // P8: timezone must be a valid IANA name (Intl throws on unknown zones).
+  let timezoneValue = "Asia/Tehran";
+  if (timezone !== undefined) {
+    if (typeof timezone !== "string") {
+      return NextResponse.json({ error: "VALIDATION", message: "timezone باید نام منطقه زمانی IANA باشد" }, { status: 400 });
+    }
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+      timezoneValue = timezone;
+    } catch {
+      return NextResponse.json({ error: "VALIDATION", message: "منطقه زمانی نامعتبر است — نام IANA وارد کنید (مثلاً Asia/Tehran)" }, { status: 400 });
+    }
   }
 
   // Permission check: New specialist cannot enable booking
@@ -109,6 +125,7 @@ export async function POST(req: NextRequest) {
     dailyCapacity: Number.isFinite(dailyCapacity) ? Number(dailyCapacity) : 8,
     minAdvanceHours: Number.isFinite(minAdvanceHours) ? Number(minAdvanceHours) : 12,
     maxAdvanceDays: Number.isFinite(maxAdvanceDays) ? Number(maxAdvanceDays) : 30,
+    timezone: timezoneValue,
     updatedAt: new Date(),
   };
 

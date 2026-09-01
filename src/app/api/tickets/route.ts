@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { tickets, ticketMessages, users } from "@/db/schema";
+import {
+  disputes,
+  requests,
+  specialistProfiles,
+  tickets,
+  ticketMessages,
+  transactions,
+  users,
+} from "@/db/schema";
 import { requireCallerUser } from "../_lib/slice";
 import { logActivity } from "../_lib/activity";
 
@@ -26,6 +34,73 @@ export interface TicketOutput {
 }
 
 const STAFF_ROLES = ["moderator", "support_agent", "financial_manager", "admin", "super_admin"];
+
+/**
+ * A dispute ticket promotes into the arbitration `disputes` table so the
+ * escrow safety valve actually engages (release/settlement are blocked while
+ * an open dispute exists) and the admin decision workflow has a case to act on.
+ */
+const OPEN_DISPUTE_STATUSES = [
+  "opened",
+  "under_review",
+  "waiting_evidence",
+  "evidence_requested",
+  "decision_pending",
+] as const;
+
+/** Resolve the paid payment transaction for a request (nullable). */
+async function findPaidTransaction(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  requestId: string
+): Promise<string | null> {
+  const [txn] = await tx
+    .select({ id: transactions.id })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.requestId, requestId),
+        eq(transactions.type, "payment"),
+        eq(transactions.status, "paid")
+      )
+    )
+    .limit(1);
+  return txn?.id ?? null;
+}
+
+/** Whether the caller may file a dispute on this request (owner / selected specialist / staff). */
+async function canFileDispute(
+  requestId: string,
+  caller: { user: { id: string; role: string } }
+): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  const [request] = await db
+    .select()
+    .from(requests)
+    .where(eq(requests.id, requestId))
+    .limit(1);
+  if (!request) {
+    return { ok: false, status: 404, message: "درخواست یافت نشد" };
+  }
+  const role = caller.user.role;
+  if (STAFF_ROLES.includes(role)) return { ok: true };
+  if (role === "client") {
+    if (request.userId !== caller.user.id) {
+      return { ok: false, status: 403, message: "این درخواست متعلق به شما نیست" };
+    }
+    return { ok: true };
+  }
+  if (role === "specialist") {
+    const [profile] = await db
+      .select({ id: specialistProfiles.id })
+      .from(specialistProfiles)
+      .where(eq(specialistProfiles.userId, caller.user.id))
+      .limit(1);
+    if (!profile || request.selectedSpecialistId !== profile.id) {
+      return { ok: false, status: 403, message: "شما متخصص منتخب این سفارش نیستید" };
+    }
+    return { ok: true };
+  }
+  return { ok: false, status: 403, message: "شما مجاز به ثبت اختلاف نیستید" };
+}
 
 export async function GET(req: NextRequest) {
   const auth = await requireCallerUser(req);
@@ -112,39 +187,104 @@ export async function POST(req: NextRequest) {
     const priority = String(body.priority ?? "normal").trim().slice(0, 20);
     const relatedRequestId = body.relatedRequestId ? String(body.relatedRequestId) : null;
 
-    const [ticket] = await db
-      .insert(tickets)
-      .values({
-        userId: auth.callerUser.user.id,
-        subject,
-        description,
-        status: "open",
-        priority,
-        category: category || "other",
-        relatedRequestId,
-      })
-      .returning();
+    // ── Dispute promotion: ticket (support desk) + arbitration case (escrow hold) ──
+    if (category === "dispute") {
+      if (!relatedRequestId) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "برای ثبت اختلاف، شناسه سفارش الزامی است" },
+          { status: 400 }
+        );
+      }
+      const permission = await canFileDispute(relatedRequestId, auth.callerUser);
+      if (!permission.ok) {
+        return NextResponse.json(
+          { error: "FORBIDDEN", message: permission.message },
+          { status: permission.status }
+        );
+      }
+    }
+
+    const created = await db.transaction(async (tx) => {
+      const [ticket] = await tx
+        .insert(tickets)
+        .values({
+          userId: auth.callerUser.user.id,
+          subject,
+          description,
+          status: "open",
+          priority,
+          category: category || "other",
+          relatedRequestId,
+        })
+        .returning();
+
+      let disputeId: string | null = null;
+      if (category === "dispute" && relatedRequestId) {
+        // One open case per request — a second filing becomes a ticket only.
+        const [existing] = await tx
+          .select({ id: disputes.id })
+          .from(disputes)
+          .where(
+            and(
+              eq(disputes.requestId, relatedRequestId),
+              inArray(disputes.status, OPEN_DISPUTE_STATUSES)
+            )
+          )
+          .limit(1);
+        if (!existing) {
+          const transactionId = await findPaidTransaction(tx, relatedRequestId);
+          const [dispute] = await tx
+            .insert(disputes)
+            .values({
+              requestId: relatedRequestId,
+              transactionId,
+              filedById: auth.callerUser.user.id,
+              filedByRole: String(auth.callerUser.user.role).slice(0, 20),
+              reason: subject.slice(0, 200),
+              description,
+              evidence: [],
+              status: "opened",
+            })
+            .returning({ id: disputes.id });
+          disputeId = dispute.id;
+        }
+      }
+      return { ticket, disputeId };
+    });
 
     await logActivity({
       userId: auth.callerUser.user.id,
       action: "ticket_created",
       entityType: "ticket",
-      entityId: ticket.id,
+      entityId: created.ticket.id,
       metadata: { subject, category },
     });
+    if (created.disputeId) {
+      await logActivity({
+        userId: auth.callerUser.user.id,
+        action: "dispute_opened",
+        entityType: "dispute",
+        entityId: created.disputeId,
+        metadata: { subject, requestId: relatedRequestId },
+      });
+    }
 
     return NextResponse.json({
       success: true,
-      message: "تیکت شما ثبت شد. تیم پشتیبانی بررسی می‌کند.",
+      message:
+        category === "dispute"
+          ? "شکایت شما ثبت و پرونده به شورای داوری کاریکسو ارجاع شد"
+          : "تیکت شما ثبت شد. تیم پشتیبانی بررسی می‌کند.",
       data: {
-        id: ticket.id,
-        subject: ticket.subject,
-        description: ticket.description,
-        status: ticket.status,
-        priority: ticket.priority,
-        category: ticket.category,
-        relatedRequestId: ticket.relatedRequestId,
-        createdAt: ticket.createdAt.toISOString(),
+        id: created.ticket.id,
+        subject: created.ticket.subject,
+        description: created.ticket.description,
+        status: created.ticket.status,
+        priority: created.ticket.priority,
+        category: created.ticket.category,
+        relatedRequestId: created.ticket.relatedRequestId,
+        disputeId: created.disputeId,
+        createdAt: created.ticket.createdAt.toISOString(),
       },
     });
   } catch {

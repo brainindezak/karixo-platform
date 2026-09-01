@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { getSpecialistById, querySpecialists } from "@/db/specialists";
+import { getSpecialistByIdDb, getSitemapSpecialists } from "@/services/search/specialistSearch";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
@@ -10,7 +10,7 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
-  const specialist = getSpecialistById(id) || querySpecialists({ search: id }).find((s) => s.id === id);
+  const specialist = await getSpecialistByIdDb(id);
 
   if (!specialist) {
     return {
@@ -19,8 +19,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     };
   }
 
-  const title = `${specialist.fullName} | ${specialist.skills.slice(0, 2).join("، ")} در ${specialist.cityName} | کاریکسو`;
-  const description = `${specialist.bio.slice(0, 150)} — امتیاز ${specialist.rating} از ${specialist.totalReviews} نظر، ${specialist.completedJobs} پروژه موفق، ${specialist.experienceYears} سال تجربه در ${specialist.provinceName}، ${specialist.cityName}`;
+  const title = `${specialist.fullName} | ${specialist.skills.slice(0, 2).join("، ")} در ${specialist.cityName ?? ""} | کاریکسو`;
+  const description = `${specialist.bio.slice(0, 150)} — امتیاز ${specialist.rating} از ${specialist.totalReviews} نظر، ${specialist.completedJobs} پروژه موفق، ${specialist.experienceYears} سال تجربه در ${specialist.provinceName ?? ""}، ${specialist.cityName ?? ""}`;
 
   const url = `${baseUrl}/specialists/${specialist.id}`;
 
@@ -53,7 +53,7 @@ export default async function SpecialistProfileLayout({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const specialist = getSpecialistById(id);
+  const specialist = await getSpecialistByIdDb(id);
 
   const breadcrumbJsonLd = {
     "@context": "https://schema.org",
@@ -74,8 +74,8 @@ export default async function SpecialistProfileLayout({
         jobTitle: specialist.skills[0] || "متخصص",
         address: {
           "@type": "PostalAddress",
-          addressLocality: specialist.cityName,
-          addressRegion: specialist.provinceName,
+          addressLocality: specialist.cityName ?? undefined,
+          addressRegion: specialist.provinceName ?? undefined,
           addressCountry: "IR",
         },
         aggregateRating: {
@@ -100,8 +100,8 @@ export default async function SpecialistProfileLayout({
         },
         areaServed: {
           "@type": "City",
-          name: specialist.cityName,
-          containedInPlace: { "@type": "State", name: specialist.provinceName },
+          name: specialist.cityName ?? undefined,
+          containedInPlace: { "@type": "State", name: specialist.provinceName ?? undefined },
         },
         aggregateRating: {
           "@type": "AggregateRating",
@@ -127,6 +127,11 @@ export default async function SpecialistProfileLayout({
 }
 
 export async function generateStaticParams() {
-  const all = querySpecialists({ verifiedOnly: true, activeOnly: true });
-  return all.slice(0, 20).map((s) => ({ id: s.id }));
+  // DB-backed (P3): pre-render the most recent verified + active profiles.
+  try {
+    const all = await getSitemapSpecialists({ limit: 20 });
+    return all.map((s) => ({ id: s.id }));
+  } catch {
+    return [];
+  }
 }

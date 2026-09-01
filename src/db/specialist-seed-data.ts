@@ -1,22 +1,17 @@
-// ─── KARIXO SPECIALIST REGISTRY ────────────────────────────────────────────
-// The single store of specialist records. Every specialist is described using
-// taxonomy slugs (category / subcategory / specialty) and geography slugs
-// (province / city), so search and filtering never rely on free text.
+// ─── KARIXO CURATED SPECIALIST SEED DATA (P3) ─────────────────────────────
+// Previously the in-memory specialist registry (src/db/specialists.ts).
+// Every user-facing search path is now DB-first, so this module is reduced to
+// its original purpose: curated DEMO SEED DATA, loaded into PostgreSQL by
+// src/db/seed-db.ts so development/staging search and sitemap keep showing
+// the same specialists they did before the cutover (seed parity).
 //
-// In production this module is the seam that will be swapped for real
-// database queries — the shape and the query helpers stay identical, so no
-// page or component needs to change.
+// This module MUST NOT be imported by any runtime route — it is seed-only.
+// The public search contract lives in src/services/search/specialistSearch.ts.
 
-import {
-  ALL_SPECIALTIES,
-  SPECIALTY_BY_SLUG,
-  getSpecialtySearchTerms,
-  CATEGORY_BY_SLUG,
-} from "./taxonomy";
-import { CITY_BY_SLUG, PROVINCE_BY_SLUG } from "./geography";
-import { matchesQuery } from "@/core/utils/persianSearch";
+import { specialistProfiles, users } from "./schema";
+import { SPECIALTY_BY_SLUG, ALL_SPECIALTIES, serviceIdFromSlug } from "./taxonomy";
 
-export interface SpecialistRecord {
+export interface SpecialistSeedRecord {
   id: string;
   firstName: string;
   lastName: string;
@@ -24,7 +19,7 @@ export interface SpecialistRecord {
   bio: string;
   /** Taxonomy slugs — the specialist's declared expertise. */
   specialtySlugs: string[];
-  /** Geography slugs. */
+  /** Geography slugs (ids in the DB). */
   provinceSlug: string;
   citySlug: string;
   /** Extra cities the specialist is willing to travel to. */
@@ -42,11 +37,7 @@ export interface SpecialistRecord {
   createdAt: string;
 }
 
-/**
- * Seed specialists. Every specialtySlug below is validated at module load
- * (see assertion at the bottom) so a typo can never silently break search.
- */
-const SPECIALISTS: SpecialistRecord[] = [
+const SPECIALIST_SEEDS: SpecialistSeedRecord[] = [
   {
     id: "spc_001",
     firstName: "حسین",
@@ -373,228 +364,83 @@ const SPECIALISTS: SpecialistRecord[] = [
   },
 ];
 
-// ─── QUERY LAYER ────────────────────────────────────────────────────────────
+// ── Seed rows ───────────────────────────────────────────────────────────────
 
-export interface SpecialistFilters {
-  /** Free-text query: name, bio, specialty names/keywords, city, province. */
-  search?: string;
-  categorySlug?: string;
-  subcategorySlug?: string;
-  specialtySlug?: string;
-  provinceSlug?: string;
-  citySlug?: string;
-  /** Defaults to true — public search only shows verified specialists. */
-  verifiedOnly?: boolean;
-  /** Defaults to true — public search only shows active specialists. */
-  activeOnly?: boolean;
-  // ── Extended filters for Customer Marketplace (role-aware) ────────────
-  minRating?: number;
-  maxRating?: number;
-  minExperience?: number;
-  maxExperience?: number;
-  minPrice?: number;
-  maxPrice?: number;
-  isAvailable?: boolean;
-  sortBy?: "rating" | "jobs" | "reviews" | "price" | "experience";
-  sortOrder?: "asc" | "desc";
+export interface SpecialistSeedRows {
+  users: Array<typeof users.$inferInsert>;
+  profiles: Array<typeof specialistProfiles.$inferInsert>;
+  /** specialist_services rows resolved from each record's taxonomy slugs
+   *  (canonical svc_ ids) so marketplace filters match the curated seeds. */
+  specialistServices: Array<{ specialistId: string; serviceId: string }>;
 }
 
-/** A specialist enriched with resolved taxonomy/geography labels for the UI. */
-export interface EnrichedSpecialist extends SpecialistRecord {
-  fullName: string;
-  provinceName: string;
-  cityName: string;
-  /** Human-readable specialty names. */
-  skills: string[];
-  categorySlugs: string[];
-  categoryNames: string[];
-  primaryCategorySlug: string | null;
-  primaryCategoryIcon: string;
-}
-
-export function enrichSpecialist(record: SpecialistRecord): EnrichedSpecialist {
-  const specialties = record.specialtySlugs
-    .map((slug) => SPECIALTY_BY_SLUG.get(slug))
-    .filter((s): s is NonNullable<typeof s> => Boolean(s));
-
-  const categorySlugs = Array.from(new Set(specialties.map((s) => s.categorySlug)));
-  const primaryCategorySlug = categorySlugs[0] ?? null;
-
-  return {
-    ...record,
-    fullName: `${record.firstName} ${record.lastName}`,
-    provinceName: PROVINCE_BY_SLUG.get(record.provinceSlug)?.name ?? "",
-    cityName: CITY_BY_SLUG.get(record.citySlug)?.name ?? "",
-    skills: specialties.map((s) => s.name),
-    categorySlugs,
-    categoryNames: categorySlugs.map(
-      (slug) => CATEGORY_BY_SLUG.get(slug)?.name ?? ""
-    ),
-    primaryCategorySlug,
-    primaryCategoryIcon: primaryCategorySlug
-      ? CATEGORY_BY_SLUG.get(primaryCategorySlug)?.icon ?? "🛠️"
-      : "🛠️",
-  };
-}
-
-/** Every searchable term for a specialist, used by the free-text filter. */
-function buildSearchCorpus(record: SpecialistRecord): string[] {
-  const terms: string[] = [
-    record.firstName,
-    record.lastName,
-    `${record.firstName} ${record.lastName}`,
-    record.bio,
-  ];
-
-  record.specialtySlugs.forEach((slug) => {
-    const specialty = SPECIALTY_BY_SLUG.get(slug);
-    if (!specialty) return;
-    terms.push(...getSpecialtySearchTerms(specialty));
-    terms.push(specialty.subcategoryName, specialty.categoryName);
-  });
-
-  const province = PROVINCE_BY_SLUG.get(record.provinceSlug);
-  if (province) terms.push(province.name, ...(province.keywords ?? []));
-
-  const city = CITY_BY_SLUG.get(record.citySlug);
-  if (city) terms.push(city.name, city.countyName);
-
-  (record.serviceAreaCitySlugs ?? []).forEach((slug) => {
-    const areaCity = CITY_BY_SLUG.get(slug);
-    if (areaCity) terms.push(areaCity.name);
-  });
-
-  return terms;
+/** Deterministic pseudo-phone (unique per id) for seed users. */
+function seedPhoneFromId(id: string): string {
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) % 10_000_000;
+  return `0912${String(h).padStart(7, "0")}`;
 }
 
 /**
- * Multi-token search: every whitespace-separated token must match somewhere
- * in the corpus. This is what makes "لوله‌کش شیراز" work — one token hits the
- * specialty, the other hits the city.
+ * Maps the curated seed specialists into DB insert rows.
+ * Verified + active records map to `verificationStatus = 'approved'` +
+ * `isAvailable = true` so they are visible to the public search filters;
+ * the intentionally-unverified record maps to `pending` and stays hidden.
+ * Skills are resolved from taxonomy slugs to display names.
  */
-function matchesFreeText(record: SpecialistRecord, search: string): boolean {
-  const tokens = search.trim().split(/\\s+/).filter(Boolean);
-  if (tokens.length === 0) return true;
-  const corpus = buildSearchCorpus(record);
-  return tokens.every((token) => corpus.some((term) => matchesQuery(term, token)));
-}
+export function buildSpecialistSeedRows(): SpecialistSeedRows {
+  const userRows: Array<typeof users.$inferInsert> = [];
+  const profileRows: Array<typeof specialistProfiles.$inferInsert> = [];
 
-/** The single query entry point used by every API route and page. */
-export function querySpecialists(filters: SpecialistFilters = {}): EnrichedSpecialist[] {
-  const {
-    search,
-    categorySlug,
-    subcategorySlug,
-    specialtySlug,
-    provinceSlug,
-    citySlug,
-    verifiedOnly = true,
-    activeOnly = true,
-    minRating,
-    maxRating,
-    minExperience,
-    maxExperience,
-    minPrice,
-    maxPrice,
-    isAvailable,
-    sortBy = "rating",
-    sortOrder = "desc",
-  } = filters;
+  for (const s of SPECIALIST_SEEDS) {
+    const userId = `usr_${s.id}`;
+    userRows.push({
+      id: userId,
+      phone: seedPhoneFromId(s.id),
+      role: "specialist",
+      isActive: true,
+      isVerified: s.isVerified,
+      firstName: s.firstName,
+      lastName: s.lastName,
+      avatarUrl: s.avatarUrl,
+    });
+    profileRows.push({
+      id: s.id,
+      userId,
+      bio: s.bio,
+      experienceYears: s.experienceYears,
+      skills: s.specialtySlugs
+        .map((slug) => SPECIALTY_BY_SLUG.get(slug)?.name)
+        .filter((n): n is string => Boolean(n)),
+      verificationStatus: s.isVerified ? "approved" : "pending",
+      isAvailable: s.isActive,
+      rating: String(s.rating),
+      totalReviews: s.totalReviews,
+      completedJobs: s.completedJobs,
+      responseTimeMinutes: s.responseTimeMinutes,
+      provinceId: s.provinceSlug,
+      cityId: s.citySlug,
+      minProjectPrice: String(s.basePrice),
+      createdAt: new Date(s.createdAt),
+    });
+  }
 
-  let results = SPECIALISTS.filter((record) => {
-    if (verifiedOnly && !record.isVerified) return false;
-    if (activeOnly && !record.isActive) return false;
-    if (isAvailable !== undefined && record.isActive !== isAvailable) {
-      // isAvailable filter maps to isActive for mock data (real DB has separate flag)
-      // In mock registry, active + verified specialists are considered available.
-      if (isAvailable && !record.isActive) return false;
-    }
-
-    if (provinceSlug && record.provinceSlug !== provinceSlug) return false;
-
-    if (citySlug) {
-      const servesCity =
-        record.citySlug === citySlug ||
-        (record.serviceAreaCitySlugs ?? []).includes(citySlug);
-      if (!servesCity) return false;
-    }
-
-    if (specialtySlug && !record.specialtySlugs.includes(specialtySlug)) return false;
-
-    if (categorySlug || subcategorySlug) {
-      const specialties = record.specialtySlugs
-        .map((slug) => SPECIALTY_BY_SLUG.get(slug))
-        .filter((s): s is NonNullable<typeof s> => Boolean(s));
-
-      if (categorySlug && !specialties.some((s) => s.categorySlug === categorySlug)) {
-        return false;
-      }
-      if (
-        subcategorySlug &&
-        !specialties.some((s) => s.subcategorySlug === subcategorySlug)
-      ) {
-        return false;
+  const specialistServices: Array<{ specialistId: string; serviceId: string }> = [];
+  for (const s of SPECIALIST_SEEDS) {
+    for (const slug of s.specialtySlugs) {
+      if (SPECIALTY_BY_SLUG.has(slug)) {
+        specialistServices.push({ specialistId: s.id, serviceId: serviceIdFromSlug(slug) });
       }
     }
+  }
 
-    if (minRating !== undefined && record.rating < minRating) return false;
-    if (maxRating !== undefined && record.rating > maxRating) return false;
-
-    if (minExperience !== undefined && record.experienceYears < minExperience) return false;
-    if (maxExperience !== undefined && record.experienceYears > maxExperience) return false;
-
-    if (minPrice !== undefined && record.basePrice < minPrice) return false;
-    if (maxPrice !== undefined && record.basePrice > maxPrice) return false;
-
-    if (search && search.trim() && !matchesFreeText(record, search)) return false;
-
-    return true;
-  })
-    .map(enrichSpecialist);
-
-  // Sorting
-  results.sort((a, b) => {
-    let cmp = 0;
-    switch (sortBy) {
-      case "jobs":
-        cmp = a.completedJobs - b.completedJobs;
-        break;
-      case "reviews":
-        cmp = a.totalReviews - b.totalReviews;
-        break;
-      case "price":
-        cmp = a.basePrice - b.basePrice;
-        break;
-      case "experience":
-        cmp = a.experienceYears - b.experienceYears;
-        break;
-      case "rating":
-      default:
-        cmp = a.rating - b.rating;
-        break;
-    }
-    // Secondary sort by completed jobs for stability
-    if (cmp === 0) cmp = a.completedJobs - b.completedJobs;
-    return sortOrder === "asc" ? cmp : -cmp;
-  });
-
-  return results;
-}
-
-export function getSpecialistById(id: string): EnrichedSpecialist | null {
-  const record = SPECIALISTS.find((s) => s.id === id);
-  return record ? enrichSpecialist(record) : null;
-}
-
-/** All specialists regardless of status — admin/moderation views only. */
-export function getAllSpecialists(): EnrichedSpecialist[] {
-  return SPECIALISTS.map(enrichSpecialist);
+  return { users: userRows, profiles: profileRows, specialistServices };
 }
 
 // Fail fast in development if a record references an unknown specialty slug.
 if (process.env.NODE_ENV !== "production") {
   const knownSlugs = new Set(ALL_SPECIALTIES.map((s) => s.slug));
-  SPECIALISTS.forEach((record) => {
+  SPECIALIST_SEEDS.forEach((record) => {
     record.specialtySlugs.forEach((slug) => {
       if (!knownSlugs.has(slug)) {
         console.warn(

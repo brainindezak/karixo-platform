@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/Button";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
 import { notificationService } from "@/core/services/notificationService";
+import { wsService } from "@/core/services/wsService";
 import { soundEngine } from "@/core/sound/soundEngine";
 
 interface NavbarUser {
@@ -56,6 +57,14 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
     if (session.isAuthenticated && session.user?.id) {
       notificationService.fetchNotifications();
       notificationService.startPolling(60000);
+      // P1 realtime: new notifications arrive instantly; polling stays as the
+      // REST fallback. fetchNotifications() re-reads the badge + list.
+      const unsub = wsService.on("notification:new", () => notificationService.fetchNotifications());
+      wsService.connect(session.user.id);
+      return () => {
+        unsub();
+        notificationService.stopPolling();
+      };
     }
 
     return () => {
@@ -191,7 +200,7 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                 >
                   <Bell size={18} aria-hidden="true" />
                   {unreadNotifications > 0 && (
-                    <span className="absolute top-1.5 right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger px-1 text-[9px] font-bold text-white">
+                    <span className="absolute top-1.5 right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger-strong px-1 text-[9px] font-bold text-white">
                       {unreadNotifications > 9 ? "۹+" : unreadNotifications.toLocaleString("fa-IR")}
                     </span>
                   )}
@@ -212,7 +221,7 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                     aria-expanded={userMenuOpen}
                     className="flex items-center gap-2 rounded-xl border border-border p-1.5 transition-colors hover:bg-surface-hover"
                   >
-                    <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-accent/30 bg-accent/15 text-xs font-black text-accent">
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-accent/30 bg-accent/15 text-xs font-black text-accent-bright">
                       {user.firstName?.[0] || "ک"}
                     </div>
 

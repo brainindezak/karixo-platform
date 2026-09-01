@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import * as ToastPrimitive from "@radix-ui/react-toast";
 import { CheckCircle, XCircle, AlertTriangle, Info, X } from "lucide-react";
 
 type ToastType = "success" | "error" | "warning" | "info";
@@ -21,6 +22,10 @@ interface ToastData {
 // back to the previous one when it unmounts.
 type AddToast = (toast: Omit<ToastData, "id">) => void;
 const toastHandlers: AddToast[] = [];
+
+export function createToastId() {
+  return `toast_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+}
 
 export function showToast(type: ToastType, message: string, duration = 4000) {
   const handler = toastHandlers[toastHandlers.length - 1];
@@ -52,12 +57,8 @@ export function ToastContainer() {
   const [toasts, setToasts] = useState<ToastData[]>([]);
 
   const addToast = useCallback((toast: Omit<ToastData, "id">) => {
-    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const id = createToastId();
     setToasts((prev) => [...prev, { ...toast, id }]);
-
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, toast.duration || 4000);
   }, []);
 
   useEffect(() => {
@@ -75,32 +76,34 @@ export function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      aria-atomic="false"
-      className="fixed top-4 left-4 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none"
-    >
+    <ToastPrimitive.Provider swipeDirection="right" duration={4000}>
+      <ToastPrimitive.Viewport className="fixed top-4 left-4 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none" />
       {toasts.map((toast) => {
         const Icon = icons[toast.type];
         return (
-          <div
+          <ToastPrimitive.Root
             key={toast.id}
+            type="foreground"
+            duration={toast.duration ?? 4000}
+            onOpenChange={(open) => {
+              if (!open) removeToast(toast.id);
+            }}
             className={`toast-enter pointer-events-auto flex items-start gap-3 p-4 rounded-2xl border
               backdrop-blur-md shadow-lg ${colors[toast.type]}`}
           >
             <Icon size={20} className={`shrink-0 mt-0.5 ${iconColors[toast.type]}`} aria-hidden="true" />
-            <p className="text-sm text-text flex-1">{toast.message}</p>
-            <button
-              onClick={() => removeToast(toast.id)}
+            <ToastPrimitive.Description className="text-sm text-text flex-1">
+              {toast.message}
+            </ToastPrimitive.Description>
+            <ToastPrimitive.Close
               className="shrink-0 p-0.5 rounded-lg hover:bg-white/10 text-text-secondary transition-colors"
               aria-label="بستن اعلان"
             >
               <X size={14} aria-hidden="true" />
-            </button>
-          </div>
+            </ToastPrimitive.Close>
+          </ToastPrimitive.Root>
         );
       })}
-    </div>
+    </ToastPrimitive.Provider>
   );
 }

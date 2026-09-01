@@ -19,13 +19,21 @@
   --color-accent: #2563eb;
   --color-accent-hover: #1d4ed8;
   --color-accent-soft: rgba(37, 99, 235, 0.15);
+  /* Text-on-dark accent: #2563eb fails WCAG AA (≈3.9:1) on the dark
+     backgrounds, so text (links, chips) uses this brighter variant.
+     Buttons keep --color-accent (white on it = 5.2:1). */
+  --color-accent-bright: #60a5fa;
   --color-success: #10b981;
   --color-warning: #f59e0b;
   --color-danger: #ef4444;
+  /* Badge/notification backgrounds: white text on #ef4444 is only ≈3.8:1,
+     failing WCAG AA for the 9px count pills. #dc2626 (the existing danger
+     hover shade, see Button) reaches 4.83:1 with white. */
+  --color-danger-strong: #dc2626;
   --color-info: #38bdf8;
   --color-text: #f7f7f8;
   --color-text-secondary: #a1a1aa;
-  --color-text-muted: #71717a;
+  --color-text-muted: #84848d;
   --color-text-faint: #52525b;
   --color-ring: rgba(37, 99, 235, 0.42);
 

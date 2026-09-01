@@ -1,0 +1,375 @@
+// ─── KARIXO SEARCH CONSISTENCY SUITE (P3) ─────────────────────────────────
+// Verifies the DB-first search cutover:
+//   - the static specialist registry (src/db/specialists.ts) is retired and
+//     no runtime route imports it anymore
+//   - seed parity: the curated specialists now live in PostgreSQL via
+//     specialist-seed-data.ts + seed-db.ts (same 16 records, 15 approved +
+//     1 intentionally-unverified)
+//   - a newly registered + approved specialist appears in global search AND
+//     the sitemap without any code change (acceptance criterion)
+//   - unverified / inactive / unavailable specialists NEVER appear in public
+//     surfaces (search + sitemap) but profile metadata still resolves by id
+//   - Persian-robust matching works against the DB (ZWNJ / letterforms /
+//     digits via buildPersianLikePattern — even where the old in-memory
+//     matchesQuery missed it)
+//   - pagination/limit bounds are respected
+//   - the agent matchmaker still returns DB specialists after the refactor
+//
+// Talks to a real database (same pattern as the other suites): requires
+// DATABASE_URL. Migration 0028 is NOT needed for this suite; provinces/cities
+// are seeded idempotently from ./geography.
+
+import { NextRequest } from "next/server";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { users, specialistProfiles, provinces, cities } from "@/db/schema";
+import { PROVINCES } from "@/db/geography";
+import { buildSpecialistSeedRows } from "@/db/specialist-seed-data";
+import {
+  searchSpecialistsDb,
+  getSitemapSpecialists,
+  getSpecialistByIdDb,
+  PUBLIC_SPECIALIST_CONDITIONS,
+} from "@/services/search/specialistSearch";
+import { buildPersianLikePattern, normalizePersian, matchesQuery } from "@/core/utils/persianSearch";
+import { GET as searchApi } from "@/app/api/search/route";
+import sitemap from "@/app/sitemap";
+import {
+  generateMetadata as specialistMetadata,
+  generateStaticParams,
+} from "@/app/specialists/[id]/layout";
+import { karixoAgent } from "@/core/agent/KarixoAgentCore";
+
+let passed = 0;
+let failed = 0;
+
+function check(name: string, ok: boolean, extra?: unknown) {
+  if (ok) {
+    passed++;
+    console.log(`✅ ${name}`);
+  } else {
+    failed++;
+    console.log(`❌ ${name}`, extra ?? "");
+  }
+}
+
+/** Deterministic pseudo-phone from an id — unique per seed. */
+function phoneFromId(id: string, prefix: string): string {
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) % 1_000_000;
+  return `${prefix}${String(h).padStart(7, "0")}`;
+}
+
+async function insertSpecialist(opts: {
+  id: string;
+  firstName: string;
+  lastName: string;
+  bio: string;
+  skills?: string[];
+  verificationStatus: "approved" | "pending" | "rejected";
+  isAvailable: boolean;
+  isActive: boolean;
+  rating?: string;
+}): Promise<void> {
+  const userId = `usr_${opts.id}`;
+  await db.insert(users).values({
+    id: userId,
+    phone: phoneFromId(opts.id, "0935"),
+    firstName: opts.firstName,
+    lastName: opts.lastName,
+    role: "specialist",
+    isActive: opts.isActive,
+    isVerified: opts.verificationStatus === "approved",
+  });
+  await db.insert(specialistProfiles).values({
+    id: opts.id,
+    userId,
+    bio: opts.bio,
+    skills: opts.skills ?? [],
+    verificationStatus: opts.verificationStatus,
+    isAvailable: opts.isAvailable,
+    rating: opts.rating ?? "4.5",
+    provinceId: "tehran",
+    cityId: "tehran-city-0",
+  } as any);
+}
+
+async function deleteSpecialist(id: string): Promise<void> {
+  const userId = `usr_${id}`;
+  await db.delete(specialistProfiles).where(eq(specialistProfiles.id, id));
+  await db.delete(users).where(eq(users.id, userId));
+}
+
+async function main() {
+  console.log("\n🔎 Karixo Search Consistency Suite (P3)");
+  console.log("==================================================");
+
+  if (!process.env.DATABASE_URL) {
+    console.error("❌ DATABASE_URL is required for the search consistency suite");
+    process.exit(1);
+  }
+
+  const stamp = `${Date.now()}`;
+  const freshId = `spc_p3fresh_${stamp}`;
+  const hiddenPendingId = `spc_p3pend_${stamp}`;
+  const hiddenInactiveId = `spc_p3inact_${stamp}`;
+  const hiddenUnavailableId = `spc_p3unav_${stamp}`;
+
+  try {
+    // ── 0. Registry retired: no runtime importer left ──────────────────────
+    check(
+      "static registry src/db/specialists.ts is deleted",
+      !existsSync(join(process.cwd(), "src", "db", "specialists.ts"))
+    );
+    const searchRouteSrc = readFileSync(join(process.cwd(), "src", "app", "api", "search", "route.ts"), "utf8");
+    const sitemapSrc = readFileSync(join(process.cwd(), "src", "app", "sitemap.ts"), "utf8");
+    const layoutSrc = readFileSync(
+      join(process.cwd(), "src", "app", "specialists", "[id]", "layout.tsx"),
+      "utf8"
+    );
+    check("search route no longer imports @/db/specialists", !searchRouteSrc.includes("@/db/specialists"));
+    check("sitemap.ts no longer imports @/db/specialists", !sitemapSrc.includes("@/db/specialists"));
+    check("specialist layout no longer imports @/db/specialists", !layoutSrc.includes("@/db/specialists"));
+    check(
+      "search route uses the DB-first service",
+      searchRouteSrc.includes("searchSpecialistsDb")
+    );
+
+    // ── 1. Seed parity: curated records map exactly as before ──────────────
+    const curated = buildSpecialistSeedRows();
+    const approved = curated.profiles.filter((p) => p.verificationStatus === "approved");
+    const pending = curated.profiles.filter((p) => p.verificationStatus !== "approved");
+    check("seed parity: 16 curated profiles", curated.profiles.length === 16, curated.profiles.length);
+    check("seed parity: 15 approved + 1 intentionally-unverified", approved.length === 15 && pending.length === 1, {
+      approved: approved.length,
+      pending: pending.length,
+    });
+    const ids = new Set(curated.profiles.map((p) => p.id));
+    check("seed parity: profile ids unique", ids.size === curated.profiles.length);
+    const phones = new Set(curated.users.map((u) => u.phone));
+    check("seed parity: user phones unique", phones.size === curated.users.length);
+    check(
+      "seed parity: every curated profile resolves >= 1 skill from taxonomy",
+      curated.profiles.every((p) => (p.skills?.length ?? 0) >= 1)
+    );
+    check(
+      "seed parity: users active + profiles isAvailable mirror the old registry",
+      curated.users.every((u) => u.isActive === true) &&
+        curated.profiles.every((p) => p.isAvailable === true)
+    );
+    check(
+      "seed parity: verified records map to approved (public), unverified to pending (hidden)",
+      curated.profiles.some((p) => p.id === "spc_001" && p.verificationStatus === "approved") &&
+        curated.profiles.some((p) => p.id === "spc_016" && p.verificationStatus === "pending")
+    );
+
+    // ── 2. Persian pattern builder behaves as documented ───────────────────
+    const zwj = "کولر\u200cگازی";
+    // Half-space in the QUERY becomes a % wildcard → matches half-spaced AND
+    // spaced storage (same robustness as the old in-memory matchesQuery).
+    const pat = buildPersianLikePattern(`کولر${"\u200c"}گازی`);
+    check(
+      "buildPersianLikePattern turns a half-space in the query into a wildcard",
+      pat.includes("کولر%گازی") && pat.startsWith("%") && pat.endsWith("%"),
+      pat
+    );
+    check("matchesQuery also matches the half-spaced query (in-memory parity)", matchesQuery(zwj, `کولر${"\u200c"}گازی`) === true);
+    // Arabic Yeh in the query is normalized to Persian Yeh → matches storage.
+    check(
+      "buildPersianLikePattern normalizes Arabic letterforms in the query",
+      buildPersianLikePattern("ياسمن").includes("یاسمن"),
+      buildPersianLikePattern("ياسمن")
+    );
+    check("normalizePersian unifies Arabic/Persian letterforms", normalizePersian("ياسمن") === normalizePersian("یاسمن"));
+    check("normalizePersian unifies all digit forms", normalizePersian("۱۲۳") === normalizePersian("123") && normalizePersian("١٢٣") === "123");
+    check("buildPersianLikePattern escapes ILIKE metacharacters", buildPersianLikePattern("a_b") === "%a\\_b%");
+
+    // ── 3. Seed curated rows into the DB and verify parity surfaces ────────
+    const provRows = PROVINCES.map((p) => ({ id: p.slug, name: p.name, slug: p.slug }));
+    await db.insert(provinces).values(provRows).onConflictDoNothing();
+    const cityRows = PROVINCES.flatMap((p) =>
+      p.counties.flatMap((county) =>
+        county.cities.map((city) => ({ id: city.slug, provinceId: p.slug, name: city.name, slug: city.slug }))
+      )
+    );
+    await db.insert(cities).values(cityRows).onConflictDoNothing();
+    await db.insert(users).values(curated.users).onConflictDoNothing();
+    await db.insert(specialistProfiles).values(curated.profiles as any).onConflictDoNothing();
+
+    const allPublic = await searchSpecialistsDb({});
+    const allIds = new Set(allPublic.map((s) => s.id));
+    check("curated approved specialists visible to DB search", allIds.has("spc_001") && allIds.has("spc_002"), allIds.size);
+    check("intentionally-unverified specialist never visible to DB search", !allIds.has("spc_016"));
+    check("DB search rows carry fullName + skills + city for UI", (() => {
+      const s = allPublic.find((x) => x.id === "spc_001");
+      return !!s && s.fullName.includes("حسین") && s.skills.length >= 1;
+    })());
+
+    const sitemapRows = await getSitemapSpecialists();
+    const sitemapIds = new Set(sitemapRows.map((s) => s.id));
+    check("sitemap includes curated approved specialists", sitemapIds.has("spc_001"));
+    check("sitemap excludes the unverified specialist", !sitemapIds.has("spc_016"));
+    check("sitemap rows expose lastModified timestamps", sitemapRows.every((s) => s.updatedAt instanceof Date));
+
+    // ── 4. Acceptance: NEW approved specialist appears with no code change ─
+    const freshName = "آرمین";
+    const freshBio = `متخصص تعمیر ${zwj} با تجربه`;
+    await insertSpecialist({
+      id: freshId,
+      firstName: freshName,
+      lastName: "نوآزمون",
+      bio: freshBio,
+      skills: ["تعمیر کولر گازی"],
+      verificationStatus: "approved",
+      isAvailable: true,
+      isActive: true,
+      rating: "4.9",
+    });
+
+    const bySearch = await searchSpecialistsDb({ search: zwj });
+    check("new approved specialist found via Persian-robust DB search", bySearch.some((s) => s.id === freshId), bySearch.map((s) => s.id));
+    const bySearchSpaced = await searchSpecialistsDb({ search: "کولر گازی" });
+    check("space-typed query also matches half-spaced storage", bySearchSpaced.some((s) => s.id === freshId));
+
+    const apiRes = await searchApi(new NextRequest(`http://localhost:3000/api/search?q=${encodeURIComponent("نوآزمون")}`));
+    const apiBody = await apiRes.json();
+    const apiSpecialist = apiBody?.data?.results?.find((r: { type: string }) => r.type === "specialist");
+    check("global search API returns the new specialist", apiSpecialist && apiSpecialist.id === freshId, apiBody?.data?.results);
+    check("search API result shape (id/type/title/subtitle/href)", (() => {
+      const r = apiSpecialist;
+      return r && typeof r.id === "string" && r.type === "specialist" && typeof r.title === "string" && typeof r.href === "string" && r.href === `/specialists/${freshId}`;
+    })());
+    const apiZwjRes = await searchApi(new NextRequest(`http://localhost:3000/api/search?q=${encodeURIComponent(zwj)}`));
+    const apiZwjBody = await apiZwjRes.json();
+    check(
+      "global search API matches half-spaced queries (کولر‌گازی finds the profile)",
+      (apiZwjBody?.data?.results ?? []).some((r: { type: string; id: string }) => r.type === "specialist" && r.id === freshId),
+      apiZwjBody?.data?.results
+    );
+
+    const freshSitemap = await getSitemapSpecialists();
+    check("new approved specialist appears in sitemap query", freshSitemap.some((s) => s.id === freshId));
+
+    const sitemapOut = await sitemap();
+    const specUrls = sitemapOut.filter((e: { url: string }) => e.url.includes(`/specialists/${freshId}`));
+    check("new approved specialist appears in generated sitemap", specUrls.length === 1 && typeof specUrls[0].lastModified !== "undefined", specUrls);
+    check(
+      "generated sitemap contains the unverified specialist URL NEVER",
+      sitemapOut.every((e: { url: string }) => !e.url.includes("/specialists/spc_016"))
+    );
+
+    const meta = await specialistMetadata({ params: Promise.resolve({ id: freshId }) });
+    check("profile metadata resolves from DB", typeof meta.title === "string" && meta.title!.includes(freshName), meta.title);
+    const missingMeta = await specialistMetadata({ params: Promise.resolve({ id: "spc_does_not_exist" }) });
+    const missingRobots = typeof missingMeta.robots === "object" ? missingMeta.robots : undefined;
+    check("unknown profile yields noindex metadata", missingRobots?.index === false);
+
+    const staticParams = await generateStaticParams();
+    const staticIds = new Set(staticParams.map((p: { id: string }) => p.id));
+    check("generateStaticParams contains only verified+active profiles", staticIds.has(freshId) && !staticIds.has("spc_016"));
+
+    // ── 5. Hidden specialists never appear in public surfaces ──────────────
+    await insertSpecialist({
+      id: hiddenPendingId,
+      firstName: "مخفی",
+      lastName: "درانتظار",
+      bio: "پروفایل در انتظار تایید مدارک",
+      verificationStatus: "pending",
+      isAvailable: true,
+      isActive: true,
+    });
+    await insertSpecialist({
+      id: hiddenInactiveId,
+      firstName: "مخفی",
+      lastName: "غیرفعال",
+      bio: "حساب غیرفعال",
+      verificationStatus: "approved",
+      isAvailable: true,
+      isActive: false,
+    });
+    await insertSpecialist({
+      id: hiddenUnavailableId,
+      firstName: "مخفی",
+      lastName: "غیرقابلرزرو",
+      bio: "متخصص مشغول",
+      verificationStatus: "approved",
+      isAvailable: false,
+      isActive: true,
+    });
+
+    const hiddenQuery = await searchSpecialistsDb({ search: "مخفی" });
+    check(
+      "pending/inactive/unavailable never appear in DB search",
+      !hiddenQuery.some((s) => [hiddenPendingId, hiddenInactiveId, hiddenUnavailableId].includes(s.id)),
+      hiddenQuery.map((s) => s.id)
+    );
+
+    const hiddenSitemap = await getSitemapSpecialists();
+    check(
+      "pending/inactive/unavailable never appear in sitemap",
+      !hiddenSitemap.some((s) => [hiddenPendingId, hiddenInactiveId, hiddenUnavailableId].includes(s.id))
+    );
+
+    const hiddenApiRes = await searchApi(new NextRequest(`http://localhost:3000/api/search?q=${encodeURIComponent("مخفی غیرقابلرزرو")}`));
+    const hiddenApiBody = await hiddenApiRes.json();
+    const hiddenApiHits = (hiddenApiBody?.data?.results ?? []).filter((r: { type: string }) => r.type === "specialist");
+    check("hidden specialists never surface via the search API", hiddenApiHits.length === 0, hiddenApiHits);
+
+    // Profile metadata for a non-public row still resolves by id (URL parity
+    // with the old getSpecialistById — the page exists, it's just not indexed).
+    const hiddenMeta = await getSpecialistByIdDb(hiddenPendingId);
+    check("getSpecialistByIdDb resolves any row by id (page URL parity)", hiddenMeta?.id === hiddenPendingId);
+
+    // ── 6. Bounds ──────────────────────────────────────────────────────────
+    const bounded = await searchSpecialistsDb({ limit: 3 });
+    check("searchSpecialistsDb honors the limit bound", bounded.length <= 3, bounded.length);
+    const boundedSitemap = await getSitemapSpecialists({ limit: 5 });
+    check("getSitemapSpecialists honors the limit bound", boundedSitemap.length <= 5, boundedSitemap.length);
+
+    const apiLimitRes = await searchApi(new NextRequest(`http://localhost:3000/api/search?q=${encodeURIComponent("مخفی")}&limit=1`));
+    const apiLimitBody = await apiLimitRes.json();
+    check("search API respects the limit param", (apiLimitBody?.data?.results ?? []).length <= 1, apiLimitBody?.data?.results?.length);
+
+    // ── 7. Agent matchmaker regression (still DB-backed) ───────────────────
+    const agentRes = await karixoAgent.parseAndSearch(zwj);
+    check(
+      "agent parseAndSearch returns DB specialists after registry removal",
+      Array.isArray(agentRes.specialists) &&
+        agentRes.specialists.length >= 1 &&
+        agentRes.specialists.some((s: { id: string }) => s.id === freshId || s.id === "spc_001"),
+      agentRes.specialists?.map((s: { id: string }) => s.id)
+    );
+
+    // ── 8. Public conditions export sanity (used by service) ───────────────
+    check("PUBLIC_SPECIALIST_CONDITIONS exported and non-empty", PUBLIC_SPECIALIST_CONDITIONS.length === 3);
+
+    // cleanup
+    await deleteSpecialist(freshId);
+    await deleteSpecialist(hiddenPendingId);
+    await deleteSpecialist(hiddenInactiveId);
+    await deleteSpecialist(hiddenUnavailableId);
+    for (const p of curated.profiles) {
+      await db.delete(specialistProfiles).where(eq(specialistProfiles.id, p.id ?? ""));
+      await db.delete(users).where(eq(users.id, p.userId ?? ""));
+    }
+  } finally {
+    // Best-effort cleanup of the curated rows even on failure (id prefix).
+    try {
+      await db.delete(specialistProfiles).where(eq(specialistProfiles.userId, "usr_spc_001"));
+      await db.delete(users).where(eq(users.id, "usr_spc_001"));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  console.log("==================================================");
+  console.log(`📊 نتایج جستجو: ${passed} موفق، ${failed} ناموفق از ${passed + failed} تست`);
+  if (failed > 0) process.exit(1);
+}
+
+main().catch((err) => {
+  console.error("❌ search consistency suite crashed:", err);
+  process.exit(1);
+});

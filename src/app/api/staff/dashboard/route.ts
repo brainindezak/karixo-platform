@@ -1,7 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
+import { and, count, eq, sql } from "drizzle-orm";
 import { requireStaffAccess } from "../../_lib/authorization";
 import { guardStaffDashboard } from "../../_lib/guards";
-import { pool } from "@/db";
+import { pool, db } from "@/db";
+import {
+  users,
+  specialistProfiles,
+  requests,
+  payments,
+  escrows,
+  disputes,
+  tickets,
+  reviews,
+  verificationDocuments,
+  settlements,
+  refunds,
+} from "@/db/schema";
 
 export interface StaffKpi {
   label: string;
@@ -10,9 +24,176 @@ export interface StaffKpi {
   hint?: string;
 }
 
+const OPEN_DISPUTE_STATUSES = sql`${disputes.status} in ('opened','under_review','waiting_evidence','evidence_requested','decision_pending')`;
+
+const STAFF_ENUM_ROLES = [
+  "moderator",
+  "support_agent",
+  "financial_manager",
+  "admin",
+  "super_admin",
+];
+
+/** Format a count/amount with Persian digits. */
+function faNum(n: number): string {
+  return Number.isFinite(n) ? Math.round(n).toLocaleString("fa-IR") : "۰";
+}
+
+/** Live, role-scoped KPIs — every number is a real aggregate from PostgreSQL. */
+async function kpisForRole(
+  role: string,
+  dbHealth: { ok: boolean; latencyMs: number }
+): Promise<StaffKpi[]> {
+  const countWhere = async (q: { value: string | number | null }) =>
+    Number(q?.value ?? 0);
+
+  switch (role) {
+    case "support_agent": {
+      const [openTickets] = await db
+        .select({ value: count() })
+        .from(tickets)
+        .where(eq(tickets.status, "open"));
+      const [urgentTickets] = await db
+        .select({ value: count() })
+        .from(tickets)
+        .where(and(eq(tickets.status, "open"), eq(tickets.priority, "urgent")));
+      const [openDisputes] = await db
+        .select({ value: count() })
+        .from(disputes)
+        .where(OPEN_DISPUTE_STATUSES);
+      const [reportedReviews] = await db
+        .select({ value: count() })
+        .from(reviews)
+        .where(eq(reviews.isReported, true));
+      return [
+        { label: "تیکت‌های باز", value: faNum(await countWhere(openTickets)), tone: "blue" },
+        { label: "تیکت اولویت بالا", value: faNum(await countWhere(urgentTickets)), tone: "red" },
+        { label: "اختلافات در جریان", value: faNum(await countWhere(openDisputes)), tone: "amber" },
+        { label: "نظرات گزارش‌شده", value: faNum(await countWhere(reportedReviews)), tone: "purple" },
+      ];
+    }
+    case "financial_manager": {
+      const [pendingSettlements] = await db
+        .select({ value: count() })
+        .from(settlements)
+        .where(eq(settlements.status, "pending"));
+      const [heldEscrows] = await db
+        .select({ value: count() })
+        .from(escrows)
+        .where(eq(escrows.status, "held_in_escrow"));
+      const [releaseRequested] = await db
+        .select({ value: count() })
+        .from(escrows)
+        .where(eq(escrows.status, "release_requested"));
+      const [commission] = await db
+        .select({ value: sql<number>`coalesce(sum(${payments.commissionAmount}),0)` })
+        .from(payments)
+        .where(eq(payments.status, "paid"));
+      const [pendingRefunds] = await db
+        .select({ value: count() })
+        .from(refunds)
+        .where(sql`${refunds.status} in ('requested','under_review')`);
+      return [
+        { label: "در انتظار تسویه", value: faNum(await countWhere(pendingSettlements)), tone: "amber" },
+        { label: "وجه در صندوق امانی", value: faNum(await countWhere(heldEscrows)), tone: "blue" },
+        { label: "در انتظار آزادسازی", value: faNum(await countWhere(releaseRequested)), tone: "purple" },
+        { label: "کارمزد دریافتی", value: `${faNum(Number(commission?.value ?? 0))} تومان`, tone: "green" },
+        { label: "بازگشت وجه در صف", value: faNum(await countWhere(pendingRefunds)), tone: "red" },
+      ];
+    }
+    case "moderator": {
+      const [pendingDocs] = await db
+        .select({ value: count() })
+        .from(verificationDocuments)
+        .where(eq(verificationDocuments.status, "pending"));
+      const [pendingSpecialists] = await db
+        .select({ value: count() })
+        .from(specialistProfiles)
+        .where(eq(specialistProfiles.verificationStatus, "pending"));
+      const [approvedSpecialists] = await db
+        .select({ value: count() })
+        .from(specialistProfiles)
+        .where(eq(specialistProfiles.verificationStatus, "approved"));
+      const [reportedReviews] = await db
+        .select({ value: count() })
+        .from(reviews)
+        .where(eq(reviews.isReported, true));
+      return [
+        { label: "مدارک در صف بررسی", value: faNum(await countWhere(pendingDocs)), tone: "amber" },
+        { label: "متخصصان در انتظار تایید", value: faNum(await countWhere(pendingSpecialists)), tone: "blue" },
+        { label: "متخصصان تاییدشده", value: faNum(await countWhere(approvedSpecialists)), tone: "green" },
+        { label: "نظرات گزارش‌شده", value: faNum(await countWhere(reportedReviews)), tone: "red" },
+      ];
+    }
+    case "super_admin": {
+      const [totalUsers] = await db.select({ value: count() }).from(users);
+      const [staffUsers] = await db
+        .select({ value: count() })
+        .from(users)
+        .where(sql`${users.role} in ('moderator','support_agent','financial_manager','admin','super_admin')`);
+      const [revenue] = await db
+        .select({
+          total: sql<number>`coalesce(sum(${payments.amount}),0)`,
+          commission: sql<number>`coalesce(sum(${payments.commissionAmount}),0)`,
+        })
+        .from(payments)
+        .where(eq(payments.status, "paid"));
+      const [openDisputes] = await db
+        .select({ value: count() })
+        .from(disputes)
+        .where(OPEN_DISPUTE_STATUSES);
+      return [
+        { label: "کل کاربران", value: faNum(await countWhere(totalUsers)), tone: "blue" },
+        { label: "کارکنان فعال", value: faNum(await countWhere(staffUsers)), tone: "green" },
+        { label: "درآمد کل", value: `${faNum(Number(revenue?.total ?? 0))} تومان`, tone: "green" },
+        { label: "کارمزد کل", value: `${faNum(Number(revenue?.commission ?? 0))} تومان`, tone: "purple" },
+        { label: "اختلافات باز", value: faNum(await countWhere(openDisputes)), tone: "red" },
+        {
+          label: "وضعیت دیتابیس",
+          value: dbHealth.ok ? `سالم (${dbHealth.latencyMs}ms)` : "قطع",
+          tone: dbHealth.ok ? "green" : "red",
+        },
+      ];
+    }
+    default: {
+      // admin (and any future staff role) — mirrors the /admin/dashboard KPIs.
+      const [totalUsers] = await db.select({ value: count() }).from(users);
+      const [activeSpecialists] = await db
+        .select({ value: count() })
+        .from(specialistProfiles)
+        .where(and(eq(specialistProfiles.verificationStatus, "approved"), eq(specialistProfiles.isAvailable, true)));
+      const [activeRequests] = await db
+        .select({ value: count() })
+        .from(requests)
+        .where(sql`${requests.status} not in ('settled','cancelled')`);
+      const [openDisputes] = await db
+        .select({ value: count() })
+        .from(disputes)
+        .where(OPEN_DISPUTE_STATUSES);
+      const [openTickets] = await db
+        .select({ value: count() })
+        .from(tickets)
+        .where(eq(tickets.status, "open"));
+      const [pendingVerifications] = await db
+        .select({ value: count() })
+        .from(verificationDocuments)
+        .where(eq(verificationDocuments.status, "pending"));
+      return [
+        { label: "کل کاربران", value: faNum(await countWhere(totalUsers)), tone: "blue" },
+        { label: "متخصصان فعال", value: faNum(await countWhere(activeSpecialists)), tone: "green" },
+        { label: "درخواست‌های فعال", value: faNum(await countWhere(activeRequests)), tone: "purple" },
+        { label: "اختلافات باز", value: faNum(await countWhere(openDisputes)), tone: "red" },
+        { label: "تیکت‌های بدون پاسخ", value: faNum(await countWhere(openTickets)), tone: "amber" },
+        { label: "احراز در انتظار", value: faNum(await countWhere(pendingVerifications)), tone: "amber" },
+      ];
+    }
+  }
+}
+
 /**
- * Returns KPIs scoped to the requesting role.
- * Each role only receives metrics relevant to its responsibilities.
+ * Returns live KPIs scoped to the AUTHENTICATED staff role.
+ * The role comes from the session — a `?role=` query parameter is never
+ * trusted (a support agent could otherwise see the admin KPI set).
  */
 export async function GET(req: NextRequest) {
   const auth = await requireStaffAccess(req, "system.status.view");
@@ -21,8 +202,9 @@ export async function GET(req: NextRequest) {
   const guard = await guardStaffDashboard(req);
   if (!guard.ok) return guard.res;
 
-  const url = new URL(req.url);
-  const role = url.searchParams.get("role") || "admin";
+  const role = STAFF_ENUM_ROLES.includes(auth.ctx.user.role)
+    ? auth.ctx.user.role
+    : "admin";
 
   let dbOk = false;
   let dbLatency = 0;
@@ -35,55 +217,21 @@ export async function GET(req: NextRequest) {
     dbOk = false;
   }
 
-  const byRole: Record<string, StaffKpi[]> = {
-    financial_manager: [
-      { label: "گزارش مالی", value: "پنل مالی", tone: "green", hint: "اعداد از دفترکل — نه موجودی جعلی" },
-      { label: "تسویه‌های معلق", value: "مشاهده", tone: "amber", hint: "/admin/finance" },
-      { label: "کارمزد KARIXO", value: "از تراکنش‌ها", tone: "blue" },
-      { label: "در انتظار تسویه", value: "دفترکل", tone: "purple", hint: "پرداخت محافظت‌شده" },
-      { label: "بازگشت وجه", value: "بررسی", tone: "red" },
-      { label: "پرداخت ناموفق", value: "بررسی", tone: "red" },
-    ],
-    support_agent: [
-      { label: "تیکت‌های باز", value: "۶", tone: "blue" },
-      { label: "میانگین زمان پاسخ", value: "۲۴ دقیقه", tone: "green", hint: "هدف: زیر ۳۰ دقیقه" },
-      { label: "شکایات فعال", value: "۴", tone: "amber" },
-      { label: "منتظر پاسخ کاربر", value: "۳", tone: "purple" },
-      { label: "حل‌شده امروز", value: "۹", tone: "green" },
-      { label: "تیکت اولویت بالا", value: "۲", tone: "red" },
-    ],
-    moderator: [
-      { label: "متخصص منتظر تایید", value: "۸", tone: "amber" },
-      { label: "مدارک در صف بررسی", value: "۱۴", tone: "blue" },
-      { label: "گزارش تخلف باز", value: "۵", tone: "red" },
-      { label: "نظرات گزارش‌شده", value: "۷", tone: "purple" },
-      { label: "تعلیق‌های فعال", value: "۲", tone: "red" },
-      { label: "تاییدشده امروز", value: "۱۱", tone: "green" },
-    ],
-    admin: [
-      { label: "کاربران جدید امروز", value: "۲۳", tone: "blue" },
-      { label: "متخصصان جدید", value: "۶", tone: "green" },
-      { label: "اختلافات باز", value: "۵", tone: "red" },
-      { label: "تیکت‌های بدون پاسخ", value: "۶", tone: "amber" },
-      { label: "درخواست‌های فعال", value: "۱۶۳", tone: "purple" },
-      { label: "احراز در انتظار", value: "۸", tone: "amber" },
-    ],
-    super_admin: [
-      { label: "کل کاربران", value: "۱,۲۵۰", tone: "blue" },
-      { label: "کارکنان فعال", value: "۵", tone: "green" },
-      { label: "درآمد کل", value: "۴۵۰M تومان", tone: "green" },
-      { label: "هشدارهای امنیتی", value: "۱", tone: "red" },
-      { label: "وضعیت دیتابیس", value: dbOk ? `سالم (${dbLatency}ms)` : "قطع", tone: dbOk ? "green" : "red" },
-      { label: "آخرین پشتیبان‌گیری", value: "۶ ساعت پیش", tone: "purple" },
-    ],
-  };
-
-  return NextResponse.json({
-    success: true,
-    data: {
-      role,
-      kpis: byRole[role] || byRole.admin,
-      systemOk: dbOk,
-    },
-  });
+  try {
+    const kpis = await kpisForRole(role, { ok: dbOk, latencyMs: dbLatency });
+    return NextResponse.json({
+      success: true,
+      data: {
+        role,
+        kpis,
+        systemOk: dbOk,
+      },
+    });
+  } catch (err) {
+    console.error("[staff/dashboard] error", err);
+    return NextResponse.json(
+      { error: "DASHBOARD_ERROR", message: "خطا در دریافت داشبورد" },
+      { status: 500 }
+    );
+  }
 }

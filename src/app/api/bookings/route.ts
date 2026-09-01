@@ -18,6 +18,10 @@ import {
 import { eq, and, desc, count, sql } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../_lib/slice";
 import { generateAvailableSlots } from "@/core/booking/availabilityEngine";
+import {
+  getActiveReservationsForSpecialist,
+  consumeSlotReservations,
+} from "@/core/booking/slotReservation";
 
 // The statuses that occupy one of a customer's active-booking slots. Declared
 // once so the advisory pre-check and the authoritative in-transaction check can
@@ -31,6 +35,8 @@ import { calculateCustomerReliability, shouldRequireDepositForCustomer, getCusto
 import { assessBookingRisk } from "@/core/booking/riskEngine";
 import { shouldRequireDepositByDefault, calculateDeposit } from "@/core/booking/depositSystem";
 import { getSpecialistPermissionLevel } from "@/core/booking/permissionSystem";
+import { checkServiceEligibility } from "@/core/trust/qualification-db";
+import { isIdentityApproved } from "@/core/trust/qualification";
 
 function generateBookingId(): string {
   return `bk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -163,6 +169,29 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" }, { status: 404 });
   }
 
+  // ── Per-service qualification gate (identity ≠ qualification) ──────────
+  // The specialist must hold an approved qualification for THIS service
+  // (server-side, from specialist_service_qualifications). Identity approval
+  // alone is not enough to be booked for a service the specialist is not
+  // qualified for — even for LOW-risk services the claim must exist.
+  const bookingEligibility = await checkServiceEligibility(db, {
+    specialistId: specialistProfile.id,
+    identityApproved: isIdentityApproved(specialistProfile.verificationStatus),
+    serviceId,
+  });
+  if (!bookingEligibility.allowed) {
+    return NextResponse.json(
+      {
+        error:
+          bookingEligibility.code === "LICENSE_REQUIRED"
+            ? "LICENSE_REQUIRED"
+            : "QUALIFICATION_REQUIRED",
+        message: bookingEligibility.messageFa,
+      },
+      { status: 403 }
+    );
+  }
+
   let [specStats] = await db.select().from(specialistBookingStats).where(eq(specialistBookingStats.specialistId, specialistId)).limit(1);
 
   const permission = getSpecialistPermissionLevel({
@@ -206,6 +235,14 @@ export async function POST(req: NextRequest) {
     .from(bookings)
     .where(eq(bookings.specialistId, specialistId));
 
+  // P8: active slot leases hide the slot from OTHER clients (the caller's own
+  // lease stays visible so they can complete their own booking).
+  const activeLeases = await getActiveReservationsForSpecialist(specialistId);
+  const callerId = auth.callerUser.user.id;
+  const otherReservations = activeLeases
+    .filter((r) => r.reservedBy !== callerId)
+    .map((r) => ({ bookingDate: r.bookingDate, startTime: r.startTime }));
+
   const slots = generateAvailableSlots({
     settings: {
       isBookingEnabled: settings.isBookingEnabled,
@@ -218,10 +255,12 @@ export async function POST(req: NextRequest) {
       dailyCapacity: settings.dailyCapacity,
       minAdvanceHours: settings.minAdvanceHours,
       maxAdvanceDays: settings.maxAdvanceDays,
+      timezone: (settings.timezone as string) || "Asia/Tehran",
     },
     rules: rules.map(r => ({ dayOfWeek: r.dayOfWeek, startTime: r.startTime, endTime: r.endTime, isActive: r.isActive })),
     exceptions: exceptions.map(e => ({ exceptionDate: e.exceptionDate as any, isClosed: e.isClosed, customStart: e.customStart, customEnd: e.customEnd, reason: e.reason })),
     existingBookings: existing.map(b => ({ bookingDate: b.bookingDate as any, startTime: b.startTime, endTime: b.endTime, status: b.status })),
+    activeReservations: otherReservations,
     fromDate: bookingDate,
     toDate: bookingDate,
   });
@@ -414,6 +453,15 @@ export async function POST(req: NextRequest) {
         ip: req.headers.get("x-forwarded-for") || null,
       },
     } as any);
+
+    // P8: consume the caller's slot lease inside the SAME transaction so the
+    // lease can never be reused after a successful booking. Best-effort — the
+    // bookings unique index remains the authoritative double-booking guard.
+    await consumeSlotReservations(
+      tx,
+      [{ specialistId, bookingDate, startTime }],
+      auth.callerUser.user.id
+    );
 
     // Risk assessment log
     await tx.insert(bookingRiskAssessments).values({

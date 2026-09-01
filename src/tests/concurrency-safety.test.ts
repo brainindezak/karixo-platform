@@ -195,6 +195,7 @@ async function main() {
     "src/app/api/refunds/[id]/process/route.ts",
     "src/app/api/admin/disputes/[id]/decision/route.ts",
     "src/app/api/specialists/me/escrow-release/route.ts",
+    "src/app/api/specialists/me/withdrawals/route.ts",
   ];
   const unlocked = moneyRoutes.filter((f) => {
     const src = read(f);

@@ -191,6 +191,23 @@ export const verificationLevelEnum = pgEnum("verification_level", [
   "TRUSTED",
 ]);
 
+// Per-service qualification — "what a specialist may do" (identity is the entry gate).
+export const serviceQualificationStatusEnum = pgEnum("service_qualification_status", [
+  "pending",
+  "approved",
+  "rejected",
+  "suspended",
+  "review_required",
+]);
+
+// How a per-service qualification was obtained.
+export const qualificationPathEnum = pgEnum("qualification_path", [
+  "documented",
+  "experiential",
+  "legacy",
+  "auto",
+]);
+
 export const trustLevelEnum = pgEnum("trust_level", [
   "NEW",
   "NORMAL",
@@ -488,6 +505,51 @@ export const specialistServices = pgTable(
       table.specialistId,
       table.serviceId
     ),
+  ]
+);
+
+// ─── SERVICE QUALIFICATIONS — per-service claim qualification ───────────────
+// One row per (specialistId, serviceId). Identity verification
+// (specialist_profiles.verification_status) is the entry gate; this table is
+// the atomic unit of "what a specialist may do". Status is server-authoritative
+// (never derived from client-supplied input or forged badges).
+export const specialistServiceQualifications = pgTable(
+  "specialist_service_qualifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    specialistId: text("specialist_id")
+      .notNull()
+      .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+    serviceId: text("service_id")
+      .notNull()
+      .references(() => services.id, { onDelete: "cascade" }),
+    status: serviceQualificationStatusEnum("status").notNull().default("pending"),
+    path: qualificationPathEnum("path").notNull().default("legacy"),
+    // What backs this qualification (work history, portfolio, references,
+    // approved documents, order history, test results). Never raw document
+    // URLs or PII — only references/counters safe for admin display.
+    evidenceSummary: jsonb("evidence_summary").$type<Record<string, any>>().notNull().default({}),
+    reviewNote: text("review_note"),
+    reviewedBy: text("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    // License validity for CRITICAL (requiresLicense) services.
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_ssq_specialist_service_unique").on(
+      table.specialistId,
+      table.serviceId
+    ),
+    index("idx_ssq_specialist_id").on(table.specialistId),
+    index("idx_ssq_service_id").on(table.serviceId),
+    index("idx_ssq_status").on(table.status),
+    index("idx_ssq_reviewed_by").on(table.reviewedBy),
   ]
 );
 
@@ -1525,6 +1587,11 @@ export const disputes = pgTable("disputes", {
     index("idx_disputes_filed_by_id").on(table.filedById),
     index("idx_disputes_request_id").on(table.requestId),
     index("idx_disputes_transaction_id").on(table.transactionId),
+    // At most one OPEN arbitration case per request (closed cases don't count
+    // so a request can be re-filed later). Backs the escrow DISPUTE_HOLD path.
+    uniqueIndex("uq_disputes_one_open_per_request")
+      .on(table.requestId)
+      .where(sql`${table.status} <> 'closed'`),
   ]
 );
 
@@ -1578,6 +1645,34 @@ export const userActivityLogs = pgTable(
     index("idx_activity_user_id").on(table.userId),
     index("idx_activity_created_at").on(table.createdAt),
     index("idx_activity_entity").on(table.entityType, table.entityId),
+  ]
+);
+
+// ─── SCHEDULED RUNS AUDIT (P2) ─────────────────────────────────────────────
+// One row per maintenance-job execution (auto-release, OTP cleanup, request
+// expiry, retention cleanup), written by src/services/maintenance/
+// scheduler-run.ts. System-level observability only — no FKs, never user
+// input, never financial data. Indexed by (job_name, started_at) so the
+// admin audit view can page through per-job history.
+
+export const scheduledRuns = pgTable(
+  "scheduled_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    jobName: varchar("job_name", { length: 64 }).notNull(),
+    trigger: varchar("trigger", { length: 16 }).notNull().default("scheduled"),
+    startedAt: timestamp("started_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    success: boolean("success").notNull().default(true),
+    processedCount: integer("processed_count").notNull().default(0),
+    errorMessage: text("error_message"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}),
+  },
+  (table) => [
+    index("idx_scheduled_runs_job_started").on(table.jobName, table.startedAt),
+    index("idx_scheduled_runs_started").on(table.startedAt),
   ]
 );
 
@@ -1698,6 +1793,10 @@ export const bookingSettings = pgTable("booking_settings", {
   dailyCapacity: integer("daily_capacity").notNull().default(8),
   minAdvanceHours: integer("min_advance_hours").notNull().default(12),
   maxAdvanceDays: integer("max_advance_days").notNull().default(30),
+  // IANA timezone name for the specialist's local zone (P8). Existing rows
+  // default to Asia/Tehran — booking_date/start_time are calendar values in
+  // the specialist's local time by convention.
+  timezone: varchar("timezone", { length: 64 }).notNull().default("Asia/Tehran"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
@@ -1734,6 +1833,40 @@ export const availabilityExceptions = pgTable("availability_exceptions", {
   index("idx_availability_exceptions_specialist_id").on(table.specialistId),
   uniqueIndex("idx_availability_exceptions_specialist_date_unique").on(table.specialistId, table.exceptionDate),
 ]);
+
+// ─── SLOT RESERVATIONS (P8) ────────────────────────────────────────────────
+// Temporary slot leases (Cal.diy pattern): a client holds a slot while
+// filling the booking form. ADVISORY only — the authoritative double-booking
+// guard is the bookings unique index (idx_bookings_no_double_booking). A
+// lease expires (purged by the scheduled cleanup job or filtered at slot
+// generation); expiry NEVER cancels a booking or payment. The partial unique
+// index (status='active') makes concurrent lease attempts on the same slot
+// resolve to exactly one winner.
+
+export const slotReservations = pgTable(
+  "slot_reservations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    specialistId: text("specialist_id")
+      .notNull()
+      .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+    bookingDate: date("booking_date").notNull(),
+    startTime: varchar("start_time", { length: 5 }).notNull(),
+    reservedBy: text("reserved_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    status: varchar("status", { length: 16 }).notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_slot_reservations_active_unique")
+      .on(table.specialistId, table.bookingDate, table.startTime)
+      .where(sql`${table.status} = 'active'`),
+    index("idx_slot_reservations_expires").on(table.expiresAt),
+    index("idx_slot_reservations_reserved_by").on(table.reservedBy),
+  ]
+);
 
 export const serviceBookingConfigs = pgTable("service_booking_configs", {
   id: uuid("id").primaryKey().defaultRandom(),

@@ -10,6 +10,7 @@ import { logActivity } from "../../../_lib/activity";
 import { createSpecialistProfileForUser } from "../../../_lib/slice";
 import { verifyOtpChallenge } from "@/services/otp/otp-challenge-service";
 import { normalizeIranianMobile } from "@/services/otp/otp-phone";
+import { requireStaffTotp } from "@/services/otp/totp";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
 import { isAccountUsable } from "@/core/security/accountStatus";
 
@@ -31,9 +32,10 @@ const INVALID_OTP = {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { phone, code } = body as {
+    const { phone, code, totp } = body as {
       phone: string;
       code: string;
+      totp?: string;
       register?: boolean;
       firstName?: string;
       lastName?: string;
@@ -263,6 +265,24 @@ export async function POST(req: NextRequest) {
 
     if (user.role === "specialist") {
       await createSpecialistProfileForUser(user.id);
+    }
+
+    // P10: staff TOTP gate — an ENROLLED staff member must present a valid
+    // TOTP code even after a correct OTP (fail-closed, no OTP-only fallback).
+    // STAFF_TOTP_REQUIRED additionally blocks un-enrolled staff. The gate
+    // runs AFTER the OTP is verified so the second factor is truly second.
+    const totpGate = await requireStaffTotp(user, totp);
+    if (!totpGate.allowed) {
+      return NextResponse.json(
+        {
+          error: "TOTP_REQUIRED",
+          message:
+            totpGate.reason === "totp_enrollment_required"
+              ? "برای ورود به حساب کارمندی ابتدا احراز دومرحله‌ای (TOTP) را فعال کنید"
+              : "کد احراز دومرحله‌ای نامعتبر است",
+        },
+        { status: 403 }
+      );
     }
 
     const { token, expiresAt } = await createSession({

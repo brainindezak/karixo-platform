@@ -27,6 +27,7 @@ import {
   cities,
 } from "@/db/schema";
 import { walletService } from "@/services/wallet/wallet-service";
+import { deriveIdentityLevel } from "@/core/trust/qualification";
 import type { CallerUser } from "./slice";
 import { getSpecialistProfileForUser } from "./slice";
 
@@ -102,24 +103,11 @@ export function computeVerificationLevel(input: {
   selfieApproved: boolean;
   licenseOrCertificateApproved: boolean;
 }): VerificationLevelInfo {
-  const approved = input.verificationStatus === "approved";
-  const verified = approved && input.nationalCardApproved && input.selfieApproved;
-  const professional =
-    verified && input.licenseOrCertificateApproved;
-
-  const requirements = [
-    { label: "تایید هویت (کارت ملی)", done: input.nationalCardApproved },
-    { label: "عکس سلفی تاییدشده", done: input.selfieApproved },
-    { label: "گواهینامه یا مجوز تاییدشده", done: input.licenseOrCertificateApproved },
-  ];
-
-  if (professional) {
-    return { level: "professional", label: "حرفه‌ای", progress: 100, requirements };
-  }
-  if (verified) {
-    return { level: "verified", label: "تایید شده", progress: 66, requirements };
-  }
-  return { level: "basic", label: "پایه", progress: 33, requirements };
+  // Identity-level derivation is unified in the shared qualification engine —
+  // this is the ONLY place mapping documents to an identity level, and all
+  // consumers (profile serialization, dashboards, verification UI) get the
+  // same result.
+  return deriveIdentityLevel(input);
 }
 
 // ─── Context resolution ─────────────────────────────────────────────────────

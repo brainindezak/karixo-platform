@@ -48,7 +48,10 @@ export type Permission =
   | "admin.audit.read"
   | "feature_flags.manage";
 
-const rolePermissions: Record<Role, Permission[]> = {
+// Exported so the P9 sync script (`scripts/sync-rbac.mjs`) and the drift test
+// (`src/tests/rbac-drift.test.ts`) can treat this matrix as the single source
+// of truth for the DB mirror. Enforcement helpers below are unchanged.
+export const rolePermissions: Record<Role, Permission[]> = {
   guest: ["auth.login"],
   client: [
     "auth.login",

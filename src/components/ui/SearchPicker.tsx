@@ -179,6 +179,7 @@ export function SearchPicker({
         aria-haspopup="listbox"
         aria-controls={listboxId}
         aria-disabled={disabled}
+        aria-label={label || placeholder || "انتخاب"}
         onClick={toggleOpen}
         onKeyDown={handleTriggerKeyDown}
         className={`flex w-full cursor-pointer items-center justify-between rounded-xl border bg-surface

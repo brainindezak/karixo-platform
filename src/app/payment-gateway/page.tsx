@@ -57,6 +57,37 @@ function GatewayForm() {
     return Object.keys(next).length === 0;
   };
 
+  // ─── Payment resolution (webhook pattern) ─────────────────────────────────
+  // The gateway URL carries `txn` = the provider gatewayRef (see the
+  // gatewayUrl builders in src/app/api/_lib/payments.ts). The confirm
+  // endpoint (/api/payments/verify → confirmPaymentForRequest) resolves
+  // payments by their INTERNAL id only — so, exactly like the provider
+  // webhook (resolve ref first, then confirm by id), resolve the real
+  // payment id from the ownership-filtered GET /api/payments before calling
+  // verify. gateway_ref has a unique index (unambiguous match), and the GET
+  // endpoint is scoped to the caller's own payments for non-staff, so no
+  // cross-user resolution is possible.
+  interface GatewayPaymentRow {
+    id: string;
+    gatewayRef: string | null;
+  }
+
+  const resolvePayment = async (): Promise<GatewayPaymentRow | null> => {
+    const requestId = params.get("request") || "";
+    const query = requestId ? `?requestId=${encodeURIComponent(requestId)}` : "";
+    const res = await fetch(`/api/payments${query}`, {
+      headers: { ...authHeaders() },
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { success: boolean; data?: GatewayPaymentRow[] };
+    if (!body.success || !Array.isArray(body.data)) return null;
+    return (
+      body.data.find((p) => p.gatewayRef === txn) ??
+      body.data.find((p) => p.id === txn) ??
+      null
+    );
+  };
+
   const handlePay = async () => {
     if (!validate()) return;
     setProcessing(true);
@@ -66,10 +97,15 @@ function GatewayForm() {
     await new Promise((r) => setTimeout(r, 1200));
 
     try {
+      const payment = await resolvePayment();
+      if (!payment) {
+        setResult("failed");
+        return;
+      }
       const res = await fetch("/api/payments/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ transactionId: txn, gatewayRef: `GW_${Date.now()}` }),
+        body: JSON.stringify({ transactionId: payment.id, gatewayRef: payment.gatewayRef ?? txn }),
       });
       const data = await res.json();
 
@@ -130,7 +166,7 @@ function GatewayForm() {
             <div className="text-2xl font-black text-emerald-400">
               {formatToman(amount)}
             </div>
-            <div className="text-[10px] text-zinc-500 mt-1" dir="ltr">شناسه تراکنش: {txn}</div>
+            <div className="text-[10px] text-text-muted mt-1" dir="ltr">شناسه تراکنش: {txn}</div>
           </div>
 
           {result === "failed" && (
@@ -200,7 +236,7 @@ function GatewayForm() {
             انصراف و بازگشت به سفارش
           </Button>
 
-          <div className="flex items-center justify-center gap-2 pt-2 text-[10px] text-zinc-500">
+          <div className="flex items-center justify-center gap-2 pt-2 text-[10px] text-text-muted">
             <ShieldCheck size={14} className="text-emerald-400" />
             <span>اتصال امن رمزنگاری‌شده شاپرک — کاریکسو مالک وجوه شما نیست</span>
           </div>

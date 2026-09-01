@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Bell, CheckCheck, Circle, CreditCard, MessageSquare, ShieldCheck, FileText, Info, Star, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -9,10 +9,14 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { AppPage } from "@/components/layout/AppPage";
-import { authHeaders } from "@/components/auth/session";
 import { formatRelativeTime } from "@/core/utils/jalali";
 import { showToast } from "@/components/ui/Toast";
 import { playClickTick } from "@/core/sound/soundEngine";
+import {
+  useNotificationsQuery,
+  useMarkNotificationReadMutation,
+  useMarkAllNotificationsReadMutation,
+} from "@/core/hooks/queries/notifications";
 
 interface Notification {
   id: string;
@@ -36,28 +40,27 @@ const typeIcons: Record<string, { icon: React.ReactNode; color: string }> = {
 };
 
 export default function NotificationsPage() {
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"all" | "unread" | "read">("all");
 
-  useEffect(() => {
-    fetch("/api/notifications", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d) => { if (d.success) setNotifications(d.data); })
-      .catch(() => setNotifications([]))
-      .finally(() => setLoading(false));
-  }, []);
+  // P6: server state via TanStack Query — cached 30 s, invalidated by the
+  // read mutations below (and by the Navbar's polling/realtime via the same
+  // query key).
+  const notificationsQuery = useNotificationsQuery();
+  const notifications = notificationsQuery.data ?? [];
+  const loading = notificationsQuery.isPending;
 
-  const markAllRead = async () => {
+  const markAllReadMutation = useMarkAllNotificationsReadMutation();
+  const markReadMutation = useMarkNotificationReadMutation();
+
+  const markAllRead = () => {
     playClickTick();
-    await fetch("/api/notifications/read-all", { method: "PATCH", headers: authHeaders() }).catch(() => {});
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    showToast("success", "تمام اعلان‌ها خوانده شدند");
+    markAllReadMutation.mutate(undefined, {
+      onSuccess: () => showToast("success", "تمام اعلان‌ها خوانده شدند"),
+    });
   };
 
-  const markRead = async (id: string) => {
-    await fetch(`/api/notifications/${id}/read`, { method: "PATCH", headers: authHeaders() }).catch(() => {});
-    setNotifications((prev) => prev.map((n) => n.id === id ? { ...n, isRead: true } : n));
+  const markRead = (id: string) => {
+    markReadMutation.mutate(id);
   };
 
   const filtered = notifications.filter((n) => {

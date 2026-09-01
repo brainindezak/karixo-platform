@@ -128,7 +128,12 @@ export async function POST(
           .values({
             userId: profile.userId,
             requestId: escrow.requestId,
-            amount: escrow.amount,
+            // `amount` = money actually moved to the specialist (net of the
+            // platform fee). The gross face value and fee stay in the
+            // commission/settlement columns so the row is fully reconcilable,
+            // and `amount` means the same thing for every settlement-type row
+            // (escrow release AND withdrawal payout).
+            amount: escrow.settlementAmount,
             commissionAmount: escrow.commissionAmount,
             settlementAmount: escrow.settlementAmount,
             type: "settlement",

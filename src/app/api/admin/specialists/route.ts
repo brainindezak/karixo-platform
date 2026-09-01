@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { users, specialistProfiles, verificationDocuments } from "@/db/schema";
+import { users, specialistProfiles, verificationDocuments, specialistServiceQualifications } from "@/db/schema";
 import { requireStaffAccess } from "../../_lib/authorization";
 
 // ─── KARIXO ADMIN SPECIALIST MANAGEMENT (final completion) ──────────────────
@@ -57,6 +57,25 @@ export async function GET(req: NextRequest) {
     docsByProfile.set(d.specialistId, list);
   }
 
+  // Per-service qualification status counts (service-level, not identity).
+  const qualRows = profileIds.length
+    ? await db
+        .select({
+          specialistId: specialistServiceQualifications.specialistId,
+          status: specialistServiceQualifications.status,
+        })
+        .from(specialistServiceQualifications)
+        .where(inArray(specialistServiceQualifications.specialistId, profileIds))
+    : [];
+  const qualsByProfile = new Map<string, { status: string; count: number }[]>();
+  for (const q of qualRows) {
+    const list = qualsByProfile.get(q.specialistId) ?? [];
+    list.push({ status: q.status, count: 1 });
+    qualsByProfile.set(q.specialistId, list);
+  }
+  const qualCount = (profileId: string, status: string) =>
+    (qualsByProfile.get(profileId) ?? []).filter((x) => x.status === status).length;
+
   return NextResponse.json({
     success: true,
     data: rows.map((r) => {
@@ -73,6 +92,14 @@ export async function GET(req: NextRequest) {
         isAvailable: r.profile.isAvailable,
         skills: r.profile.skills,
         documents: docs.map((d) => ({ documentType: d.documentType, status: d.status })),
+        qualifications: {
+          approved: qualCount(r.profile.id, "approved"),
+          pending: qualCount(r.profile.id, "pending"),
+          reviewRequired: qualCount(r.profile.id, "review_required"),
+          rejected: qualCount(r.profile.id, "rejected"),
+          suspended: qualCount(r.profile.id, "suspended"),
+          total: (qualsByProfile.get(r.profile.id) ?? []).length,
+        },
         createdAt: r.profile.createdAt.toISOString(),
       };
     }),

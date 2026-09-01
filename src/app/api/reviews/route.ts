@@ -144,18 +144,15 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // The reviewed specialist must be the one actually selected for the
-  // request — a client-supplied specialistId is never trusted.
+  // The reviewed specialist is derived from the request itself — the
+  // selected specialist is the single source of truth. A client-supplied
+  // specialistId (legacy field, kept for API compatibility) is never trusted
+  // and never used; deriving server-side removes a whole class of 400s where
+  // the client happened to send a stale/mismatched id.
   const selectedSpecialistId = request.selectedSpecialistId ?? undefined;
   if (!selectedSpecialistId) {
     return NextResponse.json(
       { error: "VALIDATION_ERROR", message: "برای این درخواست متخصصی انتخاب نشده است" },
-      { status: 400 }
-    );
-  }
-  if (body.specialistId !== selectedSpecialistId) {
-    return NextResponse.json(
-      { error: "VALIDATION_ERROR", message: "متخصص انتخابی با درخواست مطابقت ندارد" },
       { status: 400 }
     );
   }

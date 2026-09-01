@@ -87,7 +87,7 @@ export function StaffNotificationBell({ roleKey }: { roleKey: string }) {
       >
         <Bell size={18} />
         {unread > 0 && (
-          <span className="absolute -top-0.5 -left-0.5 min-w-[16px] h-4 px-1 rounded-full bg-danger text-[9px] font-bold text-white flex items-center justify-center">
+          <span className="absolute -top-0.5 -left-0.5 min-w-[16px] h-4 px-1 rounded-full bg-danger-strong text-[9px] font-bold text-white flex items-center justify-center">
             {unread > 9 ? "۹+" : unread.toLocaleString("fa-IR")}
           </span>
         )}

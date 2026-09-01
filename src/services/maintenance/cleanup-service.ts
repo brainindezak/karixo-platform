@@ -8,9 +8,12 @@
 //   - Only non-financial temporary data is cleaned up.
 //
 // Call each cleanup function independently. All operations are batch-based
-// to avoid database pressure.
+// to avoid database pressure. Every function accepts an optional `limit`
+// (rows deleted per call): the bounded form is resumable — the same
+// `WHERE` predicate selects the next batch on the following tick — which is
+// what keeps a single scheduled tick inside Netlify's 30 s window (P2).
 
-import { lt, and, eq, sql, isNull } from "drizzle-orm";
+import { lt, and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import {
   sessions,
@@ -38,16 +41,16 @@ const RETENTION = {
   otpChallenges: 24 * 60 * 60 * 1000,
 } as const;
 
-// ── Batch size for each cleanup pass ───────────────────────────────────────
-
-const BATCH_SIZE = 500;
-
 // ── Cleanup Results ────────────────────────────────────────────────────────
 
 export interface CleanupResult {
   table: string;
   deletedCount: number;
   retentionDays: number;
+}
+
+function retentionDays(ms: number): number {
+  return ms / (24 * 60 * 60 * 1000);
 }
 
 // ── Cleanup Functions ──────────────────────────────────────────────────────
@@ -57,15 +60,25 @@ export interface CleanupResult {
  * Sessions are already expired (expiresAt < now), and we keep them for
  * 7 days for debugging/audit before cleanup.
  */
-export async function cleanupExpiredSessions(): Promise<CleanupResult> {
+export async function cleanupExpiredSessions(limit?: number): Promise<CleanupResult> {
   const cutoff = new Date(Date.now() - RETENTION.expiredSessions);
-  const result = await db
-    .delete(sessions)
-    .where(lt(sessions.expiresAt, cutoff));
+  let deletedCount: number;
+  if (limit && limit > 0) {
+    const rows = await db.select({ id: sessions.id }).from(sessions).where(lt(sessions.expiresAt, cutoff)).limit(limit);
+    if (rows.length === 0) {
+      deletedCount = 0;
+    } else {
+      const result = await db.delete(sessions).where(inArray(sessions.id, rows.map((r) => r.id)));
+      deletedCount = result.rowCount ?? 0;
+    }
+  } else {
+    const result = await db.delete(sessions).where(lt(sessions.expiresAt, cutoff));
+    deletedCount = result.rowCount ?? 0;
+  }
   return {
     table: "sessions",
-    deletedCount: result.rowCount ?? 0,
-    retentionDays: RETENTION.expiredSessions / (24 * 60 * 60 * 1000),
+    deletedCount,
+    retentionDays: retentionDays(RETENTION.expiredSessions),
   };
 }
 
@@ -73,20 +86,31 @@ export async function cleanupExpiredSessions(): Promise<CleanupResult> {
  * Removes old read notifications.
  * Unread notifications are never deleted — the user should see them.
  */
-export async function cleanupOldNotifications(): Promise<CleanupResult> {
+export async function cleanupOldNotifications(limit?: number): Promise<CleanupResult> {
   const cutoff = new Date(Date.now() - RETENTION.readNotifications);
-  const result = await db
-    .delete(notifications)
-    .where(
-      and(
-        eq(notifications.isRead, true),
-        lt(notifications.createdAt, cutoff)
-      )
-    );
+  let deletedCount: number;
+  if (limit && limit > 0) {
+    const rows = await db
+      .select({ id: notifications.id })
+      .from(notifications)
+      .where(and(eq(notifications.isRead, true), lt(notifications.createdAt, cutoff)))
+      .limit(limit);
+    if (rows.length === 0) {
+      deletedCount = 0;
+    } else {
+      const result = await db.delete(notifications).where(inArray(notifications.id, rows.map((r) => r.id)));
+      deletedCount = result.rowCount ?? 0;
+    }
+  } else {
+    const result = await db
+      .delete(notifications)
+      .where(and(eq(notifications.isRead, true), lt(notifications.createdAt, cutoff)));
+    deletedCount = result.rowCount ?? 0;
+  }
   return {
     table: "notifications",
-    deletedCount: result.rowCount ?? 0,
-    retentionDays: RETENTION.readNotifications / (24 * 60 * 60 * 1000),
+    deletedCount,
+    retentionDays: retentionDays(RETENTION.readNotifications),
   };
 }
 
@@ -95,15 +119,25 @@ export async function cleanupOldNotifications(): Promise<CleanupResult> {
  * These are non-financial activity records (login, profile views, etc.).
  * Financial audit logs (financial_audit_logs) are NEVER deleted.
  */
-export async function cleanupOldActivityLogs(): Promise<CleanupResult> {
+export async function cleanupOldActivityLogs(limit?: number): Promise<CleanupResult> {
   const cutoff = new Date(Date.now() - RETENTION.userActivityLogs);
-  const result = await db
-    .delete(userActivityLogs)
-    .where(lt(userActivityLogs.createdAt, cutoff));
+  let deletedCount: number;
+  if (limit && limit > 0) {
+    const rows = await db.select({ id: userActivityLogs.id }).from(userActivityLogs).where(lt(userActivityLogs.createdAt, cutoff)).limit(limit);
+    if (rows.length === 0) {
+      deletedCount = 0;
+    } else {
+      const result = await db.delete(userActivityLogs).where(inArray(userActivityLogs.id, rows.map((r) => r.id)));
+      deletedCount = result.rowCount ?? 0;
+    }
+  } else {
+    const result = await db.delete(userActivityLogs).where(lt(userActivityLogs.createdAt, cutoff));
+    deletedCount = result.rowCount ?? 0;
+  }
   return {
     table: "user_activity_logs",
-    deletedCount: result.rowCount ?? 0,
-    retentionDays: RETENTION.userActivityLogs / (24 * 60 * 60 * 1000),
+    deletedCount,
+    retentionDays: retentionDays(RETENTION.userActivityLogs),
   };
 }
 
@@ -111,59 +145,80 @@ export async function cleanupOldActivityLogs(): Promise<CleanupResult> {
  * Removes old admin activity logs.
  * Longer retention (365 days) for compliance purposes.
  */
-export async function cleanupOldAdminLogs(): Promise<CleanupResult> {
+export async function cleanupOldAdminLogs(limit?: number): Promise<CleanupResult> {
   const cutoff = new Date(Date.now() - RETENTION.adminActivityLogs);
-  const result = await db
-    .delete(adminActivityLogs)
-    .where(lt(adminActivityLogs.createdAt, cutoff));
+  let deletedCount: number;
+  if (limit && limit > 0) {
+    const rows = await db.select({ id: adminActivityLogs.id }).from(adminActivityLogs).where(lt(adminActivityLogs.createdAt, cutoff)).limit(limit);
+    if (rows.length === 0) {
+      deletedCount = 0;
+    } else {
+      const result = await db.delete(adminActivityLogs).where(inArray(adminActivityLogs.id, rows.map((r) => r.id)));
+      deletedCount = result.rowCount ?? 0;
+    }
+  } else {
+    const result = await db.delete(adminActivityLogs).where(lt(adminActivityLogs.createdAt, cutoff));
+    deletedCount = result.rowCount ?? 0;
+  }
   return {
     table: "admin_activity_logs",
-    deletedCount: result.rowCount ?? 0,
-    retentionDays: RETENTION.adminActivityLogs / (24 * 60 * 60 * 1000),
+    deletedCount,
+    retentionDays: retentionDays(RETENTION.adminActivityLogs),
   };
 }
 
 /**
  * Removes old agent audit logs.
  */
-export async function cleanupOldAgentLogs(): Promise<CleanupResult> {
+export async function cleanupOldAgentLogs(limit?: number): Promise<CleanupResult> {
   const cutoff = new Date(Date.now() - RETENTION.agentAuditLogs);
-  const result = await db
-    .delete(agentAuditLogs)
-    .where(lt(agentAuditLogs.createdAt, cutoff));
+  let deletedCount: number;
+  if (limit && limit > 0) {
+    const rows = await db.select({ id: agentAuditLogs.id }).from(agentAuditLogs).where(lt(agentAuditLogs.createdAt, cutoff)).limit(limit);
+    if (rows.length === 0) {
+      deletedCount = 0;
+    } else {
+      const result = await db.delete(agentAuditLogs).where(inArray(agentAuditLogs.id, rows.map((r) => r.id)));
+      deletedCount = result.rowCount ?? 0;
+    }
+  } else {
+    const result = await db.delete(agentAuditLogs).where(lt(agentAuditLogs.createdAt, cutoff));
+    deletedCount = result.rowCount ?? 0;
+  }
   return {
     table: "agent_audit_logs",
-    deletedCount: result.rowCount ?? 0,
-    retentionDays: RETENTION.agentAuditLogs / (24 * 60 * 60 * 1000),
+    deletedCount,
+    retentionDays: retentionDays(RETENTION.agentAuditLogs),
   };
 }
 
 /**
  * Removes expired OTP challenges.
  */
-export async function cleanupOtpChallenges(): Promise<CleanupResult> {
-  const count = await cleanupExpiredOtpChallenges();
+export async function cleanupOtpChallenges(limit?: number): Promise<CleanupResult> {
+  const count = await cleanupExpiredOtpChallenges(limit);
   return {
     table: "otp_challenges",
     deletedCount: count,
-    retentionDays: RETENTION.otpChallenges / (24 * 60 * 60 * 1000),
+    retentionDays: retentionDays(RETENTION.otpChallenges),
   };
 }
 
 /**
  * Runs all cleanup tasks. Returns a summary of what was cleaned.
  * Each task is independent — a failure in one does not block others.
+ * `limit` bounds how many rows each task deletes per pass (resumable).
  */
-export async function runFullCleanup(): Promise<CleanupResult[]> {
+export async function runFullCleanup(limit?: number): Promise<CleanupResult[]> {
   const results: CleanupResult[] = [];
 
   const tasks = [
-    cleanupExpiredSessions,
-    cleanupOldNotifications,
-    cleanupOldActivityLogs,
-    cleanupOldAdminLogs,
-    cleanupOldAgentLogs,
-    cleanupOtpChallenges,
+    () => cleanupExpiredSessions(limit),
+    () => cleanupOldNotifications(limit),
+    () => cleanupOldActivityLogs(limit),
+    () => cleanupOldAdminLogs(limit),
+    () => cleanupOldAgentLogs(limit),
+    () => cleanupOtpChallenges(limit),
   ];
 
   for (const task of tasks) {

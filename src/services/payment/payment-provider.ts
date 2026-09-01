@@ -10,6 +10,8 @@
 //   - provider transaction id propagation
 //   - normalized errors (business code never sees raw gateway exceptions)
 
+import { isProductionRuntime } from "@/core/dev/devMode";
+
 export type PaymentErrorCode =
   | "none"
   | "provider_unavailable"
@@ -95,12 +97,20 @@ export interface PaymentProvider {
  * Test hooks: `failNextCreate` / `timeoutNextCreate` / `failNextVerify`.
  */
 /**
- * Mock payments are allowed only outside production (development / test).
- * Production is fail-closed even if NEXT_PUBLIC_USE_MOCK_API=true — that flag
- * must never mint money, confirm a payment, or parse a successful callback.
+ * Mock payments are allowed only outside a REAL production deploy.
+ * Aligned with `isProductionRuntime()` (P4): local development and Netlify
+ * deploy-preview / branch-deploy builds may use the mock gateway — and then
+ * ONLY when explicitly opted in via NEXT_PUBLIC_USE_MOCK_API=true while not in
+ * a production context. A real production deploy (CONTEXT=production /
+ * VERCEL_ENV=production, or NODE_ENV=production without a preview context) is
+ * ALWAYS fail-closed, even if NEXT_PUBLIC_USE_MOCK_API=true — that flag must
+ * never mint money, confirm a payment, or parse a successful callback.
  */
 export function allowMockPaymentProvider(): boolean {
-  return process.env.NODE_ENV !== "production";
+  return (
+    !isProductionRuntime() &&
+    (process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_USE_MOCK_API === "true")
+  );
 }
 
 const MOCK_BLOCKED: CreatePaymentResult = {

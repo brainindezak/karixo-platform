@@ -45,6 +45,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       lte(bookings.bookingDate, to as any)
     ));
 
+  // P8: active leases make the slot unavailable to everyone on the public
+  // calendar (the reserving client's own UI keeps its selection locally).
+  const { getActiveReservationsForSpecialist } = await import("@/core/booking/slotReservation");
+  const activeLeases = await getActiveReservationsForSpecialist(specialistId);
+
   const slots = generateAvailableSlots({
     settings: {
       isBookingEnabled: settings.isBookingEnabled,
@@ -57,10 +62,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       dailyCapacity: settings.dailyCapacity,
       minAdvanceHours: settings.minAdvanceHours,
       maxAdvanceDays: settings.maxAdvanceDays,
+      timezone: (settings.timezone as string) || "Asia/Tehran",
     },
     rules: rules.map(r => ({ dayOfWeek: r.dayOfWeek, startTime: r.startTime, endTime: r.endTime, isActive: r.isActive })),
     exceptions: exceptions.map(e => ({ exceptionDate: e.exceptionDate as any, isClosed: e.isClosed, customStart: e.customStart, customEnd: e.customEnd, reason: e.reason })),
     existingBookings: existing.map(b => ({ bookingDate: b.bookingDate as any, startTime: b.startTime, endTime: b.endTime, status: b.status })),
+    activeReservations: activeLeases.map((r) => ({ bookingDate: r.bookingDate, startTime: r.startTime })),
     fromDate: from,
     toDate: to,
   });

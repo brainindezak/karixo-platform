@@ -5,10 +5,30 @@ import { db } from "@/db";
 import { roles, permissions, rolePermissions } from "@/db/schema";
 import { isUuid } from "@/core/validation/identifiers";
 
+// P9: same read-only gate as the roles collection — when RBAC_SYNC_ONLY is
+// enabled, role edits (PATCH/DELETE) refuse with guidance; the DB roles layer
+// is a mirror of src/core/auth/rbac.ts maintained by scripts/sync-rbac.mjs.
+const RBAC_SYNC_ONLY = ["true", "1", "yes"].includes(
+  String(process.env.RBAC_SYNC_ONLY ?? "").toLowerCase()
+);
+
+function syncOnlyResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error: "READ_ONLY",
+      message:
+        "نقش‌ها و مجوزهای سیستمی از طریق کد مدیریت می‌شوند — تغییر را در src/core/auth/rbac.ts اعمال و scripts/sync-rbac.mjs را اجرا کنید",
+    },
+    { status: 403 }
+  );
+}
+
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }
 ) {
   const auth = await requireStaffAccess(req, "staff.roles.manage");
   if (!auth.ok) return auth.res;
+
+  if (RBAC_SYNC_ONLY) return syncOnlyResponse();
 
   const { id } = await params;
   if (!isUuid(id)) {
@@ -54,6 +74,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 ) {
   const auth = await requireStaffAccess(req, "staff.roles.manage");
   if (!auth.ok) return auth.res;
+
+  if (RBAC_SYNC_ONLY) return syncOnlyResponse();
 
   const { id } = await params;
   if (!isUuid(id)) {

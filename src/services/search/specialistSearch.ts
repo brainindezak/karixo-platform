@@ -1,0 +1,213 @@
+// ─── KARIXO DB-FIRST SPECIALIST SEARCH SERVICE (P3) ───────────────────────
+// The single DB-backed source for every user-facing specialist lookup that
+// previously read the in-memory registry (global search, sitemap, profile
+// metadata). Replaces src/db/specialists.ts runtime queries — the curated
+// seed data moved to src/db/specialist-seed-data.ts (seed-only) and is loaded
+// into PostgreSQL by seed-db.ts (seed parity).
+//
+// Filters mirror /api/specialists (public contract):
+//   users.is_active = true AND verification_status = 'approved' AND
+//   is_available = true  — unverified / inactive / unavailable specialists
+//   never leak into public surfaces.
+//
+// Search text uses buildPersianLikePattern (normalize query + ILIKE — ZWNJ /
+// Arabic letterform / digit tolerant, byte-safe on SQL_ASCII and UTF-8) over
+// users.first_name, users.last_name, specialist_profiles.bio and skills.
+//
+// All queries are parameterized (Drizzle); read-only; no auth surface.
+
+import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { db } from "@/db";
+import { specialistProfiles, users, provinces, cities } from "@/db/schema";
+import { buildPersianLikePattern, normalizePersian } from "@/core/utils/persianSearch";
+
+/** Cap for sitemap size (plan §13: bounded sitemap query). */
+export const SITEMAP_SPECIALIST_LIMIT = 50_000;
+/** Cap for global-search specialist rows (route limit is the real cap). */
+export const SEARCH_SPECIALIST_LIMIT = 50;
+
+export interface SpecialistSearchRow {
+  id: string;
+  userId: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  avatarUrl: string | null;
+  bio: string;
+  skills: string[];
+  provinceId: string | null;
+  provinceName: string | null;
+  cityId: string | null;
+  cityName: string | null;
+  rating: number;
+  totalReviews: number;
+  completedJobs: number;
+  experienceYears: number;
+  basePrice: number;
+  verificationStatus: string;
+  isAvailable: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** Verified + active predicate shared by every public specialist query. */
+export const PUBLIC_SPECIALIST_CONDITIONS: SQL[] = [
+  eq(users.isActive, true),
+  eq(specialistProfiles.verificationStatus, "approved"),
+  eq(specialistProfiles.isAvailable, true),
+];
+
+const SEARCH_SELECT = {
+  id: specialistProfiles.id,
+  userId: specialistProfiles.userId,
+  firstName: users.firstName,
+  lastName: users.lastName,
+  avatarUrl: users.avatarUrl,
+  bio: specialistProfiles.bio,
+  skills: specialistProfiles.skills,
+  provinceId: specialistProfiles.provinceId,
+  provinceName: provinces.name,
+  cityId: specialistProfiles.cityId,
+  cityName: cities.name,
+  rating: specialistProfiles.rating,
+  totalReviews: specialistProfiles.totalReviews,
+  completedJobs: specialistProfiles.completedJobs,
+  experienceYears: specialistProfiles.experienceYears,
+  minProjectPrice: specialistProfiles.minProjectPrice,
+  verificationStatus: specialistProfiles.verificationStatus,
+  isAvailable: specialistProfiles.isAvailable,
+  createdAt: specialistProfiles.createdAt,
+  updatedAt: specialistProfiles.updatedAt,
+};
+
+interface SpecialistRawRow {
+  id: string;
+  userId: string;
+  firstName: string | null;
+  lastName: string | null;
+  avatarUrl: string | null;
+  bio: string | null;
+  skills: unknown;
+  provinceId: string | null;
+  provinceName: string | null;
+  cityId: string | null;
+  cityName: string | null;
+  rating: string | null;
+  totalReviews: number;
+  completedJobs: number;
+  experienceYears: number;
+  minProjectPrice: string | null;
+  verificationStatus: string;
+  isAvailable: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+function toRow(r: SpecialistRawRow): SpecialistSearchRow {
+  return {
+    id: r.id,
+    userId: r.userId,
+    firstName: r.firstName ?? "",
+    lastName: r.lastName ?? "",
+    fullName: `${r.firstName ?? ""} ${r.lastName ?? ""}`.trim() || "متخصص",
+    avatarUrl: r.avatarUrl,
+    bio: r.bio ?? "",
+    skills: (r.skills as string[]) ?? [],
+    provinceId: r.provinceId,
+    provinceName: r.provinceName ?? null,
+    cityId: r.cityId,
+    cityName: r.cityName ?? null,
+    rating: r.rating == null ? 0 : Number(r.rating),
+    totalReviews: r.totalReviews,
+    completedJobs: r.completedJobs,
+    experienceYears: r.experienceYears,
+    basePrice: r.minProjectPrice != null ? Number(r.minProjectPrice) : 0,
+    verificationStatus: r.verificationStatus,
+    isAvailable: r.isAvailable,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+  };
+}
+
+/**
+ * Global-search specialist lookup: verified + active, optional Persian-robust
+ * free-text, bounded. Ordered by rating then completed jobs (same default as
+ * /api/specialists). Never throws on missing filters — only on DB failure.
+ */
+export async function searchSpecialistsDb(opts: {
+  search?: string;
+  limit?: number;
+}): Promise<SpecialistSearchRow[]> {
+  const conditions: SQL[] = [...PUBLIC_SPECIALIST_CONDITIONS];
+  const q = opts.search?.trim() ?? "";
+  // Skip the free-text filter when the query normalizes to nothing (e.g. a
+  // bare space or stray joiner) — otherwise the joiner regex would match every
+  // row and the "empty query" contract would leak all specialists.
+  if (q && normalizePersian(q).trim()) {
+    const pattern = buildPersianLikePattern(q);
+    conditions.push(
+      sql`(
+        ${users.firstName} ilike ${pattern} or
+        ${users.lastName} ilike ${pattern} or
+        ${specialistProfiles.bio} ilike ${pattern} or
+        ${specialistProfiles.skills}::text ilike ${pattern}
+      )`
+    );
+  }
+  const limit = Math.min(Math.max(1, opts.limit ?? 20), SEARCH_SPECIALIST_LIMIT);
+
+  const rows = await db
+    .select(SEARCH_SELECT)
+    .from(specialistProfiles)
+    .innerJoin(users, eq(specialistProfiles.userId, users.id))
+    .leftJoin(provinces, eq(specialistProfiles.provinceId, provinces.id))
+    .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
+    .where(and(...conditions))
+    .orderBy(desc(specialistProfiles.rating), desc(specialistProfiles.completedJobs))
+    .limit(limit);
+
+  return rows.map(toRow);
+}
+
+/**
+ * Sitemap specialist list: verified + active only, bounded (sitemap size cap).
+ * Ordered newest-first for stable builds; `updatedAt`/`createdAt` are exposed
+ * for `lastModified`.
+ */
+export async function getSitemapSpecialists(opts?: {
+  limit?: number;
+}): Promise<SpecialistSearchRow[]> {
+  const limit = Math.min(Math.max(1, opts?.limit ?? SITEMAP_SPECIALIST_LIMIT), SITEMAP_SPECIALIST_LIMIT);
+  const rows = await db
+    .select(SEARCH_SELECT)
+    .from(specialistProfiles)
+    .innerJoin(users, eq(specialistProfiles.userId, users.id))
+    .leftJoin(provinces, eq(specialistProfiles.provinceId, provinces.id))
+    .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
+    .where(and(...PUBLIC_SPECIALIST_CONDITIONS))
+    .orderBy(desc(specialistProfiles.updatedAt), desc(specialistProfiles.createdAt))
+    .limit(limit);
+  return rows.map(toRow);
+}
+
+/**
+ * Single specialist by id for profile metadata/JSON-LD. No verified/active
+ * filter (parity with the old registry's getSpecialistById — any row the URL
+ * refers to), but DB failures degrade to `null` so metadata pages never 500.
+ */
+export async function getSpecialistByIdDb(id: string): Promise<SpecialistSearchRow | null> {
+  try {
+    const rows = await db
+      .select(SEARCH_SELECT)
+      .from(specialistProfiles)
+      .innerJoin(users, eq(specialistProfiles.userId, users.id))
+      .leftJoin(provinces, eq(specialistProfiles.provinceId, provinces.id))
+      .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
+      .where(eq(specialistProfiles.id, id))
+      .limit(1);
+    return rows.length > 0 ? toRow(rows[0]) : null;
+  } catch (err) {
+    console.error(`[specialistSearch] getSpecialistByIdDb(${id}) failed:`, err);
+    return null;
+  }
+}

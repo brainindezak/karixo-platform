@@ -6,10 +6,8 @@ import {
   fetchRequestDetail,
   getSpecialistProfileForUser,
   requireCallerUser,
+  PUBLIC_MARKETPLACE_STATUSES,
 } from "../../_lib/slice";
-
-// Statuses a specialist may read from the marketplace.
-const PUBLIC_MARKETPLACE_STATUSES = ["waiting_for_offers", "offers_received"];
 
 export async function GET(
   req: NextRequest,
@@ -19,7 +17,7 @@ export async function GET(
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
 
-  const request = await fetchRequestDetail(id);
+  const request = await fetchRequestDetail(id, auth.callerUser);
   if (!request) {
     return NextResponse.json(
       { error: "NOT_FOUND", message: "درخواست یافت نشد" },

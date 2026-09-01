@@ -286,12 +286,15 @@ const tests: TestCase[] = [
       const allowStart = mock.indexOf("export function allowMockPaymentProvider");
       const allowEnd = mock.indexOf("export class FailClosedPaymentProvider");
       const allowFn = allowStart >= 0 && allowEnd > allowStart ? mock.slice(allowStart, allowEnd) : "";
+      // P4: the gate is aligned with isProductionRuntime() — real production is
+      // always fail-closed; the mock flag only opens preview/dev contexts.
       return (
         src.includes("FailClosedPaymentProvider") &&
         src.includes("allowMockPaymentProvider") &&
         mock.includes("fail_closed") &&
-        allowFn.includes('NODE_ENV !== "production"') &&
-        !allowFn.includes("NEXT_PUBLIC_USE_MOCK_API")
+        allowFn.includes("isProductionRuntime()") &&
+        allowFn.includes('NEXT_PUBLIC_USE_MOCK_API === "true"') &&
+        !allowFn.includes("return process.env.NODE_ENV !== \"production\"")
       );
     },
   },

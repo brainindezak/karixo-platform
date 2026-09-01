@@ -7,6 +7,7 @@ import { BottomNav } from "@/components/layout/BottomNav";
 import { KarixoAssistantWidget } from "@/components/agent/KarixoAssistantWidget";
 import { PWAInstallPrompt } from "@/components/pwa/PWAInstallPrompt";
 import { CookieConsent } from "@/components/ui/CookieConsent";
+import { Providers } from "./providers";
 import "./globals.css";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
@@ -161,7 +162,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         {/* In-flow at the very top so `position: sticky` works and the banner
             pushes content down instead of covering it. */}
         <PWAInstallPrompt />
-        {children}
+        <Providers>{children}</Providers>
         <KarixoAssistantWidget />
         <ToastContainer />
         <CommandPalette />

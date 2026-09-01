@@ -9,6 +9,7 @@ import {
   Star,
   ShieldCheck,
   FileText,
+  Award,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -32,7 +33,34 @@ interface AdminSpecialist {
   isAvailable: boolean;
   skills: string[];
   documents: Array<{ documentType: string; status: string }>;
+  qualifications: {
+    approved: number;
+    pending: number;
+    reviewRequired: number;
+    rejected: number;
+    suspended: number;
+    total: number;
+  };
   createdAt: string;
+}
+
+interface AdminQualification {
+  id: string;
+  serviceId: string;
+  serviceSlug: string;
+  serviceName: string;
+  risk: string | null;
+  riskLabelFa: string | null;
+  requiresLicense: boolean;
+  allowExperiential: boolean;
+  evidenceHints: string[];
+  status: string;
+  statusLabelFa: string;
+  path: string | null;
+  pathLabelFa: string | null;
+  evidenceSummary: Record<string, unknown>;
+  reviewNote: string | null;
+  expiresAt: string | null;
 }
 
 const DOC_LABELS: Record<string, string> = {
@@ -46,6 +74,22 @@ const statusMeta: Record<string, { label: string; variant: "success" | "warning"
   approved: { label: "تایید شده", variant: "success" },
   pending: { label: "در انتظار بررسی", variant: "warning" },
   rejected: { label: "رد شده", variant: "danger" },
+  review_required: { label: "نیازمند بازبینی", variant: "warning" },
+  suspended: { label: "معلق", variant: "danger" },
+};
+
+const RISK_LABEL_FA: Record<string, string> = {
+  LOW: "کم",
+  MEDIUM: "متوسط",
+  HIGH: "زیاد",
+  CRITICAL: "بحرانی",
+};
+
+const QUAL_PATH_LABEL_FA: Record<string, string> = {
+  documented: "مدارک حرفه‌ای",
+  experiential: "سابقه و تجربه",
+  legacy: "بازبینی میراثی",
+  auto: "تایید خودکار",
 };
 
 export default function AdminSpecialistsPage() {
@@ -54,7 +98,56 @@ export default function AdminSpecialistsPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [reviewTarget, setReviewTarget] = useState<AdminSpecialist | null>(null);
+  const [qualTarget, setQualTarget] = useState<AdminSpecialist | null>(null);
+  const [qualRows, setQualRows] = useState<AdminQualification[]>([]);
+  const [qualLoading, setQualLoading] = useState(false);
+  const [qualNote, setQualNote] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const openQualifications = async (spc: AdminSpecialist) => {
+    setQualTarget(spc);
+    setQualRows([]);
+    setQualNote("");
+    setQualLoading(true);
+    try {
+      const res = await fetch(`/api/admin/specialists/${spc.id}/qualifications`, { headers: authHeaders() });
+      const d = await res.json();
+      if (d.success) setQualRows(d.data.qualifications || []);
+    } catch {
+      showToast("error", "خطا در دریافت تاییدیه‌ها");
+    } finally {
+      setQualLoading(false);
+    }
+  };
+
+  const reviewQualification = async (q: AdminQualification, action: string, path?: string) => {
+    if (!qualTarget) return;
+    setBusyId(`${q.id}:${action}:${path ?? ""}`);
+    playClickTick();
+    try {
+      const res = await fetch(`/api/admin/qualifications/${q.id}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({
+          action,
+          path,
+          note: qualNote || undefined,
+        }),
+      });
+      const d = await res.json();
+      if (res.ok) {
+        playSuccessChime();
+        showToast("success", d.message || "تاییدیه به‌روزرسانی شد");
+        await openQualifications(qualTarget);
+      } else {
+        showToast("error", d.message || (d.missing ? d.missing.join("، ") : "خطا"));
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const load = () => {
     const params = new URLSearchParams();
@@ -202,6 +295,20 @@ export default function AdminSpecialistsPage() {
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                      <Button variant="outline" size="sm" className="text-xs" onClick={() => void openQualifications(spc)}>
+                        <Award size={13} className="ml-1" />
+                        تاییدیه خدمات
+                        {(spc.qualifications?.reviewRequired ?? 0) > 0 && (
+                          <span className="mr-1 w-4 h-4 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center">
+                            {(spc.qualifications?.reviewRequired ?? 0).toLocaleString("fa-IR")}
+                          </span>
+                        )}
+                        {(spc.qualifications?.approved ?? 0) > 0 && (
+                          <span className="mr-1 w-4 h-4 rounded-full bg-emerald-500 text-white text-[9px] font-bold flex items-center justify-center">
+                            {(spc.qualifications?.approved ?? 0).toLocaleString("fa-IR")}
+                          </span>
+                        )}
+                      </Button>
                       <Button variant="outline" size="sm" className="text-xs" onClick={() => setReviewTarget(spc)}>
                         <Eye size={13} className="ml-1" />
                         بررسی مدارک
@@ -271,6 +378,99 @@ export default function AdminSpecialistsPage() {
           )}
           <p className="pt-2 text-[10px] text-text-faint">
             پس از تایید مدارک ضروری، وضعیت احراز هویت متخصص در پروفایل عمومی به‌روز می‌شود.
+          </p>
+        </div>
+      </Modal>
+
+      {/* Service qualification review modal */}
+      <Modal
+        open={qualTarget !== null}
+        onClose={() => setQualTarget(null)}
+        title={`تاییدیه خدمات — ${qualTarget?.name ?? ""}`}
+        size="lg"
+      >
+        <div className="space-y-4 py-2 text-xs">
+          <input
+            value={qualNote}
+            onChange={(e) => setQualNote(e.target.value)}
+            placeholder="یادداشت بررسی (نمایش داده می‌شود)"
+            className="w-full rounded-xl border border-border bg-surface-muted px-3 py-2 text-xs text-text outline-none placeholder:text-text-faint focus:border-accent"
+            aria-label="یادداشت بررسی تاییدیه"
+          />
+          {qualLoading ? (
+            <div className="space-y-2">
+              {Array.from({ length: 3 }).map((_, i) => <CardSkeleton key={i} />)}
+            </div>
+          ) : qualRows.length === 0 ? (
+            <p className="text-zinc-500 text-center py-4">خدمتی برای این متخصص ثبت نشده است.</p>
+          ) : (
+            qualRows.map((q) => {
+              const meta = statusMeta[q.status] || statusMeta.pending;
+              const riskVariant = q.risk === "CRITICAL" ? "danger" : q.risk === "HIGH" ? "warning" : q.risk === "LOW" ? "success" : "default";
+              return (
+                <div key={q.id} className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Award size={15} className="text-blue-400 shrink-0" />
+                      <span className="font-bold text-white text-xs">{q.serviceName}</span>
+                      <Badge variant={meta.variant} size="sm">{q.statusLabelFa}</Badge>
+                      {q.riskLabelFa && (
+                        <Badge variant={riskVariant as any} size="sm">
+                          ریسک {q.riskLabelFa}{q.requiresLicense ? " • مجوز" : ""}
+                        </Badge>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-text-muted">
+                      {q.pathLabelFa || "—"}
+                    </span>
+                  </div>
+                  {q.evidenceHints.length > 0 && (
+                    <p className="mt-2 text-[10px] text-text-muted">
+                      شواهد لازم: {q.evidenceHints.join("، ")}
+                    </p>
+                  )}
+                  {q.reviewNote && (
+                    <p className="mt-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1.5 text-[10px] text-amber-200/80">
+                      {q.reviewNote}
+                    </p>
+                  )}
+                  <div className="mt-2.5 flex items-center gap-2 flex-wrap">
+                    <Button
+                      size="sm"
+                      variant="success"
+                      className="text-[10px] font-bold"
+                      loading={busyId === `${q.id}:approved:documented`}
+                      onClick={() => void reviewQualification(q, "approved", "documented")}
+                    >
+                      تایید (مدارک)
+                    </Button>
+                    {q.allowExperiential && (
+                      <Button
+                        size="sm"
+                        variant="success"
+                        className="text-[10px] font-bold"
+                        loading={busyId === `${q.id}:approved:experiential`}
+                        onClick={() => void reviewQualification(q, "approved", "experiential")}
+                      >
+                        تایید (تجربه)
+                      </Button>
+                    )}
+                    <Button size="sm" variant="danger" className="text-[10px]" loading={busyId === `${q.id}:rejected:`} onClick={() => void reviewQualification(q, "rejected")}>
+                      رد
+                    </Button>
+                    <Button size="sm" variant="danger" className="text-[10px]" loading={busyId === `${q.id}:suspended:`} onClick={() => void reviewQualification(q, "suspended")}>
+                      معلق
+                    </Button>
+                    <Button size="sm" variant="outline" className="text-[10px]" loading={busyId === `${q.id}:review_required:`} onClick={() => void reviewQualification(q, "review_required")}>
+                      درخواست بازبینی
+                    </Button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+          <p className="pt-1 text-[10px] text-text-faint">
+            تایید نهایی توسط موتور تاییدیه بررسی می‌شود: خدمات دارای مجوز فقط با مجوز قانونی معتبر تایید می‌شوند و مسیر تجربه هرگز جایگزین مجوز نمی‌شود. همه تصمیم‌ها در گزارش ممیزی ثبت می‌شود.
           </p>
         </div>
       </Modal>

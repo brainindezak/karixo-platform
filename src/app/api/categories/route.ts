@@ -4,6 +4,7 @@ import {
   ALL_SPECIALTIES,
   CATEGORY_BY_SLUG,
   TAXONOMY_STATS,
+  getSubcategorySpecialties,
 } from "@/db/taxonomy";
 
 /**
@@ -56,10 +57,21 @@ export async function GET(req: NextRequest) {
       subcategories: category.subcategories.map((sub) => ({
         slug: sub.slug,
         name: sub.name,
-        specialties: sub.specialties.map((s) => ({ slug: s.slug, name: s.name })),
+        // 4th-level groups (زیرزیردسته) when the subcategory is organized
+        // into service groups (empty otherwise — backward compatible).
+        services: (sub.services ?? []).map((g) => ({
+          slug: g.slug,
+          name: g.name,
+          specialties: g.specialties.map((s) => ({ slug: s.slug, name: s.name })),
+        })),
+        // Flattened specialty list (direct + grouped) — stable for clients.
+        specialties: getSubcategorySpecialties(sub).map((s) => ({
+          slug: s.slug,
+          name: s.name,
+        })),
       })),
       specialtyCount: category.subcategories.reduce(
-        (sum, sub) => sum + sub.specialties.length,
+        (sum, sub) => sum + getSubcategorySpecialties(sub).length,
         0
       ),
     })),

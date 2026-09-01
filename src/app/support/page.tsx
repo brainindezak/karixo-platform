@@ -177,7 +177,7 @@ export default function SupportPage() {
             <MessageCircle size={16} className="text-blue-400" />
             <span>مرکز پشتیبانی ۲۴ ساعته کاریکسو</span>
           </div>
-          <Button size="sm" onClick={() => setModalOpen(true)} className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">
+          <Button size="sm" onClick={() => setModalOpen(true)} className="bg-accent hover:bg-accent-hover text-xs font-bold rounded-xl">
             <Plus size={14} className="ml-1" />
             تیکت جدید
           </Button>
@@ -210,7 +210,7 @@ export default function SupportPage() {
                 <div
                   className={`max-w-[85%] rounded-2xl p-3.5 text-xs sm:text-[13px] leading-relaxed ${
                     msg.sender === "user"
-                      ? "bg-blue-600 text-white rounded-tl-sm font-medium"
+                      ? "bg-accent text-white rounded-tl-sm font-medium"
                       : "bg-zinc-900 border border-zinc-800 text-zinc-200 rounded-tr-sm"
                   }`}
                 >
@@ -258,7 +258,7 @@ export default function SupportPage() {
               placeholder="سوال یا مشکل خود را مطرح کنید (مثلاً: پکیج روشن نمیشه، چطور ثبت سفارش کنم؟)..."
               className="flex-1 bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-blue-500 transition-colors"
             aria-label="سوال یا مشکل خود را مطرح کنید (مثلاً: پکیج روشن نمیشه، چطور ثبت سفارش کنم؟)" />
-            <Button type="submit" size="md" disabled={!aiInput.trim() || aiLoading} className="cta-shine bg-blue-600 hover:bg-blue-500 font-bold rounded-2xl px-5">
+            <Button type="submit" size="md" disabled={!aiInput.trim() || aiLoading} className="cta-shine bg-accent hover:bg-accent-hover font-bold rounded-2xl px-5">
               <Send size={15} className="ml-1" />
               ارسال
             </Button>
@@ -299,7 +299,7 @@ export default function SupportPage() {
                 icon="🎫"
                 title="تیکت فعالی ندارید"
                 description="در صورت نیاز به پیگیری رسمی توسط کارشناسان، تیکت جدید ثبت کنید."
-                action={<Button size="sm" onClick={() => setModalOpen(true)} className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl mt-3">ایجاد تیکت جدید</Button>}
+                action={<Button size="sm" onClick={() => setModalOpen(true)} className="bg-accent hover:bg-accent-hover text-xs font-bold rounded-xl mt-3">ایجاد تیکت جدید</Button>}
               />
             </div>
           ) : (
@@ -362,7 +362,7 @@ export default function SupportPage() {
             className="bg-zinc-950"
           />
           <div className="flex gap-2 pt-2">
-            <Button className="flex-1 bg-blue-600 hover:bg-blue-500 font-bold rounded-xl text-xs" onClick={create} loading={creating}>
+            <Button className="flex-1 bg-accent hover:bg-accent-hover font-bold rounded-xl text-xs" onClick={create} loading={creating}>
               ثبت و ارسال تیکت
             </Button>
             <Button variant="outline" className="border-zinc-800 text-xs rounded-xl" onClick={() => setModalOpen(false)}>

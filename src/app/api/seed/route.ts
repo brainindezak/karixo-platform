@@ -12,10 +12,10 @@ import {
 import {
   SEED_PROVINCES,
   SEED_CITIES,
-  SEED_CATEGORIES,
   SEED_SYSTEM_SETTINGS,
   SEED_FEATURE_FLAGS,
 } from "@/db/seed";
+import { buildTaxonomySeedRows } from "@/db/taxonomy-seed";
 import { sql } from "drizzle-orm";
 
 // Seeds initial data. Call GET /api/seed to populate the DB.
@@ -68,42 +68,16 @@ export async function GET() {
       }
     }
 
-    // Check existing categories
+    // Check existing categories — seed the FULL taxonomy mirror (25 top +
+    // 100 subcategory rows with parent_id + 901 services). Same builder as
+    // seed-db.ts: one source of truth (taxonomy.ts), zero hand-maintained rows.
     const existingCats = await db.select({ id: categories.id }).from(categories).limit(1);
     if (existingCats.length === 0) {
-      const insertedCats = await db
-        .insert(categories)
-        .values(
-          SEED_CATEGORIES.map((c, i) => ({
-            // id = slug: the app's category identity domain is slug-based.
-            id: c.slug,
-            name: c.name,
-            slug: c.slug,
-            icon: c.icon,
-            sortOrder: i,
-          }))
-        )
-        .returning({ id: categories.id, slug: categories.slug });
-      results.categories = insertedCats.length;
-
-      // Insert services
-      const serviceRows: Array<{ id: string; categoryId: string; name: string; slug: string; sortOrder: number }> = [];
-      insertedCats.forEach((cat, ci) => {
-        const seedCat = SEED_CATEGORIES.find((sc) => sc.slug === cat.slug);
-        if (seedCat) {
-          seedCat.services.forEach((service, si) => {
-            serviceRows.push({
-              id: `${cat.slug}-${si}`,
-              categoryId: cat.id,
-              name: service,
-              slug: `${cat.slug}-${si}`,
-              sortOrder: si,
-            });
-          });
-        }
-      });
+      const { categoryRows, serviceRows } = buildTaxonomySeedRows();
+      await db.insert(categories).values(categoryRows).onConflictDoNothing();
+      results.categories = categoryRows.length;
       if (serviceRows.length > 0) {
-        await db.insert(services).values(serviceRows);
+        await db.insert(services).values(serviceRows).onConflictDoNothing();
         results.services = serviceRows.length;
       }
     }

@@ -194,7 +194,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                 <MapPin size={16} />
               </div>
               <div>
-                <div className="text-[10px] text-zinc-500">موقعیت</div>
+                <div className="text-[10px] text-text-secondary">موقعیت</div>
                 <div className="font-bold text-white">
                   {request.provinceName || "سراسر کشور"} {request.cityName && `، ${request.cityName}`}
                 </div>
@@ -206,7 +206,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                 <DollarSign size={16} />
               </div>
               <div>
-                <div className="text-[10px] text-zinc-500">بازه بودجه</div>
+                <div className="text-[10px] text-text-secondary">بازه بودجه</div>
                 <div className="font-bold text-emerald-400">
                   {formatToman(request.budgetMin ?? 0)} — {formatToman(request.budgetMax ?? 0)}
                 </div>
@@ -218,7 +218,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                 <Clock size={16} />
               </div>
               <div>
-                <div className="text-[10px] text-zinc-500">تاریخ ثبت</div>
+                <div className="text-[10px] text-text-secondary">تاریخ ثبت</div>
                 <div className="font-bold text-white">
                   {formatJalaliDate(request.createdAt)}
                 </div>
@@ -248,7 +248,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                   <div className="text-sm font-bold text-success">
                     {formatToman(request.selectedOffer.price)}
                   </div>
-                    <div className="text-[10px] text-text-faint">مبلغ قرارداد</div>
+                    <div className="text-[10px] text-text-muted">مبلغ قرارداد</div>
                 </div>
               </div>
 
@@ -296,7 +296,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                   >
                     <div className="mb-3 flex items-start justify-between gap-4">
                       <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-accent/30 bg-accent/20 text-sm font-bold text-accent">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-accent/30 bg-accent/20 text-sm font-bold text-accent-bright">
                           {offer.specialistName?.[0] || "م"}
                         </div>
                         <div>
@@ -311,7 +311,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                         <div className="text-base font-bold text-success">
                           {formatToman(offer.price)}
                         </div>
-                        <div className="text-[10px] text-text-faint">مدت: {offer.estimatedDays} روز</div>
+                        <div className="text-[10px] text-text-muted">مدت: {offer.estimatedDays} روز</div>
                       </div>
                     </div>
 

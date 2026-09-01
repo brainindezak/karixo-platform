@@ -90,11 +90,13 @@ class AuthService {
 
   async verifyOtp(
     phone: string,
-    code: string
+    code: string,
+    totp?: string
   ): Promise<{ success: boolean; message: string; user?: User }> {
     const res = await apiService.post<{ user: User }>("/auth/otp/verify", {
       phone,
       code,
+      ...(totp ? { totp } : {}),
     });
     if (res.success && res.data) {
       // Session is an HttpOnly cookie — no token to store client-side.
@@ -180,6 +182,96 @@ class AuthService {
     }
     return { success: false };
   }
+
+  // ── P10: recovery codes / TOTP / sessions ────────────────────────────────
+
+  /** How many usable recovery codes remain (never the codes themselves). */
+  async getRecoveryCodesStatus(): Promise<{ success: boolean; activeCount?: number; error?: string }> {
+    const res = await apiService.get<{ activeCount: number }>("/auth/recovery/generate");
+    return {
+      success: res.success,
+      activeCount: res.data?.activeCount,
+      error: res.error,
+    };
+  }
+
+  /** Generates a fresh set of single-use codes — shown ONCE. */
+  async generateRecoveryCodes(): Promise<{ success: boolean; codes?: string[]; message?: string }> {
+    const res = await apiService.post<{ codes: string[] }>("/auth/recovery/generate");
+    return {
+      success: res.success,
+      codes: res.data?.codes,
+      message: res.message || res.error,
+    };
+  }
+
+  /** Login with a backup recovery code (mirrors verifyOtp incl. session state). */
+  async loginWithRecoveryCode(
+    phone: string,
+    code: string,
+    totp?: string
+  ): Promise<{ success: boolean; message: string; user?: User }> {
+    const res = await apiService.post<{ user: User }>("/auth/recovery/verify", {
+      phone,
+      code,
+      ...(totp ? { totp } : {}),
+    });
+    if (res.success && res.data) {
+      this.state.user = res.data.user;
+      this.state.isAuthenticated = true;
+      this.notify();
+      loggerService.info("User authenticated via recovery code", { userId: res.data.user.id });
+    }
+    return {
+      success: res.success,
+      message: res.message || (res.success ? "ورود موفقیت‌آمیز بود" : res.error || "کد نامعتبر است"),
+      user: res.data?.user,
+    };
+  }
+
+  /** Starts staff TOTP enrollment — returns the one-time secret + otpauth URL. */
+  async enrollTotp(
+    label?: string
+  ): Promise<{ success: boolean; secret?: string; otpauthUrl?: string; message?: string }> {
+    const res = await apiService.post<{ secret: string; otpauthUrl: string }>("/auth/totp/enroll", {
+      ...(label ? { label } : {}),
+    });
+    return {
+      success: res.success,
+      secret: res.data?.secret,
+      otpauthUrl: res.data?.otpauthUrl,
+      message: res.message || res.error,
+    };
+  }
+
+  /** Confirms a TOTP code (activates a pending enrollment; tests an active one). */
+  async verifyTotp(token: string): Promise<{ success: boolean; message?: string }> {
+    const res = await apiService.post("/auth/totp/verify", { token });
+    return { success: res.success, message: res.message || res.error };
+  }
+
+  /** Lists the current user's sessions (all devices). */
+  async listSessions(): Promise<{ success: boolean; sessions?: SessionDevice[]; error?: string }> {
+    const res = await apiService.get<SessionDevice[]>("/auth/sessions");
+    return { success: res.success, sessions: res.data, error: res.error };
+  }
+
+  /** Revokes ANOTHER of the user's sessions (current cannot self-revoke here). */
+  async revokeSession(id: string): Promise<{ success: boolean; message?: string; error?: string }> {
+    const res = await apiService.post(`/auth/sessions/${id}/revoke`);
+    return { success: res.success, message: res.message, error: res.error };
+  }
+}
+
+export interface SessionDevice {
+  id: string;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+  isCurrent: boolean;
 }
 
 export const authService = new AuthService();

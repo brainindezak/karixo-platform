@@ -26,12 +26,35 @@ export interface Specialty {
   relatedSlugs?: string[];
 }
 
+/**
+ * 4th hierarchy level — «زیرزیردسته → خدمت».
+ * A named group of services inside a subcategory (دسته اصلی → زیردسته →
+ * زیرزیردسته → خدمت). Only used where a subcategory would otherwise be too
+ * large to browse as a flat list (e.g. `appliance-repair` with 40 services).
+ * Optional everywhere: subcategories without `services` keep their flat
+ * `specialties` list and nothing changes for existing consumers.
+ */
+export interface ServiceGroup {
+  slug: string;
+  name: string;
+  nameEn?: string;
+  /** Extra search terms for the whole group. */
+  keywords?: string[];
+  description?: string;
+  specialties: Specialty[];
+}
+
 export interface Subcategory {
   slug: string;
   name: string;
   nameEn?: string;
   keywords?: string[];
   description?: string;
+  /**
+   * 4th-level groups (زیرزیردسته). When present, ALL specialties of this
+   * subcategory live inside the groups and `specialties` stays empty.
+   */
+  services?: ServiceGroup[];
   specialties: Specialty[];
 }
 
@@ -68,30 +91,53 @@ export const CATEGORIES: Category[] = [
         slug: "cooling-heating",
         name: "سرمایش و گرمایش",
         keywords: ["کولر", "بخاری", "پکیج", "شوفاژ"],
-        specialties: [
-          sp("ac-repair", "تعمیر کولر گازی", ["اسپلیت", "کولر گازی", "سرویس کولر"]),
-          sp("ac-install", "نصب کولر گازی", ["نصب اسپلیت"]),
-          sp("ac-gas-charge", "شارژ گاز کولر", ["گاز کولر", "شارژ گاز"]),
-          sp("evap-cooler", "تعمیر کولر آبی", ["کولر آبی", "سرویس کولر آبی", "پوشال"]),
-          sp("package-repair", "تعمیر پکیج", ["پکیج شوفاژ", "پکیج دیواری"]),
-          sp("radiator", "نصب و تعمیر شوفاژ", ["رادیاتور", "شوفاژ"]),
-          sp("boiler-room", "سرویس موتورخانه", ["موتورخانه", "دیگ بخار"]),
-          sp("water-heater", "تعمیر آبگرمکن", ["آبگرمکن", "آبگرمکن دیواری"]),
-          sp("floor-heating", "گرمایش از کف", ["کف گرم"]),
-          sp("chiller", "تعمیر چیلر", ["چیلر", "فن کویل"]),
-          sp("water-purifier", "تعمیر و نصب تصفیه آب", ["تصفیه آب", "فیلتر آب"]),
-          sp("mist-system", "نصب مه پاش", ["مه پاش", "رطوبت ساز فضای باز"]),
-          sp("shooting-waste", "نصب و راه اندازی شوتینگ زباله", ["شوتینگ", "زباله"]),
-          sp("solar-panel", "طراحی و نصب پنل خورشیدی", ["پنل خورشیدی", "انرژی خورشیدی"]),
-          sp("sauna-maintenance", "تعمیر و نگهداری سونا و جکوزی", ["سونا", "جکوزی"]),
-          sp("pool-maintenance", "سرویس و نگهداری استخر", ["استخر", "سونا"]),
-          sp("fan-coil-service", "سرویس فن کویل", ["فن کویل", "سرویس فن کویل"], "Fan Coil Service"),
-          sp("duct-split-service", "سرویس داکت اسپلیت", ["داکت اسپلیت"], "Duct Split Service"),
-          sp("vrf-service", "سرویس VRF", ["VRF", "وی آر اف"], "VRF Service"),
-          sp("central-heating-service", "سرویس شوفاژ مرکزی", ["شوفاژ مرکزی"], "Central Heating"),
-          sp("cooler-water-pump", "تعمیر پمپ کولر آبی", ["پمپ کولر"], "Cooler Water Pump Repair"),
-          sp("portable-ac-repair", "تعمیر کولر گازی پرتابل", ["کولر پرتابل"], "Portable AC Repair"),
+        // 4th level (زیرزیردسته): 22 services grouped by cooling / heating / other.
+        services: [
+          {
+            slug: "cooling-systems",
+            name: "سرمایش و تهویه مطبوع",
+            keywords: ["کولر گازی", "کولر آبی", "اسپلیت", "چیلر", "فن کویل", "داکت اسپلیت", "VRF"],
+            specialties: [
+              sp("ac-repair", "تعمیر کولر گازی", ["اسپلیت", "کولر گازی", "سرویس کولر"]),
+              sp("ac-install", "نصب کولر گازی", ["نصب اسپلیت"]),
+              sp("ac-gas-charge", "شارژ گاز کولر", ["گاز کولر", "شارژ گاز"]),
+              sp("evap-cooler", "تعمیر کولر آبی", ["کولر آبی", "سرویس کولر آبی", "پوشال"]),
+              sp("cooler-water-pump", "تعمیر پمپ کولر آبی", ["پمپ کولر"], "Cooler Water Pump Repair"),
+              sp("portable-ac-repair", "تعمیر کولر گازی پرتابل", ["کولر پرتابل"], "Portable AC Repair"),
+              sp("chiller", "تعمیر چیلر", ["چیلر", "فن کویل"]),
+              sp("fan-coil-service", "سرویس فن کویل", ["فن کویل", "سرویس فن کویل"], "Fan Coil Service"),
+              sp("duct-split-service", "سرویس داکت اسپلیت", ["داکت اسپلیت"], "Duct Split Service"),
+              sp("vrf-service", "سرویس VRF", ["VRF", "وی آر اف"], "VRF Service"),
+            ],
+          },
+          {
+            slug: "heating-systems",
+            name: "گرمایش و موتورخانه",
+            keywords: ["پکیج", "شوفاژ", "رادیاتور", "موتورخانه", "آبگرمکن", "گرمایش از کف", "پنل خورشیدی"],
+            specialties: [
+              sp("package-repair", "تعمیر پکیج", ["پکیج شوفاژ", "پکیج دیواری"]),
+              sp("radiator", "نصب و تعمیر شوفاژ", ["رادیاتور", "شوفاژ"]),
+              sp("boiler-room", "سرویس موتورخانه", ["موتورخانه", "دیگ بخار"]),
+              sp("water-heater", "تعمیر آبگرمکن", ["آبگرمکن", "آبگرمکن دیواری"]),
+              sp("floor-heating", "گرمایش از کف", ["کف گرم"]),
+              sp("central-heating-service", "سرویس شوفاژ مرکزی", ["شوفاژ مرکزی"], "Central Heating"),
+              sp("sauna-maintenance", "تعمیر و نگهداری سونا و جکوزی", ["سونا", "جکوزی"]),
+              sp("solar-panel", "طراحی و نصب پنل خورشیدی", ["پنل خورشیدی", "انرژی خورشیدی"]),
+            ],
+          },
+          {
+            slug: "water-air-other",
+            name: "آب، هوا و سایر تأسیسات",
+            keywords: ["تصفیه آب", "مه پاش", "شوتینگ", "استخر"],
+            specialties: [
+              sp("water-purifier", "تعمیر و نصب تصفیه آب", ["تصفیه آب", "فیلتر آب"]),
+              sp("mist-system", "نصب مه پاش", ["مه پاش", "رطوبت ساز فضای باز"]),
+              sp("shooting-waste", "نصب و راه اندازی شوتینگ زباله", ["شوتینگ", "زباله"]),
+              sp("pool-maintenance", "سرویس و نگهداری استخر", ["استخر", "سونا"]),
+            ],
+          },
         ],
+        specialties: [],
       },
       {
         slug: "plumbing",
@@ -108,7 +154,7 @@ export const CATEGORIES: Category[] = [
           sp("water-tank", "نصب منبع و تانکر آب", ["منبع آب", "تانکر"]),
           sp("toilet-install", "نصب توالت فرنگی و ایرانی", ["توالت فرنگی", "نصب توالت"]),
           sp("sink-repair", "تعمیر و نصب سینک ظرفشویی", ["سینک", "ظرفشویی"]),
-          sp("sewage-unblock-pro", "تخلیه چاه و لوله بازکنی حرفه ای", ["تخلیه چاه", "لوله بازکنی"]),
+          sp("sewage-unblock-pro", "تخلیه چاه و لوله بازکنی حرفه‌ای", ["تخلیه چاه", "لوله بازکنی"]),
           sp("fire-plumbing", "لوله‌کشی آتش‌نشانی", ["آتش نشانی", "فایر باکس"], "Fire Plumbing"),
           sp("leak-detection-device", "نشت‌یابی با دستگاه", ["نشت یاب", "دستگاه نشت یابی"], "Leak Detection Device"),
           sp("pressure-pump-install", "نصب پمپ فشار آب", ["پمپ فشار"], "Pressure Pump"),
@@ -183,31 +229,54 @@ export const CATEGORIES: Category[] = [
         slug: "finishing",
         name: "نازک‌کاری",
         keywords: ["نازک کاری", "تکمیل"],
-        specialties: [
-          sp("plastering", "گچ‌کاری و گچ‌بری", ["گچ کار", "سفیدکاری", "گچبری"]),
-          sp("tiling", "کاشی‌کاری و سرامیک", ["کاشی کار", "سرامیک کاری"]),
-          sp("painting", "نقاشی ساختمان", ["نقاش ساختمان", "رنگ آمیزی", "رنگ کاری"]),
-          sp("drywall", "کناف و سقف کاذب", ["کناف کار", "سقف کاذب"]),
-          sp("stonework", "سنگ‌کاری", ["سنگ کار", "سنگ نما"]),
-          sp("flooring", "کف‌سازی و پارکت", ["پارکت", "لمینت", "کفپوش"]),
-          sp("wall-floor-cover", "نصب کفپوش و دیوارپوش", ["کفپوش", "دیوارپوش"]),
-          sp("patina", "پتینه و دیوار نگاری", ["پتینه"]),
-          sp("curtain-net", "ساخت و نصب توری", ["توری", "پشه بند"]),
-          sp("drilling", "دریل کاری و نصب", ["دریل"]),
-          sp("pvc-wall", "سقف و دیوار PVC و آسمان مجازی", ["PVC", "آسمان مجازی"]),
-          sp("roof-sheet", "شیروانی و ایرانیت", ["شیروانی", "ایرانیت"]),
-          sp("ceiling-design", "طراحی سقف کاذب", ["سقف کاذب", "کناف"]),
-          sp("wall-panel", "نصب دیوارپوش و پنل", ["دیوارپوش", "پنل"]),
-          sp("epoxy-floor", "کفپوش اپوکسی", ["اپوکسی", "کفپوش اپوکسی"]),
-          sp("micro-cement", "اجرای میکروسمنت", ["میکروسمنت"]),
-          sp("stucco-work", "اجرای گچبری مدرن", ["گچبری مدرن"], "Modern Stucco"),
-          sp("trimo-wood-install", "نصب ترمووود", ["ترمووود", "ترمو"], "Thermo Wood"),
-          sp("pvc-panel-install", "نصب دیوارپوش PVC", ["PVC"], "PVC Panel"),
-          sp("stretch-ceiling", "سقف کشسان", ["سقف کشسان", "باریسول"], "Stretch Ceiling"),
-          sp("laminate-install", "نصب لمینت", ["لمینت"], "Laminate Install"),
-          sp("parquet-repair", "تعمیر پارکت", ["تعمیر پارکت"], "Parquet Repair"),
-          sp("curtain-motor-install", "نصب موتور پرده برقی", ["پرده برقی"], "Curtain Motor Install"),
+        // 4th level (زیرزیردسته): نازک‌کاری groups 23 services by surface.
+        services: [
+          {
+            slug: "wall-coating",
+            name: "پوشش و تکمیل دیوار",
+            keywords: ["گچ", "نقاشی ساختمان", "پتینه", "دیوارپوش", "میکروسمنت"],
+            specialties: [
+              sp("plastering", "گچ‌کاری و گچ‌بری", ["گچ کار", "سفیدکاری", "گچبری"]),
+              sp("painting", "نقاشی ساختمان", ["نقاش ساختمان", "رنگ آمیزی", "رنگ کاری"]),
+              sp("patina", "پتینه و دیوار نگاری", ["پتینه"]),
+              sp("micro-cement", "اجرای میکروسمنت", ["میکروسمنت"]),
+              sp("stucco-work", "اجرای گچبری مدرن", ["گچبری مدرن"], "Modern Stucco"),
+              sp("wall-panel", "نصب دیوارپوش و پنل", ["دیوارپوش", "پنل"]),
+              sp("pvc-panel-install", "نصب دیوارپوش PVC", ["PVC"], "PVC Panel"),
+              sp("pvc-wall", "سقف و دیوار پی‌وی‌سی و سقف مجازی", ["پی وی سی", "سقف مجازی", "PVC"]),
+              sp("ceiling-design", "طراحی سقف کاذب", ["سقف کاذب", "کناف"]),
+            ],
+          },
+          {
+            slug: "floor-coating",
+            name: "پوشش کف",
+            keywords: ["کاشی", "سرامیک", "پارکت", "لمینت", "اپوکسی", "سنگ"],
+            specialties: [
+              sp("tiling", "کاشی‌کاری و سرامیک", ["کاشی کار", "سرامیک کاری"]),
+              sp("stonework", "سنگ‌کاری", ["سنگ کار", "سنگ نما"]),
+              sp("flooring", "کف‌سازی و پارکت", ["پارکت", "لمینت", "کفپوش"]),
+              sp("wall-floor-cover", "نصب کفپوش و دیوارپوش", ["کفپوش", "دیوارپوش"]),
+              sp("laminate-install", "نصب لمینت", ["لمینت"], "Laminate Install"),
+              sp("parquet-repair", "تعمیر پارکت", ["تعمیر پارکت"], "Parquet Repair"),
+              sp("epoxy-floor", "کفپوش اپوکسی", ["اپوکسی", "کفپوش اپوکسی"]),
+            ],
+          },
+          {
+            slug: "ceiling-structures",
+            name: "سقف و سازه‌های تکمیلی",
+            keywords: ["کناف", "سقف کشسان", "شیروانی", "ایرانیت", "پرده برقی", "توری"],
+            specialties: [
+              sp("drywall", "کناف و سقف کاذب", ["کناف کار", "سقف کاذب"]),
+              sp("stretch-ceiling", "سقف کشسان", ["سقف کشسان", "باریسول"], "Stretch Ceiling"),
+              sp("roof-sheet", "شیروانی و ایرانیت", ["شیروانی", "ایرانیت"]),
+              sp("curtain-motor-install", "نصب موتور پرده برقی", ["پرده برقی"], "Curtain Motor Install"),
+              sp("curtain-net", "ساخت و نصب توری", ["توری", "پشه بند"]),
+              sp("drilling", "دریل کاری و نصب", ["دریل"]),
+              sp("trimo-wood-install", "نصب ترمووود", ["ترمووود", "ترمو"], "Thermo Wood"),
+            ],
+          },
         ],
+        specialties: [],
       },
       {
         slug: "waterproofing",
@@ -306,49 +375,86 @@ export const CATEGORIES: Category[] = [
       {
         slug: "appliance-repair",
         name: "تعمیر لوازم خانگی",
-        keywords: ["تعمیرکار لوازم خانگی"],
-        specialties: [
-          sp("fridge-repair", "تعمیر یخچال و فریزر", ["یخچال", "فریزر", "ساید بای ساید"]),
-          sp("washer-repair", "تعمیر ماشین لباسشویی", ["لباسشویی"]),
-          sp("dishwasher-repair", "تعمیر ماشین ظرفشویی", ["ظرفشویی"]),
-          sp("tv-repair", "تعمیر تلویزیون", ["تلویزیون", "ال سی دی", "ال ای دی"]),
-          sp("microwave-repair", "تعمیر مایکروویو و اجاق گاز", ["مایکروفر", "اجاق گاز", "فر"]),
-          sp("vacuum-repair", "تعمیر جاروبرقی", ["جاروبرقی"]),
-          sp("small-appliance", "تعمیر لوازم برقی کوچک", ["چرخ گوشت", "آبمیوه گیری", "توستر"]),
-          sp("tea-maker-repair", "تعمیر چای ساز و کتری برقی", ["چای ساز", "کتری برقی"]),
-          sp("coffee-maker-repair", "تعمیر قهوه ساز و اسپرسوساز", ["قهوه ساز", "اسپرسوساز"]),
-          sp("fryer-repair", "تعمیر سرخ کن", ["سرخ کن"]),
-          sp("rice-cooker-repair", "تعمیر پلوپز و بخارپز", ["پلوپز", "بخارپز"]),
-          sp("food-processor-repair", "تعمیر غذاساز و خردکن", ["غذاساز", "خردکن"]),
-          sp("meat-grinder-repair", "تعمیر چرخ گوشت", ["چرخ گوشت"]),
-          sp("juicer-repair", "تعمیر آبمیوه گیری", ["آبمیوه گیری"]),
-          sp("iron-repair", "تعمیر اتو", ["اتو"]),
-          sp("steam-cleaner-repair", "تعمیر بخارشوی", ["بخارشوی"]),
-          sp("water-purifier-repair", "تعمیر تصفیه آب خانگی", ["تصفیه آب"]),
-          sp("water-cooler-repair", "تعمیر آبسردکن", ["آبسردکن"]),
-          sp("samovar-repair", "تعمیر سماور", ["سماور"]),
-          sp("fan-repair", "تعمیر پنکه", ["پنکه"]),
-          sp("humidifier-repair", "تعمیر بخور و رطوبت ساز", ["بخور"]),
-          sp("treadmill-repair", "تعمیر تردمیل و تجهیزات ورزشی", ["تردمیل"]),
-          sp("sewing-machine-repair", "تعمیر چرخ خیاطی", ["چرخ خیاطی"]),
-          sp("oven-repair", "تعمیر فر و اجاق", ["فر", "اجاق گاز"]),
-          sp("hood-repair2", "تعمیر هود آشپزخانه", ["هود"]),
-          sp("blender-repair", "تعمیر مخلوط کن", ["مخلوط کن", "بلندر"], "Blender Repair"),
-          sp("mixer-repair", "تعمیر همزن برقی", ["همزن"], "Mixer Repair"),
-          sp("toaster-repair", "تعمیر توستر و ساندویچ ساز", ["توستر", "ساندویچ ساز"], "Toaster Repair"),
-          sp("hair-dryer-repair", "تعمیر سشوار", ["سشوار"], "Hair Dryer Repair"),
-          sp("side-by-side-repair", "تعمیر یخچال ساید بای ساید", ["ساید"], "Side by Side Repair"),
-          sp("gas-stove-repair", "تعمیر اجاق گاز صفحه ای", ["اجاق صفحه ای"], "Gas Stove Repair"),
-          sp("built-in-oven-repair", "تعمیر فر توکار", ["فر توکار"], "Built-in Oven Repair"),
-          sp("refrigerator-gas", "شارژ گاز یخچال", ["گاز یخچال"], "Refrigerator Gas Charge"),
-          sp("ice-maker-repair", "تعمیر یخساز", ["یخساز"], "Ice Maker Repair"),
-          sp("water-dispenser-repair", "تعمیر آبسردکن و آبجوش", ["آبسردکن", "آبجوش"], "Water Dispenser Repair"),
-          sp("dishwasher-industrial-repair", "تعمیر ظرفشویی صنعتی", ["ظرفشویی صنعتی"], "Industrial Dishwasher Repair"),
-          sp("vacuum-robot-repair", "تعمیر جارو رباتیک", ["جارو رباتیک"], "Robot Vacuum Repair"),
-          sp("air-purifier-repair", "تعمیر تصفیه هوا", ["تصفیه هوا"], "Air Purifier Repair"),
-          sp("espresso-machine-pro-repair", "تعمیر اسپرسو ساز صنعتی", ["اسپرسو صنعتی"], "Pro Espresso Machine Repair"),
-          sp("bread-maker-repair", "تعمیر نان پز", ["نان پز"], "Bread Maker Repair"),
+        keywords: ["تعمیرکار لوازم خانگی", "تعمیر لوازم خانگی"],
+        // 4th level (زیرزیردسته): 40 services grouped by appliance family so
+        // customers can drill down — دسته اصلی → زیردسته → زیرزیردسته → خدمت.
+        services: [
+          {
+            slug: "large-cooling-appliances",
+            name: "لوازم بزرگ و برودتی",
+            keywords: ["یخچال", "لباسشویی", "ظرفشویی", "آبسردکن", "ساید"],
+            specialties: [
+              sp("fridge-repair", "تعمیر یخچال و فریزر", ["یخچال", "فریزر", "ساید بای ساید"]),
+              sp("side-by-side-repair", "تعمیر یخچال ساید بای ساید", ["ساید"], "Side by Side Repair"),
+              sp("refrigerator-gas", "شارژ گاز یخچال", ["گاز یخچال"], "Refrigerator Gas Charge"),
+              sp("washer-repair", "تعمیر ماشین لباسشویی", ["لباسشویی"]),
+              sp("dishwasher-repair", "تعمیر ماشین ظرفشویی", ["ظرفشویی"]),
+              sp("dishwasher-industrial-repair", "تعمیر ظرفشویی صنعتی", ["ظرفشویی صنعتی"], "Industrial Dishwasher Repair"),
+              sp("water-cooler-repair", "تعمیر آبسردکن", ["آبسردکن"]),
+              sp("water-dispenser-repair", "تعمیر آبسردکن و آبجوش", ["آبسردکن", "آبجوش"], "Water Dispenser Repair"),
+              sp("ice-maker-repair", "تعمیر یخساز", ["یخساز"], "Ice Maker Repair"),
+              sp("water-purifier-repair", "تعمیر تصفیه آب خانگی", ["تصفیه آب"]),
+            ],
+          },
+          {
+            slug: "cooking-appliances",
+            name: "لوازم پخت و پز",
+            keywords: ["اجاق گاز", "فر", "مایکروویو", "پلوپز", "سماور", "نان پز"],
+            specialties: [
+              sp("microwave-repair", "تعمیر مایکروویو و اجاق گاز", ["مایکروفر", "اجاق گاز", "فر"]),
+              sp("oven-repair", "تعمیر فر و اجاق", ["فر", "اجاق گاز"]),
+              sp("built-in-oven-repair", "تعمیر فر توکار", ["فر توکار"], "Built-in Oven Repair"),
+              sp("gas-stove-repair", "تعمیر اجاق گاز صفحه ای", ["اجاق صفحه ای"], "Gas Stove Repair"),
+              sp("rice-cooker-repair", "تعمیر پلوپز و بخارپز", ["پلوپز", "بخارپز"]),
+              sp("bread-maker-repair", "تعمیر نان پز", ["نان پز"], "Bread Maker Repair"),
+              sp("toaster-repair", "تعمیر توستر و ساندویچ ساز", ["توستر", "ساندویچ ساز"], "Toaster Repair"),
+              sp("tea-maker-repair", "تعمیر چای ساز و کتری برقی", ["چای ساز", "کتری برقی"]),
+              sp("coffee-maker-repair", "تعمیر قهوه ساز و اسپرسوساز", ["قهوه ساز", "اسپرسوساز"]),
+              sp("espresso-machine-pro-repair", "تعمیر اسپرسو ساز صنعتی", ["اسپرسو صنعتی"], "Pro Espresso Machine Repair"),
+              sp("fryer-repair", "تعمیر سرخ کن", ["سرخ کن"]),
+              sp("samovar-repair", "تعمیر سماور", ["سماور"]),
+            ],
+          },
+          {
+            slug: "food-preparation-appliances",
+            name: "لوازم آماده‌سازی غذا",
+            keywords: ["غذاساز", "چرخ گوشت", "مخلوط کن", "همزن", "آبمیوه"],
+            specialties: [
+              sp("food-processor-repair", "تعمیر غذاساز و خردکن", ["غذاساز", "خردکن"]),
+              sp("meat-grinder-repair", "تعمیر چرخ گوشت", ["چرخ گوشت"]),
+              sp("juicer-repair", "تعمیر آبمیوه گیری", ["آبمیوه گیری"]),
+              sp("blender-repair", "تعمیر مخلوط کن", ["مخلوط کن", "بلندر"], "Blender Repair"),
+              sp("mixer-repair", "تعمیر همزن برقی", ["همزن"], "Mixer Repair"),
+            ],
+          },
+          {
+            slug: "cleaning-and-comfort-appliances",
+            name: "لوازم نظافت و تهویه",
+            keywords: ["جاروبرقی", "بخارشوی", "اتو", "جارو رباتیک", "تصفیه هوا", "پنکه"],
+            specialties: [
+              sp("vacuum-repair", "تعمیر جاروبرقی", ["جاروبرقی"]),
+              sp("vacuum-robot-repair", "تعمیر جارو رباتیک", ["جارو رباتیک"], "Robot Vacuum Repair"),
+              sp("steam-cleaner-repair", "تعمیر بخارشوی", ["بخارشوی"]),
+              sp("iron-repair", "تعمیر اتو", ["اتو"]),
+              sp("sewing-machine-repair", "تعمیر چرخ خیاطی", ["چرخ خیاطی"]),
+              sp("air-purifier-repair", "تعمیر تصفیه هوا", ["تصفیه هوا"], "Air Purifier Repair"),
+              sp("fan-repair", "تعمیر پنکه", ["پنکه"]),
+              sp("humidifier-repair", "تعمیر بخور و رطوبت ساز", ["بخور"]),
+            ],
+          },
+          {
+            slug: "personal-and-entertainment-appliances",
+            name: "لوازم شخصی و سرگرمی",
+            keywords: ["تلویزیون", "سشوار", "تردمیل", "لوازم برقی کوچک"],
+            specialties: [
+              sp("tv-repair", "تعمیر تلویزیون", ["تلویزیون", "ال سی دی", "ال ای دی"]),
+              sp("treadmill-repair", "تعمیر تردمیل و تجهیزات ورزشی", ["تردمیل"]),
+              sp("hair-dryer-repair", "تعمیر سشوار", ["سشوار"], "Hair Dryer Repair"),
+              sp("small-appliance", "تعمیر لوازم برقی کوچک", ["چرخ گوشت", "آبمیوه گیری", "توستر"]),
+            ],
+          },
         ],
+        specialties: [],
       },
       {
         slug: "audio-visual",
@@ -475,7 +581,7 @@ export const CATEGORIES: Category[] = [
           sp("student-moving", "اسباب کشی دانشجویی", ["دانشجویی"]),
           sp("villa-moving", "اسباب کشی ویلا", ["ویلا"]),
           sp("moving-with-worker", "اسباب کشی با کارگر", ["با کارگر"], "Moving with Workers"),
-          sp("packing-professional", "بسته بندی حرفه ای", ["بسته بندی حرفه ای"], "Professional Packing"),
+          sp("packing-professional", "بسته بندی حرفه‌ای", ["بسته بندی حرفه‌ای"], "Professional Packing"),
           sp("furniture-disassembly", "باز و بسته کردن مبلمان", ["باز کردن مبلمان"], "Furniture Disassembly"),
         ],
       },
@@ -516,28 +622,58 @@ export const CATEGORIES: Category[] = [
         slug: "mechanical",
         name: "مکانیکی",
         keywords: ["مکانیک"],
-        specialties: [
-          sp("mobile-mechanic", "مکانیک سیار", ["مکانیک سیار", "امداد مکانیکی"]),
-          sp("engine-repair", "تعمیر موتور خودرو", ["موتور", "تعمیرات موتور"]),
-          sp("gearbox", "تعمیر گیربکس", ["گیربکس", "دنده"]),
-          sp("suspension", "جلوبندی و تنظیم فرمان", ["جلوبندی", "میزان فرمان"]),
-          sp("oil-change", "تعویض روغن و فیلتر", ["تعویض روغن", "فیلتر"]),
-          sp("diagnostics", "دیاگ و عیب‌یابی", ["دیاگ", "عیب یابی"]),
-          sp("car-expertise", "کارشناسی خودرو", ["کارشناسی"]),
-          sp("plate-change", "تعویض پلاک", ["تعویض پلاک"]),
-          sp("timing-belt", "تعویض تسمه تایم", ["تسمه تایم"]),
-          sp("clutch-repair", "تعمیر کلاچ", ["کلاچ"]),
-          sp("brake-repair", "تعمیر ترمز", ["ترمز"]),
-          sp("brake-pad-change", "تعویض لنت ترمز", ["لنت ترمز"], "Brake Pad Change"),
-          sp("spark-plug-change", "تعویض شمع خودرو", ["شمع"], "Spark Plug"),
-          sp("turbo-repair", "تعمیر توربو شارژ", ["توربو"], "Turbo Repair"),
-          sp("airbag-repair", "تعمیر ایربگ", ["ایربگ"], "Airbag Repair"),
-          sp("engine-tuning", "تنظیم موتور", ["تنظیم موتور"], "Engine Tuning"),
-          sp("car-heater-repair", "تعمیر بخاری خودرو", ["بخاری ماشین"], "Car Heater Repair"),
-          sp("sunroof-repair", "تعمیر سانروف", ["سانروف"], "Sunroof Repair"),
-          sp("ecu-remap", "ریمپ ایسیو", ["ریمپ", "ایسیو"], "ECU Remap"),
-          sp("kilometer-repair", "تعمیر کیلومتر", ["کیلومتر"], "Kilometer Repair"),
+        // 4th level (زیرزیردسته): 20 mechanical services grouped by system.
+        services: [
+          {
+            slug: "engine-drivetrain",
+            name: "موتور و انتقال قدرت",
+            keywords: ["موتور", "گیربکس", "تسمه تایم", "کلاچ", "توربو", "ریمپ"],
+            specialties: [
+              sp("engine-repair", "تعمیر موتور خودرو", ["موتور", "تعمیرات موتور"]),
+              sp("gearbox", "تعمیر گیربکس", ["گیربکس", "دنده"]),
+              sp("timing-belt", "تعویض تسمه تایم", ["تسمه تایم"]),
+              sp("clutch-repair", "تعمیر کلاچ", ["کلاچ"]),
+              sp("turbo-repair", "تعمیر توربو شارژ", ["توربو"], "Turbo Repair"),
+              sp("engine-tuning", "تنظیم موتور", ["تنظیم موتور"], "Engine Tuning"),
+              sp("ecu-remap", "ریمپ ایسیو", ["ریمپ", "ایسیو"], "ECU Remap"),
+              sp("car-heater-repair", "تعمیر بخاری خودرو", ["بخاری ماشین"], "Car Heater Repair"),
+            ],
+          },
+          {
+            slug: "suspension-brakes",
+            name: "جلوبندی، فرمان و ترمز",
+            keywords: ["جلوبندی", "فرمان", "ترمز", "لنت"],
+            specialties: [
+              sp("suspension", "جلوبندی و تنظیم فرمان", ["جلوبندی", "میزان فرمان"]),
+              sp("brake-repair", "تعمیر ترمز", ["ترمز"]),
+              sp("brake-pad-change", "تعویض لنت ترمز", ["لنت ترمز"], "Brake Pad Change"),
+            ],
+          },
+          {
+            slug: "general-maintenance",
+            name: "سرویس و نگهداری عمومی",
+            keywords: ["مکانیک سیار", "تعویض روغن", "دیاگ", "کارشناسی", "شمع"],
+            specialties: [
+              sp("mobile-mechanic", "مکانیک سیار", ["مکانیک سیار", "امداد مکانیکی"]),
+              sp("oil-change", "تعویض روغن و فیلتر", ["تعویض روغن", "فیلتر"]),
+              sp("diagnostics", "دیاگ و عیب‌یابی", ["دیاگ", "عیب یابی"]),
+              sp("car-expertise", "کارشناسی خودرو", ["کارشناسی"]),
+              sp("plate-change", "تعویض پلاک", ["تعویض پلاک"]),
+              sp("spark-plug-change", "تعویض شمع خودرو", ["شمع"], "Spark Plug"),
+            ],
+          },
+          {
+            slug: "accessories-repair",
+            name: "لوازم و تجهیزات خودرو",
+            keywords: ["ایربگ", "سانروف", "کیلومتر"],
+            specialties: [
+              sp("airbag-repair", "تعمیر ایربگ", ["ایربگ"], "Airbag Repair"),
+              sp("sunroof-repair", "تعمیر سانروف", ["سانروف"], "Sunroof Repair"),
+              sp("kilometer-repair", "تعمیر کیلومتر", ["کیلومتر"], "Kilometer Repair"),
+            ],
+          },
         ],
+        specialties: [],
       },
       {
         slug: "body-paint",
@@ -549,10 +685,10 @@ export const CATEGORIES: Category[] = [
           sp("pdr", "صافکاری بدون رنگ (PDR)", ["پی دی آر", "مکش"]),
           sp("paint-protection", "سرامیک بدنه و کاور", ["سرامیک", "کاور"]),
           sp("full-body-paint", "نقاشی تمام بدنه", ["نقاشی کامل"], "Full Body Paint"),
-          sp("ceramic-coating-pro", "سرامیک بدنه حرفه ای", ["سرامیک بدنه"], "Ceramic Coating"),
+          sp("ceramic-coating-pro", "سرامیک بدنه حرفه‌ای", ["سرامیک بدنه"], "Ceramic Coating"),
           sp("bodykit-install", "نصب بادی کیت", ["بادی کیت"], "Body Kit"),
           sp("windshield-repair", "ترمیم و تعویض شیشه خودرو", ["شیشه خودرو"], "Windshield Repair"),
-          sp("dent-paintless-pro", "صافکاری PDR حرفه ای", ["PDR حرفه ای"], "Pro PDR"),
+          sp("dent-paintless-pro", "صافکاری PDR حرفه‌ای", ["PDR حرفه‌ای"], "Pro PDR"),
         ],
       },
       {
@@ -789,7 +925,7 @@ export const CATEGORIES: Category[] = [
           sp("eyelash-extension", "اکستنشن مژه", ["اکستنشن مژه"], "Eyelash Extension"),
           sp("gel-polish", "ژلیش ناخن", ["ژلیش"], "Gel Polish"),
           sp("nail-implant", "کاشت ناخن پودری", ["کاشت پودری"], "Nail Implant"),
-          sp("nail-design-pro", "طراحی ناخن حرفه ای", ["طراحی ناخن"], "Pro Nail Design"),
+          sp("nail-design-pro", "طراحی ناخن حرفه‌ای", ["طراحی ناخن"], "Pro Nail Design"),
         ],
       },
       {
@@ -798,7 +934,7 @@ export const CATEGORIES: Category[] = [
         keywords: ["ماساژ", "ماساژور"],
         specialties: [
           sp("relax-massage", "ماساژ ریلکسی", ["ماساژ ریلکسی", "ماساژ سوئدی"]),
-          sp("therapeutic-massage", "ماساژ درمانی", ["ماساژ درمانی", "ماساژ تخصصی"]),
+          sp("therapeutic-massage", "ماساژ درمانی و ریلکسی", ["ماساژ درمانی", "ماساژ تخصصی", "ماساژ ریلکسی"]),
           sp("hot-stone-massage", "ماساژ سنگ داغ", ["سنگ داغ"], "Hot Stone Massage"),
           sp("sports-massage", "ماساژ ورزشی", ["ماساژ ورزشی"], "Sports Massage"),
         ],
@@ -885,7 +1021,7 @@ export const CATEGORIES: Category[] = [
       {
         slug: "professional-training",
         name: "آموزش تخصصی و شغلی",
-        keywords: ["آموزش حرفه ای"],
+        keywords: ["آموزش حرفه‌ای"],
         specialties: [
           sp("programming-class", "آموزش برنامه‌نویسی", ["پایتون", "جاوا", "برنامه نویسی"]),
           sp("graphic-class", "آموزش نرم‌افزارهای گرافیک", ["فتوشاپ", "ایلاستریتور", "پریمیر"]),
@@ -946,28 +1082,51 @@ export const CATEGORIES: Category[] = [
         slug: "medical-home",
         name: "خدمات پزشکی در منزل",
         keywords: ["پزشک در منزل", "ویزیت"],
-        specialties: [
-          sp("home-doctor", "ویزیت پزشک در منزل", ["پزشک در منزل", "دکتر در منزل"]),
-          sp("injection", "تزریقات و سرم‌تراپی", ["تزریقات", "سرم", "آمپول"]),
-          sp("wound-care", "پانسمان و مراقبت زخم", ["پانسمان", "زخم بستر"]),
-          sp("home-sampling", "نمونه‌گیری آزمایش در منزل", ["آزمایش در منزل", "نمونه گیری"]),
-          sp("suction-therapy", "ساکشن تراپی", ["ساکشن"]),
-          sp("ng-tube", "ان جی تیوب", ["ان جی"]),
-          sp("suture-removal", "کشیدن بخیه", ["بخیه"]),
-          sp("enema", "انما", ["انما"]),
-          sp("blood-sugar-test", "تست قند خون", ["قند خون"]),
-          sp("blood-pressure-control", "کنترل فشار خون", ["فشار خون"]),
-          sp("ecg", "نوار قلب در منزل", ["نوار قلب"]),
-          sp("home-stitching", "بخیه در منزل", ["بخیه در منزل"], "Home Stitching"),
-          sp("bedsore-dressing", "پانسمان زخم بستر", ["زخم بستر"], "Bedsore Dressing"),
-          sp("serum-therapy", "سرم تراپی در منزل", ["سرم تراپی"], "Serum Therapy"),
-          sp("home-oxygen", "اکسیژن در منزل", ["اکسیژن"], "Home Oxygen"),
-          sp("pediatrician-home", "ویزیت پزشک اطفال در منزل", ["پزشک اطفال"], "Pediatrician Home"),
-          sp("gynecologist-home", "ویزیت پزشک زنان در منزل", ["پزشک زنان"], "Gynecologist Home"),
-          sp("cardiologist-home", "ویزیت متخصص قلب در منزل", ["متخصص قلب"], "Cardiologist Home"),
-          sp("genetic-test-home", "آزمایش ژنتیک در منزل", ["آزمایش ژنتیک"], "Genetic Test Home"),
-          sp("dialysis-home", "دیالیز در منزل", ["دیالیز"], "Dialysis Home"),
+        // 4th level (زیرزیردسته): 20 home-medical services grouped by type.
+        services: [
+          {
+            slug: "home-doctor-visit",
+            name: "ویزیت پزشک در منزل",
+            keywords: ["پزشک در منزل", "دکتر در منزل", "ویزیت اطفال", "ویزیت زنان", "ویزیت قلب"],
+            specialties: [
+              sp("home-doctor", "ویزیت پزشک در منزل", ["پزشک در منزل", "دکتر در منزل"]),
+              sp("pediatrician-home", "ویزیت پزشک اطفال در منزل", ["پزشک اطفال"], "Pediatrician Home"),
+              sp("gynecologist-home", "ویزیت پزشک زنان در منزل", ["پزشک زنان"], "Gynecologist Home"),
+              sp("cardiologist-home", "ویزیت متخصص قلب در منزل", ["متخصص قلب"], "Cardiologist Home"),
+            ],
+          },
+          {
+            slug: "nursing-medical-care",
+            name: "پرستاری و مراقبت درمانی",
+            keywords: ["تزریقات", "سرم تراپی", "پانسمان", "بخیه", "ساکشن", "اکسیژن", "دیالیز"],
+            specialties: [
+              sp("injection", "تزریقات و سرم‌تراپی", ["تزریقات", "سرم", "آمپول"]),
+              sp("serum-therapy", "سرم تراپی در منزل", ["سرم تراپی"], "Serum Therapy"),
+              sp("suction-therapy", "ساکشن تراپی", ["ساکشن"]),
+              sp("ng-tube", "ان جی تیوب", ["ان جی"]),
+              sp("enema", "انما", ["انما"]),
+              sp("wound-care", "پانسمان و مراقبت زخم", ["پانسمان", "زخم بستر"]),
+              sp("bedsore-dressing", "پانسمان زخم بستر", ["زخم بستر"], "Bedsore Dressing"),
+              sp("home-stitching", "بخیه در منزل", ["بخیه در منزل"], "Home Stitching"),
+              sp("suture-removal", "کشیدن بخیه", ["بخیه"]),
+              sp("home-oxygen", "اکسیژن در منزل", ["اکسیژن"], "Home Oxygen"),
+              sp("dialysis-home", "دیالیز در منزل", ["دیالیز"], "Dialysis Home"),
+            ],
+          },
+          {
+            slug: "home-diagnostics",
+            name: "نمونه‌گیری و تشخیص در منزل",
+            keywords: ["آزمایش در منزل", "نمونه گیری", "قند خون", "فشار خون", "نوار قلب", "آزمایش ژنتیک"],
+            specialties: [
+              sp("home-sampling", "نمونه‌گیری آزمایش در منزل", ["آزمایش در منزل", "نمونه گیری"]),
+              sp("genetic-test-home", "آزمایش ژنتیک در منزل", ["آزمایش ژنتیک"], "Genetic Test Home"),
+              sp("blood-sugar-test", "تست قند خون", ["قند خون"]),
+              sp("blood-pressure-control", "کنترل فشار خون", ["فشار خون"]),
+              sp("ecg", "نوار قلب در منزل", ["نوار قلب"]),
+            ],
+          },
         ],
+        specialties: [],
       },
       {
         slug: "rehabilitation",
@@ -977,7 +1136,7 @@ export const CATEGORIES: Category[] = [
           sp("physiotherapy", "فیزیوتراپی در منزل", ["فیزیوتراپی", "فیزیوتراپ"]),
           sp("speech-therapy", "گفتاردرمانی", ["گفتار درمانی"]),
           sp("occupational-therapy", "کاردرمانی", ["کار درمانی"]),
-          sp("massage-therapy", "ماساژ درمانی", ["ماساژ درمانی"]),
+          sp("massage-therapy", "ماساژ درمانی و توانبخشی", ["ماساژ درمانی", "ماساژ فیزیوتراپی"]),
           sp("diet-therapy", "رژیم درمانی", ["رژیم"]),
           sp("occupational-therapy-2", "کاردرمانی در منزل", ["کاردرمانی منزل"], "Home Occupational Therapy"),
           sp("speech-therapy-2", "گفتاردرمانی در منزل", ["گفتاردرمانی منزل"], "Home Speech Therapy"),
@@ -1020,7 +1179,7 @@ export const CATEGORIES: Category[] = [
     name: "خدمات تخصصی و مشاوره",
     nameEn: "Professional Services",
     icon: "⚖️",
-    keywords: ["مشاوره", "وکیل", "حسابدار", "خدمات حرفه ای"],
+    keywords: ["مشاوره", "وکیل", "حسابدار", "خدمات حرفه‌ای"],
     subcategories: [
       {
         slug: "legal",
@@ -1132,7 +1291,7 @@ export const CATEGORIES: Category[] = [
         specialties: [
           sp("office-management", "مدیریت دفتر", ["مدیریت دفتر"], "Office Management"),
           sp("executive-assistant", "منشی اجرایی", ["منشی اجرایی"], "Executive Assistant"),
-          sp("data-entry-pro", "ورود اطلاعات حرفه ای", ["ورود اطلاعات"], "Professional Data Entry"),
+          sp("data-entry-pro", "ورود اطلاعات حرفه‌ای", ["ورود اطلاعات"], "Professional Data Entry"),
           sp("document-archiving", "بایگانی اسناد", ["بایگانی"], "Document Archiving"),
           sp("meeting-coordination", "هماهنگی جلسات", ["هماهنگی جلسه"], "Meeting Coordination"),
         ],
@@ -1184,8 +1343,7 @@ export const CATEGORIES: Category[] = [
         keywords: ["کترینگ", "غذا", "پذیرایی"],
         specialties: [
           sp("catering-service", "کترینگ مراسم", ["کترینگ", "غذای مجلسی"]),
-          sp("private-chef", "آشپز در منزل", ["آشپز", "سرآشپز"]),
-          sp("cake-design", "کیک و شیرینی سفارشی", ["کیک تولد", "شیرینی", "فینگر فود"]),
+          // آشپز در منزل → food/private-chef (chef-home) و کیک و شیرینی سفارشی → food/bakery (cake-bakery)
           sp("barista-service", "باریستا و کافی‌بار", ["باریستا", "کافی بار", "قهوه"]),
           sp("coffee-catering", "کافی شاپ سیار", ["کافی شاپ سیار"]),
           sp("ice-cream-catering", "بستنی و آبمیوه", ["بستنی"]),
@@ -1196,7 +1354,8 @@ export const CATEGORIES: Category[] = [
         ],
       },
       {
-        slug: "entertainment",
+        // slug avoids colliding with the top-level category slug "entertainment"
+        slug: "event-music-entertainment",
         name: "موسیقی و سرگرمی",
         keywords: ["موسیقی", "دی جی"],
         specialties: [
@@ -1262,7 +1421,7 @@ export const CATEGORIES: Category[] = [
         specialties: [
           sp("product-photography", "عکاسی محصول", ["عکاسی محصول", "عکس کاتالوگ"]),
           sp("industrial-photography", "عکاسی صنعتی", ["عکاسی صنعتی", "کارخانه"]),
-          sp("aerial-photography", "عکاسی هوایی با پهپاد", ["هلی شات", "پهپاد", "درون"]),
+          // عکاسی هوایی با پهپاد → photography/event-photography (drone-photography)
           sp("video-editing", "تدوین فیلم و کلیپ", ["تدوین", "میکس", "کلیپ"]),
           sp("food-photography", "عکاسی غذا و رستوران", ["عکاسی غذا"], "Food Photography"),
           sp("360-photography", "عکاسی 360 درجه", ["360"], "360 Photography"),
@@ -1583,7 +1742,7 @@ export const CATEGORIES: Category[] = [
           sp("home-vet", "ویزیت دامپزشک در منزل", ["دامپزشک", "دامپزشکی"]),
           sp("pet-vaccination", "واکسیناسیون حیوانات", ["واکسن سگ", "واکسن گربه"]),
           sp("pet-surgery", "جراحی حیوانات", ["جراحی حیوانات"]),
-          sp("pet-grooming-pro", "آرایش حیوانات حرفه ای", ["آرایش حیوانات"]),
+          sp("pet-grooming-pro", "آرایش حیوانات حرفه‌ای", ["آرایش حیوانات"]),
           sp("pet-vaccination-home", "واکسیناسیون در منزل حیوانات", ["واکسن در منزل"], "Home Pet Vaccination"),
           sp("pet-deworming", "انگل زدایی حیوانات", ["انگل زدایی"], "Pet Deworming"),
           sp("online-vet", "دامپزشک آنلاین", ["دامپزشک آنلاین"], "Online Vet"),
@@ -1622,7 +1781,6 @@ export const CATEGORIES: Category[] = [
           sp("custom-tailoring", "دوخت لباس سفارشی", ["خیاط", "دوخت لباس", "مزون"]),
           sp("clothing-alteration", "تعمیر و تنگ‌کردن لباس", ["تعمیر لباس", "کوتاه کردن شلوار"]),
           sp("bridal-dress", "دوخت لباس عروس", ["لباس عروس", "لباس شب"]),
-          sp("wedding-dress-tailor", "دوخت لباس عروس", ["لباس عروس"]),
           sp("suit-tailoring", "کت و شلوار", ["کت شلوار"]),
           sp("women-tailoring", "خیاطی زنانه مزون", ["مزون زنانه"], "Women Tailoring"),
           sp("men-tailoring", "خیاطی مردانه", ["خیاط مردانه"], "Men Tailoring"),
@@ -1905,7 +2063,7 @@ export const CATEGORIES: Category[] = [
         specialties: [
           sp("live-band-wedding", "گروه موسیقی عروسی", ["موسیقی عروسی"], "Wedding Live Band"),
           sp("traditional-music-group", "گروه موسیقی سنتی", ["موسیقی سنتی"], "Traditional Music Group"),
-          sp("dj-pro-wedding", "دی جی حرفه ای عروسی", ["دی جی عروسی"], "Pro Wedding DJ"),
+          sp("dj-pro-wedding", "دی جی حرفه‌ای عروسی", ["دی جی عروسی"], "Pro Wedding DJ"),
           sp("light-show", "رقص نور و لیزر", ["رقص نور"], "Light Show"),
           sp("children-entertainment-show", "اجرای کودک و عروسک گردانی", ["عروسک گردانی"], "Children Entertainment Show"),
         ],
@@ -1945,19 +2103,56 @@ export interface FlatSpecialty extends Specialty {
   categoryIcon: string;
   subcategorySlug: string;
   subcategoryName: string;
+  /** Present when the specialty lives under a 4th-level group. */
+  serviceSlug?: string;
+  serviceName?: string;
+}
+
+/** All specialties of a subcategory — direct list + 4th-level groups. */
+export function getSubcategorySpecialties(sub: Subcategory): Specialty[] {
+  return sub.services && sub.services.length > 0
+    ? sub.services.flatMap((g) => g.specialties)
+    : sub.specialties;
+}
+
+/** Find the 4th-level group a specialty belongs to (if any). */
+export function findSpecialtyGroup(
+  sub: Subcategory,
+  specialtySlug: string
+): ServiceGroup | undefined {
+  return (sub.services ?? []).find((g) =>
+    g.specialties.some((s) => s.slug === specialtySlug)
+  );
 }
 
 export const ALL_SPECIALTIES: FlatSpecialty[] = CATEGORIES.flatMap((category) =>
-  category.subcategories.flatMap((subcategory) =>
-    subcategory.specialties.map((specialty) => ({
+  category.subcategories.flatMap((sub) => {
+    const groups = sub.services ?? [];
+    const grouped = groups.flatMap((g) =>
+      g.specialties.map((specialty) => ({
+        specialty,
+        serviceSlug: g.slug,
+        serviceName: g.name,
+      }))
+    );
+    const direct =
+      groups.length === 0
+        ? sub.specialties.map((specialty) => ({
+            specialty,
+            serviceSlug: undefined as string | undefined,
+            serviceName: undefined as string | undefined,
+          }))
+        : [];
+    return [...direct, ...grouped].map(({ specialty, serviceSlug, serviceName }) => ({
       ...specialty,
+      ...(serviceSlug ? { serviceSlug, serviceName } : {}),
       categorySlug: category.slug,
       categoryName: category.name,
       categoryIcon: category.icon,
-      subcategorySlug: subcategory.slug,
-      subcategoryName: subcategory.name,
-    }))
-  )
+      subcategorySlug: sub.slug,
+      subcategoryName: sub.name,
+    }));
+  })
 );
 
 export const CATEGORY_BY_SLUG = new Map(CATEGORIES.map((c) => [c.slug, c]));
@@ -1969,15 +2164,58 @@ export const ALL_SUBCATEGORIES = CATEGORIES.flatMap((category) =>
     categorySlug: category.slug,
     categoryName: category.name,
     categoryIcon: category.icon,
+    specialtyCount: getSubcategorySpecialties(subcategory).length,
   }))
 );
+
+export interface FlatServiceGroup extends ServiceGroup {
+  categorySlug: string;
+  categoryName: string;
+  categoryIcon: string;
+  subcategorySlug: string;
+  subcategoryName: string;
+  specialtyCount: number;
+}
+
+/** Every 4th-level group (زیرزیردسته) with its breadcrumb. */
+export const ALL_SERVICE_GROUPS: FlatServiceGroup[] = CATEGORIES.flatMap((category) =>
+  category.subcategories.flatMap((sub) =>
+    (sub.services ?? []).map((group) => ({
+      ...group,
+      categorySlug: category.slug,
+      categoryName: category.name,
+      categoryIcon: category.icon,
+      subcategorySlug: sub.slug,
+      subcategoryName: sub.name,
+      specialtyCount: group.specialties.length,
+    }))
+  )
+);
+
+/**
+ * Canonical database id for a specialty slug. Shared by seeds, APIs and tests
+ * so the DB mirror of the taxonomy stays a pure derivation (single source of
+ * truth). Injective: slugs never contain underscores.
+ */
+export function serviceIdFromSlug(slug: string): string {
+  return `svc_${slug.replace(/-/g, "_")}`;
+}
+
+/** Inverse of `serviceIdFromSlug`; returns null for non-service ids. */
+export function serviceSlugFromId(id: string): string | null {
+  const m = /^svc_([a-z0-9_]+)$/.exec(id);
+  return m ? m[1].replace(/_/g, "-") : null;
+}
 
 export function getCategorySearchTerms(category: Category): string[] {
   const terms: string[] = [category.name, ...(category.keywords ?? [])];
   if (category.nameEn) terms.push(category.nameEn);
   category.subcategories.forEach((sub) => {
     terms.push(sub.name, ...(sub.keywords ?? []));
-    sub.specialties.forEach((specialty) => {
+    for (const group of sub.services ?? []) {
+      terms.push(group.name, ...(group.keywords ?? []));
+    }
+    getSubcategorySpecialties(sub).forEach((specialty) => {
       terms.push(specialty.name, ...(specialty.keywords ?? []), ...(specialty.synonyms ?? []));
     });
   });
@@ -1996,11 +2234,14 @@ export function getSpecialtySearchTerms(specialty: Specialty): string[] {
     if (baseName && baseName !== name) {
       extra.push(`${baseName} خراب`);
       extra.push(`${baseName} خرابی`);
+      extra.push(`${baseName} خراب شده`);
+      extra.push(`${baseName} خرابه`);
       extra.push(`سرویس ${baseName}`);
     }
     for (const kw of specialty.keywords ?? []) {
       if (kw.length >= 3) {
         extra.push(`${kw} خراب`);
+        extra.push(`${kw} خراب شده`);
         extra.push(`تعمیر ${kw}`);
         extra.push(`سرویس ${kw}`);
       }
@@ -2019,6 +2260,20 @@ export function getSpecialtySearchTerms(specialty: Specialty): string[] {
     }
   }
   const all = [...baseTerms, ...extra];
+  // Colloquial intent patterns (audit of 50 real-user queries): phrases like
+  // «کولرم خراب شده» / «سماور میخوام» should resolve to the service. These
+  // are matched against the FULL normalized query, so long patterns stay
+  // precise and never explode into noise.
+  const nameBase = name.replace(/[ـ ]/g, "").trim();
+  if (nameBase.length >= 3) {
+    all.push(`${nameBase} میخوام`);
+    all.push(`${nameBase} می‌خوام`);
+    all.push(`${nameBase} فوری`);
+    all.push(`${nameBase} نزدیک من`);
+    all.push(`${nameBase} ارزان`);
+    all.push(`برای ${nameBase}`);
+    all.push(`نیاز به ${nameBase}`);
+  }
   return [...new Set(all)];
 }
 
@@ -2033,5 +2288,6 @@ export function getSubcategoriesByCategory(categorySlug: string) {
 export const TAXONOMY_STATS = {
   categories: CATEGORIES.length,
   subcategories: ALL_SUBCATEGORIES.length,
+  serviceGroups: ALL_SERVICE_GROUPS.length,
   specialties: ALL_SPECIALTIES.length,
 };

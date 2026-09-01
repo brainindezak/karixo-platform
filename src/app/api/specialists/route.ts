@@ -9,8 +9,10 @@ import {
   specialistServices,
   services,
   serviceBookingConfigs,
+  categories,
+  specialistServiceQualifications,
 } from "@/db/schema";
-import { CATEGORIES, CATEGORY_BY_SLUG, ALL_SUBCATEGORIES } from "@/db/taxonomy";
+import { CATEGORIES, CATEGORY_BY_SLUG, ALL_SUBCATEGORIES, getSubcategorySpecialties } from "@/db/taxonomy";
 
 /**
  * Public specialist search — Customer Marketplace DB-FIRST.
@@ -33,12 +35,12 @@ function getSpecialtySlugsForSubcategory(subcategorySlug: string, categorySlug?:
     if (!cat) return [];
     const sub = cat.subcategories.find((s) => s.slug === subcategorySlug);
     if (!sub) return [];
-    return sub.specialties.map((s) => s.slug);
+    return getSubcategorySpecialties(sub).map((s) => s.slug);
   }
   // Search across all categories
-  const sub = (ALL_SUBCATEGORIES as any[]).find((s: any) => s.slug === subcategorySlug);
+  const sub = ALL_SUBCATEGORIES.find((s) => s.slug === subcategorySlug);
   if (!sub) return [];
-  return (sub.specialties as any[]).map((s: any) => s.slug);
+  return getSubcategorySpecialties(sub).map((s) => s.slug);
 }
 
 export async function GET(req: NextRequest) {
@@ -133,15 +135,36 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // Category / specialty / subcategory via EXISTS subqueries — real DB filtering
+  // Category / specialty / subcategory via EXISTS subqueries — real DB
+  // filtering. Every service-scoped filter also requires an APPROVED
+  // qualification for the matched service: identity verification alone must
+  // not surface a specialist under a service they are not qualified for.
+  const qualifiedForService = sql`exists (
+    select 1 from ${specialistServiceQualifications} q
+    where q.specialist_id = ${specialistProfiles.id}
+      and q.service_id = ${specialistServices.serviceId}
+      and q.status = 'approved'
+      and (q.expires_at is null or q.expires_at > now())
+  )`;
+
   if (category && !subcategory && !specialty) {
     // Category filter: specialist has at least one service in this category
+    // OR in any descendant subcategory (services point at the leaf
+    // subcategory in the categories parent_id hierarchy — hierarchy-aware).
     conditions.push(
       sql`exists (
         select 1 from ${specialistServices}
         inner join ${services} on ${specialistServices.serviceId} = ${services.id}
         where ${specialistServices.specialistId} = ${specialistProfiles.id}
-        and ${services.categoryId} = ${category}
+        and (
+          ${services.categoryId} = ${category}
+          or exists (
+            select 1 from ${categories} c2
+            where c2.id = ${services.categoryId}
+            and c2.parent_id = ${category}
+          )
+        )
+        and ${qualifiedForService}
       )`
     );
   }
@@ -153,6 +176,7 @@ export async function GET(req: NextRequest) {
         inner join ${services} on ${specialistServices.serviceId} = ${services.id}
         where ${specialistServices.specialistId} = ${specialistProfiles.id}
         and ${services.slug} = ${specialty}
+        and ${qualifiedForService}
       )`
     );
   }
@@ -183,6 +207,7 @@ export async function GET(req: NextRequest) {
             slugs.map((s) => sql`${s}`),
             sql`, `
           )})
+          and ${qualifiedForService}
         )`
       );
     } else {

@@ -29,47 +29,32 @@ import { showToast } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { processImage, uploadImage } from "@/core/utils/image";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { wsService } from "@/core/services/wsService";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/core/hooks/queries/keys";
+import {
+  useConversationsQuery,
+  useMessagesQuery,
+  useSendMessageMutation,
+  type Conversation,
+  type ChatMessage,
+} from "@/core/hooks/queries/chat";
 import { formatJalaliDate, formatJalaliTime } from "@/core/utils/jalali";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
-interface Conversation {
-  id: string;
-  participantIds: string[];
-  participantName: string;
-  participantRole: string;
-  participantAvatar: string | null;
-  counterpartUserId: string | null;
-  counterpartProfileId: string | null;
-  contactUnlocked: boolean;
-  counterpartPhone: string | null;
-  isBlocked: boolean;
-  lastMessagePreview: string | null;
-  lastMessageAt: string | null;
-  unreadCount: number;
-  relatedRequestId?: string | null;
-  relatedRequestTitle?: string | null;
-  relatedRequestStatus?: string | null;
-}
-
-interface Message {
-  id: string;
-  senderId: string;
-  content: string;
-  attachmentUrl?: string | null;
-  attachmentType?: string | null;
-  createdAt: string;
-  isRead: boolean;
-}
+// Stable empty references so `data ?? []` never allocates a new array per
+// render (keeps the scroll effect deps referentially stable).
+const EMPTY_CONVERSATIONS: Conversation[] = [];
+const EMPTY_MESSAGES: ChatMessage[] = [];
 
 export default function ChatWorkspace() {
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [messages, setMessages] = useState<Message[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  // true while the user is browsing the conversation list (mobile back button);
+  // suppresses the auto-select-first behavior so back keeps showing the list.
+  const [listPaused, setListPaused] = useState(false);
   const [newMessage, setNewMessage] = useState("");
   const [search, setSearch] = useState("");
   const [inChatSearch, setInChatSearch] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -83,91 +68,73 @@ export default function ChatWorkspace() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const session = useCurrentUser();
   const currentUser = { id: session.user?.id, firstName: session.user?.firstName };
-
-  const loadConversations = () => {
-    fetch("/api/chat/conversations", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) {
-          setConversations(d.data);
-          if (d.data.length > 0 && !activeId) setActiveId(d.data[0].id);
-        }
-      })
-      .catch(() => undefined)
-      .finally(() => setLoading(false));
-  };
-
+  // Realtime handler needs the latest active conversation without re-subscribing.
+  const activeIdRef = useRef<string | null>(null);
   useEffect(() => {
-    loadConversations();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (!activeId) return;
-    let active = true;
-    (async () => {
-      try {
-        const res = await fetch(`/api/chat/messages?conversationId=${activeId}`, { headers: authHeaders() });
-        const data = await res.json();
-        if (active && data.success) setMessages(data.data);
-      } catch {
-        /* silent */
-      }
-    })();
-    return () => {
-      active = false;
-    };
+    activeIdRef.current = activeId;
   }, [activeId]);
+
+  // P6: conversations + messages are TanStack server state. The send mutation
+  // appends optimistically and invalidates on success; P1 realtime invalidates
+  // the same keys when a new row is pushed (REST remains the source of truth).
+  const queryClient = useQueryClient();
+  const conversationsQuery = useConversationsQuery();
+  const messagesQuery = useMessagesQuery(activeId);
+  const sendMutation = useSendMessageMutation(currentUser.id || null);
+
+  const conversations = conversationsQuery.data ?? EMPTY_CONVERSATIONS;
+  const messages = messagesQuery.data ?? EMPTY_MESSAGES;
+  const loading = conversationsQuery.isPending;
+  const sending = sendMutation.isPending;
+
+  // Auto-select the first conversation once the list loads (pre-P6
+  // loadConversations() behavior). React's documented "adjust state during
+  // render" pattern: conditional, same-component state — no effect, so the
+  // mobile back button (listPaused) keeps showing the list.
+  if (activeId === null && !listPaused && conversations.length > 0) {
+    setActiveId(conversations[0].id);
+  }
+
+  // P1 realtime: receive new messages pushed by Supabase Postgres Changes.
+  // REST remains the source of truth — realtime only triggers refetches, and
+  // if it is unavailable (or disabled) the app behaves exactly as before.
+  useEffect(() => {
+    if (!session.user?.id) return;
+    const unsub = wsService.on("message:new", (data: unknown) => {
+      const evt = data as { conversationId?: string };
+      if (!evt.conversationId) return;
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all });
+      if (evt.conversationId === activeIdRef.current) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.conversations.messages(evt.conversationId),
+        });
+      }
+    });
+    wsService.connect(session.user.id);
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.user?.id]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const sendContent = async (
-    content: string,
-    attachment?: { url: string; type: string }
-  ) => {
+  const sendContent = (content: string, attachment?: { url: string; type: string }) => {
     if (!content.trim() || !activeId) return;
-    setSending(true);
     playClickTick();
-    const optimistic: Message = {
-      id: `tmp_${Date.now()}`,
-      senderId: currentUser.id || "usr_client_1",
-      content,
-      attachmentUrl: attachment?.url,
-      attachmentType: attachment?.type,
-      createdAt: new Date().toISOString(),
-      isRead: false,
-    };
-    setMessages((prev) => [...prev, optimistic]);
-    const cleanContent = content;
     setNewMessage("");
-    try {
-      const res = await fetch("/api/chat/messages", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({
-          conversationId: activeId,
-          content: cleanContent,
-          ...(attachment ? { attachmentUrl: attachment.url, attachmentType: attachment.type } : {}),
-        }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
-        showToast("error", data?.message || "خطا در ارسال پیام");
-        if (res.status === 403 && data?.error === "CONVERSATION_BLOCKED") {
-          loadConversations();
-        }
-      } else {
-        loadConversations();
+    sendMutation.mutate(
+      { conversationId: activeId, content, attachment },
+      {
+        onError: (err) => {
+          const statusErr = err as Error & { status?: number; code?: string };
+          if (statusErr.status === 403 && statusErr.code === "CONVERSATION_BLOCKED") {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all });
+          }
+          showToast("error", err.message || "خطا در ارسال پیام");
+        },
       }
-    } catch {
-      setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
-      showToast("error", "خطا در ارتباط با سرور");
-    } finally {
-      setSending(false);
-    }
+    );
   };
 
   const handleSend = () => {
@@ -198,7 +165,7 @@ export default function ChatWorkspace() {
       }
       if (url) {
         const isImage = contentType.startsWith("image/");
-        await sendContent(isImage ? "تصویر" : `فایل: ${file.name}`, {
+        void sendContent(isImage ? "تصویر" : `فایل: ${file.name}`, {
           url,
           type: contentType,
         });
@@ -257,9 +224,11 @@ export default function ChatWorkspace() {
       const data = await res.json();
       if (res.ok) {
         showToast("success", "گفتگو پاک شد");
-        setMessages([]);
+        if (activeId) {
+          queryClient.setQueryData(queryKeys.conversations.messages(activeId), []);
+        }
         setClearTarget(false);
-        loadConversations();
+        void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all });
       } else {
         showToast("error", data.message || "خطا در پاک کردن گفتگو");
       }
@@ -284,7 +253,7 @@ export default function ChatWorkspace() {
       if (res.ok) {
         showToast("success", data.message || "انجام شد");
         setMenuOpen(false);
-        loadConversations();
+        void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all });
       } else {
         showToast("error", data.message || "خطا");
       }
@@ -379,6 +348,7 @@ export default function ChatWorkspace() {
                   key={conv.id}
                   onClick={() => {
                     playClickTick();
+                    setListPaused(false);
                     setActiveId(conv.id);
                   }}
                   className={`flex w-full cursor-pointer items-start gap-3 border-b border-border p-4 text-right transition-all
@@ -428,7 +398,10 @@ export default function ChatWorkspace() {
               <div className="flex items-center justify-between border-b border-border bg-surface-muted px-5 py-3">
                 <div className="flex items-center gap-3">
                   <button
-                    onClick={() => setActiveId(null)}
+                    onClick={() => {
+                      setListPaused(true);
+                      setActiveId(null);
+                    }}
                     className="md:hidden p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400"
                     aria-label="بازگشت"
                   >

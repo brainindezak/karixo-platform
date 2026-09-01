@@ -1,8 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { requests, categories } from "@/db/schema";
+import { requests, categories, services } from "@/db/schema";
 import { analyticsService } from "@/core/services/analyticsService";
+import {
+  SPECIALTY_BY_SLUG,
+  CATEGORY_BY_SLUG,
+  getSubcategorySpecialties,
+  serviceIdFromSlug,
+  serviceSlugFromId,
+} from "@/db/taxonomy";
 import {
   ensureClientProfile,
   fetchRequestsForCaller,
@@ -72,16 +79,70 @@ export async function POST(req: NextRequest) {
     }
 
     // Category must exist (slug id) — FK violation otherwise.
-    const [category] = await db
-      .select({ id: categories.id })
-      .from(categories)
-      .where(eq(categories.id, String(body.categoryId)))
-      .limit(1);
+    const categorySlug = String(body.categoryId).trim();
+    const categoryTax = CATEGORY_BY_SLUG.get(categorySlug);
+    const [category] = categoryTax
+      ? [{ id: categorySlug }]
+      : await db
+          .select({ id: categories.id })
+          .from(categories)
+          .where(eq(categories.id, categorySlug))
+          .limit(1);
     if (!category) {
       return NextResponse.json(
         { error: "VALIDATION_ERROR", message: "دسته‌بندی انتخاب‌شده معتبر نیست" },
         { status: 400 }
       );
+    }
+
+    // Service (specialty) validation — hierarchy-aware, taxonomy-driven.
+    // Accepts the taxonomy slug ("ac-repair"), the canonical DB id
+    // ("svc_ac_repair") or the create-request form's `specialtyId` alias.
+    // The specialty must belong to the chosen category (and subcategory when
+    // provided), and its DB mirror row must exist (seeded from taxonomy.ts).
+    const rawService = String(body.serviceId ?? body.specialtyId ?? "").trim();
+    let serviceId: string | undefined;
+    if (rawService) {
+      const specialty =
+        SPECIALTY_BY_SLUG.get(rawService) ??
+        SPECIALTY_BY_SLUG.get(serviceSlugFromId(rawService) ?? "");
+      if (!specialty) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "خدمت انتخاب‌شده معتبر نیست" },
+          { status: 400 }
+        );
+      }
+      if (specialty.categorySlug !== categorySlug) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "خدمت انتخاب‌شده در این دسته‌بندی نیست" },
+          { status: 400 }
+        );
+      }
+      const subcategoryId = String(body.subcategoryId ?? "").trim();
+      if (subcategoryId) {
+        const sub = categoryTax?.subcategories.find((s) => s.slug === subcategoryId);
+        const inSub = sub
+          ? getSubcategorySpecialties(sub).some((s) => s.slug === specialty.slug)
+          : false;
+        if (!inSub) {
+          return NextResponse.json(
+            { error: "VALIDATION_ERROR", message: "خدمت انتخاب‌شده در زیردسته انتخاب‌شده نیست" },
+            { status: 400 }
+          );
+        }
+      }
+      serviceId = serviceIdFromSlug(specialty.slug);
+      const [serviceRow] = await db
+        .select({ id: services.id })
+        .from(services)
+        .where(eq(services.id, serviceId))
+        .limit(1);
+      if (!serviceRow) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "خدمت در کاتالوگ فعال نیست" },
+          { status: 400 }
+        );
+      }
     }
 
     // Ownership comes from the session — a client-supplied userId/clientId
@@ -110,7 +171,7 @@ export async function POST(req: NextRequest) {
       title: String(body.title).trim(),
       description: String(body.description).trim(),
       categoryId: String(body.categoryId),
-      ...(body.serviceId ? { serviceId: String(body.serviceId) } : {}),
+      ...(serviceId ? { serviceId } : {}),
       ...(body.provinceId ? { provinceId: String(body.provinceId) } : {}),
       ...(body.cityId ? { cityId: String(body.cityId) } : {}),
       ...(body.address ? { address: String(body.address) } : {}),

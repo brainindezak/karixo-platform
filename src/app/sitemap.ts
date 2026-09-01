@@ -1,8 +1,8 @@
 import type { MetadataRoute } from "next";
 import { CATEGORIES } from "@/db/taxonomy";
-import { querySpecialists } from "@/db/specialists";
+import { getSitemapSpecialists } from "@/services/search/specialistSearch";
 
-export default function sitemap(): MetadataRoute.Sitemap {
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
   const now = new Date();
 
@@ -28,19 +28,19 @@ export default function sitemap(): MetadataRoute.Sitemap {
   }));
 
   // Specialist public profiles — only verified, active, public, meaningful
-  // Using mock registry as build-time seed (real DB-backed path also exists via API)
-  // This gives search engines discovery of real specialist entities
+  // (P3): DB-first, bounded, so a newly approved specialist appears without
+  // code changes and unverified/inactive profiles are never indexed.
   let specialistPages: MetadataRoute.Sitemap = [];
   try {
-    const specialists = querySpecialists({ verifiedOnly: true, activeOnly: true });
-    specialistPages = specialists.slice(0, 50).map((s) => ({
+    const specialists = await getSitemapSpecialists();
+    specialistPages = specialists.map((s) => ({
       url: `${baseUrl}/specialists/${s.id}`,
-      lastModified: new Date(s.createdAt),
+      lastModified: s.updatedAt ?? s.createdAt ?? now,
       changeFrequency: "weekly" as const,
       priority: 0.7,
     }));
   } catch {
-    // If registry fails, keep empty — sitemap still valid
+    // If the DB is unavailable at build time, keep empty — sitemap still valid.
     specialistPages = [];
   }
 

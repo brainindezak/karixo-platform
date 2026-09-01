@@ -1,0 +1,130 @@
+import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import { db } from "@/db";
+import { users } from "@/db/schema";
+import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
+import { logActivity } from "../../../_lib/activity";
+import { normalizeIranianMobile } from "@/services/otp/otp-phone";
+import { claimRecoveryCode } from "@/services/otp/recovery-codes";
+import { requireStaffTotp } from "@/services/otp/totp";
+import { isAccountUsable } from "@/core/security/accountStatus";
+
+// ─── RECOVERY CODE VERIFY (P10) ────────────────────────────────────────────
+// Login with a single-use backup code — behaves exactly like OTP verify
+// (creates a session) with the same enumeration-safe generic errors and the
+// same 5 / 2 min rate limit. Staff members who enrolled TOTP must still
+// present a valid TOTP code here (fail-closed — recovery codes never bypass
+// an enrolled second factor).
+
+const INVALID_RECOVERY = {
+  error: "INVALID_CODE",
+  message: "کد بازیابی نامعتبر یا قبلاً استفاده شده است",
+};
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json().catch(() => ({}));
+    const { phone, code, totp } = body as { phone?: string; code?: string; totp?: string };
+
+    if (!phone || !code) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "شماره موبایل و کد بازیابی الزامی است" },
+        { status: 400 }
+      );
+    }
+
+    const cleanedPhone = normalizeIranianMobile(phone);
+    if (!cleanedPhone) {
+      return NextResponse.json(INVALID_RECOVERY, { status: 400 });
+    }
+
+    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    const limit = checkRateLimit(
+      `recovery-verify:${cleanedPhone}:${ip}`,
+      RATE_LIMITS.recoveryVerify.max,
+      RATE_LIMITS.recoveryVerify.windowMs
+    );
+    if (!limit.allowed) {
+      return NextResponse.json(
+        {
+          error: "RATE_LIMITED",
+          message: `تلاش‌های شما بیش از حد مجاز است. لطفا ${limit.retryAfterSeconds} ثانیه صبر کنید.`,
+        },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
+      );
+    }
+
+    const [user] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
+    if (!user || !isAccountUsable(user)) {
+      // Generic response — no user-existence oracle (same posture as OTP).
+      return NextResponse.json(INVALID_RECOVERY, { status: 400 });
+    }
+
+    // Atomic single-use claim.
+    const claimed = await claimRecoveryCode(user.id, code);
+    if (!claimed) {
+      return NextResponse.json(INVALID_RECOVERY, { status: 400 });
+    }
+
+    // Staff with enrolled TOTP still need their second factor (fail-closed).
+    const totpGate = await requireStaffTotp(user, totp);
+    if (!totpGate.allowed) {
+      return NextResponse.json(
+        {
+          error: "TOTP_REQUIRED",
+          message:
+            totpGate.reason === "totp_enrollment_required"
+              ? "برای ورود به حساب کارمندی ابتدا احراز دومرحله‌ای (TOTP) را فعال کنید"
+              : "کد احراز دومرحله‌ای نامعتبر است",
+        },
+        { status: 403 }
+      );
+    }
+
+    const { token, expiresAt } = await createSession({
+      userId: user.id,
+      ip,
+      userAgent: req.headers.get("user-agent") ?? undefined,
+    });
+
+    await db
+      .update(users)
+      .set({ lastLoginAt: new Date(), updatedAt: new Date() })
+      .where(eq(users.id, user.id));
+
+    await logActivity({
+      userId: user.id,
+      action: "login_recovery_code",
+      entityType: "auth",
+      metadata: { phone: cleanedPhone },
+    });
+
+    const response = NextResponse.json({
+      success: true,
+      message: "ورود موفقیت‌آمیز بود",
+      data: {
+        user: {
+          id: user.id,
+          phone: user.phone,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          role: user.role,
+          isActive: user.isActive,
+          isVerified: user.isVerified,
+          acceptedTerms: user.acceptedTerms,
+          termsVersion: user.termsVersion,
+        },
+        expiresAt: expiresAt.toISOString(),
+      },
+    });
+    response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
+    return response;
+  } catch (err) {
+    console.error("[recovery/verify] error", err instanceof Error ? `${err.name}: ${err.message}` : err);
+    return NextResponse.json(
+      { error: "SERVER_ERROR", message: "خطا در بررسی کد بازیابی" },
+      { status: 500 }
+    );
+  }
+}

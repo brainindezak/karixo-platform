@@ -153,8 +153,12 @@ export async function POST(req: NextRequest) {
               .where(eq(escrows.id, escrow.id));
           }
         }
-      } catch {
-        // Non-fatal: escrow sync failure shouldn't block request transition
+      } catch (err) {
+        // Non-fatal: escrow sync failure shouldn't block request transition,
+        // but it MUST be visible — a desynced escrow (request service_completed
+        // while escrow still held) blocks the specialist's release request
+        // with a confusing state error. Log it so ops can reconcile.
+        console.error(`[request-transition] escrow sync failed for ${reqId}`, err);
       }
     }
 

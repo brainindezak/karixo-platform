@@ -3,7 +3,7 @@
 // never persisted. Consume is atomic (UPDATE … WHERE consumed_at IS NULL)
 // so two concurrent verifications cannot both succeed.
 
-import { and, desc, eq, gt, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { otpChallenges } from "@/db/otp-schema";
 import { hmacEquals, hmacOtpCode } from "./otp-crypto";
@@ -170,8 +170,18 @@ function calculateBackoff(attemptNumber: number): number {
   return BASE_LOCKOUT_MS * Math.pow(2, exponent - 1);
 }
 
-export async function cleanupExpiredOtpChallenges(): Promise<number> {
+export async function cleanupExpiredOtpChallenges(limit?: number): Promise<number> {
   const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  if (limit && limit > 0) {
+    // Bounded, resumable pass (P2): delete at most `limit` expired challenges
+    // per tick so the scheduled job stays inside the 30 s window.
+    const rows = await db.select({ id: otpChallenges.id }).from(otpChallenges).where(lt(otpChallenges.createdAt, cutoff)).limit(limit);
+    if (rows.length === 0) return 0;
+    const result = await db.delete(otpChallenges).where(
+      inArray(otpChallenges.id, rows.map((r) => r.id))
+    );
+    return result.rowCount ?? 0;
+  }
   const result = await db.delete(otpChallenges).where(lt(otpChallenges.createdAt, cutoff));
   return result.rowCount ?? 0;
 }
