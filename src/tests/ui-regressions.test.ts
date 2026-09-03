@@ -2,7 +2,7 @@
 // Guards the mobile landing fixes with REAL code paths and REAL numbers:
 //
 //   1. Hero frame-fit math (computeContainFit / computeCoverFit — the exact
-//      functions HeroPortalSequence uses at draw time) against the actual
+//      pure object-fit helpers in heroFitMath) against the actual
 //      frame dimensions (1920x1080) and real mobile viewport sizes.
 //   2. PWA install banner persistence (readPersistedDismissal /
 //      persistDismissal — the exact functions the banner uses).
@@ -19,7 +19,7 @@ import sharp from "sharp";
 import {
   computeContainFit,
   computeCoverFit,
-} from "@/components/landing/HeroPortalSequence";
+} from "@/components/landing/heroFitMath";
 import {
   PWA_BANNER_STORAGE_KEY,
   persistDismissal,
