@@ -6,6 +6,26 @@ import { db } from "@/db";
 import { roles, permissions, rolePermissions } from "@/db/schema";
 import { RBAC_DEFAULT_PERMISSIONS, RBAC_DEFAULT_ROLES } from "@/db/rbacSeed";
 
+// P9: when RBAC_SYNC_ONLY is enabled the roles/permissions layer is a
+// read-only mirror of the static matrix (src/core/auth/rbac.ts). Role WRITE
+// endpoints refuse with guidance instead of silently diverging from the
+// enforcement model. Default OFF — sync + drift ship first, the flag is
+// flipped after observing CI. systemUsers stays DB-editable either way.
+const RBAC_SYNC_ONLY = ["true", "1", "yes"].includes(
+  String(process.env.RBAC_SYNC_ONLY ?? "").toLowerCase()
+);
+
+function syncOnlyResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error: "READ_ONLY",
+      message:
+        "نقش‌ها و مجوزهای سیستمی از طریق کد مدیریت می‌شوند — تغییر را در src/core/auth/rbac.ts اعمال و scripts/sync-rbac.mjs را اجرا کنید",
+    },
+    { status: 403 }
+  );
+}
+
 async function bootstrapIfEmpty() {
   const existing = await db.select({ id: roles.id }).from(roles).limit(1);
   if (existing.length > 0) return;
@@ -58,6 +78,21 @@ export async function GET(req: NextRequest, ) {
 export async function POST(req: NextRequest) {
   const auth = await requireStaffAccess(req, "staff.roles.manage");
   if (!auth.ok) return auth.res;
+
+  if (RBAC_SYNC_ONLY) {
+    void logAdminAction({
+      actorId: auth.ctx.user.id,
+      actorName: `${auth.ctx.user.firstName ?? ""} ${auth.ctx.user.lastName ?? ""}`.trim(),
+      roleName: auth.ctx.user.role,
+      action: "role_create_rejected_read_only",
+      module: "staff",
+      entityType: "role",
+      ip: clientIp(req),
+      metadata: { reason: "RBAC_SYNC_ONLY" },
+      result: "failed",
+    });
+    return syncOnlyResponse();
+  }
 
   await bootstrapIfEmpty();
   try {

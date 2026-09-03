@@ -3,7 +3,7 @@
 // and demo data. Idempotent, safe to re-run, production-safe.
 
 import { db } from "./index";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import {
   users,
   clientProfiles,
@@ -12,6 +12,8 @@ import {
   cities,
   categories,
   services,
+  specialistServices,
+  specialistServiceQualifications,
   requests,
   roles,
   permissions,
@@ -19,12 +21,17 @@ import {
   userRoles,
 } from "./schema";
 import { RBAC_DEFAULT_PERMISSIONS, RBAC_DEFAULT_ROLES } from "./rbacSeed";
+import { ensureQualificationRows, slugFromServiceId } from "@/core/trust/qualification-db";
+import { isIdentityApproved } from "@/core/trust/qualification";
+import { getServiceRiskProfile } from "./service-risk";
 
 type NewUser = typeof users.$inferInsert;
 type NewRequest = typeof requests.$inferInsert;
 import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
 import { PROVINCES } from "./geography";
-import { CATEGORIES } from "./taxonomy";
+import { CATEGORIES, SPECIALTY_BY_SLUG, serviceIdFromSlug } from "./taxonomy";
+import { buildTaxonomySeedRows } from "./taxonomy-seed";
+import { buildSpecialistSeedRows } from "./specialist-seed-data";
 
 async function main() {
   const isProd = process.env.NODE_ENV === "production";
@@ -48,23 +55,40 @@ async function main() {
   await db.insert(cities).values(cityRows).onConflictDoNothing();
   console.log(`seeded ${provinceRows.length} provinces, ${cityRows.length} cities`);
 
-  // 2. Categories & Services
-  const categoryRows = CATEGORIES.map((c, i) => ({
-    id: c.slug,
-    name: c.name,
-    slug: c.slug,
-    icon: c.icon,
-    sortOrder: i,
-  }));
-  await db.insert(categories).values(categoryRows).onConflictDoNothing();
-  console.log(`seeded ${categoryRows.length} categories`);
+  // 2. Categories & Services — full taxonomy mirror (single source of truth).
+  // 25 top-level categories + 100 subcategory rows (parent_id = category) +
+  // 901 service rows (category_id = subcategory slug, id = svc_<slug>).
+  const { categoryRows, serviceRows } = buildTaxonomySeedRows();
+  // Upsert (not do-nothing): the DB is a pure mirror of taxonomy.ts — any row
+  // whose mapping changed (e.g. legacy services pointing at top-level
+  // categories instead of their subcategory) must be corrected on re-seed.
+  await db
+    .insert(categories)
+    .values(categoryRows)
+    .onConflictDoUpdate({
+      target: categories.id,
+      set: {
+        name: sql`excluded.name`,
+        slug: sql`excluded.slug`,
+        icon: sql`excluded.icon`,
+        parentId: sql`excluded.parent_id`,
+        sortOrder: sql`excluded.sort_order`,
+      },
+    });
+  console.log(`seeded ${categoryRows.length} categories (${CATEGORIES.length} top + ${categoryRows.length - CATEGORIES.length} subcategory hierarchy)`);
 
-  const serviceRows = [
-    { id: "svc_ac_repair", categoryId: "facilities", name: "تعمیر کولر گازی", slug: "ac-repair" },
-    { id: "svc_home_cleaning", categoryId: "cleaning", name: "نظافت منزل", slug: "home-cleaning" },
-    { id: "svc_mobile_repair", categoryId: "digital", name: "تعمیر موبایل", slug: "mobile-repair" },
-  ];
-  await db.insert(services).values(serviceRows).onConflictDoNothing();
+  await db
+    .insert(services)
+    .values(serviceRows)
+    .onConflictDoUpdate({
+      target: services.id,
+      set: {
+        categoryId: sql`excluded.category_id`,
+        name: sql`excluded.name`,
+        slug: sql`excluded.slug`,
+        sortOrder: sql`excluded.sort_order`,
+      },
+    });
   console.log(`seeded ${serviceRows.length} services`);
 
   // 3. Users — 5 test accounts
@@ -166,6 +190,98 @@ async function main() {
         });
       console.log(`seeded ${specRows.length} specialist profiles`);
     }
+
+    // 3b. Curated seed specialists (P3 seed parity)
+    // The specialists that used to live in the in-memory registry are loaded
+    // into PostgreSQL so search/sitemap keep showing them after the DB-first
+    // cutover. Verified+active records map to `approved` (visible publicly);
+    // the intentionally-unverified record maps to `pending` (hidden).
+    const curated = buildSpecialistSeedRows();
+    if (curated.profiles.length > 0) {
+      await db.insert(users).values(curated.users).onConflictDoNothing();
+      await db
+        .insert(specialistProfiles)
+        .values(curated.profiles as any)
+        .onConflictDoUpdate({
+          target: specialistProfiles.id,
+          set: {
+            bio: sql`excluded.bio`,
+            experienceYears: sql`excluded.experience_years`,
+            skills: sql`excluded.skills`,
+            verificationStatus: sql`excluded.verification_status`,
+            isAvailable: sql`excluded.is_available`,
+            rating: sql`excluded.rating`,
+            totalReviews: sql`excluded.total_reviews`,
+            completedJobs: sql`excluded.completed_jobs`,
+            responseTimeMinutes: sql`excluded.response_time_minutes`,
+            provinceId: sql`excluded.province_id`,
+            cityId: sql`excluded.city_id`,
+            minProjectPrice: sql`excluded.min_project_price`,
+          },
+        });
+      console.log(`seeded ${curated.profiles.length} curated specialist profiles (P3 parity)`);
+
+      // Curated specialists' declared expertise → specialist_services rows so
+      // the marketplace category/subcategory/specialty filters match them
+      // (taxonomy slugs resolved to canonical svc_ ids — one source of truth).
+      if (curated.specialistServices.length > 0) {
+        await db.insert(specialistServices).values(curated.specialistServices).onConflictDoNothing();
+        console.log(`seeded ${curated.specialistServices.length} specialist_services rows for curated specialists`);
+      }
+    }
+
+    // Dev verified specialist → real taxonomy services so marketplace
+    // filters (facilities cooling/heating) show the demo specialist.
+    if (verifiedSpec) {
+      const devServices = ["ac-repair", "ac-install", "ac-gas-charge", "evap-cooler", "package-repair", "water-heater"]
+        .filter((slug) => SPECIALTY_BY_SLUG.has(slug))
+        .map((slug) => ({ specialistId: "spc_verified_dev", serviceId: serviceIdFromSlug(slug) }));
+      if (devServices.length > 0) {
+        await db.insert(specialistServices).values(devServices).onConflictDoNothing();
+        console.log(`seeded ${devServices.length} specialist_services rows for dev verified specialist`);
+      }
+    }
+
+    // ── Service qualifications (deterministic refinement) ─────────────────
+    // Migration 0031 backfills every pre-existing claim as
+    // review_required/legacy — the honest "insufficient data" state. The seed
+    // refines ONLY what the shared engine proves:
+    //   legacy + identity-approved + LOW risk → approved (path auto)
+    // MEDIUM/HIGH stay review_required until admin review; CRITICAL without an
+    // approved license stays review_required («نیاز به مجوز»). There is NEVER
+    // a random approve/reject.
+    const profileRows = await db
+      .select({ id: specialistProfiles.id, verificationStatus: specialistProfiles.verificationStatus })
+      .from(specialistProfiles);
+    const profileStatusById = new Map(profileRows.map((p) => [p.id, p.verificationStatus]));
+
+    const claimRows = await db
+      .select({ specialistId: specialistServices.specialistId, serviceId: specialistServices.serviceId })
+      .from(specialistServices);
+
+    for (const claim of claimRows) {
+      await ensureQualificationRows(db, {
+        specialistId: claim.specialistId,
+        identityApproved: isIdentityApproved(profileStatusById.get(claim.specialistId)),
+        serviceIds: [claim.serviceId],
+      });
+    }
+
+    const qualificationRows = await db.select().from(specialistServiceQualifications);
+    let autoApproved = 0;
+    for (const q of qualificationRows) {
+      const risk = getServiceRiskProfile(slugFromServiceId(q.serviceId));
+      if (!risk || risk.risk !== "LOW") continue;
+      if (!isIdentityApproved(profileStatusById.get(q.specialistId))) continue;
+      if (q.status === "review_required" || q.status === "pending") {
+        await db
+          .update(specialistServiceQualifications)
+          .set({ status: "approved", path: "auto", updatedAt: new Date() })
+          .where(eq(specialistServiceQualifications.id, q.id));
+        autoApproved++;
+      }
+    }
+    console.log(`seeded service qualifications: ${autoApproved} LOW+identity auto-approved, rest review_required/pending`);
 
     // 4. Demo requests
     const customerUserId = customerAccount?.id || "usr_customer_dev";

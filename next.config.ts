@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { withSentryConfig } from "@sentry/nextjs";
 
 const isProduction = process.env.NODE_ENV === "production";
 
@@ -22,13 +23,18 @@ const isProduction = process.env.NODE_ENV === "production";
 // static.cloudflareinsights.com and reports telemetry back to
 // cloudflareinsights.com. Both origins are allowlisted here (script-src for
 // the beacon, connect-src for its sendBeacon payload).
+//
+// Sentry (P5): the browser SDK reports errors by POSTing to
+// https://*.ingest.sentry.io — allowlisted in connect-src only (narrow,
+// same pattern as the Insights allowlist; no unsafe-*, nothing else
+// broadened). The DSN endpoint is scrubbed of PII client-side before send.
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com${isProduction ? "" : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self' https://cloudflareinsights.com https://static.cloudflareinsights.com",
+  "connect-src 'self' https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.ingest.sentry.io",
   "frame-src 'self' https://app.netlify.com",
   "media-src 'self'",
   "object-src 'none'",
@@ -94,4 +100,13 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default withSentryConfig(nextConfig, {
+  // Source-map upload only happens when SENTRY_AUTH_TOKEN (+ org/project) are
+  // present — e.g. in CI with the secrets configured. Without a token the
+  // plugin skips upload silently (`silent: true`), so local builds and
+  // deploys without Sentry secrets are unaffected.
+  org: process.env.SENTRY_ORG,
+  project: process.env.SENTRY_PROJECT,
+  silent: true,
+  telemetry: false,
+});

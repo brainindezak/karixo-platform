@@ -30,7 +30,9 @@ export interface SessionUser {
   role: string;
 }
 
-function hashToken(token: string): string {
+/** SHA-256 digest of a session token (P10 session list uses it to tag the
+ *  current device without ever exposing tokens). */
+export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 

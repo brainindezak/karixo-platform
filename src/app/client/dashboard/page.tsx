@@ -1,6 +1,5 @@
 "use client";
 
-import { useState, useEffect } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -22,104 +21,36 @@ import { AppPage } from "@/components/layout/AppPage";
 import { RequestCard } from "@/components/marketplace/RequestCard";
 import { SpecialistCard } from "@/components/marketplace/SpecialistCard";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
-import { authHeaders } from "@/components/auth/session";
 import { playClickTick } from "@/core/sound/soundEngine";
+import { useRequestsQuery } from "@/core/hooks/queries/requests";
+import { useConversationsQuery } from "@/core/hooks/queries/chat";
+import { useTopSpecialistsQuery } from "@/core/hooks/queries/dashboard";
 import {
   getCustomerRequestNextAction,
   isCustomerRequestOpen,
 } from "@/core/client/customerRequestNextAction";
 
-interface Request {
-  id: string;
-  title: string;
-  description: string;
-  categoryName: string;
-  status: string;
-  offerCount: number;
-  isUrgent: boolean;
-  createdAt: string;
-  budgetMin: number;
-  budgetMax: number;
-  selectedSpecialistId?: string;
-}
-
-interface Specialist {
-  id: string;
-  name: string;
-  rating: number | null;
-  completedJobs: number;
-  trustScore: number;
-  skills: string[];
-  bio: string | null;
-}
-
-interface Conversation {
-  id: string;
-  participantName: string;
-  lastMessagePreview: string | null;
-  lastMessageAt: string | null;
-  unreadCount: number;
-}
-
 export default function ClientDashboard() {
   const session = useCurrentUser();
-  const [requests, setRequests] = useState<Request[]>([]);
-  const [specialists, setSpecialists] = useState<Specialist[]>([]);
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [specialistsLoading, setSpecialistsLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
+  const role = session.user?.role || "client";
+
+  // P6: dashboard widgets are TanStack server state (30 s cache) — requests,
+  // top specialists and recent conversations reuse the same keys as the
+  // requests / chat pages, so navigating between them never refetches.
+  const requestsQuery = useRequestsQuery(role);
+  const specialistsQuery = useTopSpecialistsQuery();
+  const conversationsQuery = useConversationsQuery();
+
+  const requests = requestsQuery.data ?? [];
+  const specialists = specialistsQuery.data ?? [];
+  const conversations = (conversationsQuery.data ?? []).slice(0, 4);
+  const loading = requestsQuery.isPending;
+  const loadError = requestsQuery.isError;
+  const specialistsLoading = specialistsQuery.isPending;
 
   const loadRequests = () => {
-    setLoadError(false);
-    setLoading(true);
-    fetch("/api/requests", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.success) setRequests(data.data.requests);
-        else setLoadError(true);
-      })
-      .catch(() => setLoadError(true))
-      .finally(() => setLoading(false));
+    void requestsQuery.refetch();
   };
-
-  useEffect(() => {
-    let active = true;
-    fetch("/api/requests", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return;
-        if (data.success) setRequests(data.data.requests);
-        else setLoadError(true);
-      })
-      .catch(() => {
-        if (active) setLoadError(true);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    fetch("/api/explore/specialists?sort=rating")
-      .then((r) => r.json())
-      .then((d) => {
-        if (active && d.success) setSpecialists(d.data.items);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setSpecialistsLoading(false);
-      });
-
-    fetch("/api/chat/conversations", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d) => {
-        if (active && d.success) setConversations(d.data.slice(0, 4));
-      })
-      .catch(() => undefined);
-
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const openRequests = requests.filter((r) => isCustomerRequestOpen(r.status));
   const attentionItems = openRequests

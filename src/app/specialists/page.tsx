@@ -20,7 +20,7 @@ import { CardSkeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FavoriteButton } from "@/components/ui/FavoriteButton";
 import { SpecialistCard } from "@/components/marketplace/SpecialistCard";
-import { CATEGORIES, getSubcategoriesByCategory } from "@/db/taxonomy";
+import { CATEGORIES, getSubcategoriesByCategory, getSubcategorySpecialties } from "@/db/taxonomy";
 import { PROVINCES, getCitiesByProvince } from "@/db/geography";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 
@@ -137,7 +137,7 @@ function SpecialistsContent() {
       ? cat.subcategories.filter((s) => s.slug === subcategory)
       : cat.subcategories;
     return subs.flatMap((sub) =>
-      sub.specialties.map((s) => ({ id: s.slug, label: s.name, sublabel: sub.name }))
+      getSubcategorySpecialties(sub).map((s) => ({ id: s.slug, label: s.name, sublabel: sub.name }))
     );
   }, [category, subcategory]);
 

@@ -27,7 +27,7 @@ export function SectionHeader({
         {href && (
           <Link
             href={href as never}
-            className="text-xs font-bold text-accent transition-colors hover:text-accent-hover"
+            className="text-xs font-bold text-accent-bright transition-colors hover:text-accent-bright/80"
           >
             {hrefLabel}
           </Link>

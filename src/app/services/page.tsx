@@ -15,7 +15,7 @@ import {
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/Badge";
-import { CATEGORIES, ALL_SPECIALTIES } from "@/db/taxonomy";
+import { CATEGORIES, ALL_SPECIALTIES, getSubcategorySpecialties } from "@/db/taxonomy";
 import { playClickTick } from "@/core/sound/soundEngine";
 
 export default function ServicesListPage() {
@@ -35,7 +35,7 @@ export default function ServicesListPage() {
       const matchSub = cat.subcategories.some(
         (sub) =>
           sub.name.toLowerCase().includes(q) ||
-          sub.specialties.some(
+          getSubcategorySpecialties(sub).some(
             (sp) =>
               sp.name.toLowerCase().includes(q) ||
               (sp.keywords || []).some((k) => k.toLowerCase().includes(q))
@@ -172,7 +172,7 @@ export default function ServicesListPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {filteredCategories.map((cat) => {
-              const allSpecialtiesInCat = cat.subcategories.flatMap((sub) => sub.specialties);
+              const allSpecialtiesInCat = cat.subcategories.flatMap((sub) => getSubcategorySpecialties(sub));
               return (
                 <div
                   key={cat.slug}
@@ -214,10 +214,10 @@ export default function ServicesListPage() {
                         <div key={sub.slug} className="rounded-2xl border border-border bg-surface-muted p-3.5">
                           <div className="mb-2 flex items-center justify-between text-xs font-bold text-text-secondary">
                             <span>{sub.name}</span>
-                            <span className="text-[10px] text-text-muted">{sub.specialties.length} تخصص</span>
+                            <span className="text-[10px] text-text-muted">{getSubcategorySpecialties(sub).length} تخصص</span>
                           </div>
                           <div className="flex flex-wrap gap-1.5">
-                            {sub.specialties.slice(0, 6).map((sp) => (
+                            {getSubcategorySpecialties(sub).slice(0, 6).map((sp) => (
                               <Link
                                 key={sp.slug}
                                 href={`/client/create-request?category=${cat.slug}&subcategory=${sub.slug}&service=${encodeURIComponent(sp.name)}`}
@@ -228,12 +228,12 @@ export default function ServicesListPage() {
                                 {sp.name}
                               </Link>
                             ))}
-                            {sub.specialties.length > 6 && (
+                            {getSubcategorySpecialties(sub).length > 6 && (
                               <Link
                                 href={`/services/${cat.slug}`}
                                 className="rounded-lg bg-surface px-2 py-1 text-[10px] text-accent transition-colors hover:text-accent-hover"
                               >
-                                +{sub.specialties.length - 6} مورد دیگر
+                                +{getSubcategorySpecialties(sub).length - 6} مورد دیگر
                               </Link>
                             )}
                           </div>

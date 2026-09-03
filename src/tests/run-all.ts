@@ -1,5 +1,5 @@
 // ─── KARIXO COMPREHENSIVE TEST SUITE RUNNER ─────────────────────────────────
-// Executes all 9 core test suites in sequence and prints an executive report.
+// Executes all core test suites in sequence and prints an executive report.
 
 import { spawnSync } from "child_process";
 import { join } from "path";
@@ -30,6 +30,21 @@ const suites = [
   { name: "21. Customer Dashboard Journey", file: "src/tests/customer-dashboard.test.ts" },
   { name: "22. Production Mock Payment Fail-Closed", file: "src/tests/production-mock-payment.test.ts" },
   { name: "23. Production Hardening (OTP / files / IDOR / sessions)", file: "src/tests/production-hardening.test.ts" },
+  { name: "24. Scheduled Jobs (auto-release / orchestrator / worker auth)", file: "src/tests/scheduled-jobs.test.ts" },
+  { name: "25. Search Consistency (DB-first search / sitemap / seed parity)", file: "src/tests/search-consistency.test.ts" },
+  { name: "26. Observability (Sentry PII scrub / logger / error handler)", file: "src/tests/observability.test.ts" },
+  { name: "27. Realtime (Supabase JWT mint/verify / channel mapping / RLS)", file: "src/tests/realtime.test.ts" },
+  { name: "28. Query Keys (TanStack contract / optimistic rollback / money safety)", file: "src/tests/query-keys.test.ts" },
+  { name: "29. UI Accessibility Contract (Radix swaps / shims / geometry)", file: "src/tests/ui-a11y.test.ts" },
+  { name: "30. Booking Timezone (zoned min-advance / DST / calendar math / leases)", file: "src/tests/booking-timezone.test.ts" },
+  { name: "31. Slot Reservations (lease renew / contention / consume / purge)", file: "src/tests/slot-reservation.test.ts" },
+  { name: "32. RBAC Drift (matrix ↔ DB mirror / sync invariant)", file: "src/tests/rbac-drift.test.ts" },
+  { name: "33. Recovery Codes (HMAC storage / single-use claim / login)", file: "src/tests/recovery-codes.test.ts" },
+  { name: "34. Staff TOTP (RFC 6238 vectors / encrypted secret / fail-closed gate)", file: "src/tests/totp.test.ts" },
+  { name: "35. Session Management (list / revoke / ownership / self-revoke guard)", file: "src/tests/session-management.test.ts" },
+  { name: "36. Dispute Workflow (ticket→case promotion / escrow hold / auth)", file: "src/tests/dispute-workflow.test.ts" },
+  { name: "37. Taxonomy Integrity (SSOT invariants / 4th-level groups / search / DB parity)", file: "src/tests/taxonomy-integrity.test.ts" },
+  { name: "38. Verification & Service Qualification (risk engine / 10 scenarios / forgery / migration / marketplace)", file: "src/tests/verification-qualification.test.ts" },
 ];
 
 console.log("\n=======================================================");

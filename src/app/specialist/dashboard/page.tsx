@@ -1,6 +1,5 @@
 "use client";
 
-import { useState, useEffect } from "react";
 import Link from "next/link";
 import {
   Briefcase,
@@ -24,72 +23,24 @@ import { SectionHeader } from "@/components/ui/SectionHeader";
 import { AppPage } from "@/components/layout/AppPage";
 import { RequestCard } from "@/components/marketplace/RequestCard";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
-import { authHeaders } from "@/components/auth/session";
 import { formatToman } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
-
-interface Summary {
-  id: string;
-  name: string | null;
-  avatarUrl: string | null;
-  isAvailable: boolean;
-  verificationStatus: string;
-  rating: number;
-  totalReviews: number;
-  completedJobs: number;
-  responseTimeMinutes: number | null;
-  trustScore: number;
-  newOpportunities: number;
-  activeOffers: number;
-  activeProjects: number;
-  monthlyEarnings: number;
-  availableBalance: number;
-  profileCompletionScore: number;
-}
-
-interface Opportunity {
-  id: string;
-  title: string;
-  description: string;
-  categoryName: string;
-  budgetMin: number;
-  budgetMax: number;
-  status: string;
-  offerCount: number;
-  isUrgent: boolean;
-  provinceName?: string;
-  cityName?: string;
-  createdAt: string;
-}
+import { useSpecialistSummaryQuery } from "@/core/hooks/queries/dashboard";
+import { useRequestsQuery } from "@/core/hooks/queries/requests";
 
 export default function SpecialistDashboard() {
   const session = useCurrentUser();
+  const role = session.user?.role || "specialist";
 
-  const [summary, setSummary] = useState<Summary | null>(null);
-  const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
-  const [loading, setLoading] = useState(true);
+  // P6: summary + opportunities are TanStack server state (30 s cache). The
+  // opportunities share the role-scoped ["requests","specialist"] key with
+  // the opportunities pages, so they stay fresh across navigations.
+  const summaryQuery = useSpecialistSummaryQuery();
+  const opportunitiesQuery = useRequestsQuery(role);
 
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const [summaryRes, oppRes] = await Promise.all([
-          fetch("/api/specialists/me/summary", { headers: authHeaders() }).then((r) => r.json()),
-          fetch("/api/requests", { headers: authHeaders() }).then((r) => r.json()),
-        ]);
-        if (!active) return;
-        if (summaryRes.success) setSummary(summaryRes.data);
-        if (oppRes.success) setOpportunities(oppRes.data.requests || []);
-      } catch {
-        /* silent */
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, []);
+  const summary = summaryQuery.data ?? null;
+  const opportunities = opportunitiesQuery.data ?? [];
+  const loading = summaryQuery.isPending;
 
   const isVerified = summary?.verificationStatus === "approved";
   const firstName = summary?.name?.split(" ")[0] || session.user?.firstName || "متخصص";

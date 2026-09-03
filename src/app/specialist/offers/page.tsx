@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -26,8 +26,8 @@ import { showToast } from "@/components/ui/Toast";
 import { AppPage } from "@/components/layout/AppPage";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
-import { authHeaders } from "@/components/auth/session";
 import { playClickTick } from "@/core/sound/soundEngine";
+import { useOffersQuery, useCancelOfferMutation } from "@/core/hooks/queries/offers";
 
 interface Offer {
   id: string;
@@ -56,38 +56,17 @@ const statusMap: Record<string, { label: string; variant: StatusVariant; icon: R
 
 export default function SpecialistOffersPage() {
   const searchParams = useSearchParams();
-  const [offers, setOffers] = useState<Offer[]>([]);
-  const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState(searchParams.get("tab") || "all");
   const [cancelTarget, setCancelTarget] = useState<Offer | null>(null);
-  const [cancelling, setCancelling] = useState(false);
 
-  const loadOffers = () => {
-    setLoading(true);
-    fetch("/api/offers", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) setOffers(d.data.offers || []);
-      })
-      .catch(() => undefined)
-      .finally(() => setLoading(false));
-  };
+  // P6: offers are TanStack server state; cancelling invalidates the shared
+  // ["offers"] cache so the tab counts + totals refresh from server truth.
+  const offersQuery = useOffersQuery();
+  const cancelMutation = useCancelOfferMutation();
 
-  useEffect(() => {
-    let active = true;
-    fetch("/api/offers", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d) => {
-        if (active && d.success) setOffers(d.data.offers || []);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const offers = offersQuery.data ?? [];
+  const loading = offersQuery.isPending;
+  const cancelling = cancelMutation.isPending;
 
   const filtered = activeTab === "all" ? offers : offers.filter((o) => o.status === activeTab);
 
@@ -95,28 +74,18 @@ export default function SpecialistOffersPage() {
     .filter((o) => o.status === "accepted")
     .reduce((sum, o) => sum + Number(o.price || 0), 0);
 
-  const cancelOffer = async () => {
+  const cancelOffer = () => {
     if (!cancelTarget) return;
-    setCancelling(true);
     playClickTick();
-    try {
-      const res = await fetch(`/api/offers/${cancelTarget.id}/cancel`, {
-        method: "POST",
-        headers: authHeaders(),
-      });
-      const data = await res.json();
-      if (res.ok) {
+    cancelMutation.mutate(cancelTarget.id, {
+      onSuccess: () => {
         showToast("success", "پیشنهاد شما پس گرفته شد");
         setCancelTarget(null);
-        loadOffers();
-      } else {
-        showToast("error", data.message || "خطا در لغو پیشنهاد");
-      }
-    } catch {
-      showToast("error", "خطا در ارتباط با سرور");
-    } finally {
-      setCancelling(false);
-    }
+      },
+      onError: (err) => {
+        showToast("error", err instanceof Error ? err.message : "خطا در لغو پیشنهاد");
+      },
+    });
   };
 
   return (

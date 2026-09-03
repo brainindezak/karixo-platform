@@ -14,7 +14,7 @@ import { playClickTick } from "@/core/sound/soundEngine";
 
 interface SearchResult {
   id: string;
-  type: "category" | "service" | "specialist" | "province";
+  type: "category" | "subcategory" | "service" | "specialist" | "province" | "city";
   title: string;
   subtitle?: string;
   icon?: string;
@@ -23,9 +23,11 @@ interface SearchResult {
 
 const typeLabels: Record<SearchResult["type"], string> = {
   category: "دسته‌بندی",
+  subcategory: "زیردسته",
   service: "خدمت",
   specialist: "متخصص",
   province: "استان",
+  city: "شهر",
 };
 
 function SearchContent() {

@@ -47,8 +47,8 @@ export default function RefundRequestPage({ params }: { params: Promise<{ id: st
       showToast("error", "لطفا دلیل بازگشت وجه را انتخاب کنید");
       return;
     }
-    if (!description.trim() || description.length < 15) {
-      showToast("error", "توضیحات باید حداقل ۱۵ کاراکتر باشد");
+    if (!description.trim() || description.length < 20) {
+      showToast("error", "توضیحات باید حداقل ۲۰ کاراکتر باشد");
       return;
     }
     setSubmitting(true);
@@ -132,9 +132,9 @@ export default function RefundRequestPage({ params }: { params: Promise<{ id: st
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={4}
-              placeholder="شرح کامل علت درخواست بازگشت وجه (حداقل ۱۵ کاراکتر)..."
+              placeholder="شرح کامل علت درخواست بازگشت وجه (حداقل ۲۰ کاراکتر)..."
               className="w-full resize-none rounded-2xl border border-border bg-surface-muted px-4 py-3 text-sm text-text outline-none placeholder:text-text-faint focus:border-accent"
-            aria-label="شرح کامل علت درخواست بازگشت وجه (حداقل ۱۵ کاراکتر)" />
+            aria-label="شرح کامل علت درخواست بازگشت وجه (حداقل ۲۰ کاراکتر)" />
           </div>
 
           <div className="flex gap-2 pt-2">

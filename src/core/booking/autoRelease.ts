@@ -1,10 +1,22 @@
 // ─── AUTO-RELEASE AFTER SAFETY WINDOW ───────────────────────────────────
 // Checks bookings in waiting_confirmation past autoReleaseAt and auto-confirms.
 // Should be run via cron (e.g. every hour) or via system API.
+//
+// Financial safety (P2 hardening):
+//   - The UPDATE is guarded by the SAME status predicate as the SELECT
+//     (`status = 'waiting_confirmation' AND auto_release_at <= now`), so two
+//     overlapping runs cannot double-release: the second run's UPDATE matches
+//     0 rows because the row is no longer `waiting_confirmation`.
+//   - The bookingEvents audit row is inserted ONLY when the UPDATE actually
+//     flipped a row (checked via RETURNING), so a lost race never produces a
+//     duplicate auto_release event.
+//   - `disputed` rows are never touched (they are not `waiting_confirmation`).
+//   - This service only flips booking status; it never touches ledger, wallet,
+//     escrow, or settlement (settlement stays staff-approved elsewhere).
 
 import { db } from "@/db";
 import { bookings, bookingEvents, systemSettings } from "@/db/schema";
-import { eq, and, lt } from "drizzle-orm";
+import { eq, and, lte, isNotNull } from "drizzle-orm";
 
 export async function autoReleaseExpiredConfirmations(): Promise<{ processed: number; bookings: string[] }> {
   // Get safety window hours from system settings
@@ -18,26 +30,34 @@ export async function autoReleaseExpiredConfirmations(): Promise<{ processed: nu
   } catch {}
 
   const now = new Date();
-  // Find bookings in waiting_confirmation where autoReleaseAt <= now
+  // Find bookings in waiting_confirmation where autoReleaseAt <= now.
+  // The same predicate is re-applied in the UPDATE below (idempotency guard).
   const expired = await db.select().from(bookings)
     .where(and(
       eq(bookings.status, "waiting_confirmation" as any),
-      lt(bookings.autoReleaseAt, now as any)
+      lte(bookings.autoReleaseAt, now as any)
     ));
 
   const processedIds: string[] = [];
 
   for (const booking of expired) {
-    // Check if disputed — if disputed, skip auto-release
-    if (booking.status === "disputed") continue;
-
-    // Auto-release to customer_confirmed
-    await db.update(bookings).set({
+    // Guarded update: only flips rows that are STILL waiting_confirmation with
+    // an outstanding autoReleaseAt. A concurrent/overlapping run that already
+    // released this booking leaves status = customer_confirmed, so this
+    // UPDATE matches 0 rows and no duplicate event is written.
+    const flipped = await db.update(bookings).set({
       status: "customer_confirmed" as any,
       customerConfirmedAt: now,
       autoReleaseAt: null,
       updatedAt: now,
-    }).where(eq(bookings.id, booking.id));
+    }).where(and(
+      eq(bookings.id, booking.id),
+      eq(bookings.status, "waiting_confirmation" as any),
+      isNotNull(bookings.autoReleaseAt),
+      lte(bookings.autoReleaseAt, now as any)
+    )).returning({ id: bookings.id });
+
+    if (flipped.length === 0) continue; // lost the race — another run already released it
 
     await db.insert(bookingEvents).values({
       bookingId: booking.id,

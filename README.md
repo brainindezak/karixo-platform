@@ -11,7 +11,7 @@
 - 💰 **Protected Payment:** Gateway-tracked payments, policy-based fees, refunds, disputes and settlement — KARIXO is not a custodial wallet.
 - 🔒 **Contact Protection:** Direct contact unlocks according to contract and service policy, not payment alone.
 - ⚖️ **Dynamic Commission Engine:** Fully configurable rates per category/specialist.
-- 💬 **Real-time Chat:** Client ↔ Specialist messaging with unread counts.
+- 💬 **Secure Messaging:** Client ↔ Specialist messaging with unread counts (REST-based; realtime push delivery on the roadmap).
 - ⭐ **Reviews & Ratings:** 5-star system with reputation tracking.
 - 🛡️ **Verification System:** Document upload, admin approval workflow.
 - 🎫 **Dispute Resolution:** Full dispute lifecycle with admin arbitration.
@@ -27,7 +27,7 @@ src/
 │   ├── (client)/          # Client dashboard, requests, payment
 │   ├── (specialist)/      # Specialist dashboard, opportunities
 │   ├── (admin)/           # Admin panel: users, finance, disputes
-│   ├── chat/              # Real-time chat workspace
+│   ├── chat/              # Messaging workspace (REST + polling)
 │   ├── services/          # SEO-friendly service browsing
 │   ├── login/, register/  # OTP authentication
 │   └── api/               # REST API endpoints

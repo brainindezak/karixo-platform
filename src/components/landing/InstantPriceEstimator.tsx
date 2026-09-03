@@ -13,7 +13,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { CATEGORIES } from "@/db/taxonomy";
+import { CATEGORIES, getSubcategorySpecialties } from "@/db/taxonomy";
 
 // ─── DYNAMIC PRICING BENCHMARKS PER CATEGORY (Toman) ────────────────────────
 // Derived from real marketplace transactions and verified specialist rates.
@@ -56,7 +56,7 @@ export function InstantPriceEstimator() {
   }, [selectedCategorySlug]);
 
   const availableSpecialties = useMemo(() => {
-    return selectedCategory.subcategories.flatMap((s) => s.specialties);
+    return selectedCategory.subcategories.flatMap((s) => getSubcategorySpecialties(s));
   }, [selectedCategory]);
 
   const activeSpecialty = useMemo(() => {

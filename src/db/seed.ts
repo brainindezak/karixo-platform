@@ -5,7 +5,7 @@
 // the project migrates to the richer structures. No data is duplicated here.
 
 import { PROVINCES, ALL_CITIES } from "./geography";
-import { CATEGORIES, getCategorySearchTerms } from "./taxonomy";
+import { CATEGORIES, getCategorySearchTerms, getSubcategorySpecialties } from "./taxonomy";
 
 export const SEED_PROVINCES = PROVINCES.map((province, index) => ({
   name: province.name,
@@ -35,7 +35,7 @@ export const SEED_CATEGORIES = CATEGORIES.map((category) => ({
   icon: category.icon,
   keywords: getCategorySearchTerms(category),
   services: category.subcategories.flatMap((sub) =>
-    sub.specialties.map((specialty) => specialty.name)
+    getSubcategorySpecialties(sub).map((specialty) => specialty.name)
   ),
 }));
 

@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { HighlightMatch } from "@/components/ui/HighlightMatch";
 import { matchesQuery } from "@/core/utils/persianSearch";
-import { CATEGORIES } from "@/db/taxonomy";
+import { CATEGORIES, ALL_SPECIALTIES, getSubcategorySpecialties } from "@/db/taxonomy";
+import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 import { playClickTick } from "@/core/sound/soundEngine";
 
 export default function AdminServicesPage() {
@@ -16,8 +17,12 @@ export default function AdminServicesPage() {
   const [search, setSearch] = useState("");
 
   const category = CATEGORIES.find((c) => c.slug === activeCategorySlug) || CATEGORIES[0];
-  const allSpecialties = category.subcategories.flatMap((sub) => sub.specialties);
+  // Flat specialties carry the 4th-level group name (serviceName) when the
+  // specialty lives under a service group — via the taxonomy map (single
+  // source of truth), not a parallel hardcoded list.
+  const allSpecialties = ALL_SPECIALTIES.filter((s) => s.categorySlug === category.slug);
   const filtered = allSpecialties.filter((s) => matchesQuery(s.name, search));
+  const specialtyMeta = (slug: string) => SPECIALTY_BY_SLUG.get(slug);
 
   return (
     <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
@@ -42,7 +47,7 @@ export default function AdminServicesPage() {
         <aside className="lg:col-span-1">
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-3 space-y-1 sticky top-24 max-h-[calc(100vh-120px)] overflow-y-auto">
             {CATEGORIES.map((cat) => {
-              const specCount = cat.subcategories.reduce((sum, s) => sum + s.specialties.length, 0);
+              const specCount = cat.subcategories.reduce((sum, s) => sum + getSubcategorySpecialties(s).length, 0);
               const isActive = activeCategorySlug === cat.slug;
               return (
                 <button
@@ -110,7 +115,16 @@ export default function AdminServicesPage() {
                     <div className="font-bold text-xs text-white">
                       <HighlightMatch text={specialty.name} query={search} />
                     </div>
-                    <div className="text-[10px] text-zinc-500 mt-0.5" dir="ltr">{specialty.slug}</div>
+                    <div className="text-[10px] text-zinc-500 mt-0.5 flex items-center gap-1.5" dir="ltr">
+                      <span>{specialty.slug}</span>
+                      {(() => {
+                        const meta = specialtyMeta(specialty.slug);
+                        const serviceName = meta?.serviceName;
+                        return serviceName ? (
+                          <span className="text-amber-400/80" dir="rtl">({serviceName})</span>
+                        ) : null;
+                      })()}
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">

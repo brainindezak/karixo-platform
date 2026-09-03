@@ -20,7 +20,7 @@ import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/Badge";
 import { db } from "@/db";
 import { requests, cities, specialistProfiles, users } from "@/db/schema";
-import { CATEGORIES } from "@/db/taxonomy";
+import { CATEGORIES, getSubcategorySpecialties } from "@/db/taxonomy";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
@@ -38,7 +38,7 @@ export async function generateMetadata({
   const category = CATEGORIES.find((c) => c.slug === slug);
   if (!category) return { title: "دسته یافت نشد | کاریکسو", robots: { index: false, follow: false } };
 
-  const allSpecialties = category.subcategories.flatMap((s) => s.specialties);
+  const allSpecialties = category.subcategories.flatMap((s) => getSubcategorySpecialties(s));
   const sampleSpecialties = allSpecialties.slice(0, 6).map((s) => s.name).join("، ");
   const title = `خدمات ${category.name} | سفارش آنلاین با پرداخت محافظت‌شده کاریکسو`;
   const description = `لیست کامل خدمات ${category.name} در کاریکسو شامل ${sampleSpecialties} و ${allSpecialties.length} خدمت تخصصی دیگر با قرارداد شفاف، پرداخت قابل پیگیری و متخصصین تایید شده در سراسر کشور.`;
@@ -78,7 +78,7 @@ export default async function ServiceCategoryPage({
   const category = CATEGORIES.find((c) => c.slug === slug);
   if (!category) notFound();
 
-  const allSpecialties = category.subcategories.flatMap((s) => s.specialties);
+  const allSpecialties = category.subcategories.flatMap((s) => getSubcategorySpecialties(s));
 
   let relatedRequestRows: Array<{
     id: string;
@@ -229,58 +229,109 @@ export default async function ServiceCategoryPage({
           </div>
 
           <div className="space-y-6">
-            {category.subcategories.map((sub) => (
-              <div
-                key={sub.slug}
-                className="bg-zinc-900/50 border border-zinc-800/80 rounded-3xl p-6 transition-all hover:border-zinc-700"
-              >
-                <div className="flex items-center justify-between mb-4 pb-3 border-b border-zinc-800/60">
-                  <div>
-                    <h3 className="font-bold text-base text-white">{sub.name}</h3>
-                    {sub.keywords && sub.keywords.length > 0 && (
-                      <p className="text-[11px] text-zinc-400 mt-0.5">
-                        کلمات مرتبط: {sub.keywords.slice(0, 4).join("، ")}
-                      </p>
-                    )}
+            {category.subcategories.map((sub) => {
+              const subSpecialties = getSubcategorySpecialties(sub);
+              const groups = sub.services ?? [];
+              return (
+                <div
+                  key={sub.slug}
+                  id={sub.slug}
+                  className="bg-zinc-900/50 border border-zinc-800/80 rounded-3xl p-6 transition-all hover:border-zinc-700 scroll-mt-24"
+                >
+                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-zinc-800/60">
+                    <div>
+                      <h3 className="font-bold text-base text-white">{sub.name}</h3>
+                      {sub.keywords && sub.keywords.length > 0 && (
+                        <p className="text-[11px] text-zinc-400 mt-0.5">
+                          کلمات مرتبط: {sub.keywords.slice(0, 4).join("، ")}
+                        </p>
+                      )}
+                    </div>
+                    <span className="text-xs font-medium text-blue-400 bg-blue-500/10 px-3 py-1 rounded-xl border border-blue-500/20">
+                      {subSpecialties.length} تخصص
+                    </span>
                   </div>
-                  <span className="text-xs font-medium text-blue-400 bg-blue-500/10 px-3 py-1 rounded-xl border border-blue-500/20">
-                    {sub.specialties.length} تخصص
-                  </span>
-                </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {sub.specialties.map((sp) => (
-                    <Link
-                      key={sp.slug}
-                      href={`/client/create-request?category=${category.slug}&subcategory=${sub.slug}&service=${encodeURIComponent(sp.name)}`}
-                      className="bg-zinc-950/70 border border-zinc-800/80 hover:border-blue-500/50 hover:bg-zinc-900/90 rounded-2xl p-4 transition-all group flex flex-col justify-between"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                          <h4 className="font-bold text-sm text-zinc-200 group-hover:text-blue-400 transition-colors">
-                            {sp.name}
-                          </h4>
-                          <ChevronLeft size={14} className="text-zinc-500 group-hover:text-blue-400 transition-colors" />
+                  {groups.length > 0 ? (
+                    <div className="space-y-5">
+                      {groups.map((group) => (
+                        <div key={group.slug}>
+                          <div className="flex items-center gap-2 mb-3">
+                            <span className="text-xs font-bold text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20">
+                              {group.name}
+                            </span>
+                            <span className="text-[10px] text-zinc-500">{group.specialties.length} خدمت</span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            {group.specialties.map((sp) => (
+                              <Link
+                                key={sp.slug}
+                                href={`/client/create-request?category=${category.slug}&subcategory=${sub.slug}&service=${encodeURIComponent(sp.name)}`}
+                                className="bg-zinc-950/70 border border-zinc-800/80 hover:border-blue-500/50 hover:bg-zinc-900/90 rounded-2xl p-4 transition-all group flex flex-col justify-between"
+                              >
+                                <div>
+                                  <div className="flex items-center justify-between mb-1.5">
+                                    <h4 className="font-bold text-sm text-zinc-200 group-hover:text-blue-400 transition-colors">
+                                      {sp.name}
+                                    </h4>
+                                    <ChevronLeft size={14} className="text-zinc-500 group-hover:text-blue-400 transition-colors" />
+                                  </div>
+                                  {sp.keywords && sp.keywords.length > 0 && (
+                                    <p className="text-[10px] text-zinc-400 line-clamp-1">
+                                      {sp.keywords.slice(0, 3).join(" • ")}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="mt-3 pt-2.5 border-t border-zinc-900 flex items-center justify-between text-[11px]">
+                                  <span className="text-emerald-400 flex items-center gap-1">
+                                    <CheckCircle2 size={12} />
+                                    پرداخت محافظت‌شده
+                                  </span>
+                                  <span className="text-blue-400 font-bold group-hover:underline">سفارش آنی</span>
+                                </div>
+                              </Link>
+                            ))}
+                          </div>
                         </div>
-                        {sp.keywords && sp.keywords.length > 0 && (
-                          <p className="text-[10px] text-zinc-400 line-clamp-1">
-                            {sp.keywords.slice(0, 3).join(" • ")}
-                          </p>
-                        )}
-                      </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {subSpecialties.map((sp) => (
+                        <Link
+                          key={sp.slug}
+                          href={`/client/create-request?category=${category.slug}&subcategory=${sub.slug}&service=${encodeURIComponent(sp.name)}`}
+                          className="bg-zinc-950/70 border border-zinc-800/80 hover:border-blue-500/50 hover:bg-zinc-900/90 rounded-2xl p-4 transition-all group flex flex-col justify-between"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <h4 className="font-bold text-sm text-zinc-200 group-hover:text-blue-400 transition-colors">
+                                {sp.name}
+                              </h4>
+                              <ChevronLeft size={14} className="text-zinc-500 group-hover:text-blue-400 transition-colors" />
+                            </div>
+                            {sp.keywords && sp.keywords.length > 0 && (
+                              <p className="text-[10px] text-zinc-400 line-clamp-1">
+                                {sp.keywords.slice(0, 3).join(" • ")}
+                              </p>
+                            )}
+                          </div>
 
-                      <div className="mt-3 pt-2.5 border-t border-zinc-900 flex items-center justify-between text-[11px]">
-                        <span className="text-emerald-400 flex items-center gap-1">
-                          <CheckCircle2 size={12} />
-                          پرداخت محافظت‌شده
-                        </span>
-                        <span className="text-blue-400 font-bold group-hover:underline">سفارش آنی</span>
-                      </div>
-                    </Link>
-                  ))}
+                          <div className="mt-3 pt-2.5 border-t border-zinc-900 flex items-center justify-between text-[11px]">
+                            <span className="text-emerald-400 flex items-center gap-1">
+                              <CheckCircle2 size={12} />
+                              پرداخت محافظت‌شده
+                            </span>
+                            <span className="text-blue-400 font-bold group-hover:underline">سفارش آنی</span>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 

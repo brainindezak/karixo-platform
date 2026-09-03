@@ -15,6 +15,9 @@ import {
   toCapabilityView,
 } from "@/core/specialist/deliveryCapabilities";
 import { DEFAULT_PAYMENT_POLICY } from "@/core/finance/paymentPolicy";
+import { serviceIdFromSlug } from "@/db/taxonomy";
+import { ensureQualificationRows } from "@/core/trust/qualification-db";
+import { isIdentityApproved } from "@/core/trust/qualification";
 
 function serializeConfig(
   row: typeof serviceBookingConfigs.$inferSelect,
@@ -149,15 +152,28 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "بدنه نامعتبر است" }, { status: 400 });
   }
 
-  const serviceId = String(body.serviceId ?? "").trim();
-  if (!serviceId) {
+  // Accept taxonomy slug OR canonical svc_ id (same contract as /api/requests)
+  // — always resolve to the canonical service row id.
+  const requestedServiceId = String(body.serviceId ?? "").trim();
+  if (!requestedServiceId) {
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "شناسه خدمت الزامی است" }, { status: 400 });
   }
+  const canonicalServiceId = serviceIdFromSlug(requestedServiceId);
 
-  const [service] = await db.select().from(services).where(eq(services.id, serviceId)).limit(1);
+  const [service] = await db
+    .select()
+    .from(services)
+    .where(
+      eq(
+        services.id,
+        canonicalServiceId === requestedServiceId ? requestedServiceId : canonicalServiceId
+      )
+    )
+    .limit(1);
   if (!service || !service.isActive) {
     return NextResponse.json({ error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" }, { status: 404 });
   }
+  const serviceId = service.id;
 
   let parsed;
   try {
@@ -203,6 +219,14 @@ export async function POST(req: NextRequest) {
       isActive: parsed.isActive,
     })
     .onConflictDoNothing();
+
+  // Every claimed service gets a deterministic qualification row via the
+  // shared engine — never a client-supplied status.
+  await ensureQualificationRows(db, {
+    specialistId: staff.profile.id,
+    identityApproved: isIdentityApproved(staff.profile.verificationStatus),
+    serviceIds: [serviceId],
+  });
 
   const [existing] = await db
     .select()

@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { Heart } from "lucide-react";
 import { showToast } from "@/components/ui/Toast";
+import { useFavoritesQuery, useFavoriteMutation } from "@/core/hooks/queries/favorites";
 
 interface FavoriteButtonProps {
   specialistId: string;
@@ -11,57 +11,35 @@ interface FavoriteButtonProps {
 }
 
 export function FavoriteButton({ specialistId, variant = "icon", className = "" }: FavoriteButtonProps) {
-  const [saved, setSaved] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [ready, setReady] = useState(false);
+  // P6: favorites are TanStack server state. `saved` is derived from the
+  // shared ["favorites"] cache; the toggle mutation flips that cache
+  // optimistically and rolls it back on failure (UI-only optimistic — a
+  // favorite is not money). The favorites page and every card stay in sync
+  // automatically.
+  const favoritesQuery = useFavoritesQuery();
+  const favoriteMutation = useFavoriteMutation();
 
-  useEffect(() => {
-    let active = true;
-    fetch("/api/favorites")
-      .then((r) => r.json())
-      .then((d) => {
-        if (!active || !d?.success) return;
-        setSaved((d.data.specialistIds as string[]).includes(specialistId));
-      })
-      .catch(() => undefined)
-      .finally(() => active && setReady(true));
+  const ready = !favoritesQuery.isPending;
+  const saved = favoritesQuery.data?.includes(specialistId) ?? false;
+  const loading = favoriteMutation.isPending;
 
-    return () => {
-      active = false;
-    };
-  }, [specialistId]);
-
-  const toggle = async (e: React.MouseEvent) => {
+  const toggle = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     if (loading) return;
 
-    setLoading(true);
     const next = !saved;
-    setSaved(next); // optimistic
-
-    try {
-      const res = next
-        ? await fetch("/api/favorites", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ specialistId }),
-          })
-        : await fetch(`/api/favorites?specialistId=${specialistId}`, { method: "DELETE" });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setSaved(!next); // rollback
-        showToast("error", data.message || "خطا در ذخیره‌سازی");
-      } else {
-        showToast("success", data.message);
+    favoriteMutation.mutate(
+      { specialistId, save: next },
+      {
+        onSuccess: (data) => {
+          showToast("success", data.message || (next ? "به علاقه‌مندی‌ها اضافه شد" : "از علاقه‌مندی‌ها حذف شد"));
+        },
+        onError: (err) => {
+          showToast("error", err instanceof Error ? err.message : "خطا در ذخیره‌سازی");
+        },
       }
-    } catch {
-      setSaved(!next);
-      showToast("error", "خطا در ارتباط با سرور");
-    } finally {
-      setLoading(false);
-    }
+    );
   };
 
   if (variant === "full") {

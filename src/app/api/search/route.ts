@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { CATEGORIES, ALL_SPECIALTIES, getSpecialtySearchTerms } from "@/db/taxonomy";
+import {
+  CATEGORIES,
+  ALL_SPECIALTIES,
+  ALL_SUBCATEGORIES,
+  getSubcategorySpecialties,
+  getSpecialtySearchTerms,
+} from "@/db/taxonomy";
 import { PROVINCES, ALL_CITIES } from "@/db/geography";
-import { querySpecialists } from "@/db/specialists";
-import { matchesQuery, relevanceScore } from "@/core/utils/persianSearch";
+import { searchSpecialistsDb } from "@/services/search/specialistSearch";
+import { matchesQuery, matchesQuerySmart, relevanceScore } from "@/core/utils/persianSearch";
 import { parseLimit } from "../_lib/pagination";
 import { enforceRateLimit } from "../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
@@ -10,7 +16,7 @@ import { extractIp } from "@/core/utils/userAgent";
 
 export interface SearchResult {
   id: string;
-  type: "category" | "service" | "specialist" | "province" | "city";
+  type: "category" | "subcategory" | "service" | "specialist" | "province" | "city";
   title: string;
   subtitle?: string;
   icon?: string;
@@ -19,8 +25,13 @@ export interface SearchResult {
 
 /**
  * Global search across the unified taxonomy, geography and specialist
- * registry. All matching is Persian-robust (ZWNJ / Arabic letterforms /
- * digit variants) and every source is the single source of truth.
+ * registry. Hierarchy-aware: a query matches the MAIN CATEGORY, the
+ * SUBCATEGORY (4th-level groups included) or the SERVICE (specialty) name at
+ * any depth, and returns the relevant parent (category) and child (specialty)
+ * results together. Matching is Persian-robust (ZWNJ / Arabic letterforms /
+ * digit variants) plus colloquial-tolerant (`matchesQuerySmart`: possessive
+ * suffixes, stop-words, two-way substring, token intersection) — every source
+ * stays the single source of truth.
  */
 export async function GET(req: NextRequest) {
   // Rate limit: 60 searches per minute per IP
@@ -48,57 +59,91 @@ export async function GET(req: NextRequest) {
   }
 
   const results: SearchResult[] = [];
+  const seen = new Set<string>();
+  const pushResult = (r: SearchResult) => {
+    if (seen.has(r.id)) return;
+    seen.add(r.id);
+    results.push(r);
+  };
 
-  // Categories
+  // Categories (main level)
   for (const category of CATEGORIES) {
     const terms = [category.name, ...(category.keywords ?? [])];
-    if (terms.some((term) => matchesQuery(term, query))) {
+    if (terms.some((term) => matchesQuerySmart(term, query))) {
       const specialtyCount = category.subcategories.reduce(
-        (sum, sub) => sum + sub.specialties.length,
+        (sum, sub) => sum + getSubcategorySpecialties(sub).length,
         0
       );
-      results.push({
+      pushResult({
         id: `cat_${category.slug}`,
         type: "category",
         title: category.name,
-        subtitle: `${specialtyCount} تخصص`,
+        subtitle: `${specialtyCount} خدمت تخصصی`,
         icon: category.icon,
         href: `/services/${category.slug}`,
       });
     }
   }
 
-  // Specialties (services)
+  // Subcategories (second level — دسته اصلی → زیردسته). Also matches the
+  // 4th-level group names so «زیرزیردسته» queries resolve to their subcategory.
+  for (const sub of ALL_SUBCATEGORIES) {
+    const groupTerms = (sub.services ?? []).flatMap((g) => [
+      g.name,
+      ...(g.keywords ?? []),
+    ]);
+    const terms = [sub.name, ...(sub.keywords ?? []), ...groupTerms];
+    if (terms.some((term) => matchesQuerySmart(term, query))) {
+      const count = getSubcategorySpecialties(sub).length;
+      pushResult({
+        id: `sub_${sub.slug}`,
+        type: "subcategory",
+        title: sub.name,
+        subtitle: `${sub.categoryName} • ${count} خدمت`,
+        icon: sub.categoryIcon,
+        href: `/services/${sub.categorySlug}#${sub.slug}`,
+      });
+    }
+  }
+
+  // Specialties / services (leaf level — matching includes group breadcrumb)
   for (const specialty of ALL_SPECIALTIES) {
-    if (getSpecialtySearchTerms(specialty).some((term) => matchesQuery(term, query))) {
-      results.push({
+    if (getSpecialtySearchTerms(specialty).some((term) => matchesQuerySmart(term, query))) {
+      const breadcrumb = specialty.serviceName
+        ? `${specialty.categoryName} › ${specialty.subcategoryName} › ${specialty.serviceName}`
+        : `${specialty.categoryName} › ${specialty.subcategoryName}`;
+      pushResult({
         id: `svc_${specialty.slug}`,
         type: "service",
         title: specialty.name,
-        subtitle: `${specialty.categoryName} › ${specialty.subcategoryName}`,
+        subtitle: breadcrumb,
         icon: specialty.categoryIcon,
         href: `/specialists?specialty=${specialty.slug}`,
       });
     }
   }
 
-  // Specialists — always live, always filtered to verified + active
-  querySpecialists({ search: query }).forEach((specialist) => {
-    results.push({
+  // Specialists — DB-first (P3): live PostgreSQL, always filtered to
+  // verified + active, Persian-robust ILIKE (ZWNJ / letterform / digits).
+  // Taxonomy/geography branches above stay static because those catalogs are
+  // the intentional single source of truth; PEOPLE come from the database.
+  const specialists = await searchSpecialistsDb({ search: query, limit });
+  for (const specialist of specialists) {
+    pushResult({
       id: specialist.id,
       type: "specialist",
       title: specialist.fullName,
-      subtitle: `${specialist.skills[0] ?? ""} • ${specialist.cityName}`,
+      subtitle: `${specialist.skills[0] ?? ""} • ${specialist.cityName ?? ""}`,
       icon: "👤",
       href: `/specialists/${specialist.id}`,
     });
-  });
+  }
 
   // Provinces
   for (const province of PROVINCES) {
     const terms = [province.name, ...(province.keywords ?? [])];
     if (terms.some((term) => matchesQuery(term, query))) {
-      results.push({
+      pushResult({
         id: `prv_${province.slug}`,
         type: "province",
         title: province.name,
@@ -115,7 +160,7 @@ export async function GET(req: NextRequest) {
     if (cityHits >= 8) break;
     if (matchesQuery(city.name, query)) {
       cityHits++;
-      results.push({
+      pushResult({
         id: `city_${city.slug}`,
         type: "city",
         title: city.name,

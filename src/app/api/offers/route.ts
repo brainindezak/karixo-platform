@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { offers, requests } from "@/db/schema";
 import { createNotification } from "../_lib/notify";
 import { logActivity } from "../_lib/activity";
+import { checkServiceEligibility } from "@/core/trust/qualification-db";
 import {
   fetchOffersForCaller,
   getSpecialistProfileForUser,
@@ -52,6 +53,20 @@ export async function POST(req: NextRequest) {
     if (!profile) {
       return NextResponse.json(
         { error: "FORBIDDEN", message: "حساب شما به پروفایل متخصص متصل نیست" },
+        { status: 403 }
+      );
+    }
+
+    // Verification gate (trust pass): only identity-verified specialists may
+    // bid. A pending/not-started/rejected/suspended profile cannot create
+    // offers — the marketplace protects clients from unvetted bidders.
+    if (profile.verificationStatus !== "approved" && profile.verificationStatus !== "verified") {
+      return NextResponse.json(
+        {
+          error: "VERIFICATION_REQUIRED",
+          message:
+            "برای ثبت پیشنهاد باید احراز هویت شما توسط تیم کاریکسو تایید شود. پس از تایید می‌توانید پیشنهاد دهید.",
+        },
         { status: 403 }
       );
     }
@@ -109,6 +124,33 @@ export async function POST(req: NextRequest) {
         { error: "REQUEST_CLOSED", message: "این درخواست دیگر امکان دریافت پیشنهاد ندارد" },
         { status: 409 }
       );
+    }
+
+    // ── Per-service qualification gate (identity ≠ qualification) ──────────
+    // The identity gate above answers "who you are"; this gate answers "may
+    // you do THIS service". The qualification is resolved server-side from
+    // specialist_service_qualifications — a client-supplied badge or
+    // verification flag is never trusted here. Requests without a service
+    // (generic) remain gated by identity only.
+    if (request.serviceId) {
+      const serviceEligibility = await checkServiceEligibility(db, {
+        specialistId: profile.id,
+        // Identity gate above already passed for the caller's profile.
+        identityApproved: true,
+        serviceId: request.serviceId,
+      });
+      if (!serviceEligibility.allowed) {
+        return NextResponse.json(
+          {
+            error:
+              serviceEligibility.code === "LICENSE_REQUIRED"
+                ? "LICENSE_REQUIRED"
+                : "QUALIFICATION_REQUIRED",
+            message: serviceEligibility.messageFa,
+          },
+          { status: 403 }
+        );
+      }
     }
 
     const newOffer = {

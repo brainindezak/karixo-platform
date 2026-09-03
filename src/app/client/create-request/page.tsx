@@ -15,7 +15,7 @@ import { Alert } from "@/components/ui/Alert";
 import { AppPage } from "@/components/layout/AppPage";
 import { showToast } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
-import { CATEGORIES, getSubcategoriesByCategory } from "@/db/taxonomy";
+import { CATEGORIES, ALL_SPECIALTIES, getSubcategoriesByCategory, getSubcategorySpecialties } from "@/db/taxonomy";
 import { processImage, uploadImage } from "@/core/utils/image";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
@@ -61,12 +61,39 @@ function CreateRequestForm() {
     }
   };
 
+  // Deep links (e.g. the public service cards on /services/<category>) carry
+  // the exact service as a name-encoded `service` param. Resolve it to the
+  // taxonomy specialty (and its 4th-level group when the subcategory is
+  // grouped) so the exact serviceId is carried into the request — never just
+  // the title. Single source of truth: ALL_SPECIALTIES from @/db/taxonomy.
+  const rawServiceParam = searchParams.get("service");
+  const rawQParam = searchParams.get("q");
+  const deepLinkedService = (rawServiceParam || rawQParam || "").trim();
+  const deepLinkedSpecialtySlug = (() => {
+    if (!deepLinkedService) return "";
+    const matched =
+      ALL_SPECIALTIES.find((s) => s.name === deepLinkedService) ??
+      ALL_SPECIALTIES.find((s) => s.slug === deepLinkedService);
+    return matched?.slug ?? "";
+  })();
+  const deepLinkedGroupSlug = (() => {
+    if (!deepLinkedSpecialtySlug) return "";
+    const cat = CATEGORIES.find((c) => c.slug === (searchParams.get("category") || ""));
+    if (!cat) return "";
+    const sub = cat.subcategories.find((s) => s.slug === (searchParams.get("subcategory") || ""));
+    const group = (sub?.services ?? []).find((g) =>
+      g.specialties.some((sp) => sp.slug === deepLinkedSpecialtySlug)
+    );
+    return group?.slug ?? "";
+  })();
+
   const [form, setForm] = useState({
-    title: searchParams.get("title") || searchParams.get("q") || searchParams.get("service") || "",
+    title: searchParams.get("title") || rawQParam || rawServiceParam || "",
     description: "",
     categoryId: searchParams.get("category") || "",
     subcategoryId: searchParams.get("subcategory") || "",
-    specialtyId: "",
+    groupId: deepLinkedGroupSlug,
+    specialtyId: deepLinkedSpecialtySlug,
     budgetMin: "",
     budgetMax: "",
     provinceId: "",
@@ -87,15 +114,40 @@ function CreateRequestForm() {
     label: sub.name,
   }));
 
-  const specialtyOptions = (() => {
+  const selectedSubcategory = (() => {
     const category = CATEGORIES.find((c) => c.slug === form.categoryId);
-    if (!category) return [];
-    const subs = form.subcategoryId
-      ? category.subcategories.filter((s) => s.slug === form.subcategoryId)
-      : category.subcategories;
-    return subs.flatMap((sub) =>
-      sub.specialties.map((sp) => ({ id: sp.slug, label: sp.name, sublabel: sub.name }))
-    );
+    if (!category || !form.subcategoryId) return undefined;
+    return category.subcategories.find((s) => s.slug === form.subcategoryId);
+  })();
+
+  // 4th level (زیرزیردسته): when the selected subcategory is organized into
+  // service groups, the customer drills category → subcategory → group →
+  // specialty. Subcategories without groups stay a flat list.
+  const groupOptions = (selectedSubcategory?.services ?? []).map((g) => ({
+    id: g.slug,
+    label: g.name,
+  }));
+
+  const specialtyOptions = (() => {
+    if (!selectedSubcategory) {
+      const category = CATEGORIES.find((c) => c.slug === form.categoryId);
+      if (!category) return [];
+      return category.subcategories.flatMap((sub) =>
+        getSubcategorySpecialties(sub).map((sp) => ({ id: sp.slug, label: sp.name, sublabel: sub.name }))
+      );
+    }
+    if (selectedSubcategory.services && selectedSubcategory.services.length > 0) {
+      const group = selectedSubcategory.services.find((g) => g.slug === form.groupId);
+      const groups = group ? [group] : selectedSubcategory.services;
+      return groups.flatMap((g) =>
+        g.specialties.map((sp) => ({ id: sp.slug, label: sp.name, sublabel: g.name }))
+      );
+    }
+    return getSubcategorySpecialties(selectedSubcategory).map((sp) => ({
+      id: sp.slug,
+      label: sp.name,
+      sublabel: selectedSubcategory.name,
+    }));
   })();
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -185,6 +237,7 @@ function CreateRequestForm() {
                 ...form,
                 categoryId: opt?.id || "",
                 subcategoryId: "",
+                groupId: "",
                 specialtyId: "",
               })
             }
@@ -199,13 +252,24 @@ function CreateRequestForm() {
             <SearchPicker
               options={subcategoryOptions}
               value={form.subcategoryId}
-              onChange={(opt) => setForm({ ...form, subcategoryId: opt?.id || "", specialtyId: "" })}
+              onChange={(opt) => setForm({ ...form, subcategoryId: opt?.id || "", groupId: "", specialtyId: "" })}
               label="زیرشاخه تخصصی"
               placeholder={form.categoryId ? "انتخاب زیرشاخه" : "ابتدا دسته‌بندی"}
               searchPlaceholder="جستجوی زیرشاخه..."
               emptyMessage="زیرشاخه‌ای یافت نشد"
               disabled={!form.categoryId}
             />
+            {groupOptions.length > 0 && (
+              <SearchPicker
+                options={groupOptions}
+                value={form.groupId}
+                onChange={(opt) => setForm({ ...form, groupId: opt?.id || "", specialtyId: "" })}
+                label="گروه خدمت (زیرزیرشاخه)"
+                placeholder="انتخاب گروه خدمت"
+                searchPlaceholder="جستجوی گروه خدمت..."
+                emptyMessage="گروهی یافت نشد"
+              />
+            )}
             <SearchPicker
               options={specialtyOptions}
               value={form.specialtyId}

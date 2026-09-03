@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ShieldCheck, CreditCard, Lock, CheckCircle } from "lucide-react";
@@ -10,9 +10,9 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { AppPage } from "@/components/layout/AppPage";
 import { showToast } from "@/components/ui/Toast";
 import { paymentService } from "@/core/services/paymentService";
-import { authHeaders } from "@/components/auth/session";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 import { formatToman } from "@/core/utils/jalali";
+import { usePaymentQuoteQuery } from "@/core/hooks/queries/payments";
 
 function PaymentFlow() {
   const router = useRouter();
@@ -22,35 +22,18 @@ function PaymentFlow() {
   const [step, setStep] = useState<"review" | "gateway" | "success">("review");
   const [processing, setProcessing] = useState(false);
   const [transactionId, setTransactionId] = useState<string>("");
-  const [quote, setQuote] = useState<{
-    currency: string;
-    serviceAmount: number;
-    customerFee: number;
-    specialistFee: number;
-    platformFee: number;
-    totalPayable: number;
-    specialistNet: number;
-    refundPolicySummary: string;
-    disputePolicySummary: string;
-    paymentMode: string;
-  } | null>(null);
+  // P6: the quote is TanStack server state (read-only, 30 s cache). The only
+  // local override is the authoritative payable amount returned by the server
+  // when the transaction is created (payment creation stays on paymentService).
+  const [overrideTotal, setOverrideTotal] = useState<number | null>(null);
 
-  useEffect(() => {
-    if (!requestId) return;
-    fetch(`/api/payments/quote?requestId=${encodeURIComponent(requestId)}`, {
-      headers: authHeaders(),
-    })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) setQuote(d.data);
-      })
-      .catch(() => undefined);
-  }, [requestId]);
+  const quoteQuery = usePaymentQuoteQuery(requestId || null);
+  const quote = quoteQuery.data ?? null;
 
   const amount = quote?.serviceAmount ?? 0;
   const commission = quote?.platformFee ?? 0;
   const specialistShare = quote?.specialistNet ?? 0;
-  const totalPayable = quote?.totalPayable ?? amount;
+  const totalPayable = overrideTotal ?? quote?.totalPayable ?? amount;
 
   const handlePay = async () => {
     setProcessing(true);
@@ -59,8 +42,8 @@ function PaymentFlow() {
       const result = await paymentService.createPrePayment(requestId);
       if (result.success && result.transaction && result.gatewayUrl) {
         setTransactionId(result.transaction.id);
-        if (result.transaction.amount && quote) {
-          setQuote({ ...quote, totalPayable: Number(result.transaction.amount) });
+        if (result.transaction.amount) {
+          setOverrideTotal(Number(result.transaction.amount));
         }
         setStep("gateway");
         playEscrowTick();

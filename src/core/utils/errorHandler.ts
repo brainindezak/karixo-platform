@@ -1,6 +1,13 @@
 // ─── KARIXO ERROR HANDLER ─────────────────────────────────────────────────
+// Normalizes unknown errors into a typed AppError, scrubs PII at the
+// boundary, and funnels every handled error through loggerService — the
+// single server-side capture point (P5): loggerService forwards error level
+// to Sentry (errors only) with its own scrub, so nothing here double-captures.
+// Sentry route-handler exceptions are additionally auto-captured by the SDK
+// instrumentation (src/instrumentation.ts); observability stays out-of-band.
 
 import { loggerService } from "../services/loggerService";
+import { scrubValue } from "@/core/observability/scrub";
 
 export interface AppError {
   code: string;
@@ -12,12 +19,21 @@ export class ErrorHandler {
   static handle(error: unknown, context?: string): AppError {
     const err = ErrorHandler.normalize(error);
 
-    loggerService.error(`[${context || "unknown"}] ${err.message}`, {
-      code: err.code,
-      details: err.details,
+    // PII scrub at the boundary: a message/stack that embeds a phone, email or
+    // IP is masked before it reaches the log ring (loggerService re-scrubs the
+    // data payload — defense in depth).
+    const scrubbed: AppError = {
+      ...err,
+      message: (scrubValue(err.message) as string) || "خطایی رخ داده است. دوباره تلاش کنید.",
+      details: err.details === undefined ? undefined : scrubValue(err.details),
+    };
+
+    loggerService.error(`[${context || "unknown"}] ${scrubbed.message}`, {
+      code: scrubbed.code,
+      details: scrubbed.details,
     });
 
-    return err;
+    return scrubbed;
   }
 
   static normalize(error: unknown): AppError {

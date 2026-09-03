@@ -1,5 +1,14 @@
 // Production must never mint money via MockPaymentProvider — even when
 // NEXT_PUBLIC_USE_MOCK_API=true. No DB, no browser.
+//
+// P4: the gate is aligned with isProductionRuntime(). The full matrix is
+// asserted here so the E2E deploy-preview allowance can never leak into real
+// production:
+//   real production (CONTEXT=production)                  → BLOCKED (fail-closed)
+//   NODE_ENV=production w/o preview context               → BLOCKED (fail-closed)
+//   deploy-preview + flag                                 → allowed (E2E)
+//   deploy-preview + NO flag                              → BLOCKED (fail-closed)
+//   local dev / deploy-preview w/o NODE_ENV=production    → allowed
 
 import {
   allowMockPaymentProvider,
@@ -23,12 +32,17 @@ function check(name: string, ok: boolean, extra?: unknown) {
 }
 
 async function withEnv<T>(
-  env: { NODE_ENV?: string; NEXT_PUBLIC_USE_MOCK_API?: string | undefined },
+  env: {
+    NODE_ENV?: string;
+    NEXT_PUBLIC_USE_MOCK_API?: string | undefined;
+    CONTEXT?: string | undefined;
+  },
   fn: () => Promise<T> | T
 ): Promise<T> {
   const runtimeEnv = process.env as Record<string, string | undefined>;
   const prevNode = runtimeEnv.NODE_ENV;
   const prevMock = runtimeEnv.NEXT_PUBLIC_USE_MOCK_API;
+  const prevContext = runtimeEnv.CONTEXT;
   try {
     if (env.NODE_ENV !== undefined) runtimeEnv.NODE_ENV = env.NODE_ENV;
     if (env.NEXT_PUBLIC_USE_MOCK_API === undefined) {
@@ -36,11 +50,18 @@ async function withEnv<T>(
     } else {
       runtimeEnv.NEXT_PUBLIC_USE_MOCK_API = env.NEXT_PUBLIC_USE_MOCK_API;
     }
+    if (env.CONTEXT === undefined) {
+      delete runtimeEnv.CONTEXT;
+    } else {
+      runtimeEnv.CONTEXT = env.CONTEXT;
+    }
     return await fn();
   } finally {
     runtimeEnv.NODE_ENV = prevNode;
     if (prevMock === undefined) delete runtimeEnv.NEXT_PUBLIC_USE_MOCK_API;
     else runtimeEnv.NEXT_PUBLIC_USE_MOCK_API = prevMock;
+    if (prevContext === undefined) delete runtimeEnv.CONTEXT;
+    else runtimeEnv.CONTEXT = prevContext;
   }
 }
 
@@ -50,7 +71,7 @@ async function main() {
 
   await withEnv({ NODE_ENV: "production", NEXT_PUBLIC_USE_MOCK_API: "true" }, async () => {
     check(
-      "allowMockPaymentProvider is false in production even with NEXT_PUBLIC_USE_MOCK_API=true",
+      "allowMockPaymentProvider is false with NODE_ENV=production and no preview context (even with the flag)",
       allowMockPaymentProvider() === false
     );
 
@@ -70,6 +91,44 @@ async function main() {
       parsed.success === false && parsed.errorCode === "signature_invalid"
     );
   });
+
+  // ── P4 gate matrix ──────────────────────────────────────────────────────
+  await withEnv(
+    { NODE_ENV: "production", NEXT_PUBLIC_USE_MOCK_API: "true", CONTEXT: "production" },
+    () => {
+      check(
+        "BLOCKED: CONTEXT=production (real deploy) even with flag + NODE_ENV=production",
+        allowMockPaymentProvider() === false
+      );
+    }
+  );
+  await withEnv(
+    { NODE_ENV: "production", NEXT_PUBLIC_USE_MOCK_API: "true", CONTEXT: "deploy-preview" },
+    () => {
+      check(
+        "ALLOWED: CONTEXT=deploy-preview + flag + NODE_ENV=production (E2E harness)",
+        allowMockPaymentProvider() === true
+      );
+    }
+  );
+  await withEnv(
+    { NODE_ENV: "production", NEXT_PUBLIC_USE_MOCK_API: undefined, CONTEXT: "deploy-preview" },
+    () => {
+      check(
+        "BLOCKED: deploy-preview without the mock flag stays fail-closed",
+        allowMockPaymentProvider() === false
+      );
+    }
+  );
+  await withEnv(
+    { NODE_ENV: "production", NEXT_PUBLIC_USE_MOCK_API: "true", CONTEXT: "branch-deploy" },
+    () => {
+      check(
+        "ALLOWED: CONTEXT=branch-deploy + flag (preview-like context)",
+        allowMockPaymentProvider() === true
+      );
+    }
+  );
 
   const closed = new FailClosedPaymentProvider();
   check("FailClosed name is fail_closed", closed.name === "fail_closed");
@@ -99,8 +158,10 @@ async function main() {
   const allowEnd = allowSrc.indexOf("export class FailClosedPaymentProvider");
   const allowFn = allowSrc.slice(allowStart, allowEnd);
   check(
-    "allowMockPaymentProvider source does not read NEXT_PUBLIC_USE_MOCK_API",
-    allowFn.includes('NODE_ENV !== "production"') && !allowFn.includes("NEXT_PUBLIC_USE_MOCK_API")
+    "allowMockPaymentProvider source is aligned with isProductionRuntime (P4 contract)",
+    allowFn.includes("isProductionRuntime()") &&
+      allowFn.includes('NEXT_PUBLIC_USE_MOCK_API === "true"') &&
+      !allowFn.includes("return process.env.NODE_ENV !== \"production\"")
   );
 
   const webhook = readFileSync(join(process.cwd(), "src/app/api/payments/webhook/route.ts"), "utf8");

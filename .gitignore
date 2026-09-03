@@ -15,3 +15,7 @@ next-env.d.ts
 # local sandbox helpers
 *.local.mjs
 *.local.mts
+
+# Playwright output (never commit)
+test-results/
+playwright-report/

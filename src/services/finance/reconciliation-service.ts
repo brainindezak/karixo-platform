@@ -21,7 +21,6 @@ import {
   transactions,
   escrows,
   refunds,
-  settlements,
   ledgerEntries,
   reconciliationRecords,
 } from "@/db/schema";
@@ -138,7 +137,17 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
     });
   }
 
-  // ── Check 4: Settled escrows without settlement record ────────────────
+  // ── Check 4: Settled escrows without a settlement transaction ──────────
+  // In this model, "settlement" has two distinct moments:
+  //   - escrow settlement (escrow → specialist wallet): a `transactions`
+  //     row type='settlement' status='settled' for the request, paired with
+  //     ledger `settlement_completed` entries
+  //   - bank payout (wallet → bank): a `settlements` row, created later at
+  //     withdrawal request time
+  // A settled escrow MUST have the first; it does NOT imply the second yet
+  // (the specialist may keep the money in the wallet). Joining against
+  // `settlements` here flagged every legitimate escrow settlement as
+  // "missing_ledger" — a false-positive factory.
   const settledWithoutSettlement = await db
     .select({
       escrowId: escrows.id,
@@ -146,11 +155,18 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
       specialistId: escrows.specialistId,
     })
     .from(escrows)
-    .leftJoin(settlements, eq(settlements.transactionId, sql`${escrows.transactionId}`))
+    .leftJoin(
+      transactions,
+      and(
+        eq(transactions.requestId, escrows.requestId),
+        eq(transactions.type, "settlement"),
+        eq(transactions.status, "settled")
+      )
+    )
     .where(
       and(
         eq(escrows.status, "settled"),
-        isNull(settlements.id)
+        isNull(transactions.id)
       )
     );
 
@@ -160,7 +176,7 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
       severity: "medium",
       entityType: "escrow",
       entityId: s.escrowId,
-      details: `Escrow ${s.escrowId} is settled but has no settlement record`,
+      details: `Escrow ${s.escrowId} is settled but has no settlement transaction`,
       metadata: { requestId: s.requestId, specialistId: s.specialistId },
     });
   }

@@ -126,8 +126,9 @@ export async function getSpecialistProfileForUser(
 
 export interface RequestOutput {
   id: string;
-  userId: string;
-  clientId: string;
+  /** Owner identity — only the owner and staff see it (masked in the marketplace feed). */
+  userId: string | null;
+  clientId: string | null;
   title: string;
   description: string;
   categoryId: string;
@@ -164,11 +165,21 @@ function toNumber(v: string | null | undefined): number | undefined {
   return v == null ? undefined : Number(v);
 }
 
+/** Requests still open for bids on the marketplace. */
+export const PUBLIC_MARKETPLACE_STATUSES = ["waiting_for_offers", "offers_received"];
+
 /**
  * Fetches a single request with all display joins and returns it in the
  * exact API shape the UI consumes.
+ *
+ * `viewer` drives the same privacy pass as the list serializer: while a
+ * request is still on the open marketplace, browsing specialists see the
+ * city/province but not the client's full street address or account ids.
  */
-export async function fetchRequestDetail(id: string): Promise<RequestOutput | null> {
+export async function fetchRequestDetail(
+  id: string,
+  viewer?: { user: { id: string; role: string } }
+): Promise<RequestOutput | null> {
   const rows = await db
     .select({
       request: requests,
@@ -232,10 +243,14 @@ export async function fetchRequestDetail(id: string): Promise<RequestOutput | nu
     }
   }
 
+  const isMarketplaceBrowser =
+    viewer?.user.role === "specialist" &&
+    PUBLIC_MARKETPLACE_STATUSES.includes(r.status);
+
   const output: RequestOutput = {
     id: r.id,
-    userId: r.userId,
-    clientId: r.clientId,
+    userId: isMarketplaceBrowser ? null : r.userId,
+    clientId: isMarketplaceBrowser ? null : r.clientId,
     title: r.title,
     description: r.description,
     categoryId: r.categoryId,
@@ -246,7 +261,7 @@ export async function fetchRequestDetail(id: string): Promise<RequestOutput | nu
     provinceName: row.provinceName,
     cityId: r.cityId,
     cityName: row.cityName,
-    address: r.address,
+    address: isMarketplaceBrowser ? null : r.address,
     budgetMin: toNumber(r.budgetMin),
     budgetMax: toNumber(r.budgetMax),
     status: r.status,
@@ -391,12 +406,19 @@ export async function fetchRequestsForCaller(
     .groupBy(offers.requestId);
   const countByRequest = new Map(counts.map((c) => [c.requestId, Number(c.value)]));
 
+  // Privacy pass: the full street address and the client's account ids are
+  // only revealed to the request owner and staff. Specialists browsing the
+  // marketplace see the city/province (enough to bid) — contact details are
+  // gated by the contract's unlock rules anyway.
+  const role = callerUser.user.role;
+  const isStaff = ["admin", "super_admin", "support_agent", "financial_manager", "moderator"].includes(role);
   return rows.map((row) => {
     const r = row.request;
+    const revealIdentity = r.userId === callerUser.user.id || isStaff;
     return {
       id: r.id,
-      userId: r.userId,
-      clientId: r.clientId,
+      userId: revealIdentity ? r.userId : null,
+      clientId: revealIdentity ? r.clientId : null,
       title: r.title,
       description: r.description,
       categoryId: r.categoryId,
@@ -407,7 +429,7 @@ export async function fetchRequestsForCaller(
       provinceName: row.provinceName,
       cityId: r.cityId,
       cityName: row.cityName,
-      address: r.address,
+      address: revealIdentity ? r.address : null,
       budgetMin: toNumber(r.budgetMin),
       budgetMax: toNumber(r.budgetMax),
       status: r.status,

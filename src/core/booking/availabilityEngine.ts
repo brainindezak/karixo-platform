@@ -4,7 +4,16 @@
 // - availability_rules (weekly recurring)
 // - availability_exceptions (holidays, vacations)
 // - existing bookings (prevents double booking)
-// - minAdvanceHours, maxAdvanceDays
+// - active slot reservations (P8: temporary leases while a client fills the
+//   booking form — ADVISORY; the bookings unique index stays authoritative)
+// - minAdvanceHours, maxAdvanceDays (evaluated in the specialist's timezone,
+//   P8)
+//
+// All calendar values (date, startTime, endTime) are expressed in the
+// specialist's local timezone; only the min-advance comparison converts to a
+// real instant.
+
+import { fromZonedTime } from "date-fns-tz";
 
 export interface BookingSettings {
   isBookingEnabled: boolean;
@@ -17,6 +26,8 @@ export interface BookingSettings {
   dailyCapacity: number;
   minAdvanceHours: number;
   maxAdvanceDays: number;
+  /** IANA zone the calendar values live in (P8). Defaults to Asia/Tehran. */
+  timezone?: string;
 }
 
 export interface AvailabilityRule {
@@ -71,22 +82,36 @@ function minutesToTime(min: number): string {
 }
 
 function getDayOfWeek(dateStr: string): string {
-  // dateStr YYYY-MM-DD, treat as UTC to avoid TZ issues, but use local JS Date
-  const d = new Date(dateStr + "T12:00:00");
-  return DAY_MAP[d.getDay()];
+  // dateStr YYYY-MM-DD — a calendar date's day-of-week is timezone-invariant,
+  // so parse deterministically as UTC (never server-local, which could shift
+  // the day in extreme offsets).
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  return DAY_MAP[d.getUTCDay()];
 }
 
 function addDays(dateStr: string, days: number): string {
-  const d = new Date(dateStr + "T12:00:00");
-  d.setDate(d.getDate() + days);
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
-function isPastWithMinAdvance(dateStr: string, timeStr: string, minAdvanceHours: number): boolean {
-  const slotDateTime = new Date(`${dateStr}T${timeStr}:00`);
-  const now = new Date();
-  const diffMs = slotDateTime.getTime() - now.getTime();
-  const diffHours = diffMs / (1000 * 60 * 60);
+function isPastWithMinAdvance(
+  dateStr: string,
+  timeStr: string,
+  minAdvanceHours: number,
+  timezone: string
+): boolean {
+  // The slot's calendar value lives in the specialist's zone (P8): build the
+  // real instant with fromZonedTime so the comparison is correct regardless of
+  // the server's UTC offset. Invalid/unknown zones fall back to the server's
+  // own interpretation of the wall-clock value (never throws).
+  let slotMs: number;
+  try {
+    slotMs = fromZonedTime(`${dateStr}T${timeStr}:00`, timezone).getTime();
+  } catch {
+    slotMs = new Date(`${dateStr}T${timeStr}:00`).getTime();
+  }
+  const diffHours = (slotMs - Date.now()) / (1000 * 60 * 60);
   return diffHours < minAdvanceHours;
 }
 
@@ -95,12 +120,17 @@ export interface GenerateSlotsParams {
   rules: AvailabilityRule[];
   exceptions: AvailabilityException[];
   existingBookings: ExistingBooking[];
+  /** Active leases that must hide a slot (P8). The caller should pass the
+   *  requesting user's OWN leases excluded so their own reservation stays
+   *  visible to them. */
+  activeReservations?: Array<{ bookingDate: string; startTime: string }>;
   fromDate: string; // YYYY-MM-DD
   toDate: string; // YYYY-MM-DD
 }
 
 export function generateAvailableSlots(params: GenerateSlotsParams): TimeSlot[] {
-  const { settings, rules, exceptions, existingBookings, fromDate, toDate } = params;
+  const { settings, rules, exceptions, existingBookings, activeReservations = [], fromDate, toDate } = params;
+  const timezone = settings.timezone || "Asia/Tehran";
 
   if (!settings.isBookingEnabled) return [];
 
@@ -115,6 +145,12 @@ export function generateAvailableSlots(params: GenerateSlotsParams): TimeSlot[] 
     const key = b.bookingDate;
     if (!bookingsByDate.has(key)) bookingsByDate.set(key, new Set());
     bookingsByDate.get(key)!.add(b.startTime);
+  }
+
+  const reservationsByDate = new Map<string, Set<string>>();
+  for (const r of activeReservations) {
+    if (!reservationsByDate.has(r.bookingDate)) reservationsByDate.set(r.bookingDate, new Set());
+    reservationsByDate.get(r.bookingDate)!.add(r.startTime);
   }
 
   const ruleMap = new Map<string, AvailabilityRule>();
@@ -180,8 +216,8 @@ export function generateAvailableSlots(params: GenerateSlotsParams): TimeSlot[] 
       let isAvailable = true;
       let reason: string | undefined;
 
-      // check past + minAdvance
-      if (isPastWithMinAdvance(current, slotStart, settings.minAdvanceHours)) {
+      // check past + minAdvance (in the specialist's timezone, P8)
+      if (isPastWithMinAdvance(current, slotStart, settings.minAdvanceHours, timezone)) {
         isAvailable = false;
         reason = "زمان گذشته یا حداقل زمان رزرو رعایت نشده";
       }
@@ -192,6 +228,15 @@ export function generateAvailableSlots(params: GenerateSlotsParams): TimeSlot[] 
         if (bookedSet && bookedSet.has(slotStart)) {
           isAvailable = false;
           reason = "قبلاً رزرو شده";
+        }
+      }
+
+      // check active reservations (P8 — advisory lease held by another client)
+      if (isAvailable) {
+        const reservedSet = reservationsByDate.get(current);
+        if (reservedSet && reservedSet.has(slotStart)) {
+          isAvailable = false;
+          reason = "به‌تازگی توسط کاربر دیگری انتخاب شده";
         }
       }
 

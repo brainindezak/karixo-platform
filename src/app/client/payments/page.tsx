@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
   ArrowDownLeft,
@@ -18,9 +18,9 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { AppPage } from "@/components/layout/AppPage";
-import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
+import { usePaymentsQuery } from "@/core/hooks/queries/payments";
 
 interface PaymentRecord {
   id: string;
@@ -61,25 +61,14 @@ function effectiveStatus(p: PaymentRecord): string {
 }
 
 export default function ClientPaymentsPage() {
-  const [payments, setPayments] = useState<PaymentRecord[]>([]);
-  const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("all");
 
-  useEffect(() => {
-    let active = true;
-    fetch("/api/payments", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d) => {
-        if (active && d.success) setPayments(d.data || []);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  // P6: payment history is TanStack server state (read-only cache). MONEY
+  // SAFETY: no optimistic updates anywhere on this page — the list only ever
+  // reflects server truth.
+  const paymentsQuery = usePaymentsQuery();
+  const payments = paymentsQuery.data ?? [];
+  const loading = paymentsQuery.isPending;
 
   const filtered =
     activeTab === "all"

@@ -114,6 +114,12 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+    if (content.length > 2000) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "متن پیام حداکثر ۲۰۰۰ کاراکتر می‌تواند باشد" },
+        { status: 400 }
+      );
+    }
 
     // Membership check.
     const [conv] = await db

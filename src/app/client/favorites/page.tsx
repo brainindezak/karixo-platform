@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Heart } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -10,49 +9,18 @@ import { FavoriteButton } from "@/components/ui/FavoriteButton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { AppPage } from "@/components/layout/AppPage";
 import { SpecialistCard } from "@/components/marketplace/SpecialistCard";
-
-interface Specialist {
-  id: string;
-  firstName: string;
-  lastName: string;
-  avatarUrl: string | null;
-  bio: string;
-  rating: number;
-  totalReviews: number;
-  completedJobs: number;
-  skills: string[];
-  provinceName: string;
-  isVerified: boolean;
-}
+import { useFavoritesQuery, useAllSpecialistsQuery } from "@/core/hooks/queries/favorites";
 
 export default function ClientFavoritesPage() {
-  const [specialists, setSpecialists] = useState<Specialist[]>([]);
-  const [loading, setLoading] = useState(true);
+  // P6: server state via TanStack Query — favorites ids + the directory share
+  // cached queries; un-favoriting on this page updates the same ["favorites"]
+  // cache the FavoriteButton components use everywhere.
+  const favoritesQuery = useFavoritesQuery();
+  const specialistsQuery = useAllSpecialistsQuery();
 
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const [favRes, spcRes] = await Promise.all([
-          fetch("/api/favorites").then((r) => r.json()),
-          fetch("/api/specialists").then((r) => r.json()),
-        ]);
-        if (!active) return;
-        if (favRes.success && spcRes.success) {
-          const ids: string[] = favRes.data.specialistIds;
-          const items = Array.isArray(spcRes.data) ? spcRes.data : spcRes.data?.items || [];
-          setSpecialists((items as Specialist[]).filter((s) => ids.includes(s.id)));
-        }
-      } catch {
-        if (active) setSpecialists([]);
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, []);
+  const loading = favoritesQuery.isPending || specialistsQuery.isPending;
+  const ids = favoritesQuery.data ?? [];
+  const specialists = (specialistsQuery.data ?? []).filter((s) => ids.includes(s.id));
 
   return (
     <AppPage maxWidth="4xl">

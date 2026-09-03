@@ -8,8 +8,13 @@ import {
   specialistPortfolio,
   verificationDocuments,
   serviceBookingConfigs,
+  specialistServices,
+  services,
+  specialistServiceQualifications,
 } from "@/db/schema";
 import { publicCapabilitySummary } from "@/core/specialist/deliveryCapabilities";
+import { isIdentityApproved, buildPublicQualificationSummary } from "@/core/trust/qualification";
+import { getServiceRiskProfile } from "@/db/service-risk";
 
 // ─── KARIXO PUBLIC SPECIALIST PROFILE ──────────────────────────────────────
 // Professional marketplace profile for a specialist. Public data only:
@@ -111,6 +116,48 @@ export async function GET(
       )
     );
 
+  // ── Public-safe per-service qualification summaries ─────────────────────
+  // Server-derived badges only: never document URLs, document numbers or
+  // private files. Shows identity (who you are) separately from qualification
+  // (what you may do) for every claimed service.
+  const identityVerified = isIdentityApproved(row.verificationStatus);
+  const claimRows = await db
+    .select({
+      serviceId: services.id,
+      serviceSlug: services.slug,
+      serviceName: services.name,
+      status: specialistServiceQualifications.status,
+      path: specialistServiceQualifications.path,
+      expiresAt: specialistServiceQualifications.expiresAt,
+    })
+    .from(specialistServices)
+    .innerJoin(services, eq(specialistServices.serviceId, services.id))
+    .leftJoin(
+      specialistServiceQualifications,
+      sql`${specialistServiceQualifications.specialistId} = ${specialistServices.specialistId}
+        and ${specialistServiceQualifications.serviceId} = ${specialistServices.serviceId}`
+    )
+    .where(eq(specialistServices.specialistId, id))
+    .orderBy(services.name);
+
+  const qualifications = claimRows.map((c) => {
+    const risk = getServiceRiskProfile(c.serviceSlug);
+    if (!risk) return null;
+    return buildPublicQualificationSummary({
+      serviceSlug: c.serviceSlug,
+      serviceName: c.serviceName,
+      risk,
+      identityApproved: identityVerified,
+      qualification: c.status
+        ? {
+            status: c.status,
+            path: c.path ?? undefined,
+            expiresAt: c.expiresAt,
+          }
+        : null,
+    });
+  }).filter((q): q is NonNullable<typeof q> => q !== null);
+
   return NextResponse.json({
     success: true,
     data: {
@@ -125,8 +172,11 @@ export async function GET(
       responseTimeMinutes: row.responseTimeMinutes,
       skills: row.skills,
       isAvailable: row.isAvailable,
-      isVerified: row.verificationStatus === "approved",
+      isVerified: identityVerified,
+      identityVerified,
       trustScore,
+      // Per-service qualification badges (public-safe, server-derived).
+      qualifications,
       // Pricing preview (public).
       startingPrice: row.minProjectPrice == null ? null : Number(row.minProjectPrice),
       hourlyRate: row.hourlyRate == null ? null : Number(row.hourlyRate),

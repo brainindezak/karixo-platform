@@ -1,4 +1,13 @@
 // ─── KARIXO LOGGER SERVICE ────────────────────────────────────────────────
+// In-memory ring (bounded) + console in development. In production, error
+// level also forwards to Sentry (errors only — P5) with PII scrubbed at
+// ingest. The old client-relative `POST /api/logs` sink is gone: there was
+// never a route for it, so server errors were silently dropped (P5 removed
+// the dead code; server-side capture now goes to Sentry, which is
+// fire-and-forget and out-of-band — a Sentry outage never affects business
+// logic).
+
+import { scrubValue } from "@/core/observability/scrub";
 
 type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -23,7 +32,10 @@ class LoggerService {
   }
 
   private log(level: LogLevel, message: string, data?: Record<string, unknown>) {
-    const entry = this.format(level, message, data);
+    // PII scrub at ingest: every value that enters the ring (and later Sentry)
+    // is scrubbed, so a stray phone/email/IP in `data` never leaves the app.
+    const scrubbedData = data ? (scrubValue(data) as Record<string, unknown>) : undefined;
+    const entry = this.format(level, message, scrubbedData);
     this.logs.push(entry);
     if (this.logs.length > this.maxLogs) {
       this.logs = this.logs.slice(-this.maxLogs);
@@ -39,25 +51,32 @@ class LoggerService {
     if (process.env.NODE_ENV === "development") {
       console[level === "error" ? "error" : level === "warn" ? "warn" : "log"](
         `${prefix} [${entry.timestamp}] ${message}`,
-        data || ""
+        scrubbedData || ""
       );
     }
 
-    // In production, send to external logging service
+    // In production, forward errors to Sentry (errors only).
     if (level === "error" && process.env.NODE_ENV === "production") {
-      this.sendToServer(entry);
+      void this.captureToSentry(entry);
     }
   }
 
-  private async sendToServer(entry: LogEntry) {
+  /**
+   * Fire-and-forget Sentry capture (P5). Lazy dynamic import keeps the
+   * Sentry SDK out of any client bundle that imports this service, and
+   * without a configured DSN the whole path is a no-op.
+   */
+  private async captureToSentry(entry: LogEntry): Promise<void> {
     try {
-      await fetch("/api/logs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(entry),
+      if (!process.env.SENTRY_DSN) return;
+      const Sentry = await import("@sentry/nextjs");
+      const err = new Error(entry.message);
+      Sentry.captureException(err, {
+        tags: { source: "loggerService", level: entry.level },
+        extra: { data: entry.data, loggedAt: entry.timestamp },
       });
     } catch {
-      // Fail silently
+      // Never let observability break the app.
     }
   }
 

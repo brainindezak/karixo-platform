@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
 interface ModalProps {
@@ -21,109 +22,53 @@ const sizeClasses = {
   xl: "max-w-xl",
 };
 
-const FOCUSABLE =
-  'a[href],button:not([disabled]),textarea:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])';
-
 export function Modal({ open, onClose, title, ariaLabel, children, size = "md", showClose = true }: ModalProps) {
-  const panelRef = useRef<HTMLDivElement>(null);
-  const titleId = useId();
-
-  useEffect(() => {
-    if (!open) return;
-
-    document.body.style.overflow = "hidden";
-
-    // Remember what had focus so it can be restored on close — without this a
-    // keyboard or screen-reader user is dumped back at the top of the page.
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-
-    // Move focus into the dialog.
-    const focusTimer = window.setTimeout(() => {
-      const first = panelRef.current?.querySelector<HTMLElement>(FOCUSABLE);
-      (first ?? panelRef.current)?.focus();
-    }, 0);
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-        return;
-      }
-      // Trap Tab inside the dialog: aria-modal alone does not stop focus from
-      // escaping to the page behind the overlay.
-      if (e.key !== "Tab" || !panelRef.current) return;
-      const nodes = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-        (el) => el.offsetParent !== null || el === document.activeElement
-      );
-      if (nodes.length === 0) {
-        e.preventDefault();
-        panelRef.current.focus();
-        return;
-      }
-      const first = nodes[0];
-      const last = nodes[nodes.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.clearTimeout(focusTimer);
-      document.body.style.overflow = "";
-      window.removeEventListener("keydown", handleKeyDown);
-      previouslyFocused?.focus?.();
-    };
-  }, [open, onClose]);
-
-  if (!open) return null;
+  // Radix's own focus restore relies on a passive-effect capture of the
+  // previously-focused element; under React 19 that capture can miss the
+  // trigger, dropping focus to <body> on close. Capture it ourselves in a
+  // layout effect (runs before Radix moves focus into the dialog) and restore
+  // it explicitly on close.
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (open) lastFocusedRef.current = document.activeElement as HTMLElement | null;
+  }, [open]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      {/* Backdrop is a real control so "click outside to dismiss" is not a
-          click handler on a non-interactive div. Escape is bound above and
-          focus is trapped, so it stays out of the tab order. */}
-      <button
-        type="button"
-        aria-label="بستن"
-        tabIndex={-1}
-        onClick={onClose}
-        className="absolute inset-0 bg-black/70 backdrop-blur-sm cursor-default"
-      />
-
-      {/* Panel */}
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={title ? titleId : undefined}
-        aria-label={!title ? ariaLabel : undefined}
-        tabIndex={-1}
-        className={`relative w-full ${sizeClasses[size]} bg-surface border border-border rounded-3xl
-          focus:outline-none
-          shadow-2xl animate-fade-in overflow-hidden`}
-      >
-        {title && (
-          <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-            <h3 id={titleId} className="text-lg font-bold">
-              {title}
-            </h3>
-            {showClose && (
-              <button
-                onClick={onClose}
-                className="p-1.5 rounded-xl hover:bg-surface-hover text-text-secondary hover:text-text transition-colors"
-                aria-label="بستن"
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        )}
-        <div className="p-6">{children}</div>
-      </div>
-    </div>
+    <Dialog.Root open={open} onOpenChange={(next) => {
+      if (!next) onClose();
+    }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm" />
+        <Dialog.Content
+          aria-label={!title ? ariaLabel : undefined}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            lastFocusedRef.current?.focus?.();
+          }}
+          className={`fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] ${sizeClasses[size]} -translate-x-1/2
+            -translate-y-1/2 bg-surface border border-border rounded-3xl
+            shadow-2xl animate-fade-in overflow-hidden focus:outline-none`}
+        >
+          {title ? (
+            <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+              <Dialog.Title className="text-lg font-bold">{title}</Dialog.Title>
+              {showClose && (
+                <Dialog.Close
+                  className="p-1.5 rounded-xl hover:bg-surface-hover text-text-secondary hover:text-text transition-colors"
+                  aria-label="بستن"
+                >
+                  <X size={18} aria-hidden="true" />
+                </Dialog.Close>
+              )}
+            </div>
+          ) : (
+            // Radix Dialog requires a Title for the accessible name; keep it
+            // visually hidden when the caller only supplied an aria-label.
+            <Dialog.Title className="sr-only">{ariaLabel ?? "گفتگو"}</Dialog.Title>
+          )}
+          <div className="p-6">{children}</div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

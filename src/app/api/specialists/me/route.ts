@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { users, specialistProfiles, cities } from "@/db/schema";
+import { users, specialistProfiles, cities, specialistServices } from "@/db/schema";
+import { ALL_SPECIALTIES, serviceIdFromSlug } from "@/db/taxonomy";
 import { requireCallerUser } from "../../_lib/slice";
+import { ensureQualificationRows } from "@/core/trust/qualification-db";
+import { isIdentityApproved } from "@/core/trust/qualification";
 import {
   computeTrustScore,
   fetchSpecialistProfile,
@@ -247,6 +250,38 @@ export async function PATCH(req: NextRequest) {
       .update(specialistProfiles)
       .set(patch)
       .where(eq(specialistProfiles.id, ctx.profile.id));
+
+    // ── Taxonomy sync (single source of truth) ────────────────────────────
+    // Skills that match a taxonomy service name/slug are mirrored into
+    // specialist_services (canonical svc_ ids) so the marketplace category /
+    // subcategory / specialty filters match the specialist. Add-only: rows a
+    // specialist created via booking-configs (with prices) are never removed.
+    if (patch.skills !== undefined || patch.provinceId !== undefined || patch.cityId !== undefined) {
+      const skillNames = patch.skills ?? ctx.profile.skills ?? [];
+      const slugBySkill = new Map<string, string>();
+      for (const sp of ALL_SPECIALTIES) {
+        slugBySkill.set(sp.name, sp.slug);
+        slugBySkill.set(sp.slug, sp.slug);
+      }
+      const matched = skillNames
+        .map((name: string) => slugBySkill.get(name.trim()))
+        .filter((slug): slug is string => Boolean(slug));
+      if (matched.length > 0) {
+        const rows = [...new Set(matched)].map((slug) => ({
+          specialistId: ctx.profile.id,
+          serviceId: serviceIdFromSlug(slug),
+        }));
+        await db.insert(specialistServices).values(rows).onConflictDoNothing();
+        // Every claimed service gets a deterministic qualification row via the
+        // shared engine (LOW + identity-approved → auto-approved; otherwise
+        // pending / review_required). Never client-supplied status.
+        await ensureQualificationRows(db, {
+          specialistId: ctx.profile.id,
+          identityApproved: isIdentityApproved(ctx.profile.verificationStatus),
+          serviceIds: rows.map((r) => r.serviceId),
+        });
+      }
+    }
 
     await logActivity({
       userId: auth.callerUser.user.id,

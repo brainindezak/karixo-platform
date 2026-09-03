@@ -98,6 +98,11 @@ try {
         "0023_reports_account_deletion": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='reports'`,
         "0024_production_hardening": `SELECT 1 FROM information_schema.columns WHERE table_name='otp_challenges' AND column_name='code_hash'`,
         "0025_fk_index_coverage": `SELECT 1 FROM pg_indexes WHERE schemaname='public' AND indexname='idx_reports_reviewed_by'`,
+        "0026_booking_timezone_reservations": `SELECT 1 FROM information_schema.columns WHERE table_name='booking_settings' AND column_name='timezone'`,
+        "0027_auth_recovery_totp": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='recovery_codes'`,
+        "0028_scheduled_runs": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='scheduled_runs'`,
+        "0029_realtime_rls": `SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='messages' AND policyname='messages_select_participant'`,
+        "0031_service_qualifications": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='specialist_service_qualifications'`,
       };
       for (const tag of tags) {
         const marker = markers[tag];

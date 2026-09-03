@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import * as Sentry from "@sentry/nextjs";
 import { RotateCcw, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
@@ -14,6 +15,9 @@ export default function GlobalError({
 }) {
   useEffect(() => {
     console.error("[Karixo Global Error]:", error);
+    // P5: client error capture (errors only). beforeSend scrubs PII; the
+    // SDK no-ops if the DSN is not configured.
+    Sentry.captureException(error);
   }, [error]);
 
   return (
