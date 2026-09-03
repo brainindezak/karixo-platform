@@ -33,6 +33,44 @@ export function useSpecialistSummaryQuery() {
   });
 }
 
+export interface SpecialistQualificationSummary {
+  identity: {
+    status: string;
+    state: string;
+    approved: boolean;
+    nationalCardApproved: boolean;
+    selfieApproved: boolean;
+    licenseApproved: boolean;
+    certificateApproved: boolean;
+  };
+  summary: {
+    totalServices: number;
+    approved: number;
+    pending: number;
+    reviewRequired: number;
+    rejected: number;
+    suspended: number;
+    needsLicense: number;
+    actionRequired: number;
+  };
+  services: Array<{
+    serviceId: string;
+    serviceName: string;
+    qualified: boolean;
+    status: string;
+    statusLabelFa: string;
+    nextActionFa: string;
+  }>;
+}
+
+export function useSpecialistQualificationsQuery() {
+  return useQuery({
+    queryKey: queryKeys.specialistQualifications.all,
+    queryFn: () =>
+      apiQueryFn<SpecialistQualificationSummary>("/api/specialists/me/qualifications"),
+  });
+}
+
 export interface TopSpecialist {
   id: string;
   name: string;

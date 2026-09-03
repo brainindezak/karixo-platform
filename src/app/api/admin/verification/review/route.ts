@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { verificationDocuments, verificationEvents, specialistProfiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { requireCallerUser } from "../../../_lib/slice";
+import { reconcileQualificationsOnIdentityApproval } from "@/core/trust/qualification-db";
 
 // ─── ADMIN VERIFICATION REVIEW — RBAC PROTECTED + AUDIT LOGGED ───────────
 
@@ -47,22 +48,42 @@ export async function POST(req: NextRequest) {
     metadata: { documentId, documentType: doc.documentType },
   } as any);
 
-  // Update specialist verificationLevel if needed
-  if (action === "approve") {
-    // If all required docs approved, upgrade level
-    const allDocs = await db.select().from(verificationDocuments).where(eq(verificationDocuments.specialistId, doc.specialistId));
-    const approvedCount = allDocs.filter(d => d.status === "approved").length;
-    let newLevel = "BASIC";
-    if (approvedCount >= 3) newLevel = "VERIFIED";
-    if (approvedCount >= 5) newLevel = "PROFESSIONALLY_VERIFIED";
+  // ── Recompute IDENTITY from the REQUIRED documents ────────────────────
+  // Identity approval is gated on national_card + selfie both being approved
+  // — the SAME rule as the canonical /documents/[docId]/review endpoint. A
+  // single approved certificate/license must never flip identity to approved
+  // on its own. verificationLevel (BASIC/VERIFIED/PROFESSIONALLY_VERIFIED) is
+  // an additional signal derived from how many docs are approved.
+  const REQUIRED_DOCS = ["national_card", "selfie"];
+  const allDocs = await db
+    .select({ documentType: verificationDocuments.documentType, status: verificationDocuments.status })
+    .from(verificationDocuments)
+    .where(eq(verificationDocuments.specialistId, doc.specialistId));
+  const statusByType = new Map(allDocs.map((d) => [d.documentType, d.status]));
+  const requiredApproved = REQUIRED_DOCS.every((t) => statusByType.get(t) === "approved");
+  const anyRequiredRejected = REQUIRED_DOCS.some((t) => statusByType.get(t) === "rejected");
+  const identityStatus = requiredApproved ? "approved" : anyRequiredRejected ? "rejected" : "pending";
 
-    await db.update(specialistProfiles).set({
-      verificationStatus: "approved" as any,
-      verificationLevel: newLevel as any,
-      verificationLevelUpdatedAt: new Date(),
-      lastVerificationAt: new Date(),
-      updatedAt: new Date(),
-    }).where(eq(specialistProfiles.id, doc.specialistId));
+  const approvedCount = allDocs.filter((d) => d.status === "approved").length;
+  let newLevel = "BASIC";
+  if (requiredApproved) newLevel = "VERIFIED";
+  if (requiredApproved && approvedCount >= 3) newLevel = "PROFESSIONALLY_VERIFIED";
+
+  await db.update(specialistProfiles).set({
+    verificationStatus: identityStatus as any,
+    verificationLevel: newLevel as any,
+    verificationLevelUpdatedAt: new Date(),
+    lastVerificationAt: requiredApproved ? new Date() : null,
+    updatedAt: new Date(),
+  }).where(eq(specialistProfiles.id, doc.specialistId));
+
+  // Promote pending LOW-risk service claims once identity is approved (shared
+  // engine; manual-review rows are never touched).
+  if (identityStatus === "approved") {
+    await reconcileQualificationsOnIdentityApproval(db, {
+      specialistId: doc.specialistId,
+      identityApproved: true,
+    });
   }
 
   return NextResponse.json({ success: true, data: updated, message: action === "approve" ? "مدرک تایید شد" : "مدرک رد شد" });

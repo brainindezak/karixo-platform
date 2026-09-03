@@ -13,6 +13,7 @@ import {
   TrendingUp,
   Wallet,
   ChevronLeft,
+  AlertTriangle,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -25,8 +26,74 @@ import { RequestCard } from "@/components/marketplace/RequestCard";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { formatToman } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
-import { useSpecialistSummaryQuery } from "@/core/hooks/queries/dashboard";
+import {
+  useSpecialistSummaryQuery,
+  useSpecialistQualificationsQuery,
+  type SpecialistQualificationSummary,
+} from "@/core/hooks/queries/dashboard";
 import { useRequestsQuery } from "@/core/hooks/queries/requests";
+
+// ─── Permanent احراز صلاحیت entry point on the specialist dashboard ──────────
+// So a specialist who closed the verification flow is never lost: they always
+// see which services need qualification, the current status and the next
+// action, with a direct link to continue.
+function QualificationCenterCard({
+  data,
+  loading,
+}: {
+  data: SpecialistQualificationSummary | null;
+  loading: boolean;
+}) {
+  if (loading) {
+    return <div className="surface-card p-5"><div className="h-16 animate-pulse rounded-xl bg-surface-muted" /></div>;
+  }
+
+  const total = data?.summary.totalServices ?? 0;
+  const approved = data?.summary.approved ?? 0;
+  const actionRequired = data?.summary.actionRequired ?? 0;
+  const identityApproved = data?.identity.approved ?? false;
+  const allClear = identityApproved && total > 0 && actionRequired === 0;
+
+  return (
+    <Link
+      href="/specialist/qualifications"
+      onClick={playClickTick}
+      className="surface-card surface-card-hover card-lift block p-5"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+              allClear ? "bg-success/15 text-success" : "bg-warning/15 text-warning"
+            }`}
+          >
+            {allClear ? <ShieldCheck size={22} /> : <AlertTriangle size={22} />}
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-bold text-text">احراز صلاحیت خدمات</h2>
+              {total > 0 && (
+                <Badge variant={allClear ? "success" : "warning"} size="sm">
+                  {approved.toLocaleString("fa-IR")} از {total.toLocaleString("fa-IR")} تایید‌شده
+                </Badge>
+              )}
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-text-secondary">
+              {!identityApproved
+                ? "احراز هویت شما هنوز کامل نشده است. برای فعال‌سازی خدمات، مدارک را تکمیل کنید."
+                : total === 0
+                  ? "هنوز خدمتی انتخاب نکرده‌اید. خدمات خود را انتخاب کنید تا صلاحیت هر کدام مشخص شود."
+                  : actionRequired > 0
+                    ? `${actionRequired.toLocaleString("fa-IR")} خدمت نیازمند اقدام شماست: مشاهده وضعیت و ادامه.`
+                    : "همهٔ خدمات شما تایید شده‌اند. آماده دریافت سفارش هستید."}
+            </p>
+          </div>
+        </div>
+        <ChevronLeft size={16} className="shrink-0 text-text-faint" />
+      </div>
+    </Link>
+  );
+}
 
 export default function SpecialistDashboard() {
   const session = useCurrentUser();
@@ -37,9 +104,11 @@ export default function SpecialistDashboard() {
   // the opportunities pages, so they stay fresh across navigations.
   const summaryQuery = useSpecialistSummaryQuery();
   const opportunitiesQuery = useRequestsQuery(role);
+  const qualificationsQuery = useSpecialistQualificationsQuery();
 
   const summary = summaryQuery.data ?? null;
   const opportunities = opportunitiesQuery.data ?? [];
+  const qualifications = qualificationsQuery.data ?? null;
   const loading = summaryQuery.isPending;
 
   const isVerified = summary?.verificationStatus === "approved";
@@ -156,6 +225,12 @@ export default function SpecialistDashboard() {
             ))}
           </div>
         )}
+
+        {/* ── Permanent احراز صلاحیت path — never lets the specialist get lost ── */}
+        <QualificationCenterCard
+          data={qualifications}
+          loading={qualificationsQuery.isPending}
+        />
 
         <Link
           href="/specialist/services"

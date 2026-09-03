@@ -19,3 +19,5 @@ next-env.d.ts
 # Playwright output (never commit)
 test-results/
 playwright-report/
+.pgdata/
+pgstart.mjs

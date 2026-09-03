@@ -15,7 +15,7 @@ import {
   toCapabilityView,
 } from "@/core/specialist/deliveryCapabilities";
 import { DEFAULT_PAYMENT_POLICY } from "@/core/finance/paymentPolicy";
-import { serviceIdFromSlug } from "@/db/taxonomy";
+import { serviceIdFromSlug, serviceSlugFromId, SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 import { ensureQualificationRows } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
 
@@ -152,23 +152,26 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "بدنه نامعتبر است" }, { status: 400 });
   }
 
-  // Accept taxonomy slug OR canonical svc_ id (same contract as /api/requests)
-  // — always resolve to the canonical service row id.
+  // Accept a taxonomy slug ("ac-repair") OR a canonical svc_ id
+  // ("svc_ac_repair"). serviceIdFromSlug blindly prepends "svc_", so it must
+  // NEVER be applied to a value that is already a canonical id (that would
+  // produce "svc_svc_…" and 404). Resolve the taxonomy slug first, then map
+  // to the canonical id — the same contract used by /api/requests.
   const requestedServiceId = String(body.serviceId ?? "").trim();
   if (!requestedServiceId) {
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "شناسه خدمت الزامی است" }, { status: 400 });
   }
-  const canonicalServiceId = serviceIdFromSlug(requestedServiceId);
+  const slug = serviceSlugFromId(requestedServiceId) ?? requestedServiceId;
+  const specialty = SPECIALTY_BY_SLUG.get(slug);
+  if (!specialty) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" }, { status: 404 });
+  }
+  const canonicalServiceId = serviceIdFromSlug(specialty.slug);
 
   const [service] = await db
     .select()
     .from(services)
-    .where(
-      eq(
-        services.id,
-        canonicalServiceId === requestedServiceId ? requestedServiceId : canonicalServiceId
-      )
-    )
+    .where(eq(services.id, canonicalServiceId))
     .limit(1);
   if (!service || !service.isActive) {
     return NextResponse.json({ error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" }, { status: 404 });
