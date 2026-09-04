@@ -33,6 +33,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // no blind service×city matrix. Empty on DB failure → sitemap stays valid.
   let servicePages: MetadataRoute.Sitemap = [];
   let serviceLocationPages: MetadataRoute.Sitemap = [];
+  let serviceCityPages: MetadataRoute.Sitemap = [];
   try {
     const matrix = await getIndexableServiceMatrix();
     servicePages = matrix.map((entry) => ({
@@ -49,9 +50,19 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         priority: 0.7,
       }))
     );
+    // City-level Local SEO pages — only cities the gate proves have supply.
+    serviceCityPages = matrix.flatMap((entry) =>
+      entry.cities.map((c) => ({
+        url: `${baseUrl}/service/${entry.slug}/${c.provinceSlug}/${c.citySlug}`,
+        lastModified: now,
+        changeFrequency: "weekly" as const,
+        priority: 0.65,
+      }))
+    );
   } catch {
     servicePages = [];
     serviceLocationPages = [];
+    serviceCityPages = [];
   }
 
   // Specialist public profiles — only verified, active, public, meaningful
@@ -76,6 +87,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...categoryPages,
     ...servicePages,
     ...serviceLocationPages,
+    ...serviceCityPages,
     ...specialistPages,
   ];
 }

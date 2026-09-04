@@ -21,3 +21,13 @@ test-results/
 playwright-report/
 .pgdata/
 pgstart.mjs
+
+# Google Search Console exports — REAL, private search data. Never commit.
+# Drop Queries.csv / Pages.csv (or performance.json) here to power the SEO
+# opportunity model. See data/gsc/README.md and src/services/seo/searchConsole.ts.
+/data/gsc/*.csv
+/data/gsc/*.json
+!/data/gsc/performance.example.json
+
+# Generated SEO opportunity report — regenerable, may reflect private GSC data.
+SEO_OPPORTUNITY_REPORT.md

@@ -20,16 +20,20 @@ import { ServiceSpecialistCard } from "@/components/seo/ServiceSpecialistCard";
 import type {
   ServiceSeoData,
   ServiceLocationSeoData,
+  ServiceCitySeoData,
 } from "@/services/seo/serviceSeo";
 import {
   serviceH1,
   serviceLocationH1,
+  serviceCityH1,
   serviceIntro,
   serviceLocationIntro,
+  serviceCityIntro,
   serviceTrustSignals,
   HOW_IT_WORKS,
   serviceFaq,
   serviceLocationFaq,
+  serviceCityFaq,
   serviceAliases,
   faNum,
   type FaqItem,
@@ -183,6 +187,47 @@ function LocationsBlock({
   );
 }
 
+function CitiesBlock({
+  serviceSlug,
+  serviceName,
+  cities,
+  currentCitySlug,
+  currentProvinceSlug,
+  heading,
+}: {
+  serviceSlug: string;
+  serviceName: string;
+  cities: ServiceSeoData["cities"];
+  currentCitySlug?: string;
+  currentProvinceSlug?: string;
+  heading?: string;
+}) {
+  const shown = cities.filter(
+    (c) => !(c.citySlug === currentCitySlug && c.provinceSlug === currentProvinceSlug)
+  );
+  if (shown.length === 0) return null;
+  return (
+    <section className="space-y-4" aria-labelledby="cities-heading">
+      <SectionTitle icon={<MapPin size={20} />}>
+        {heading ?? `${serviceName} در شهرهای دارای متخصص`}
+      </SectionTitle>
+      <div className="flex flex-wrap gap-2">
+        {shown.map((c) => (
+          <Link
+            key={`${c.provinceSlug}/${c.citySlug}`}
+            href={`/service/${serviceSlug}/${c.provinceSlug}/${c.citySlug}`}
+            className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3.5 py-2 text-sm text-zinc-200 transition-colors hover:border-blue-500/40 hover:text-white"
+          >
+            <MapPin size={13} className="text-emerald-400" />
+            {serviceName} {c.cityName}
+            <span className="text-[11px] text-zinc-500">({faNum(c.count)})</span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function Cta({ label, href }: { label: string; href: string }) {
   return (
     <div className="flex flex-col items-center gap-4 rounded-3xl border border-blue-500/20 bg-gradient-to-b from-blue-950/30 to-transparent p-8 text-center">
@@ -264,6 +309,11 @@ export function ServiceSeoPageBody({ data }: { data: ServiceSeoData }) {
         />
         <TrustSignals signals={serviceTrustSignals(specialty)} />
         <HowItWorks />
+        <CitiesBlock
+          serviceSlug={specialty.slug}
+          serviceName={specialty.name}
+          cities={data.cities}
+        />
         <LocationsBlock
           serviceSlug={specialty.slug}
           serviceName={specialty.name}
@@ -338,6 +388,12 @@ export function ServiceLocationSeoPageBody({ data }: { data: ServiceLocationSeoD
         />
         <TrustSignals signals={serviceTrustSignals(specialty)} />
         <HowItWorks />
+        <CitiesBlock
+          serviceSlug={specialty.slug}
+          serviceName={specialty.name}
+          cities={data.citiesInProvince}
+          heading={`${specialty.name} در شهرهای ${province.name}`}
+        />
         <LocationsBlock
           serviceSlug={specialty.slug}
           serviceName={specialty.name}
@@ -354,6 +410,99 @@ export function ServiceLocationSeoPageBody({ data }: { data: ServiceLocationSeoD
         <FaqBlock items={faq} />
         <Cta
           label={`${specialty.name} در ${province.name} را همین حالا سفارش دهید`}
+          href={createHref}
+        />
+      </main>
+      <Footer />
+    </div>
+  );
+}
+
+// ── SERVICE × CITY (LOCAL SEO) PAGE ──────────────────────────────────────────
+export function ServiceCitySeoPageBody({ data }: { data: ServiceCitySeoData }) {
+  const { specialty, province, city } = data;
+  const count = data.citySupplyCount;
+  const faq = serviceCityFaq(specialty, city.name, count);
+  const createHref = `/client/create-request?service=${specialty.slug}&province=${province.slug}&city=${city.slug}`;
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#050507] text-white">
+      <Navbar />
+      <header className="relative overflow-hidden border-b border-zinc-800/80 bg-gradient-to-b from-blue-950/20 via-[#050507] to-transparent py-12">
+        <div className="pointer-events-none absolute right-1/4 top-0 h-96 w-96 rounded-full bg-blue-600/10 blur-3xl" />
+        <div className="relative z-10 mx-auto max-w-6xl px-4 sm:px-6">
+          <nav aria-label="breadcrumb" className="mb-6 flex flex-wrap items-center gap-2 text-xs font-medium text-zinc-400">
+            <Link href="/" className="transition-colors hover:text-white">خانه</Link>
+            <span>/</span>
+            <Link href="/services" className="transition-colors hover:text-white">خدمات</Link>
+            <span>/</span>
+            <Link href={`/service/${specialty.slug}`} className="transition-colors hover:text-white">
+              {specialty.name}
+            </Link>
+            <span>/</span>
+            <Link href={`/service/${specialty.slug}/${province.slug}`} className="transition-colors hover:text-white">
+              {province.name}
+            </Link>
+            <span>/</span>
+            <span className="font-bold text-blue-400">{city.name}</span>
+          </nav>
+
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-4">
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-3xl border border-zinc-800 bg-zinc-900 text-4xl shadow-xl">
+                {specialty.categoryIcon}
+              </div>
+              <div>
+                <h1 className="text-2xl font-black text-white sm:text-4xl">
+                  {serviceCityH1(specialty, city.name)}
+                </h1>
+                <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+                  {specialty.categoryName} • {faNum(count)} متخصص تأیید‌شده در {city.name}
+                </p>
+              </div>
+            </div>
+            <Link
+              href={createHref}
+              className="shrink-0 rounded-2xl bg-blue-600 px-5 py-3 text-xs font-bold text-white shadow-lg shadow-blue-600/25 transition-all hover:bg-blue-500"
+            >
+              ثبت سفارش در {city.name}
+            </Link>
+          </div>
+
+          <p className="mt-6 max-w-3xl text-sm leading-relaxed text-zinc-300">
+            {serviceCityIntro(specialty, city.name, count)}
+          </p>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-6xl flex-1 space-y-12 px-4 py-12 sm:px-6">
+        <SpecialistGrid
+          title={`متخصصان ${specialty.name} در ${city.name}`}
+          specialists={data.citySpecialists}
+        />
+        <TrustSignals signals={serviceTrustSignals(specialty)} />
+        <HowItWorks />
+        <CitiesBlock
+          serviceSlug={specialty.slug}
+          serviceName={specialty.name}
+          cities={data.otherCities}
+          currentCitySlug={city.slug}
+          currentProvinceSlug={province.slug}
+          heading={`${specialty.name} در سایر شهرها`}
+        />
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-5 text-sm">
+          <span className="text-zinc-400">مشاهدهٔ این خدمت در سطح گسترده‌تر:</span>
+          <Link href={`/service/${specialty.slug}/${province.slug}`} className="font-bold text-blue-400 hover:text-blue-300">
+            {specialty.name} در {province.name} ({faNum(data.provinceSupplyCount)}) ←
+          </Link>
+          <Link href={`/service/${specialty.slug}`} className="font-bold text-blue-400 hover:text-blue-300">
+            {specialty.name} (سراسر ایران) ←
+          </Link>
+        </div>
+        <RelatedServices related={data.relatedServices} />
+        <FaqBlock items={faq} />
+        <Cta
+          label={`${specialty.name} در ${city.name} را همین حالا سفارش دهید`}
           href={createHref}
         />
       </main>

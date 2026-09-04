@@ -46,6 +46,7 @@ const suites = [
   { name: "37. Taxonomy Integrity (SSOT invariants / 4th-level groups / search / DB parity)", file: "src/tests/taxonomy-integrity.test.ts" },
   { name: "38. Verification & Service Qualification (risk engine / 10 scenarios / forgery / migration / marketplace)", file: "src/tests/verification-qualification.test.ts" },
   { name: "39. SEO Indexability & Discovery (gate SSOT / service+location supply / truthful JSON-LD / sitemap parity)", file: "src/tests/seo-indexability.test.ts" },
+  { name: "40. SEO Local + Opportunity (city gate / GSC opportunity model / brand entity / no fabricated volume)", file: "src/tests/seo-local-and-opportunity.test.ts" },
 ];
 
 console.log("\n=======================================================");

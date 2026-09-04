@@ -30,8 +30,24 @@ export function serviceLd(opts: {
   url: string;
   description: string;
   areaServedName?: string; // province name for location pages, else country
+  areaServedType?: "AdministrativeArea" | "City"; // City for city-level pages
+  areaContainedInName?: string; // parent province name when areaServedType=City
   providerCount?: number;
 }): Json {
+  let areaServed: Json;
+  if (opts.areaServedName && opts.areaServedType === "City") {
+    areaServed = {
+      "@type": "City",
+      name: opts.areaServedName,
+      ...(opts.areaContainedInName
+        ? { containedInPlace: { "@type": "AdministrativeArea", name: opts.areaContainedInName } }
+        : {}),
+    };
+  } else if (opts.areaServedName) {
+    areaServed = { "@type": "AdministrativeArea", name: opts.areaServedName };
+  } else {
+    areaServed = { "@type": "Country", name: "Iran" };
+  }
   const ld: Json = {
     "@context": "https://schema.org",
     "@type": "Service",
@@ -45,9 +61,7 @@ export function serviceLd(opts: {
       name: "کاریکسو",
       url: baseUrl,
     },
-    areaServed: opts.areaServedName
-      ? { "@type": "AdministrativeArea", name: opts.areaServedName }
-      : { "@type": "Country", name: "Iran" },
+    areaServed,
     // NO Offers/price (quote-based) and NO aggregateRating (no real reviews).
   };
   return ld;

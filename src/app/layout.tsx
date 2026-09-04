@@ -7,6 +7,7 @@ import { BottomNav } from "@/components/layout/BottomNav";
 import { KarixoAssistantWidget } from "@/components/agent/KarixoAssistantWidget";
 import { PWAInstallPrompt } from "@/components/pwa/PWAInstallPrompt";
 import { CookieConsent } from "@/components/ui/CookieConsent";
+import { CATEGORIES } from "@/db/taxonomy";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -97,22 +98,48 @@ export const metadata: Metadata = {
   },
   manifest: "/manifest.webmanifest",
   category: "business",
+  // Google Search Console ownership verification. Set
+  // NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION to the token from
+  // Search Console → Settings → Ownership verification → HTML tag.
+  ...(process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION
+    ? { verification: { google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION } }
+    : {}),
 };
 
-// Organization + WebSite JSON-LD — real, verifiable, no fake data
+// Brand knowledge topics — the real top-level service categories KARIXO covers.
+// Derived from the canonical taxonomy so the entity's "knowsAbout" stays true.
+const brandKnowsAbout = CATEGORIES.map((c) => c.name);
+
+// Optional real social/profile links. Populated ONLY from env so we never
+// fabricate sameAs URLs (comma-separated list in NEXT_PUBLIC_BRAND_SAMEAS).
+const brandSameAs = (process.env.NEXT_PUBLIC_BRAND_SAMEAS ?? "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+// Organization + WebSite JSON-LD — real, verifiable, no fake data. Enriched for
+// entity/brand SEO so «کاریکسو / KARIXO» is understood as a named entity.
 const organizationJsonLd = {
   "@context": "https://schema.org",
   "@type": "Organization",
+  "@id": `${baseUrl}/#organization`,
   name: "کاریکسو",
-  alternateName: "Karixo",
+  alternateName: ["Karixo", "کاریکسو", "karixo.ir"],
+  legalName: "کاریکسو",
+  slogan: "بازار آنلاین خدمات در ایران",
   url: baseUrl,
   logo: `${baseUrl}/brand/logo/icon-512x512.png`,
+  image: `${baseUrl}/brand/logo/icon-512x512.png`,
   description: "بازار آنلاین خدمات — ارتباط امن مشتریان و متخصصین در ایران",
   foundingDate: "2024",
   areaServed: { "@type": "Country", name: "Iran" },
+  knowsAbout: brandKnowsAbout,
+  knowsLanguage: ["fa", "fa-IR"],
+  ...(brandSameAs.length > 0 ? { sameAs: brandSameAs } : {}),
   contactPoint: {
     "@type": "ContactPoint",
     contactType: "customer support",
+    email: "support@karixo.ir",
     availableLanguage: ["fa"],
     areaServed: "IR",
   },
@@ -121,12 +148,14 @@ const organizationJsonLd = {
 const websiteJsonLd = {
   "@context": "https://schema.org",
   "@type": "WebSite",
+  "@id": `${baseUrl}/#website`,
   name: "کاریکسو",
-  alternateName: "Karixo",
+  alternateName: ["Karixo", "karixo.ir"],
   url: baseUrl,
   description: "بازار آنلاین خدمات در ایران — تاسیسات، نظافت، ساختمان، دیجیتال، خودرو",
   inLanguage: "fa-IR",
   isFamilyFriendly: true,
+  publisher: { "@id": `${baseUrl}/#organization` },
   potentialAction: {
     "@type": "SearchAction",
     target: {

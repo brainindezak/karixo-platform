@@ -8,6 +8,7 @@
     "lint": "eslint .",
     "test": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/tests/run-all.ts",
     "seed": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/db/seed-db.ts",
+    "seo:report": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/services/seo/generateOpportunityReport.ts",
     "build:e2e": "CONTEXT=deploy-preview NEXT_PUBLIC_USE_MOCK_API=true next build",
     "start:e2e": "CONTEXT=deploy-preview NEXT_PUBLIC_USE_MOCK_API=true next start -p 3100",
     "test:e2e": "playwright test",

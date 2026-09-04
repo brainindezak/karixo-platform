@@ -28,6 +28,9 @@ export function serviceTitle(s: FlatSpecialty): string {
 export function serviceLocationTitle(s: FlatSpecialty, provinceName: string): string {
   return `${s.name} در ${provinceName} | متخصص تأیید‌شده کاریکسو`;
 }
+export function serviceCityTitle(s: FlatSpecialty, cityName: string): string {
+  return `${s.name} ${cityName} | بهترین متخصص تأیید‌شده کاریکسو`;
+}
 
 // ── META DESCRIPTIONS (≤ ~160 chars, unique, truthful) ───────────────────────
 export function serviceDescription(s: FlatSpecialty, supplyCount: number): string {
@@ -44,6 +47,13 @@ export function serviceLocationDescription(
 ): string {
   return `${s.name} در ${provinceName}: ${faNum(count)} متخصص تأیید‌شده و فعال کاریکسو آماده ارائه خدمت هستند. ثبت رایگان درخواست، پرداخت امن و پیگیری کامل سفارش تا تحویل.`;
 }
+export function serviceCityDescription(
+  s: FlatSpecialty,
+  cityName: string,
+  count: number
+): string {
+  return `${s.name} در ${cityName} با کاریکسو: ${faNum(count)} متخصص تأیید‌شدهٔ محلی آمادهٔ ارائهٔ خدمت در ${cityName} هستند. درخواست رایگان ثبت کنید، پیشنهاد قیمت بگیرید و با پرداخت امن سفارش دهید.`;
+}
 
 // ── ON-PAGE H1 / intro ───────────────────────────────────────────────────────
 export function serviceH1(s: FlatSpecialty): string {
@@ -51,6 +61,9 @@ export function serviceH1(s: FlatSpecialty): string {
 }
 export function serviceLocationH1(s: FlatSpecialty, provinceName: string): string {
   return `${s.name} در ${provinceName}`;
+}
+export function serviceCityH1(s: FlatSpecialty, cityName: string): string {
+  return `${s.name} در ${cityName}`;
 }
 
 /** Lead paragraph — grounded in category + aliases, no filler. */
@@ -68,6 +81,18 @@ export function serviceLocationIntro(
   return `برای دریافت خدمت «${s.name}» در استان ${provinceName}، هم‌اکنون ${faNum(
     count
   )} متخصص تأیید‌شدهٔ کاریکسو در این استان فعال هستند. کافیست درخواست خود را رایگان ثبت کنید تا متخصصان پیشنهاد قیمت بدهند؛ پرداخت شما تا پایان کار به‌صورت امن نگه‌داری می‌شود.`;
+}
+export function serviceCityIntro(
+  s: FlatSpecialty,
+  cityName: string,
+  count: number
+): string {
+  const aliases = serviceAliases(s);
+  const aliasClause =
+    aliases.length > 0 ? ` اگر دنبال ${aliases.slice(0, 2).join(" یا ")} در ${cityName} هستید،` : "";
+  return `${s.name} در ${cityName}؟${aliasClause} در کاریکسو ${faNum(
+    count
+  )} متخصص تأیید‌شدهٔ فعال در ${cityName} آمادهٔ ارائهٔ خدمت هستند. درخواست خود را رایگان ثبت کنید تا متخصصان محلی پیشنهاد قیمت بدهند؛ هزینه تا پایان و تأیید کار نزد کاریکسو به‌صورت امن نگه‌داری می‌شود.`;
 }
 
 // ── "How KARIXO works" — same real 4 steps everywhere (truthful mechanism) ───
@@ -147,6 +172,29 @@ export function serviceFaq(
     });
   }
   return faq;
+}
+
+export function serviceCityFaq(
+  s: FlatSpecialty,
+  cityName: string,
+  count: number
+): FaqItem[] {
+  return [
+    {
+      q: `چطور ${s.name} در ${cityName} پیدا کنم؟`,
+      a: `در کاریکسو درخواست رایگان ثبت کنید؛ از میان ${faNum(
+        count
+      )} متخصص تأیید‌شدهٔ فعال در ${cityName}، پیشنهادها را دریافت و بر اساس تجربه، امتیاز و قیمت بهترین گزینه را انتخاب می‌کنید.`,
+    },
+    {
+      q: `هزینهٔ ${s.name} در ${cityName} چقدر است؟`,
+      a: `قیمت نهایی «${s.name}» در ${cityName} به جزئیات کار بستگی دارد و از طریق پیشنهاد متخصصان به شما اعلام می‌شود. کاریکسو قیمت ثابت اعلام نمی‌کند؛ شما بین پیشنهادها انتخاب می‌کنید و پرداخت تا پایان کار امن نگه‌داری می‌شود.`,
+    },
+    {
+      q: `آیا متخصصان ${s.name} در ${cityName} تأیید‌شده‌اند؟`,
+      a: `بله. همهٔ متخصصان فعال «${s.name}» در ${cityName} پیش از فعالیت در کاریکسو احراز هویت می‌شوند و متناسب با حساسیت خدمت، احراز صلاحیت تخصصی انجام می‌گیرد.`,
+    },
+  ];
 }
 
 export function serviceLocationFaq(
