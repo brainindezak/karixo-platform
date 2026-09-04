@@ -5,7 +5,7 @@ import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { SmoothScrollProvider } from "@/components/landing/SmoothScrollProvider";
 import { InteractiveCursor } from "@/components/landing/InteractiveCursor";
-import { HeroPortalSequence } from "@/components/landing/HeroPortalSequence";
+import { HeroIgloo } from "@/components/landing/HeroIgloo";
 import { LandoMarquee } from "@/components/landing/LandoMarquee";
 import { InteractiveBentoShowcase } from "@/components/landing/InteractiveBentoShowcase";
 import { InstantPriceEstimator } from "@/components/landing/InstantPriceEstimator";
@@ -113,8 +113,8 @@ export default function HomeClient() {
         {/* Top Navigation */}
         <Navbar />
 
-        {/* 1. Interactive Lando-style Canvas Scroll Journey (m1..m10) */}
-        <HeroPortalSequence />
+        {/* 1. igloo.inc-style scroll-driven cinematic 3D fly-through hero */}
+        <HeroIgloo />
 
         {/* 2. Infinite Ticker Marquee */}
         <LandoMarquee />

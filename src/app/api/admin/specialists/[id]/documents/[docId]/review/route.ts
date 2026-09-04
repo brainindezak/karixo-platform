@@ -4,7 +4,8 @@ import { db } from "@/db";
 import { verificationDocuments, specialistProfiles, users } from "@/db/schema";
 import { requireStaffAccess } from "../../../../../../_lib/authorization";
 import { logActivity } from "../../../../../../_lib/activity";
-import { isUuid } from "@/core/validation/identifiers";
+import { reconcileQualificationsOnIdentityApproval } from "@/core/trust/qualification-db";
+import { isIdentityApproved } from "@/core/trust/qualification";
 
 // ─── VERIFICATION DOCUMENT REVIEW (admin) ───────────────────────────────────
 // POST /api/admin/specialists/[id]/documents/[docId]/review  { action, note }
@@ -22,9 +23,11 @@ export async function POST(
   const { id, docId } = await params;
   const staff = await requireStaffAccess(req, "admin.specialists.verify");
   if (!staff.ok) return staff.res;
-  if (!isUuid(docId)) {
-    return NextResponse.json({ error: "NOT_FOUND", message: "مدرک یافت نشد" }, { status: 404 });
-  }
+  // NOTE: `docId` is the document TYPE (national_card, selfie, …), which maps
+  // to the varchar `document_type` column — NOT a uuid primary key. An
+  // isUuid() guard here is therefore incorrect: it rejects every real request
+  // the admin UI makes. Unknown types are answered with a clean 404 by the
+  // lookup below (no 22P02 risk, since the column is varchar).
 
   try {
     const body = await req.json();
@@ -87,6 +90,16 @@ export async function POST(
       .update(specialistProfiles)
       .set({ verificationStatus: nextStatus, updatedAt: new Date() })
       .where(eq(specialistProfiles.id, id));
+
+    // When identity becomes approved, promote pending LOW-risk service claims
+    // to `approved` via the shared engine (identity ≠ qualification, but LOW +
+    // identity-approved auto-qualifies). Manual-review rows are never touched.
+    if (isIdentityApproved(nextStatus)) {
+      await reconcileQualificationsOnIdentityApproval(db, {
+        specialistId: id,
+        identityApproved: true,
+      });
+    }
 
     const [specialist] = await db
       .select({ firstName: users.firstName, lastName: users.lastName })

@@ -1,6 +1,12 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { getSpecialistByIdDb, getSitemapSpecialists } from "@/services/search/specialistSearch";
+import {
+  getSpecialistByIdDb,
+  getSitemapSpecialists,
+  isSpecialistIndexable,
+  getRealReviewStats,
+} from "@/services/search/specialistSearch";
+import { specialistLd, breadcrumbLd } from "@/services/seo/jsonLd";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
@@ -14,18 +20,30 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   if (!specialist) {
     return {
-      title: "متخصص یافت نشد | کاریکسو",
+      title: { absolute: "متخصص یافت نشد | کاریکسو" },
       robots: { index: false, follow: false },
     };
   }
 
-  const title = `${specialist.fullName} | ${specialist.skills.slice(0, 2).join("، ")} در ${specialist.cityName ?? ""} | کاریکسو`;
-  const description = `${specialist.bio.slice(0, 150)} — امتیاز ${specialist.rating} از ${specialist.totalReviews} نظر، ${specialist.completedJobs} پروژه موفق، ${specialist.experienceYears} سال تجربه در ${specialist.provinceName ?? ""}، ${specialist.cityName ?? ""}`;
+  const jobTitle = specialist.skills[0] || "متخصص";
+  const locationPart = specialist.cityName ? ` در ${specialist.cityName}` : "";
+  const title = `${specialist.fullName} | ${specialist.skills.slice(0, 2).join("، ")}${locationPart} | کاریکسو`;
+  // Description does NOT assert a rating unless there are REAL review rows.
+  const reviewStats = await getRealReviewStats(specialist.id);
+  const bioPart = specialist.bio.slice(0, 150);
+  const reviewPart =
+    reviewStats.count > 0
+      ? ` — امتیاز ${reviewStats.average} از ${reviewStats.count} نظر`
+      : "";
+  const description = `${bioPart}${reviewPart} — ${specialist.completedJobs} کار موفق، ${specialist.experienceYears} سال تجربه${
+    specialist.provinceName ? ` در ${specialist.provinceName}` : ""
+  }.`;
 
   const url = `${baseUrl}/specialists/${specialist.id}`;
+  const index = isSpecialistIndexable(specialist);
 
   return {
-    title,
+    title: { absolute: title },
     description,
     alternates: { canonical: url },
     openGraph: {
@@ -41,7 +59,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       description,
       images: ["/brand/logo/icon-512x512.png"],
     },
-    robots: { index: true, follow: true },
+    // GATE: index only publicly-eligible, sufficiently complete profiles.
+    robots: index ? { index: true, follow: true } : { index: false, follow: true },
   };
 }
 
@@ -55,79 +74,48 @@ export default async function SpecialistProfileLayout({
   const { id } = await params;
   const specialist = await getSpecialistByIdDb(id);
 
-  const breadcrumbJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      { "@type": "ListItem", position: 1, name: "خانه", item: baseUrl },
-      { "@type": "ListItem", position: 2, name: "متخصصین", item: `${baseUrl}/specialists` },
-      { "@type": "ListItem", position: 3, name: specialist?.fullName || "پروفایل متخصص", item: `${baseUrl}/specialists/${id}` },
-    ],
-  };
+  const breadcrumbJsonLd = breadcrumbLd([
+    { name: "خانه", url: baseUrl },
+    { name: "متخصصین", url: `${baseUrl}/specialists` },
+    { name: specialist?.fullName || "پروفایل متخصص", url: `${baseUrl}/specialists/${id}` },
+  ]);
 
-  const personJsonLd = specialist
-    ? {
-        "@context": "https://schema.org",
-        "@type": "Person",
+  // Only emit Person/ProfessionalService for publicly-eligible profiles, and
+  // NEVER attach AggregateRating unless there are genuine, visible reviews
+  // (counted from the reviews TABLE, not the denormalized profile counter).
+  const emitProfileLd = specialist && isSpecialistIndexable(specialist);
+  const reviewStats = emitProfileLd ? await getRealReviewStats(specialist.id) : { count: 0, average: 0 };
+  const profileLd = emitProfileLd
+    ? specialistLd({
         name: specialist.fullName,
-        description: specialist.bio,
-        jobTitle: specialist.skills[0] || "متخصص",
-        address: {
-          "@type": "PostalAddress",
-          addressLocality: specialist.cityName ?? undefined,
-          addressRegion: specialist.provinceName ?? undefined,
-          addressCountry: "IR",
-        },
-        aggregateRating: {
-          "@type": "AggregateRating",
-          ratingValue: specialist.rating,
-          reviewCount: specialist.totalReviews,
-          bestRating: 5,
-          worstRating: 1,
-        },
-      }
-    : null;
-
-  const professionalServiceJsonLd = specialist
-    ? {
-        "@context": "https://schema.org",
-        "@type": "ProfessionalService",
-        name: `${specialist.fullName} — ${specialist.skills[0] || "متخصص"}`,
-        description: specialist.bio,
-        provider: {
-          "@type": "Person",
-          name: specialist.fullName,
-        },
-        areaServed: {
-          "@type": "City",
-          name: specialist.cityName ?? undefined,
-          containedInPlace: { "@type": "State", name: specialist.provinceName ?? undefined },
-        },
-        aggregateRating: {
-          "@type": "AggregateRating",
-          ratingValue: specialist.rating,
-          reviewCount: specialist.totalReviews,
-        },
         url: `${baseUrl}/specialists/${specialist.id}`,
-      }
-    : null;
+        bio: specialist.bio,
+        jobTitle: specialist.skills[0] || "متخصص",
+        cityName: specialist.cityName,
+        provinceName: specialist.provinceName,
+        includeRating: reviewStats.count > 0,
+        rating: reviewStats.average,
+        reviewCount: reviewStats.count,
+      })
+    : [];
 
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }} />
-      {personJsonLd && (
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(personJsonLd) }} />
-      )}
-      {professionalServiceJsonLd && (
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(professionalServiceJsonLd) }} />
-      )}
+      {profileLd.map((ld, i) => (
+        <script
+          key={i}
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }}
+        />
+      ))}
       {children}
     </>
   );
 }
 
 export async function generateStaticParams() {
-  // DB-backed (P3): pre-render the most recent verified + active profiles.
+  // DB-backed: pre-render the most recent verified + active profiles.
   try {
     const all = await getSitemapSpecialists({ limit: 20 });
     return all.map((s) => ({ id: s.id }));

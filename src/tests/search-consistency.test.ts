@@ -261,7 +261,19 @@ async function main() {
     );
 
     const meta = await specialistMetadata({ params: Promise.resolve({ id: freshId }) });
-    check("profile metadata resolves from DB", typeof meta.title === "string" && meta.title!.includes(freshName), meta.title);
+    // Title is set as { absolute } so the root template ("%s | کاریکسو") does
+    // NOT double-append the brand — the layout already includes it once.
+    const metaTitle =
+      typeof meta.title === "string"
+        ? meta.title
+        : (meta.title as { absolute?: string } | undefined)?.absolute;
+    check(
+      "profile metadata resolves from DB (absolute title, no brand double-append)",
+      typeof metaTitle === "string" &&
+        metaTitle.includes(freshName) &&
+        (metaTitle.match(/کاریکسو/g) || []).length === 1,
+      meta.title
+    );
     const missingMeta = await specialistMetadata({ params: Promise.resolve({ id: "spc_does_not_exist" }) });
     const missingRobots = typeof missingMeta.robots === "object" ? missingMeta.robots : undefined;
     check("unknown profile yields noindex metadata", missingRobots?.index === false);

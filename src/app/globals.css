@@ -275,6 +275,21 @@ select:not([multiple]) {
 .animate-hero-float {
   animation: hero-float 7s ease-in-out infinite;
 }
+/* Hero spotlight floats — cheap composited transforms only (GPU-friendly). */
+.hero-float {
+  animation: hero-float 6s ease-in-out infinite;
+  will-change: transform;
+}
+.hero-float-slow {
+  animation: hero-float 8.5s ease-in-out infinite;
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-float,
+  .hero-float-slow {
+    animation: none;
+  }
+}
 .animate-hero-particle {
   animation: hero-particle ease-in-out infinite;
 }

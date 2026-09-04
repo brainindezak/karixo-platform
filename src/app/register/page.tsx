@@ -122,7 +122,11 @@ function RegisterForm() {
         broadcastAuthChange();
         showToast("success", "ثبت‌نام با موفقیت انجام شد. خوش آمدید!");
         setTimeout(() => {
-          if (role === "specialist") router.push("/specialist/verification");
+          // Specialists start by choosing WHICH services they offer. The
+          // required qualification (risk level + evidence) is then derived
+          // per service — no generic, one-size-fits-all verification form is
+          // shown up front. The dashboard keeps a permanent path to continue.
+          if (role === "specialist") router.push("/specialist/services?onboarding=1");
           else router.push("/client/dashboard");
         }, 800);
       } else {

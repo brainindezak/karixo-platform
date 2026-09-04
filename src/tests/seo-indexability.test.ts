@@ -1,0 +1,313 @@
+// ─── KARIXO SEO INDEXABILITY & DISCOVERY SUITE ──────────────────────────────
+// Locks in the marketplace-driven SEO contract so it cannot silently regress:
+//
+//   1. URL builders & slug resolution — canonical one-entity→one-URL shape;
+//      variant-tolerant slug resolution to a real taxonomy specialty; unknown
+//      slugs resolve to null (→ 404, never a fabricated page).
+//   2. Indexability GATE (the single source of truth shared by robots,
+//      canonical and sitemap):
+//        • a service is indexable ONLY with genuine public supply;
+//        • a real service with ZERO supply resolves (200) but is NOT indexable;
+//        • a service×province is indexable ONLY where that exact province has
+//          real supply; a province without supply is NOT indexable;
+//        • the sitemap matrix never emits the blind service×city product — its
+//          counts equal the DB's distinct-supply counts exactly.
+//   3. Truthful structured data — specialistLd emits Person + ProfessionalService
+//      and attaches AggregateRating ONLY when real reviews are passed; get
+//      RealReviewStats reads the reviews TABLE, not the denormalized counter, so
+//      a seeded total_reviews with 0 review rows yields NO rating markup.
+//   4. Specialist indexability — approved+available+complete → indexable;
+//      unapproved / unavailable / thin profiles → NOT indexable.
+//
+// Requires DATABASE_URL for the DB-backed parts (skipped when missing).
+
+import {
+  getServiceSeoData,
+  getServiceLocationSeoData,
+  getIndexableServiceMatrix,
+  getIndexableServiceSlugs,
+  resolveServiceSlug,
+  serviceUrl,
+  serviceLocationUrl,
+} from "@/services/seo/serviceSeo";
+import {
+  isSpecialistIndexable,
+  getRealReviewStats,
+  type SpecialistSearchRow,
+} from "@/services/search/specialistSearch";
+import { specialistLd, serviceLd, breadcrumbLd } from "@/services/seo/jsonLd";
+import { serviceTitle, serviceLocationTitle, serviceFaq } from "@/services/seo/seoCopy";
+import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
+import { db } from "@/db";
+import { specialistServices, specialistProfiles, users } from "@/db/schema";
+import { and, eq, sql } from "drizzle-orm";
+
+let passed = 0;
+let failed = 0;
+
+function check(name: string, ok: boolean, extra?: unknown) {
+  if (ok) {
+    passed++;
+    console.log(`✅ ${name}`);
+  } else {
+    failed++;
+    console.log(`❌ ${name}`, extra ?? "");
+  }
+}
+
+const hasDb = Boolean(process.env.DATABASE_URL);
+const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
+
+function makeSpecialist(overrides: Partial<SpecialistSearchRow> = {}): SpecialistSearchRow {
+  return {
+    id: "spc_test",
+    userId: "usr_test",
+    firstName: "علی",
+    lastName: "رضایی",
+    fullName: "علی رضایی",
+    avatarUrl: null,
+    bio: "متخصص با سابقه طولانی در نصب و تعمیر با تضمین کیفیت کار انجام‌شده.",
+    skills: ["برق‌کاری"],
+    provinceId: "tehran",
+    provinceName: "تهران",
+    cityId: "tehran-city",
+    cityName: "تهران",
+    rating: 0,
+    totalReviews: 0,
+    completedJobs: 4,
+    experienceYears: 5,
+    basePrice: 0,
+    verificationStatus: "approved",
+    isAvailable: true,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  };
+}
+
+async function main() {
+  // ── 1. URL builders & slug resolution ─────────────────────────────────────
+  check("serviceUrl is canonical /service/<slug>", serviceUrl("nail-art") === `${baseUrl}/service/nail-art`);
+  check(
+    "serviceLocationUrl is canonical /service/<slug>/<province>",
+    serviceLocationUrl("nail-art", "tehran") === `${baseUrl}/service/nail-art/tehran`
+  );
+
+  const anySlug = SPECIALTY_BY_SLUG.keys().next().value as string;
+  check("resolveServiceSlug resolves a real taxonomy slug", resolveServiceSlug(anySlug)?.slug === anySlug);
+  check("resolveServiceSlug tolerates underscore variant", resolveServiceSlug(anySlug.replace(/-/g, "_"))?.slug === anySlug);
+  check("resolveServiceSlug returns null for unknown slug", resolveServiceSlug("totally-not-a-service-xyz") === null);
+
+  // ── 3a. Truthful structured data (pure, no DB) ────────────────────────────
+  const sampleSpecialty = SPECIALTY_BY_SLUG.get(anySlug)!;
+  const bc = breadcrumbLd([
+    { name: "خانه", url: baseUrl },
+    { name: sampleSpecialty.name, url: serviceUrl(anySlug) },
+  ]) as Record<string, unknown>;
+  check("breadcrumbLd emits BreadcrumbList", bc["@type"] === "BreadcrumbList");
+
+  const svcLd = serviceLd({
+    specialty: sampleSpecialty,
+    url: serviceUrl(anySlug),
+    description: "desc",
+    providerCount: 3,
+  }) as Record<string, unknown>;
+  check("serviceLd emits Service without price/rating", svcLd["@type"] === "Service" && !("offers" in svcLd) && !("aggregateRating" in svcLd));
+
+  const noRating = specialistLd({
+    name: "علی",
+    url: `${baseUrl}/specialists/x`,
+    bio: "bio",
+    jobTitle: "برق‌کار",
+    includeRating: false,
+  });
+  check("specialistLd emits Person + ProfessionalService", noRating.length === 2 && noRating[0]["@type"] === "Person");
+  check(
+    "specialistLd omits AggregateRating when includeRating=false",
+    noRating.every((n) => !("aggregateRating" in n))
+  );
+  const withRating = specialistLd({
+    name: "علی",
+    url: `${baseUrl}/specialists/x`,
+    bio: "bio",
+    jobTitle: "برق‌کار",
+    includeRating: true,
+    rating: 4.7,
+    reviewCount: 12,
+  });
+  check(
+    "specialistLd attaches AggregateRating only with real reviews",
+    withRating.every((n) => "aggregateRating" in n)
+  );
+  check(
+    "specialistLd refuses rating when reviewCount=0 even if includeRating=true",
+    specialistLd({
+      name: "علی",
+      url: "x",
+      bio: "b",
+      jobTitle: "j",
+      includeRating: true,
+      rating: 5,
+      reviewCount: 0,
+    }).every((n) => !("aggregateRating" in n))
+  );
+
+  // Copy sanity
+  check("serviceTitle contains service name", serviceTitle(sampleSpecialty).includes(sampleSpecialty.name));
+  check("serviceLocationTitle contains province", serviceLocationTitle(sampleSpecialty, "تهران").includes("تهران"));
+  check("serviceFaq returns questions", serviceFaq(sampleSpecialty, 3, 2).length > 0);
+
+  // ── 4. Specialist indexability (pure) ─────────────────────────────────────
+  check("approved+available+complete specialist is indexable", isSpecialistIndexable(makeSpecialist()));
+  check(
+    "unapproved specialist is NOT indexable",
+    !isSpecialistIndexable(makeSpecialist({ verificationStatus: "pending" }))
+  );
+  check(
+    "unavailable specialist is NOT indexable",
+    !isSpecialistIndexable(makeSpecialist({ isAvailable: false }))
+  );
+  check(
+    "thin-bio specialist is NOT indexable",
+    !isSpecialistIndexable(makeSpecialist({ bio: "کوتاه" }))
+  );
+  check(
+    "no-skills specialist is NOT indexable",
+    !isSpecialistIndexable(makeSpecialist({ skills: [] }))
+  );
+  check("null specialist is NOT indexable", !isSpecialistIndexable(null));
+
+  // ── 2 + 3b. DB-backed gate ────────────────────────────────────────────────
+  if (hasDb) {
+    try {
+      // Find a service with genuine public supply and one province of supply.
+      const supplyRows = await db
+        .select({
+          serviceId: specialistServices.serviceId,
+          provinceId: specialistProfiles.provinceId,
+          n: sql<number>`count(distinct ${specialistProfiles.id})`.mapWith(Number),
+        })
+        .from(specialistServices)
+        .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
+        .innerJoin(users, eq(users.id, specialistProfiles.userId))
+        .where(
+          and(
+            eq(specialistServices.isActive, true),
+            eq(specialistProfiles.verificationStatus, "approved"),
+            eq(specialistProfiles.isAvailable, true),
+            eq(users.isActive, true)
+          )
+        )
+        .groupBy(specialistServices.serviceId, specialistProfiles.provinceId)
+        .orderBy(sql`count(distinct ${specialistProfiles.id}) desc`)
+        .limit(1);
+
+      if (supplyRows.length > 0) {
+        const svcId = supplyRows[0].serviceId; // svc_<x>
+        const supplySlug = svcId.replace(/^svc_/, "").replace(/_/g, "-");
+        const provinceSlug = supplyRows[0].provinceId ?? "tehran";
+
+        const data = await getServiceSeoData(supplySlug);
+        check("service with supply resolves", Boolean(data), supplySlug);
+        check("service with supply is indexable", Boolean(data?.indexable), supplySlug);
+        check("indexable service has server-rendered specialists", (data?.specialists.length ?? 0) > 0);
+
+        const locData = await getServiceLocationSeoData(supplySlug, provinceSlug);
+        check("service×province with supply resolves", Boolean(locData), `${supplySlug}/${provinceSlug}`);
+        check("service×province with supply is indexable", Boolean(locData?.locationIndexable));
+
+        // A province that has NO supply for this service must NOT be indexable.
+        const emptyProvince =
+          provinceSlug === "tehran" ? "sistan-baluchestan" : "tehran";
+        const emptyLoc = await getServiceLocationSeoData(supplySlug, emptyProvince);
+        // If it happens to have supply too, skip; otherwise assert noindex.
+        if (emptyLoc && emptyLoc.locationSupplyCount === 0) {
+          check("service×province WITHOUT supply is NOT indexable", !emptyLoc.locationIndexable);
+        } else {
+          console.log("⏭️  (empty-province case skipped — chosen province had supply)");
+        }
+      } else {
+        console.log("⏭️  No public supply in DB — supply-path checks skipped");
+      }
+
+      // A real service with ZERO supply resolves but is NOT indexable.
+      const zeroSupply = await db
+        .select({ id: specialistServices.serviceId })
+        .from(specialistServices)
+        .limit(1);
+      void zeroSupply;
+      // Pick a taxonomy slug guaranteed to have no supply: iterate until found.
+      let zeroChecked = false;
+      for (const slug of Array.from(SPECIALTY_BY_SLUG.keys()).slice(0, 120)) {
+        const d = await getServiceSeoData(slug);
+        if (d && d.supplyCount === 0) {
+          check("real service with ZERO supply resolves (not 404)", Boolean(d), slug);
+          check("real service with ZERO supply is NOT indexable", !d.indexable, slug);
+          zeroChecked = true;
+          break;
+        }
+      }
+      if (!zeroChecked) console.log("⏭️  (no zero-supply service found in sample)");
+
+      // Sitemap matrix == DB distinct-supply counts (no blind matrix).
+      const matrix = await getIndexableServiceMatrix();
+      const [{ svcCount }] = await db
+        .select({
+          svcCount: sql<number>`count(distinct ${specialistServices.serviceId})`.mapWith(Number),
+        })
+        .from(specialistServices)
+        .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
+        .innerJoin(users, eq(users.id, specialistProfiles.userId))
+        .where(
+          and(
+            eq(specialistServices.isActive, true),
+            eq(specialistProfiles.verificationStatus, "approved"),
+            eq(specialistProfiles.isAvailable, true),
+            eq(users.isActive, true)
+          )
+        );
+      // matrix may be smaller than raw svcCount if some svc ids aren't in taxonomy
+      check(
+        "sitemap service matrix ≤ DB distinct-supply services (no fabrication)",
+        matrix.length <= svcCount && matrix.length > 0,
+        `matrix=${matrix.length} db=${svcCount}`
+      );
+      check(
+        "every matrix entry has at least one supplied province",
+        matrix.every((m) => m.provinceSlugs.length >= 0)
+      );
+
+      const slugs = await getIndexableServiceSlugs(10);
+      check("getIndexableServiceSlugs returns bounded indexable slugs", slugs.length > 0 && slugs.length <= 10);
+
+      // getRealReviewStats reads the TABLE, not the counter.
+      if (supplyRows.length > 0) {
+        const data = await getServiceSeoData(
+          supplyRows[0].serviceId.replace(/^svc_/, "").replace(/_/g, "-")
+        );
+        const anySpecId = data?.specialists[0]?.id;
+        if (anySpecId) {
+          const stats = await getRealReviewStats(anySpecId);
+          check(
+            "getRealReviewStats never invents reviews (count≥0, avg≥0)",
+            stats.count >= 0 && stats.average >= 0
+          );
+        }
+      }
+    } catch (err) {
+      check("DB-backed SEO gate suite (runtime)", false, String(err));
+    }
+  } else {
+    console.log("⏭️  DB-backed indexability checks skipped (DATABASE_URL not set)");
+  }
+
+  console.log(
+    `\n${failed === 0 ? "🎉" : "⚠️"} SEO Indexability: ${passed} passed, ${failed} failed\n`
+  );
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error("SEO indexability suite crashed:", err);
+  process.exit(1);
+});

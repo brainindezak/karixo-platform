@@ -17,19 +17,21 @@ import { Button } from "@/components/ui/Button";
 import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { Badge } from "@/components/ui/Badge";
 import { LocationPicker } from "@/components/ui/LocationPicker";
+import { SearchPicker } from "@/components/ui/SearchPicker";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import { CITY_BY_SLUG } from "@/db/geography";
 import { DELIVERY_MODE_LABELS, type DeliveryMode } from "@/core/specialist/deliveryCapabilities";
-
-interface CatalogService {
-  id: string;
-  name: string;
-  slug: string;
-  categoryId: string;
-  categoryName: string | null;
-}
+import {
+  CATEGORIES,
+  getSubcategoriesByCategory,
+  serviceIdFromSlug,
+  serviceSlugFromId,
+  SPECIALTY_BY_SLUG,
+} from "@/db/taxonomy";
+import { getServiceRiskProfile, riskLabelFa } from "@/db/service-risk";
+import { ShieldCheck } from "lucide-react";
 
 interface CapabilityForm {
   serviceId: string;
@@ -116,18 +118,22 @@ export default function SpecialistServicesPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [configs, setConfigs] = useState<SavedConfig[]>([]);
-  const [catalog, setCatalog] = useState<CatalogService[]>([]);
   const [form, setForm] = useState<CapabilityForm>(EMPTY);
   const [areaProvince, setAreaProvince] = useState("");
   const [areaCity, setAreaCity] = useState("");
   const [platformNote, setPlatformNote] = useState("");
+  // Canonical taxonomy drill-down (Category → Subcategory → Group → Service).
+  // The single source of truth is src/db/taxonomy.ts — no parallel/hardcoded
+  // list. `form.serviceId` stays the canonical svc_ id sent to the API.
+  const [pickerCategory, setPickerCategory] = useState("");
+  const [pickerSubcategory, setPickerSubcategory] = useState("");
+  const [pickerGroup, setPickerGroup] = useState("");
 
   const load = () => {
     fetch("/api/specialists/me/service-booking-configs", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => {
         if (!d.success) return;
-        setCatalog(d.data.catalog ?? []);
         setPlatformNote(d.data.platformPayment?.note ?? "");
         setConfigs(
           (d.data.configs ?? []).map((c: SavedConfig & { serviceArea: { cityIds: string[]; radiusKm: number | null; allowsOutsideArea: boolean } }) => ({
@@ -158,9 +164,45 @@ export default function SpecialistServicesPage() {
     load();
   }, []);
 
-  const selectedService = catalog.find((s) => s.id === form.serviceId);
   const needsArea = form.deliveryModes.includes("on_site") || form.deliveryModes.includes("in_person");
   const isOnlineOnly = form.deliveryModes.includes("online") && !needsArea;
+
+  // ── Canonical taxonomy option lists (Category → Subcategory → Group → Service)
+  const categoryOptions = useMemo(
+    () => CATEGORIES.map((c) => ({ id: c.slug, label: `${c.icon} ${c.name}` })),
+    []
+  );
+  const subcategoryOptions = useMemo(
+    () => getSubcategoriesByCategory(pickerCategory).map((s) => ({ id: s.slug, label: s.name })),
+    [pickerCategory]
+  );
+  const selectedSubcategory = useMemo(() => {
+    const category = CATEGORIES.find((c) => c.slug === pickerCategory);
+    if (!category || !pickerSubcategory) return undefined;
+    return category.subcategories.find((s) => s.slug === pickerSubcategory);
+  }, [pickerCategory, pickerSubcategory]);
+  const groupOptions = useMemo(
+    () => (selectedSubcategory?.services ?? []).map((g) => ({ id: g.slug, label: g.name })),
+    [selectedSubcategory]
+  );
+  const specialtyOptions = useMemo(() => {
+    if (!selectedSubcategory) return [] as { id: string; label: string; sublabel?: string }[];
+    if (selectedSubcategory.services && selectedSubcategory.services.length > 0) {
+      const group = selectedSubcategory.services.find((g) => g.slug === pickerGroup);
+      const groups = group ? [group] : selectedSubcategory.services;
+      return groups.flatMap((g) =>
+        g.specialties.map((sp) => ({ id: sp.slug, label: sp.name, sublabel: g.name }))
+      );
+    }
+    return selectedSubcategory.specialties.map((sp) => ({ id: sp.slug, label: sp.name }));
+  }, [selectedSubcategory, pickerGroup]);
+
+  // Currently-selected specialty slug (derived from the canonical svc_ id).
+  const selectedSpecialtySlug = form.serviceId ? serviceSlugFromId(form.serviceId) : null;
+  const selectedRisk = selectedSpecialtySlug ? getServiceRiskProfile(selectedSpecialtySlug) : null;
+  const selectedSpecialtyName = selectedSpecialtySlug
+    ? SPECIALTY_BY_SLUG.get(selectedSpecialtySlug)?.name ?? null
+    : null;
 
   const toggleMode = (mode: DeliveryMode) => {
     playClickTick();
@@ -182,6 +224,28 @@ export default function SpecialistServicesPage() {
     setAreaCity("");
   };
 
+  const resetForm = () => {
+    setForm(EMPTY);
+    setPickerCategory("");
+    setPickerSubcategory("");
+    setPickerGroup("");
+  };
+
+  /** Syncs the taxonomy drill-down state to a given canonical service id. */
+  const syncPickerToService = (serviceId: string) => {
+    const slug = serviceSlugFromId(serviceId);
+    const flat = slug ? SPECIALTY_BY_SLUG.get(slug) : undefined;
+    if (!flat) {
+      setPickerCategory("");
+      setPickerSubcategory("");
+      setPickerGroup("");
+      return;
+    }
+    setPickerCategory(flat.categorySlug);
+    setPickerSubcategory(flat.subcategorySlug);
+    setPickerGroup(flat.serviceSlug ?? "");
+  };
+
   const editConfig = (c: SavedConfig) => {
     playClickTick();
     setForm({
@@ -198,6 +262,7 @@ export default function SpecialistServicesPage() {
       acceptsMilestoneWork: c.acceptsMilestoneWork,
       isActive: c.isActive,
     });
+    syncPickerToService(c.serviceId);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -233,7 +298,7 @@ export default function SpecialistServicesPage() {
       if (res.ok) {
         playSuccessChime();
         showToast("success", data.message || "ذخیره شد");
-        setForm(EMPTY);
+        resetForm();
         load();
       } else {
         showToast("error", data.message || "خطا در ذخیره");
@@ -244,17 +309,6 @@ export default function SpecialistServicesPage() {
       setSaving(false);
     }
   };
-
-  const catalogByCategory = useMemo(() => {
-    const map = new Map<string, CatalogService[]>();
-    for (const s of catalog) {
-      const key = s.categoryName || "سایر";
-      const list = map.get(key) ?? [];
-      list.push(s);
-      map.set(key, list);
-    }
-    return [...map.entries()];
-  }, [catalog]);
 
   if (loading) {
     return (
@@ -287,7 +341,11 @@ export default function SpecialistServicesPage() {
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full min-w-0">
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <p className="text-xs text-zinc-300 leading-relaxed">
-            مشخص کنید هر خدمت را چطور انجام می‌دهید. فقط گزینه‌های مرتبط نمایش داده می‌شود. شیوه پرداخت توسط کاریکسو تعیین می‌شود.
+            ابتدا خدماتی را که ارائه می‌دهید از طبقه‌بندی رسمی کاریکسو انتخاب کنید و مشخص کنید هر خدمت را چطور انجام می‌دهید. پس از انتخاب، سطح احراز صلاحیت هر خدمت مشخص می‌شود و می‌توانید وضعیت آن را در{" "}
+            <Link href="/specialist/qualifications" className="font-bold text-blue-400 hover:underline">
+              صفحهٔ احراز صلاحیت خدمات
+            </Link>{" "}
+            دنبال کنید. شیوه پرداخت توسط کاریکسو تعیین می‌شود.
           </p>
           {platformNote && (
             <p className="mt-3 text-[11px] text-zinc-500 flex items-start gap-2">
@@ -300,29 +358,117 @@ export default function SpecialistServicesPage() {
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-5">
           <h2 className="font-bold text-sm text-white">تنظیم یک خدمت</h2>
 
-          <label className="block text-xs font-medium text-zinc-300" htmlFor="cap-service">
-            خدمت
-          </label>
-          <select
-            id="cap-service"
-            value={form.serviceId}
-            onChange={(e) => setForm((f) => ({ ...f, serviceId: e.target.value }))}
-            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white outline-none focus:border-blue-500"
-            aria-label="خدمت"
-          >
-            <option value="">انتخاب کنید</option>
-            {catalogByCategory.map(([cat, items]) => (
-              <optgroup key={cat} label={cat}>
-                {items.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-          {selectedService && (
-            <p className="text-[11px] text-zinc-500">دسته‌بندی: {selectedService.categoryName || "—"}</p>
+          {/* Canonical taxonomy drill-down: Category → Subcategory → Group → Service.
+              Same single source of truth used everywhere else on the site. */}
+          <div className="space-y-3">
+            <SearchPicker
+              options={categoryOptions}
+              value={pickerCategory}
+              onChange={(opt) => {
+                setPickerCategory(opt?.id || "");
+                setPickerSubcategory("");
+                setPickerGroup("");
+                setForm((f) => ({ ...f, serviceId: "" }));
+              }}
+              label="دسته‌بندی اصلی"
+              placeholder="انتخاب دسته‌بندی (۲۵ دسته)"
+              searchPlaceholder="جستجوی دسته‌بندی..."
+              emptyMessage="دسته‌بندی یافت نشد"
+              required
+            />
+            <SearchPicker
+              options={subcategoryOptions}
+              value={pickerSubcategory}
+              onChange={(opt) => {
+                setPickerSubcategory(opt?.id || "");
+                setPickerGroup("");
+                setForm((f) => ({ ...f, serviceId: "" }));
+              }}
+              label="زیرشاخه تخصصی"
+              placeholder={pickerCategory ? "انتخاب زیرشاخه" : "ابتدا دسته‌بندی را انتخاب کنید"}
+              searchPlaceholder="جستجوی زیرشاخه..."
+              emptyMessage="زیرشاخه‌ای یافت نشد"
+              disabled={!pickerCategory}
+            />
+            {groupOptions.length > 0 && (
+              <SearchPicker
+                options={groupOptions}
+                value={pickerGroup}
+                onChange={(opt) => {
+                  setPickerGroup(opt?.id || "");
+                  setForm((f) => ({ ...f, serviceId: "" }));
+                }}
+                label="گروه خدمت (زیرزیرشاخه)"
+                placeholder="انتخاب گروه خدمت"
+                searchPlaceholder="جستجوی گروه خدمت..."
+                emptyMessage="گروهی یافت نشد"
+              />
+            )}
+            <SearchPicker
+              options={specialtyOptions}
+              value={selectedSpecialtySlug ?? ""}
+              onChange={(opt) =>
+                setForm((f) => ({ ...f, serviceId: opt ? serviceIdFromSlug(opt.id) : "" }))
+              }
+              label="خدمت"
+              placeholder={pickerSubcategory ? "انتخاب خدمت" : "ابتدا زیرشاخه را انتخاب کنید"}
+              searchPlaceholder="جستجوی خدمت..."
+              emptyMessage="خدمتی یافت نشد"
+              disabled={!pickerSubcategory}
+              required
+            />
+          </div>
+
+          {selectedSpecialtyName && (
+            <p className="text-[11px] text-zinc-500">
+              خدمت انتخاب‌شده: {selectedSpecialtyName}
+            </p>
+          )}
+
+          {/* Qualification requirement preview for the chosen service, so the
+              specialist knows up front what احراز صلاحیت this service needs. */}
+          {selectedRisk && (
+            <div
+              className={`rounded-2xl border p-4 ${
+                selectedRisk.requiresLicense
+                  ? "border-red-500/30 bg-red-500/5"
+                  : selectedRisk.risk === "HIGH"
+                    ? "border-amber-500/30 bg-amber-500/5"
+                    : "border-blue-500/20 bg-blue-500/5"
+              }`}
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <ShieldCheck size={14} className="text-blue-400" />
+                <span className="text-xs font-bold text-white">
+                  سطح احراز صلاحیت این خدمت: {riskLabelFa(selectedRisk.risk)}
+                </span>
+              </div>
+              {selectedRisk.requiresLicense ? (
+                <p className="text-[11px] text-red-300 leading-relaxed">
+                  این خدمت نیازمند پروانه/مجوز قانونی معتبر است و پس از تایید مدارک توسط تیم کاریکسو قابل ارائه می‌شود.
+                </p>
+              ) : selectedRisk.risk === "LOW" ? (
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  این خدمت کم‌ریسک است؛ با تایید هویت به‌صورت خودکار تایید می‌شود.
+                </p>
+              ) : (
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  برای این خدمت پس از تایید هویت، بررسی مدارک/سابقه لازم است.
+                </p>
+              )}
+              {selectedRisk.evidenceHints.length > 0 && (
+                <p className="mt-1.5 text-[11px] text-zinc-500">
+                  مدارک/شواهد پیشنهادی: {selectedRisk.evidenceHints.join("، ")}
+                </p>
+              )}
+              <Link
+                href="/specialist/verification"
+                className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-blue-400 hover:underline"
+              >
+                مدیریت احراز صلاحیت و مدارک
+                <ArrowRight size={12} />
+              </Link>
+            </div>
           )}
 
           <div>

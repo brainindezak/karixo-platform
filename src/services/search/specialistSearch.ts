@@ -18,7 +18,7 @@
 
 import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { specialistProfiles, users, provinces, cities } from "@/db/schema";
+import { specialistProfiles, users, provinces, cities, reviews } from "@/db/schema";
 import { buildPersianLikePattern, normalizePersian } from "@/core/utils/persianSearch";
 
 /** Cap for sitemap size (plan §13: bounded sitemap query). */
@@ -209,5 +209,50 @@ export async function getSpecialistByIdDb(id: string): Promise<SpecialistSearchR
   } catch (err) {
     console.error(`[specialistSearch] getSpecialistByIdDb(${id}) failed:`, err);
     return null;
+  }
+}
+
+/**
+ * SEO indexability gate for a specialist profile. A profile may be indexed ONLY
+ * when it is publicly eligible (approved identity + active account + available)
+ * AND meets a minimum profile-quality bar (real bio + at least one skill) so
+ * thin/empty profiles never enter the index. Uses the SAME public predicate as
+ * every other public surface — one source of truth.
+ *
+ * NOTE: `getSpecialistByIdDb` deliberately still returns ANY row (so a 404 vs a
+ * real-but-noindex page can be distinguished); indexability is decided here.
+ */
+export function isSpecialistIndexable(s: SpecialistSearchRow | null): boolean {
+  if (!s) return false;
+  const publiclyEligible =
+    s.verificationStatus === "approved" && s.isAvailable === true;
+  const hasBio = (s.bio ?? "").trim().length >= 30;
+  const hasSkills = Array.isArray(s.skills) && s.skills.length >= 1;
+  return publiclyEligible && hasBio && hasSkills;
+}
+
+/**
+ * Real, visible-review stats for a specialist, read from the `reviews` TABLE —
+ * NOT the denormalized `specialist_profiles.total_reviews` counter (which may be
+ * seeded/stale). Structured-data policy: rating markup may be emitted only when
+ * genuine review rows exist. Returns { count, average } computed from actual
+ * rows so on-page rating and JSON-LD always agree with reality.
+ */
+export async function getRealReviewStats(
+  specialistId: string
+): Promise<{ count: number; average: number }> {
+  try {
+    const [row] = await db
+      .select({
+        count: sql<number>`count(*)`.mapWith(Number),
+        average: sql<number>`coalesce(avg(${reviews.rating}), 0)`.mapWith(Number),
+      })
+      .from(reviews)
+      .where(and(eq(reviews.specialistId, specialistId), eq(reviews.isReported, false)));
+    if (!row) return { count: 0, average: 0 };
+    return { count: row.count, average: Math.round(row.average * 10) / 10 };
+  } catch (err) {
+    console.error(`[specialistSearch] getRealReviewStats(${specialistId}) failed:`, err);
+    return { count: 0, average: 0 };
   }
 }

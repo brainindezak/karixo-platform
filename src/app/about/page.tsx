@@ -8,7 +8,7 @@ import { Footer } from "@/components/layout/Footer";
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export const metadata: Metadata = {
-  title: "درباره ما | کاریکسو",
+  title: { absolute: "درباره کاریکسو | بازار آنلاین خدمات ایران" },
   description: "درباره کاریکسو، پلتفرم حرفه‌ای ارتباط مشتریان و متخصصین در ایران — پرداخت محافظت‌شده، متخصصین احراز هویت شده، ۳۱ استان.",
   alternates: { canonical: `${baseUrl}/about` },
   openGraph: {

@@ -38,7 +38,12 @@ import {
   buildPublicQualificationSummary,
   qualificationStatusLabelFa,
 } from "@/core/trust/qualification";
-import { ensureQualificationRows, getQualification, slugFromServiceId } from "@/core/trust/qualification-db";
+import {
+  ensureQualificationRows,
+  getQualification,
+  slugFromServiceId,
+  reconcileQualificationsOnIdentityApproval,
+} from "@/core/trust/qualification-db";
 import { serviceIdFromSlug } from "@/db/taxonomy";
 import { GET as specialistsApi } from "@/app/api/specialists/route";
 import { GET as exploreSpecialistApi } from "@/app/api/explore/specialists/[id]/route";
@@ -342,6 +347,75 @@ function testForgerySourceLevel() {
   check("no consumer still imports the legacy keyword-risk system", !consumers.includes("verificationSystem") && !consumers.includes("calculateVerificationLevel"));
 }
 
+// ─── 4b. SPECIALIST SELF-VIEW + RECONCILIATION (source-level) ──────────────
+function testSpecialistSelfViewSourceLevel() {
+  console.log("\n── 4b. Specialist self-view + reconciliation (source-level) ──");
+
+  // The specialist-facing qualification API must exist and be self-scoped
+  // (session-derived profile, never a client-supplied specialistId), and must
+  // never leak document URLs / PII.
+  const selfApiPath = join(process.cwd(), "src", "app", "api", "specialists", "me", "qualifications", "route.ts");
+  check("4b specialist self-qualification API exists", existsSync(selfApiPath));
+  if (existsSync(selfApiPath)) {
+    const src = readFileSync(selfApiPath, "utf8");
+    check("4b self API resolves specialist from session (getSpecialistProfileForUser)", src.includes("getSpecialistProfileForUser"));
+    check("4b self API uses the shared engine (getServiceEligibility)", src.includes("getServiceEligibility"));
+    check("4b self API never returns document file URLs (no fileUrl select)", !src.includes("verificationDocuments.fileUrl"));
+    check("4b self API exposes a next-action hint", src.includes("nextActionFa"));
+  }
+
+  // Reconciliation must be wired into BOTH admin document-review endpoints so a
+  // pending LOW claim becomes approved automatically once identity is approved.
+  const canonicalReview = readFileSync(
+    join(process.cwd(), "src", "app", "api", "admin", "specialists", "[id]", "documents", "[docId]", "review", "route.ts"),
+    "utf8"
+  );
+  const legacyReview = readFileSync(
+    join(process.cwd(), "src", "app", "api", "admin", "verification", "review", "route.ts"),
+    "utf8"
+  );
+  check("4b canonical doc-review reconciles qualifications on identity approval", canonicalReview.includes("reconcileQualificationsOnIdentityApproval"));
+  // REGRESSION: the [docId] segment is the document TYPE (national_card, …),
+  // resolved against the varchar `document_type` column — NOT a uuid PK. A
+  // leftover isUuid(docId) guard rejected every real admin call with a 404,
+  // making document review (and therefore ALL identity approval) impossible.
+  check("4b canonical doc-review does NOT gate documentType with isUuid (would 404 every real call)", !/isUuid\s*\(\s*docId\s*\)/.test(canonicalReview));
+  check("4b legacy verification-review reconciles qualifications on identity approval", legacyReview.includes("reconcileQualificationsOnIdentityApproval"));
+  // The legacy endpoint must NOT flip identity to approved on a single doc — it
+  // must recompute from the required identity docs (national_card + selfie).
+  check("4b legacy review recomputes identity from required docs", legacyReview.includes("national_card") && legacyReview.includes("selfie"));
+  check("4b legacy review no longer hard-codes verificationStatus:approved on any doc", !/verificationStatus:\s*"approved"/.test(legacyReview));
+
+  // The registration flow must send new specialists to service selection first
+  // (service-driven qualification), not a generic verification form.
+  const registerSrc = readFileSync(join(process.cwd(), "src", "app", "register", "page.tsx"), "utf8");
+  check("4b registration routes specialists to service selection first", registerSrc.includes("/specialist/services"));
+
+  // The specialist services page must use the canonical taxonomy (single source
+  // of truth) — no parallel/hardcoded service list.
+  const servicesPage = readFileSync(join(process.cwd(), "src", "app", "specialist", "services", "page.tsx"), "utf8");
+  check("4b services page imports the canonical taxonomy", servicesPage.includes('from "@/db/taxonomy"') && servicesPage.includes("CATEGORIES"));
+
+  // REGRESSION: the services page posts a canonical `svc_<slug>` id. The
+  // save endpoint must normalize a slug OR a canonical id — serviceIdFromSlug
+  // blindly prepends "svc_", so applying it to an already-canonical id yields
+  // "svc_svc_…" and a 404 ("خدمت در کاتالوگ یافت نشد"). The route must resolve
+  // the taxonomy slug first (serviceSlugFromId + SPECIALTY_BY_SLUG), matching
+  // the /api/requests contract.
+  const bookingCfgRoute = readFileSync(
+    join(process.cwd(), "src", "app", "api", "specialists", "me", "service-booking-configs", "route.ts"),
+    "utf8"
+  );
+  check(
+    "4b service-booking-configs resolves slug from a canonical id before mapping (no svc_svc_ double-prefix)",
+    bookingCfgRoute.includes("serviceSlugFromId") && bookingCfgRoute.includes("SPECIALTY_BY_SLUG")
+  );
+  check(
+    "4b service-booking-configs never feeds the raw request id straight into serviceIdFromSlug",
+    !/serviceIdFromSlug\s*\(\s*requestedServiceId\s*\)/.test(bookingCfgRoute)
+  );
+}
+
 // ─── 5. MIGRATION + DB INTEGRATION (requires seeded DB) ────────────────────
 async function testMigrationAndDb() {
   console.log("\n── 5. Migration backfill + DB integration ──");
@@ -471,7 +545,30 @@ async function testMigrationAndDb() {
   check("5.4 profile shows HIGH service as not qualified", highBadge?.qualified === false, highBadge);
   check("5.4 profile badges are public-safe (no URLs, no doc ids)", !JSON.stringify(expBody).includes("file_url") && !JSON.stringify(expBody).includes("http"), "ok");
 
+  // 5.6 reconcileQualificationsOnIdentityApproval: a LOW claim made BEFORE
+  // identity approval starts `pending`, and must auto-promote to `approved`
+  // once identity is approved — without touching manual-review rows.
+  const lowSvc2 = serviceIdFromSlug("home-cleaning");
+  const highSvc2 = serviceIdFromSlug("ac-repair");
+  // Fresh unapproved claims
+  await db.delete(specialistServiceQualifications).where(eq(specialistServiceQualifications.specialistId, tmpId));
+  await ensureQualificationRows(db, { specialistId: tmpId, identityApproved: false, serviceIds: [lowSvc2, highSvc2] });
+  const preLow = await getQualification(db, tmpId, lowSvc2);
+  check("5.6 pre-approval LOW claim is pending", preLow?.status === "pending", preLow);
+  const promoted = await reconcileQualificationsOnIdentityApproval(db, { specialistId: tmpId, identityApproved: true });
+  const postLow = await getQualification(db, tmpId, lowSvc2);
+  const postHigh = await getQualification(db, tmpId, highSvc2);
+  check("5.6 reconcile promotes pending LOW → approved", postLow?.status === "approved" && postLow?.path === "auto", postLow);
+  check("5.6 reconcile promoted at least one row", promoted >= 1, promoted);
+  check("5.6 reconcile does NOT auto-approve HIGH (still pending)", postHigh?.status === "pending", postHigh);
+  // Never runs when identity is not approved
+  await db.delete(specialistServiceQualifications).where(eq(specialistServiceQualifications.specialistId, tmpId));
+  await ensureQualificationRows(db, { specialistId: tmpId, identityApproved: false, serviceIds: [lowSvc2] });
+  const noop = await reconcileQualificationsOnIdentityApproval(db, { specialistId: tmpId, identityApproved: false });
+  check("5.6 reconcile is a no-op when identity not approved", noop === 0, noop);
+
   // Cleanup
+  await db.delete(specialistServiceQualifications).where(eq(specialistServiceQualifications.specialistId, tmpId));
   await db.delete(specialistProfiles).where(eq(specialistProfiles.id, tmpId));
   await db.delete(users).where(eq(users.id, tmpUserId));
   check("5.5 temp fixtures cleaned up", true);
@@ -486,6 +583,7 @@ async function main() {
   testEngineUnits();
   testMandatedScenarios();
   testForgerySourceLevel();
+  testSpecialistSelfViewSourceLevel();
   await testMigrationAndDb();
 
   console.log(`\n──────────────────────────────────────────`);

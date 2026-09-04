@@ -15,6 +15,7 @@ import {
   MessageSquare,
   Volume2,
   VolumeX,
+  ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
@@ -259,14 +260,24 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                           )}
 
                           {user.role === "specialist" && (
-                            <Link
-                              href="/specialist/dashboard"
-                              onClick={() => setUserMenuOpen(false)}
-                              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text"
-                            >
-                              <User size={15} aria-hidden="true" />
-                              میز کار متخصص
-                            </Link>
+                            <>
+                              <Link
+                                href="/specialist/dashboard"
+                                onClick={() => setUserMenuOpen(false)}
+                                className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text"
+                              >
+                                <User size={15} aria-hidden="true" />
+                                میز کار متخصص
+                              </Link>
+                              <Link
+                                href="/specialist/qualifications"
+                                onClick={() => setUserMenuOpen(false)}
+                                className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text"
+                              >
+                                <ShieldCheck size={15} aria-hidden="true" />
+                                احراز صلاحیت خدمات
+                              </Link>
+                            </>
                           )}
 
                           {user.role === "admin" && (

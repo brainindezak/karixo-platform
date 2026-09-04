@@ -73,6 +73,57 @@ export async function ensureQualificationRows(
   return inserted.length;
 }
 
+/**
+ * Reconciles engine-managed qualifications after a specialist's identity is
+ * approved. A LOW-risk service claimed BEFORE identity approval is created
+ * `pending` (path `auto`); once identity is approved it should become
+ * `approved` automatically — exactly what `computeInitialQualification`
+ * returns for LOW + identity-approved. This closes the gap where such rows
+ * stayed `pending` forever because nothing re-ran the engine at approval time.
+ *
+ * SAFETY: only rows that are still `pending` are ever touched, and only when
+ * the engine's fresh decision is `approved` (LOW auto path). Admin decisions
+ * (approved/rejected/suspended/review_required) and rows awaiting manual
+ * review (MEDIUM/HIGH/CRITICAL, legacy) are NEVER modified — this can only
+ * upgrade a pending LOW claim, never downgrade or bypass a real review.
+ */
+export async function reconcileQualificationsOnIdentityApproval(
+  db: Db,
+  opts: { specialistId: string; identityApproved: boolean }
+): Promise<number> {
+  if (!opts.identityApproved) return 0;
+
+  const pending = await db
+    .select()
+    .from(specialistServiceQualifications)
+    .where(
+      and(
+        eq(specialistServiceQualifications.specialistId, opts.specialistId),
+        eq(specialistServiceQualifications.status, "pending")
+      )
+    );
+
+  const now = new Date();
+  let promoted = 0;
+  for (const row of pending as QualificationRow[]) {
+    const risk = getServiceRiskProfile(slugFromServiceId(row.serviceId));
+    if (!risk) continue;
+    const initial = computeInitialQualification({ identityApproved: true, risk });
+    if (initial.status !== "approved") continue;
+    await db
+      .update(specialistServiceQualifications)
+      .set({
+        status: initial.status,
+        path: initial.path,
+        evidenceSummary: { ...(row.evidenceSummary ?? {}), reasonFa: initial.reasonFa },
+        updatedAt: now,
+      })
+      .where(eq(specialistServiceQualifications.id, row.id));
+    promoted += 1;
+  }
+  return promoted;
+}
+
 /** Qualification rows for a specialist, indexed by serviceId. */
 export async function getQualificationMap(
   db: Db,

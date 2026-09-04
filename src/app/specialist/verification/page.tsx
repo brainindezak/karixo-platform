@@ -133,11 +133,23 @@ export default function VerificationPage() {
     <AppPage maxWidth="3xl">
       <div className="space-y-6">
         <PageHeader
-          backHref="/specialist/profile"
-          backLabel="بازگشت به پروفایل"
-          title="احراز هویت و تایید صلاحیت"
-          description="مدارک هویتی و مهارتی شما فقط برای بررسی صلاحیت نمایش داده می‌شود."
+          backHref="/specialist/dashboard"
+          backLabel="بازگشت به میز کار"
+          title="احراز هویت و مدارک"
+          description="کارت ملی و عکس سلفی پایهٔ احراز هویت است. مدارک تخصصی/مجوز بسته به خدماتی که انتخاب می‌کنید لازم می‌شوند."
         />
+
+        <Alert tone="info" title="احراز صلاحیت بر اساس خدمات شماست">
+          سطح مدارک موردنیاز به خدماتی که انتخاب کرده‌اید بستگی دارد. برای دیدن وضعیت هر خدمت و اینکه چه مدرکی لازم است، به{" "}
+          <a href="/specialist/qualifications" className="font-bold text-accent hover:underline">
+            صفحهٔ احراز صلاحیت خدمات
+          </a>{" "}
+          بروید. اگر هنوز خدمتی انتخاب نکرده‌اید، ابتدا از بخش{" "}
+          <a href="/specialist/services" className="font-bold text-accent hover:underline">
+            نحوه ارائه خدمات
+          </a>{" "}
+          خدمات خود را مشخص کنید.
+        </Alert>
 
         {loading ? (
           <p className="py-10 text-center text-sm text-text-muted">در حال بارگذاری وضعیت مدارک...</p>
