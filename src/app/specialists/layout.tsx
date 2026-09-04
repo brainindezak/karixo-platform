@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export const metadata: Metadata = {
-  title: "متخصصین احراز هویت شده | کاریکسو",
+  title: { absolute: "متخصصین احراز هویت شده کاریکسو | جستجوی متخصص در ایران" },
   description:
     "متخصص مورد نیاز خود را در کاریکسو پیدا کنید — جستجو بر اساس مهارت، استان و شهر (۳۱ استان)، امتیاز، تجربه، قیمت و وضعیت تایید. پرداخت محافظت‌شده و قرارداد شفاف.",
   alternates: {

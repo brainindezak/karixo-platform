@@ -67,7 +67,10 @@ export async function generateMetadata({
   };
 }
 
-export const dynamic = "force-dynamic";
+// Statically generated with hourly ISR: the related open-requests / top
+// specialists refresh without a redeploy, but crawlers get fast cached HTML
+// (removes the previous force-dynamic ↔ generateStaticParams contradiction).
+export const revalidate = 3600;
 
 export default async function ServiceCategoryPage({
   params,
@@ -266,7 +269,7 @@ export default async function ServiceCategoryPage({
                             {group.specialties.map((sp) => (
                               <Link
                                 key={sp.slug}
-                                href={`/client/create-request?category=${category.slug}&subcategory=${sub.slug}&service=${encodeURIComponent(sp.name)}`}
+                                href={`/service/${sp.slug}`}
                                 className="bg-zinc-950/70 border border-zinc-800/80 hover:border-blue-500/50 hover:bg-zinc-900/90 rounded-2xl p-4 transition-all group flex flex-col justify-between"
                               >
                                 <div>
@@ -288,7 +291,7 @@ export default async function ServiceCategoryPage({
                                     <CheckCircle2 size={12} />
                                     پرداخت محافظت‌شده
                                   </span>
-                                  <span className="text-blue-400 font-bold group-hover:underline">سفارش آنی</span>
+                                  <span className="text-blue-400 font-bold group-hover:underline">مشاهده متخصصان ←</span>
                                 </div>
                               </Link>
                             ))}
@@ -301,7 +304,7 @@ export default async function ServiceCategoryPage({
                       {subSpecialties.map((sp) => (
                         <Link
                           key={sp.slug}
-                          href={`/client/create-request?category=${category.slug}&subcategory=${sub.slug}&service=${encodeURIComponent(sp.name)}`}
+                          href={`/service/${sp.slug}`}
                           className="bg-zinc-950/70 border border-zinc-800/80 hover:border-blue-500/50 hover:bg-zinc-900/90 rounded-2xl p-4 transition-all group flex flex-col justify-between"
                         >
                           <div>
@@ -323,7 +326,7 @@ export default async function ServiceCategoryPage({
                               <CheckCircle2 size={12} />
                               پرداخت محافظت‌شده
                             </span>
-                            <span className="text-blue-400 font-bold group-hover:underline">سفارش آنی</span>
+                            <span className="text-blue-400 font-bold group-hover:underline">مشاهده متخصصان ←</span>
                           </div>
                         </Link>
                       ))}

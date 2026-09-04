@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { CATEGORIES } from "@/db/taxonomy";
 import { getSitemapSpecialists } from "@/services/search/specialistSearch";
+import { getIndexableServiceMatrix } from "@/services/seo/serviceSeo";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
@@ -27,6 +28,32 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.8,
   }));
 
+  // Service + service×province pages — ONLY those the indexability gate proves
+  // have genuine public supply. Same gate as robots/canonical: no doorway pages,
+  // no blind service×city matrix. Empty on DB failure → sitemap stays valid.
+  let servicePages: MetadataRoute.Sitemap = [];
+  let serviceLocationPages: MetadataRoute.Sitemap = [];
+  try {
+    const matrix = await getIndexableServiceMatrix();
+    servicePages = matrix.map((entry) => ({
+      url: `${baseUrl}/service/${entry.slug}`,
+      lastModified: now,
+      changeFrequency: "weekly" as const,
+      priority: 0.8,
+    }));
+    serviceLocationPages = matrix.flatMap((entry) =>
+      entry.provinceSlugs.map((province) => ({
+        url: `${baseUrl}/service/${entry.slug}/${province}`,
+        lastModified: now,
+        changeFrequency: "weekly" as const,
+        priority: 0.7,
+      }))
+    );
+  } catch {
+    servicePages = [];
+    serviceLocationPages = [];
+  }
+
   // Specialist public profiles — only verified, active, public, meaningful
   // (P3): DB-first, bounded, so a newly approved specialist appears without
   // code changes and unverified/inactive profiles are never indexed.
@@ -44,5 +71,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     specialistPages = [];
   }
 
-  return [...staticPages, ...categoryPages, ...specialistPages];
+  return [
+    ...staticPages,
+    ...categoryPages,
+    ...servicePages,
+    ...serviceLocationPages,
+    ...specialistPages,
+  ];
 }
