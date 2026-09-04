@@ -5,7 +5,7 @@ import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { SmoothScrollProvider } from "@/components/landing/SmoothScrollProvider";
 import { InteractiveCursor } from "@/components/landing/InteractiveCursor";
-import { HeroSpotlight } from "@/components/landing/HeroSpotlight";
+import { HeroCinematic } from "@/components/landing/HeroCinematic";
 import { LandoMarquee } from "@/components/landing/LandoMarquee";
 import { InteractiveBentoShowcase } from "@/components/landing/InteractiveBentoShowcase";
 import { InstantPriceEstimator } from "@/components/landing/InstantPriceEstimator";
@@ -113,8 +113,8 @@ export default function HomeClient() {
         {/* Top Navigation */}
         <Navbar />
 
-        {/* 1. Lightweight spotlight hero (no WebGL — fast, no frame lag) */}
-        <HeroSpotlight />
+        {/* 1. Cinematic 3D "Trust Constellation" hero (code-split, auto-degrades) */}
+        <HeroCinematic />
 
         {/* 2. Infinite Ticker Marquee */}
         <LandoMarquee />
