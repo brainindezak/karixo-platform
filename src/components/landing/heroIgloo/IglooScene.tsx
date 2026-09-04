@@ -6,14 +6,18 @@
 // glowing platform core. Depth fog, additive halos (cheap fake bloom), drifting
 // light-dust and a subtle warp-streak near the end give it the igloo.inc feel.
 //
+// Dependencies: ONLY `three` + `@react-three/fiber` (both declared deps). We
+// deliberately avoid `@react-three/drei` — it was never a declared dependency,
+// so relying on it would break a clean `npm ci` deploy. The few drei helpers we
+// needed (adaptive quality, dust, dpr cap) are re-implemented inline below.
+//
 // Performance: all geometry is built once into static buffers. The frame loop
 // only (a) eases the camera along the precomputed curve toward the scroll value
-// and (b) animates a couple of uniforms. PerformanceMonitor + AdaptiveDpr
-// auto-degrade on weak GPUs; the parent unmounts the canvas off-screen.
+// and (b) animates a couple of uniforms. A lightweight FPS monitor drops node
+// count / DPR on weak GPUs; the parent unmounts the canvas off-screen.
 
 import { useMemo, useRef, useState, useCallback } from "react";
-import { Canvas, useFrame, type RootState } from "@react-three/fiber";
-import { PerformanceMonitor, AdaptiveDpr, Sparkles, Preload } from "@react-three/drei";
+import { Canvas, useFrame, useThree, type RootState } from "@react-three/fiber";
 import * as THREE from "three";
 import {
   buildConstellation,
@@ -102,6 +106,54 @@ function Web({ data }: { data: ConstellationData }) {
   );
 }
 
+// ── Drifting light-dust (replaces drei <Sparkles/>). ────────────────────────
+function Dust({ glow, quality }: { glow: THREE.Texture; quality: number }) {
+  const ref = useRef<THREE.Points>(null);
+  const count = Math.round(90 * quality);
+  const geom = useMemo(() => {
+    const rng = makeRng(909);
+    const pos = new Float32Array(count * 3);
+    const spd = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (rng() - 0.5) * 26;
+      pos[i * 3 + 1] = (rng() - 0.5) * 16;
+      pos[i * 3 + 2] = (rng() - 0.5) * 26;
+      spd[i] = 0.15 + rng() * 0.35;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("aSpd", new THREE.BufferAttribute(spd, 1));
+    return g;
+  }, [count]);
+
+  useFrame((s, delta) => {
+    const p = geom.getAttribute("position") as THREE.BufferAttribute;
+    const spd = geom.getAttribute("aSpd") as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      let y = p.getY(i) + spd.getX(i) * delta;
+      if (y > 8) y = -8;
+      p.setY(i, y);
+    }
+    p.needsUpdate = true;
+    if (ref.current) ref.current.rotation.y = s.clock.elapsedTime * 0.02;
+  });
+
+  return (
+    <points ref={ref} geometry={geom} frustumCulled={false}>
+      <pointsMaterial
+        map={glow}
+        color={PALETTE.sky}
+        size={0.35}
+        sizeAttenuation
+        transparent
+        opacity={0.5}
+        depthWrite={false}
+        blending={THREE.AdditiveBlending}
+      />
+    </points>
+  );
+}
+
 // ── Glowing platform core (billboarded sprite pair for depth). ──────────────
 function Core({ glow }: { glow: THREE.Texture }) {
   const inner = useRef<THREE.Sprite>(null);
@@ -157,7 +209,6 @@ function Warp({ glow }: { glow: THREE.Texture }) {
     return g;
   }, []);
   useFrame(() => {
-    // Fade streaks in only during the final dive (progress > 0.6).
     const p = progressBus.current;
     const a = THREE.MathUtils.clamp((p - 0.6) / 0.4, 0, 1);
     if (matRef.current) matRef.current.opacity = a * 0.5;
@@ -188,7 +239,6 @@ function FlyCamera() {
   const lookAt = useMemo(() => new THREE.Vector3(), []);
 
   useFrame((state: RootState, delta) => {
-    // Ease the eased-progress toward the raw scroll value (critically damped-ish).
     const raw = easeJourney(scrollBus.current);
     eased.current += (raw - eased.current) * Math.min(1, delta * 3.2);
     progressBus.current = eased.current;
@@ -197,7 +247,6 @@ function FlyCamera() {
     path.getPointAt(THREE.MathUtils.clamp(eased.current, 0, 1), pos);
     look.getPointAt(THREE.MathUtils.clamp(eased.current, 0, 1), lookAt);
 
-    // Gentle idle drift + pointer parallax layered on top of the path.
     const t = state.clock.elapsedTime;
     const px = state.pointer.x * 0.6;
     const py = state.pointer.y * 0.4;
@@ -212,7 +261,45 @@ function FlyCamera() {
   return null;
 }
 
-function SceneContents({ quality }: { quality: number }) {
+// ── Lightweight FPS monitor → adjusts quality + DPR (replaces drei). ────────
+function QualityGovernor({ onQuality }: { onQuality: (q: number) => void }) {
+  const { gl } = useThree();
+  const acc = useRef({ t: 0, frames: 0, q: 1, cooldown: 0 });
+
+  useFrame((_s, delta) => {
+    const a = acc.current;
+    a.t += delta;
+    a.frames += 1;
+    a.cooldown -= delta;
+    if (a.t >= 1) {
+      const fps = a.frames / a.t;
+      a.t = 0;
+      a.frames = 0;
+      if (a.cooldown <= 0) {
+        let next = a.q;
+        if (fps < 40 && a.q > 0.5) next = Math.max(0.5, a.q - 0.25);
+        else if (fps > 55 && a.q < 1) next = Math.min(1, a.q + 0.25);
+        if (next !== a.q) {
+          a.q = next;
+          a.cooldown = 2; // avoid oscillation
+          // Scale the renderer DPR with quality (cap 1.8, floor 1).
+          const dpr = THREE.MathUtils.lerp(1, 1.8, next);
+          gl.setPixelRatio(Math.min(dpr, window.devicePixelRatio || 1));
+          onQuality(next);
+        }
+      }
+    }
+  });
+  return null;
+}
+
+function SceneContents({
+  quality,
+  onQuality,
+}: {
+  quality: number;
+  onQuality: (q: number) => void;
+}) {
   const count = Math.round(THREE.MathUtils.lerp(150, 360, quality));
   const glow = useMemo(() => makeGlowTexture(), []);
   const data = useMemo(
@@ -232,21 +319,14 @@ function SceneContents({ quality }: { quality: number }) {
       <color attach="background" args={[PALETTE.bg]} />
       <fog attach="fog" args={[PALETTE.bg, 8, 34]} />
       <FlyCamera />
+      <QualityGovernor onQuality={onQuality} />
       <group>
         <Core glow={glow} />
         <Web data={data} />
         <Nodes data={data} glow={glow} />
         <Warp glow={glow} />
-        <Sparkles
-          count={Math.round(80 * quality)}
-          scale={[26, 16, 26]}
-          size={2.4}
-          speed={0.28}
-          opacity={0.5}
-          color={PALETTE.sky}
-        />
+        <Dust glow={glow} quality={quality} />
       </group>
-      <Preload all />
     </>
   );
 }
@@ -268,13 +348,7 @@ export default function IglooScene({ onReady }: { onReady?: () => void }) {
       onCreated={handleCreated}
       style={{ width: "100%", height: "100%", display: "block" }}
     >
-      <PerformanceMonitor
-        onIncline={() => setQuality((q) => Math.min(1, q + 0.15))}
-        onDecline={() => setQuality((q) => Math.max(0.45, q - 0.2))}
-      >
-        <SceneContents quality={quality} />
-      </PerformanceMonitor>
-      <AdaptiveDpr pixelated />
+      <SceneContents quality={quality} onQuality={setQuality} />
     </Canvas>
   );
 }
