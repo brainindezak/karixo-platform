@@ -46,6 +46,11 @@ function serializeConfig(
     customerPrerequisites: row.customerPrerequisites ?? "",
     acceptsMilestoneWork: row.acceptsMilestoneWork,
     isActive: row.isActive,
+    // decimal() reads back as a string; the view carries a number so the UI and
+    // the booking engine agree on one type. null = no override (catalog floor).
+    priceOverride: row.priceOverride === null || row.priceOverride === undefined
+      ? null
+      : Number(row.priceOverride),
   });
   return {
     id: row.id,
@@ -276,6 +281,17 @@ export async function POST(req: NextRequest) {
     allowsOutsideArea: parsed.serviceArea.allowsOutsideArea,
     customerPrerequisites: parsed.customerPrerequisites || null,
     acceptsMilestoneWork: parsed.acceptsMilestoneWork,
+    // The one price column the booking engine actually reads
+    // (`api/bookings`: basePrice = serviceConfig?.priceOverride ?? service.minPrice).
+    // Written here for the first time; validated by parseDeliveryInput, and the
+    // row is unique per (specialist, service) so it can only ever price this
+    // specialist's own offer.
+    //
+    // Drizzle models decimal() as a STRING on the way in (and out), so the
+    // validated number is stringified at the persistence boundary. The view
+    // hands the UI a number; the column keeps exact decimal text. Same pattern as
+    // `depositAmount` above.
+    priceOverride: parsed.priceOverride === null ? null : String(parsed.priceOverride),
     updatedAt: new Date(),
   };
 

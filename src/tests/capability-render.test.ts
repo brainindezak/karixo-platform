@@ -168,6 +168,48 @@ function render(ctx: CapabilityContext): Rendered {
     defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: Infinity } },
   });
   qc.setQueryData(queryKeys.specialistCapabilities.all, payload);
+  // Per-service booking configs, derived from the SAME context the resolver read:
+  // serviceCategory comes from ctx.serviceCategoriesByService, so the workflow
+  // panel and the `service_workflow` capability can never disagree in a fixture.
+  qc.setQueryData(queryKeys.specialistServiceConfigs.all, {
+    configs: ctx.claimedServiceIds.map((id, i) => ({
+      id: `cfg_${id}`,
+      serviceId: id,
+      serviceName: `خدمت ${id}`,
+      serviceSlug: id.replace(/^svc_/, ""),
+      categoryId: "cat_test",
+      categoryName: "دسته تست",
+      serviceCategory: ctx.serviceCategoriesByService[id] ?? "appointment",
+      serviceCategoryLabelFa: "برچسب",
+      bookingType: "approval_required",
+      bookingMode: "approval_required",
+      deliveryModes: ["on_site"],
+      requiresVisit: true,
+      requiresScheduling: false,
+      acceptsUrgent: false,
+      serviceArea: { cityIds: ["tehran-city-0"], radiusKm: 20, allowsOutsideArea: false },
+      // Half the services priced, half left on the catalog floor, so the panel's
+      // two price branches are both exercised.
+      durationMinutes: 60 + i,
+      customerPrerequisites: "",
+      acceptsMilestoneWork: i % 2 === 0,
+      isActive: true,
+      priceOverride: i % 2 === 0 ? 450000 + i : null,
+      isHybrid: false,
+      locationRequired: true,
+    })),
+    offered: [],
+    catalog: [],
+    platformPayment: { paymentMode: "escrow", contactUnlockRule: "after_booking", note: "" },
+    specialistFallback: { cityId: "tehran-city-0", maxTravelDistance: 30 },
+  });
+  qc.setQueryData(queryKeys.specialistOnboarding.all, {
+    step: ctx.identityApproved && ctx.claimedServiceIds.length > 0 ? "complete" : "identity",
+    completedSteps: ctx.identityApproved ? ["identity"] : [],
+    serviceSelectedAt: null,
+    dismissedAt: null,
+    inferred: false,
+  });
   qc.setQueryData(queryKeys.specialistSummary.all, {
     totalEarnings: "1250000", pendingEarnings: "0", completedProjects: 12,
     activeProjects: 2, rating: 4.8, reviewCount: 30, responseRate: 98,
@@ -232,11 +274,17 @@ function checkRenderModes(label: string, r: Rendered) {
       r.caps[key]?.status);
   }
 
-  // Nothing may fall back to the loading skeleton: the cache was prefilled, so a
-  // skeleton means a query key mismatch — i.e. the dashboard silently rendering
-  // an empty page in production.
+  // Nothing may fall back to the loading skeleton: every query this render needs
+  // was prefilled, so a skeleton means a query-key mismatch — i.e. the dashboard
+  // silently rendering an empty page in production.
+  //
+  // The marker is the class `Skeleton` actually emits (`className={"skeleton …"}`
+  // in components/ui/Skeleton.tsx), NOT `animate-pulse`, which no skeleton in this
+  // codebase uses. Asserting an absent class name is how a check like this goes
+  // vacuously green.
   check(`${label}: no module fell back to the loading skeleton (query keys match)`,
-    !/animate-pulse/.test(r.html), "skeleton leaked into a resolved render");
+    !/class="skeleton/.test(r.html) && !/animate-pulse/.test(r.html),
+    "skeleton leaked into a resolved render");
 }
 
 console.log("\n══════ 45. CAPABILITY PRESENTATION RENDER ══════\n");

@@ -57,6 +57,17 @@ export interface CapabilityModuleMeta {
   group: "primary" | "grid";
 }
 
+/**
+ * Capabilities rendered by a DEDICATED component rather than a generic card, so
+ * they must not also appear in the list below (that would render them twice).
+ *
+ * `service_workflow` → `<WorkflowPanel>`, which groups the specialist's services
+ * by their persisted workflow category and shows per-service pricing. The
+ * capability key is unchanged and still resolved and enforced server-side; only
+ * the presentation is specialised.
+ */
+export const DEDICATED_MODULE_CAPABILITIES: readonly string[] = ["service_workflow"];
+
 export const CAPABILITY_MODULES: readonly CapabilityModuleMeta[] = [
   // ── Primary ladder ──────────────────────────────────────────────────────
   {
@@ -131,15 +142,6 @@ export const CAPABILITY_MODULES: readonly CapabilityModuleMeta[] = [
     icon: <CalendarDays size={18} aria-hidden="true" />,
     href: "/specialist/booking",
     order: 80,
-    group: "grid",
-  },
-  {
-    key: "service_workflow",
-    titleFa: "گردش کار پروژه‌ای",
-    summaryFa: "تعریف مرحله، پیشرفت و تسویه پروژه‌های بلندمدت",
-    icon: <Sparkles size={18} aria-hidden="true" />,
-    href: "/specialist/projects",
-    order: 90,
     group: "grid",
   },
   {

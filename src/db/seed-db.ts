@@ -138,7 +138,9 @@ async function main() {
         provinceId: "tehran",
         cityId: "tehran-city-0",
         skills: ["تعمیرات تخصصی", "نصب حرفه‌ای", "مشاوره فنی", "سرمایش و گرمایش"],
-        profileCompletionScore: 95,
+        // profileCompletionScore is NOT seeded: step 7 below computes it with the
+        // live formula. A constant here drifted (95 stored vs 38 real) because the
+        // seed provides bio+skills+verification only — 3 of the 8 items.
         accountAgeDays: 400,
         trustScore: 92,
         trustLevel: "TRUSTED" as const,
@@ -161,7 +163,7 @@ async function main() {
         provinceId: "tehran",
         cityId: "tehran-city-0",
         skills: ["خدمات عمومی", "تاسیسات"],
-        profileCompletionScore: 45,
+        // See above — computed in step 7, never hard-coded.
         accountAgeDays: 10,
         trustScore: 35,
         trustLevel: "NEW" as const,
@@ -365,6 +367,29 @@ async function main() {
     const { syncFeatureFlagRegistry } = await import("@/core/config/feature-flags-db");
     const created = await syncFeatureFlagRegistry();
     console.log(`seeded feature flags: ${created} new row(s) from the registry`);
+  }
+
+  // 7. Profile-completion scores — computed, never seeded (see step 3a).
+  // Runs LAST because the formula reads bio, skills, avatar, portfolio,
+  // certificates, pricing, work hours and verification status: every one of
+  // those rows must already exist for the number to mean anything. Reuses the
+  // same writer the profile PATCH, document review and portfolio write paths
+  // use, so a seeded profile and a real profile cannot disagree.
+  {
+    const { refreshProfileCompletionScore } = await import(
+      "@/core/specialist/profileCompletion-db"
+    );
+    const allProfiles = await db
+      .select({ id: specialistProfiles.id })
+      .from(specialistProfiles);
+    let refreshed = 0;
+    for (const row of allProfiles) {
+      const score = await refreshProfileCompletionScore(db, row.id);
+      if (score !== null) refreshed++;
+    }
+    console.log(
+      `recomputed profile_completion_score for ${refreshed}/${allProfiles.length} specialist profile(s)`
+    );
   }
 
   console.log("DB seed complete — secure, idempotent, production-safe");

@@ -18,12 +18,17 @@
 // at click time (§I.3.4), so this cache being stale can never grant anything.
 
 import Link from "next/link";
-import { ArrowLeft, ChevronLeft, Sparkles } from "lucide-react";
+import { ArrowLeft, ChevronLeft, Layers, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { CapabilityGate } from "./CapabilityGate";
+import { WorkflowPanel } from "./WorkflowPanel";
+import {
+  OnboardingRail,
+  isOnboardingRailVisible,
+} from "@/components/specialist/onboarding/OnboardingRail";
 import {
   orderedModules,
   withState,
@@ -33,8 +38,10 @@ import { playClickTick } from "@/core/sound/soundEngine";
 import { formatToman } from "@/core/utils/jalali";
 import {
   useCapabilitiesQuery,
+  useOnboardingQuery,
   type CapabilityStateDto,
 } from "@/core/hooks/queries/capabilities";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import {
   useSpecialistSummaryQuery,
   useSpecialistQualificationsQuery,
@@ -133,6 +140,11 @@ export function CapabilityDashboard() {
   const capabilitiesQuery = useCapabilitiesQuery();
   const summaryQuery = useSpecialistSummaryQuery();
   const qualificationsQuery = useSpecialistQualificationsQuery();
+  const onboardingQuery = useOnboardingQuery();
+  // Per-service configs are specialist-only; the role check keeps a non-specialist
+  // session from firing a request the server would answer with 403.
+  const { user } = useCurrentUser();
+  const isSpecialist = user?.role === "specialist";
 
   const data = capabilitiesQuery.data ?? null;
   const summary = summaryQuery.data ?? null;
@@ -169,6 +181,14 @@ export function CapabilityDashboard() {
   const grid = withState(orderedModules("grid"), capabilities);
   const nextAction = data?.nextAction ?? null;
   const standing = data?.standing ?? null;
+  // `service_workflow` is rendered by its own panel, so pull its state out of the
+  // same resolved list — one query, one truth, no second fetch.
+  const workflowCapability =
+    capabilities?.find((c) => c.key === "service_workflow") ?? null;
+  // One guiding surface at a time: while the resumable rail is on screen it is
+  // what tells the specialist what to do next, so the single-next-action banner
+  // steps aside instead of repeating it.
+  const railVisible = isOnboardingRailVisible(onboardingQuery.data);
 
   return (
     <div className="space-y-8">
@@ -205,11 +225,16 @@ export function CapabilityDashboard() {
         </div>
       )}
 
+      {/* ── Resumable onboarding (Phase 4). Server-derived progress over the
+             pages that already exist; dismissible, and never an authorization
+             gate — writing a step here changes no capability. ─────────────── */}
+      <OnboardingRail enabled={isSpecialist} />
+
       {/* ── The single next action. One answer, not a list of locks. ─────── */}
       {loading ? (
         <CardSkeleton />
       ) : (
-        nextAction && (
+        !railVisible && nextAction && (
           <Link
             href={nextAction.href}
             onClick={playClickTick}
@@ -266,6 +291,21 @@ export function CapabilityDashboard() {
             ))}
           </div>
         )}
+      </section>
+
+      {/* ── Service-specific workflows (Phase 4) ─────────────────────────── */}
+      {/* Grouped by the persisted `service_booking_configs.service_category`, so
+          the workflow model shown is the one the server derived from the
+          canonical taxonomy — never re-classified here, and never per-service
+          duplicated: one panel, data-driven. */}
+      <section>
+        <SectionHeader
+          icon={<Layers size={16} />}
+          title="گردش‌کار خدمات"
+          href="/specialist/services"
+          hrefLabel="پیکربندی خدمات"
+        />
+        <WorkflowPanel capability={workflowCapability} enabled={isSpecialist} />
       </section>
 
       {/* ── Supporting grid ──────────────────────────────────────────────── */}

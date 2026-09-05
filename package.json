@@ -7,6 +7,7 @@
     "start": "next start",
     "lint": "eslint .",
     "test": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/tests/run-all.ts",
+    "smoke:specialist": "node --env-file=.env.local scripts/smoke-specialist.mjs",
     "seed": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/db/seed-db.ts",
     "seo:report": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/services/seo/generateOpportunityReport.ts",
     "build:e2e": "CONTEXT=deploy-preview NEXT_PUBLIC_USE_MOCK_API=true next build",
