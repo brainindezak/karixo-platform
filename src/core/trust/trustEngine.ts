@@ -2,6 +2,8 @@
 // Calculates Trust Score 0-100 from many factors, avoids double-counting.
 // All decisions server-side, no client-controlled score.
 
+import { isIdentityApproved } from "./identityStatus";
+
 export interface TrustFactors {
   // Base
   verificationLevel: "BASIC" | "VERIFIED" | "PROFESSIONALLY_VERIFIED" | "TRUSTED";
@@ -76,7 +78,7 @@ export function calculateTrustScore(f: TrustFactors): TrustCalculation {
     case "VERIFIED": verificationScore = 70; break;
     case "BASIC": verificationScore = 40; break;
   }
-  if (f.verificationStatus !== "verified" && f.verificationStatus !== "approved") {
+  if (!isIdentityApproved(f.verificationStatus)) {
     verificationScore = Math.min(verificationScore, 50);
   }
   factors["verification"] = {

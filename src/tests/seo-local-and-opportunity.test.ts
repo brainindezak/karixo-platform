@@ -39,6 +39,7 @@ import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 import { ALL_CITIES } from "@/db/geography";
 import { db } from "@/db";
 import { specialistServices, specialistProfiles, users } from "@/db/schema";
+import { identityApprovedFilter } from "@/db/identity-status";
 import { and, eq, sql } from "drizzle-orm";
 
 let passed = 0;
@@ -124,7 +125,7 @@ async function main() {
         .where(
           and(
             eq(specialistServices.isActive, true),
-            eq(specialistProfiles.verificationStatus, "approved"),
+            identityApprovedFilter(),
             eq(specialistProfiles.isAvailable, true),
             eq(users.isActive, true)
           )
@@ -174,7 +175,7 @@ async function main() {
             .where(
               and(
                 eq(specialistServices.isActive, true),
-                eq(specialistProfiles.verificationStatus, "approved"),
+                identityApprovedFilter(),
                 eq(specialistProfiles.isAvailable, true),
                 eq(users.isActive, true),
                 sql`${specialistProfiles.cityId} is not null`

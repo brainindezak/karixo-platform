@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { verificationDocuments, verificationEvents, specialistProfiles } from "@/db/schema";
+import { verificationDocuments } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { requireCallerUser } from "../../../_lib/slice";
-import { reconcileQualificationsOnIdentityApproval } from "@/core/trust/qualification-db";
+import { applyIdentityReviewOutcome } from "@/core/trust/identityReview";
 
-// ─── ADMIN VERIFICATION REVIEW — RBAC PROTECTED + AUDIT LOGGED ───────────
+// ─── ADMIN VERIFICATION REVIEW (legacy) — RBAC PROTECTED + AUDIT LOGGED ───
+// Thin alias over the shared identity-review writer. This endpoint addresses a
+// document by its uuid; the canonical
+// `/api/admin/specialists/[id]/documents/[docId]/review` addresses it by
+// (specialistId, documentType). Both now persist EXACTLY the same state via
+// `applyIdentityReviewOutcome()` — previously this was the only writer of
+// `verification_level`, so which endpoint an admin happened to use changed the
+// specialist's trust score and booking tier.
 
 export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
@@ -37,54 +44,47 @@ export async function POST(req: NextRequest) {
     rejectionReason: action === "reject" ? reason : null,
   } as any).where(eq(verificationDocuments.id, documentId)).returning();
 
-  // Log event
-  await db.insert(verificationEvents).values({
-    specialistId: doc.specialistId,
-    actorId: auth.callerUser.user.id,
-    actorRole: auth.callerUser.user.role,
-    fromStatus: doc.status as any,
-    toStatus: newStatus as any,
-    reason: reason || (action === "approve" ? "تایید شد" : "رد شد"),
-    metadata: { documentId, documentType: doc.documentType },
-  } as any);
+  // The audit row is written by `applyIdentityReviewOutcome()` below — the same
+  // single writer the canonical review endpoint uses. This route used to insert
+  // its own event here; keeping both would record two rows per review and mix
+  // document-status transitions with identity-status transitions in one table.
+  // The document context (id, type, from/to status, reason) travels in the
+  // shared event's metadata instead.
 
   // ── Recompute IDENTITY from the REQUIRED documents ────────────────────
   // Identity approval is gated on national_card + selfie both being approved
-  // — the SAME rule as the canonical /documents/[docId]/review endpoint. A
-  // single approved certificate/license must never flip identity to approved
-  // on its own. verificationLevel (BASIC/VERIFIED/PROFESSIONALLY_VERIFIED) is
-  // an additional signal derived from how many docs are approved.
-  const REQUIRED_DOCS = ["national_card", "selfie"];
-  const allDocs = await db
-    .select({ documentType: verificationDocuments.documentType, status: verificationDocuments.status })
-    .from(verificationDocuments)
-    .where(eq(verificationDocuments.specialistId, doc.specialistId));
-  const statusByType = new Map(allDocs.map((d) => [d.documentType, d.status]));
-  const requiredApproved = REQUIRED_DOCS.every((t) => statusByType.get(t) === "approved");
-  const anyRequiredRejected = REQUIRED_DOCS.some((t) => statusByType.get(t) === "rejected");
-  const identityStatus = requiredApproved ? "approved" : anyRequiredRejected ? "rejected" : "pending";
-
-  const approvedCount = allDocs.filter((d) => d.status === "approved").length;
-  let newLevel = "BASIC";
-  if (requiredApproved) newLevel = "VERIFIED";
-  if (requiredApproved && approvedCount >= 3) newLevel = "PROFESSIONALLY_VERIFIED";
-
-  await db.update(specialistProfiles).set({
-    verificationStatus: identityStatus as any,
-    verificationLevel: newLevel as any,
-    verificationLevelUpdatedAt: new Date(),
-    lastVerificationAt: requiredApproved ? new Date() : null,
-    updatedAt: new Date(),
-  }).where(eq(specialistProfiles.id, doc.specialistId));
-
-  // Promote pending LOW-risk service claims once identity is approved (shared
-  // engine; manual-review rows are never touched).
-  if (identityStatus === "approved") {
-    await reconcileQualificationsOnIdentityApproval(db, {
-      specialistId: doc.specialistId,
-      identityApproved: true,
-    });
+  // — the SAME rule as the canonical /documents/[docId]/review endpoint,
+  // because it is now literally the same function. A single approved
+  // certificate/license must never flip identity to approved on its own.
+  const outcome = await applyIdentityReviewOutcome(
+    db,
+    doc.specialistId,
+    { id: auth.callerUser.user.id, role: auth.callerUser.user.role },
+    {
+      documentId,
+      documentType: doc.documentType,
+      fromDocumentStatus: doc.status,
+      toDocumentStatus: newStatus,
+      reason: reason || undefined,
+    }
+  );
+  if (!outcome) {
+    return NextResponse.json(
+      { error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" },
+      { status: 404 }
+    );
   }
 
-  return NextResponse.json({ success: true, data: updated, message: action === "approve" ? "مدرک تایید شد" : "مدرک رد شد" });
+  return NextResponse.json({
+    success: true,
+    data: {
+      ...updated,
+      verificationStatus: outcome.verificationStatus,
+      verificationLevel: outcome.verificationLevel,
+      identityApproved: outcome.identityApproved,
+      profileCompletionScore: outcome.profileCompletionScore,
+      qualificationsReconciled: outcome.qualificationsReconciled,
+    },
+    message: action === "approve" ? "مدرک تایید شد" : "مدرک رد شد",
+  });
 }

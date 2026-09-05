@@ -57,6 +57,11 @@ interface Specialist {
     badges: string[];
     needsReview: boolean;
   }[];
+  /**
+   * Canonical `svc_*` services this specialist may actually be booked for,
+   * server-derived from their claimed services + the shared eligibility engine.
+   */
+  bookableServices?: { id: string; slug: string; name: string }[];
 }
 
 interface Review {
@@ -340,7 +345,12 @@ function SpecialistProfileContent({ id }: { id: string }) {
             </Link>
 
             <FavoriteButton specialistId={specialist.id} variant="full" />
-            <BookingWidget specialistId={specialist.id} services={specialist.skills.map((s,i)=>({id: `skill_${i}`, name: s}))} />
+            {/* Real canonical service ids — the old `skill_${i}` ids fabricated
+                from free-text skills made every direct booking fail 403. */}
+            <BookingWidget
+              specialistId={specialist.id}
+              services={(specialist.bookableServices ?? []).map((s) => ({ id: s.id, name: s.name }))}
+            />
 
             <div className="flex items-center gap-1.5 border-t border-border pt-3 text-[11px] leading-relaxed text-text-muted">
               <ShieldCheck size={14} className="text-emerald-400 shrink-0" />

@@ -26,6 +26,7 @@ import { RequestCard } from "@/components/marketplace/RequestCard";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { formatToman } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
+import { isIdentityApproved } from "@/core/trust/identityStatus";
 import {
   useSpecialistSummaryQuery,
   useSpecialistQualificationsQuery,
@@ -111,7 +112,7 @@ export default function SpecialistDashboard() {
   const qualifications = qualificationsQuery.data ?? null;
   const loading = summaryQuery.isPending;
 
-  const isVerified = summary?.verificationStatus === "approved";
+  const isVerified = isIdentityApproved(summary?.verificationStatus);
   const firstName = summary?.name?.split(" ")[0] || session.user?.firstName || "متخصص";
 
   const kpis = [

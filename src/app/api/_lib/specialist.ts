@@ -27,62 +27,42 @@ import {
   cities,
 } from "@/db/schema";
 import { walletService } from "@/services/wallet/wallet-service";
-import { deriveIdentityLevel } from "@/core/trust/qualification";
+import { deriveIdentityLevel, isIdentityApproved } from "@/core/trust/qualification";
 import type { CallerUser } from "./slice";
 import { getSpecialistProfileForUser } from "./slice";
 
 // ─── Trust score ────────────────────────────────────────────────────────────
 
-/** Same formula as the public explore API (rating + jobs + reviews). */
-export function computeTrustScore(
-  rating: number,
-  completedJobs: number,
-  totalReviews: number
-): number {
-  return Math.min(
-    100,
-    Math.round(
-      rating * 15 + Math.min(completedJobs, 200) / 2 + Math.min(totalReviews, 100) / 2
-    )
-  );
-}
+/**
+ * Re-exported for existing importers of this slice helper. The formula lives in
+ * exactly ONE pure module (`@/core/trust/marketplaceTrust`) shared with the
+ * public explore list, the public specialist profile and the reviews writer —
+ * it used to be re-implemented inline in all four, so a change to one silently
+ * diverged the persisted score that gates the booking ladder.
+ */
+export { computeTrustScore } from "@/core/trust/marketplaceTrust";
 
 // ─── Profile completion score (M14.1) ───────────────────────────────────────
 
-export interface CompletionItem {
-  key: string;
-  label: string;
-  done: boolean;
-}
+/**
+ * Re-exported for existing importers of this slice helper. The 8-item formula
+ * lives in exactly ONE pure module (`@/core/specialist/profileCompletion`) and
+ * its persisted value is written by `refreshProfileCompletionScore()` in
+ * `@/core/specialist/profileCompletion-db` — the booking ladder reads that
+ * column, so it must never be a hard-coded constant.
+ */
+export {
+  computeProfileCompletion,
+  PROFILE_COMPLETION_ITEMS,
+  MIN_COMPLETION_FOR_BOOKING_TIER,
+  type CompletionItem,
+  type ProfileCompletion,
+} from "@/core/specialist/profileCompletion";
 
-export interface ProfileCompletion {
-  score: number;
-  items: CompletionItem[];
-}
-
-export function computeProfileCompletion(input: {
-  hasAvatar: boolean;
-  hasBio: boolean;
-  hasSkills: boolean;
-  hasPortfolio: boolean;
-  hasCertificates: boolean;
-  hasPricing: boolean;
-  hasWorkHours: boolean;
-  isVerified: boolean;
-}): ProfileCompletion {
-  const items: CompletionItem[] = [
-    { key: "avatar", label: "تصویر پروفایل", done: input.hasAvatar },
-    { key: "bio", label: "درباره من", done: input.hasBio },
-    { key: "skills", label: "مهارت‌ها", done: input.hasSkills },
-    { key: "portfolio", label: "نمونه‌کار", done: input.hasPortfolio },
-    { key: "certificates", label: "گواهینامه", done: input.hasCertificates },
-    { key: "pricing", label: "قیمت‌گذاری", done: input.hasPricing },
-    { key: "workHours", label: "ساعات کاری", done: input.hasWorkHours },
-    { key: "verification", label: "احراز هویت", done: input.isVerified },
-  ];
-  const done = items.filter((i) => i.done).length;
-  return { score: Math.round((done / items.length) * 100), items };
-}
+import {
+  computeProfileCompletion,
+  type ProfileCompletion,
+} from "@/core/specialist/profileCompletion";
 
 // ─── Verification levels (M14.1) ────────────────────────────────────────────
 
@@ -335,7 +315,7 @@ export async function fetchSpecialistProfile(
     hasCertificates: docApproved("certificate") || docApproved("license"),
     hasPricing: profile.minProjectPrice != null || profile.hourlyRate != null,
     hasWorkHours: Boolean(profile.workHours?.days?.length),
-    isVerified: profile.verificationStatus === "approved",
+    isVerified: isIdentityApproved(profile.verificationStatus),
   });
 
   const verificationLevel = computeVerificationLevel({
@@ -632,7 +612,7 @@ export async function fetchSpecialistSummary(
     hasCertificates: Number(certRow?.value ?? 0) > 0,
     hasPricing: profile.minProjectPrice != null || profile.hourlyRate != null,
     hasWorkHours: Boolean(profile.workHours?.days?.length),
-    isVerified: profile.verificationStatus === "approved",
+    isVerified: isIdentityApproved(profile.verificationStatus),
   }).score;
 
   return {

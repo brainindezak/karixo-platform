@@ -15,6 +15,7 @@ import {
 import { publicCapabilitySummary } from "@/core/specialist/deliveryCapabilities";
 import { isIdentityApproved, buildPublicQualificationSummary } from "@/core/trust/qualification";
 import { getServiceRiskProfile } from "@/db/service-risk";
+import { computeTrustScore } from "@/core/trust/marketplaceTrust";
 
 // ─── KARIXO PUBLIC SPECIALIST PROFILE ──────────────────────────────────────
 // Professional marketplace profile for a specialist. Public data only:
@@ -105,16 +106,10 @@ export async function GET(
     );
 
   const rating = row.rating == null ? null : Number(row.rating);
+  // Persisted score wins; the fallback is the ONE shared formula (never an
+  // inline copy — it must agree with what the reviews writer persists).
   const trustScore =
-    row.trustScore ??
-    Math.min(
-      100,
-      Math.round(
-        (rating ?? 0) * 15 +
-          Math.min(row.completedJobs, 200) / 2 +
-          Math.min(row.totalReviews, 100) / 2
-      )
-    );
+    row.trustScore ?? computeTrustScore(rating, row.completedJobs, row.totalReviews);
 
   // ── Public-safe per-service qualification summaries ─────────────────────
   // Server-derived badges only: never document URLs, document numbers or
@@ -140,10 +135,10 @@ export async function GET(
     .where(eq(specialistServices.specialistId, id))
     .orderBy(services.name);
 
-  const qualifications = claimRows.map((c) => {
+  const qualificationEntries = claimRows.flatMap((c) => {
     const risk = getServiceRiskProfile(c.serviceSlug);
-    if (!risk) return null;
-    return buildPublicQualificationSummary({
+    if (!risk) return [];
+    const summary = buildPublicQualificationSummary({
       serviceSlug: c.serviceSlug,
       serviceName: c.serviceName,
       risk,
@@ -156,7 +151,25 @@ export async function GET(
           }
         : null,
     });
-  }).filter((q): q is NonNullable<typeof q> => q !== null);
+    return [{ serviceId: c.serviceId, summary }];
+  });
+
+  const qualifications = qualificationEntries.map((e) => e.summary);
+
+  // ── Real bookable services (canonical `svc_*` ids) ──────────────────────
+  // The public booking widget used to be fed `skill_0`, `skill_1`, … synthesized
+  // from the free-text `skills` array, so `POST /api/bookings` resolved an
+  // unknown service and every direct booking from a public profile failed 403
+  // with «خدمت موردنظر در سامانه تعریف نشده است». These entries are the
+  // specialist's actual claimed services that the shared eligibility engine has
+  // already proved they may be booked for — server-derived, never client input.
+  const bookableServices = qualificationEntries
+    .filter((e) => e.summary.qualified)
+    .map((e) => ({
+      id: e.serviceId,
+      slug: e.summary.serviceSlug,
+      name: e.summary.serviceName,
+    }));
 
   return NextResponse.json({
     success: true,
@@ -177,6 +190,8 @@ export async function GET(
       trustScore,
       // Per-service qualification badges (public-safe, server-derived).
       qualifications,
+      // Canonical services this specialist may actually be booked for.
+      bookableServices,
       // Pricing preview (public).
       startingPrice: row.minProjectPrice == null ? null : Number(row.minProjectPrice),
       hourlyRate: row.hourlyRate == null ? null : Number(row.hourlyRate),

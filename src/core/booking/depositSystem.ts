@@ -1,5 +1,13 @@
 // ─── BOOKING DEPOSIT SYSTEM — PHASE 2 ─────────────────────────────────────
-// For services with risk of specialist loss on customer cancellation: weddings, photography, consultation, long services.
+// Deposit arithmetic + refund policy for services where a customer cancellation
+// costs the specialist real money.
+//
+// The QUESTION "does this service need a deposit?" is NOT answered here any
+// more. It used to be two hand-written lists in this file
+// (`DEPOSIT_REQUIRED_CATEGORIES`, `DEPOSIT_KEYWORDS`) whose category slugs did
+// not exist in `taxonomy.ts` and whose keyword scan ran against the service's
+// Persian display name. That policy now lives in `@/db/service-deposit`,
+// derived from the canonical taxonomy + the shared risk classifier.
 
 export interface DepositConfig {
   isDepositRequired: boolean;
@@ -16,18 +24,19 @@ export interface DepositCalculation {
   percentage: number;
 }
 
-// Services that typically require deposit
-const DEPOSIT_REQUIRED_CATEGORIES = ["wedding", "photography", "bridal", "consultation", "catering", "events"];
-const DEPOSIT_KEYWORDS = ["عروس", "عکاسی", "مراسم", "مشاوره", "کترینگ", "تالار"];
-
-export function shouldRequireDepositByDefault(serviceName: string, categorySlug?: string): boolean {
-  const lowerName = serviceName.toLowerCase();
-  const lowerCat = (categorySlug || "").toLowerCase();
-  return (
-    DEPOSIT_REQUIRED_CATEGORIES.some(cat => lowerCat.includes(cat)) ||
-    DEPOSIT_KEYWORDS.some(kw => serviceName.includes(kw))
-  );
-}
+// Re-exported so existing importers of this module keep working, but the
+// derivation is the taxonomy-based one — it takes a service SLUG or `svc_` id,
+// never a display name. Signature changed on purpose: the old
+// `shouldRequireDepositByDefault(serviceName, bookingServiceCategory)` compared
+// a Persian display name and a booking ENUM against a list of imaginary
+// category slugs, so it could not return a correct answer for any input.
+export {
+  shouldRequireDepositForService,
+  getDefaultDepositPercentage,
+  depositReasonFa,
+  DEFAULT_DEPOSIT_PERCENTAGE,
+  DEPOSIT_CATEGORY_POLICY,
+} from "@/db/service-deposit";
 
 export function calculateDeposit(
   totalPrice: number,

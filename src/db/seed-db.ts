@@ -100,7 +100,7 @@ async function main() {
       lastName: a.lastName,
       role: a.role,
       isActive: true,
-      isVerified: a.role !== "specialist" ? true : a.verificationStatus === "verified",
+      isVerified: a.role !== "specialist" ? true : isIdentityApproved(a.verificationStatus),
     }));
 
     await db.insert(users).values(userRows).onConflictDoNothing();

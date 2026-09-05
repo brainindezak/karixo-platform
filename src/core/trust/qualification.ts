@@ -22,44 +22,24 @@ import {
 } from "@/db/service-risk";
 
 // ─── Identity ───────────────────────────────────────────────────────────────
+// The identity vocabulary ("approved" AND the legacy "verified" spelling both
+// mean identity-approved) is defined once, in the dependency-free leaf module
+// `./identityStatus`, so client components can share it without pulling the
+// taxonomy/risk classifier into the browser bundle. It is re-exported here
+// because every existing consumer imports identity helpers from this module.
 
-export type IdentityState =
-  | "approved"
-  | "pending"
-  | "rejected"
-  | "suspended"
-  | "expired"
-  | "under_review"
-  | "not_started"
-  | "unknown";
+export {
+  IDENTITY_APPROVED_STATUSES,
+  deriveIdentityState,
+  isIdentityApproved,
+  type IdentityState,
+} from "./identityStatus";
 
-/** Normalizes any profile verification_status into a strict identity state. */
-export function deriveIdentityState(status: string | null | undefined): IdentityState {
-  switch (status) {
-    case "approved":
-    case "verified":
-      return "approved";
-    case "pending":
-      return "pending";
-    case "rejected":
-      return "rejected";
-    case "suspended":
-      return "suspended";
-    case "expired":
-      return "expired";
-    case "under_review":
-      return "under_review";
-    case "not_started":
-      return "not_started";
-    default:
-      return "unknown";
-  }
-}
-
-/** True when the profile passes the identity entry gate. */
-export function isIdentityApproved(status: string | null | undefined): boolean {
-  return deriveIdentityState(status) === "approved";
-}
+import {
+  IDENTITY_APPROVED_STATUSES,
+  deriveIdentityState,
+  isIdentityApproved,
+} from "./identityStatus";
 
 export interface IdentityInput {
   verificationStatus: string | null | undefined;

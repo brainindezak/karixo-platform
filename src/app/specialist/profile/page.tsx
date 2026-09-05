@@ -35,6 +35,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { showToast } from "@/components/ui/Toast";
 import { PROVINCE_BY_SLUG, CITY_BY_SLUG } from "@/db/geography";
 import { CATEGORIES, getSubcategorySpecialties } from "@/db/taxonomy";
+import { isIdentityApproved } from "@/core/trust/identityStatus";
 import { useCurrentUser, broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
@@ -446,7 +447,7 @@ export default function SpecialistProfilePage() {
     );
   }
 
-  const isVerified = profile.verificationStatus === "approved";
+  const isVerified = isIdentityApproved(profile.verificationStatus);
 
   return (
     <AppPage maxWidth="4xl">

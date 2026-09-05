@@ -33,8 +33,12 @@ class ActiveBookingLimitError extends Error {}
 import { checkCustomerActiveBookingLimit, detectSpamBooking } from "@/core/booking/bookingReliability";
 import { calculateCustomerReliability, shouldRequireDepositForCustomer, getCustomerBookingLimit } from "@/core/booking/customerReliability";
 import { assessBookingRisk } from "@/core/booking/riskEngine";
-import { shouldRequireDepositByDefault, calculateDeposit } from "@/core/booking/depositSystem";
-import { getSpecialistPermissionLevel } from "@/core/booking/permissionSystem";
+import { calculateDeposit } from "@/core/booking/depositSystem";
+import {
+  shouldRequireDepositForService,
+  getDefaultDepositPercentage,
+} from "@/db/service-deposit";
+import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 import { checkServiceEligibility } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
 
@@ -192,20 +196,18 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let [specStats] = await db.select().from(specialistBookingStats).where(eq(specialistBookingStats.specialistId, specialistId)).limit(1);
-
-  const permission = getSpecialistPermissionLevel({
-    verificationStatus: specialistProfile.verificationStatus,
-    trustScore: Number(specialistProfile.trustScore || 0),
-    completedJobs: specialistProfile.completedJobs || 0,
-    totalReviews: specialistProfile.totalReviews || 0,
-    rating: Number(specialistProfile.rating || 0),
-    responseTimeMinutes: specialistProfile.responseTimeMinutes,
-    noShowCount: specStats?.noShowCount || 0,
-    cancelledBySpecialist: specStats?.cancelledBySpecialist || 0,
-    isAvailable: specialistProfile.isAvailable,
-    profileCompletionScore: 70,
-  });
+  // Booking ladder + no-show kill-switch, resolved through the ONE shared
+  // server-side context (`@/core/booking/permissionContext`) — the same resolver
+  // `POST /api/specialists/me/booking-settings` uses. The completion input is
+  // the real 8-item score read from the DB, not the hard-coded `70` that used to
+  // be passed here (and always cleared the ladder's ≥60 bar, so the completion
+  // requirement was never enforced at either booking gate).
+  const ladder = await resolveSpecialistPermission(db, specialistId);
+  if (!ladder) {
+    return NextResponse.json({ error: "SPECIALIST_NOT_FOUND", message: "متخصص یافت نشد" }, { status: 404 });
+  }
+  const specStats = ladder.stats;
+  const permission = ladder.permission;
 
   if (specStats?.isBookingDisabled) {
     return NextResponse.json({ error: "SPECIALIST_BOOKING_DISABLED", message: `رزرو این متخصص به دلیل ${specStats.limitedReason || "No Show"} غیرفعال است` }, { status: 403 });
@@ -351,10 +353,14 @@ export async function POST(req: NextRequest) {
   let depositPercentage = (serviceConfig as any)?.depositPercentage || 0;
   let depositAmountConfig = (serviceConfig as any)?.depositAmount ? Number((serviceConfig as any).depositAmount) : 0;
 
-  // Auto-detect by service name if not configured
+  // Service-intrinsic default. Derived from the canonical taxonomy slug + the
+  // shared risk classifier — NOT from a keyword scan of the service's Persian
+  // display name, and NOT from `serviceCat` (which is the booking_service_category
+  // ENUM: appointment|consultation|inspection|project_meeting, an unrelated
+  // vocabulary that the old matcher accidentally collided with).
   if (!isDepositRequired && service) {
-    isDepositRequired = shouldRequireDepositByDefault(service.name, serviceCat);
-    if (isDepositRequired) depositPercentage = 30;
+    isDepositRequired = shouldRequireDepositForService(service.slug);
+    if (isDepositRequired) depositPercentage = getDefaultDepositPercentage(service.slug);
   }
 
   // Customer low reliability => mandatory deposit

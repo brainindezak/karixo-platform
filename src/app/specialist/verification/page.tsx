@@ -20,6 +20,7 @@ import { formatJalaliDate } from "@/core/utils/jalali";
 import { authHeaders } from "@/components/auth/session";
 import { processImage, uploadImage } from "@/core/utils/image";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
+import { isIdentityApproved } from "@/core/trust/identityStatus";
 
 interface VerificationDoc {
   id: string;
@@ -126,7 +127,7 @@ export default function VerificationPage() {
     (d) => d.required && getDoc(d.type)?.status === "approved"
   ).length;
   const requiredTotal = DOC_DEFS.filter((d) => d.required).length;
-  const isVerified = verificationStatus === "approved";
+  const isVerified = isIdentityApproved(verificationStatus);
   const progress = Math.round((docs.filter((d) => d.status === "approved").length / DOC_DEFS.length) * 100);
 
   return (

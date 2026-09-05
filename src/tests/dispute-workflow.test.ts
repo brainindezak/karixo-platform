@@ -95,7 +95,7 @@ async function main() {
   check(
     "offer creation has a verification gate (VERIFICATION_REQUIRED)",
     offersSrc.includes("VERIFICATION_REQUIRED") &&
-      offersSrc.includes('profile.verificationStatus !== "approved"')
+      offersSrc.includes("!isIdentityApproved(profile.verificationStatus)")
   );
 
   const staffDashSrc = readFileSync(

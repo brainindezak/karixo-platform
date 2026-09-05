@@ -1,6 +1,8 @@
 // ─── TRUST BADGE INTEGRATION — PHASE 6 ──────────────────────────────────────
 // Ready for Marketplace: profile, widget, search ranking.
 
+import { deriveIdentityState, isIdentityApproved } from "@/core/trust/qualification";
+
 export type BadgeType =
   | "verified_identity"
   | "successful_projects"
@@ -43,8 +45,16 @@ export function generateTrustBadges(spec: SpecialistForBadge): TrustBadge[] {
     label: "Verified Identity",
     labelFa: "تایید هویت",
     icon: "shield-check",
-    isEarned: spec.verificationStatus === "approved",
-    metadata: { verificationStatus: spec.verificationStatus },
+    isEarned: isIdentityApproved(spec.verificationStatus),
+    // Normalized identity state, NOT the raw column value: the badge is consumed
+    // by the marketplace UI and by logging, and echoing the legacy "verified"
+    // spelling here would invite the next consumer to branch on it and re-split
+    // the vocabulary this module was just unified around. `identityState` is
+    // always one of the strict IdentityState values ("approved" for both
+    // historical spellings).
+    metadata: {
+      identityState: deriveIdentityState(spec.verificationStatus),
+    },
   });
 
   // Successful Projects

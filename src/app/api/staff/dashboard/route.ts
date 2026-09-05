@@ -16,6 +16,7 @@ import {
   settlements,
   refunds,
 } from "@/db/schema";
+import { identityApprovedFilter } from "@/db/identity-status";
 
 export interface StaffKpi {
   label: string;
@@ -113,7 +114,7 @@ async function kpisForRole(
       const [approvedSpecialists] = await db
         .select({ value: count() })
         .from(specialistProfiles)
-        .where(eq(specialistProfiles.verificationStatus, "approved"));
+        .where(identityApprovedFilter());
       const [reportedReviews] = await db
         .select({ value: count() })
         .from(reviews)
@@ -161,7 +162,7 @@ async function kpisForRole(
       const [activeSpecialists] = await db
         .select({ value: count() })
         .from(specialistProfiles)
-        .where(and(eq(specialistProfiles.verificationStatus, "approved"), eq(specialistProfiles.isAvailable, true)));
+        .where(and(identityApprovedFilter(), eq(specialistProfiles.isAvailable, true)));
       const [activeRequests] = await db
         .select({ value: count() })
         .from(requests)

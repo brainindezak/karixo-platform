@@ -23,6 +23,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { PROVINCES } from "@/db/geography";
 import { CATEGORIES } from "@/db/taxonomy";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
+import { isIdentityApproved } from "@/core/trust/identityStatus";
 
 export interface SupportAction {
   label: string;
@@ -134,7 +135,7 @@ export class KarixoAgentCore {
       let score = 75;
       const reasons: string[] = [];
 
-      if (r.profile.verificationStatus === "verified" || r.profile.verificationStatus === "approved") {
+      if (isIdentityApproved(r.profile.verificationStatus)) {
         score += 15;
         reasons.push("احراز هویت شده");
       }

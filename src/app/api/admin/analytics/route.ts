@@ -3,6 +3,7 @@ import { requireStaffAccess } from "../../_lib/authorization";
 import { db } from "@/db";
 import { and, count, eq, gte, sql } from "drizzle-orm";
 import { payments, requests, categories, offers, users, specialistProfiles } from "@/db/schema";
+import { identityApprovedFilter } from "@/db/identity-status";
 
 export async function GET(req: NextRequest) {
   const auth = await requireStaffAccess(req, "admin.users.view");
@@ -68,7 +69,7 @@ export async function GET(req: NextRequest) {
     const [activeSpecialists] = await db
       .select({ value: count() })
       .from(specialistProfiles)
-      .where(and(eq(specialistProfiles.verificationStatus, "approved"), eq(specialistProfiles.isAvailable, true)));
+      .where(and(identityApprovedFilter(), eq(specialistProfiles.isAvailable, true)));
     const [avgTicket] = await db
       .select({ avg: sql<number>`coalesce(avg(${payments.amount}),0)` })
       .from(payments)

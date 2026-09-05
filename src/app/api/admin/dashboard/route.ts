@@ -14,6 +14,7 @@ import {
   tickets,
   verificationDocuments,
 } from "@/db/schema";
+import { identityApprovedFilter } from "@/db/identity-status";
 
 export async function GET(req: NextRequest) {
   const auth = await requireStaffAccess(req, "admin.users.view");
@@ -37,7 +38,7 @@ export async function GET(req: NextRequest) {
     const [activeSpecialists] = await db
       .select({ value: count() })
       .from(specialistProfiles)
-      .where(and(eq(specialistProfiles.verificationStatus, "approved"), eq(specialistProfiles.isAvailable, true)));
+      .where(and(identityApprovedFilter(), eq(specialistProfiles.isAvailable, true)));
     const [activeRequests] = await db
       .select({ value: count() })
       .from(requests)

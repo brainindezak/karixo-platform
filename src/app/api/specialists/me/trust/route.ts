@@ -5,6 +5,7 @@ import { eq, desc } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
 import { calculateTrustScore } from "@/core/trust/trustEngine";
 import { generateTrustBadges } from "@/core/booking/trustBadge";
+import { resolveProfileCompletion } from "@/core/specialist/profileCompletion-db";
 
 // ─── SPECIALIST TRUST CENTER — SERVER-SIDE TRUST ──────────────────────────
 // All calculations server-side, no client-controlled score.
@@ -21,15 +22,12 @@ export async function GET(req: NextRequest) {
 
   const [bookingStats] = await db.select().from(specialistBookingStats).where(eq(specialistBookingStats.specialistId, profile.id)).limit(1);
 
-  // Calculate profile completion
-  const completionFactors = [
-    !!profile.bio,
-    !!profile.userId,
-    (profile.skills?.length || 0) > 0,
-    !!profile.provinceId,
-    !!profile.experienceYears,
-  ];
-  const profileCompletionScore = Math.round((completionFactors.filter(Boolean).length / completionFactors.length) * 100);
+  // Profile completion — the SAME 8-item score the profile endpoint returns and
+  // the booking ladder gates on. This used to be a separate 5-factor formula
+  // here (including the tautological `!!profile.userId`), so the trust page
+  // showed a number that agreed with nothing else on the platform.
+  const profileCompletionScore =
+    (await resolveProfileCompletion(db, profile.id))?.score ?? 0;
 
   const accountAgeDays = Math.floor((Date.now() - new Date(profile.createdAt).getTime()) / (1000*60*60*24));
 

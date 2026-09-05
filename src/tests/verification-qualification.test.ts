@@ -45,6 +45,7 @@ import {
   reconcileQualificationsOnIdentityApproval,
 } from "@/core/trust/qualification-db";
 import { serviceIdFromSlug } from "@/db/taxonomy";
+import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
 import { GET as specialistsApi } from "@/app/api/specialists/route";
 import { GET as exploreSpecialistApi } from "@/app/api/explore/specialists/[id]/route";
 
@@ -324,7 +325,7 @@ function testForgerySourceLevel() {
     offersSrc.includes("getSpecialistProfileForUser(auth.callerUser.user.id)")
   );
   check("offers route keeps the identity gate literal (VERIFICATION_REQUIRED)", offersSrc.includes("VERIFICATION_REQUIRED"));
-  check("offers route keeps the identity gate literal (profile.verificationStatus !== \"approved\")", offersSrc.includes('profile.verificationStatus !== "approved"'));
+  check("offers route keeps the identity gate (shared isIdentityApproved helper)", offersSrc.includes("!isIdentityApproved(profile.verificationStatus)"));
   check(
     "offers route enforces the per-service qualification gate",
     offersSrc.includes("checkServiceEligibility") && offersSrc.includes("QUALIFICATION_REQUIRED")
@@ -364,8 +365,13 @@ function testSpecialistSelfViewSourceLevel() {
     check("4b self API exposes a next-action hint", src.includes("nextActionFa"));
   }
 
-  // Reconciliation must be wired into BOTH admin document-review endpoints so a
-  // pending LOW claim becomes approved automatically once identity is approved.
+  // Identity review must be applied by ONE shared writer wired into BOTH admin
+  // document-review endpoints, so (a) a pending LOW claim becomes approved
+  // automatically once identity is approved, and (b) both endpoints persist the
+  // SAME state. They previously disagreed: the canonical endpoint wrote no
+  // verification_events row and never wrote verification_level, so a specialist
+  // approved through the admin UI stayed BASIC forever and had their trust score
+  // (weight 15/100) and booking tier permanently suppressed.
   const canonicalReview = readFileSync(
     join(process.cwd(), "src", "app", "api", "admin", "specialists", "[id]", "documents", "[docId]", "review", "route.ts"),
     "utf8"
@@ -374,17 +380,38 @@ function testSpecialistSelfViewSourceLevel() {
     join(process.cwd(), "src", "app", "api", "admin", "verification", "review", "route.ts"),
     "utf8"
   );
-  check("4b canonical doc-review reconciles qualifications on identity approval", canonicalReview.includes("reconcileQualificationsOnIdentityApproval"));
+  const identityReviewSrc = readFileSync(
+    join(process.cwd(), "src", "core", "trust", "identityReview.ts"),
+    "utf8"
+  );
+  check("4b canonical doc-review applies the shared identity-review outcome", canonicalReview.includes("applyIdentityReviewOutcome"));
+  check("4b legacy verification-review applies the shared identity-review outcome", legacyReview.includes("applyIdentityReviewOutcome"));
+  // Neither endpoint may keep a local copy of the required-document rule.
+  check("4b canonical doc-review has no local REQUIRED_DOCS copy", !canonicalReview.includes("REQUIRED_DOCS"));
+  check("4b legacy review has no local REQUIRED_DOCS copy", !legacyReview.includes("REQUIRED_DOCS"));
+  // The shared writer owns all five consequences of a review.
+  check("4b shared writer reconciles qualifications on identity approval", identityReviewSrc.includes("reconcileQualificationsOnIdentityApproval"));
+  check("4b shared writer records a verification_events audit row", identityReviewSrc.includes("verificationEvents"));
+  check("4b shared writer persists verification_level via the one identity ladder", identityReviewSrc.includes("verificationLevel") && identityReviewSrc.includes("deriveIdentityLevel"));
+  check("4b shared writer persists the real profile-completion score", identityReviewSrc.includes("refreshProfileCompletionScore"));
+  // The identity gate itself: national_card + selfie, defined once (pure module)
+  // and asserted by VALUE, not by source text.
+  check(
+    "4b identity requires exactly national_card + selfie (single definition)",
+    IDENTITY_REQUIRED_DOCUMENT_TYPES.length === 2 &&
+      IDENTITY_REQUIRED_DOCUMENT_TYPES.includes("national_card") &&
+      IDENTITY_REQUIRED_DOCUMENT_TYPES.includes("selfie"),
+    JSON.stringify(IDENTITY_REQUIRED_DOCUMENT_TYPES)
+  );
   // REGRESSION: the [docId] segment is the document TYPE (national_card, …),
   // resolved against the varchar `document_type` column — NOT a uuid PK. A
   // leftover isUuid(docId) guard rejected every real admin call with a 404,
   // making document review (and therefore ALL identity approval) impossible.
   check("4b canonical doc-review does NOT gate documentType with isUuid (would 404 every real call)", !/isUuid\s*\(\s*docId\s*\)/.test(canonicalReview));
-  check("4b legacy verification-review reconciles qualifications on identity approval", legacyReview.includes("reconcileQualificationsOnIdentityApproval"));
-  // The legacy endpoint must NOT flip identity to approved on a single doc — it
-  // must recompute from the required identity docs (national_card + selfie).
-  check("4b legacy review recomputes identity from required docs", legacyReview.includes("national_card") && legacyReview.includes("selfie"));
   check("4b legacy review no longer hard-codes verificationStatus:approved on any doc", !/verificationStatus:\s*"approved"/.test(legacyReview));
+  // A document review must never be able to grant the TRUSTED tier — that is a
+  // trust-engine level, not an identity level (privilege-escalation guard).
+  check("4b identity review can never grant the TRUSTED level", !identityReviewSrc.includes('"TRUSTED"'));
 
   // The registration flow must send new specialists to service selection first
   // (service-driven qualification), not a generic verification form.

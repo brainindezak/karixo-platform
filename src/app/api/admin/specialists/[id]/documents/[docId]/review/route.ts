@@ -4,17 +4,18 @@ import { db } from "@/db";
 import { verificationDocuments, specialistProfiles, users } from "@/db/schema";
 import { requireStaffAccess } from "../../../../../../_lib/authorization";
 import { logActivity } from "../../../../../../_lib/activity";
-import { reconcileQualificationsOnIdentityApproval } from "@/core/trust/qualification-db";
-import { isIdentityApproved } from "@/core/trust/qualification";
+import { applyIdentityReviewOutcome } from "@/core/trust/identityReview";
 
 // ─── VERIFICATION DOCUMENT REVIEW (admin) ───────────────────────────────────
 // POST /api/admin/specialists/[id]/documents/[docId]/review  { action, note }
 //
-// Staff approves/rejects an uploaded verification document. After the
-// review, the specialist's verificationStatus is recomputed from the
-// REQUIRED documents (national_card + selfie must both be approved).
-
-const REQUIRED_DOCS = ["national_card", "selfie"];
+// Staff approves/rejects an uploaded verification document. This route owns
+// ONLY the document row; every consequence for the specialist's identity
+// (verification_status, verification_level, the verification_events audit row,
+// the persisted completion score and the LOW-risk qualification promotion) is
+// applied by the shared `applyIdentityReviewOutcome()` — the same function the
+// legacy `/api/admin/verification/review` endpoint calls, so the two can no
+// longer persist different state.
 
 export async function POST(
   req: NextRequest,
@@ -75,31 +76,28 @@ export async function POST(
         )
       );
 
-    // Recompute the specialist's verification status from required docs.
-    const docRows = await db
-      .select({ documentType: verificationDocuments.documentType, status: verificationDocuments.status })
-      .from(verificationDocuments)
-      .where(eq(verificationDocuments.specialistId, id));
-    const statusByType = new Map(docRows.map((d) => [d.documentType, d.status]));
-    const requiredApproved = REQUIRED_DOCS.every((t) => statusByType.get(t) === "approved");
-    const anyRejected = REQUIRED_DOCS.some((t) => statusByType.get(t) === "rejected");
-
-    const nextStatus = requiredApproved ? "approved" : anyRejected ? "rejected" : "pending";
-
-    await db
-      .update(specialistProfiles)
-      .set({ verificationStatus: nextStatus, updatedAt: new Date() })
-      .where(eq(specialistProfiles.id, id));
-
-    // When identity becomes approved, promote pending LOW-risk service claims
-    // to `approved` via the shared engine (identity ≠ qualification, but LOW +
-    // identity-approved auto-qualifies). Manual-review rows are never touched.
-    if (isIdentityApproved(nextStatus)) {
-      await reconcileQualificationsOnIdentityApproval(db, {
-        specialistId: id,
-        identityApproved: true,
-      });
+    // Recompute identity state + level + audit trail + completion score and
+    // promote LOW-risk claims — ONE shared writer, never a per-route copy.
+    // Previously this route skipped `verification_events` entirely and never
+    // wrote `verification_level`, so a specialist approved here stayed BASIC
+    // forever and had their trust score (weight 15/100) permanently suppressed.
+    const outcome = await applyIdentityReviewOutcome(db, id, {
+      id: staff.ctx.user.id,
+      role: staff.ctx.user.role,
+    }, {
+      documentId: doc.id,
+      documentType: doc.documentType,
+      fromDocumentStatus: doc.status,
+      toDocumentStatus: action === "approve" ? "approved" : "rejected",
+      reason: note ?? undefined,
+    });
+    if (!outcome) {
+      return NextResponse.json(
+        { error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" },
+        { status: 404 }
+      );
     }
+    const nextStatus = outcome.verificationStatus;
 
     const [specialist] = await db
       .select({ firstName: users.firstName, lastName: users.lastName })
@@ -122,7 +120,16 @@ export async function POST(
         action === "approve"
           ? "مدرک تایید شد"
           : "مدرک رد شد",
-      data: { specialistId: id, docId, status: action === "approve" ? "approved" : "rejected", verificationStatus: nextStatus },
+      data: {
+        specialistId: id,
+        docId,
+        status: action === "approve" ? "approved" : "rejected",
+        verificationStatus: nextStatus,
+        verificationLevel: outcome.verificationLevel,
+        identityApproved: outcome.identityApproved,
+        profileCompletionScore: outcome.profileCompletionScore,
+        qualificationsReconciled: outcome.qualificationsReconciled,
+      },
     });
   } catch {
     return NextResponse.json(
