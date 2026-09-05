@@ -7,6 +7,7 @@ import { getSpecialistContext } from "../../../_lib/specialist";
 import { transitionEscrow } from "@/core/workflows/escrowStateMachine";
 import { transitionRequest } from "@/core/workflows/requestStateMachine";
 import { logActivity } from "../../../_lib/activity";
+import { requireCapability } from "../../../_lib/capability";
 
 // ─── ESCROW RELEASE REQUEST (SPECIALIST) ───────────────────────────────────
 // POST /api/specialists/me/escrow-release  { requestId }
@@ -25,6 +26,13 @@ export async function POST(req: NextRequest) {
       { status: 403 }
     );
   }
+
+  // Capability gate (§I.3.1 / §I.3.4): re-resolved on EVERY call and never
+  // cached, so an account suspended mid-flight loses this action at the next
+  // request rather than at the next page load. `hidden` is refused exactly
+  // like `locked` — hiding a module in the UI never permits it by URL.
+  const capGate = await requireCapability(auth.callerUser, "jobs");
+  if (!capGate.ok) return capGate.res;
 
   const ctx = await getSpecialistContext(auth.callerUser);
   if (!ctx) {

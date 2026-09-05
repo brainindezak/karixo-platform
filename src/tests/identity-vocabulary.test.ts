@@ -205,6 +205,23 @@ const RAW_TS_COMPARE = /verificationStatus\s*[!=]==?\s*["'](approved|verified)["
 /** Matches `eq(<table>.verificationStatus, "approved")`. */
 const RAW_SQL_EQ = /eq\(\s*[\w.]*verificationStatus\s*,\s*["'](approved|verified)["']/g;
 
+/**
+ * Files allowed to filter A `verificationStatus` COLUMN with a raw literal —
+ * only when the matched expression targets the table named in `tablePattern`.
+ *
+ * This is deliberately narrower than RAW_COMPARE_ALLOWLIST: it excuses a
+ * specific column on a specific table, so the same file still fails the moment
+ * it filters the IDENTITY column with a literal. `specialist_bank_cards.
+ * verification_status` is a bank card's review state — a different column with
+ * a different lifecycle, exactly as the two bank-card entries above are.
+ */
+const SQL_EQ_ALLOWLIST: Record<string, { reason: string; tablePattern: RegExp }> = {
+  "src/core/specialist/capabilities/context.ts": {
+    reason: "bank-card status (counts approved payout cards)",
+    tablePattern: /BankCards/,
+  },
+};
+
 function main() {
   console.log("\n🪪 Karixo Identity Vocabulary & Phase-0 Unification Suite");
   console.log("==================================================");
@@ -235,7 +252,15 @@ function main() {
     const src = readCode(file);
     const tsHits = [...src.matchAll(RAW_TS_COMPARE)];
     const sqlHits = [...src.matchAll(RAW_SQL_EQ)];
-    if (sqlHits.length > 0) sqlOffenders.push(`${rel} (${sqlHits.length})`);
+    const allow = SQL_EQ_ALLOWLIST[rel];
+    const unallowedSqlHits = allow
+      ? sqlHits.filter((hit) => !allow.tablePattern.test(hit[0]))
+      : sqlHits;
+    if (unallowedSqlHits.length > 0) {
+      sqlOffenders.push(
+        `${rel} (${unallowedSqlHits.length})${allow ? ` — allowed only for ${allow.tablePattern}` : ""}`
+      );
+    }
     if (tsHits.length > 0 && !(rel in RAW_COMPARE_ALLOWLIST)) {
       tsOffenders.push(`${rel} → ${tsHits.map((h) => h[0]).join(" | ")}`);
     }

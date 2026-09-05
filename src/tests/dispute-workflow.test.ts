@@ -27,6 +27,8 @@ import {
   escrows,
   transactions,
   tickets,
+  specialistServices,
+  specialistServiceQualifications,
 } from "@/db/schema";
 import { createSession, SESSION_COOKIE } from "@/app/api/_lib/session-manager";
 import { POST as createTicket } from "@/app/api/tickets/route";
@@ -186,6 +188,27 @@ async function main() {
       userId: specialistUserId,
       verificationStatus: "verified",
       verificationLevel: "PROFESSIONALLY_VERIFIED",
+    });
+    // The escrow-release route is gated by the `jobs` capability (Phase 2, F-13):
+    // identity + an APPROVED qualification for a claimed service. This test is
+    // about DISPUTE_HOLD, so the fixture must be a specialist genuinely entitled
+    // to request settlement — otherwise the capability gate answers 403 first
+    // and the dispute hold is never exercised.
+    //
+    // Gating the specialist's REQUEST cannot strand customer funds: the escrow
+    // state machine only lets `request_release` move to `release_requested`, and
+    // the actual `release` is staff-only (financial_manager / admin /
+    // super_admin), so settlement always has a second path.
+    await db.insert(specialistServices).values({
+      specialistId: specialistProfileId,
+      serviceId: "svc_ac_repair",
+      isActive: true,
+    });
+    await db.insert(specialistServiceQualifications).values({
+      specialistId: specialistProfileId,
+      serviceId: "svc_ac_repair",
+      status: "approved",
+      path: "documented",
     });
     await db.insert(requests).values({
       id: requestId,

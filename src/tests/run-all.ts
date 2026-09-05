@@ -49,6 +49,7 @@ const suites = [
   { name: "40. SEO Local + Opportunity (city gate / GSC opportunity model / brand entity / no fabricated volume)", file: "src/tests/seo-local-and-opportunity.test.ts" },
   { name: "41. Identity Vocabulary & Phase-0 Unification (spelling parity / one review writer / one trust+completion formula / derived deposit policy)", file: "src/tests/identity-vocabulary.test.ts" },
   { name: "42. Service Workflow & Capability Config (901-service derivation / risk→mode invariants / requirement registry / migration 0032 hygiene / DB mirror parity)", file: "src/tests/service-workflow.test.ts" },
+  { name: "43. Specialist Capability Engine (pure+total resolver / §I.1 gate order / no dead-end locks / server enforcement of §D.5 / onboarding_state is UX-only)", file: "src/tests/capability-engine.test.ts" },
 ];
 
 console.log("\n=======================================================");

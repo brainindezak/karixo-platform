@@ -385,6 +385,22 @@ export const specialistProfiles = pgTable("specialist_profiles", {
   verificationLevel: verificationLevelEnum("verification_level").notNull().default("BASIC"),
   verificationLevelUpdatedAt: timestamp("verification_level_updated_at", { withTimezone: true }),
   profileCompletionScore: integer("profile_completion_score").notNull().default(0),
+  // Resumable onboarding progress (migration 0032, H-3). UX/PROGRESS ONLY —
+  // this is NEVER an authorization source: capabilities resolve from identity +
+  // service qualification + booking tier, so writing this column can grant
+  // nothing. `{}` means "never written", and the progress is then inferred from
+  // existing rows so legacy specialists are not sent back to step one.
+  // Normalized by @/core/specialist/onboardingState (declared structurally here
+  // to keep this file dependency-free).
+  onboardingState: jsonb("onboarding_state")
+    .$type<{
+      step?: "identity" | "services" | "documents" | "complete" | null;
+      completedSteps?: string[];
+      serviceSelectedAt?: string | null;
+      dismissedAt?: string | null;
+    }>()
+    .notNull()
+    .default({}),
   accountAgeDays: integer("account_age_days").notNull().default(0),
   lastVerificationAt: timestamp("last_verification_at", { withTimezone: true }),
   trustLevel: trustLevelEnum("trust_level").notNull().default("NEW"),

@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { bookingSettings } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
+import { requireCapability } from "../../../_lib/capability";
 import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 
 // ─── SPECIALIST BOOKING SETTINGS — LEVEL 1 ────────────────────────────────
@@ -45,6 +46,13 @@ export async function POST(req: NextRequest) {
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json({ error: "FORBIDDEN", message: "مخصوص متخصصین" }, { status: 403 });
   }
+
+  // Capability gate (§I.3.1 / §I.3.4): re-resolved on EVERY call and never
+  // cached, so an account suspended mid-flight loses this action at the next
+  // request rather than at the next page load. `hidden` is refused exactly
+  // like `locked` — hiding a module in the UI never permits it by URL.
+  const capGate = await requireCapability(auth.callerUser, "calendar");
+  if (!capGate.ok) return capGate.res;
   const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
   if (!profile) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" }, { status: 404 });

@@ -6,6 +6,7 @@ import { analyticsService } from "@/core/services/analyticsService";
 import { transitionRequest, type RequestAction, type RequestStatus } from "@/core/workflows/requestStateMachine";
 import { transitionEscrow } from "@/core/workflows/escrowStateMachine";
 import { getSpecialistProfileForUser, requireCallerUser } from "../../_lib/slice";
+import { requireCapability } from "../../_lib/capability";
 import { notificationService } from "@/services/notification/notification-service";
 import { getContractByRequest } from "@/services/finance/contract-service";
 
@@ -94,6 +95,15 @@ export async function POST(req: NextRequest) {
           { status: 403 }
         );
       }
+      // §I.3.4 (fixes F-13): ownership is necessary but not sufficient. The
+      // capability is re-resolved on EVERY transition, so a specialist whose
+      // identity was revoked or whose qualification was suspended mid-project
+      // loses `start_service` / `complete_service` at the next call — not at the
+      // next page load. Without this the state machine happily advanced a job
+      // belonging to a suspended specialist, and completing a job is what
+      // releases escrow.
+      const capGate = await requireCapability(auth.callerUser, "jobs");
+      if (!capGate.ok) return capGate.res;
     }
 
     // State consistency: the caller's currentStatus must match the persisted

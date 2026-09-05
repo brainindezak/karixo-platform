@@ -7,6 +7,15 @@ import { MIN_COMPLETION_FOR_BOOKING_TIER } from "@/core/specialist/profileComple
 
 export type PermissionLevel = "new" | "verified" | "trusted";
 
+/**
+ * Minimum marketplace trust score for the `verified` tier.
+ *
+ * Exported (rather than left as the literal `60` inline below) because the
+ * capability layer renders this bar as a structured prerequisite — "trust 45/60"
+ * — and a second copy of the number would drift the moment the ladder moves.
+ */
+export const MIN_TRUST_SCORE_FOR_VERIFIED_TIER = 60;
+
 export interface PermissionCheck {
   level: PermissionLevel;
   canEnableBooking: boolean;
@@ -72,7 +81,7 @@ export function getSpecialistPermissionLevel(spec: SpecialistForPermission): Per
   // The score is resolved server-side by `./permissionContext`.
   if (
     isIdentityApproved(spec.verificationStatus) &&
-    trustScore >= 60 &&
+    trustScore >= MIN_TRUST_SCORE_FOR_VERIFIED_TIER &&
     (spec.profileCompletionScore ?? 0) >= MIN_COMPLETION_FOR_BOOKING_TIER
   ) {
     return {

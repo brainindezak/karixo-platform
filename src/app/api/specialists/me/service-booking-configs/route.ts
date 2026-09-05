@@ -8,6 +8,7 @@ import {
   categories,
 } from "@/db/schema";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
+import { requireCapability } from "../../../_lib/capability";
 import { logActivity } from "../../../_lib/activity";
 import {
   CapabilityError,
@@ -77,7 +78,14 @@ async function requireSpecialist(req: NextRequest) {
       res: NextResponse.json({ error: "NOT_FOUND", message: "پروفایل یافت نشد" }, { status: 404 }),
     };
   }
-  return { ok: true as const, profile, userId: auth.callerUser.user.id };
+  return {
+    ok: true as const,
+    profile,
+    userId: auth.callerUser.user.id,
+    // Exposed so the capability gate can resolve from the SESSION identity,
+    // never from anything in the request body.
+    callerUser: auth.callerUser,
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -155,6 +163,18 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const staff = await requireSpecialist(req);
   if (!staff.ok) return staff.res;
+
+  // Capability gate (§I.3.1 / §I.3.4). `services` is a BASELINE capability —
+  // enabled at registration, because claiming a service is the first rung of the
+  // ladder and locking it would be a dead-end. What this adds over the old
+  // role-only check is that a SUSPENDED or deleted account can no longer claim
+  // services (F-13: §D.5 flagged this endpoint as having no gate at all, so any
+  // specialist could claim any service including CRITICAL ones). The per-service
+  // risk decision stays where it belongs: the claim creates a `review_required`
+  // qualification row, and `getServiceEligibility` refuses the transaction until
+  // an admin approves it.
+  const capGate = await requireCapability(staff.callerUser, "services");
+  if (!capGate.ok) return capGate.res;
 
   let body: Record<string, unknown>;
   try {
