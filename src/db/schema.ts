@@ -174,6 +174,14 @@ export const bookingServiceCategoryEnum = pgEnum("booking_service_category", [
   "consultation",
   "inspection",
   "project_meeting",
+  // ── Service-specific workflows, added by 0032 (additive; existing rows keep
+  //    their value). Every one is DERIVED server-side by
+  //    src/db/service-workflow.ts from the canonical taxonomy + risk classifier
+  //    — never supplied by a client. See that module for the audited rule set
+  //    and the 901-service distribution.
+  "project",     // deliverable-based, multi-session (design, development, renovation)
+  "shift",       // continuous on-site presence (nursing, childcare, guarding)
+  "multi_day",   // trips and tours
   "no_booking",
 ]);
 

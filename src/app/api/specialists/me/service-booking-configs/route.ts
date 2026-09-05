@@ -18,6 +18,14 @@ import { DEFAULT_PAYMENT_POLICY } from "@/core/finance/paymentPolicy";
 import { serviceIdFromSlug, serviceSlugFromId, SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 import { ensureQualificationRows } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
+import {
+  bookingTypeForMode,
+  deriveWorkflowProfile,
+  isAllowedBookingMode,
+  workflowLabelFa,
+  type ServiceBookingMode,
+} from "@/db/service-workflow";
+import { DEFAULT_DEPOSIT_PERCENTAGE } from "@/db/service-deposit";
 
 function serializeConfig(
   row: typeof serviceBookingConfigs.$inferSelect,
@@ -46,6 +54,9 @@ function serializeConfig(
     categoryId: service.categoryId,
     categoryName: service.categoryName,
     bookingType: row.bookingType,
+    serviceCategory: row.serviceCategory,
+    serviceCategoryLabelFa: workflowLabelFa(row.serviceCategory as never),
+    bookingMode: row.bookingMode,
     ...view,
   };
 }
@@ -191,15 +202,49 @@ export async function POST(req: NextRequest) {
     throw err;
   }
 
-  const bookingType: "direct" | "approval_required" | "no_booking" =
-    body.bookingType === "direct" || body.bookingType === "approval_required" || body.bookingType === "no_booking"
-      ? body.bookingType
-      : parsed.requiresScheduling
+  // ── Workflow derivation (server-authoritative) ────────────────────────────
+  // `service_category` and `booking_mode` were never written by ANY code path,
+  // so all 901 services sat on their column defaults (appointment /
+  // direct_booking) and `POST /api/bookings` fell back to reading both FROM THE
+  // REQUEST BODY — a caller could try to downgrade a MEDIUM-risk service from
+  // approval_required to direct_booking. Both now derive from the canonical
+  // taxonomy + risk classifier; the specialist may narrow the mode within the
+  // risk-derived allow-list, and a customer can never dictate either.
+  const workflow = deriveWorkflowProfile(slug);
+  if (!workflow) {
+    return NextResponse.json(
+      { error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" },
+      { status: 404 }
+    );
+  }
+
+  // Legacy clients send `bookingType`; map it onto the same allow-list so the
+  // two spellings cannot be used to smuggle in a mode the risk tier forbids.
+  const legacyModeFromBookingType: ServiceBookingMode | null =
+    body.bookingType === "direct"
+      ? "direct_booking"
+      : body.bookingType === "approval_required"
         ? "approval_required"
-        : "no_booking";
+        : body.bookingType === "no_booking"
+          ? "disabled"
+          : null;
+  const requestedMode =
+    typeof body.bookingMode === "string" ? (body.bookingMode as ServiceBookingMode) : null;
+  const candidateMode = requestedMode ?? legacyModeFromBookingType;
+
+  let bookingMode: ServiceBookingMode = workflow.defaultBookingMode;
+  let rejectedBookingMode: string | null = null;
+  if (candidateMode !== null) {
+    if (isAllowedBookingMode(slug, candidateMode)) bookingMode = candidateMode;
+    else rejectedBookingMode = String(candidateMode);
+  }
+  const bookingType = bookingTypeForMode(bookingMode);
 
   const values = {
     bookingType,
+    // Derived, never client-supplied.
+    serviceCategory: workflow.defaultServiceCategory,
+    bookingMode,
     durationMinutes: parsed.durationMinutes,
     isActive: parsed.isActive,
     deliveryModes: parsed.deliveryModes,
@@ -254,6 +299,10 @@ export async function POST(req: NextRequest) {
         specialistId: staff.profile.id,
         serviceId,
         ...values,
+        // Deposit defaults derived from the taxonomy policy on first write only;
+        // an existing specialist-chosen deposit is never overwritten below.
+        isDepositRequired: workflow.supportsDeposit,
+        depositPercentage: workflow.supportsDeposit ? DEFAULT_DEPOSIT_PERCENTAGE : 0,
       })
       .returning();
     saved = inserted;
@@ -272,6 +321,18 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     success: true,
     message: "نحوه ارائه این خدمت ذخیره شد",
+    workflow: {
+      serviceCategory: workflow.defaultServiceCategory,
+      serviceCategoryLabelFa: workflowLabelFa(workflow.defaultServiceCategory),
+      bookingMode,
+      allowedBookingModes: workflow.allowedBookingModes,
+      reasonFa: workflow.reasonFa,
+      supportsMilestones: workflow.supportsMilestones,
+      supportsDeposit: workflow.supportsDeposit,
+      // Non-fatal: an override the risk tier forbids is ignored, not accepted,
+      // and the caller is told which modes ARE available.
+      rejectedBookingMode,
+    },
     data: serializeConfig(saved, {
       id: service.id,
       name: service.name,

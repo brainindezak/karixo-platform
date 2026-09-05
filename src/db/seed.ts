@@ -7,6 +7,7 @@
 import { PROVINCES, ALL_CITIES } from "./geography";
 import { CATEGORIES, getCategorySearchTerms, getSubcategorySpecialties } from "./taxonomy";
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
+import { FEATURE_FLAG_DEFS } from "@/core/config/feature-flags";
 
 export const SEED_PROVINCES = PROVINCES.map((province, index) => ({
   name: province.name,
@@ -113,11 +114,15 @@ export const SEED_SYSTEM_SETTINGS = [
   },
 ];
 
-export const SEED_FEATURE_FLAGS = [
-  { key: "feature.chat", enabled: true, description: "سیستم چت" },
-  { key: "feature.cash_payment", enabled: false, description: "پرداخت نقدی" },
-  { key: "feature.reviews", enabled: true, description: "نظرات و امتیازدهی" },
-  { key: "feature.referral", enabled: false, description: "سیستم معرفی" },
-  { key: "feature.ai_recommendation", enabled: false, description: "پیشنهاد هوشمند" },
-  { key: "feature.urgent_requests", enabled: true, description: "درخواست‌های فوری" },
-];
+/**
+ * Derived from the single registry in @/core/config/feature-flags (H-10) rather
+ * than declared here, so the seed, the admin toggle list and the server-side
+ * gate can never disagree about which flags exist.
+ */
+export const SEED_FEATURE_FLAGS = FEATURE_FLAG_DEFS.map((flag) => ({
+  key: flag.key,
+  enabled: flag.defaultEnabled,
+  description: flag.description,
+  rolloutPercent: flag.defaultRolloutPercent ?? 100,
+  targetRoles: [...(flag.defaultTargetRoles ?? [])],
+}));

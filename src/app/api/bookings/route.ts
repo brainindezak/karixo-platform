@@ -38,6 +38,7 @@ import {
   shouldRequireDepositForService,
   getDefaultDepositPercentage,
 } from "@/db/service-deposit";
+import { bookingTypeForMode, deriveWorkflowProfile } from "@/db/service-workflow";
 import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 import { checkServiceEligibility } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
@@ -85,7 +86,11 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json().catch(() => ({}));
-  const { specialistId, serviceId, bookingDate, startTime, clientNotes, serviceCategory, bookingMode } = body;
+  // `serviceCategory` and `bookingMode` are deliberately NOT destructured: both
+  // are server-derived (see "Service Booking Configs" below) and a value in the
+  // request body must have no effect. Same contract as
+  // assertNoClientPaymentAuthority for payment mode.
+  const { specialistId, serviceId, bookingDate, startTime, clientNotes } = body;
 
   if (!specialistId || !serviceId || !bookingDate || !startTime) {
     return NextResponse.json({ error: "VALIDATION", message: "فیلدهای specialistId, serviceId, bookingDate, startTime الزامی هستند" }, { status: 400 });
@@ -281,9 +286,21 @@ export async function POST(req: NextRequest) {
     .where(and(eq(serviceBookingConfigs.specialistId, specialistId), eq(serviceBookingConfigs.serviceId, serviceId)))
     .limit(1);
 
-  const bookingType = serviceConfig?.bookingType || "direct";
-  const serviceCat = (serviceConfig as any)?.serviceCategory || serviceCategory || "appointment";
-  const bMode = (serviceConfig as any)?.bookingMode || bookingMode || "direct_booking";
+  // Precedence: the specialist's stored config (itself server-derived and
+  // risk-validated by /api/specialists/me/service-booking-configs) → the
+  // workflow profile derived from the canonical taxonomy + risk classifier.
+  // The REQUEST BODY is never consulted. These three used to fall back to
+  // `serviceCategory` / `bookingMode` from the client and to `"direct"` /
+  // `"direct_booking"` when no config row existed, so a caller could attempt to
+  // downgrade a MEDIUM-risk service from approval_required to direct_booking.
+  // An unclassifiable service now fails closed to `no_booking`.
+  const workflow = deriveWorkflowProfile(serviceId);
+  const serviceCat =
+    serviceConfig?.serviceCategory ?? workflow?.defaultServiceCategory ?? "no_booking";
+  const bMode = serviceConfig?.bookingMode ?? workflow?.defaultBookingMode ?? "disabled";
+  const bookingType =
+    serviceConfig?.bookingType ??
+    (workflow ? bookingTypeForMode(workflow.defaultBookingMode) : "no_booking");
 
   if (bookingType === "no_booking" || bMode === "disabled") {
     return NextResponse.json({ error: "NO_BOOKING", message: "این خدمت قابل رزرو مستقیم نیست، لطفا درخواست عادی ثبت کنید" }, { status: 400 });

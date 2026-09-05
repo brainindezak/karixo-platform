@@ -41,6 +41,7 @@ import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { processImage, uploadImage } from "@/core/utils/image";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
+import { DOCUMENT_LABEL_FA } from "@/db/service-requirements";
 
 interface SpecialistProfile {
   id: string;
@@ -114,12 +115,8 @@ const WEEK_DAYS = [
   { id: "friday", label: "جمعه" },
 ];
 
-const DOC_LABELS: Record<string, string> = {
-  national_card: "کارت ملی",
-  selfie: "عکس سلفی با کارت ملی",
-  license: "مجوز فعالیت و پروانه کسب",
-  certificate: "گواهینامه فنی و حرفه‌ای",
-};
+// Labels come from the shared requirement registry (one definition, no drift).
+const DOC_LABELS: Record<string, string> = { ...DOCUMENT_LABEL_FA };
 
 export default function SpecialistProfilePage() {
   const { user } = useCurrentUser();

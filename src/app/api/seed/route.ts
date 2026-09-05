@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
 import { db } from "@/db";
+import { syncFeatureFlagRegistry } from "@/core/config/feature-flags-db";
 import {
   provinces,
   cities,
@@ -13,7 +14,6 @@ import {
   SEED_PROVINCES,
   SEED_CITIES,
   SEED_SYSTEM_SETTINGS,
-  SEED_FEATURE_FLAGS,
 } from "@/db/seed";
 import { buildTaxonomySeedRows } from "@/db/taxonomy-seed";
 import { sql } from "drizzle-orm";
@@ -96,18 +96,11 @@ export async function GET() {
       results.settings = SEED_SYSTEM_SETTINGS.length;
     }
 
-    // Feature flags
-    const existingFlags = await db.select({ id: featureFlags.id }).from(featureFlags).limit(1);
-    if (existingFlags.length === 0) {
-      await db.insert(featureFlags).values(
-        SEED_FEATURE_FLAGS.map((f) => ({
-          key: f.key,
-          enabled: f.enabled,
-          description: f.description,
-        }))
-      );
-      results.featureFlags = SEED_FEATURE_FLAGS.length;
-    }
+    // Feature flags — sync the registry so newly added flags appear even in an
+    // environment seeded before they existed (the old all-or-nothing insert
+    // skipped everything once a single row was present).
+    const createdFlags = await syncFeatureFlagRegistry();
+    if (createdFlags > 0) results.featureFlags = createdFlags;
 
     return NextResponse.json({
       success: true,

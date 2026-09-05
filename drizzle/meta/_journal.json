@@ -225,6 +225,13 @@
       "when": 1788000000000,
       "tag": "0031_service_qualifications",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1788100000000,
+      "tag": "0032_specialist_capability_config",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import {
   Upload,
   CheckCircle,
@@ -21,6 +21,11 @@ import { authHeaders } from "@/components/auth/session";
 import { processImage, uploadImage } from "@/core/utils/image";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import { isIdentityApproved } from "@/core/trust/identityStatus";
+import {
+  DOCUMENT_DESCRIPTION_FA,
+  getIdentityRequirements,
+  type DocumentType,
+} from "@/db/service-requirements";
 
 interface VerificationDoc {
   id: string;
@@ -31,12 +36,27 @@ interface VerificationDoc {
   createdAt: string;
 }
 
-const DOC_DEFS = [
-  { type: "national_card", label: "کارت ملی هوشمند", description: "تصویر واضح از رو و پشت کارت ملی", required: true, icon: <FileText size={20} /> },
-  { type: "selfie", label: "عکس سلفی با کارت ملی", description: "عکس شفاف چهره در کنار کارت ملی جهت احراز چهره", required: true, icon: <Camera size={20} /> },
-  { type: "license", label: "پروانه کسب یا مجوز صنفی", description: "پروانه کسب معتبر یا معرفی‌نامه از اتحادیه صنفی", required: false, icon: <Award size={20} /> },
-  { type: "certificate", label: "گواهینامه‌های فنی و حرفه‌ای", description: "مدارک تخصصی، دوره‌های مهارتی و تقدیرنامه‌ها", required: false, icon: <Award size={20} /> },
-];
+const DOC_ICONS: Record<DocumentType, ReactNode> = {
+  national_card: <FileText size={20} />,
+  selfie: <Camera size={20} />,
+  license: <Award size={20} />,
+  certificate: <Award size={20} />,
+};
+
+// One source. The four slots, their labels, their descriptions and — critically
+// — which of them are REQUIRED all come from the shared requirement registry,
+// which is the same registry the upload endpoint validates against and the same
+// list the admin review writer gates identity on. This used to be a fourth
+// hard-coded copy of the same four types.
+const DOC_DEFS = getIdentityRequirements()
+  .filter((r): r is typeof r & { documentType: DocumentType } => r.documentType !== null)
+  .map((r) => ({
+    type: r.documentType,
+    label: r.labelFa,
+    description: DOCUMENT_DESCRIPTION_FA[r.documentType],
+    required: r.required,
+    icon: DOC_ICONS[r.documentType],
+  }));
 
 const statusMap: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" }> = {
   approved: { label: "تایید شده", variant: "success" },

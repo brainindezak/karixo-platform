@@ -1,46 +1,77 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireStaffAccess } from "../_lib/authorization";
-import { SEED_FEATURE_FLAGS } from "@/db/seed";
+import {
+  listFeatureFlags,
+  setFeatureFlag,
+} from "@/core/config/feature-flags-db";
+import { isValidFeatureFlagKey } from "@/core/config/feature-flags";
 
-interface FlagState {
-  key: string;
-  enabled: boolean;
-  description: string;
-  rolloutPercent: number;
-  updatedAt: string;
-}
-
-const flags: FlagState[] = SEED_FEATURE_FLAGS.map((flag) => ({
-  key: flag.key,
-  enabled: flag.enabled,
-  description: flag.description,
-  rolloutPercent: 100,
-  updatedAt: new Date().toISOString(),
-}));
+// H-10 — this route used to serve a hardcoded constant and mutate it in
+// process memory, so an operator's toggle vanished on the next deploy (or on
+// any other instance) while the `feature_flags` table it was seeded into went
+// unread. It is now DB-backed: GET reads the table merged over the code
+// registry defaults, PATCH upserts.
+//
+// Response shape is unchanged (`{ success, data }` / `{ success, message, data }`)
+// so src/app/admin/features/page.tsx keeps working; `data` items gained
+// `targetRoles` and `overridden` but keep every field it already read.
 
 export async function GET() {
-  return NextResponse.json({ success: true, data: flags });
+  try {
+    const data = await listFeatureFlags();
+    return NextResponse.json({ success: true, data });
+  } catch {
+    return NextResponse.json(
+      { error: "FLAG_ERROR", message: "خطا در دریافت قابلیت‌ها" },
+      { status: 500 }
+    );
+  }
 }
 
 export async function PATCH(req: NextRequest) {
   const auth = await requireStaffAccess(req, "system.features.manage");
   if (!auth.ok) return auth.res;
   try {
-    const { key, enabled, rolloutPercent } = await req.json();
-    const flag = flags.find((f) => f.key === key);
+    const body = await req.json().catch(() => ({}));
+    const { key, enabled, rolloutPercent, targetRoles, description } = body;
 
-    if (!flag) {
+    // Only registered keys may be written: without this an operator (or anyone
+    // who can reach this endpoint) could invent a flag key that no code reads,
+    // or typo one and silently "disable" nothing.
+    if (!isValidFeatureFlagKey(key)) {
       return NextResponse.json(
         { error: "NOT_FOUND", message: "قابلیت مورد نظر یافت نشد" },
         { status: 404 }
       );
     }
 
-    if (typeof enabled === "boolean") flag.enabled = enabled;
-    if (typeof rolloutPercent === "number") {
-      flag.rolloutPercent = Math.min(100, Math.max(0, rolloutPercent));
+    if (enabled !== undefined && typeof enabled !== "boolean") {
+      return NextResponse.json(
+        { error: "VALIDATION", message: "مقدار enabled باید boolean باشد" },
+        { status: 400 }
+      );
     }
-    flag.updatedAt = new Date().toISOString();
+    if (
+      rolloutPercent !== undefined &&
+      (typeof rolloutPercent !== "number" || !Number.isFinite(rolloutPercent))
+    ) {
+      return NextResponse.json(
+        { error: "VALIDATION", message: "مقدار rolloutPercent باید عدد باشد" },
+        { status: 400 }
+      );
+    }
+
+    const flag = await setFeatureFlag(
+      key,
+      { enabled, rolloutPercent, targetRoles, description },
+      auth.ctx.user.id ?? null
+    );
+    if (!flag) {
+      return NextResponse.json(
+        { error: "NOT_FOUND", message: "قابلیت مورد نظر یافت نشد" },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json({
       success: true,

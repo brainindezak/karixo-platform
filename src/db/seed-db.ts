@@ -357,6 +357,16 @@ async function main() {
     }
   }
 
+  // 6. Feature flags — materialise the registry (H-10) so the admin toggle list
+  // and the server-side gate read real rows instead of code defaults. Idempotent:
+  // only keys missing from the table are inserted, never overwriting an
+  // operator's override.
+  {
+    const { syncFeatureFlagRegistry } = await import("@/core/config/feature-flags-db");
+    const created = await syncFeatureFlagRegistry();
+    console.log(`seeded feature flags: ${created} new row(s) from the registry`);
+  }
+
   console.log("DB seed complete — secure, idempotent, production-safe");
   process.exit(0);
 }
