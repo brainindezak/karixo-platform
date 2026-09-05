@@ -11,6 +11,7 @@
 //     schema is exactly the incident this script exists to prevent.
 //   - Never prints credentials.
 
+import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -102,7 +103,12 @@ try {
         "0027_auth_recovery_totp": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='recovery_codes'`,
         "0028_scheduled_runs": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='scheduled_runs'`,
         "0029_realtime_rls": `SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='messages' AND policyname='messages_select_participant'`,
+        "0030_dispute_one_open_per_request": `SELECT 1 FROM pg_indexes WHERE schemaname='public' AND indexname='uq_disputes_one_open_per_request'`,
         "0031_service_qualifications": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='specialist_service_qualifications'`,
+        // 0032 adds enum values, a column and a CHECK constraint. The column is
+        // the marker: it is the only one of the three that is unambiguously
+        // created by this migration and by nothing else.
+        "0032_specialist_capability_config": `SELECT 1 FROM information_schema.columns WHERE table_name='specialist_profiles' AND column_name='onboarding_state'`,
       };
       for (const tag of tags) {
         const marker = markers[tag];
@@ -183,10 +189,33 @@ try {
       }
     }
     await client.query(`INSERT INTO "_karixo_migrations"(tag) VALUES ($1) ON CONFLICT DO NOTHING`, [tag]);
+    // Track it so the post-migration hooks below can see what this run applied.
+    applied.add(tag);
     ran++;
   }
 
   console.log(ran === 0 ? "[migrate] schema up to date — nothing to apply." : `[migrate] applied ${ran} migration(s) successfully.`);
+
+  // 0032 adds the workflow columns; their VALUES are derived in TypeScript
+  // (src/db/service-workflow.ts) over the canonical taxonomy + risk classifier,
+  // so re-implementing the rules in SQL would create a second source of truth.
+  // The backfill therefore runs here, right after the DDL, and is idempotent —
+  // it never clobbers a specialist's valid override.
+  const hasWorkflowColumns =
+    (await client.query(
+      `SELECT 1 FROM information_schema.columns WHERE table_name='specialist_profiles' AND column_name='onboarding_state'`
+    )).rowCount > 0;
+  if (applied.has("0032_specialist_capability_config") && hasWorkflowColumns) {
+    console.log("[migrate] reconciling service_booking_configs with src/db/service-workflow.ts ...");
+    const sync = spawnSync("node", [join(root, "scripts", "sync-service-workflow.mjs")], {
+      cwd: root,
+      stdio: "inherit",
+      env: process.env,
+    });
+    if (sync.status !== 0) {
+      throw new Error("service-workflow backfill failed — schema and derived config would disagree");
+    }
+  }
 } catch (err) {
   console.error("[migrate] FAILED:", err instanceof Error ? err.message : err);
   process.exit(1);

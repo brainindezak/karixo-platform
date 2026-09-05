@@ -9,6 +9,7 @@ import { writeFinancialAudit } from "@/services/finance/ledger-service";
 import { PLATFORM_CURRENCY, toMinorAllowZero } from "@/core/finance/money";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../_lib/notify";
+import { requireCapability } from "../../../_lib/capability";
 
 // ─── SPECIALIST WITHDRAWAL API ──────────────────────────────────────────────
 // GET /api/specialists/me/withdrawals        → history (date/amount/status)
@@ -71,6 +72,13 @@ export async function POST(req: NextRequest) {
       { status: 403 }
     );
   }
+
+  // Capability gate (§I.3.1 / §I.3.4): re-resolved on EVERY call and never
+  // cached, so an account suspended mid-flight loses this action at the next
+  // request rather than at the next page load. `hidden` is refused exactly
+  // like `locked` — hiding a module in the UI never permits it by URL.
+  const capGate = await requireCapability(auth.callerUser, "payout");
+  if (!capGate.ok) return capGate.res;
 
   const ctx = await getSpecialistContext(auth.callerUser);
   if (!ctx) {

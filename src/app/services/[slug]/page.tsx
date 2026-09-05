@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/Badge";
 import { db } from "@/db";
 import { requests, cities, specialistProfiles, users } from "@/db/schema";
 import { CATEGORIES, getSubcategorySpecialties } from "@/db/taxonomy";
+import { identityApprovedFilter } from "@/db/identity-status";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
@@ -139,7 +140,7 @@ export default async function ServiceCategoryPage({
       .innerJoin(users, eq(specialistProfiles.userId, users.id))
       .where(
         and(
-          eq(specialistProfiles.verificationStatus, "approved"),
+          identityApprovedFilter(),
           eq(specialistProfiles.isAvailable, true)
         )
       )

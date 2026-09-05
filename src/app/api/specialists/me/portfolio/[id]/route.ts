@@ -5,6 +5,7 @@ import { specialistPortfolio } from "@/db/schema";
 import { requireCallerUser } from "../../../../_lib/slice";
 import { getSpecialistContext } from "../../../../_lib/specialist";
 import { logActivity } from "../../../../_lib/activity";
+import { requireCapability } from "../../../../_lib/capability";
 import { isUuid } from "@/core/validation/identifiers";
 
 export async function DELETE(
@@ -24,6 +25,13 @@ export async function DELETE(
       { status: 403 }
     );
   }
+
+  // Capability gate (§I.3.1 / §I.3.4): re-resolved on EVERY call and never
+  // cached, so an account suspended mid-flight loses this action at the next
+  // request rather than at the next page load. `hidden` is refused exactly
+  // like `locked` — hiding a module in the UI never permits it by URL.
+  const capGate = await requireCapability(auth.callerUser, "portfolio");
+  if (!capGate.ok) return capGate.res;
 
   const ctx = await getSpecialistContext(auth.callerUser);
   if (!ctx) {

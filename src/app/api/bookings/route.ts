@@ -33,8 +33,13 @@ class ActiveBookingLimitError extends Error {}
 import { checkCustomerActiveBookingLimit, detectSpamBooking } from "@/core/booking/bookingReliability";
 import { calculateCustomerReliability, shouldRequireDepositForCustomer, getCustomerBookingLimit } from "@/core/booking/customerReliability";
 import { assessBookingRisk } from "@/core/booking/riskEngine";
-import { shouldRequireDepositByDefault, calculateDeposit } from "@/core/booking/depositSystem";
-import { getSpecialistPermissionLevel } from "@/core/booking/permissionSystem";
+import { calculateDeposit } from "@/core/booking/depositSystem";
+import {
+  shouldRequireDepositForService,
+  getDefaultDepositPercentage,
+} from "@/db/service-deposit";
+import { bookingTypeForMode, deriveWorkflowProfile } from "@/db/service-workflow";
+import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 import { checkServiceEligibility } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
 
@@ -81,7 +86,11 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json().catch(() => ({}));
-  const { specialistId, serviceId, bookingDate, startTime, clientNotes, serviceCategory, bookingMode } = body;
+  // `serviceCategory` and `bookingMode` are deliberately NOT destructured: both
+  // are server-derived (see "Service Booking Configs" below) and a value in the
+  // request body must have no effect. Same contract as
+  // assertNoClientPaymentAuthority for payment mode.
+  const { specialistId, serviceId, bookingDate, startTime, clientNotes } = body;
 
   if (!specialistId || !serviceId || !bookingDate || !startTime) {
     return NextResponse.json({ error: "VALIDATION", message: "فیلدهای specialistId, serviceId, bookingDate, startTime الزامی هستند" }, { status: 400 });
@@ -192,20 +201,18 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let [specStats] = await db.select().from(specialistBookingStats).where(eq(specialistBookingStats.specialistId, specialistId)).limit(1);
-
-  const permission = getSpecialistPermissionLevel({
-    verificationStatus: specialistProfile.verificationStatus,
-    trustScore: Number(specialistProfile.trustScore || 0),
-    completedJobs: specialistProfile.completedJobs || 0,
-    totalReviews: specialistProfile.totalReviews || 0,
-    rating: Number(specialistProfile.rating || 0),
-    responseTimeMinutes: specialistProfile.responseTimeMinutes,
-    noShowCount: specStats?.noShowCount || 0,
-    cancelledBySpecialist: specStats?.cancelledBySpecialist || 0,
-    isAvailable: specialistProfile.isAvailable,
-    profileCompletionScore: 70,
-  });
+  // Booking ladder + no-show kill-switch, resolved through the ONE shared
+  // server-side context (`@/core/booking/permissionContext`) — the same resolver
+  // `POST /api/specialists/me/booking-settings` uses. The completion input is
+  // the real 8-item score read from the DB, not the hard-coded `70` that used to
+  // be passed here (and always cleared the ladder's ≥60 bar, so the completion
+  // requirement was never enforced at either booking gate).
+  const ladder = await resolveSpecialistPermission(db, specialistId);
+  if (!ladder) {
+    return NextResponse.json({ error: "SPECIALIST_NOT_FOUND", message: "متخصص یافت نشد" }, { status: 404 });
+  }
+  const specStats = ladder.stats;
+  const permission = ladder.permission;
 
   if (specStats?.isBookingDisabled) {
     return NextResponse.json({ error: "SPECIALIST_BOOKING_DISABLED", message: `رزرو این متخصص به دلیل ${specStats.limitedReason || "No Show"} غیرفعال است` }, { status: 403 });
@@ -279,9 +286,21 @@ export async function POST(req: NextRequest) {
     .where(and(eq(serviceBookingConfigs.specialistId, specialistId), eq(serviceBookingConfigs.serviceId, serviceId)))
     .limit(1);
 
-  const bookingType = serviceConfig?.bookingType || "direct";
-  const serviceCat = (serviceConfig as any)?.serviceCategory || serviceCategory || "appointment";
-  const bMode = (serviceConfig as any)?.bookingMode || bookingMode || "direct_booking";
+  // Precedence: the specialist's stored config (itself server-derived and
+  // risk-validated by /api/specialists/me/service-booking-configs) → the
+  // workflow profile derived from the canonical taxonomy + risk classifier.
+  // The REQUEST BODY is never consulted. These three used to fall back to
+  // `serviceCategory` / `bookingMode` from the client and to `"direct"` /
+  // `"direct_booking"` when no config row existed, so a caller could attempt to
+  // downgrade a MEDIUM-risk service from approval_required to direct_booking.
+  // An unclassifiable service now fails closed to `no_booking`.
+  const workflow = deriveWorkflowProfile(serviceId);
+  const serviceCat =
+    serviceConfig?.serviceCategory ?? workflow?.defaultServiceCategory ?? "no_booking";
+  const bMode = serviceConfig?.bookingMode ?? workflow?.defaultBookingMode ?? "disabled";
+  const bookingType =
+    serviceConfig?.bookingType ??
+    (workflow ? bookingTypeForMode(workflow.defaultBookingMode) : "no_booking");
 
   if (bookingType === "no_booking" || bMode === "disabled") {
     return NextResponse.json({ error: "NO_BOOKING", message: "این خدمت قابل رزرو مستقیم نیست، لطفا درخواست عادی ثبت کنید" }, { status: 400 });
@@ -351,10 +370,14 @@ export async function POST(req: NextRequest) {
   let depositPercentage = (serviceConfig as any)?.depositPercentage || 0;
   let depositAmountConfig = (serviceConfig as any)?.depositAmount ? Number((serviceConfig as any).depositAmount) : 0;
 
-  // Auto-detect by service name if not configured
+  // Service-intrinsic default. Derived from the canonical taxonomy slug + the
+  // shared risk classifier — NOT from a keyword scan of the service's Persian
+  // display name, and NOT from `serviceCat` (which is the booking_service_category
+  // ENUM: appointment|consultation|inspection|project_meeting, an unrelated
+  // vocabulary that the old matcher accidentally collided with).
   if (!isDepositRequired && service) {
-    isDepositRequired = shouldRequireDepositByDefault(service.name, serviceCat);
-    if (isDepositRequired) depositPercentage = 30;
+    isDepositRequired = shouldRequireDepositForService(service.slug);
+    if (isDepositRequired) depositPercentage = getDefaultDepositPercentage(service.slug);
   }
 
   // Customer low reliability => mandatory deposit

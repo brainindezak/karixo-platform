@@ -6,9 +6,10 @@
 // into PostgreSQL by seed-db.ts (seed parity).
 //
 // Filters mirror /api/specialists (public contract):
-//   users.is_active = true AND verification_status = 'approved' AND
-//   is_available = true  — unverified / inactive / unavailable specialists
-//   never leak into public surfaces.
+//   users.is_active = true AND identity-approved AND is_available = true
+//   — unverified / inactive / unavailable specialists never leak into public
+//   surfaces. "Identity-approved" is `identityApprovedFilter()` (one
+//   vocabulary for both historical spellings), never a raw string compare.
 //
 // Search text uses buildPersianLikePattern (normalize query + ILIKE — ZWNJ /
 // Arabic letterform / digit tolerant, byte-safe on SQL_ASCII and UTF-8) over
@@ -19,6 +20,8 @@
 import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { specialistProfiles, users, provinces, cities, reviews } from "@/db/schema";
+import { identityApprovedFilter } from "@/db/identity-status";
+import { isIdentityApproved } from "@/core/trust/qualification";
 import { buildPersianLikePattern, normalizePersian } from "@/core/utils/persianSearch";
 
 /** Cap for sitemap size (plan §13: bounded sitemap query). */
@@ -53,7 +56,7 @@ export interface SpecialistSearchRow {
 /** Verified + active predicate shared by every public specialist query. */
 export const PUBLIC_SPECIALIST_CONDITIONS: SQL[] = [
   eq(users.isActive, true),
-  eq(specialistProfiles.verificationStatus, "approved"),
+  identityApprovedFilter(),
   eq(specialistProfiles.isAvailable, true),
 ];
 
@@ -225,7 +228,7 @@ export async function getSpecialistByIdDb(id: string): Promise<SpecialistSearchR
 export function isSpecialistIndexable(s: SpecialistSearchRow | null): boolean {
   if (!s) return false;
   const publiclyEligible =
-    s.verificationStatus === "approved" && s.isAvailable === true;
+    isIdentityApproved(s.verificationStatus) && s.isAvailable === true;
   const hasBio = (s.bio ?? "").trim().length >= 30;
   const hasSkills = Array.isArray(s.skills) && s.skills.length >= 1;
   return publiclyEligible && hasBio && hasSkills;

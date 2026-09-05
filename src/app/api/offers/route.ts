@@ -5,6 +5,7 @@ import { offers, requests } from "@/db/schema";
 import { createNotification } from "../_lib/notify";
 import { logActivity } from "../_lib/activity";
 import { checkServiceEligibility } from "@/core/trust/qualification-db";
+import { isIdentityApproved } from "@/core/trust/identityStatus";
 import {
   fetchOffersForCaller,
   getSpecialistProfileForUser,
@@ -60,7 +61,7 @@ export async function POST(req: NextRequest) {
     // Verification gate (trust pass): only identity-verified specialists may
     // bid. A pending/not-started/rejected/suspended profile cannot create
     // offers — the marketplace protects clients from unvetted bidders.
-    if (profile.verificationStatus !== "approved" && profile.verificationStatus !== "verified") {
+    if (!isIdentityApproved(profile.verificationStatus)) {
       return NextResponse.json(
         {
           error: "VERIFICATION_REQUIRED",

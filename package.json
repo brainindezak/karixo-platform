@@ -7,6 +7,7 @@
     "start": "next start",
     "lint": "eslint .",
     "test": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/tests/run-all.ts",
+    "smoke:specialist": "node --env-file=.env.local scripts/smoke-specialist.mjs",
     "seed": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/db/seed-db.ts",
     "seo:report": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/services/seo/generateOpportunityReport.ts",
     "build:e2e": "CONTEXT=deploy-preview NEXT_PUBLIC_USE_MOCK_API=true next build",
@@ -14,7 +15,9 @@
     "test:e2e": "playwright test",
     "test:e2e:report": "playwright show-report",
     "typecheck": "tsc --noEmit",
-    "migrate": "node scripts/migrate.mjs"
+    "migrate": "node scripts/migrate.mjs",
+    "sync:workflow": "node --env-file=.env.local scripts/sync-service-workflow.mjs",
+    "sync:rbac": "node scripts/sync-rbac.mjs"
   },
   "dependencies": {
     "@fontsource/vazirmatn": "^5.3.0",

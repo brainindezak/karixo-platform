@@ -13,6 +13,8 @@ import {
   specialistServiceQualifications,
 } from "@/db/schema";
 import { CATEGORIES, CATEGORY_BY_SLUG, ALL_SUBCATEGORIES, getSubcategorySpecialties } from "@/db/taxonomy";
+import { identityApprovedFilter } from "@/db/identity-status";
+import { isIdentityApproved } from "@/core/trust/qualification";
 
 /**
  * Public specialist search — Customer Marketplace DB-FIRST.
@@ -82,7 +84,7 @@ export async function GET(req: NextRequest) {
   // Public endpoint default: only verified + available, unless verified=false explicitly (admin view)
   const publicOnly = verifiedParam !== "false";
   if (publicOnly) {
-    conditions.push(eq(specialistProfiles.verificationStatus, "approved"));
+    conditions.push(identityApprovedFilter());
     conditions.push(eq(specialistProfiles.isAvailable, true));
   } else {
     // When verified=false, admin wants all — still respect activeOnly
@@ -293,7 +295,7 @@ export async function GET(req: NextRequest) {
       cityId: r.cityId,
       cityName: r.cityName ?? "",
       citySlug: r.cityId ?? "",
-      isVerified: r.verificationStatus === "approved",
+      isVerified: isIdentityApproved(r.verificationStatus),
       verificationStatus: r.verificationStatus,
       isAvailable: r.isAvailable,
       isActive: r.userIsActive && r.isAvailable,

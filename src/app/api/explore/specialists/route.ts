@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { specialistProfiles, users } from "@/db/schema";
+import { identityApprovedFilter } from "@/db/identity-status";
 import { parseBoundedInt, parsePage } from "../../_lib/pagination";
+import { computeTrustScore } from "@/core/trust/marketplaceTrust";
 
 // ─── KARIXO EXPLORE SPECIALISTS (PUBLIC) ───────────────────────────────────
 // Public specialist discovery: verified + available specialists only.
@@ -23,7 +25,7 @@ export async function GET(req: NextRequest) {
   const city = url.searchParams.get("city") || "";
 
   const conditions = [
-    eq(specialistProfiles.verificationStatus, "approved"),
+    identityApprovedFilter(),
     eq(specialistProfiles.isAvailable, true),
   ];
   if (minRating > 0) conditions.push(gte(specialistProfiles.rating, String(minRating)));
@@ -79,10 +81,7 @@ export async function GET(req: NextRequest) {
     responseTimeMinutes: r.responseTimeMinutes,
     skills: r.skills,
     // Trust score: derived from rating + completed jobs + review volume.
-    trustScore: Math.min(
-      100,
-      Math.round(Number(r.rating ?? 0) * 15 + Math.min(r.completedJobs, 200) / 2 + Math.min(r.totalReviews, 100) / 2)
-    ),
+    trustScore: computeTrustScore(r.rating, r.completedJobs, r.totalReviews),
   }));
 
   return NextResponse.json({

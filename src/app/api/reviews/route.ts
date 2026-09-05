@@ -10,6 +10,7 @@ import {
 } from "@/db/schema";
 import { getCaller } from "../_lib/session";
 import { notificationService } from "@/services/notification/notification-service";
+import { computeTrustScore } from "@/core/trust/marketplaceTrust";
 
 // Second join onto users for the reviewed specialist's display name.
 const specialistUsers = alias(users, "specialist_users");
@@ -202,12 +203,9 @@ export async function POST(req: NextRequest) {
 
       const avgRating = Number(agg.avg ?? 0);
       const total = Number(agg.total ?? 0);
-      const trustScore = Math.min(
-        100,
-        Math.round(
-          avgRating * 15 + Math.min(profile?.completedJobs ?? 0, 200) / 2 + Math.min(total, 100) / 2
-        )
-      );
+      // The persisted marketplace score — written here, so it MUST be the same
+      // formula every reader falls back to (`@/core/trust/marketplaceTrust`).
+      const trustScore = computeTrustScore(avgRating, profile?.completedJobs ?? 0, total);
 
       await tx
         .update(specialistProfiles)

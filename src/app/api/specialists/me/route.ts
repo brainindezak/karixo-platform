@@ -12,6 +12,8 @@ import {
   getSpecialistContext,
 } from "../../_lib/specialist";
 import { logActivity } from "../../_lib/activity";
+import { requireCapability } from "../../_lib/capability";
+import { refreshProfileCompletionScore } from "@/core/specialist/profileCompletion-db";
 
 // ─── KARIXO SPECIALIST PROFILE API ─────────────────────────────────────────
 // GET  /api/specialists/me  → full professional profile (own data only)
@@ -64,6 +66,13 @@ export async function PATCH(req: NextRequest) {
       { status: 403 }
     );
   }
+
+  // Capability gate (§I.3.1 / §I.3.4): re-resolved on EVERY call and never
+  // cached, so an account suspended mid-flight loses this action at the next
+  // request rather than at the next page load. `hidden` is refused exactly
+  // like `locked` — hiding a module in the UI never permits it by URL.
+  const capGate = await requireCapability(auth.callerUser, "profile");
+  if (!capGate.ok) return capGate.res;
 
   const ctx = await getSpecialistContext(auth.callerUser);
   if (!ctx) {
@@ -250,6 +259,14 @@ export async function PATCH(req: NextRequest) {
       .update(specialistProfiles)
       .set(patch)
       .where(eq(specialistProfiles.id, ctx.profile.id));
+
+    // ── Persist the real completion score (H-4) ───────────────────────────
+    // This PATCH is the main way bio / skills / pricing / work-hours / avatar
+    // change, and those are five of the eight completion items. The column
+    // `specialist_profiles.profile_completion_score` gates the booking ladder,
+    // but nothing in application code ever wrote it — it only ever held the
+    // seeded value, while both booking gates passed a hard-coded 70.
+    await refreshProfileCompletionScore(db, ctx.profile.id);
 
     // ── Taxonomy sync (single source of truth) ────────────────────────────
     // Skills that match a taxonomy service name/slug are mirrored into

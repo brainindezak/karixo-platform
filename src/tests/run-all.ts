@@ -47,6 +47,12 @@ const suites = [
   { name: "38. Verification & Service Qualification (risk engine / 10 scenarios / forgery / migration / marketplace)", file: "src/tests/verification-qualification.test.ts" },
   { name: "39. SEO Indexability & Discovery (gate SSOT / service+location supply / truthful JSON-LD / sitemap parity)", file: "src/tests/seo-indexability.test.ts" },
   { name: "40. SEO Local + Opportunity (city gate / GSC opportunity model / brand entity / no fabricated volume)", file: "src/tests/seo-local-and-opportunity.test.ts" },
+  { name: "41. Identity Vocabulary & Phase-0 Unification (spelling parity / one review writer / one trust+completion formula / derived deposit policy)", file: "src/tests/identity-vocabulary.test.ts" },
+  { name: "42. Service Workflow & Capability Config (901-service derivation / risk→mode invariants / requirement registry / migration 0032 hygiene / DB mirror parity)", file: "src/tests/service-workflow.test.ts" },
+  { name: "43. Specialist Capability Engine (pure+total resolver / §I.1 gate order / no dead-end locks / server enforcement of §D.5 / onboarding_state is UX-only)", file: "src/tests/capability-engine.test.ts" },
+  { name: "44. Central Dashboard & Capability Presentation (one engine keyed by capability / three render modes / locked is never a redirect / client never decides / flag-gated rollout)", file: "src/tests/capability-presentation.test.ts" },
+  { name: "45. Capability Presentation Render (resolver → serializer → real components → DOM / three modes verified per capability / inert locked bodies / no PII rendered / hostile states)", file: "src/tests/capability-render.test.ts" },
+  { name: "46. Phase 4 — Service Workflows, Per-Service Pricing & Resumable Onboarding (price_override validated once and reject-never-clamp / workflow facts derived not restated / grouping fails closed / onboarding is UX-only / nav is a ladder)", file: "src/tests/phase4-workflows.test.ts" },
 ];
 
 console.log("\n=======================================================");

@@ -22,7 +22,7 @@ import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import { CITY_BY_SLUG } from "@/db/geography";
-import { DELIVERY_MODE_LABELS, type DeliveryMode } from "@/core/specialist/deliveryCapabilities";
+import { DELIVERY_MODE_LABELS, type DeliveryMode, PRICE_OVERRIDE_BOUNDS } from "@/core/specialist/deliveryCapabilities";
 import {
   CATEGORIES,
   getSubcategoriesByCategory,
@@ -46,6 +46,14 @@ interface CapabilityForm {
   customerPrerequisites: string;
   acceptsMilestoneWork: boolean;
   isActive: boolean;
+  /**
+   * This specialist's own price for the service, in Toman, as raw input text.
+   * Empty means "no override" and the catalog floor (`services.min_price`)
+   * applies — the precedence already implemented in `api/bookings`. Validated
+   * server-side by `parseDeliveryInput`; the client never decides whether a
+   * price is acceptable.
+   */
+  priceOverride: string;
 }
 
 interface SavedConfig extends CapabilityForm {
@@ -68,6 +76,7 @@ const EMPTY: CapabilityForm = {
   customerPrerequisites: "",
   acceptsMilestoneWork: false,
   isActive: true,
+  priceOverride: "",
 };
 
 function Toggle({
@@ -136,7 +145,7 @@ export default function SpecialistServicesPage() {
         if (!d.success) return;
         setPlatformNote(d.data.platformPayment?.note ?? "");
         setConfigs(
-          (d.data.configs ?? []).map((c: SavedConfig & { serviceArea: { cityIds: string[]; radiusKm: number | null; allowsOutsideArea: boolean } }) => ({
+          (d.data.configs ?? []).map((c: Omit<SavedConfig, "priceOverride"> & { priceOverride: number | null; serviceArea: { cityIds: string[]; radiusKm: number | null; allowsOutsideArea: boolean } }) => ({
             id: c.id,
             serviceId: c.serviceId,
             serviceName: c.serviceName,
@@ -152,6 +161,7 @@ export default function SpecialistServicesPage() {
             customerPrerequisites: c.customerPrerequisites ?? "",
             acceptsMilestoneWork: c.acceptsMilestoneWork,
             isActive: c.isActive,
+            priceOverride: c.priceOverride != null ? String(c.priceOverride) : "",
             isHybrid: c.isHybrid,
           }))
         );
@@ -261,6 +271,7 @@ export default function SpecialistServicesPage() {
       customerPrerequisites: c.customerPrerequisites,
       acceptsMilestoneWork: c.acceptsMilestoneWork,
       isActive: c.isActive,
+      priceOverride: c.priceOverride,
     });
     syncPickerToService(c.serviceId);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -292,6 +303,11 @@ export default function SpecialistServicesPage() {
           customerPrerequisites: form.customerPrerequisites,
           acceptsMilestoneWork: form.acceptsMilestoneWork,
           isActive: form.isActive,
+          // Empty → null → the catalog floor applies. The server re-validates
+          // the number and rejects anything out of range (PRICE_OVERRIDE_INVALID)
+          // instead of clamping, so a specialist is never charged a price they
+          // did not enter.
+          priceOverride: form.priceOverride.trim() === "" ? null : Number(form.priceOverride),
         }),
       });
       const data = await res.json();
@@ -613,6 +629,33 @@ export default function SpecialistServicesPage() {
                 aria-label="مدت تقریبی خدمت به دقیقه"
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white outline-none focus:border-blue-500"
               />
+              {/* ── Per-service price (writes `service_booking_configs.price_override`)
+                  This is the price the booking engine actually charges: it reads
+                  `serviceConfig?.priceOverride ?? service.minPrice`. Left empty,
+                  the catalog floor applies — the pre-existing behaviour. The
+                  bounds come from the column's decimal(15,2) precision and are
+                  re-checked server-side; a rejected price surfaces the API's own
+                  Persian message rather than being clamped silently. */}
+              <label className="block text-xs text-zinc-300" htmlFor="cap-price">
+                قیمت این خدمت (تومان) — اختیاری
+              </label>
+              <input
+                id="cap-price"
+                type="number"
+                min={PRICE_OVERRIDE_BOUNDS.min}
+                max={PRICE_OVERRIDE_BOUNDS.max}
+                step={1}
+                inputMode="numeric"
+                value={form.priceOverride}
+                onChange={(e) => setForm((f) => ({ ...f, priceOverride: e.target.value }))}
+                aria-label="قیمت اختصاصی این خدمت به تومان"
+                placeholder="خالی = قیمت پایه کاتالوگ"
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2.5 text-xs text-white outline-none focus:border-blue-500"
+              />
+              <p className="text-[11px] text-zinc-500">
+                اگر خالی بگذارید، قیمت پایه کاتالوگ برای این خدمت اعمال می‌شود. این قیمت فقط
+                روی پیشنهاد خود شما اثر دارد.
+              </p>
               <label className="block text-xs text-zinc-300" htmlFor="cap-prereq">
                 اطلاعاتی که مشتری باید از قبل بدهد — اختیاری
               </label>

@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { bookingSettings, specialistBookingStats } from "@/db/schema";
+import { bookingSettings } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
+import { requireCapability } from "../../../_lib/capability";
+import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 
 // ─── SPECIALIST BOOKING SETTINGS — LEVEL 1 ────────────────────────────────
 // Manages if specialist accepts online booking and global working hours.
@@ -44,31 +46,34 @@ export async function POST(req: NextRequest) {
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json({ error: "FORBIDDEN", message: "مخصوص متخصصین" }, { status: 403 });
   }
+
+  // Capability gate (§I.3.1 / §I.3.4): re-resolved on EVERY call and never
+  // cached, so an account suspended mid-flight loses this action at the next
+  // request rather than at the next page load. `hidden` is refused exactly
+  // like `locked` — hiding a module in the UI never permits it by URL.
+  const capGate = await requireCapability(auth.callerUser, "calendar");
+  if (!capGate.ok) return capGate.res;
   const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
   if (!profile) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" }, { status: 404 });
   }
 
-  // Check if booking disabled due to No Show policy
-  const [stats] = await db.select().from(specialistBookingStats).where(eq(specialistBookingStats.specialistId, profile.id)).limit(1);
-  if (stats?.isBookingDisabled) {
-    return NextResponse.json({ error: "BOOKING_DISABLED_BY_SYSTEM", message: `رزرو شما به دلیل ${stats.limitedReason || "No Show مکرر"} غیرفعال شده است — با پشتیبانی تماس بگیرید` }, { status: 403 });
+  // Phase 1: Specialist Booking Permission System — the ladder AND the no-show
+  // kill-switch are resolved in ONE shared place (`permissionContext`), so this
+  // gate and `POST /api/bookings` can never disagree about the same specialist.
+  // The completion input is the real 8-item score read from the DB, not the
+  // hard-coded `70` that used to be passed here (and always cleared the ≥60 bar).
+  const ladder = await resolveSpecialistPermission(db, profile.id);
+  if (!ladder) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" }, { status: 404 });
   }
 
-  // Phase 1: Specialist Booking Permission System
-  const { getSpecialistPermissionLevel } = await import("@/core/booking/permissionSystem");
-  const permission = getSpecialistPermissionLevel({
-    verificationStatus: profile.verificationStatus,
-    trustScore: Number(profile.trustScore || 0),
-    completedJobs: profile.completedJobs || 0,
-    totalReviews: profile.totalReviews || 0,
-    rating: Number(profile.rating || 0),
-    responseTimeMinutes: profile.responseTimeMinutes,
-    noShowCount: stats?.noShowCount || 0,
-    cancelledBySpecialist: stats?.cancelledBySpecialist || 0,
-    isAvailable: profile.isAvailable,
-    profileCompletionScore: 70, // TODO: calculate from bio, avatar, etc
-  });
+  // Check if booking disabled due to No Show policy
+  if (ladder.isBookingDisabledBySystem) {
+    return NextResponse.json({ error: "BOOKING_DISABLED_BY_SYSTEM", message: `رزرو شما به دلیل ${ladder.limitedReason || "No Show مکرر"} غیرفعال شده است — با پشتیبانی تماس بگیرید` }, { status: 403 });
+  }
+
+  const permission = ladder.permission;
 
   const body = await req.json().catch(() => ({}));
   const {

@@ -27,6 +27,21 @@ export interface DeliveryCapabilityInput {
   customerPrerequisites: string;
   acceptsMilestoneWork: boolean;
   isActive: boolean;
+  /**
+   * The specialist's own price for THIS service, in Toman.
+   *
+   * `null` means "no override" and the booking engine falls back to the
+   * catalog's `services.min_price` — exactly the precedence that already exists
+   * in `api/bookings`: `serviceConfig?.priceOverride ? … : service?.minPrice`.
+   * That column was being READ by the booking engine but no code path could ever
+   * WRITE it, so every specialist was priced off the catalog floor.
+   *
+   * Scope note: `service_booking_configs` is unique per (specialist, service) and
+   * the booking engine looks the row up by BOTH ids, so a price written here can
+   * only ever affect the writing specialist's own offer. This is deliberately NOT
+   * `specialist_services.price`, which no code reads.
+   */
+  priceOverride: number | null;
 }
 
 export interface DeliveryCapabilityView extends DeliveryCapabilityInput {
@@ -43,7 +58,8 @@ export type CapabilityErrorCode =
   | "RADIUS_INVALID"
   | "DURATION_INVALID"
   | "PAYMENT_POLICY_SERVER_CONTROLLED"
-  | "PREREQUISITES_TOO_LONG";
+  | "PREREQUISITES_TOO_LONG"
+  | "PRICE_OVERRIDE_INVALID";
 
 export class CapabilityError extends Error {
   constructor(
@@ -59,6 +75,62 @@ const MAX_CITIES = 40;
 const MAX_PREREQUISITES = 500;
 const MAX_RADIUS_KM = 500;
 const MAX_DURATION = 24 * 60 * 14; // two weeks in minutes
+// `price_override` is decimal(15,2), so 10^13 - 1 is the column's own ceiling.
+// The bound comes from the schema, not from an invented business rule; a price
+// above it would be truncated by PostgreSQL and silently change what a customer
+// is charged.
+const MAX_PRICE_OVERRIDE = 1e13 - 1;
+/** Prices are Toman (integer units); sub-1-Toman precision is meaningless. */
+const MIN_PRICE_OVERRIDE = 1;
+
+/** Bounds for the per-service price override; shared by the API and the UI. */
+export const PRICE_OVERRIDE_BOUNDS = {
+  min: MIN_PRICE_OVERRIDE,
+  max: MAX_PRICE_OVERRIDE,
+} as const;
+
+/**
+ * Strict numeric coercion for request-body values.
+ *
+ * `Number()` is NOT used directly anywhere in this module any more, because it
+ * silently coerces types that are never legitimate here: `Number(true) === 1` and
+ * `Number([5]) === 5`. On a price that is a 1-Toman charge; on a duration it is a
+ * 1-minute job. Both are the specialist's own numbers being rewritten by a
+ * malformed request, so they are rejected instead.
+ *
+ * @returns `null` when the field was omitted / empty (meaning "no value"), the
+ *          parsed finite number otherwise.
+ * @throws `CapabilityError(code)` for booleans, arrays, objects and any string
+ *         that is not purely numeric — including values outside [min, max].
+ */
+function coerceNumeric(
+  raw: unknown,
+  code: CapabilityErrorCode,
+  messageFa: string,
+  bounds?: { min: number; max: number }
+): number | null {
+  if (raw === undefined || raw === null || raw === "") return null;
+
+  let n: number;
+  if (typeof raw === "number") {
+    n = raw;
+  } else if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    // A purely-numeric string only: "12abc" and "1,200" are rejected rather than
+    // partially parsed, so what is stored is what was typed.
+    if (trimmed === "" || !/^[+-]?(\d+\.?\d*|\.\d+)$/.test(trimmed)) {
+      throw new CapabilityError(code, messageFa);
+    }
+    n = Number(trimmed);
+  } else {
+    // boolean, array, object, function, symbol — never a number.
+    throw new CapabilityError(code, messageFa);
+  }
+
+  if (!Number.isFinite(n)) throw new CapabilityError(code, messageFa);
+  if (bounds && (n < bounds.min || n > bounds.max)) throw new CapabilityError(code, messageFa);
+  return n;
+}
 
 export function isDeliveryMode(value: string): value is DeliveryMode {
   return (DELIVERY_MODES as readonly string[]).includes(value);
@@ -145,14 +217,13 @@ export function parseDeliveryInput(
   const cityIds = Array.isArray(rawArea.cityIds)
     ? [...new Set(rawArea.cityIds.map((id) => String(id).trim()).filter(Boolean))].slice(0, MAX_CITIES)
     : [];
-  let radiusKm: number | null = null;
-  if (rawArea.radiusKm !== undefined && rawArea.radiusKm !== null && rawArea.radiusKm !== "") {
-    const n = Number(rawArea.radiusKm);
-    if (!Number.isFinite(n) || n < 0 || n > MAX_RADIUS_KM) {
-      throw new CapabilityError("RADIUS_INVALID", "شعاع خدمت باید بین ۰ تا ۵۰۰ کیلومتر باشد");
-    }
-    radiusKm = Math.round(n);
-  }
+  const rawRadius = coerceNumeric(
+    rawArea.radiusKm,
+    "RADIUS_INVALID",
+    "شعاع خدمت باید بین ۰ تا ۵۰۰ کیلومتر باشد",
+    { min: 0, max: MAX_RADIUS_KM }
+  );
+  const radiusKm: number | null = rawRadius === null ? null : Math.round(rawRadius);
   const serviceArea: ServiceAreaInput = {
     cityIds,
     radiusKm,
@@ -166,19 +237,33 @@ export function parseDeliveryInput(
     );
   }
 
-  let durationMinutes: number | null = null;
-  if (body.durationMinutes !== undefined && body.durationMinutes !== null && body.durationMinutes !== "") {
-    const n = Number(body.durationMinutes);
-    if (!Number.isFinite(n) || n < 0 || n > MAX_DURATION) {
-      throw new CapabilityError("DURATION_INVALID", "مدت تقریبی خدمت نامعتبر است");
-    }
-    durationMinutes = n === 0 ? null : Math.round(n);
-  }
+  const rawDuration = coerceNumeric(
+    body.durationMinutes,
+    "DURATION_INVALID",
+    "مدت تقریبی خدمت نامعتبر است",
+    { min: 0, max: MAX_DURATION }
+  );
+  // 0 keeps its historical meaning of "not set" rather than "a zero-minute job".
+  const durationMinutes: number | null =
+    rawDuration === null || rawDuration === 0 ? null : Math.round(rawDuration);
 
   const customerPrerequisites = String(body.customerPrerequisites ?? "").trim();
   if (customerPrerequisites.length > MAX_PREREQUISITES) {
     throw new CapabilityError("PREREQUISITES_TOO_LONG", "پیش‌نیاز مشتری بیش از حد مجاز است");
   }
+
+  // Empty / null / "" means "no override" — the catalog floor applies, which is
+  // the pre-existing behaviour for every config row written before this field
+  // existed. A supplied value must be a positive finite number inside the
+  // column's precision; anything else is rejected rather than clamped, because a
+  // silently clamped price is a price the specialist never agreed to.
+  const rawPrice = coerceNumeric(
+    body.priceOverride,
+    "PRICE_OVERRIDE_INVALID",
+    "قیمت خدمت باید عددی مثبت و در محدوده مجاز باشد",
+    { min: MIN_PRICE_OVERRIDE, max: MAX_PRICE_OVERRIDE }
+  );
+  const priceOverride: number | null = rawPrice === null ? null : Math.round(rawPrice);
 
   return {
     deliveryModes,
@@ -190,6 +275,7 @@ export function parseDeliveryInput(
     customerPrerequisites,
     acceptsMilestoneWork,
     isActive,
+    priceOverride,
   };
 }
 

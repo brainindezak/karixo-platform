@@ -41,6 +41,8 @@ import {
   type FlatSpecialty,
 } from "@/db/taxonomy";
 import { PROVINCE_BY_SLUG, type Province } from "@/db/geography";
+import { identityApprovedFilter } from "@/db/identity-status";
+import { isIdentityApproved } from "@/core/trust/qualification";
 import {
   resolveSeoCity,
   seoCityForDbCityId,
@@ -57,9 +59,12 @@ export const MIN_LOCATION_SUPPLY = 1;
 export const MIN_CITY_SUPPLY = 1;
 
 // ── Public-eligibility predicate (mirrors PUBLIC_SPECIALIST_CONDITIONS) ──────
+// One public-visibility predicate for every SEO surface (robots, canonical,
+// sitemap, supply counts). Identity is tested through the shared filter so the
+// SEO supply set can never disagree with the marketplace/search supply set.
 const PUBLIC_AND = and(
   eq(users.isActive, true),
-  eq(specialistProfiles.verificationStatus, "approved"),
+  identityApprovedFilter(),
   eq(specialistProfiles.isAvailable, true)
 );
 
@@ -159,7 +164,7 @@ function toCard(r: {
     totalReviews: r.totalReviews,
     completedJobs: r.completedJobs,
     experienceYears: r.experienceYears,
-    isVerified: r.verificationStatus === "approved",
+    isVerified: isIdentityApproved(r.verificationStatus),
   };
 }
 

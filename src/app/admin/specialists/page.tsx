@@ -20,6 +20,7 @@ import { showToast } from "@/components/ui/Toast";
 import { StaffPage } from "@/components/layout/StaffPage";
 import { authHeaders } from "@/components/auth/session";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
+import { DOCUMENT_LABEL_FA } from "@/db/service-requirements";
 
 interface AdminSpecialist {
   id: string;
@@ -63,12 +64,10 @@ interface AdminQualification {
   expiresAt: string | null;
 }
 
-const DOC_LABELS: Record<string, string> = {
-  national_card: "کارت ملی",
-  selfie: "سلفی با کارت ملی",
-  license: "مجوز فعالیت و پروانه کسب",
-  certificate: "گواهینامه فنی و حرفه‌ای",
-};
+// Labels come from the shared requirement registry — this map used to be a
+// separate copy that had already diverged from the specialist-facing one
+// («سلفی با کارت ملی» vs «عکس سلفی با کارت ملی»).
+const DOC_LABELS: Record<string, string> = { ...DOCUMENT_LABEL_FA };
 
 const statusMeta: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" }> = {
   approved: { label: "تایید شده", variant: "success" },

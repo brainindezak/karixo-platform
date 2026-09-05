@@ -5,18 +5,17 @@ import { requireCallerUser } from "../../../_lib/slice";
 import { getSpecialistContext } from "../../../_lib/specialist";
 import { logActivity } from "../../../_lib/activity";
 import { resolveOwnedPrivateDocumentUrl } from "../../../_lib/files";
+import { ALLOWED_DOCUMENT_TYPES } from "@/db/service-requirements";
 
 // ─── SPECIALIST VERIFICATION DOCUMENTS ─────────────────────────────────────
 // POST /api/specialists/me/documents
 //   { documentType, fileUrl }  → adds a document pending staff review.
 // Files themselves go through the global upload endpoint (/api/files/upload).
 
-const ALLOWED_TYPES = [
-  "national_card",
-  "selfie",
-  "license",
-  "certificate",
-];
+// One definition, shared with the verification form the specialist fills in and
+// with the `document_type` CHECK constraint added in migration 0032 — the
+// accepted types, their labels and their descriptions can no longer diverge.
+const ALLOWED_TYPES: readonly string[] = ALLOWED_DOCUMENT_TYPES;
 
 export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);

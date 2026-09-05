@@ -2,7 +2,19 @@
 // New Specialist, Verified Specialist, Trusted Specialist levels.
 // Does NOT replace Trust Score — sits on top.
 
+import { isIdentityApproved } from "@/core/trust/qualification";
+import { MIN_COMPLETION_FOR_BOOKING_TIER } from "@/core/specialist/profileCompletion";
+
 export type PermissionLevel = "new" | "verified" | "trusted";
+
+/**
+ * Minimum marketplace trust score for the `verified` tier.
+ *
+ * Exported (rather than left as the literal `60` inline below) because the
+ * capability layer renders this bar as a structured prerequisite — "trust 45/60"
+ * — and a second copy of the number would drift the moment the ladder moves.
+ */
+export const MIN_TRUST_SCORE_FOR_VERIFIED_TIER = 60;
 
 export interface PermissionCheck {
   level: PermissionLevel;
@@ -14,7 +26,7 @@ export interface PermissionCheck {
 }
 
 export interface SpecialistForPermission {
-  verificationStatus: string; // pending, approved, rejected
+  verificationStatus: string; // raw specialist_profiles value — normalized by isIdentityApproved()
   trustScore: number;
   completedJobs: number;
   totalReviews: number;
@@ -35,7 +47,7 @@ export function getSpecialistPermissionLevel(spec: SpecialistForPermission): Per
 
   // Trusted Specialist: high trust, successful projects, good rating, no no-show
   if (
-    spec.verificationStatus === "approved" &&
+    isIdentityApproved(spec.verificationStatus) &&
     trustScore >= 75 &&
     completedJobs >= 10 &&
     rating >= 4.0 &&
@@ -62,10 +74,15 @@ export function getSpecialistPermissionLevel(spec: SpecialistForPermission): Per
   }
 
   // Verified Specialist: identity verified, profile complete, min trust, no violations
+  //
+  // A MISSING completion score now fails closed (`?? 0`). It used to default to
+  // `|| 70`, which silently satisfied the ≥60 bar — combined with both call
+  // sites passing a hard-coded 70, the completion requirement was decorative.
+  // The score is resolved server-side by `./permissionContext`.
   if (
-    spec.verificationStatus === "approved" &&
-    trustScore >= 60 &&
-    (spec.profileCompletionScore || 70) >= 60
+    isIdentityApproved(spec.verificationStatus) &&
+    trustScore >= MIN_TRUST_SCORE_FOR_VERIFIED_TIER &&
+    (spec.profileCompletionScore ?? 0) >= MIN_COMPLETION_FOR_BOOKING_TIER
   ) {
     return {
       level: "verified",

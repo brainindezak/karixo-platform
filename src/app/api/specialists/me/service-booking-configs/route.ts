@@ -8,6 +8,7 @@ import {
   categories,
 } from "@/db/schema";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
+import { requireCapability } from "../../../_lib/capability";
 import { logActivity } from "../../../_lib/activity";
 import {
   CapabilityError,
@@ -18,6 +19,14 @@ import { DEFAULT_PAYMENT_POLICY } from "@/core/finance/paymentPolicy";
 import { serviceIdFromSlug, serviceSlugFromId, SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 import { ensureQualificationRows } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
+import {
+  bookingTypeForMode,
+  deriveWorkflowProfile,
+  isAllowedBookingMode,
+  workflowLabelFa,
+  type ServiceBookingMode,
+} from "@/db/service-workflow";
+import { DEFAULT_DEPOSIT_PERCENTAGE } from "@/db/service-deposit";
 
 function serializeConfig(
   row: typeof serviceBookingConfigs.$inferSelect,
@@ -37,6 +46,11 @@ function serializeConfig(
     customerPrerequisites: row.customerPrerequisites ?? "",
     acceptsMilestoneWork: row.acceptsMilestoneWork,
     isActive: row.isActive,
+    // decimal() reads back as a string; the view carries a number so the UI and
+    // the booking engine agree on one type. null = no override (catalog floor).
+    priceOverride: row.priceOverride === null || row.priceOverride === undefined
+      ? null
+      : Number(row.priceOverride),
   });
   return {
     id: row.id,
@@ -46,6 +60,9 @@ function serializeConfig(
     categoryId: service.categoryId,
     categoryName: service.categoryName,
     bookingType: row.bookingType,
+    serviceCategory: row.serviceCategory,
+    serviceCategoryLabelFa: workflowLabelFa(row.serviceCategory as never),
+    bookingMode: row.bookingMode,
     ...view,
   };
 }
@@ -66,7 +83,14 @@ async function requireSpecialist(req: NextRequest) {
       res: NextResponse.json({ error: "NOT_FOUND", message: "پروفایل یافت نشد" }, { status: 404 }),
     };
   }
-  return { ok: true as const, profile, userId: auth.callerUser.user.id };
+  return {
+    ok: true as const,
+    profile,
+    userId: auth.callerUser.user.id,
+    // Exposed so the capability gate can resolve from the SESSION identity,
+    // never from anything in the request body.
+    callerUser: auth.callerUser,
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -145,6 +169,18 @@ export async function POST(req: NextRequest) {
   const staff = await requireSpecialist(req);
   if (!staff.ok) return staff.res;
 
+  // Capability gate (§I.3.1 / §I.3.4). `services` is a BASELINE capability —
+  // enabled at registration, because claiming a service is the first rung of the
+  // ladder and locking it would be a dead-end. What this adds over the old
+  // role-only check is that a SUSPENDED or deleted account can no longer claim
+  // services (F-13: §D.5 flagged this endpoint as having no gate at all, so any
+  // specialist could claim any service including CRITICAL ones). The per-service
+  // risk decision stays where it belongs: the claim creates a `review_required`
+  // qualification row, and `getServiceEligibility` refuses the transaction until
+  // an admin approves it.
+  const capGate = await requireCapability(staff.callerUser, "services");
+  if (!capGate.ok) return capGate.res;
+
   let body: Record<string, unknown>;
   try {
     body = await req.json();
@@ -191,15 +227,49 @@ export async function POST(req: NextRequest) {
     throw err;
   }
 
-  const bookingType: "direct" | "approval_required" | "no_booking" =
-    body.bookingType === "direct" || body.bookingType === "approval_required" || body.bookingType === "no_booking"
-      ? body.bookingType
-      : parsed.requiresScheduling
+  // ── Workflow derivation (server-authoritative) ────────────────────────────
+  // `service_category` and `booking_mode` were never written by ANY code path,
+  // so all 901 services sat on their column defaults (appointment /
+  // direct_booking) and `POST /api/bookings` fell back to reading both FROM THE
+  // REQUEST BODY — a caller could try to downgrade a MEDIUM-risk service from
+  // approval_required to direct_booking. Both now derive from the canonical
+  // taxonomy + risk classifier; the specialist may narrow the mode within the
+  // risk-derived allow-list, and a customer can never dictate either.
+  const workflow = deriveWorkflowProfile(slug);
+  if (!workflow) {
+    return NextResponse.json(
+      { error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" },
+      { status: 404 }
+    );
+  }
+
+  // Legacy clients send `bookingType`; map it onto the same allow-list so the
+  // two spellings cannot be used to smuggle in a mode the risk tier forbids.
+  const legacyModeFromBookingType: ServiceBookingMode | null =
+    body.bookingType === "direct"
+      ? "direct_booking"
+      : body.bookingType === "approval_required"
         ? "approval_required"
-        : "no_booking";
+        : body.bookingType === "no_booking"
+          ? "disabled"
+          : null;
+  const requestedMode =
+    typeof body.bookingMode === "string" ? (body.bookingMode as ServiceBookingMode) : null;
+  const candidateMode = requestedMode ?? legacyModeFromBookingType;
+
+  let bookingMode: ServiceBookingMode = workflow.defaultBookingMode;
+  let rejectedBookingMode: string | null = null;
+  if (candidateMode !== null) {
+    if (isAllowedBookingMode(slug, candidateMode)) bookingMode = candidateMode;
+    else rejectedBookingMode = String(candidateMode);
+  }
+  const bookingType = bookingTypeForMode(bookingMode);
 
   const values = {
     bookingType,
+    // Derived, never client-supplied.
+    serviceCategory: workflow.defaultServiceCategory,
+    bookingMode,
     durationMinutes: parsed.durationMinutes,
     isActive: parsed.isActive,
     deliveryModes: parsed.deliveryModes,
@@ -211,6 +281,17 @@ export async function POST(req: NextRequest) {
     allowsOutsideArea: parsed.serviceArea.allowsOutsideArea,
     customerPrerequisites: parsed.customerPrerequisites || null,
     acceptsMilestoneWork: parsed.acceptsMilestoneWork,
+    // The one price column the booking engine actually reads
+    // (`api/bookings`: basePrice = serviceConfig?.priceOverride ?? service.minPrice).
+    // Written here for the first time; validated by parseDeliveryInput, and the
+    // row is unique per (specialist, service) so it can only ever price this
+    // specialist's own offer.
+    //
+    // Drizzle models decimal() as a STRING on the way in (and out), so the
+    // validated number is stringified at the persistence boundary. The view
+    // hands the UI a number; the column keeps exact decimal text. Same pattern as
+    // `depositAmount` above.
+    priceOverride: parsed.priceOverride === null ? null : String(parsed.priceOverride),
     updatedAt: new Date(),
   };
 
@@ -254,6 +335,10 @@ export async function POST(req: NextRequest) {
         specialistId: staff.profile.id,
         serviceId,
         ...values,
+        // Deposit defaults derived from the taxonomy policy on first write only;
+        // an existing specialist-chosen deposit is never overwritten below.
+        isDepositRequired: workflow.supportsDeposit,
+        depositPercentage: workflow.supportsDeposit ? DEFAULT_DEPOSIT_PERCENTAGE : 0,
       })
       .returning();
     saved = inserted;
@@ -272,6 +357,18 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     success: true,
     message: "نحوه ارائه این خدمت ذخیره شد",
+    workflow: {
+      serviceCategory: workflow.defaultServiceCategory,
+      serviceCategoryLabelFa: workflowLabelFa(workflow.defaultServiceCategory),
+      bookingMode,
+      allowedBookingModes: workflow.allowedBookingModes,
+      reasonFa: workflow.reasonFa,
+      supportsMilestones: workflow.supportsMilestones,
+      supportsDeposit: workflow.supportsDeposit,
+      // Non-fatal: an override the risk tier forbids is ignored, not accepted,
+      // and the caller is told which modes ARE available.
+      rejectedBookingMode,
+    },
     data: serializeConfig(saved, {
       id: service.id,
       name: service.name,

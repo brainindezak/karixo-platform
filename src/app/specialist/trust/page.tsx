@@ -10,6 +10,7 @@ import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { ShieldCheck, Award, Clock, Star, CheckCircle, AlertTriangle, Briefcase, TrendingUp, ArrowRight, Sparkles } from "lucide-react";
 import { formatJalaliDate } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
+import { isIdentityApproved } from "@/core/trust/identityStatus";
 
 interface TrustData {
   trustScore: number;
@@ -113,8 +114,8 @@ export default function SpecialistTrustCenter() {
             <h3 className="font-bold text-white text-sm mb-3">سطح احراز هویت و مدارک</h3>
             <div className="flex justify-between py-1 border-b border-zinc-800/60">
               <span className="text-zinc-400">وضعیت احراز:</span>
-              <Badge variant={data.verificationStatus === "approved" || data.verificationStatus === "verified" ? "success" : "warning"} size="sm">
-                {data.verificationStatus === "approved" ? "تایید شده" : "در حال بررسی"}
+              <Badge variant={isIdentityApproved(data.verificationStatus) ? "success" : "warning"} size="sm">
+                {isIdentityApproved(data.verificationStatus) ? "تایید شده" : "در حال بررسی"}
               </Badge>
             </div>
             <div className="flex justify-between py-1 border-b border-zinc-800/60">

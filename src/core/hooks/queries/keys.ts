@@ -45,4 +45,19 @@ export const queryKeys = {
   specialistQualifications: {
     all: ["specialists", "me", "qualifications"] as const,
   },
+  specialistCapabilities: {
+    all: ["specialists", "me", "capabilities"] as const,
+  },
+  specialistOnboarding: {
+    all: ["specialists", "me", "onboarding"] as const,
+  },
+  /**
+   * The specialist's own per-service booking configs (workflow category, booking
+   * mode, delivery modes, price override). One entity, one key: the services page
+   * and the dashboard's workflow panel must never hold two caches that disagree
+   * about what the specialist just saved.
+   */
+  specialistServiceConfigs: {
+    all: ["specialists", "me", "service-configs"] as const,
+  },
 } as const;

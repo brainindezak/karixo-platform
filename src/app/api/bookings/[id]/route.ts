@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { bookings, bookingEvents, specialistBookingStats, systemSettings } from "@/db/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../_lib/slice";
+import { requireCapability } from "../../_lib/capability";
 import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMachine";
 import { calculateRefundAmount } from "@/core/booking/cancellationPolicy";
 
@@ -54,6 +55,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!profile || profile.id !== booking.specialistId) {
       return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی غیرمجاز" }, { status: 403 });
     }
+    // §I.3.4 (fixes F-13): the capability is re-resolved at ACTION time, never
+    // cached from the page load that rendered the button. Ownership alone used
+    // to be the whole check here, so a specialist suspended mid-project could
+    // still `start_service` / `complete_service` — and completing a job is what
+    // releases escrow. `jobs` re-runs identity + per-service eligibility on
+    // every transition.
+    const capGate = await requireCapability(auth.callerUser, "jobs");
+    if (!capGate.ok) return capGate.res;
   }
   if (
     callerRole !== "client" &&

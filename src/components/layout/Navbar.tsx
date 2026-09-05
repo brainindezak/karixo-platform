@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { CapabilityNavLinks } from "@/components/specialist/capability/CapabilityNavLinks";
 import { authHeaders } from "@/components/auth/session";
 import { notificationService } from "@/core/services/notificationService";
 import { wsService } from "@/core/services/wsService";
@@ -269,6 +270,18 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                                 <User size={15} aria-hidden="true" />
                                 میز کار متخصص
                               </Link>
+                              {/* Workspace destinations rendered from the resolved
+                                  capability list: locked items stay visible with a
+                                  lock affordance instead of disappearing, so the
+                                  menu is a ladder and never a dead-end. The query
+                                  is enabled only for a specialist session, so no
+                                  other role fires a request the server would
+                                  answer with 403. Presentation only — every
+                                  destination re-checks server-side. */}
+                              <CapabilityNavLinks
+                                enabled={user.role === "specialist"}
+                                onNavigate={() => setUserMenuOpen(false)}
+                              />
                               <Link
                                 href="/specialist/qualifications"
                                 onClick={() => setUserMenuOpen(false)}
