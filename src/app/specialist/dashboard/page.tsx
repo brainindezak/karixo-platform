@@ -33,6 +33,8 @@ import {
   type SpecialistQualificationSummary,
 } from "@/core/hooks/queries/dashboard";
 import { useRequestsQuery } from "@/core/hooks/queries/requests";
+import { useCapabilitiesQuery } from "@/core/hooks/queries/capabilities";
+import { CapabilityDashboard } from "@/components/specialist/capability/CapabilityDashboard";
 
 // ─── Permanent احراز صلاحیت entry point on the specialist dashboard ──────────
 // So a specialist who closed the verification flow is never lost: they always
@@ -97,6 +99,48 @@ function QualificationCenterCard({
 }
 
 export default function SpecialistDashboard() {
+  const session = useCurrentUser();
+
+  // ── Rollout: ONE central capability-driven engine, flag-gated (§J) ───────
+  // `feature.central_dashboard` decides which body renders. The flag comes from
+  // the SAME capabilities query the engine uses (shared cache key, so this is
+  // not an extra request), and it is resolved server-side against the
+  // feature_flags table with role + rollout targeting already applied.
+  //
+  // The legacy body below is untouched and remains the fallback, so turning the
+  // flag off reverts presentation instantly with no redeploy — and neither body
+  // changes what the server permits (§I.3.1: presentation never authorizes).
+  //
+  // This component calls ONLY this one hook and then delegates: the two bodies
+  // are separate components so each can call its own hooks unconditionally
+  // (rules of hooks), instead of branching part-way through a hook list.
+  const capabilitiesQuery = useCapabilitiesQuery();
+  const useCentralEngine =
+    capabilitiesQuery.data?.presentation?.["feature.central_dashboard"] === true;
+
+  if (useCentralEngine) {
+    return (
+      <AppPage>
+        <div className="space-y-8">
+          <PageHeader
+            eyebrow="میز کار متخصص"
+            title={`سلام، ${session.user?.firstName || "متخصص"} گرامی`}
+            description="هر بخش بر اساس خدمات انتخابی و وضعیت احراز شما فعال، قفل یا پنهان می‌شود. بخش‌های قفل‌شده پیش‌نیازهای خود را نشان می‌دهند تا مسیر باز کردنشان روشن باشد."
+          />
+          <CapabilityDashboard />
+        </div>
+      </AppPage>
+    );
+  }
+
+  return <LegacySpecialistDashboard />;
+}
+
+/**
+ * The pre-capability-engine dashboard, preserved verbatim as the flag-off
+ * fallback. It owns its own hooks so the switch above can stay a pure decision.
+ */
+function LegacySpecialistDashboard() {
   const session = useCurrentUser();
   const role = session.user?.role || "specialist";
 

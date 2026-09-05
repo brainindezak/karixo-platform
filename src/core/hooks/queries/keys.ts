@@ -45,4 +45,10 @@ export const queryKeys = {
   specialistQualifications: {
     all: ["specialists", "me", "qualifications"] as const,
   },
+  specialistCapabilities: {
+    all: ["specialists", "me", "capabilities"] as const,
+  },
+  specialistOnboarding: {
+    all: ["specialists", "me", "onboarding"] as const,
+  },
 } as const;

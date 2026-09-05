@@ -67,6 +67,13 @@ const nextConfig: NextConfig = {
   // Do not advertise the framework/version to attackers scanning for CVEs.
   poweredByHeader: false,
 
+  // Cross-origin dev requests are blocked by default. The sandbox/CI preview
+  // proxies this app under a generated *.e2b.app host, so without this the dev
+  // server rejects the proxied origin and the preview renders blank. Scoped to
+  // dev only (this key has no effect on a production build) and limited to that
+  // single wildcard — it is not a blanket CORS opening.
+  allowedDevOrigins: ["*.e2b.app"],
+
   // Emit modern image formats; the marketplace is image-heavy (portfolios,
   // avatars, category art) and AVIF/WebP cut payload substantially.
   images: {
