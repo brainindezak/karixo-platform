@@ -377,6 +377,73 @@ function testForgerySourceLevel() {
   check("no consumer still imports the legacy keyword-risk system", !consumers.includes("verificationSystem") && !consumers.includes("calculateVerificationLevel"));
 }
 
+// ─── 4a. RUNTIME FORENSIC — F-1 cross-service slip prevention ───────────────
+// The audit's literal "remove the redundant checkServiceEligibility" fix would
+// have been a security regression: a specialist qualified for service A could
+// otherwise send an offer on a request for service B they cannot legally bid on.
+// The resolver iterates `claimedServiceIds` and reports `anyOk=true` if ANY of
+// them is eligible; the route's per-service check is the only thing that
+// enforces target-specific eligibility. This runtime check pins that property
+// against the live engine so the two-gate design cannot silently regress.
+function testF1CrossServiceSlip() {
+  console.log("\n── 4a. F-1 cross-service slip (runtime) ──");
+  const { resolveCapability } = require("@/core/specialist/capabilities/resolveCapabilities");
+  const { getServiceEligibility } = require("@/core/trust/qualification");
+  const { getServiceRiskProfile } = require("@/db/service-risk");
+  const LOW_ID = require("@/db/taxonomy").serviceIdFromSlug("home-cleaning");
+  const MED_ID = require("@/db/taxonomy").serviceIdFromSlug("mobile-repair");
+
+  // Step 1: a specialist with ONLY an approved LOW claim. The resolver
+  // must ENABLE offers because at least one claimed service is eligible.
+  const ctx = {
+    role: "specialist",
+    accountBlocked: false,
+    identityApproved: true,
+    permissionLevel: "verified" as const,
+    trustScore: 80,
+    profileCompletion: 100,
+    noShowCount: 0,
+    documentsByType: { national_card: "approved", selfie: "approved" },
+    history: { workHistoryYears: 5, referencesCount: 3, completedOrders: 20 },
+    profileFields: { avatar: true, bio: true, skills: true, portfolio: true, pricing: true, workHours: true },
+    claimedServiceIds: [LOW_ID],
+    qualificationsByService: { [LOW_ID]: { status: "approved", path: "auto" } },
+    serviceCategoriesByService: { [LOW_ID]: "appointment" },
+    approvedBankCards: 1,
+    bookingDisabledBySystem: false,
+    flags: {},
+  };
+  const capState = resolveCapability("offers", ctx);
+  check("4a-i. resolver ENABLES offers when at least one claimed service is eligible (anyOk=true)",
+    capState.status === "enabled" && capState.code === "OK",
+    { status: capState.status, code: capState.code });
+
+  // Step 2: the per-service check for MEDIUM (which the specialist has NOT
+  // claimed) must REFUSE. This is the ONLY thing standing between the
+  // "resolver says enabled" decision and a privilege escalation.
+  const medEligibility = getServiceEligibility({
+    identityApproved: true,
+    risk: getServiceRiskProfile("mobile-repair"),
+    qualification: null,  // no qualification row for MEDIUM
+    now: new Date(),
+  });
+  check("4a-ii. per-service check BLOCKS an unclaimed MEDIUM service (no privilege escalation)",
+    !medEligibility.allowed && medEligibility.code === "QUALIFICATION_REQUIRED",
+    { code: medEligibility.code, allowed: medEligibility.allowed });
+
+  // Step 3: the per-service check for LOW (the one the specialist IS
+  // qualified for) must ALLOW. This is the happy path.
+  const lowEligibility = getServiceEligibility({
+    identityApproved: true,
+    risk: getServiceRiskProfile("home-cleaning"),
+    qualification: { status: "approved", path: "auto" },
+    now: new Date(),
+  });
+  check("4a-iii. per-service check ALLOWS the qualified LOW service",
+    lowEligibility.allowed && lowEligibility.code === "OK",
+    { code: lowEligibility.code, allowed: lowEligibility.allowed });
+}
+
 // ─── 4b. SPECIALIST SELF-VIEW + RECONCILIATION (source-level) ──────────────
 function testSpecialistSelfViewSourceLevel() {
   console.log("\n── 4b. Specialist self-view + reconciliation (source-level) ──");
@@ -639,6 +706,7 @@ async function main() {
   testEngineUnits();
   testMandatedScenarios();
   testForgerySourceLevel();
+  testF1CrossServiceSlip();
   testSpecialistSelfViewSourceLevel();
   await testMigrationAndDb();
 

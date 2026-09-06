@@ -36,32 +36,33 @@ export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
 
+  // ── Central capability gate (F-1 remediation) ─────────────────────────
+  // The gate is the OUTER authorization check and runs BEFORE the request
+  // body is parsed. The gate reads only the SESSION (cookies) and the
+  // database (specialist profile, qualifications, claims), so it does not
+  // need the body. Running it first means an unauthorized caller cannot
+  // consume server resources to parse a malicious body (large payload,
+  // deeply nested JSON, etc.) before being refused.
+  //
+  // The `offers` capability is the registry's single source of truth for
+  // "may this caller create offers?". `requireCapability` re-runs on
+  // every request (§I.3.4, fixes F-13 staleness) and folds:
+  //   - role check (specialist-only)
+  //   - account-blocked check (suspended / deleted / inactive)
+  //   - identity check (verificationStatus ∈ APPROVED)
+  //   - service eligibility (any ONE claimed service being OK)
+  // The per-service eligibility check below is INTENTIONALLY KEPT because
+  // it answers a different question: "is THIS specialist eligible for
+  // THIS request's service?" The resolver iterates the specialist's
+  // claimed services, so a specialist qualified for service A could
+  // otherwise slip through step 7 with an offer on a request for service
+  // B that they cannot legally bid on. See `resolveCapabilities` step 7.
+  const capGate = await requireCapability(auth.callerUser, "offers");
+  if (!capGate.ok) return capGate.res;
+  const profileId = capGate.specialistId;
+
   try {
     const body = await req.json();
-
-    // ── Central capability gate (F-1 remediation) ───────────────────────
-    // The `offers` capability is the registry's single source of truth for
-    // "may this caller create offers?". `requireCapability` re-runs on
-    // every request (§I.3.4, fixes F-13 staleness) and folds:
-    //   - role check (specialist-only)
-    //   - account-blocked check (suspended / deleted / inactive)
-    //   - identity check (verificationStatus ∈ APPROVED)
-    //   - service eligibility (any ONE claimed service being OK)
-    // The inline `isIdentityApproved` check that used to live here is now
-    // redundant with step 6 of the resolver; the per-service eligibility
-    // check below is INTENTIONALLY KEPT because it answers a different
-    // question: "is THIS specialist eligible for THIS request's service?"
-    // The resolver iterates the specialist's claimed services, so a
-    // specialist qualified for service A could otherwise slip through
-    // step 7 with an offer on a request for service B that they cannot
-    // legally bid on. See `resolveCapabilities` step 7.
-    const capGate = await requireCapability(auth.callerUser, "offers");
-    if (!capGate.ok) return capGate.res;
-
-    // The profile id comes from the gate (which read it from the session
-    // and the DB), not from the request body. A client-supplied
-    // specialistId is never trusted.
-    const profileId = capGate.specialistId;
 
     // Input validation (same rules as the previous layer).
     const price = Number(body.price);

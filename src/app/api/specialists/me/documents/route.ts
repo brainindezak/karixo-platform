@@ -22,6 +22,11 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return auth.res;
 
   // ── Central capability gate (F-2 remediation) ────────────────────────
+  // The gate is the OUTER authorization check and runs BEFORE the request
+  // body is parsed (defense in depth: an unauthorized caller cannot
+  // consume server resources to parse a malicious body). The gate reads
+  // only the SESSION and the database, so it does not need the body.
+  //
   // The `documents` capability is baseline (enabled at registration), so
   // the gate is functionally a no-op for legitimate specialists in the
   // middle of verification. Its job is to refuse `ACCOUNT_BLOCKED`
