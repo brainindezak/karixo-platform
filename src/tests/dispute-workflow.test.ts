@@ -94,10 +94,21 @@ async function main() {
     join(process.cwd(), "src", "app", "api", "offers", "route.ts"),
     "utf8"
   );
+  // F-1 remediation: the inline identity gate is gone — `requireCapability`
+  // is the central gate and the resolver's step 6 covers identity. The
+  // VERIFICATION_REQUIRED code is no longer returned from this route (it now
+  // returns the structured 403 from the gate). What must still hold is that
+  // the route refuses an unverified caller: it cannot be entered without
+  // clearing the central gate, which folds identity + role + eligibility.
   check(
-    "offer creation has a verification gate (VERIFICATION_REQUIRED)",
-    offersSrc.includes("VERIFICATION_REQUIRED") &&
-      offersSrc.includes("!isIdentityApproved(profile.verificationStatus)")
+    "offer creation is gated by the central capability engine on the `offers` capability",
+    /requireCapability\(\s*auth\.callerUser,\s*["']offers["']\s*\)/.test(offersSrc) &&
+      /if\s*\(\s*!capGate\.ok\s*\)\s*return\s+capGate\.res\s*;/.test(offersSrc) &&
+      // The legacy inline `isIdentityApproved` branch is gone (the gate covers
+      // it), and the route still has the per-service check that the audit
+      // also covers.
+      !/isIdentityApproved\(/.test(offersSrc) &&
+      offersSrc.includes("checkServiceEligibility")
   );
 
   const staffDashSrc = readFileSync(

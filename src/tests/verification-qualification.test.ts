@@ -320,15 +320,44 @@ function testForgerySourceLevel() {
     "offers route never reads verification fields from the request body",
     !/body\.verification|body\.qualification|body\.isVerified|body\.status\s*===\s*["']approved/.test(offersSrc)
   );
+  // F-1 remediation: the offers POST now goes through the central capability
+  // guard. The specialist id is returned by the gate (session-derived), the
+  // role / identity / per-service eligibility are folded into the gate's
+  // decision, and the per-service `checkServiceEligibility` against
+  // `request.serviceId` is intentionally KEPT as an inner target-specific gate.
   check(
-    "offers route resolves the specialist from the DB session (not client id)",
-    offersSrc.includes("getSpecialistProfileForUser(auth.callerUser.user.id)")
+    "offers route is gated by the central capability engine (requireCapability) on the `offers` capability",
+    /requireCapability\(\s*auth\.callerUser,\s*["']offers["']\s*\)/.test(offersSrc) &&
+      /if\s*\(\s*!capGate\.ok\s*\)\s*return\s+capGate\.res\s*;/.test(offersSrc)
   );
-  check("offers route keeps the identity gate literal (VERIFICATION_REQUIRED)", offersSrc.includes("VERIFICATION_REQUIRED"));
-  check("offers route keeps the identity gate (shared isIdentityApproved helper)", offersSrc.includes("!isIdentityApproved(profile.verificationStatus)"));
   check(
-    "offers route enforces the per-service qualification gate",
-    offersSrc.includes("checkServiceEligibility") && offersSrc.includes("QUALIFICATION_REQUIRED")
+    "offers route derives the profile id from the gate, not from a fresh profile fetch",
+    offersSrc.includes("capGate.specialistId") &&
+      !/getSpecialistProfileForUser\s*\(\s*auth\.callerUser\.user\.id\s*\)/.test(offersSrc)
+  );
+  // F-1 nuance: the per-service check is intentional. The resolver answers
+  // "may this specialist transact on offers generally" (any claimed service OK);
+  // the inline `checkServiceEligibility` against `request.serviceId` answers
+  // "may this specialist transact on offers for THIS specific request's
+  // service". They can disagree when the request targets a service the
+  // specialist is not qualified for, so the inner gate is required.
+  check(
+    "offers route keeps the per-service qualification gate (checkServiceEligibility against request.serviceId)",
+    offersSrc.includes("checkServiceEligibility") &&
+      /serviceId:\s*request\.serviceId/.test(offersSrc) &&
+      offersSrc.includes("QUALIFICATION_REQUIRED")
+  );
+  // The legacy inline identity gate is gone — the resolver's step 6 covers it
+  // and the gate surfaces a richer 403 body (capability code + reason + next
+  // action) than the old literal string could. The route must no longer
+  // branch on `isIdentityApproved` or carry its own VERIFICATION_REQUIRED
+  // response shape. The historical string may still appear in a comment, but
+  // never in a code branch.
+  check(
+    "offers route no longer carries the redundant inline identity gate (the resolver covers it)",
+    !/isIdentityApproved\s*\(/.test(offersSrc) &&
+      !/if\s*\(\s*!\s*isIdentityApproved/.test(offersSrc) &&
+      !/VERIFICATION_REQUIRED["']?\s*,\s*message:/.test(offersSrc)
   );
   const bookingsSrc = readFileSync(join(process.cwd(), "src", "app", "api", "bookings", "route.ts"), "utf8");
   check("bookings route enforces the per-service qualification gate", bookingsSrc.includes("checkServiceEligibility") && bookingsSrc.includes("LICENSE_REQUIRED"));

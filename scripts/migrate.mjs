@@ -109,6 +109,11 @@ try {
         // the marker: it is the only one of the three that is unambiguously
         // created by this migration and by nothing else.
         "0032_specialist_capability_config": `SELECT 1 FROM information_schema.columns WHERE table_name='specialist_profiles' AND column_name='onboarding_state'`,
+        // 0033 conditionally validates verification_documents_document_type_check
+        // (the convalidated flag is the marker — it is unambiguous and the
+        // migration is idempotent, so a database that applied 0033 in the past
+        // is correctly identified regardless of the data state).
+        "0033_document_type_check_validate": `SELECT 1 FROM pg_constraint WHERE conrelid = 'verification_documents'::regclass AND conname = 'verification_documents_document_type_check' AND convalidated = true`,
       };
       for (const tag of tags) {
         const marker = markers[tag];

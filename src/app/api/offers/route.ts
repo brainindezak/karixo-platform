@@ -5,10 +5,9 @@ import { offers, requests } from "@/db/schema";
 import { createNotification } from "../_lib/notify";
 import { logActivity } from "../_lib/activity";
 import { checkServiceEligibility } from "@/core/trust/qualification-db";
-import { isIdentityApproved } from "@/core/trust/identityStatus";
+import { requireCapability } from "../_lib/capability";
 import {
   fetchOffersForCaller,
-  getSpecialistProfileForUser,
   requireCallerUser,
 } from "../_lib/slice";
 
@@ -40,37 +39,29 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
 
-    // Only specialists can create offers.
-    if (auth.callerUser.user.role !== "specialist") {
-      return NextResponse.json(
-        { error: "FORBIDDEN", message: "فقط متخصصین می‌توانند پیشنهاد ثبت کنند" },
-        { status: 403 }
-      );
-    }
+    // ── Central capability gate (F-1 remediation) ───────────────────────
+    // The `offers` capability is the registry's single source of truth for
+    // "may this caller create offers?". `requireCapability` re-runs on
+    // every request (§I.3.4, fixes F-13 staleness) and folds:
+    //   - role check (specialist-only)
+    //   - account-blocked check (suspended / deleted / inactive)
+    //   - identity check (verificationStatus ∈ APPROVED)
+    //   - service eligibility (any ONE claimed service being OK)
+    // The inline `isIdentityApproved` check that used to live here is now
+    // redundant with step 6 of the resolver; the per-service eligibility
+    // check below is INTENTIONALLY KEPT because it answers a different
+    // question: "is THIS specialist eligible for THIS request's service?"
+    // The resolver iterates the specialist's claimed services, so a
+    // specialist qualified for service A could otherwise slip through
+    // step 7 with an offer on a request for service B that they cannot
+    // legally bid on. See `resolveCapabilities` step 7.
+    const capGate = await requireCapability(auth.callerUser, "offers");
+    if (!capGate.ok) return capGate.res;
 
-    // Specialist identity is resolved from the session's DB record — a
-    // client-supplied specialistId is never trusted.
-    const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
-    if (!profile) {
-      return NextResponse.json(
-        { error: "FORBIDDEN", message: "حساب شما به پروفایل متخصص متصل نیست" },
-        { status: 403 }
-      );
-    }
-
-    // Verification gate (trust pass): only identity-verified specialists may
-    // bid. A pending/not-started/rejected/suspended profile cannot create
-    // offers — the marketplace protects clients from unvetted bidders.
-    if (!isIdentityApproved(profile.verificationStatus)) {
-      return NextResponse.json(
-        {
-          error: "VERIFICATION_REQUIRED",
-          message:
-            "برای ثبت پیشنهاد باید احراز هویت شما توسط تیم کاریکسو تایید شود. پس از تایید می‌توانید پیشنهاد دهید.",
-        },
-        { status: 403 }
-      );
-    }
+    // The profile id comes from the gate (which read it from the session
+    // and the DB), not from the request body. A client-supplied
+    // specialistId is never trusted.
+    const profileId = capGate.specialistId;
 
     // Input validation (same rules as the previous layer).
     const price = Number(body.price);
@@ -135,7 +126,7 @@ export async function POST(req: NextRequest) {
     // (generic) remain gated by identity only.
     if (request.serviceId) {
       const serviceEligibility = await checkServiceEligibility(db, {
-        specialistId: profile.id,
+        specialistId: profileId,
         // Identity gate above already passed for the caller's profile.
         identityApproved: true,
         serviceId: request.serviceId,
@@ -157,7 +148,7 @@ export async function POST(req: NextRequest) {
     const newOffer = {
       id: `off_${Date.now()}`,
       requestId: request.id,
-      specialistId: profile.id,
+      specialistId: profileId,
       userId: auth.callerUser.user.id,
       price: price.toFixed(2),
       estimatedDays,

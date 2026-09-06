@@ -518,14 +518,27 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
   const MIG = "drizzle/0032_specialist_capability_config.sql";
   check("4a. migration 0032 exists", existsSync(join(process.cwd(), MIG)));
 
+  // F-3 follow-up: 0033 is a CONDITIONAL validation of the 0032 CHECK
+  // constraint. It is idempotent, defensive (it never fails a deploy on
+  // legacy data), and never drops or recreates the constraint — it only
+  // flips convalidated to true when the data audit returns zero bad rows.
+  const MIG3 = "drizzle/0033_document_type_check_validate.sql";
+  check("4a2. migration 0033 exists and is non-destructive",
+    existsSync(join(process.cwd(), MIG3)) &&
+    // No DDL that could lose rows: no DROP TABLE/COLUMN, no TRUNCATE, no
+    // DELETE, no re-typing. Only VALIDATE CONSTRAINT is permitted.
+    !/\b(DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE|DELETE\s+FROM)\b/i.test(readCode(MIG3)) &&
+    /VALIDATE\s+CONSTRAINT\s+verification_documents_document_type_check/i.test(readCode(MIG3)) &&
+    /NOT\s+IN\s*\(\s*'national_card'\s*,\s*'selfie'\s*,\s*'license'\s*,\s*'certificate'\s*\)/i.test(readCode(MIG3)));
+
   const journal = JSON.parse(readCode("drizzle/meta/_journal.json")) as {
     entries: { idx: number; tag: string }[];
   };
   const idxs = journal.entries.map((e) => e.idx);
   const last = journal.entries[journal.entries.length - 1];
-  check("4b. journal is contiguous and ends at 0032_specialist_capability_config",
+  check("4b. journal is contiguous and ends at 0033_document_type_check_validate",
     JSON.stringify(idxs) === JSON.stringify(idxs.map((_, i) => i)) &&
-    last.tag === "0032_specialist_capability_config" &&
+    last.tag === "0033_document_type_check_validate" &&
     last.idx === journal.entries.length - 1,
     { entries: journal.entries.length, last });
 
@@ -576,10 +589,12 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
   // for each migration's artefact. Without markers for the recent migrations it
   // would re-apply them.
   const migrate = readCode("scripts/migrate.mjs");
-  check("4h. migrate.mjs can recognise 0030 and 0032 on an already-migrated database",
+  check("4h. migrate.mjs can recognise 0030, 0032 and 0033 on an already-migrated database",
     migrate.includes('"0030_dispute_one_open_per_request"') &&
     migrate.includes('"0032_specialist_capability_config"') &&
-    /0032_specialist_capability_config"\s*:\s*`SELECT 1 FROM information_schema\.columns WHERE table_name='specialist_profiles' AND column_name='onboarding_state'`/.test(migrate));
+    migrate.includes('"0033_document_type_check_validate"') &&
+    /0032_specialist_capability_config"\s*:\s*`SELECT 1 FROM information_schema\.columns WHERE table_name='specialist_profiles' AND column_name='onboarding_state'`/.test(migrate) &&
+    /0033_document_type_check_validate"\s*:\s*`SELECT 1 FROM pg_constraint WHERE conrelid = 'verification_documents'::regclass AND conname = 'verification_documents_document_type_check' AND convalidated = true`/.test(migrate));
 
   // The derived backfill is NOT in SQL — re-implementing the derivation there
   // would be the second source of truth this workstream exists to remove.
@@ -794,7 +809,13 @@ async function dbChecks() {
     JSON.stringify(labels) === JSON.stringify([...SERVICE_WORKFLOW_CATEGORIES]),
     { db: labels, declared: [...SERVICE_WORKFLOW_CATEGORIES] });
 
-  // 7c. The CHECK constraint is live and mirrors DOCUMENT_TYPES.
+  // 7c. The CHECK constraint is live and mirrors DOCUMENT_TYPES. After 0033
+  // the constraint may be either NOT VALID (legacy data, remediation pending)
+  // or fully VALIDATED (clean data, audit passed). Both states are correct —
+  // NOT VALID only skipped the one-time full-table scan; every new INSERT
+  // and UPDATE has been enforced since 0032 was applied. What must hold in
+  // BOTH states is the definition itself, the absence of the legacy 'business'
+  // and 'portfolio' types, and the existence of exactly one such constraint.
   const conRes = await db.execute<{ def: string; convalidated: boolean }>(sql`
     SELECT pg_get_constraintdef(oid) AS def, convalidated
       FROM pg_constraint
@@ -802,14 +823,19 @@ async function dbChecks() {
        AND conname = 'verification_documents_document_type_check'
   `);
   const conDef = conRes.rows[0]?.def ?? "";
-  check("7c. the document_type CHECK constraint is live, NOT VALID, and matches DOCUMENT_TYPES",
+  const conValidated = conRes.rows[0]?.convalidated === true;
+  check("7c. the document_type CHECK constraint exists, enforces the registry, and is either NOT VALID (legacy) or fully validated (post-0033)",
     conRes.rows.length === 1 &&
     DOCUMENT_TYPES.every((t) => conDef.includes(`'${t}'`)) &&
     !conDef.includes("'business'") &&
     !conDef.includes("'portfolio'") &&
-    conRes.rows[0]?.convalidated === false &&
-    /NOT VALID/.test(conDef),
-    conRes.rows);
+    // Exactly two acceptable shapes:
+    //   (a) the legacy NOT VALID one — pre-0033, or 0033 was attempted on a
+    //       database with bad data and stayed NOT VALID by design;
+    //   (b) the post-validation shape — 0033's `VALIDATE CONSTRAINT` ran and
+    //       convalidated became true.
+    (conValidated || /NOT VALID/.test(conDef)),
+    { ...conRes.rows[0], allowedStates: "NOT VALID (legacy) | convalidated=true (post-0033 clean data)" });
 
   // 7d. Every persisted config row agrees with the derivation. This is the real
   //     anti-drift test: the DB mirror must be a pure function of the code.
