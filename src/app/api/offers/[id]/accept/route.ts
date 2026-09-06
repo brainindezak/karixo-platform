@@ -99,6 +99,24 @@ export async function POST(
 
       // Open the conversation channel as part of the same atomic operation:
       // request lifecycle (specialist_selected) → communication channel.
+      //
+      // FORENSIC FIX (audit round 2): the previous participantIds was
+      // [request.userId, auth.callerUser.user.id]. When a staff member
+      // accepts on behalf of a customer, the staff's user id ended up in
+      // participantIds and the specialist's was missing — so the specialist
+      // could not be authorised for realtime updates on the conversation.
+      // Resolve the specialist's userId and include both parties
+      // explicitly. The caller (staff or customer) is irrelevant to the
+      // conversation; the two parties are the request owner and the
+      // selected specialist.
+      const [specialistForConv] = await tx
+        .select({ userId: specialistProfiles.userId })
+        .from(specialistProfiles)
+        .where(eq(specialistProfiles.id, offer.specialistId))
+        .limit(1);
+      const convParticipants = [request.userId, specialistForConv?.userId].filter(
+        (id): id is string => Boolean(id)
+      );
       await tx
         .insert(conversations)
         .values({
@@ -107,7 +125,7 @@ export async function POST(
           customerId: request.userId,
           specialistId: offer.specialistId,
           status: "active",
-          participantIds: [request.userId, auth.callerUser.user.id].filter(Boolean),
+          participantIds: convParticipants,
         })
         .onConflictDoNothing();
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
+import { randomBytes } from "crypto";
 import { db } from "@/db";
 import { offers, requests } from "@/db/schema";
 import { createNotification } from "../_lib/notify";
@@ -147,7 +148,12 @@ export async function POST(req: NextRequest) {
     }
 
     const newOffer = {
-      id: `off_${Date.now()}`,
+      // FORENSIC FIX (audit round 2): `Date.now()` alone could collide for
+      // two offers created in the same millisecond. Adopt the repo's
+      // established timestamp + random-bytes pattern (sessions,
+      // bookings) so two concurrent submissions never collide on the
+      // primary key.
+      id: `off_${Date.now()}_${randomBytes(4).toString("hex")}`,
       requestId: request.id,
       specialistId: profileId,
       userId: auth.callerUser.user.id,

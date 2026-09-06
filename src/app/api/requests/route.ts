@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
+import { randomBytes } from "crypto";
 import { db } from "@/db";
 import { requests, categories, services } from "@/db/schema";
 import { analyticsService } from "@/core/services/analyticsService";
@@ -165,7 +166,14 @@ export async function POST(req: NextRequest) {
       : [];
 
     const newRequest = {
-      id: `req_${Date.now()}`,
+      // FORENSIC FIX (audit round 2): `Date.now()` alone could collide for
+      // two requests created in the same millisecond (e.g. a double-click
+      // or scripted submission). The session-manager pattern (timestamp +
+      // 4 random bytes hex) is the established convention in this repo
+      // (see `sess_${Date.now()}_${randomBytes(4).toString("hex")}`),
+      // and we adopt it here so the primary-key uniqueness is
+      // effectively impossible to violate.
+      id: `req_${Date.now()}_${randomBytes(4).toString("hex")}`,
       clientId,
       userId: auth.callerUser.user.id,
       title: String(body.title).trim(),

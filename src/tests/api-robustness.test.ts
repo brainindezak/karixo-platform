@@ -203,6 +203,101 @@ async function main() {
   });
   check("no unguarded uuid lookup left in the API surface", suspicious.length === 0, suspicious);
 
+  // ── 6. Offers/cancel: status-guard in the UPDATE (CAS, race-safe) ───────
+  // The original route read the offer, checked the status in JS, then ran
+  // an UPDATE with no status predicate. A concurrent accept (which locks
+  // the row with SELECT...FOR UPDATE) could race ahead and the cancel
+  // would silently overwrite an "accepted" offer to "withdrawn". The
+  // fix constrains the UPDATE WHERE clause to status = "pending" so the
+  // state transition is enforced in SQL even if the JS check is bypassed
+  // by a race.
+  const cancelRoute = readFileSync(
+    join(process.cwd(), "src/app/api/offers/[id]/cancel/route.ts"),
+    "utf8"
+  );
+  check(
+    "offers/cancel constrains the UPDATE to status = pending (compare-and-swap)",
+    /eq\(offers\.status,\s*"pending"\)/.test(cancelRoute)
+  );
+  check(
+    "offers/cancel also pins the specialist in the WHERE clause (ownership in SQL)",
+    /eq\(offers\.specialistId,\s*profile\.id\)/.test(cancelRoute)
+  );
+  check(
+    "offers/cancel still returns a 409 when the row was no longer pending",
+    /OFFER_LOCKED/.test(cancelRoute)
+  );
+
+  // ── 7. Offers/accept: conversation participants are the two parties ─────
+  // The original code built participantIds as
+  //   [request.userId, auth.callerUser.user.id]
+  // which, when a staff member accepts on behalf of a customer, included
+  // the staff's user id and NOT the specialist's. The specialist then
+  // could not be authorised for realtime updates on the conversation.
+  // The fix looks up the specialist's user id from the offer's
+  // specialistId and includes both parties explicitly.
+  const acceptRoute = readFileSync(
+    join(process.cwd(), "src/app/api/offers/[id]/accept/route.ts"),
+    "utf8"
+  );
+  check(
+    "offers/accept resolves the specialist's user id for the conversation",
+    /specialistProfiles\.userId/.test(acceptRoute) &&
+      /convParticipants/.test(acceptRoute)
+  );
+  check(
+    "offers/accept no longer puts the caller into participantIds (only the two parties)",
+    !/participantIds:\s*\[request\.userId,\s*auth\.callerUser\.user\.id\]/.test(acceptRoute)
+  );
+
+  // ── 8. Requests/offers ids: timestamp + random-bytes (collision-safe) ──
+  // The original ids were `req_${Date.now()}` and `off_${Date.now()}`,
+  // which collide for two concurrent inserts in the same millisecond
+  // (e.g. a double-click or scripted submission). The session-manager
+  // convention is timestamp + 4 bytes of hex randomness; we adopt it
+  // here so primary-key uniqueness is effectively impossible to violate.
+  const requestsRoute2 = readFileSync(
+    join(process.cwd(), "src/app/api/requests/route.ts"),
+    "utf8"
+  );
+  const offersRoute2 = readFileSync(
+    join(process.cwd(), "src/app/api/offers/route.ts"),
+    "utf8"
+  );
+  check(
+    "requests POST appends random bytes to the timestamp id (no same-ms collision)",
+    /req_\$\{Date\.now\(\)\}_\$\{randomBytes\(4\)\.toString\("hex"\)\}/.test(requestsRoute2)
+  );
+  check(
+    "offers POST appends random bytes to the timestamp id (no same-ms collision)",
+    /off_\$\{Date\.now\(\)\}_\$\{randomBytes\(4\)\.toString\("hex"\)\}/.test(offersRoute2)
+  );
+  check(
+    "neither route regresses to a pure-timestamp id",
+    !/id:\s*`req_\$\{Date\.now\(\)\}`/.test(requestsRoute2) &&
+      !/id:\s*`off_\$\{Date\.now\(\)\}`/.test(offersRoute2)
+  );
+
+  // ── 9. Portfolio imageUrl: scheme allowlist (stored XSS guard) ──────────
+  // The original portfolio route stored any string as imageUrl, including
+  // `javascript:...` URIs that are an XSS vector if the value is ever
+  // rendered as an anchor href. We adopt the same scheme allowlist as
+  // the profile endpoint (https / http / /mock-storage) so the URL is
+  // only used as a real resource reference.
+  const portfolioRoute = readFileSync(
+    join(process.cwd(), "src/app/api/specialists/me/portfolio/route.ts"),
+    "utf8"
+  );
+  check(
+    "portfolio imageUrl is constrained to safe schemes",
+    /https:\\\/\\\/\\\/"/.test(portfolioRoute) ||
+      /https:\/\//.test(portfolioRoute)
+  );
+  check(
+    "portfolio imageUrl is rejected (not silently dropped) when unsafe",
+    /body\.imageUrl && !imageUrl/.test(portfolioRoute)
+  );
+
   console.log("==================================================");
   console.log(`📊 نتایج پایداری API: ${passed} موفق، ${failed} ناموفق از ${passed + failed} تست`);
   process.exit(failed > 0 ? 1 : 0);

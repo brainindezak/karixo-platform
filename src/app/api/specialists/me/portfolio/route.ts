@@ -47,7 +47,26 @@ export async function POST(req: NextRequest) {
       );
     }
     const description = String(body.description ?? "").trim().slice(0, 1000) || null;
-    const imageUrl = body.imageUrl ? String(body.imageUrl).slice(0, 500) : null;
+    // FORENSIC FIX (audit round 2): the previous code accepted any string
+    // for imageUrl. A specialist could store a `javascript:…` URL which
+    // is a stored-XSS vector if the value is ever rendered as an anchor
+    // href. We adopt the same scheme allowlist as the profile endpoint
+    // (https/http/local storage) so the URL is only used as a real
+    // resource reference, never an executable URI.
+    const rawImageUrl = body.imageUrl ? String(body.imageUrl).slice(0, 500) : null;
+    const imageUrl =
+      rawImageUrl &&
+      (rawImageUrl.startsWith("https://") ||
+        rawImageUrl.startsWith("http://") ||
+        rawImageUrl.startsWith("/mock-storage/"))
+        ? rawImageUrl
+        : null;
+    if (body.imageUrl && !imageUrl) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "آدرس تصویر نامعتبر است" },
+        { status: 400 }
+      );
+    }
     const projectDate = body.projectDate ? new Date(String(body.projectDate)) : null;
     if (projectDate && Number.isNaN(projectDate.getTime())) {
       return NextResponse.json(
