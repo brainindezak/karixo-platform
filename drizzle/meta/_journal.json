@@ -232,6 +232,13 @@
       "when": 1788100000000,
       "tag": "0032_specialist_capability_config",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1788200000000,
+      "tag": "0033_document_type_check_validate",
+      "breakpoints": true
     }
   ]
 }

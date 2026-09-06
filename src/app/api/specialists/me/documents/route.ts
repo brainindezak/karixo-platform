@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { verificationDocuments } from "@/db/schema";
 import { requireCallerUser } from "../../../_lib/slice";
-import { getSpecialistContext } from "../../../_lib/specialist";
+import { requireCapability } from "../../../_lib/capability";
 import { logActivity } from "../../../_lib/activity";
 import { resolveOwnedPrivateDocumentUrl } from "../../../_lib/files";
 import { ALLOWED_DOCUMENT_TYPES } from "@/db/service-requirements";
@@ -21,20 +21,23 @@ export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
 
-  if (auth.callerUser.user.role !== "specialist") {
-    return NextResponse.json(
-      { error: "FORBIDDEN", message: "این مسیر مخصوص متخصصین است" },
-      { status: 403 }
-    );
-  }
-
-  const ctx = await getSpecialistContext(auth.callerUser);
-  if (!ctx) {
-    return NextResponse.json(
-      { error: "NOT_FOUND", message: "پروفایل متخصص برای این حساب یافت نشد" },
-      { status: 404 }
-    );
-  }
+  // ── Central capability gate (F-2 remediation) ────────────────────────
+  // The gate is the OUTER authorization check and runs BEFORE the request
+  // body is parsed (defense in depth: an unauthorized caller cannot
+  // consume server resources to parse a malicious body). The gate reads
+  // only the SESSION and the database, so it does not need the body.
+  //
+  // The `documents` capability is baseline (enabled at registration), so
+  // the gate is functionally a no-op for legitimate specialists in the
+  // middle of verification. Its job is to refuse `ACCOUNT_BLOCKED`
+  // explicitly: a suspended account that still has a live session
+  // cookie cannot upload documents while suspended. The session cookie
+  // is independent of `users.suspendedAt`; `requireCallerUser` already
+  // re-checks suspension (returning 401), but the central gate is the
+  // single source of truth and is defense-in-depth on top.
+  const capGate = await requireCapability(auth.callerUser, "documents");
+  if (!capGate.ok) return capGate.res;
+  const profileId = capGate.specialistId;
 
   try {
     const body = await req.json();
@@ -65,7 +68,7 @@ export async function POST(req: NextRequest) {
     const [inserted] = await db
       .insert(verificationDocuments)
       .values({
-        specialistId: ctx.profile.id,
+        specialistId: profileId,
         documentType,
         fileUrl: privateUrl,
         status: "pending",

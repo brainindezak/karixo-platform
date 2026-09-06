@@ -29,6 +29,29 @@ export const SITEMAP_SPECIALIST_LIMIT = 50_000;
 /** Cap for global-search specialist rows (route limit is the real cap). */
 export const SEARCH_SPECIALIST_LIMIT = 50;
 
+/**
+ * Specialist IDs that must NEVER reach the public index or the prerender set.
+ *
+ * These are the well-known development test accounts (see `core/dev/testAccounts.ts`
+ * + `db/seed-db.ts`): their `firstName/lastName` are placeholders like
+ * "متخصص تاییدشده - تست" and the profile is intended for local login testing,
+ * not for organic search. Hard-excluding them by ID prefix is the only
+ * reliable gate — the public-eligibility predicate alone passes them because
+ * they intentionally have a 4.8 rating, 240 jobs, etc.
+ *
+ * Production safety: even if a future migration or a misconfigured seed
+ * accidentally promotes a test account, this prefix check keeps it out of
+ * every public surface.
+ */
+export const DEV_TEST_SPECIALIST_ID_PREFIX = "spc_";
+export const DEV_TEST_SPECIALIST_ID_SUFFIXES = ["_dev"] as const;
+
+export function isDevTestSpecialist(id: string | null | undefined): boolean {
+  if (!id) return false;
+  if (!id.startsWith(DEV_TEST_SPECIALIST_ID_PREFIX)) return false;
+  return DEV_TEST_SPECIALIST_ID_SUFFIXES.some((s) => id.endsWith(s));
+}
+
 export interface SpecialistSearchRow {
   id: string;
   userId: string;
@@ -174,6 +197,10 @@ export async function searchSpecialistsDb(opts: {
 
 /**
  * Sitemap specialist list: verified + active only, bounded (sitemap size cap).
+ * Dev / test accounts (matching `isDevTestSpecialist()`) are excluded so a
+ * misconfigured seed can never leak placeholder-named accounts to the
+ * public sitemap.
+ *
  * Ordered newest-first for stable builds; `updatedAt`/`createdAt` are exposed
  * for `lastModified`.
  */
@@ -187,7 +214,14 @@ export async function getSitemapSpecialists(opts?: {
     .innerJoin(users, eq(specialistProfiles.userId, users.id))
     .leftJoin(provinces, eq(specialistProfiles.provinceId, provinces.id))
     .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
-    .where(and(...PUBLIC_SPECIALIST_CONDITIONS))
+    .where(
+      and(
+        ...PUBLIC_SPECIALIST_CONDITIONS,
+        // Exclude development test accounts by ID suffix. SQL-level filter
+        // so the limit can't be eaten by dev rows before filtering.
+        sql`${specialistProfiles.id} not like ${`${DEV_TEST_SPECIALIST_ID_PREFIX}%${DEV_TEST_SPECIALIST_ID_SUFFIXES[0]}`}`
+      )
+    )
     .orderBy(desc(specialistProfiles.updatedAt), desc(specialistProfiles.createdAt))
     .limit(limit);
   return rows.map(toRow);
@@ -222,11 +256,16 @@ export async function getSpecialistByIdDb(id: string): Promise<SpecialistSearchR
  * thin/empty profiles never enter the index. Uses the SAME public predicate as
  * every other public surface — one source of truth.
  *
+ * Dev / test accounts (IDs matching `isDevTestSpecialist()`) are NEVER
+ * indexable regardless of their other fields, so a misconfigured seed can
+ * never leak "متخصص تاییدشده - تست" into the public search index.
+ *
  * NOTE: `getSpecialistByIdDb` deliberately still returns ANY row (so a 404 vs a
  * real-but-noindex page can be distinguished); indexability is decided here.
  */
 export function isSpecialistIndexable(s: SpecialistSearchRow | null): boolean {
   if (!s) return false;
+  if (isDevTestSpecialist(s.id)) return false;
   const publiclyEligible =
     isIdentityApproved(s.verificationStatus) && s.isAvailable === true;
   const hasBio = (s.bio ?? "").trim().length >= 30;

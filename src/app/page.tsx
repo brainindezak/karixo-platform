@@ -9,13 +9,13 @@ export const metadata: Metadata = {
   description:
     "کاریکسو بازار آنلاین خدمات در ایران — سفارش خدمات ساختمانی، تاسیسات، نظافت، خودرو، دیجیتال، زیبایی، آموزش و حقوقی با قرارداد شفاف، پرداخت قابل پیگیری و متخصصان احراز هویت شده در ۳۱ استان کشور.",
   alternates: {
-    canonical: baseUrl,
+    canonical: `${baseUrl}/`,
   },
   openGraph: {
     title: "کاریکسو | بازار آنلاین خدمات و ارتباط با متخصصین در ایران",
     description:
       "سفارش آنلاین انواع خدمات تخصصی با پرداخت محافظت‌شده، پیگیری شفاف معامله و متخصصین تایید شده در سراسر ایران",
-    url: baseUrl,
+    url: `${baseUrl}/`,
     type: "website",
     siteName: "کاریکسو",
     locale: "fa_IR",
@@ -44,7 +44,7 @@ const breadcrumbJsonLd = {
       "@type": "ListItem",
       position: 1,
       name: "خانه",
-      item: baseUrl,
+      item: `${baseUrl}/`,
     },
   ],
 };
@@ -53,8 +53,8 @@ const categoriesJsonLd = {
   "@context": "https://schema.org",
   "@type": "ItemList",
   name: "دسته‌بندی‌های خدمات کاریکسو",
-  description: "لیست ۲۵ دسته‌بندی جامع خدمات فعال در سراسر ایران",
-  itemListElement: CATEGORIES.slice(0, 10).map((cat, index) => ({
+  description: `لیست ${CATEGORIES.length.toLocaleString("fa-IR")} دسته‌بندی جامع خدمات فعال در سراسر ایران`,
+  itemListElement: CATEGORIES.map((cat, index) => ({
     "@type": "ListItem",
     position: index + 1,
     name: cat.name,

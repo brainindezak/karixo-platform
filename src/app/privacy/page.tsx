@@ -8,7 +8,7 @@ import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export const metadata: Metadata = {
-  title: "حریم خصوصی | کاریکسو",
+  title: { absolute: "حریم خصوصی کاریکسو" },
   description: "سیاست حریم خصوصی کاریکسو — چه داده‌هایی جمع‌آوری می‌شود، چگونه استفاده می‌شود و حقوق شما به‌عنوان کاربر.",
   alternates: { canonical: `${baseUrl}/privacy` },
   openGraph: {

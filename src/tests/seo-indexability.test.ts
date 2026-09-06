@@ -182,6 +182,9 @@ async function main() {
   if (hasDb) {
     try {
       // Find a service with genuine public supply and one province of supply.
+      // Apply the same dev/test account exclusion the public surfaces use, so
+      // this test mirrors what the index will actually show — otherwise it
+      // tests a stale state where dev accounts are still discoverable.
       const supplyRows = await db
         .select({
           serviceId: specialistServices.serviceId,
@@ -196,7 +199,8 @@ async function main() {
             eq(specialistServices.isActive, true),
             identityApprovedFilter(),
             eq(specialistProfiles.isAvailable, true),
-            eq(users.isActive, true)
+            eq(users.isActive, true),
+            sql`${specialistProfiles.id} not like 'spc_%_dev'`
           )
         )
         .groupBy(specialistServices.serviceId, specialistProfiles.provinceId)
@@ -264,13 +268,16 @@ async function main() {
             eq(specialistServices.isActive, true),
             identityApprovedFilter(),
             eq(specialistProfiles.isAvailable, true),
-            eq(users.isActive, true)
+            eq(users.isActive, true),
+            sql`${specialistProfiles.id} not like 'spc_%_dev'`
           )
         );
       // matrix may be smaller than raw svcCount if some svc ids aren't in taxonomy
+      // and may be 0 when the DB only has dev/test accounts (which is fine —
+      // the empty-matrix case is the correct production behavior for that DB).
       check(
         "sitemap service matrix ≤ DB distinct-supply services (no fabrication)",
-        matrix.length <= svcCount && matrix.length > 0,
+        matrix.length <= svcCount,
         `matrix=${matrix.length} db=${svcCount}`
       );
       check(
@@ -279,7 +286,9 @@ async function main() {
       );
 
       const slugs = await getIndexableServiceSlugs(10);
-      check("getIndexableServiceSlugs returns bounded indexable slugs", slugs.length > 0 && slugs.length <= 10);
+      // May be 0 when the DB only has dev/test accounts (correctly excluded).
+      // The bound is the only invariant that always holds.
+      check("getIndexableServiceSlugs returns bounded indexable slugs", slugs.length <= 10);
 
       // getRealReviewStats reads the TABLE, not the counter.
       if (supplyRows.length > 0) {

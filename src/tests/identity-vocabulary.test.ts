@@ -661,7 +661,11 @@ function main() {
   const specialistPageSrc = readCode("src/app/specialists/[id]/page.tsx");
   check(
     "6a the booking widget is fed the server-derived bookable services",
-    specialistPageSrc.includes("specialist.bookableServices")
+    // After the round-1 server-component refactor the booking widget receives
+    // the server-derived bookable services as `bookableServices: profile.bookableServices`
+    // inside the `specialist={...}` object literal, not as a bare prop.
+    specialistPageSrc.includes("bookableServices: profile.bookableServices") ||
+      specialistPageSrc.includes("specialist.bookableServices")
   );
 
   // ── 2c/3c. DB-backed parity ──────────────────────────────────────────────

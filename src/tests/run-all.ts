@@ -53,6 +53,7 @@ const suites = [
   { name: "44. Central Dashboard & Capability Presentation (one engine keyed by capability / three render modes / locked is never a redirect / client never decides / flag-gated rollout)", file: "src/tests/capability-presentation.test.ts" },
   { name: "45. Capability Presentation Render (resolver → serializer → real components → DOM / three modes verified per capability / inert locked bodies / no PII rendered / hostile states)", file: "src/tests/capability-render.test.ts" },
   { name: "46. Phase 4 — Service Workflows, Per-Service Pricing & Resumable Onboarding (price_override validated once and reject-never-clamp / workflow facts derived not restated / grouping fails closed / onboarding is UX-only / nav is a ladder)", file: "src/tests/phase4-workflows.test.ts" },
+  { name: "47. SEO Surface (robots disallow / sitemap structure / 404 noindex / private layouts noindex / canonical absolute / OG / JSON-LD / server-rendered profile / dynamic OG images)", file: "src/tests/seo-surface.test.ts" },
 ];
 
 console.log("\n=======================================================");

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export const metadata: Metadata = {
-  title: "تماس با ما | کاریکسو",
+  title: { absolute: "تماس با کاریکسو" },
   description: "با تیم پشتیبانی کاریکسو تماس بگیرید — ایمیل support@karixo.ir، پشتیبانی شنبه تا پنجشنبه ۹ تا ۱۸.",
   alternates: { canonical: `${baseUrl}/contact` },
   openGraph: {

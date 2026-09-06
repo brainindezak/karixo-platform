@@ -60,9 +60,16 @@ export async function generateMetadata({
       type: "website",
       siteName: "کاریکسو",
       locale: "fa_IR",
-      images: [{ url: "/brand/logo/icon-512x512.png", width: 512, height: 512, alt: `${specialty.name} ${prov.name}` }],
+      // og:image is intentionally NOT set here so Next.js auto-resolves to
+      // the dynamic `opengraph-image.tsx` route for this page (a per-service
+      // 1200×630 PNG with the actual service + province name on it).
     },
-    twitter: { card: "summary_large_image", title, description, images: ["/brand/logo/icon-512x512.png"] },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      // Twitter also falls back to the dynamic opengraph-image.tsx render.
+    },
     // GATE: index only when this EXACT province has genuine supply.
     robots: data.locationIndexable
       ? { index: true, follow: true }

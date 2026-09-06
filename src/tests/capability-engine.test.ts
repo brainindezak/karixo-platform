@@ -757,6 +757,17 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
     "src/app/api/specialists/me/booking-settings/route.ts": "calendar",
     "src/app/api/bookings/[id]/route.ts": "jobs",
     "src/app/api/workflows/request-transition/route.ts": "jobs",
+    // F-1 (P2): offers POST must route through the central guard, with the
+    // per-service `checkServiceEligibility` kept as an INNER target-specific
+    // gate (the resolver answers "any claimed service OK" while the route
+    // answers "THIS request's service OK" — they can disagree).
+    "src/app/api/offers/route.ts": "offers",
+    // F-2 (P2): documents POST must route through the central guard so a
+    // suspended account with a live session cookie is refused (the gate is
+    // a defense-in-depth 403 ACCOUNT_BLOCKED on top of requireCallerUser's
+    // 401; `documents` is baseline so the gate is a no-op for legitimate
+    // verification flow).
+    "src/app/api/specialists/me/documents/route.ts": "documents",
   };
   const missingGates: string[] = [];
   for (const [file, capability] of Object.entries(GATED)) {

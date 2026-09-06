@@ -29,7 +29,8 @@ export function serviceLocationTitle(s: FlatSpecialty, provinceName: string): st
   return `${s.name} در ${provinceName} | متخصص تأیید‌شده کاریکسو`;
 }
 export function serviceCityTitle(s: FlatSpecialty, cityName: string): string {
-  return `${s.name} ${cityName} | بهترین متخصص تأیید‌شده کاریکسو`;
+  // Natural Persian location phrasing: «سرویس X در شهر Y», not «سرویس X شهر Y».
+  return `${s.name} در ${cityName} | بهترین متخصص تأیید‌شده کاریکسو`;
 }
 
 // ── META DESCRIPTIONS (≤ ~160 chars, unique, truthful) ───────────────────────

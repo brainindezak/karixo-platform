@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { paymentMethods } from "@/db/schema";
 import { requireCallerUser } from "../../_lib/slice";
@@ -71,10 +71,16 @@ export async function POST(req: NextRequest) {
 
     const panHash = await sha256Hex(cardNumber);
 
+    // FORENSIC FIX (audit round 3): the previous duplicate check was scoped
+    // to the entire `payment_methods` table, so user B adding a card that
+    // user A had already saved would return 409 (revealing "this PAN is in
+    // our system") and could not be added — even though the DB unique index
+    // is `(userId, panHash)` and would have accepted it. Scope the check to
+    // the caller's own cards, matching the unique index.
     const [existing] = await db
       .select({ id: paymentMethods.id })
       .from(paymentMethods)
-      .where(eq(paymentMethods.panHash, panHash))
+      .where(and(eq(paymentMethods.userId, auth.callerUser.user.id), eq(paymentMethods.panHash, panHash)))
       .limit(1);
     if (existing) {
       return NextResponse.json(

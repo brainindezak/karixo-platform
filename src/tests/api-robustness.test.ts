@@ -203,6 +203,204 @@ async function main() {
   });
   check("no unguarded uuid lookup left in the API surface", suspicious.length === 0, suspicious);
 
+  // ── 6. Offers/cancel: status-guard in the UPDATE (CAS, race-safe) ───────
+  // The original route read the offer, checked the status in JS, then ran
+  // an UPDATE with no status predicate. A concurrent accept (which locks
+  // the row with SELECT...FOR UPDATE) could race ahead and the cancel
+  // would silently overwrite an "accepted" offer to "withdrawn". The
+  // fix constrains the UPDATE WHERE clause to status = "pending" so the
+  // state transition is enforced in SQL even if the JS check is bypassed
+  // by a race.
+  const cancelRoute = readFileSync(
+    join(process.cwd(), "src/app/api/offers/[id]/cancel/route.ts"),
+    "utf8"
+  );
+  check(
+    "offers/cancel constrains the UPDATE to status = pending (compare-and-swap)",
+    /eq\(offers\.status,\s*"pending"\)/.test(cancelRoute)
+  );
+  check(
+    "offers/cancel also pins the specialist in the WHERE clause (ownership in SQL)",
+    /eq\(offers\.specialistId,\s*profile\.id\)/.test(cancelRoute)
+  );
+  check(
+    "offers/cancel still returns a 409 when the row was no longer pending",
+    /OFFER_LOCKED/.test(cancelRoute)
+  );
+
+  // ── 7. Offers/accept: conversation participants are the two parties ─────
+  // The original code built participantIds as
+  //   [request.userId, auth.callerUser.user.id]
+  // which, when a staff member accepts on behalf of a customer, included
+  // the staff's user id and NOT the specialist's. The specialist then
+  // could not be authorised for realtime updates on the conversation.
+  // The fix looks up the specialist's user id from the offer's
+  // specialistId and includes both parties explicitly.
+  const acceptRoute = readFileSync(
+    join(process.cwd(), "src/app/api/offers/[id]/accept/route.ts"),
+    "utf8"
+  );
+  check(
+    "offers/accept resolves the specialist's user id for the conversation",
+    /specialistProfiles\.userId/.test(acceptRoute) &&
+      /convParticipants/.test(acceptRoute)
+  );
+  check(
+    "offers/accept no longer puts the caller into participantIds (only the two parties)",
+    !/participantIds:\s*\[request\.userId,\s*auth\.callerUser\.user\.id\]/.test(acceptRoute)
+  );
+
+  // ── 8. Requests/offers ids: timestamp + random-bytes (collision-safe) ──
+  // The original ids were `req_${Date.now()}` and `off_${Date.now()}`,
+  // which collide for two concurrent inserts in the same millisecond
+  // (e.g. a double-click or scripted submission). The session-manager
+  // convention is timestamp + 4 bytes of hex randomness; we adopt it
+  // here so primary-key uniqueness is effectively impossible to violate.
+  const requestsRoute2 = readFileSync(
+    join(process.cwd(), "src/app/api/requests/route.ts"),
+    "utf8"
+  );
+  const offersRoute2 = readFileSync(
+    join(process.cwd(), "src/app/api/offers/route.ts"),
+    "utf8"
+  );
+  check(
+    "requests POST appends random bytes to the timestamp id (no same-ms collision)",
+    /req_\$\{Date\.now\(\)\}_\$\{randomBytes\(4\)\.toString\("hex"\)\}/.test(requestsRoute2)
+  );
+  check(
+    "offers POST appends random bytes to the timestamp id (no same-ms collision)",
+    /off_\$\{Date\.now\(\)\}_\$\{randomBytes\(4\)\.toString\("hex"\)\}/.test(offersRoute2)
+  );
+  check(
+    "neither route regresses to a pure-timestamp id",
+    !/id:\s*`req_\$\{Date\.now\(\)\}`/.test(requestsRoute2) &&
+      !/id:\s*`off_\$\{Date\.now\(\)\}`/.test(offersRoute2)
+  );
+
+  // ── 9. Portfolio imageUrl: scheme allowlist (stored XSS guard) ──────────
+  // The original portfolio route stored any string as imageUrl, including
+  // `javascript:...` URIs that are an XSS vector if the value is ever
+  // rendered as an anchor href. We adopt the same scheme allowlist as
+  // the profile endpoint (https / http / /mock-storage) so the URL is
+  // only used as a real resource reference.
+  const portfolioRoute = readFileSync(
+    join(process.cwd(), "src/app/api/specialists/me/portfolio/route.ts"),
+    "utf8"
+  );
+  check(
+    "portfolio imageUrl is constrained to safe schemes",
+    /https:\\\/\\\/\\\/"/.test(portfolioRoute) ||
+      /https:\/\//.test(portfolioRoute)
+  );
+  check(
+    "portfolio imageUrl is rejected (not silently dropped) when unsafe",
+    /body\.imageUrl && !imageUrl/.test(portfolioRoute)
+  );
+
+  // ── 10. Payment-method duplicate check is scoped to the caller (round 3) ─
+  // The previous app-level check was `where panHash = $1` across the entire
+  // table, so user B adding a card that user A had already saved received
+  // 409 (and a "this PAN is in our system" oracle), even though the DB
+  // unique index is `(userId, panHash)` and would have accepted it.
+  const paymentMethodsRoute = readFileSync(
+    join(process.cwd(), "src/app/api/users/payment-methods/route.ts"),
+    "utf8"
+  );
+  check(
+    "payment-methods POST scopes the duplicate check to the caller's own cards",
+    /eq\(paymentMethods\.userId,\s*auth\.callerUser\.user\.id\)/.test(paymentMethodsRoute) &&
+      /eq\(paymentMethods\.panHash,\s*panHash\)/.test(paymentMethodsRoute)
+  );
+  check(
+    "payment-methods POST no longer queries the whole table for a duplicate PAN",
+    !/from\(paymentMethods\)\s*\.where\(\s*eq\(paymentMethods\.panHash,\s*panHash\)\s*\)\s*\.limit/.test(
+      paymentMethodsRoute
+    )
+  );
+
+  // ── 11. Payment id is timestamp + random bytes (round 3) ───────────────
+  // A pure `pay_${Date.now()}` id can collide for two same-millisecond
+  // payment creations. The DB unique constraint is on `idempotencyKey`
+  // (per request) and `gatewayRef`, so a primary-key collision surfaced
+  // as a 500 with no actionable client message. Adopt the repo's
+  // established convention.
+  const paymentsLib = readFileSync(
+    join(process.cwd(), "src/app/api/_lib/payments.ts"),
+    "utf8"
+  );
+  check(
+    "payments.ts uses timestamp + random bytes for the payment id",
+    /pay_\$\{Date\.now\(\)\}_\$\{randomBytes\(4\)\.toString\("hex"\)\}/.test(paymentsLib)
+  );
+  check(
+    "payments.ts no longer ships a pure-timestamp payment id",
+    !/id:\s*`pay_\$\{Date\.now\(\)\}`/.test(paymentsLib)
+  );
+
+  // ── 12. agent/support now requires authentication (round 3) ────────────
+  // Previously a public endpoint driving the real OpenAI/Groq client.
+  // 15/min per IP × 100 IPs = 90k billable AI calls per minute.
+  const agentSupportRoute = readFileSync(
+    join(process.cwd(), "src/app/api/agent/support/route.ts"),
+    "utf8"
+  );
+  check(
+    "agent/support now uses requireCallerUser (was a public AI billable endpoint)",
+    /requireCallerUser\(req\)/.test(agentSupportRoute) &&
+      !/getCaller\(req\)/.test(agentSupportRoute)
+  );
+
+  // ── 13. agent/matchmake is ownership-scoped + rate-limited (round 3) ───
+  // matchmakeRequest inserts a notifications row per matched candidate.
+  // The previous endpoint had no ownership check and no rate limit, so any
+  // signed-in user could spam matchmake on random requestIds to flood
+  // specialists with notifications.
+  const agentMatchmakeRoute = readFileSync(
+    join(process.cwd(), "src/app/api/agent/matchmake/route.ts"),
+    "utf8"
+  );
+  check(
+    "agent/matchmake enforces ownership or staff before running matchmake",
+    /request.userId/.test(agentMatchmakeRoute) || /row\.userId/.test(agentMatchmakeRoute)
+  );
+  check(
+    "agent/matchmake applies the per-user agent:matchmake rate limit",
+    /enforceRateLimit\([\s\S]*?agent:matchmake/.test(agentMatchmakeRoute)
+  );
+
+  // ── 14. feature-flags GET is staff-gated (round 3) ─────────────────────
+  // The previous GET was unauthenticated, leaking the flag registry and
+  // any DB-side overrides to every signed-in user.
+  const featureFlagsRoute = readFileSync(
+    join(process.cwd(), "src/app/api/feature-flags/route.ts"),
+    "utf8"
+  );
+  check(
+    "feature-flags GET now requires staff (system.features.manage)",
+    /requireStaffAccess\(req,\s*"system\.features\.manage"\)/.test(featureFlagsRoute)
+  );
+
+  // ── 15. workflows/request-transition is CAS + audited (round 3) ──────
+  // The previous UPDATE had no `where status = $1` predicate, so two
+  // concurrent transitions could both pass the in-JS state check and both
+  // write last-write-wins. The transition was also unlogged, leaving
+  // admin actions on a financial workflow invisible.
+  const workflowRoute = readFileSync(
+    join(process.cwd(), "src/app/api/workflows/request-transition/route.ts"),
+    "utf8"
+  );
+  check(
+    "request-transition UPDATE is a compare-and-swap on (id, status)",
+    /where\(and\(eq\(requests\.id,\s*reqId\),\s*eq\(requests\.status,\s*currentStatus\)\)\)/.test(
+      workflowRoute
+    )
+  );
+  check(
+    "request-transition writes an audit log on every transition",
+    /logActivity\(\{[\s\S]*?request_transition_/.test(workflowRoute)
+  );
+
   console.log("==================================================");
   console.log(`📊 نتایج پایداری API: ${passed} موفق، ${failed} ناموفق از ${passed + failed} تست`);
   process.exit(failed > 0 ? 1 : 0);

@@ -49,9 +49,14 @@ export async function generateMetadata({
       type: "website",
       siteName: "کاریکسو",
       locale: "fa_IR",
-      images: [{ url: "/brand/logo/icon-512x512.png", width: 512, height: 512, alt: specialty.name }],
+      // og:image intentionally NOT set — Next.js resolves to the dynamic
+      // `opengraph-image.tsx` render for this exact service slug.
     },
-    twitter: { card: "summary_large_image", title, description, images: ["/brand/logo/icon-512x512.png"] },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+    },
     robots: index
       ? { index: true, follow: true }
       : { index: false, follow: true },

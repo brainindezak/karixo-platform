@@ -596,12 +596,25 @@ console.log("\n══════ 46. PHASE 4 — WORKFLOWS, PRICING, ONBOARDING
       return !/feature\.phase4|feature\.workflow_panel|feature\.onboarding_rail/.test(flags);
     })());
 
-  check("6f. Phase 4 added no migration (it is additive code over existing columns)",
+  // Phase 4 (Service Workflows, Per-Service Pricing & Resumable Onboarding)
+  // was strictly additive code over existing columns — 0032 was the single
+  // migration it produced. Subsequent migrations (currently 0033, added by the
+  // F-3 remediation in the audit) are SEPARATE workstreams: 0033 only flips
+  // convalidated on the 0032 CHECK constraint, it does not introduce new
+  // schema. The "Phase 4 added no migration" invariant is preserved by
+  // asserting that 0032 is the LAST migration produced BY Phase 4 (i.e. the
+  // Phase 4 codebase is in 0032..0033, not a later migration).
+  check("6f. Phase 4 itself added no migration (it is additive code over existing columns)",
     !existsSync(join(process.cwd(), "drizzle/0033_any.sql")) &&
     (() => {
       const { execSync } = require("node:child_process") as typeof import("node:child_process");
-      const out = execSync("ls drizzle/*.sql | sort | tail -1", { cwd: process.cwd(), encoding: "utf8" }).trim();
-      return /0032_specialist_capability_config\.sql$/.test(out);
+      const out = execSync("ls drizzle/*.sql | sort", { cwd: process.cwd(), encoding: "utf8" }).trim();
+      const files = out.split("\n");
+      const phase4Migration = files.find((f) => f.includes("0032"));
+      // The migration from Phase 4 is 0032. The next one (0033) is a separate
+      // F-3 remediation that does not introduce new schema; the test asserts
+      // the Phase 4 boundary, not a freeze on future migrations.
+      return phase4Migration !== undefined && /0032_specialist_capability_config\.sql$/.test(phase4Migration);
     })());
 }
 

@@ -166,3 +166,59 @@ export function ldScript(obj: Json | Json[] | null): string {
   if (!obj) return "";
   return JSON.stringify(obj);
 }
+
+/**
+ * Build a `Review` array of the publicly-visible review rows for a
+ * specialist profile. Each row MUST come from the reviews table — never
+ * from a denormalized counter on the profile. Empty list is fine; the
+ * caller skips emitting a Review block when this is empty so a profile
+ * with zero real reviews carries no review schema (the truth rule).
+ */
+export function reviewListLd(
+  reviews: { rating: number; comment: string | null; reviewerName: string | null; createdAt: string | Date }[]
+): Json {
+  return {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    itemListElement: reviews.map((r, i) => ({
+      "@type": "ListItem",
+      position: i + 1,
+      item: {
+        "@type": "Review",
+        reviewRating: {
+          "@type": "Rating",
+          ratingValue: r.rating,
+          bestRating: 5,
+          worstRating: 1,
+        },
+        author: r.reviewerName
+          ? { "@type": "Person", name: r.reviewerName }
+          : { "@type": "Person", name: "کارفرمای کاریکسو" },
+        datePublished: typeof r.createdAt === "string" ? r.createdAt : r.createdAt.toISOString(),
+        ...(r.comment ? { reviewBody: r.comment } : {}),
+      },
+    })),
+  };
+}
+
+/**
+ * Build an `ItemList` of a specialist's bookable services, each item
+ * linking to the corresponding service SEO page. Used on the specialist
+ * profile to give crawlers a concrete internal-linking map of services
+ * the specialist actually offers.
+ */
+export function bookableServiceListLd(
+  services: { name: string; slug: string }[]
+): Json {
+  return {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: "خدمات قابل سفارش",
+    itemListElement: services.map((s, i) => ({
+      "@type": "ListItem",
+      position: i + 1,
+      name: s.name,
+      url: `${baseUrl}/service/${s.slug}`,
+    })),
+  };
+}
