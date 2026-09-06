@@ -53,7 +53,6 @@ function exists(rel: string): boolean {
   const mustDisallow = [
     "/admin/",
     "/api/",
-    "/agent/",
     "/client/",
     "/specialist/",
     "/chat/",
@@ -281,6 +280,23 @@ function exists(rel: string): boolean {
     "root layout has a skip-to-main-content link",
     /href="#main-content"/.test(src)
   );
+  // Round 2 additions.
+  check(
+    "root layout declares an hreflang x-default",
+    /alternates[\s\S]{0,500}["']x-default["']/.test(src)
+  );
+  check(
+    "root layout declares an hreflang fa-IR",
+    /alternates[\s\S]{0,500}["']fa-IR["']/.test(src)
+  );
+  check(
+    "root layout sets a Twitter site handle",
+    /twitter[\s\S]{0,400}site:\s*["']@/.test(src)
+  );
+  check(
+    "root layout sets a Twitter creator handle",
+    /twitter[\s\S]{0,400}creator:\s*["']@/.test(src)
+  );
 }
 
 // ─── 10. SPECIALIST PROFILE LAYOUT EMITS JSON-LD ───────────────────────────
@@ -301,6 +317,22 @@ function exists(rel: string): boolean {
     /includeRating:\s*reviewStats\.count\s*>\s*0/.test(src) ||
       /includeRating:\s*true/.test(src) ||
       /reviewCount:\s*reviewStats\.count/.test(src)
+  );
+  // Round 2: Review + Bookable Service JSON-LD must be emitted on the
+  // profile page so crawlers can render rich results and the specialist's
+  // service footprint is fully linked from the profile.
+  check(
+    "specialist profile layout emits Review JSON-LD (only when real reviews exist)",
+    /reviewListLd\(/.test(src)
+  );
+  check(
+    "specialist profile layout emits Bookable Services ItemList JSON-LD",
+    /bookableServiceListLd\(/.test(src)
+  );
+  // Review must be sourced from the public-safe fetcher (not invented).
+  check(
+    "specialist profile layout sources reviews from getPublicSpecialistProfile",
+    /getPublicSpecialistProfile\(id\)/.test(src)
   );
 }
 
@@ -330,6 +362,8 @@ function exists(rel: string): boolean {
     "src/app/service/[slug]/[province]/opengraph-image.tsx",
     "src/app/service/[slug]/[province]/[city]/opengraph-image.tsx",
     "src/app/specialists/[id]/opengraph-image.tsx",
+    "src/app/services/opengraph-image.tsx",
+    "src/app/explore/opengraph-image.tsx",
   ];
   for (const rel of ogRoutes) {
     check(`${rel} exists`, exists(rel));

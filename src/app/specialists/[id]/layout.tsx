@@ -6,7 +6,13 @@ import {
   isSpecialistIndexable,
   getRealReviewStats,
 } from "@/services/search/specialistSearch";
-import { specialistLd, breadcrumbLd } from "@/services/seo/jsonLd";
+import {
+  specialistLd,
+  breadcrumbLd,
+  reviewListLd,
+  bookableServiceListLd,
+} from "@/services/seo/jsonLd";
+import { getPublicSpecialistProfile } from "@/services/search/specialistProfileData";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
@@ -75,7 +81,7 @@ export default async function SpecialistProfileLayout({
   const specialist = await getSpecialistByIdDb(id);
 
   const breadcrumbJsonLd = breadcrumbLd([
-    { name: "خانه", url: baseUrl },
+    { name: "خانه", url: `${baseUrl}/` },
     { name: "متخصصین", url: `${baseUrl}/specialists` },
     { name: specialist?.fullName || "پروفایل متخصص", url: `${baseUrl}/specialists/${id}` },
   ]);
@@ -99,6 +105,20 @@ export default async function SpecialistProfileLayout({
       })
     : [];
 
+  // Reviews + bookable services come from the same public-safe fetcher the
+  // server page uses — same source of truth, same truthfulness gate.
+  const fullProfile = emitProfileLd ? await getPublicSpecialistProfile(id) : null;
+  const reviewLd =
+    fullProfile && fullProfile.reviews.length > 0
+      ? reviewListLd(fullProfile.reviews)
+      : null;
+  const bookableLd =
+    fullProfile && fullProfile.bookableServices.length > 0
+      ? bookableServiceListLd(
+          fullProfile.bookableServices.map((s) => ({ name: s.name, slug: s.slug }))
+        )
+      : null;
+
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }} />
@@ -109,6 +129,12 @@ export default async function SpecialistProfileLayout({
           dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }}
         />
       ))}
+      {reviewLd && (
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(reviewLd) }} />
+      )}
+      {bookableLd && (
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(bookableLd) }} />
+      )}
       {children}
     </>
   );

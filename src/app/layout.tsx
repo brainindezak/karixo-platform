@@ -50,6 +50,14 @@ export const metadata: Metadata = {
   },
   alternates: {
     canonical: "/",
+    // KARIXO is fa-IR only today. Declare the canonical and an explicit
+    // x-default so search engines don't infer a multilingual site from
+    // the URL structure. Add a `languages: { "en-IR": ... }` entry here
+    // when the English landing page ships.
+    languages: {
+      "x-default": baseUrl,
+      "fa-IR": baseUrl,
+    },
   },
   icons: {
     icon: [
@@ -83,6 +91,7 @@ export const metadata: Metadata = {
     title: "کاریکسو | بازار آنلاین خدمات",
     description: "خدمات مورد نیاز خود را با اطمینان به متخصصین احراز شده کاریکسو بسپارید.",
     images: ["/brand/logo/icon-512x512.png"],
+    site: "@karixo_ir",
     creator: "@karixo_ir",
   },
   robots: {
