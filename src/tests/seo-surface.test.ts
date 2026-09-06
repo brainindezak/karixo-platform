@@ -364,6 +364,7 @@ function exists(rel: string): boolean {
     "src/app/specialists/[id]/opengraph-image.tsx",
     "src/app/services/opengraph-image.tsx",
     "src/app/explore/opengraph-image.tsx",
+    "src/app/specialists/opengraph-image.tsx",
   ];
   for (const rel of ogRoutes) {
     check(`${rel} exists`, exists(rel));
