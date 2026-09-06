@@ -5,6 +5,7 @@
 // Specialist payables are ledger-posted; KARIXO does not hold a custodial wallet.
 
 import { and, eq, inArray } from "drizzle-orm";
+import { randomBytes } from "crypto";
 import { db } from "@/db";
 import {
   payments,
@@ -219,7 +220,13 @@ async function persistPayment(
     };
   }
 
-  const id = `pay_${Date.now()}`;
+  // FORENSIC FIX (audit round 3): a pure `Date.now()` ID can collide for two
+  // concurrent payment creations in the same millisecond, and the DB-level
+  // unique constraint is on `idempotencyKey` (per request, not per call) and
+  // `gatewayRef` — a same-ms id collision would surface as a 500 with no
+  // actionable client message. Adopt the repo's established convention
+  // (timestamp + 4 random bytes hex) so the primary key is collision-free.
+  const id = `pay_${Date.now()}_${randomBytes(4).toString("hex")}`;
   try {
     const [payment] = await db
       .insert(payments)

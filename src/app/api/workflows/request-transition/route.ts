@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { requests, escrows } from "@/db/schema";
 import { analyticsService } from "@/core/services/analyticsService";
@@ -9,6 +9,19 @@ import { getSpecialistProfileForUser, requireCallerUser } from "../../_lib/slice
 import { requireCapability } from "../../_lib/capability";
 import { notificationService } from "@/services/notification/notification-service";
 import { getContractByRequest } from "@/services/finance/contract-service";
+import { logActivity } from "../../_lib/activity";
+
+// ─── KARIXO REQUEST TRANSITION (workflow service) ───────────────────────────
+// FORENSIC FIX (audit round 3):
+//   1. The previous handler did an unguarded `db.update(requests).set(...)`
+//      after a non-locking read, so two concurrent transitions could each
+//      pass the `request.status === currentStatus` check and both write —
+//      last-write-wins, with the loser's transition recorded as the new
+//      status even though the state machine validated a different one. The
+//      UPDATE is now a compare-and-swap against the validated status.
+//   2. No audit log was written. Admin-initiated transitions on a financial
+//      workflow are now logged (the activity log is the only place that
+//      remembers "admin X changed request Y from state A to state B").
 
 export async function POST(req: NextRequest) {
   try {
@@ -146,7 +159,38 @@ export async function POST(req: NextRequest) {
       updateData.completedAt = now;
     }
 
-    await db.update(requests).set(updateData).where(eq(requests.id, reqId));
+    // Compare-and-swap: only the request whose status still matches the
+    // status we validated is updated. If a concurrent transition won the
+    // race, we report 409 instead of silently applying a transition from
+    // stale state.
+    const [updatedRow] = await db
+      .update(requests)
+      .set(updateData)
+      .where(and(eq(requests.id, reqId), eq(requests.status, currentStatus)))
+      .returning({ id: requests.id, status: requests.status });
+    if (!updatedRow) {
+      return NextResponse.json(
+        { error: "STATE_CONFLICT", message: "وضعیت درخواست همزمان تغییر کرده است؛ دوباره تلاش کنید" },
+        { status: 409 }
+      );
+    }
+
+    // Audit log — every transition is recorded with actor + before/after.
+    // Admin and staff transitions on a financial workflow were previously
+    // invisible, which is the exact audit gap this row closes.
+    await logActivity({
+      userId: auth.callerUser.user.id,
+      action: `request_transition_${action}`,
+      entityType: "request",
+      entityId: reqId,
+      metadata: {
+        fromStatus: currentStatus,
+        toStatus: result.nextStatus,
+        completionNote: action === "complete_service" ? completionNote : undefined,
+        evidenceCount: action === "complete_service" ? completionEvidence.length : 0,
+        role: auth.callerUser.user.role,
+      },
+    });
 
     // ── Escrow state sync: when request moves to service_completed, move escrow to same ──
     // This keeps payment/escrow in sync with project lifecycle (held_in_escrow → service_completed)

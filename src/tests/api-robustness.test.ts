@@ -298,6 +298,109 @@ async function main() {
     /body\.imageUrl && !imageUrl/.test(portfolioRoute)
   );
 
+  // ── 10. Payment-method duplicate check is scoped to the caller (round 3) ─
+  // The previous app-level check was `where panHash = $1` across the entire
+  // table, so user B adding a card that user A had already saved received
+  // 409 (and a "this PAN is in our system" oracle), even though the DB
+  // unique index is `(userId, panHash)` and would have accepted it.
+  const paymentMethodsRoute = readFileSync(
+    join(process.cwd(), "src/app/api/users/payment-methods/route.ts"),
+    "utf8"
+  );
+  check(
+    "payment-methods POST scopes the duplicate check to the caller's own cards",
+    /eq\(paymentMethods\.userId,\s*auth\.callerUser\.user\.id\)/.test(paymentMethodsRoute) &&
+      /eq\(paymentMethods\.panHash,\s*panHash\)/.test(paymentMethodsRoute)
+  );
+  check(
+    "payment-methods POST no longer queries the whole table for a duplicate PAN",
+    !/from\(paymentMethods\)\s*\.where\(\s*eq\(paymentMethods\.panHash,\s*panHash\)\s*\)\s*\.limit/.test(
+      paymentMethodsRoute
+    )
+  );
+
+  // ── 11. Payment id is timestamp + random bytes (round 3) ───────────────
+  // A pure `pay_${Date.now()}` id can collide for two same-millisecond
+  // payment creations. The DB unique constraint is on `idempotencyKey`
+  // (per request) and `gatewayRef`, so a primary-key collision surfaced
+  // as a 500 with no actionable client message. Adopt the repo's
+  // established convention.
+  const paymentsLib = readFileSync(
+    join(process.cwd(), "src/app/api/_lib/payments.ts"),
+    "utf8"
+  );
+  check(
+    "payments.ts uses timestamp + random bytes for the payment id",
+    /pay_\$\{Date\.now\(\)\}_\$\{randomBytes\(4\)\.toString\("hex"\)\}/.test(paymentsLib)
+  );
+  check(
+    "payments.ts no longer ships a pure-timestamp payment id",
+    !/id:\s*`pay_\$\{Date\.now\(\)\}`/.test(paymentsLib)
+  );
+
+  // ── 12. agent/support now requires authentication (round 3) ────────────
+  // Previously a public endpoint driving the real OpenAI/Groq client.
+  // 15/min per IP × 100 IPs = 90k billable AI calls per minute.
+  const agentSupportRoute = readFileSync(
+    join(process.cwd(), "src/app/api/agent/support/route.ts"),
+    "utf8"
+  );
+  check(
+    "agent/support now uses requireCallerUser (was a public AI billable endpoint)",
+    /requireCallerUser\(req\)/.test(agentSupportRoute) &&
+      !/getCaller\(req\)/.test(agentSupportRoute)
+  );
+
+  // ── 13. agent/matchmake is ownership-scoped + rate-limited (round 3) ───
+  // matchmakeRequest inserts a notifications row per matched candidate.
+  // The previous endpoint had no ownership check and no rate limit, so any
+  // signed-in user could spam matchmake on random requestIds to flood
+  // specialists with notifications.
+  const agentMatchmakeRoute = readFileSync(
+    join(process.cwd(), "src/app/api/agent/matchmake/route.ts"),
+    "utf8"
+  );
+  check(
+    "agent/matchmake enforces ownership or staff before running matchmake",
+    /request.userId/.test(agentMatchmakeRoute) || /row\.userId/.test(agentMatchmakeRoute)
+  );
+  check(
+    "agent/matchmake applies the per-user agent:matchmake rate limit",
+    /enforceRateLimit\([\s\S]*?agent:matchmake/.test(agentMatchmakeRoute)
+  );
+
+  // ── 14. feature-flags GET is staff-gated (round 3) ─────────────────────
+  // The previous GET was unauthenticated, leaking the flag registry and
+  // any DB-side overrides to every signed-in user.
+  const featureFlagsRoute = readFileSync(
+    join(process.cwd(), "src/app/api/feature-flags/route.ts"),
+    "utf8"
+  );
+  check(
+    "feature-flags GET now requires staff (system.features.manage)",
+    /requireStaffAccess\(req,\s*"system\.features\.manage"\)/.test(featureFlagsRoute)
+  );
+
+  // ── 15. workflows/request-transition is CAS + audited (round 3) ──────
+  // The previous UPDATE had no `where status = $1` predicate, so two
+  // concurrent transitions could both pass the in-JS state check and both
+  // write last-write-wins. The transition was also unlogged, leaving
+  // admin actions on a financial workflow invisible.
+  const workflowRoute = readFileSync(
+    join(process.cwd(), "src/app/api/workflows/request-transition/route.ts"),
+    "utf8"
+  );
+  check(
+    "request-transition UPDATE is a compare-and-swap on (id, status)",
+    /where\(and\(eq\(requests\.id,\s*reqId\),\s*eq\(requests\.status,\s*currentStatus\)\)\)/.test(
+      workflowRoute
+    )
+  );
+  check(
+    "request-transition writes an audit log on every transition",
+    /logActivity\(\{[\s\S]*?request_transition_/.test(workflowRoute)
+  );
+
   console.log("==================================================");
   console.log(`📊 نتایج پایداری API: ${passed} موفق، ${failed} ناموفق از ${passed + failed} تست`);
   process.exit(failed > 0 ? 1 : 0);

@@ -185,6 +185,7 @@ export const RATE_LIMITS = {
   login: { max: 5, windowMs: 300_000 },
   agentSearch: { max: 20, windowMs: 60_000 },
   agentSupport: { max: 15, windowMs: 60_000 },
+  agentMatchmake: { max: 10, windowMs: 60_000 },
   paymentCreate: { max: 10, windowMs: 3_600_000 },
   paymentVerify: { max: 10, windowMs: 3_600_000 },
   refundRequest: { max: 5, windowMs: 3_600_000 },

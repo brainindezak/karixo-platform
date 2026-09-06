@@ -16,7 +16,13 @@ import { isValidFeatureFlagKey } from "@/core/config/feature-flags";
 // so src/app/admin/features/page.tsx keeps working; `data` items gained
 // `targetRoles` and `overridden` but keep every field it already read.
 
-export async function GET() {
+// FORENSIC FIX (audit round 3): the previous GET was unauthenticated, so any
+// signed-in user could read every flag (and any history of overrides). The
+// endpoint is now staff-gated; a public /api/feature-flags is not part of
+// the documented surface.
+export async function GET(req: NextRequest) {
+  const auth = await requireStaffAccess(req, "system.features.manage");
+  if (!auth.ok) return auth.res;
   try {
     const data = await listFeatureFlags();
     return NextResponse.json({ success: true, data });
