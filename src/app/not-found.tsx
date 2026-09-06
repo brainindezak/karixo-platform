@@ -1,6 +1,20 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft, Home, Layers, Search, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+
+// 404 must NEVER be indexed: an indexed 404 wastes crawl budget and creates
+// a poor SERP experience. Hard noindex, follow true so the rest of the site
+// remains discoverable from any link that pointed here.
+export const metadata: Metadata = {
+  title: { absolute: "صفحه یافت نشد | کاریکسو" },
+  robots: {
+    index: false,
+    follow: true,
+    noarchive: true,
+    nosnippet: true,
+  },
+};
 
 export default function NotFound() {
   return (
