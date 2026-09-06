@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export const metadata: Metadata = {
-  title: "سوالات متداول | کاریکسو",
+  title: { absolute: "سوالات متداول کاریکسو" },
   description: "پاسخ به رایج‌ترین سوالات درباره کاریکسو — ثبت درخواست، پرداخت محافظت‌شده، کمیسیون ۱۰٪، بازگشت وجه و ثبت‌نام متخصص",
   alternates: { canonical: `${baseUrl}/faq` },
   openGraph: {

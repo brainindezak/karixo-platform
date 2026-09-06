@@ -68,6 +68,12 @@ const PUBLIC_AND = and(
   eq(specialistProfiles.isAvailable, true)
 );
 
+// Dev / test account exclusion — same predicate as the public-eligibility
+// gate in services/search/specialistSearch.ts. A SQL-level filter so the
+// `LIMIT` cannot be eaten by dev rows before filtering. Public-facing service
+// pages must NEVER list placeholder-named accounts (`متخصص تاییدشده - تست`).
+const NO_DEV_TEST_ACCOUNTS = sql`${specialistProfiles.id} not like 'spc_%_dev'`;
+
 // ── Public specialist card shape for SEO pages (no private data) ─────────────
 export interface SeoSpecialistCard {
   id: string;
@@ -231,6 +237,7 @@ async function fetchServiceSpecialists(
     PUBLIC_AND,
     eq(specialistServices.serviceId, serviceId),
     eq(specialistServices.isActive, true),
+    NO_DEV_TEST_ACCOUNTS,
   ];
   if (opts?.provinceSlug) {
     conds.push(eq(specialistProfiles.provinceId, opts.provinceSlug));
@@ -275,7 +282,8 @@ async function fetchServiceLocationSupply(
       and(
         PUBLIC_AND,
         eq(specialistServices.serviceId, serviceId),
-        eq(specialistServices.isActive, true)
+        eq(specialistServices.isActive, true),
+        NO_DEV_TEST_ACCOUNTS
       )
     )
     .groupBy(provincesTable.slug, provincesTable.name)
@@ -294,6 +302,7 @@ async function fetchServiceCitySupply(
     PUBLIC_AND,
     eq(specialistServices.serviceId, serviceId),
     eq(specialistServices.isActive, true),
+    NO_DEV_TEST_ACCOUNTS,
   ];
   if (opts?.provinceSlug) {
     conds.push(eq(specialistProfiles.provinceId, opts.provinceSlug));
@@ -492,7 +501,13 @@ export async function getIndexableServiceMatrix(): Promise<SitemapServiceEntry[]
     .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
     .innerJoin(users, eq(users.id, specialistProfiles.userId))
     .leftJoin(provincesTable, eq(provincesTable.id, specialistProfiles.provinceId))
-    .where(and(PUBLIC_AND, eq(specialistServices.isActive, true)))
+    .where(
+      and(
+        PUBLIC_AND,
+        eq(specialistServices.isActive, true),
+        NO_DEV_TEST_ACCOUNTS
+      )
+    )
     .groupBy(specialistServices.serviceId, provincesTable.slug, specialistProfiles.cityId);
 
   interface Agg {

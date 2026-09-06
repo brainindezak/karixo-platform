@@ -57,13 +57,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       description,
       url,
       type: "profile",
-      images: [{ url: "/brand/logo/icon-512x512.png", width: 512, height: 512, alt: specialist.fullName }],
+      // og:image intentionally NOT set — Next.js auto-resolves to the
+      // dynamic `opengraph-image.tsx` route for this specialist profile.
     },
     twitter: {
       card: "summary_large_image",
       title,
       description,
-      images: ["/brand/logo/icon-512x512.png"],
     },
     // GATE: index only publicly-eligible, sufficiently complete profiles.
     robots: index ? { index: true, follow: true } : { index: false, follow: true },

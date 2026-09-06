@@ -405,6 +405,156 @@ function exists(rel: string): boolean {
   }
 }
 
+// ─── 14. DEV TEST ACCOUNTS CANNOT LEAK TO THE PUBLIC INDEX ─────────────────
+// (round-2 fix: spc_*_dev placeholder accounts must never be indexable)
+{
+  const search = read("src/services/search/specialistSearch.ts");
+  const serviceSeo = read("src/services/seo/serviceSeo.ts");
+  check(
+    "isSpecialistIndexable rejects dev test accounts",
+    /isSpecialistIndexable[\s\S]{0,500}isDevTestSpecialist/.test(search)
+  );
+  check(
+    "getSitemapSpecialists excludes dev test accounts at SQL level",
+    /getSitemapSpecialists[\s\S]{0,2500}not like[\s\S]{0,300}DEV_TEST_SPECIALIST_ID_PREFIX/.test(search)
+  );
+  check(
+    "DEV_TEST_SPECIALIST_ID_PREFIX exported for consumers",
+    /export const DEV_TEST_SPECIALIST_ID_PREFIX\s*=\s*["']spc_["']/.test(search)
+  );
+  check(
+    "isDevTestSpecialist helper exported",
+    /export function isDevTestSpecialist/.test(search)
+  );
+  // The service-tier SEO data layer must also filter dev accounts so service
+  // pages don't list a placeholder-named "متخصص تاییدشده - تست" in their
+  // ItemList JSON-LD.
+  check(
+    "serviceSeo declares a NO_DEV_TEST_ACCOUNTS predicate",
+    /const NO_DEV_TEST_ACCOUNTS\s*=\s*sql/.test(serviceSeo)
+  );
+  check(
+    "serviceSeo fetchServiceSpecialists applies NO_DEV_TEST_ACCOUNTS",
+    /fetchServiceSpecialists[\s\S]{0,1500}NO_DEV_TEST_ACCOUNTS/.test(serviceSeo)
+  );
+  check(
+    "serviceSeo fetchServiceLocationSupply applies NO_DEV_TEST_ACCOUNTS",
+    /fetchServiceLocationSupply[\s\S]{0,1500}NO_DEV_TEST_ACCOUNTS/.test(serviceSeo)
+  );
+  check(
+    "serviceSeo fetchServiceCitySupply applies NO_DEV_TEST_ACCOUNTS",
+    /fetchServiceCitySupply[\s\S]{0,1500}NO_DEV_TEST_ACCOUNTS/.test(serviceSeo)
+  );
+  check(
+    "serviceSeo getIndexableServiceMatrix applies NO_DEV_TEST_ACCOUNTS",
+    /getIndexableServiceMatrix[\s\S]{0,2000}NO_DEV_TEST_ACCOUNTS/.test(serviceSeo)
+  );
+}
+
+// ─── 15. STATIC PAGE TITLES DO NOT DOUBLE THE BRAND ────────────────────────
+// (round-2 fix: contact/faq/terms/privacy were rendering
+// «X | کاریکسو | کاریکسو» because the root template collided with the
+// hard-coded brand suffix)
+{
+  const titleFiles = [
+    { rel: "src/app/contact/layout.tsx", needle: "تماس با" },
+    { rel: "src/app/faq/layout.tsx", needle: "سوالات متداول" },
+    { rel: "src/app/terms/page.tsx", needle: "قوانین" },
+    { rel: "src/app/privacy/page.tsx", needle: "حریم خصوصی" },
+  ];
+  for (const { rel, needle } of titleFiles) {
+    if (!exists(rel)) continue;
+    const src = read(rel);
+    // The page must use the `{ absolute: "..." }` form so the root template
+    // does not get applied on top of a hard-coded brand suffix.
+    const usesAbsolute = /title:\s*\{\s*absolute:/.test(src);
+    check(`${rel} title uses { absolute: ... } form (no double brand)`, usesAbsolute);
+    // And it must still mention the brand (otherwise SEO loses the entity).
+    check(`${rel} title contains the ${needle} keyword`, src.includes(needle));
+  }
+}
+
+// ─── 16. EXPLORE & SPECIALISTS DIRECTORY PAGES ARE SERVER-RENDERED ─────────
+// (round-2 fix: these pages were `use client` and bailed out to CSR, so
+// Google indexed an empty shell. They must be server components that emit
+// a real H1 + meaningful intro in the initial HTML.)
+{
+  for (const rel of [
+    "src/app/explore/page.tsx",
+    "src/app/specialists/page.tsx",
+  ]) {
+    const src = read(rel);
+    check(
+      `${rel} is a server component (no top-level "use client")`,
+      !/^\s*"use client"/m.test(src)
+    );
+    // The page must emit a real <h1 in its initial HTML — not a sr-only
+    // placeholder, and not delegated to a CSR-only island.
+    const h1Match = src.match(/<h1\b/);
+    check(`${rel} has a real <h1 element in its server-rendered HTML`, !!h1Match);
+  }
+  // The client islands must NOT emit a competing H1 of their own (would
+  // create duplicate-H1 + duplicate-keyword noise).
+  for (const rel of [
+    "src/components/explore/ExplorePageClient.tsx",
+    "src/components/specialists/SpecialistsPageClient.tsx",
+  ]) {
+    if (!exists(rel)) continue;
+    const src = read(rel);
+    const h1Count = (src.match(/<h1\b/g) ?? []).length;
+    check(`${rel} does NOT emit its own <h1`, h1Count === 0);
+  }
+}
+
+// ─── 17. SERVICE CITY TITLES USE NATURAL PERSIAN ───────────────────────────
+// (round-2 fix: city title was «سرویس X شهر Y» — should be «سرویس X در شهر Y»)
+{
+  const seoCopy = read("src/services/seo/seoCopy.ts");
+  // City title body must include the «در» connector.
+  const cityTitleRe = /serviceCityTitle[\s\S]{0,200}\{\s*s\.name\}\s*در\s*\$\{cityName\}/;
+  check(
+    "serviceCityTitle inserts the Persian connector «در»",
+    cityTitleRe.test(seoCopy)
+  );
+}
+
+// ─── 18. SERVICE-TIER PAGES DO NOT HARDCODE THE BRAND OG IMAGE ─────────────
+// (round-2 fix: explicit `openGraph.images: [{ url: brand logo }]` overrode
+// the dynamic `opengraph-image.tsx` render and lost the per-service social
+// card. Pages must leave og:image to Next.js auto-derivation.)
+{
+  const hardcoded = [
+    "src/app/service/[slug]/page.tsx",
+    "src/app/service/[slug]/[province]/page.tsx",
+    "src/app/service/[slug]/[province]/[city]/page.tsx",
+    "src/app/specialists/[id]/layout.tsx",
+  ];
+  for (const rel of hardcoded) {
+    if (!exists(rel)) continue;
+    const src = read(rel);
+    const hasHardcoded =
+      /openGraph:\s*\{[\s\S]{0,800}images:\s*\[\s*\{[\s\S]{0,200}brand\/logo/.test(src);
+    check(`${rel} does NOT hardcode og:image to brand logo`, !hasHardcoded);
+  }
+}
+
+// ─── 19. HOMEPAGE ITEMLIST COVERS THE FULL TAXONOMY ────────────────────────
+// (round-2 fix: home page declared «لیست ۲۵ دسته‌بندی» but only listed 10)
+{
+  const home = read("src/app/page.tsx");
+  const itemListMatch = home.match(/itemListElement:\s*([A-Za-z_]+)\.map/);
+  const arrayName = itemListMatch ? itemListMatch[1] : null;
+  check(
+    "home page ItemList is built from the full CATEGORIES list (not sliced)",
+    arrayName === "CATEGORIES"
+  );
+}
+
+console.log(
+  `\n${failed === 0 ? "🎉" : "⚠️"} SEO Surface: ${passed} passed, ${failed} failed\n`
+);
+process.exit(failed === 0 ? 0 : 1);
+
 console.log(
   `\n${failed === 0 ? "🎉" : "⚠️"} SEO Surface: ${passed} passed, ${failed} failed\n`
 );

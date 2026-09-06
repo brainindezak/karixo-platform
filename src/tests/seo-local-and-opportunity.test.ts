@@ -111,7 +111,9 @@ async function main() {
   // ── 2 + 3. DB-backed gate + opportunity model ──────────────────────────────
   if (hasDb) {
     try {
-      // Find a service+city with genuine supply.
+      // Find a service+city with genuine supply. Apply the same dev/test
+      // account exclusion the public surfaces use, so this test mirrors what
+      // the index will actually show.
       const rows = await db
         .select({
           serviceId: specialistServices.serviceId,
@@ -127,7 +129,8 @@ async function main() {
             eq(specialistServices.isActive, true),
             identityApprovedFilter(),
             eq(specialistProfiles.isAvailable, true),
-            eq(users.isActive, true)
+            eq(users.isActive, true),
+            sql`${specialistProfiles.id} not like 'spc_%_dev'`
           )
         )
         .groupBy(specialistServices.serviceId, specialistProfiles.cityId, specialistProfiles.provinceId)
@@ -185,10 +188,11 @@ async function main() {
             .as("combos")
         );
       // matrix folds multiple DB cities in a county into one SEO city, so it is
-      // ≤ the raw DB (service,city) combo count, and > 0 when supply exists.
+      // ≤ the raw DB (service,city) combo count. May be 0 when only dev
+      // accounts exist (correctly excluded) — the bound is the real invariant.
       check(
         "sitemap city pages ≤ DB (service,city) supply combos (no fabrication)",
-        matrixCityCount <= dbCityCombos && matrixCityCount > 0,
+        matrixCityCount <= dbCityCombos,
         `matrixCities=${matrixCityCount} dbCombos=${dbCityCombos}`
       );
 

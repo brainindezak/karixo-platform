@@ -53,8 +53,8 @@ const categoriesJsonLd = {
   "@context": "https://schema.org",
   "@type": "ItemList",
   name: "دسته‌بندی‌های خدمات کاریکسو",
-  description: "لیست ۲۵ دسته‌بندی جامع خدمات فعال در سراسر ایران",
-  itemListElement: CATEGORIES.slice(0, 10).map((cat, index) => ({
+  description: `لیست ${CATEGORIES.length.toLocaleString("fa-IR")} دسته‌بندی جامع خدمات فعال در سراسر ایران`,
+  itemListElement: CATEGORIES.map((cat, index) => ({
     "@type": "ListItem",
     position: index + 1,
     name: cat.name,
