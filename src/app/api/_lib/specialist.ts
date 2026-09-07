@@ -23,11 +23,21 @@ import {
   verificationDocuments,
   clientProfiles,
   categories,
+  services,
+  specialistServices,
+  specialistServiceQualifications,
   provinces,
   cities,
 } from "@/db/schema";
 import { walletService } from "@/services/wallet/wallet-service";
 import { deriveIdentityLevel, isIdentityApproved } from "@/core/trust/qualification";
+import { getServiceRiskProfile } from "@/db/service-risk";
+import { getServiceRequirements } from "@/db/service-requirements";
+import {
+  resolveVerificationPolicy,
+  type VerificationPolicy,
+  type VerificationPolicySnapshot,
+} from "@/core/trust/verificationPolicy";
 import type { CallerUser } from "./slice";
 import { getSpecialistProfileForUser } from "./slice";
 
@@ -390,6 +400,105 @@ export async function fetchSpecialistProfile(
       createdAt: c.createdAt.toISOString(),
     })),
   };
+}
+
+// ─── Verification policy (server-authoritative, derived from claimed services) ─
+// The verification page used to render the global identity list for every
+// specialist. This resolves the policy for the CURRENT account from its own
+// active `specialist_services` rows: per-service risk/requirements come from
+// the existing registry, and the page only renders the returned policy.
+
+export async function buildVerificationPolicy(
+  profile: typeof specialistProfiles.$inferSelect
+): Promise<VerificationPolicy> {
+  const [claims, docRows, qualificationRows, portfolioCountRow] = await Promise.all([
+    db
+      .select({
+        serviceId: services.id,
+        serviceSlug: services.slug,
+        serviceName: services.name,
+        categoryName: categories.name,
+      })
+      .from(specialistServices)
+      .innerJoin(services, eq(specialistServices.serviceId, services.id))
+      .leftJoin(categories, eq(services.categoryId, categories.id))
+      .where(
+        and(
+          eq(specialistServices.specialistId, profile.id),
+          eq(specialistServices.isActive, true)
+        )
+      )
+      .orderBy(services.name),
+    db
+      .select({
+        documentType: verificationDocuments.documentType,
+        status: verificationDocuments.status,
+        submittedAt: verificationDocuments.submittedAt,
+        createdAt: verificationDocuments.createdAt,
+      })
+      .from(verificationDocuments)
+      .where(eq(verificationDocuments.specialistId, profile.id))
+      .orderBy(desc(verificationDocuments.submittedAt), desc(verificationDocuments.createdAt)),
+    db
+      .select({ evidenceSummary: specialistServiceQualifications.evidenceSummary })
+      .from(specialistServiceQualifications)
+      .where(eq(specialistServiceQualifications.specialistId, profile.id)),
+    db
+      .select({ value: count() })
+      .from(specialistPortfolio)
+      .where(eq(specialistPortfolio.specialistId, profile.id)),
+  ]);
+
+  // Latest document status per type — the same rule the capability context uses.
+  const documentsByType: Record<string, string> = {};
+  for (const doc of docRows) {
+    if (!(doc.documentType in documentsByType)) {
+      documentsByType[doc.documentType] = doc.status;
+    }
+  }
+
+  // Evidence recorded through qualification reviews is authoritative (the admin
+  // review writes it into `evidence_summary`); profile counters are the
+  // fallback. The same maxing rule the capability context uses keeps an
+  // already-verified requirement satisfied after a new service is added.
+  let workHistoryYears = Number(profile.experienceYears ?? 0);
+  let referencesCount = 0;
+  let completedOrders = Number(profile.completedJobs ?? 0);
+  for (const row of qualificationRows) {
+    const evidence = (row.evidenceSummary ?? {}) as Record<string, unknown>;
+    workHistoryYears = Math.max(workHistoryYears, Number(evidence.workHistoryYears ?? 0));
+    referencesCount = Math.max(referencesCount, Number(evidence.referencesCount ?? 0));
+    completedOrders = Math.max(completedOrders, Number(evidence.completedOrders ?? 0));
+  }
+
+  const snapshot: VerificationPolicySnapshot = {
+    identityApproved: isIdentityApproved(profile.verificationStatus),
+    documentsByType,
+    history: {
+      workHistoryYears,
+      referencesCount,
+      completedOrders,
+    },
+    profileFields: {
+      portfolio: Number(portfolioCountRow[0]?.value ?? 0) > 0,
+    },
+  };
+
+  return resolveVerificationPolicy(
+    claims.map((claim) => {
+      const riskProfile = getServiceRiskProfile(claim.serviceSlug);
+      return {
+        serviceId: claim.serviceId,
+        serviceSlug: claim.serviceSlug,
+        serviceName: claim.serviceName,
+        categoryName: claim.categoryName,
+        risk: riskProfile?.risk ?? null,
+        requiresLicense: riskProfile?.requiresLicense ?? false,
+        requirements: riskProfile ? (getServiceRequirements(claim.serviceSlug) ?? []) : [],
+      };
+    }),
+    snapshot
+  );
 }
 
 // ─── Earnings & settlement summary ──────────────────────────────────────────

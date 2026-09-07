@@ -46,6 +46,12 @@ import {
 } from "@/core/trust/qualification-db";
 import { serviceIdFromSlug } from "@/db/taxonomy";
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
+import { getServiceRequirements } from "@/db/service-requirements";
+import {
+  resolveVerificationPolicy,
+  type VerificationPolicyServiceInput,
+  type VerificationPolicySnapshot,
+} from "@/core/trust/verificationPolicy";
 import { GET as specialistsApi } from "@/app/api/specialists/route";
 import { GET as exploreSpecialistApi } from "@/app/api/explore/specialists/[id]/route";
 
@@ -707,6 +713,253 @@ async function testMigrationAndDb() {
   check("5.5 temp fixtures cleaned up", true);
 }
 
+// ─── 4c. Dynamic verification policy resolver (existing registry, reused) ──
+function testVerificationPolicyResolver() {
+  console.log("\n── 4c. Dynamic verification policy resolver ──");
+
+  const svcInput = (slug: string): VerificationPolicyServiceInput => {
+    const requirements = getServiceRequirements(slug);
+    if (!requirements) throw new Error(`no requirements for ${slug}`);
+    const profile = getServiceRiskProfile(slug)!;
+    return {
+      serviceId: `svc_${slug}`,
+      serviceSlug: slug,
+      serviceName: slug,
+      categoryName: profile.categorySlug,
+      risk: profile.risk,
+      requiresLicense: profile.requiresLicense,
+      requirements,
+    };
+  };
+
+  const approvedIdentity: VerificationPolicySnapshot = {
+    identityApproved: true,
+    documentsByType: { national_card: "approved", selfie: "approved" },
+  };
+  const approvedIdentityWithLicense: VerificationPolicySnapshot = {
+    identityApproved: true,
+    documentsByType: {
+      national_card: "approved",
+      selfie: "approved",
+      license: "approved",
+    },
+  };
+
+  // LOW / MEDIUM / HIGH / CRITICAL — the requirement set is per service.
+  const low = resolveVerificationPolicy([svcInput("home-cleaning")], approvedIdentity);
+  check(
+    "4c. LOW adds no evidence and requires identity documents only",
+    low.effectiveRisk === "LOW" &&
+      low.effectiveRiskLabelFa === "کم" &&
+      low.documentRequirements.filter((r) => r.required).map((r) => r.documentType).join(",") ===
+        "national_card,selfie" &&
+      low.documentRequirements.find((r) => r.documentType === "license")?.required === false &&
+      low.evidenceRequirements.length === 0,
+    low
+  );
+
+  const noServices = resolveVerificationPolicy([], approvedIdentity);
+  check(
+    "4c. no claimed services still requires the global identity documents",
+    noServices.effectiveRisk === null &&
+      noServices.requirements.length === 4 &&
+      noServices.documentRequirements.filter((r) => r.required).length === 2,
+    noServices
+  );
+
+  const medium = resolveVerificationPolicy([svcInput("fridge-repair")], approvedIdentity);
+  check(
+    "4c. MEDIUM derives per-service history evidence, not a fixed high form",
+    medium.effectiveRisk === "MEDIUM" &&
+      medium.evidenceRequirements.some((r) => r.key === "history:fridge-repair" && r.required && !r.done) &&
+      medium.documentRequirements.find((r) => r.documentType === "license")?.required === false,
+    medium
+  );
+
+  const high = resolveVerificationPolicy([svcInput("ac-repair")], approvedIdentity);
+  check(
+    "4c. HIGH still uses the service's own 2-year history requirement",
+    high.effectiveRisk === "HIGH" &&
+      high.evidenceRequirements.some((r) => r.key === "history:ac-repair" && r.required && !r.done),
+    high
+  );
+
+  const critical = resolveVerificationPolicy([svcInput("family-lawyer")], approvedIdentity);
+  check(
+    "4c. CRITICAL keeps the license requirement and supersedes lower tiers",
+    critical.effectiveRisk === "CRITICAL" &&
+      critical.hasCritical === true &&
+      critical.requiresLicense === true &&
+      critical.documentRequirements.find((r) => r.documentType === "license")?.required === true,
+    critical
+  );
+
+  // Category default vs explicit per-slug override.
+  const overrideLow = resolveVerificationPolicy([svcInput("home-moving")], approvedIdentity);
+  const anchorMedium = resolveVerificationPolicy([svcInput("fridge-repair")], approvedIdentity);
+  check(
+    "4c. service override can move a category's default (home-moving LOW vs MEDIUM anchor)",
+    overrideLow.effectiveRisk === "LOW" && anchorMedium.effectiveRisk === "MEDIUM",
+    { overrideLow: overrideLow.effectiveRisk, anchor: anchorMedium.effectiveRisk }
+  );
+
+  // Multi-service aggregation: effective level is max, requirements are the union.
+  const lowLow = resolveVerificationPolicy(
+    [svcInput("home-cleaning"), svcInput("content-creation")],
+    approvedIdentity
+  );
+  const sharedIdentityCount = lowLow.requirements.filter((r) => r.key.startsWith("doc:")).length;
+  check(
+    "4c. LOW+LOW keeps shared identity docs shared and adds no evidence",
+    lowLow.effectiveRisk === "LOW" &&
+      sharedIdentityCount === 4 &&
+      lowLow.requirements.filter((r) => !r.key.startsWith("doc:")).length === 0,
+    lowLow
+  );
+
+  const lowMedium = resolveVerificationPolicy(
+    [svcInput("home-cleaning"), svcInput("fridge-repair")],
+    approvedIdentity
+  );
+  check(
+    "4c. LOW+MEDIUM: effective max MEDIUM with the MEDIUM service's own history",
+    lowMedium.effectiveRisk === "MEDIUM" &&
+      lowMedium.requirements.some((r) => r.key === "history:fridge-repair") &&
+      lowMedium.requirements.filter((r) => r.key === "doc:national_card").length === 1,
+    lowMedium
+  );
+
+  const mediumHigh = resolveVerificationPolicy(
+    [svcInput("fridge-repair"), svcInput("ac-repair")],
+    approvedIdentity
+  );
+  check(
+    "4c. MEDIUM+HIGH unions both per-service history keys (never one max-level form)",
+    mediumHigh.effectiveRisk === "HIGH" &&
+      mediumHigh.requirements.some((r) => r.key === "history:fridge-repair") &&
+      mediumHigh.requirements.some((r) => r.key === "history:ac-repair"),
+    mediumHigh
+  );
+
+  const allThree = resolveVerificationPolicy(
+    [svcInput("home-cleaning"), svcInput("fridge-repair"), svcInput("ac-repair")],
+    approvedIdentity
+  );
+  check(
+    "4c. LOW+MEDIUM+HIGH unions all service evidence and reports HIGH effective",
+    allThree.effectiveRisk === "HIGH" &&
+      allThree.requirements.some((r) => r.key === "history:fridge-repair") &&
+      allThree.requirements.some((r) => r.key === "history:ac-repair"),
+    allThree
+  );
+
+  // Incremental: verified LOW adding a MEDIUM service requests no new evidence
+  // when the specialist already has the qualifying history/documents.
+  const experienced: VerificationPolicySnapshot = {
+    ...approvedIdentity,
+    history: { workHistoryYears: 3, referencesCount: 2, completedOrders: 5 },
+    profileFields: { portfolio: true },
+  };
+  const afterAddMedium = resolveVerificationPolicy(
+    [svcInput("home-cleaning"), svcInput("fridge-repair")],
+    experienced
+  );
+  check(
+    "4c. verified LOW + add MEDIUM requests no additional unsatisfied requirement",
+    afterAddMedium.requirements.filter((r) => r.required && !r.done).length === 0,
+    afterAddMedium.requirements.filter((r) => r.required && !r.done)
+  );
+
+  // Incremental: verified MEDIUM adding a HIGH service requests only the HIGH
+  // addition (the already-satisfied MEDIUM history is never re-requested).
+  const oneYear: VerificationPolicySnapshot = {
+    ...approvedIdentity,
+    history: { workHistoryYears: 1, referencesCount: 1, completedOrders: 2 },
+  };
+  const afterAddHigh = resolveVerificationPolicy(
+    [svcInput("fridge-repair"), svcInput("ac-repair")],
+    oneYear
+  );
+  const highMissing = afterAddHigh.requirements
+    .filter((r) => r.required && !r.done)
+    .map((r) => r.key);
+  check(
+    "4c. verified MEDIUM + add HIGH requests only the HIGH addition, not the MEDIUM history",
+    afterAddHigh.effectiveRisk === "HIGH" &&
+      highMissing.includes("history:ac-repair") &&
+      !highMissing.includes("history:fridge-repair"),
+    highMissing
+  );
+
+  // Reuse of already-approved evidence: a slug-specific license requirement is
+  // satisfied by the same approved license document.
+  const criticalWithLicense = resolveVerificationPolicy(
+    [svcInput("family-lawyer")],
+    approvedIdentityWithLicense
+  );
+  check(
+    "4c. approved license satisfies the slug-specific license requirement (no re-upload)",
+    criticalWithLicense.requirements.find((r) => r.key === "license:family-lawyer")?.done === true &&
+      criticalWithLicense.documentRequirements.find((r) => r.documentType === "license")?.done === true,
+    criticalWithLicense.requirements.filter((r) => r.documentType === "license")
+  );
+
+  // Conditional license: only a licensed service makes the license card required.
+  check(
+    "4c. license is required only when a claimed service policy requires it",
+    low.documentRequirements.find((r) => r.documentType === "license")?.required === false &&
+      critical.documentRequirements.find((r) => r.documentType === "license")?.required === true
+  );
+
+  // Backend authority (source-level): the existing GET profile carries the
+  // policy; the upload/route never accepts required/risk/status from the body;
+  // the page renders the server policy only.
+  const meRoute = readFileSync(
+    join(process.cwd(), "src/app/api/specialists/me/route.ts"),
+    "utf8"
+  );
+  check(
+    "4c. me route is the single policy surface (no new verification endpoint)",
+    meRoute.includes("buildVerificationPolicy") && meRoute.includes("verificationPolicy")
+  );
+  const documentsRoute = readFileSync(
+    join(process.cwd(), "src/app/api/specialists/me/documents/route.ts"),
+    "utf8"
+  );
+  check(
+    "4c. upload route never accepts required/risk/status from the request body",
+    !/body\?\.(required|risk|approved)/.test(documentsRoute) && !/body\.(required|risk|approved)/.test(documentsRoute)
+  );
+  const verificationPage = readFileSync(
+    join(process.cwd(), "src/app/specialist/verification/page.tsx"),
+    "utf8"
+  );
+  check(
+    "4c. verification page renders server policy and never re-derives it client-side",
+    verificationPage.includes("verificationPolicy") &&
+      !verificationPage.includes("getIdentityRequirements") &&
+      !verificationPage.includes("DOC_DEFS"),
+    "verification page"
+  );
+  check(
+    "4c. evidence actionability: history/portfolio route to profile, references route to qualifications (status)",
+    verificationPage.includes('evidence.kind === "history"') &&
+      verificationPage.includes('evidence.key.startsWith("portfolio:")') &&
+      verificationPage.includes('href: "/specialist/profile"') &&
+      verificationPage.includes('href: "/specialist/qualifications"') &&
+      verificationPage.includes("بررسی وضعیت تاییدیه"),
+    "evidence routing"
+  );
+  check(
+    "4c. optional evidence is never labeled as required (اختیاری / در صورت وجود)",
+    verificationPage.includes(">اختیاری / در صورت وجود<") &&
+      verificationPage.includes("evidence.done ? (") &&
+      verificationPage.includes(") : evidence.required ? (") &&
+      verificationPage.includes(">لازم است<"),
+    "optional evidence label"
+  );
+}
+
 async function main() {
   console.log("\n=======================================================");
   console.log("🔐 VERIFICATION & SERVICE QUALIFICATION SUITE");
@@ -718,6 +971,7 @@ async function main() {
   testForgerySourceLevel();
   testF1CrossServiceSlip();
   testSpecialistSelfViewSourceLevel();
+  testVerificationPolicyResolver();
   await testMigrationAndDb();
 
   console.log(`\n──────────────────────────────────────────`);

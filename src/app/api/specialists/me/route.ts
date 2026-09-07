@@ -7,6 +7,7 @@ import { requireCallerUser } from "../../_lib/slice";
 import { ensureQualificationRows } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import {
+  buildVerificationPolicy,
   computeTrustScore,
   fetchSpecialistProfile,
   getSpecialistContext,
@@ -42,7 +43,8 @@ export async function GET(req: NextRequest) {
   }
 
   const data = await fetchSpecialistProfile(ctx);
-  return NextResponse.json({ success: true, data });
+  const verificationPolicy = await buildVerificationPolicy(ctx.profile);
+  return NextResponse.json({ success: true, data: { ...data, verificationPolicy } });
 }
 
 const MAX_AVATAR_LENGTH = 500;
