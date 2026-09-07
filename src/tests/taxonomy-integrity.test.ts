@@ -174,17 +174,27 @@ async function main() {
   const childBody = await childRes.json();
   const childResults = childBody?.data?.results ?? [];
   check(
-    "specialty-name query returns the child service",
-    childResults.some((r: { type: string; id: string }) => r.type === "service" && r.id === "svc_side-by-side-repair"),
+    "specialty-name query returns the canonical child service id",
+    childResults.some((r: { type: string; id: string }) => r.type === "service" && r.id === "svc_side_by_side_repair"),
     childResults.map((r: { type: string; id: string }) => `${r.type}:${r.id}`)
+  );
+  const childServiceIds = (childResults as Array<{ type: string; id: string }>)
+    .filter((r) => r.type === "service")
+    .map((r) => r.id);
+  check(
+    "every search service id is canonical and resolves back to the taxonomy",
+    childServiceIds.every(
+      (id) => serviceSlugFromId(id) !== null && SPECIALTY_BY_SLUG.has(serviceSlugFromId(id)!)
+    ),
+    childServiceIds
   );
 
   const colRes = await searchApi(new NextRequest(`http://localhost:3000/api/search?q=${encodeURIComponent("کولرم خراب شده")}`));
   const colBody = await colRes.json();
   const colResults = colBody?.data?.results ?? [];
   check(
-    "colloquial query (کولرم خراب شده) resolves to AC repair service",
-    colResults.some((r: { type: string; id: string }) => r.type === "service" && r.id === "svc_ac-repair"),
+    "colloquial query (کولرم خراب شده) resolves to the canonical AC repair service id",
+    colResults.some((r: { type: string; id: string }) => r.type === "service" && r.id === "svc_ac_repair"),
     colResults.map((r: { type: string; id: string }) => `${r.type}:${r.id}`)
   );
 
@@ -208,6 +218,31 @@ async function main() {
       Array.isArray(applianceApiSub.specialties) &&
       applianceApiSub.specialties.length === getSubcategorySpecialties(applianceSub!).length,
     { services: applianceApiSub?.services?.length, specialties: applianceApiSub?.specialties?.length }
+  );
+
+  // ── Canonical service id contract across every API face ──────────────────
+  // The DB `services.id`, the request/booking endpoints and the seeded taxi
+  // all agree on `svc_<slug-with-underscores>` (`serviceIdFromSlug`). The
+  // categories/search APIs must expose the SAME id; a client that receives
+  // `svc_ac-repair` (hyphenated) and sends it to a service endpoint gets
+  // «خدمت در کاتالوگ یافت نشد».
+  const flatCatsRes = await categoriesApi(
+    new NextRequest("http://localhost:3000/api/categories?flat=specialties")
+  );
+  const flatCats = await flatCatsRes.json();
+  const flatIds = (flatCats?.data ?? []) as Array<{ id: string; slug: string }>;
+  check(
+    "categories flat API returns one canonical service id per specialty",
+    flatIds.length === ALL_SPECIALTIES.length &&
+      flatIds.every((s) => s.id === serviceIdFromSlug(s.slug) && serviceSlugFromId(s.id) === s.slug),
+    { flatLength: flatIds.length, sample: flatIds[0] }
+  );
+
+  const nonCanonicalInvalid = serviceSlugFromId("svc_ac-repair");
+  check(
+    "search-style hyphenated svc_<slug> is NOT a canonical service id (would 404)",
+    nonCanonicalInvalid === null,
+    nonCanonicalInvalid
   );
 
   // ── 4. DB parity (requires a seeded database) ──────────────────────────
@@ -329,6 +364,25 @@ async function main() {
         specialtyAlias.status === 200 && aliasBody?.data?.serviceId === "svc_mobile_repair",
         { status: specialtyAlias.status, serviceId: aliasBody?.data?.serviceId }
       );
+
+      // Inactive services must be rejected by /api/requests exactly like the
+      // specialist booking-configs route (same catalog contract).
+      await db
+        .update(services)
+        .set({ isActive: false })
+        .where(eq(services.id, "svc_ac_repair"));
+      const inactive = await createRequest(
+        fakeReq(session.token, { ...base, serviceId: "ac-repair", categoryId: "facilities" })
+      );
+      check(
+        "/api/requests rejects an inactive service mirror row",
+        inactive.status === 400,
+        { status: inactive.status, body: await inactive.json() }
+      );
+      await db
+        .update(services)
+        .set({ isActive: true })
+        .where(eq(services.id, "svc_ac_repair"));
 
       // Cleanup (FK order): client profile cascades requests; then the user.
       await db.delete(clientProfiles).where(eq(clientProfiles.userId, clientId));

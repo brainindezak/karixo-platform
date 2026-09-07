@@ -1,10 +1,12 @@
 "use client";
 
 // ─── KARIXO DEV QUICK-LOGIN PANEL ─────────────────────────────────────────
-// Renders ONLY when DEV_TOOLS_ENABLED is true (NODE_ENV !== "production" OR
-// NEXT_PUBLIC_USE_MOCK_API === "true"). In a real production deployment this
-// component always returns null — no test data, phone numbers, or one-click
-// login is ever exposed to real end-users.
+// Renders ONLY when DEV_TOOLS_ENABLED is true (non-production runtime, or a
+// production-mode preview with the SERVER-ONLY ALLOW_TEST_AUTH /
+// E2E_ALLOW_TEST_AUTH opt-in). In a real production deployment this component
+// always returns null — no test data, phone numbers, or one-click login is
+// ever exposed to real end-users. A client-visible NEXT_PUBLIC_* flag can
+// never enable this panel.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";

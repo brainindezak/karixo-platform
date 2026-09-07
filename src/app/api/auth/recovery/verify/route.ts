@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
@@ -9,6 +9,10 @@ import { normalizeIranianMobile } from "@/services/otp/otp-phone";
 import { claimRecoveryCode } from "@/services/otp/recovery-codes";
 import { requireStaffTotp } from "@/services/otp/totp";
 import { isAccountUsable } from "@/core/security/accountStatus";
+import {
+  resolveAuthRedirectPath,
+  resolveSpecialistOnboardingComplete,
+} from "../../../_lib/auth-redirect";
 
 // ─── RECOVERY CODE VERIFY (P10) ────────────────────────────────────────────
 // Login with a single-use backup code — behaves exactly like OTP verify
@@ -25,7 +29,12 @@ const INVALID_RECOVERY = {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { phone, code, totp } = body as { phone?: string; code?: string; totp?: string };
+    const { phone, code, totp, next } = body as {
+      phone?: string;
+      code?: string;
+      totp?: string;
+      next?: string | null;
+    };
 
     if (!phone || !code) {
       return NextResponse.json(
@@ -40,7 +49,7 @@ export async function POST(req: NextRequest) {
     }
 
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-    const limit = checkRateLimit(
+    const limit = await consumeRateLimit(
       `recovery-verify:${cleanedPhone}:${ip}`,
       RATE_LIMITS.recoveryVerify.max,
       RATE_LIMITS.recoveryVerify.windowMs
@@ -100,6 +109,16 @@ export async function POST(req: NextRequest) {
       metadata: { phone: cleanedPhone },
     });
 
+    const specialistOnboardingComplete =
+      user.role === "specialist"
+        ? await resolveSpecialistOnboardingComplete(user.id)
+        : undefined;
+    const redirectPath = resolveAuthRedirectPath({
+      role: user.role as never,
+      requestedPath: next,
+      specialistOnboardingComplete,
+    });
+
     const response = NextResponse.json({
       success: true,
       message: "ورود موفقیت‌آمیز بود",
@@ -116,6 +135,7 @@ export async function POST(req: NextRequest) {
           termsVersion: user.termsVersion,
         },
         expiresAt: expiresAt.toISOString(),
+        redirectPath,
       },
     });
     response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());

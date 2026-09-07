@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
 import { db } from "@/db";
 import { users } from "@/db/schema";
@@ -13,6 +13,10 @@ import { normalizeIranianMobile } from "@/services/otp/otp-phone";
 import { requireStaffTotp } from "@/services/otp/totp";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
 import { isAccountUsable } from "@/core/security/accountStatus";
+import {
+  resolveAuthRedirectPath,
+  resolveSpecialistOnboardingComplete,
+} from "../../../_lib/auth-redirect";
 
 const DEV_USERS: Record<string, { id: string; phone: string; firstName: string; lastName: string; role: string }> =
   Object.fromEntries(
@@ -32,7 +36,7 @@ const INVALID_OTP = {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { phone, code, totp } = body as {
+    const { phone, code, totp, next } = body as {
       phone: string;
       code: string;
       totp?: string;
@@ -42,6 +46,7 @@ export async function POST(req: NextRequest) {
       role?: string;
       acceptedTerms?: boolean;
       termsVersion?: string;
+      next?: string | null;
     };
 
     if (!phone || !code) {
@@ -60,7 +65,7 @@ export async function POST(req: NextRequest) {
     }
 
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-    const limit = checkRateLimit(
+    const limit = await consumeRateLimit(
       `otp-verify:${cleanedPhone}:${ip}`,
       RATE_LIMITS.otpVerify.max,
       RATE_LIMITS.otpVerify.windowMs
@@ -308,6 +313,21 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    // ── Authoritative destination ──────────────────────────────────────────
+    // The session row + cookie ALREADY exist at this point. The server resolves
+    // the redirect, never the client. A `?next=` value is only honoured when the
+    // role is allowed to enter that path; otherwise the role home wins.
+    const specialistOnboardingComplete =
+      user.role === "specialist"
+        ? await resolveSpecialistOnboardingComplete(user.id)
+        : undefined;
+    const redirectPath = resolveAuthRedirectPath({
+      role: user.role as never,
+      requestedPath: next,
+      isRegistration: isExplicitRegistration || !hadRealAccount,
+      specialistOnboardingComplete,
+    });
+
     const response = NextResponse.json({
       success: true,
       message: hadRealAccount ? "ورود موفقیت‌آمیز بود" : "ثبت‌نام با موفقیت انجام شد",
@@ -324,6 +344,7 @@ export async function POST(req: NextRequest) {
           termsVersion: user.termsVersion,
         },
         expiresAt: expiresAt.toISOString(),
+        redirectPath,
       },
     });
     response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());

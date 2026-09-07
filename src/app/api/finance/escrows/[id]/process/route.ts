@@ -3,6 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { escrows, requests, specialistProfiles, users, transactions, disputes } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
+import { requireRecentStepUp } from "../../../../_lib/step-up";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
@@ -24,6 +25,8 @@ export async function POST(
   const { id } = await params;
   const staff = await requireStaffAccess(req, "finance.settlement.manage");
   if (!staff.ok) return staff.res;
+  const stepUp = await requireRecentStepUp(req, staff.ctx.user.id);
+  if (!stepUp.ok) return stepUp.res;
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "تراکنش امانی یافت نشد" }, { status: 404 });
   }

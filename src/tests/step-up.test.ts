@@ -1,0 +1,175 @@
+// ─── KARIXO SENSITIVE-ACTION STEP-UP SUITE (PHASE 7) ───────────────────────
+// Verifies server-enforced freshness/assurance — never a client timestamp:
+//   * migration 0035 auth_step_ups exists
+//   * recordStepUp + getFreshStepUp + isStepUpFresh lifecycle
+//   * the guard denies a sensitive write without a fresh record (403)
+//   * TOTP step-up creates a server record, status reflects it
+//   * after step-up, a sensitive route passes the guard and reaches its own
+//     validation (proving the enforcement is in the request path, not UI)
+
+import { eq } from "drizzle-orm";
+import { generate } from "otplib";
+import { db } from "@/db";
+import { users } from "@/db/schema";
+import { authStepUps } from "@/db/stepup-schema";
+import { totpSecrets } from "@/db/otp-schema";
+import { TEST_USERS } from "../../e2e/helpers/dev-login";
+import { POST as devLogin } from "@/app/api/auth/dev-login/route";
+import { POST as totpStepUp } from "@/app/api/auth/stepup/totp/verify/route";
+import { GET as stepUpStatus } from "@/app/api/auth/stepup/status/route";
+import { POST as createSystemUser } from "@/app/api/admin/system-users/route";
+import { enrollTotp, verifyTotpCode } from "@/services/otp/totp";
+import {
+  recordStepUp,
+  getFreshStepUp,
+  isStepUpFresh,
+} from "@/services/auth/step-up-service";
+import { requireRecentStepUp } from "@/app/api/_lib/step-up";
+
+let passed = 0;
+let failed = 0;
+
+function check(name: string, ok: boolean, extra?: unknown) {
+  if (ok) {
+    passed++;
+    console.log(`✅ ${name}`);
+  } else {
+    failed++;
+    console.log(`❌ ${name}`, extra ?? "");
+  }
+}
+
+function fakeReq(body: unknown, headers: Record<string, string> = {}, token?: string): any {
+  return {
+    json: async () => body,
+    headers: {
+      get: (name: string) => headers[name.toLowerCase()] ?? null,
+    },
+    cookies: {
+      get: (name: string) =>
+        name === "karixo_session" && token ? { value: token } : undefined,
+    },
+    nextUrl: new URL("http://localhost/api"),
+  };
+}
+
+async function loginCookie(phone: string): Promise<string | undefined> {
+  const res = await devLogin(fakeReq({ phone }));
+  return res.cookies?.get?.("karixo_session")?.value;
+}
+
+async function main() {
+  console.log("\n🔒 Karixo Sensitive-Action Step-Up (Phase 7)");
+  console.log("==================================================");
+
+  if (!process.env.DATABASE_URL) {
+    console.error("❌ DATABASE_URL is required for the step-up suite");
+    process.exit(1);
+  }
+
+  const stamp = Date.now().toString(36);
+  const adminId = TEST_USERS.admin.id;
+  const ip = `10.20.${Date.now() % 200}.${Math.floor(Math.random() * 200)}`;
+  const testPhone = `0930${String((Date.now() % 10_000_000)).padStart(7, "0")}`;
+  let enrolled = false;
+
+  try {
+    // ── 1. Migration ──────────────────────────────────────────────────────
+    const tbl = await db.execute(`SELECT 1 AS x FROM information_schema.tables
+      WHERE table_schema='public' AND table_name='auth_step_ups'`);
+    check("migration 0035 applied: auth_step_ups table exists", tbl.rows.length === 1);
+
+    // ── 2. Service lifecycle ───────────────────────────────────────────────
+    const row = await recordStepUp({ userId: adminId, method: "totp", ip, userAgent: "test" });
+    check("recordStepUp creates a server record", !!row?.id && row.method === "totp");
+    check("getFreshStepUp returns the fresh record", (await getFreshStepUp(adminId))?.id === row.id);
+    check("isStepUpFresh is true after record", await isStepUpFresh(adminId));
+
+    // ── 3. Guard denies before any fresh record for another user ────────────
+    const [client] = await db.select({ id: users.id }).from(users).where(eq(users.phone, TEST_USERS.client.phone)).limit(1);
+    const denied = await requireRecentStepUp(fakeReq({}, {}, undefined), client?.id ?? "missing");
+    check("guard denies a user with no fresh record", !denied.ok && denied.res?.status === 403);
+
+    // ── 4. Cookie + status (before) ────────────────────────────────────────
+    const adminToken = await loginCookie(TEST_USERS.admin.phone);
+    check("admin dev-login cookie available", !!adminToken);
+
+    // Admin gets a second fresh record (overwrites the previous latest).
+    const beforeStatus = await stepUpStatus(fakeReq({}, {}, adminToken));
+    const beforeBody = await beforeStatus.json().catch(() => ({}));
+    check("step-up status returns server truth", beforeStatus.status === 200, beforeStatus.status);
+
+    // ── 5. Sensitive write denied WITHOUT fresh step-up ────────────────────
+    // Clear the record created by the service-test above; the admin below must
+    // be genuinely not fresh for the negative case to be meaningful.
+    await db.delete(authStepUps).where(eq(authStepUps.userId, adminId)).catch(() => {});
+    const freshlessId = `${adminId}_freshless_${stamp}`;
+    await db.insert(users).values({
+      id: freshlessId,
+      phone: `0921${String((Date.now() % 10_000_000)).padStart(7, "0")}`,
+      role: "admin",
+      isActive: true,
+      isVerified: true,
+    }).onConflictDoNothing();
+    const deniedWrite = (await createSystemUser(
+      fakeReq({ phone: testPhone, firstName: "تست", lastName: "احراز", roleId: "" }, { "x-forwarded-for": ip }, adminToken)
+    )) as any;
+    const deniedWriteBody = await deniedWrite.json().catch(() => ({}));
+    check(
+      "sensitive admin write WITHOUT fresh step-up is denied (403 STEP_UP_REQUIRED)",
+      deniedWrite.status === 403 && deniedWriteBody.error === "STEP_UP_REQUIRED",
+      { status: deniedWrite.status, body: deniedWriteBody }
+    );
+
+    // ── 6. TOTP step-up creates fresh assurance ─────────────────────────────
+    const { secret } = await enrollTotp(adminId, "stepup-test");
+    enrolled = true;
+    const token = await generate({ secret });
+    // Activate the pending TOTP enrollment exactly like /api/auth/totp/verify
+    // does before using it for step-up.
+    check("TOTP enrollment activates with a valid code", await verifyTotpCode(adminId, token));
+    const tokRes = await totpStepUp(fakeReq({ token }, { "x-forwarded-for": ip }, adminToken));
+    const tokBody = await tokRes.json().catch(() => ({}));
+    check("TOTP step-up succeeds", tokRes.status === 200 && tokBody.success === true, tokBody);
+
+    const afterStatus = await stepUpStatus(fakeReq({}, {}, adminToken));
+    const afterBody = await afterStatus.json().catch(() => ({}));
+    check("step-up status reports fresh=true after verify", afterBody.data?.fresh === true, afterBody);
+    check("step-up status reports the method used", afterBody.data?.method === "totp", afterBody.data?.method);
+
+    // ── 7. Sensitive write now reaches its own validation ──────────────────
+    const afterWrite = (await createSystemUser(
+      fakeReq({}, { "x-forwarded-for": ip }, adminToken)
+    )) as any;
+    const afterWriteBody = await afterWrite.json().catch(() => ({}));
+    check(
+      "sensitive write passes the step-up guard after fresh assurance (reaches VALIDATION_ERROR)",
+      afterWrite.status === 400 && afterWriteBody.error === "VALIDATION_ERROR",
+      { status: afterWrite.status, body: afterWriteBody }
+    );
+
+    // ── 8. Expiry honesty ──────────────────────────────────────────────────
+    const expId = `stp_exp_${stamp}`;
+    await db.insert(authStepUps).values({
+      id: expId,
+      userId: freshlessId,
+      method: "totp",
+      assurance: "totp",
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    check("expired step-up is NOT considered fresh", !(await isStepUpFresh(freshlessId)));
+
+    console.log(`\nStep-up suite: ${passed} passed, ${failed} failed`);
+  } catch (err) {
+    console.error("❌ Step-up suite crashed:", err);
+    failed++;
+  } finally {
+    await db.delete(authStepUps).where(eq(authStepUps.userId, adminId)).catch(() => {});
+    await db.delete(authStepUps).where(eq(authStepUps.userId, `${adminId}_freshless_${stamp}`)).catch(() => {});
+    if (enrolled) await db.delete(totpSecrets).where(eq(totpSecrets.userId, adminId)).catch(() => {});
+    await db.delete(users).where(eq(users.id, `${adminId}_freshless_${stamp}`)).catch(() => {});
+    process.exit(failed > 0 ? 1 : 0);
+  }
+}
+
+main();

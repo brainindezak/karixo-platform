@@ -1,19 +1,17 @@
 // ─── KARIXO CLIENT SESSION HELPERS ─────────────────────────────────────────
 // The session credential is an HttpOnly cookie — same-origin fetch() sends it
-// automatically, so most call sites need no headers at all.
+// automatically, so no call site needs any auth header.
 //
-// `authHeaders()` remains for legacy sessions: before M10, the raw token was
-// stored in localStorage; those tokens still validate against the sessions
-// table when passed as `Authorization: Bearer …` (only hashes are stored, and
-// a forged token fails validation → 401).
+// The legacy `karixo_token` localStorage / `Authorization: Bearer` channel has
+// been removed. The server `getSessionToken()` no longer accepts a Bearer
+// header; a raw token is never stored in the browser.
 
 export function getStoredToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem("karixo_token");
+  // Legacy channel removed. Callers must not rely on a client-side token.
+  return null;
 }
 
-/** Legacy fallback headers; empty for cookie-based sessions. */
+/** Cookie-based auth needs no explicit headers. Kept for call-site stability. */
 export function authHeaders(): Record<string, string> {
-  const token = getStoredToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  return {};
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { AdminGuard } from "@/components/auth/RouteGuard";
+import { requireServerPageRole } from "@/app/api/_lib/page-guard";
+import type { Role } from "@/core/auth/rbac";
 
 export const metadata: Metadata = {
   title: "پنل مدیریت | کاریکسو",
@@ -13,6 +14,9 @@ export const metadata: Metadata = {
   },
 };
 
-export default function AdminLayout({ children }: { children: ReactNode }) {
-  return <AdminGuard>{children}</AdminGuard>;
+const ALLOWED: Role[] = ["moderator", "support_agent", "financial_manager", "admin", "super_admin"];
+
+export default async function AdminLayout({ children }: { children: ReactNode }) {
+  await requireServerPageRole(ALLOWED);
+  return <>{children}</>;
 }

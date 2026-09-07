@@ -22,25 +22,19 @@ interface ApiResponse<T = unknown> {
 }
 
 class ApiService {
-  private token: string | null = null;
-
-  setToken(token: string | null) {
-    this.token = token;
+  // The session is an HttpOnly cookie. There is intentionally NO client-side
+  // token anymore; these methods are kept as no-op compatibility shims so
+  // legacy callers (authService.logout, storageService) remain source-compatible
+  // while never exposing a token in localStorage or a Bearer header.
+  setToken(_token: string | null): void {
     if (typeof window !== "undefined") {
-      if (token) {
-        localStorage.setItem("karixo_token", token);
-      } else {
-        localStorage.removeItem("karixo_token");
-      }
+      // Ensure a stale legacy token from a previous deployment is scrubbed.
+      window.localStorage.removeItem("karixo_token");
     }
   }
 
   getToken(): string | null {
-    if (this.token) return this.token;
-    if (typeof window !== "undefined") {
-      this.token = localStorage.getItem("karixo_token");
-    }
-    return this.token;
+    return null;
   }
 
   async request<T = unknown>(
@@ -53,16 +47,11 @@ class ApiService {
     const timeoutId = setTimeout(() => controller.abort(), timeout);
 
     try {
-      const token = this.getToken();
       const finalHeaders: Record<string, string> = {
         "Content-Type": "application/json",
         Accept: "application/json",
         ...headers,
       };
-
-      if (token) {
-        finalHeaders["Authorization"] = `Bearer ${token}`;
-      }
 
       const response = await fetch(`${API_BASE}${endpoint}`, {
         method,

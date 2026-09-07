@@ -30,14 +30,18 @@ type NewRequest = typeof requests.$inferInsert;
 import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
 import { PROVINCES } from "./geography";
 import { CATEGORIES, SPECIALTY_BY_SLUG, serviceIdFromSlug } from "./taxonomy";
+import { isProductionRuntime } from "@/core/dev/devMode";
 import { buildTaxonomySeedRows } from "./taxonomy-seed";
 import { buildSpecialistSeedRows } from "./specialist-seed-data";
 
 async function main() {
-  const isProd = process.env.NODE_ENV === "production";
-  const allowTestSeed = process.env.ALLOW_TEST_SEED === "true" || process.env.NEXT_PUBLIC_USE_MOCK_API === "true";
+  const isProdRuntime = isProductionRuntime();
+  const allowTestSeed = process.env.ALLOW_TEST_SEED === "true";
 
-  console.log(`Seeding in ${isProd ? "production (with ALLOW_TEST_SEED)" : "development/preview"} mode`);
+  console.log(
+    `Seeding in ${isProdRuntime ? "production" : "development/preview"} mode` +
+      (isProdRuntime && allowTestSeed ? " (with ALLOW_TEST_SEED)" : "")
+  );
 
   // 1. Geography (Provinces & Cities) — FIRST so FKs succeed
   const provinceRows = PROVINCES.map((p) => ({ id: p.slug, name: p.name, slug: p.slug }));
@@ -91,8 +95,11 @@ async function main() {
     });
   console.log(`seeded ${serviceRows.length} services`);
 
-  // 3. Users — 5 test accounts
-  if (!isProd || allowTestSeed) {
+  // 3. Users — 5 test accounts. Never seeded in a production runtime unless a
+  // SERVER-ONLY operator explicitly opts in (ALLOW_TEST_SEED=true). The
+  // client-visible NEXT_PUBLIC_USE_MOCK_API flag cannot create auth bypass
+  // accounts.
+  if (!isProdRuntime || allowTestSeed) {
     const userRows: NewUser[] = TEST_ACCOUNTS.map((a) => ({
       id: a.id,
       phone: a.phone,

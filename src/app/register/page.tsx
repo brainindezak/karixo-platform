@@ -12,12 +12,15 @@ import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
 import { LoginHeroPanel, LoginPageBackground } from "@/components/auth/LoginHeroPanel";
 import { CURRENT_TERMS_VERSION, TERMS_ROUTE } from "@/core/legal/terms";
+import { sanitizeRedirectUrl } from "@/core/security/securityHelpers";
 
 function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const defaultRole = (searchParams.get("role") as "client" | "specialist") || "client";
   const prefillPhone = searchParams.get("phone") || "";
+  const rawNext = searchParams.get("next");
+  const nextUrl = sanitizeRedirectUrl(rawNext);
 
   const [role, setRole] = useState<"client" | "specialist">(defaultRole);
   const [step, setStep] = useState<"info" | "otp">("info");
@@ -111,24 +114,27 @@ function RegisterForm() {
           role,
           acceptedTerms: true,
           termsVersion: CURRENT_TERMS_VERSION,
+          // Preserve the deep link the guest originally tried to reach. The
+          // server only honours it when the new role is allowed on that path.
+          next: nextUrl,
         }),
       });
       const data = await res.json();
       if (res.ok && data.data?.user) {
+        // UI-only mirror. The session cookie + server-side redirectPath are
+        // authoritative.
         localStorage.setItem(
           "karixo_user",
           JSON.stringify({ ...data.data.user, firstName: form.firstName, lastName: form.lastName, role })
         );
         broadcastAuthChange();
         showToast("success", "ثبت‌نام با موفقیت انجام شد. خوش آمدید!");
-        setTimeout(() => {
-          // Specialists start by choosing WHICH services they offer. The
-          // required qualification (risk level + evidence) is then derived
-          // per service — no generic, one-size-fits-all verification form is
-          // shown up front. The dashboard keeps a permanent path to continue.
-          if (role === "specialist") router.push("/specialist/services?onboarding=1");
-          else router.push("/client/dashboard");
-        }, 800);
+        // The server sets the destination AFTER the session exists. No
+        // setTimeout, no client role guess, no localStorage-driven navigation.
+        const destination = data.data.redirectPath as string | undefined;
+        if (destination && destination.startsWith("/")) {
+          router.push(destination as never);
+        }
       } else {
         if (data.error === "TERMS_NOT_ACCEPTED" || data.error === "TERMS_VERSION_MISMATCH") {
           setTermsError(data.message);

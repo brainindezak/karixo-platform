@@ -3,6 +3,7 @@ import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
 import { findTestAccountByPhone } from "@/core/dev/testAccounts";
 import { loggerService } from "@/core/services/loggerService";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../_lib/session-manager";
+import { resolveAuthRedirectPath } from "../../_lib/auth-redirect";
 
 /**
  * Dev-only, OTP-less authentication shortcut.
@@ -22,7 +23,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { phone } = await req.json();
+    const { phone, next } = await req.json().catch(() => ({}));
     if (!phone) {
       return NextResponse.json(
         { error: "VALIDATION_ERROR", message: "شماره موبایل الزامی است" },
@@ -44,6 +45,11 @@ export async function POST(req: NextRequest) {
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
 
+    const redirectPath = resolveAuthRedirectPath({
+      role: account.role,
+      requestedPath: next,
+    });
+
     const response = NextResponse.json({
       success: true,
       message: `ورود مستقیم به‌عنوان «${account.roleLabel}» با موفقیت انجام شد`,
@@ -57,7 +63,7 @@ export async function POST(req: NextRequest) {
           isActive: true,
           isVerified: true,
         },
-        redirectPath: account.redirectPath,
+        redirectPath,
       },
     });
     response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());

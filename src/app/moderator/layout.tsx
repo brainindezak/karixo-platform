@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { ModeratorGuard } from "@/components/auth/RouteGuard";
+import { requireServerPageRole } from "@/app/api/_lib/page-guard";
+import type { Role } from "@/core/auth/rbac";
 
 export const metadata: Metadata = {
   robots: { index: false, follow: false, noarchive: true, nosnippet: true },
 };
 
-export default function ModeratorLayout({ children }: { children: ReactNode }) {
-  return <ModeratorGuard>{children}</ModeratorGuard>;
+const ALLOWED: Role[] = ["moderator", "admin", "super_admin"];
+
+export default async function ModeratorLayout({ children }: { children: ReactNode }) {
+  await requireServerPageRole(ALLOWED);
+  return <>{children}</>;
 }

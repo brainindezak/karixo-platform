@@ -4,9 +4,10 @@ import { TEST_USERS, loginViaDevLogin } from "./helpers/dev-login";
 // ─── STAFF RBAC (P4) ───────────────────────────────────────────────────────
 // Regression-proofs the authorization boundary: non-staff roles MUST get 403
 // from staff-only APIs and MUST be blocked from the admin area in the browser
-// (the in-place "دسترسی غیرمجاز" panel — the admin UI never renders); staff
-// MUST get through. This is the guard that keeps the admin panel (and its
-// financial actions) out of reach of clients and specialists.
+// (server-side page guard redirects wrong-role users to their own dashboard;
+// the admin UI never renders); staff MUST get through. This is the guard that
+// keeps the admin panel (and its financial actions) out of reach of clients
+// and specialists.
 
 const STAFF_ONLY_ENDPOINTS = [
   "/api/admin/finance",
@@ -47,11 +48,10 @@ test.describe("staff RBAC", () => {
       window.localStorage.setItem("karixo_user", JSON.stringify({ ...u, avatarUrl: null }));
     }, user);
     await page.goto("/admin/dashboard");
-    // A logged-in client is NOT allowed in the admin area. The app's guard
-    // (RouteGuard/AdminGuard) renders the in-place "دسترسی غیرمجاز" panel —
-    // the admin UI never renders. There is no URL redirect for wrong-role
-    // users, so assert the denial is shown.
-    await expect(page.getByRole("heading", { name: "دسترسی غیرمجاز" })).toBeVisible();
+    // A logged-in client is NOT allowed in the admin area. The SERVER page
+    // guard redirects wrong-role users to their own dashboard — a full URL
+    // redirect, not a client-side in-place panel.
+    await expect(page).toHaveURL(/\/client\/dashboard/);
   });
 
   test("guest is sent to login when opening the admin area", async ({ page }) => {

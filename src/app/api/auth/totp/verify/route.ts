@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { requireCallerUser } from "../../../_lib/slice";
 import { logActivity } from "../../../_lib/activity";
 import { verifyTotpCode } from "@/services/otp/totp";
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
 
-  const limit = checkRateLimit(
+  const limit = await consumeRateLimit(
     `totp-verify:${auth.callerUser.user.id}`,
     RATE_LIMITS.totpVerify.max,
     RATE_LIMITS.totpVerify.windowMs

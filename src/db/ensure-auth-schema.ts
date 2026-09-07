@@ -215,6 +215,61 @@ async function ensureAgentAuditLogsTable(): Promise<void> {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_agent_audit_created_at" ON "agent_audit_logs" ("created_at");`);
 }
 
+/** Sensitive-action step-up assurance (Phase 7). Idempotent. */
+async function ensureStepUpTable(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "auth_step_ups" (
+      "id" text PRIMARY KEY NOT NULL,
+      "user_id" text NOT NULL,
+      "method" varchar(20) NOT NULL,
+      "assurance" varchar(20) NOT NULL,
+      "expires_at" timestamp with time zone NOT NULL,
+      "ip_address" varchar(50),
+      "user_agent" text,
+      "created_at" timestamp with time zone NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_auth_step_ups_user_active" ON "auth_step_ups" ("user_id", "expires_at")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_auth_step_ups_expires_at" ON "auth_step_ups" ("expires_at")`);
+}
+
+/** WebAuthn/passkey storage (Phase 5). Idempotent; FK is best-effort. */
+async function ensureWebAuthnTables(): Promise<void> {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "user_webauthn_credentials" (
+      "id" text PRIMARY KEY NOT NULL,
+      "user_id" text NOT NULL,
+      "public_key" text NOT NULL,
+      "counter" integer NOT NULL DEFAULT 0,
+      "transports" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      "device_type" varchar(30) NOT NULL DEFAULT 'singleDevice',
+      "backed_up" boolean NOT NULL DEFAULT false,
+      "name" varchar(100),
+      "revoked_at" timestamp with time zone,
+      "last_used_at" timestamp with time zone,
+      "created_at" timestamp with time zone NOT NULL DEFAULT now(),
+      "updated_at" timestamp with time zone NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_user_webauthn_credentials_user_id" ON "user_webauthn_credentials" ("user_id")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_user_webauthn_credentials_user_active" ON "user_webauthn_credentials" ("user_id", "revoked_at")`);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "webauthn_challenges" (
+      "id" text PRIMARY KEY NOT NULL,
+      "challenge_hash" varchar(64) NOT NULL,
+      "user_id" text,
+      "purpose" varchar(30) NOT NULL DEFAULT 'register',
+      "expires_at" timestamp with time zone NOT NULL,
+      "consumed_at" timestamp with time zone,
+      "created_at" timestamp with time zone NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_webauthn_challenges_hash" ON "webauthn_challenges" ("challenge_hash")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_webauthn_challenges_user" ON "webauthn_challenges" ("user_id")`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_webauthn_challenges_expires_at" ON "webauthn_challenges" ("expires_at")`);
+}
+
 async function applyAuthSchema(): Promise<void> {
   // Order matters: the enum must exist before the users table references it.
   await ensureUserRoleEnum();
@@ -222,6 +277,8 @@ async function applyAuthSchema(): Promise<void> {
   await ensureSessionsTable();
   await ensureTermsColumns();
   await ensureAgentAuditLogsTable();
+  await ensureWebAuthnTables();
+  await ensureStepUpTable();
 }
 
 /**

@@ -1,7 +1,7 @@
 import { randomInt } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { otpService } from "@/services/otp/otp-service";
 import { createOtpChallenge, invalidateActiveOtpChallenges } from "@/services/otp/otp-challenge-service";
 import { normalizeIranianMobile } from "@/services/otp/otp-phone";
@@ -9,7 +9,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { isAccountUsable } from "@/core/security/accountStatus";
-import { DEV_TOOLS_ENABLED, isProductionRuntime } from "@/core/dev/devMode";
+import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
 import { isTestPhone } from "@/core/dev/testAccounts";
 
 const GENERIC_OK = {
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
     }
 
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-    const limit = checkRateLimit(
+    const limit = await consumeRateLimit(
       `otp:${normalizedPhone}:${ip}`,
       RATE_LIMITS.otpRequest.max,
       RATE_LIMITS.otpRequest.windowMs
@@ -97,9 +97,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // `_dev_otp` is a dev-only auto-fill helper. It is guarded by the same
+    // SERVER-side DEV_TOOLS_ENABLED gate as the fixed-OTP fallback and is
+    // never enabled by a client-visible NEXT_PUBLIC_* variable in a
+    // production runtime.
     return NextResponse.json({
       ...GENERIC_OK,
-      ...(!isProductionRuntime() && { _dev_otp: generatedCode }),
+      ...(DEV_TOOLS_ENABLED && { _dev_otp: generatedCode }),
     });
   } catch (err) {
     console.error(

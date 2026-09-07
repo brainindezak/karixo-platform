@@ -5,6 +5,7 @@ import {
   CATEGORY_BY_SLUG,
   TAXONOMY_STATS,
   getSubcategorySpecialties,
+  serviceIdFromSlug,
 } from "@/db/taxonomy";
 
 /**
@@ -22,7 +23,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       data: ALL_SPECIALTIES.map((specialty) => ({
-        id: specialty.slug,
+        // `slug` is the taxonomy slug; `id` is the canonical service id the
+        // API/DB contract uses (`svc_<slug-with-underscores>`). Clients must
+        // never confuse the two: sending `svc_<slug-with-hyphens>` to a
+        // service endpoint 404s with «خدمت در کاتالوگ یافت نشد».
+        id: serviceIdFromSlug(specialty.slug),
         slug: specialty.slug,
         name: specialty.name,
         categorySlug: specialty.categorySlug,
@@ -62,10 +67,15 @@ export async function GET(req: NextRequest) {
         services: (sub.services ?? []).map((g) => ({
           slug: g.slug,
           name: g.name,
-          specialties: g.specialties.map((s) => ({ slug: s.slug, name: s.name })),
+          specialties: g.specialties.map((s) => ({
+            id: serviceIdFromSlug(s.slug),
+            slug: s.slug,
+            name: s.name,
+          })),
         })),
         // Flattened specialty list (direct + grouped) — stable for clients.
         specialties: getSubcategorySpecialties(sub).map((s) => ({
+          id: serviceIdFromSlug(s.slug),
           slug: s.slug,
           name: s.name,
         })),

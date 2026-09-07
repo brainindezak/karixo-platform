@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireStaffAccess } from "../_lib/authorization";
+import { requireRecentStepUp } from "../_lib/step-up";
 import {
   listFeatureFlags,
   setFeatureFlag,
@@ -37,6 +38,8 @@ export async function GET(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const auth = await requireStaffAccess(req, "system.features.manage");
   if (!auth.ok) return auth.res;
+  const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
+  if (!stepUp.ok) return stepUp.res;
   try {
     const body = await req.json().catch(() => ({}));
     const { key, enabled, rolloutPercent, targetRoles, description } = body;

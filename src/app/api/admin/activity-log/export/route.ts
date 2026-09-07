@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireStaffAccess } from "../../../_lib/authorization";
+import { requireRecentStepUp } from "../../../_lib/step-up";
 import { desc } from "drizzle-orm";
 import { db } from "@/db";
 import { adminActivityLogs } from "@/db/schema";
@@ -21,6 +22,8 @@ const MODULE_LABELS: Record<string, string> = {
 export async function GET(req: NextRequest, ) {
   const auth = await requireStaffAccess(req, "audit.view");
   if (!auth.ok) return auth.res;
+  const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
+  if (!stepUp.ok) return stepUp.res;
 
   const rows = await db
     .select()

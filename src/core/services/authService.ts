@@ -261,6 +261,122 @@ class AuthService {
     const res = await apiService.post(`/auth/sessions/${id}/revoke`);
     return { success: res.success, message: res.message, error: res.error };
   }
+
+  // ── Phase 5: Passkey / WebAuthn ──────────────────────────────────────────
+
+  /** Starts passkey registration — returns SimpleWebAuthn options JSON. */
+  async beginWebAuthnRegistration(
+    name?: string
+  ): Promise<{ success: boolean; options?: unknown; rpID?: string; message?: string }> {
+    const res = await apiService.post<{ options: unknown; rpID: string }>("/auth/webauthn/register/options", {
+      ...(name ? { name } : {}),
+    });
+    return {
+      success: res.success,
+      options: res.data?.options,
+      rpID: res.data?.rpID,
+      message: res.message || res.error,
+    };
+  }
+
+  /** Completes passkey registration (browser response). */
+  async finishWebAuthnRegistration(
+    response: unknown,
+    name?: string
+  ): Promise<{ success: boolean; credentialId?: string; message?: string }> {
+    const res = await apiService.post<{ credentialId: string }>("/auth/webauthn/register/verify", {
+      response,
+      ...(name ? { name } : {}),
+    });
+    return { success: res.success, credentialId: res.data?.credentialId, message: res.message || res.error };
+  }
+
+  /** Starts passwordless passkey login — returns SimpleWebAuthn options JSON. */
+  async beginWebAuthnLogin(
+    next?: string | null
+  ): Promise<{ success: boolean; options?: unknown; rpID?: string; message?: string }> {
+    const res = await apiService.post<{ options: unknown; rpID: string }>("/auth/webauthn/login/options", {
+      ...(next ? { next } : {}),
+    });
+    return { success: res.success, options: res.data?.options, rpID: res.data?.rpID, message: res.message || res.error };
+  }
+
+  /** Completes passwordless passkey login — creates the HttpOnly session. */
+  async finishWebAuthnLogin(
+    response: unknown,
+    next?: string | null
+  ): Promise<{ success: boolean; user?: User; redirectPath?: string; message?: string }> {
+    const res = await apiService.post<{ user: User; redirectPath: string }>("/auth/webauthn/login/verify", {
+      response,
+      ...(next ? { next } : {}),
+    });
+    if (res.success && res.data) {
+      this.state.user = res.data.user;
+      this.state.isAuthenticated = true;
+      this.notify();
+      loggerService.info("User authenticated via passkey", { userId: res.data.user.id });
+    }
+    return {
+      success: res.success,
+      user: res.data?.user,
+      redirectPath: res.data?.redirectPath,
+      message: res.message || (res.success ? "ورود با کلید عبور موفقیت‌آمیز بود" : res.error || "ورود با کلید عبور ناموفق بود"),
+    };
+  }
+
+  // ── Phase 7: sensitive-action step-up ─────────────────────────────────────
+
+  /** Server-side step-up freshness status (UX hint only; writes re-check DB). */
+  async getStepUpStatus(): Promise<{ success: boolean; fresh?: boolean; method?: string; expiresAt?: string | null; message?: string }> {
+    const res = await apiService.get<{ fresh: boolean; method: string | null; expiresAt: string | null }>("/auth/stepup/status");
+    return {
+      success: res.success,
+      fresh: res.data?.fresh,
+      method: res.data?.method ?? undefined,
+      expiresAt: res.data?.expiresAt,
+      message: res.message || res.error,
+    };
+  }
+
+  /** Establishes fresh assurance with a valid TOTP code. */
+  async verifyTotpStepUp(token: string): Promise<{ success: boolean; message?: string }> {
+    const res = await apiService.post("/auth/stepup/totp/verify", { token });
+    return { success: res.success, message: res.message || res.error };
+  }
+
+  /** Starts a passkey step-up ceremony for admin/super_admin. */
+  async beginStepUpWebAuthn(): Promise<{ success: boolean; options?: unknown; rpID?: string; message?: string }> {
+    const res = await apiService.post<{ options: unknown; rpID: string }>("/auth/stepup/webauthn/options", {});
+    return { success: res.success, options: res.data?.options, rpID: res.data?.rpID, message: res.message || res.error };
+  }
+
+  /** Completes a passkey step-up ceremony. */
+  async finishStepUpWebAuthn(response: unknown): Promise<{ success: boolean; message?: string }> {
+    const res = await apiService.post("/auth/stepup/webauthn/verify", { response });
+    return { success: res.success, message: res.message || res.error };
+  }
+
+  /** Lists the caller's passkeys (metadata only). */
+  async listWebAuthnCredentials(): Promise<{ success: boolean; credentials?: WebAuthnCredentialMeta[]; message?: string }> {
+    const res = await apiService.get<{ credentials: WebAuthnCredentialMeta[] }>("/auth/webauthn/credentials");
+    return { success: res.success, credentials: res.data?.credentials, message: res.message || res.error };
+  }
+
+  /** Revokes a passkey (soft delete — audit stays intact). */
+  async revokeWebAuthnCredential(id: string): Promise<{ success: boolean; message?: string; error?: string }> {
+    const res = await apiService.delete("/auth/webauthn/credentials", { body: { id } });
+    return { success: res.success, message: res.message, error: res.error };
+  }
+}
+
+export interface WebAuthnCredentialMeta {
+  id: string;
+  name: string | null;
+  deviceType: string;
+  backedUp: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
 }
 
 export interface SessionDevice {

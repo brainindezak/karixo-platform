@@ -510,9 +510,19 @@ function testSpecialistSelfViewSourceLevel() {
   check("4b identity review can never grant the TRUSTED level", !identityReviewSrc.includes('"TRUSTED"'));
 
   // The registration flow must send new specialists to service selection first
-  // (service-driven qualification), not a generic verification form.
+  // (service-driven qualification), not a generic verification form. Since the
+  // authoritative redirect is now SERVER-side, the client no longer hardcodes a
+  // role-based route; it navigates to the server-provided redirectPath. The
+  // destination resolver still carries the specialist onboarding contract.
   const registerSrc = readFileSync(join(process.cwd(), "src", "app", "register", "page.tsx"), "utf8");
-  check("4b registration routes specialists to service selection first", registerSrc.includes("/specialist/services"));
+  const destinationSrc = readFileSync(join(process.cwd(), "src", "core", "auth", "destination.ts"), "utf8");
+  const otpVerifySrc = readFileSync(join(process.cwd(), "src", "app", "api", "auth", "otp", "verify", "route.ts"), "utf8");
+  check(
+    "4b registration routes specialists to service selection first (server-side)",
+    destinationSrc.includes('/specialist/services?onboarding=1') &&
+      registerSrc.includes("data.data.redirectPath") &&
+      otpVerifySrc.includes("redirectPath")
+  );
 
   // The specialist services page must use the canonical taxonomy (single source
   // of truth) — no parallel/hardcoded service list.

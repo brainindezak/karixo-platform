@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { checkRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { requireCallerUser } from "../../../_lib/slice";
@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const limit = checkRateLimit(
+  const limit = await consumeRateLimit(
     `recovery-generate:${auth.callerUser.user.id}`,
     RATE_LIMITS.recoveryGenerate.max,
     RATE_LIMITS.recoveryGenerate.windowMs

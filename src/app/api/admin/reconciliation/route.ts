@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireStaffAccess } from "../../_lib/authorization";
+import { requireRecentStepUp } from "../../_lib/step-up";
 import { runAndRecordReconciliation } from "@/services/finance/reconciliation-service";
 import { logAdminAction, clientIp } from "../../_lib/audit";
 
@@ -20,6 +21,8 @@ import { logAdminAction, clientIp } from "../../_lib/audit";
 export async function POST(req: NextRequest) {
   const staff = await requireStaffAccess(req, "finance.settlement.manage");
   if (!staff.ok) return staff.res;
+  const stepUp = await requireRecentStepUp(req, staff.ctx.user.id);
+  if (!stepUp.ok) return stepUp.res;
 
   try {
     const report = await runAndRecordReconciliation();

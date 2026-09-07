@@ -3,6 +3,7 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { payments, requests, users } from "@/db/schema";
 import { requireStaffAccess } from "../../_lib/authorization";
+import { requireRecentStepUp } from "../../_lib/step-up";
 
 // ─── KARIXO FINANCE EXPORT (stability pass) ─────────────────────────────────
 // GET /api/finance/export — real payment ledger as Persian-friendly CSV.
@@ -13,6 +14,8 @@ import { requireStaffAccess } from "../../_lib/authorization";
 export async function GET(req: NextRequest) {
   const staff = await requireStaffAccess(req, "finance.transactions.view");
   if (!staff.ok) return staff.res;
+  const stepUp = await requireRecentStepUp(req, staff.ctx.user.id);
+  if (!stepUp.ok) return stepUp.res;
 
   const rows = await db
     .select({
