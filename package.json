@@ -73,6 +73,6 @@
     "postcss": "^8.5.26",
     "tailwindcss": "4.1.17",
     "tsx": "^4.19.2",
-    "typescript": "5.9.3"
+    "typescript": "7.0.2"
   }
 }
