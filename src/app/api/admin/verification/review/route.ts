@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { verificationDocuments } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { requireCallerUser } from "../../../_lib/slice";
+import { requireStaffAccess } from "../../../_lib/authorization";
 import { applyIdentityReviewOutcome } from "@/core/trust/identityReview";
+import { isUuid } from "@/core/validation/identifiers";
 
 // ─── ADMIN VERIFICATION REVIEW (legacy) — RBAC PROTECTED + AUDIT LOGGED ───
 // Thin alias over the shared identity-review writer. This endpoint addresses a
@@ -15,17 +16,23 @@ import { applyIdentityReviewOutcome } from "@/core/trust/identityReview";
 // specialist's trust score and booking tier.
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
+  // Single authoritative RBAC check. This endpoint was previously gated by
+  // requireCallerUser + a parallel inline role array, which bypassed the
+  // permission matrix (and therefore custom roles). It now goes through the
+  // same `admin.specialists.verify` permission as the canonical document review
+  // path.
+  const auth = await requireStaffAccess(req, "admin.specialists.verify");
   if (!auth.ok) return auth.res;
-  if (!["admin","super_admin","moderator"].includes(auth.callerUser.user.role)) {
-    return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی ادمین لازم است" }, { status: 403 });
-  }
 
   const body = await req.json().catch(() => ({}));
   const { documentId, action, reason } = body as { documentId: string; action: "approve" | "reject"; reason?: string };
 
   if (!documentId || !action) {
     return NextResponse.json({ error: "VALIDATION", message: "documentId و action الزامی" }, { status: 400 });
+  }
+  if (!isUuid(documentId)) {
+    // Avoid a Postgres 22P02 500 for non-uuid input.
+    return NextResponse.json({ error: "NOT_FOUND", message: "مدرک یافت نشد" }, { status: 404 });
   }
   if (!reason && action === "reject") {
     return NextResponse.json({ error: "VALIDATION", message: "برای رد، دلیل الزامی است" }, { status: 400 });
@@ -38,7 +45,7 @@ export async function POST(req: NextRequest) {
 
   const [updated] = await db.update(verificationDocuments).set({
     status: newStatus as any,
-    reviewedBy: auth.callerUser.user.id,
+    reviewedBy: auth.ctx.user.id,
     reviewNote: reason || null,
     reviewedAt: new Date(),
     rejectionReason: action === "reject" ? reason : null,
@@ -59,7 +66,7 @@ export async function POST(req: NextRequest) {
   const outcome = await applyIdentityReviewOutcome(
     db,
     doc.specialistId,
-    { id: auth.callerUser.user.id, role: auth.callerUser.user.role },
+    { id: auth.ctx.user.id, role: auth.ctx.user.role },
     {
       documentId,
       documentType: doc.documentType,

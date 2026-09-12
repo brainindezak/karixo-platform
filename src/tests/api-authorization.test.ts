@@ -63,15 +63,17 @@ check(
 // deleted route did exactly this (`code: code`) unconditionally, which made
 // the whole OTP flow decorative.
 //
-// The surviving otp/request route echoes the code as `_dev_otp` for local
-// auto-fill, which is legitimate ONLY while it stays behind a NODE_ENV guard
-// on the same line -- so assert the guard rather than banning the pattern.
-{
-  const ECHO = /(?:^|[^\w])(?:code|otp|otpCode|_dev_otp)\s*:\s*(?:code|otp|otpCode)\b/;
-  const PROD_GUARDED = /NODE_ENV\s*!==\s*["']production["']/;
-  // Writing the OTP *into the database* is the whole point of the flow --
-  // only an OTP travelling outward in a response body is a leak.
-  const PERSISTENCE = /db\s*\.\s*(?:update|insert)|\.set\(|\.values\(/;
+  // The surviving otp/request route echoes the code as `_dev_otp` for local
+  // auto-fill, which is legitimate ONLY while the SERVER-side dev-mode gate is
+  // closed in production. The gate must never be a client-visible
+  // NEXT_PUBLIC_* variable, so accept only the server runtime guards.
+  {
+    const ECHO = /(?:^|[^\w])(?:code|otp|otpCode|_dev_otp)\s*:\s*(?:code|otp|otpCode)\b/;
+    const PROD_GUARDED =
+      /(?:NODE_ENV\s*!==\s*["']production["']|!isProductionRuntime|isDevToolsEnabled|DEV_TOOLS_ENABLED)/;
+    // Writing the OTP *into the database* is the whole point of the flow --
+    // only an OTP travelling outward in a response body is a leak.
+    const PERSISTENCE = /db\s*\.\s*(?:update|insert)|\.set\(|\.values\(/;
 
   const leaking: string[] = [];
   for (const file of routes) {

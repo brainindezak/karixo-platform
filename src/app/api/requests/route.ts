@@ -134,11 +134,11 @@ export async function POST(req: NextRequest) {
       }
       serviceId = serviceIdFromSlug(specialty.slug);
       const [serviceRow] = await db
-        .select({ id: services.id })
+        .select({ id: services.id, isActive: services.isActive })
         .from(services)
         .where(eq(services.id, serviceId))
         .limit(1);
-      if (!serviceRow) {
+      if (!serviceRow || !serviceRow.isActive) {
         return NextResponse.json(
           { error: "VALIDATION_ERROR", message: "خدمت در کاتالوگ فعال نیست" },
           { status: 400 }

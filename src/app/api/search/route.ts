@@ -5,6 +5,7 @@ import {
   ALL_SUBCATEGORIES,
   getSubcategorySpecialties,
   getSpecialtySearchTerms,
+  serviceIdFromSlug,
 } from "@/db/taxonomy";
 import { PROVINCES, ALL_CITIES } from "@/db/geography";
 import { searchSpecialistsDb } from "@/services/search/specialistSearch";
@@ -113,7 +114,12 @@ export async function GET(req: NextRequest) {
         ? `${specialty.categoryName} › ${specialty.subcategoryName} › ${specialty.serviceName}`
         : `${specialty.categoryName} › ${specialty.subcategoryName}`;
       pushResult({
-        id: `svc_${specialty.slug}`,
+        // Canonical service id (`svc_<slug-with-underscores>`) — the SAME id
+        // the seeded `services` table, `service_id` FK columns and every
+        // endpoint use. Never emit the non-canonical `svc_<slug-with-hyphens>`
+        // form: routes resolve it through `serviceSlugFromId` and would 404
+        // with «خدمت در کاتالوگ یافت نشد».
+        id: serviceIdFromSlug(specialty.slug),
         type: "service",
         title: specialty.name,
         subtitle: breadcrumb,

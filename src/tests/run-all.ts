@@ -54,6 +54,12 @@ const suites = [
   { name: "45. Capability Presentation Render (resolver → serializer → real components → DOM / three modes verified per capability / inert locked bodies / no PII rendered / hostile states)", file: "src/tests/capability-render.test.ts" },
   { name: "46. Phase 4 — Service Workflows, Per-Service Pricing & Resumable Onboarding (price_override validated once and reject-never-clamp / workflow facts derived not restated / grouping fails closed / onboarding is UX-only / nav is a ladder)", file: "src/tests/phase4-workflows.test.ts" },
   { name: "47. SEO Surface (robots disallow / sitemap structure / 404 noindex / private layouts noindex / canonical absolute / OG / JSON-LD / server-rendered profile / dynamic OG images)", file: "src/tests/seo-surface.test.ts" },
+  { name: "48. Authoritative Redirect & Server Page Guard (server-side destination / role-safe next / legacy token removed / verification review RBAC)", file: "src/tests/auth-redirect.test.ts" },
+  { name: "49. WebAuthn / Passkey (challenge digest & single-use / staff-eligibility / credential ownership / counter regression / enumeration-safe login)", file: "src/tests/webauthn.test.ts" },
+  { name: "50. First Super Admin Bootstrap (env-secret / one-time / rate-limit / audit / authoritative session)", file: "src/tests/super-admin-bootstrap.test.ts" },
+  { name: "51. Sensitive-Action Step-Up (server freshness / assurance / TOTP step-up / guard in request path)", file: "src/tests/step-up.test.ts" },
+  { name: "52. Durable Rate Limiting (postgres backend in auth path / persisted windows / no in-memory auth calls)", file: "src/tests/durable-rate-limit.test.ts" },
+  { name: "53. Dev-Mode / Test-Auth Production Gate (fail-closed runtime detection / no client-visible env auth bypass)", file: "src/tests/dev-mode-security.test.ts" },
 ];
 
 console.log("\n=======================================================");

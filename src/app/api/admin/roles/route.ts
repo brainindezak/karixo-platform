@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireStaffAccess } from "../../_lib/authorization";
+import { requireRecentStepUp } from "../../_lib/step-up";
 import { logAdminAction, clientIp } from "../../_lib/audit";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -78,6 +79,8 @@ export async function GET(req: NextRequest, ) {
 export async function POST(req: NextRequest) {
   const auth = await requireStaffAccess(req, "staff.roles.manage");
   if (!auth.ok) return auth.res;
+  const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
+  if (!stepUp.ok) return stepUp.res;
 
   if (RBAC_SYNC_ONLY) {
     void logAdminAction({

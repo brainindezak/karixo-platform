@@ -203,4 +203,8 @@ export const RATE_LIMITS = {
   recoveryGenerate: { max: 3, windowMs: 600_000 },
   recoveryVerify: { max: 5, windowMs: 120_000 },
   totpVerify: { max: 5, windowMs: 120_000 },
+  webauthnRegisterOptions: { max: 10, windowMs: 300_000 },
+  webauthnLoginOptions: { max: 10, windowMs: 300_000 },
+  webauthnVerify: { max: 8, windowMs: 120_000 },
+  superAdminBootstrap: { max: 5, windowMs: 3_600_000 },
 } as const;

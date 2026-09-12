@@ -3,6 +3,7 @@
 
 import { apiService } from "./apiService";
 
+
 export interface UploadResult {
   success: boolean;
   url?: string;
@@ -36,12 +37,11 @@ class StorageService {
     formData.append("folder", folder);
 
     try {
+      // Cookie-based auth: same-origin fetch sends the HttpOnly session cookie
+      // automatically. No token header, no localStorage token.
       const res = await fetch("/api/files/upload", {
         method: "POST",
         body: formData,
-        headers: {
-          Authorization: `Bearer ${apiService.getToken()}`,
-        },
       });
 
       const data = await res.json();

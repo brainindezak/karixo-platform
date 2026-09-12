@@ -8,7 +8,9 @@
 //
 // SECURITY: These accounts MUST NEVER be usable in Production.
 // - OTP 603770 is ONLY valid for these 5 phones
-// - ONLY in Development / Preview (NODE_ENV !== production OR NEXT_PUBLIC_USE_MOCK_API === true)
+// - ONLY in Development / preview with a SERVER-ONLY auth opt-in
+//   (ALLOW_TEST_AUTH or E2E_ALLOW_TEST_AUTH). A client-visible
+//   NEXT_PUBLIC_* flag can never enable them.
 // - NEVER for normal numbers
 // - NEVER in Production
 // - NEVER via global code === "603770" bypass

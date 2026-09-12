@@ -77,12 +77,11 @@ test.describe("auth flow", () => {
       window.localStorage.setItem("karixo_user", JSON.stringify({ ...u, avatarUrl: null }));
     }, user);
     await page.goto("/admin/dashboard");
-    // A logged-in client is NOT allowed in the admin area. The app's guard
-    // (RouteGuard/AdminGuard) renders the in-place "دسترسی غیرمجاز" panel —
-    // the admin UI never renders (and its API fetch never fires). There is no
-    // URL redirect for wrong-role users, so assert the denial is shown and the
-    // admin content is not.
-    await expect(page.getByRole("heading", { name: "دسترسی غیرمجاز" })).toBeVisible();
+    // A logged-in client is NOT allowed in the admin area. The SERVER page
+    // guard (requireServerPageRole) redirects wrong-role users to their own
+    // dashboard — no client-only guard, no in-place panel, no admin bundle.
+    await expect(page).toHaveURL(/\/client\/dashboard/);
+    await expect(page).toHaveTitle(/پنل مشتری|کاریکسو/);
     await expect(page.locator("body")).not.toContainText("مرکز فرماندهی مدیریت");
   });
 });

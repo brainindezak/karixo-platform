@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { ClientGuard } from "@/components/auth/RouteGuard";
+import { requireServerPageRole } from "@/app/api/_lib/page-guard";
+import type { Role } from "@/core/auth/rbac";
 
 export const metadata: Metadata = {
   title: "پنل مشتری | کاریکسو",
@@ -12,6 +13,9 @@ export const metadata: Metadata = {
   },
 };
 
-export default function ClientLayout({ children }: { children: ReactNode }) {
-  return <ClientGuard>{children}</ClientGuard>;
+const ALLOWED: Role[] = ["client", "admin", "super_admin"];
+
+export default async function ClientLayout({ children }: { children: ReactNode }) {
+  await requireServerPageRole(ALLOWED);
+  return <>{children}</>;
 }

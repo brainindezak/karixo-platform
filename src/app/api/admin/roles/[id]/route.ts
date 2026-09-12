@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireStaffAccess } from "../../../_lib/authorization";
+import { requireRecentStepUp } from "../../../_lib/step-up";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { roles, permissions, rolePermissions } from "@/db/schema";
@@ -27,6 +28,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 ) {
   const auth = await requireStaffAccess(req, "staff.roles.manage");
   if (!auth.ok) return auth.res;
+  const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
+  if (!stepUp.ok) return stepUp.res;
 
   if (RBAC_SYNC_ONLY) return syncOnlyResponse();
 
@@ -74,6 +77,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 ) {
   const auth = await requireStaffAccess(req, "staff.roles.manage");
   if (!auth.ok) return auth.res;
+  const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
+  if (!stepUp.ok) return stepUp.res;
 
   if (RBAC_SYNC_ONLY) return syncOnlyResponse();
 

@@ -3,13 +3,18 @@
 import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Phone, ArrowLeft, KeyRound } from "lucide-react";
+import { Phone, ArrowLeft, KeyRound, Fingerprint } from "lucide-react";
+import {
+  browserSupportsWebAuthn,
+  startAuthentication,
+} from "@simplewebauthn/browser";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { OtpInput } from "@/components/ui/OtpInput";
 import { showToast } from "@/components/ui/Toast";
 import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
+import { authService } from "@/core/services/authService";
 import {
   LoginHeroPanel,
   LoginPageBackground,
@@ -30,6 +35,8 @@ function LoginForm() {
   const [otpError, setOtpError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [timer, setTimer] = useState(0);
+  const [webauthnSupported] = useState(() => browserSupportsWebAuthn());
+  const [passkeyLoading, setPasskeyLoading] = useState(false);
 
   useEffect(() => {
     if (timer > 0) {
@@ -108,6 +115,7 @@ function LoginForm() {
         body: JSON.stringify({
           phone: cleanedPhone,
           code: finalCode,
+          next: nextUrl,
         }),
       });
 
@@ -115,27 +123,28 @@ function LoginForm() {
 
       if (data.error === "REGISTRATION_REQUIRED") {
         showToast("error", data.message || "ابتدا ثبت‌نام کنید");
-        router.push(`/register?phone=${encodeURIComponent(cleanedPhone)}`);
+        const registerPath = nextUrl
+          ? `/register?phone=${encodeURIComponent(cleanedPhone)}&next=${encodeURIComponent(nextUrl)}`
+          : `/register?phone=${encodeURIComponent(cleanedPhone)}`;
+        router.push(registerPath);
         return;
       }
 
       if (res.ok && data.data?.user) {
+        // The HttpOnly session cookie is the authoritative credential. The
+        // localStorage user object is ONLY a UI mirror (session re-validates
+        // server-side on every request) — it never decides the destination.
         localStorage.setItem("karixo_user", JSON.stringify(data.data.user));
-
         broadcastAuthChange();
 
         showToast("success", "خوش آمدید!");
 
-        const role = data.data.user.role;
-
-        if (nextUrl) {
-          router.push(nextUrl as never);
-        } else if (role === "admin" || role === "super_admin") {
-          router.push("/admin/dashboard");
-        } else if (role === "specialist") {
-          router.push("/specialist/dashboard");
-        } else {
-          router.push("/client/dashboard");
+        // The SERVER resolved where this user goes after creating the session.
+        // No client-side role guessing, no localStorage-derived route, no
+        // arbitrary delay.
+        const destination = data.data.redirectPath as string | undefined;
+        if (destination && destination.startsWith("/")) {
+          router.push(destination as never);
         }
       } else {
         setOtpError(true);
@@ -145,6 +154,40 @@ function LoginForm() {
       showToast("error", "خطا در ارتباط با سرور");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handlePasskeyLogin = async () => {
+    setPasskeyLoading(true);
+    try {
+      const begin = await authService.beginWebAuthnLogin(nextUrl || null);
+      if (!begin.success || !begin.options) {
+        showToast("error", begin.message || "ورود با کلید عبور در دسترس نیست");
+        return;
+      }
+
+      const response = await startAuthentication({
+        optionsJSON: begin.options as Parameters<typeof startAuthentication>[0]["optionsJSON"],
+      });
+
+      const finish = await authService.finishWebAuthnLogin(response, nextUrl || null);
+
+      if (finish.success && finish.redirectPath) {
+        if (finish.user) {
+          localStorage.setItem("karixo_user", JSON.stringify(finish.user));
+          broadcastAuthChange();
+        }
+        showToast("success", "ورود با کلید عبور موفقیت‌آمیز بود");
+        router.push(finish.redirectPath as never);
+        return;
+      }
+
+      showToast("error", finish.message || "ورود با کلید عبور ناموفق بود");
+    } catch (err) {
+      showToast("error", "ورود با کلید عبور ناموفق بود");
+      console.error("[login] passkey", err);
+    } finally {
+      setPasskeyLoading(false);
     }
   };
 
@@ -194,6 +237,26 @@ function LoginForm() {
                 دریافت کد تأیید
                 <ArrowLeft size={18} className="mr-1" />
               </Button>
+
+              {webauthnSupported && (
+                <>
+                  <div className="flex items-center gap-3 py-1">
+                    <span className="h-px flex-1 bg-border" />
+                    <span className="text-xs text-text-muted">یا</span>
+                    <span className="h-px flex-1 bg-border" />
+                  </div>
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    size="lg"
+                    onClick={handlePasskeyLogin}
+                    loading={passkeyLoading}
+                  >
+                    <Fingerprint size={18} className="ml-1" />
+                    ورود با کلید عبور
+                  </Button>
+                </>
+              )}
             </div>
           ) : (
             <div className="space-y-6">
@@ -256,7 +319,10 @@ function LoginForm() {
           <div className="mt-8 border-t border-border pt-8 text-center">
             <p className="text-sm text-text-muted">
               حساب کاربری ندارید؟{" "}
-              <Link href="/register" className="font-medium text-accent hover:underline">
+              <Link
+                href={nextUrl ? `/register?next=${encodeURIComponent(nextUrl)}` : "/register"}
+                className="font-medium text-accent hover:underline"
+              >
                 ثبت‌نام کنید
               </Link>
             </p>

@@ -3,6 +3,7 @@ import { desc } from "drizzle-orm";
 import { db } from "@/db";
 import { financialAdjustments } from "@/db/schema";
 import { requireStaffAccess } from "../../../_lib/authorization";
+import { requireRecentStepUp } from "../../../_lib/step-up";
 import { toMinor } from "@/core/finance/money";
 import { writeFinancialAudit } from "@/services/finance/ledger-service";
 
@@ -36,6 +37,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const staff = await requireStaffAccess(req, "admin.finance.manage");
   if (!staff.ok) return staff.res;
+  const stepUp = await requireRecentStepUp(req, staff.ctx.user.id);
+  if (!stepUp.ok) return stepUp.res;
 
   let body: { userId?: string; amount?: number; reason?: string };
   try {

@@ -9,7 +9,10 @@ import {
   Trash2,
   Copy,
   RefreshCw,
+  Fingerprint,
+  Plus,
 } from "lucide-react";
+import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -21,6 +24,7 @@ import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import {
   authService,
   type SessionDevice,
+  type WebAuthnCredentialMeta,
 } from "@/core/services/authService";
 
 const STAFF_ROLES = [
@@ -73,12 +77,32 @@ export default function SecurityPage() {
   const [devices, setDevices] = useState<SessionDevice[]>([]);
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
+  // Passkeys (Phase 5)
+  const [passkeys, setPasskeys] = useState<WebAuthnCredentialMeta[] | null>(null);
+  const [addingPasskey, setAddingPasskey] = useState(false);
+  const [revokingPasskeyId, setRevokingPasskeyId] = useState<string | null>(null);
+
+  // Step-up (Phase 7)
+  const [stepUpFresh, setStepUpFresh] = useState<boolean | null>(null);
+  const [stepUpMethod, setStepUpMethod] = useState<string | null>(null);
+  const [stepUpToken, setStepUpToken] = useState("");
+  const [stepUpBusy, setStepUpBusy] = useState(false);
+
   const loadStatus = useCallback(async () => {
     const codesRes = await authService.getRecoveryCodesStatus();
     if (codesRes.success) setActiveCodes(codesRes.activeCount ?? 0);
 
     const sessionsRes = await authService.listSessions();
     if (sessionsRes.success) setDevices(sessionsRes.sessions ?? []);
+
+    const passRes = await authService.listWebAuthnCredentials();
+    if (passRes.success) setPasskeys(passRes.credentials ?? []);
+
+    const stepRes = await authService.getStepUpStatus();
+    if (stepRes.success) {
+      setStepUpFresh(stepRes.fresh ?? false);
+      setStepUpMethod(stepRes.method ?? null);
+    }
 
     // TOTP status is inferred from the enroll endpoint's conflict signal is
     // not available; we keep the local state derived by user actions plus a
@@ -171,7 +195,99 @@ export default function SecurityPage() {
     }
   }
 
+  async function handleAddPasskey() {
+    if (!user) return;
+    setAddingPasskey(true);
+    try {
+      const begin = await authService.beginWebAuthnRegistration();
+      if (!begin.success || !begin.options) {
+        showToast("error", begin.message || "آماده‌سازی کلید عبور ناموفق بود");
+        return;
+      }
+      const response = await startRegistration({
+        optionsJSON: begin.options as Parameters<typeof startRegistration>[0]["optionsJSON"],
+        useAutoRegister: true,
+      });
+      const fin = await authService.finishWebAuthnRegistration(response, user.phone);
+      if (fin.success) {
+        showToast("success", "کلید عبور ثبت شد");
+        const passRes = await authService.listWebAuthnCredentials();
+        if (passRes.success) setPasskeys(passRes.credentials ?? []);
+      } else {
+        showToast("error", fin.message || "ثبت کلید عبور ناموفق بود");
+      }
+    } catch (err) {
+      console.error("[security] add passkey", err);
+      showToast("error", "ثبت کلید عبور ناموفق بود");
+    } finally {
+      setAddingPasskey(false);
+    }
+  }
+
+  async function handleRevokePasskey(id: string) {
+    if (!user) return;
+    setRevokingPasskeyId(id);
+    try {
+      const res = await authService.revokeWebAuthnCredential(id);
+      if (res.success) {
+        showToast("success", "کلید عبور باطل شد");
+        setPasskeys((prev) => prev?.map((c) => (c.id === id ? { ...c, revokedAt: new Date().toISOString() } : c)) ?? prev);
+      } else {
+        showToast("error", res.message || "باطل‌سازی کلید عبور ناموفق بود");
+      }
+    } finally {
+      setRevokingPasskeyId(null);
+    }
+  }
+
+  async function handleStepUpTotp() {
+    if (!user || !stepUpToken.trim()) return;
+    setStepUpBusy(true);
+    try {
+      const res = await authService.verifyTotpStepUp(stepUpToken.trim());
+      if (res.success) {
+        setStepUpFresh(true);
+        setStepUpMethod("totp");
+        setStepUpToken("");
+        showToast("success", "احراز مجدد انجام شد");
+      } else {
+        showToast("error", res.message || "کد امنیتی نامعتبر است");
+      }
+    } finally {
+      setStepUpBusy(false);
+    }
+  }
+
+  async function handleStepUpPasskey() {
+    if (!user) return;
+    setStepUpBusy(true);
+    try {
+      const begin = await authService.beginStepUpWebAuthn();
+      if (!begin.success || !begin.options) {
+        showToast("error", begin.message || "احراز مجدد با کلید عبور ناموفق بود");
+        return;
+      }
+      const response = await startAuthentication({
+        optionsJSON: begin.options as Parameters<typeof startAuthentication>[0]["optionsJSON"],
+      });
+      const fin = await authService.finishStepUpWebAuthn(response);
+      if (fin.success) {
+        setStepUpFresh(true);
+        setStepUpMethod("webauthn");
+        showToast("success", "احراز مجدد انجام شد");
+      } else {
+        showToast("error", fin.message || "احراز مجدد ناموفق بود");
+      }
+    } catch (err) {
+      console.error("[security] step-up passkey", err);
+      showToast("error", "احراز مجدد ناموفق بود");
+    } finally {
+      setStepUpBusy(false);
+    }
+  }
+
   const staff = isStaffRole(user?.role);
+  const canManagePasskey = !!user && (user.role === "admin" || user.role === "super_admin");
 
   return (
     <AppPage>
@@ -276,6 +392,102 @@ export default function SecurityPage() {
                 کد اپلیکیشن احراز هویت خواسته می‌شود.
               </p>
             )}
+          </Card>
+        )}
+
+        {/* ── Sensitive action step-up (Phase 7) ── */}
+        {staff && (
+          <Card className="p-6">
+            <div className="flex items-center gap-3 mb-4">
+              <ShieldCheck className="h-6 w-6 text-accent" aria-hidden />
+              <h2 className="text-lg font-bold">احراز مجدد عملیات حساس</h2>
+              {stepUpFresh === true ? <Badge variant="success">فعال</Badge> : <Badge variant="danger">انقضا یا غیرفعال</Badge>}
+            </div>
+            <p className="text-sm text-muted-foreground mb-4">
+              تغییر کاربران داخلی، نقش‌ها، تنظیمات مالی و برداشت‌ها به احراز مجدد تازه نیاز
+              دارد. این وضعیت فقط راهنمایی است؛ سرور در زمان عملیات، خودش تازگی را بررسی می‌کند.
+            </p>
+
+            {canManagePasskey && (
+              <Button variant="outline" className="mb-3" onClick={handleStepUpPasskey} disabled={stepUpBusy}>
+                <Fingerprint className="h-4 w-4 ml-2" aria-hidden />
+                {stepUpBusy ? "در حال احراز…" : "احراز مجدد با کلید عبور"}
+              </Button>
+            )}
+
+            <div className="flex items-end gap-2">
+              <Input
+                value={stepUpToken}
+                onChange={(e) => setStepUpToken(e.target.value)}
+                placeholder="کد ۶ رقمی اپلیکیشن"
+                inputMode="numeric"
+                maxLength={6}
+                className="max-w-[180px]"
+              />
+              <Button onClick={handleStepUpTotp} disabled={stepUpBusy || !stepUpToken.trim()}>
+                {stepUpBusy ? "در حال بررسی…" : "احراز مجدد با کد امنیتی"}
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {/* ── Passkeys (Phase 5) ── */}
+        {canManagePasskey && (
+          <Card className="p-6">
+            <div className="flex items-center gap-3 mb-4">
+              <Fingerprint className="h-6 w-6 text-accent" aria-hidden />
+              <h2 className="text-lg font-bold">کلیدهای عبور (Passkey)</h2>
+              <Badge variant="success">{passkeys?.filter((c) => !c.revokedAt).length ?? "…"} فعال</Badge>
+            </div>
+            <p className="text-sm text-muted-foreground mb-4">
+              با کلید عبور می‌توانید بدون کد پیامکی و به‌صورت بیومتریک یا با دستگاه خود وارد
+              حساب کارمندی شوید. کلید خصوصی هرگز روی سرور ذخیره نمی‌شود و فقط کلید عمومی
+              نگه‌داری می‌شود.
+            </p>
+
+            {passkeys === null ? (
+              <p className="text-sm text-muted-foreground">در حال بارگذاری…</p>
+            ) : passkeys.filter((c) => !c.revokedAt).length === 0 ? (
+              <p className="text-sm text-muted-foreground mb-4">
+                هنوز کلید عبوری ثبت نشده است.
+              </p>
+            ) : (
+              <ul className="space-y-3 mb-4">
+                {passkeys
+                  .filter((c) => !c.revokedAt)
+                  .map((c) => (
+                    <li
+                      key={c.id}
+                      className="flex items-center justify-between gap-4 rounded-lg border border-border p-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium">
+                          {c.name || (c.deviceType === "multiDevice" ? "کلید عبور همگام‌شده" : "کلید عبور دستگاه")}
+                        </div>
+                        <div className="mt-1 text-xs text-muted-foreground">
+                          {c.deviceType === "multiDevice" ? "چند‌دستگاهی" : "تک‌دستگاهی"}
+                          {c.backedUp ? " · نسخه پشتیبان فعال" : ""} ·{" "}
+                          آخرین استفاده: {formatDate(c.lastUsedAt)}
+                        </div>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleRevokePasskey(c.id)}
+                        disabled={revokingPasskeyId === c.id}
+                      >
+                        <Trash2 className="h-4 w-4 ml-2" aria-hidden />
+                        باطل کردن
+                      </Button>
+                    </li>
+                  ))}
+              </ul>
+            )}
+
+            <Button onClick={handleAddPasskey} disabled={addingPasskey}>
+              <Plus className="h-4 w-4 ml-2" aria-hidden />
+              {addingPasskey ? "در حال ثبت…" : "افزودن کلید عبور"}
+            </Button>
           </Card>
         )}
 

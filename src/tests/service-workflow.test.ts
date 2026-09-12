@@ -536,9 +536,9 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
   };
   const idxs = journal.entries.map((e) => e.idx);
   const last = journal.entries[journal.entries.length - 1];
-  check("4b. journal is contiguous and ends at 0033_document_type_check_validate",
+  check("4b. journal is contiguous and ends at 0035_auth_step_ups",
     JSON.stringify(idxs) === JSON.stringify(idxs.map((_, i) => i)) &&
-    last.tag === "0033_document_type_check_validate" &&
+    last.tag === "0035_auth_step_ups" &&
     last.idx === journal.entries.length - 1,
     { entries: journal.entries.length, last });
 

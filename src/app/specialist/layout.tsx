@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { SpecialistGuard } from "@/components/auth/RouteGuard";
+import { requireServerPageRole } from "@/app/api/_lib/page-guard";
+import type { Role } from "@/core/auth/rbac";
 
 export const metadata: Metadata = {
   title: "پنل متخصص | کاریکسو",
@@ -12,6 +13,9 @@ export const metadata: Metadata = {
   },
 };
 
-export default function SpecialistLayout({ children }: { children: ReactNode }) {
-  return <SpecialistGuard>{children}</SpecialistGuard>;
+const ALLOWED: Role[] = ["specialist", "admin", "super_admin"];
+
+export default async function SpecialistLayout({ children }: { children: ReactNode }) {
+  await requireServerPageRole(ALLOWED);
+  return <>{children}</>;
 }

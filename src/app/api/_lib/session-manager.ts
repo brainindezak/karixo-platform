@@ -166,12 +166,9 @@ export async function cleanupExpiredSessions(): Promise<number> {
   return result.rowCount ?? 0;
 }
 
-/** Extracts the session token from the request cookie (or Authorization fallback). */
+/** Extracts the session token from the cookie ONLY. */
 export function getSessionToken(req: NextRequest): string | null {
-  const cookie = req.cookies.get(SESSION_COOKIE)?.value;
-  if (cookie) return cookie;
-  // Backward-compatible fallback: the old Authorization header is accepted
-  // ONLY if it matches a real session row (validateSession hashes + looks up).
-  const auth = req.headers.get("authorization");
-  return auth?.replace("Bearer ", "") ?? null;
+  // The legacy `Authorization: Bearer <raw-token>` channel has been removed.
+  // Every authenticated route must use the HttpOnly session cookie.
+  return req.cookies.get(SESSION_COOKIE)?.value ?? null;
 }
