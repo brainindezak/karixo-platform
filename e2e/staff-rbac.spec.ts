@@ -54,8 +54,29 @@ test.describe("staff RBAC", () => {
     await expect(page).toHaveURL(/\/client\/dashboard/);
   });
 
-  test("guest is sent to login when opening the admin area", async ({ page }) => {
+  test("guest opening the admin area is sent to the ADMIN entry, not the public login", async ({ page }) => {
     await page.goto("/admin/dashboard");
-    await expect(page).toHaveURL(/\/login\?next=/);
+    // Every private area has its own login screen (see @/core/auth/entries).
+    await expect(page).toHaveURL(/\/admin\/login\?next=/);
+    await expect(page.getByRole("heading", { name: /ورود مدیران/ })).toBeVisible();
+  });
+
+  test("staff entries are separate addresses and the public login has no passkey button", async ({ page }) => {
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { name: /ورود به حساب/ })).toBeVisible();
+    // Product decision: the passkey ceremony was removed from the public entry.
+    await expect(page.getByRole("button", { name: /ورود با کلید عبور/ })).toHaveCount(0);
+
+    for (const [path, heading] of [
+      ["/super-admin/login", /ورود مدیر ارشد/],
+      ["/moderator/login", /ورود ناظران/],
+      ["/finance/login", /ورود مدیران مالی/],
+      ["/support/desk/login", /ورود تیم پشتیبانی/],
+    ] as const) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+      // A guest is never bounced away from a login screen.
+      await expect(page).toHaveURL(new RegExp(path.replace(/\//g, "\\/") + "$"));
+    }
   });
 });

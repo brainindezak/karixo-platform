@@ -1,6 +1,7 @@
 // ─── KARIXO AUTH SERVICE ──────────────────────────────────────────────────
 import { apiService } from "./apiService";
 import { loggerService } from "./loggerService";
+import type { AuthEntryKey } from "@/core/auth/entries";
 
 export interface User {
   id: string;
@@ -291,23 +292,38 @@ class AuthService {
     return { success: res.success, credentialId: res.data?.credentialId, message: res.message || res.error };
   }
 
-  /** Starts passwordless passkey login — returns SimpleWebAuthn options JSON. */
+  /**
+   * Starts passwordless passkey login — returns SimpleWebAuthn options JSON.
+   *
+   * `entry` names the staff login screen the ceremony is performed on; the
+   * server refuses to issue a passkey challenge on the public entry.
+   */
   async beginWebAuthnLogin(
-    next?: string | null
-  ): Promise<{ success: boolean; options?: unknown; rpID?: string; message?: string }> {
+    next?: string | null,
+    entry: AuthEntryKey = "admin"
+  ): Promise<{ success: boolean; options?: unknown; rpID?: string; message?: string; loginPath?: string }> {
     const res = await apiService.post<{ options: unknown; rpID: string }>("/auth/webauthn/login/options", {
+      entry,
       ...(next ? { next } : {}),
     });
-    return { success: res.success, options: res.data?.options, rpID: res.data?.rpID, message: res.message || res.error };
+    return {
+      success: res.success,
+      options: res.data?.options,
+      rpID: res.data?.rpID,
+      message: res.message || res.error,
+      loginPath: (res.data as { loginPath?: string } | undefined)?.loginPath,
+    };
   }
 
   /** Completes passwordless passkey login — creates the HttpOnly session. */
   async finishWebAuthnLogin(
     response: unknown,
-    next?: string | null
-  ): Promise<{ success: boolean; user?: User; redirectPath?: string; message?: string }> {
+    next?: string | null,
+    entry: AuthEntryKey = "admin"
+  ): Promise<{ success: boolean; user?: User; redirectPath?: string; message?: string; loginPath?: string }> {
     const res = await apiService.post<{ user: User; redirectPath: string }>("/auth/webauthn/login/verify", {
       response,
+      entry,
       ...(next ? { next } : {}),
     });
     if (res.success && res.data) {
@@ -320,6 +336,7 @@ class AuthService {
       success: res.success,
       user: res.data?.user,
       redirectPath: res.data?.redirectPath,
+      loginPath: (res.data as { loginPath?: string } | undefined)?.loginPath,
       message: res.message || (res.success ? "ورود با کلید عبور موفقیت‌آمیز بود" : res.error || "ورود با کلید عبور ناموفق بود"),
     };
   }

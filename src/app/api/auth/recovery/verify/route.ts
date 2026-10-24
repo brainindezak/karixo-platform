@@ -13,6 +13,13 @@ import {
   resolveAuthRedirectPath,
   resolveSpecialistOnboardingComplete,
 } from "../../../_lib/auth-redirect";
+import {
+  entryAllowsRole,
+  isAuthEntryKey,
+  isStaffEntry,
+  loginPathForRole,
+  type AuthEntryKey,
+} from "@/core/auth/entries";
 
 // ─── RECOVERY CODE VERIFY (P10) ────────────────────────────────────────────
 // Login with a single-use backup code — behaves exactly like OTP verify
@@ -33,8 +40,20 @@ export async function POST(req: NextRequest) {
       phone?: string;
       code?: string;
       totp?: string;
+      entry?: string;
       next?: string | null;
     };
+
+    // Which login screen is this? Missing → public entry (most restrictive for
+    // staff accounts: they must name their own entry explicitly).
+    const rawEntry = (body as { entry?: unknown }).entry;
+    if (rawEntry !== undefined && rawEntry !== null && !isAuthEntryKey(rawEntry)) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "ورودی ورود معتبر نیست" },
+        { status: 400 }
+      );
+    }
+    const entry: AuthEntryKey = isAuthEntryKey(rawEntry) ? rawEntry : "public";
 
     if (!phone || !code) {
       return NextResponse.json(
@@ -74,6 +93,28 @@ export async function POST(req: NextRequest) {
     const claimed = await claimRecoveryCode(user.id, code);
     if (!claimed) {
       return NextResponse.json(INVALID_RECOVERY, { status: 400 });
+    }
+
+    // Entry / role separation, checked only AFTER a code has actually been
+    // proven — otherwise the response would become a staff-phone oracle for
+    // callers who never had a valid recovery code.
+    if (!entryAllowsRole(entry, user.role)) {
+      await logActivity({
+        userId: user.id,
+        action: "login_wrong_entry",
+        entityType: "auth",
+        metadata: { phone: cleanedPhone, entry, role: user.role, method: "recovery_code" },
+      });
+      return NextResponse.json(
+        {
+          error: "WRONG_ENTRY",
+          message: isStaffEntry(entry)
+            ? "این حساب کاربری عادی است؛ لطفاً از صفحه ورود عمومی وارد شوید"
+            : "این حساب از نوع کارکنان است؛ لطفاً از ورودی اختصاصی نقش خود وارد شوید",
+          loginPath: loginPathForRole(user.role),
+        },
+        { status: 403 }
+      );
     }
 
     // Staff with enrolled TOTP still need their second factor (fail-closed).

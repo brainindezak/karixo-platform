@@ -17,6 +17,6 @@ export const metadata: Metadata = {
 const ALLOWED: Role[] = ["moderator", "support_agent", "financial_manager", "admin", "super_admin"];
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
-  await requireServerPageRole(ALLOWED);
+  await requireServerPageRole(ALLOWED, "admin");
   return <>{children}</>;
 }

@@ -29,12 +29,19 @@ export type TestUserKey = keyof typeof TEST_USERS;
  * exercised end-to-end; helpers that need many fast logins use dev-login
  * directly (not rate-limited, still dev-gated).
  */
-export async function loginViaOtp(request: APIRequestContext, phone: string): Promise<APIRequestContext> {
+export async function loginViaOtp(
+  request: APIRequestContext,
+  phone: string,
+  /** The login entry the account belongs to — see `@/core/auth/entries`. */
+  entry: "public" | "admin" | "super-admin" | "moderator" | "finance" | "support" = "public"
+): Promise<APIRequestContext> {
   const requestRes = await request.post("/api/auth/otp/request", { data: { phone } });
   if (!requestRes.ok()) {
     throw new Error(`OTP request failed for ${phone}: ${requestRes.status()} ${await requestRes.text()}`);
   }
-  const verifyRes = await request.post("/api/auth/otp/verify", { data: { phone, code: E2E_OTP } });
+  const verifyRes = await request.post("/api/auth/otp/verify", {
+    data: { phone, code: E2E_OTP, entry },
+  });
   if (!verifyRes.ok()) {
     throw new Error(`OTP verify failed for ${phone}: ${verifyRes.status()} ${await verifyRes.text()}`);
   }

@@ -12,6 +12,8 @@ import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import type { Role } from "@/core/auth/rbac";
+import { AUTH_ENTRIES, entryForPrivatePath } from "@/core/auth/entries";
+import { homeForRole } from "@/core/auth/destination";
 
 interface RouteGuardProps {
   children: React.ReactNode;
@@ -37,11 +39,13 @@ export function RouteGuard({ children, allow, fallbackHref }: RouteGuardProps) {
   const pathname = usePathname();
   const { user, isAuthenticated, isLoading } = useCurrentUser();
 
-  // Send guests to login, preserving their intended destination.
+  // Send guests to the login ENTRY that owns this area (never a shared
+  // catch-all), preserving their intended destination.
   useEffect(() => {
     if (isLoading) return;
     if (!isAuthenticated) {
-      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+      const entry = entryForPrivatePath(pathname) ?? AUTH_ENTRIES.public;
+      router.replace(`${entry.path}?next=${encodeURIComponent(pathname)}` as never);
     }
   }, [isLoading, isAuthenticated, pathname, router]);
 
@@ -52,16 +56,8 @@ export function RouteGuard({ children, allow, fallbackHref }: RouteGuardProps) {
 
   // Logged in, but wrong role.
   if (!allow.includes(user.role)) {
-    const homeByRole: Record<string, string> = {
-      client: "/client/dashboard",
-      specialist: "/specialist/dashboard",
-      moderator: "/admin/dashboard",
-      support_agent: "/admin/dashboard",
-      financial_manager: "/admin/dashboard",
-      admin: "/admin/dashboard",
-      super_admin: "/admin/dashboard",
-    };
-    const target = fallbackHref || homeByRole[user.role] || "/";
+    // One authoritative role-home table — the same one the server uses.
+    const target = fallbackHref || homeForRole(user.role) || "/";
 
     return (
       <div className="min-h-screen bg-bg flex items-center justify-center p-4">

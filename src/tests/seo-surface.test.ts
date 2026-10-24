@@ -147,12 +147,15 @@ function exists(rel: string): boolean {
 // ─── 4. PRIVATE LAYOUTS ALL NOINDEX ────────────────────────────────────────
 {
   const privateLayouts = [
-    "src/app/admin/layout.tsx",
+    // Panel layouts live in a route group so each area's LOGIN screen can sit
+    // outside the guard at /admin/login, /finance/login, … (URLs unchanged).
+    "src/app/admin/(panel)/layout.tsx",
     "src/app/client/layout.tsx",
     "src/app/specialist/layout.tsx",
-    "src/app/finance/layout.tsx",
-    "src/app/moderator/layout.tsx",
-    "src/app/super-admin/layout.tsx",
+    "src/app/finance/(panel)/layout.tsx",
+    "src/app/moderator/(panel)/layout.tsx",
+    "src/app/super-admin/(panel)/layout.tsx",
+    "src/app/support/desk/(panel)/layout.tsx",
     "src/app/support/layout.tsx",
     "src/app/chat/layout.tsx",
     "src/app/payment-gateway/layout.tsx",
@@ -162,6 +165,12 @@ function exists(rel: string): boolean {
     "src/app/login/layout.tsx",
     "src/app/register/layout.tsx",
     "src/app/search/layout.tsx",
+    // Organizational login entries — one per staff audience.
+    "src/app/admin/login/layout.tsx",
+    "src/app/super-admin/login/layout.tsx",
+    "src/app/moderator/login/layout.tsx",
+    "src/app/finance/login/layout.tsx",
+    "src/app/support/desk/login/layout.tsx",
   ];
   for (const rel of privateLayouts) {
     if (!exists(rel)) {
@@ -376,12 +385,12 @@ function exists(rel: string): boolean {
 // be silently indexable for an auth-only route)
 {
   const guardedLayouts = [
-    "src/app/admin/layout.tsx",
+    "src/app/admin/(panel)/layout.tsx",
     "src/app/client/layout.tsx",
     "src/app/specialist/layout.tsx",
-    "src/app/finance/layout.tsx",
-    "src/app/moderator/layout.tsx",
-    "src/app/super-admin/layout.tsx",
+    "src/app/finance/(panel)/layout.tsx",
+    "src/app/moderator/(panel)/layout.tsx",
+    "src/app/super-admin/(panel)/layout.tsx",
     "src/app/support/layout.tsx",
     "src/app/chat/layout.tsx",
     "src/app/payment-gateway/layout.tsx",

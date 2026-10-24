@@ -144,6 +144,16 @@ export function Footer() {
             <Link href="/contact" className="text-[11px] text-text-faint transition-colors hover:text-text-secondary">
               تماس
             </Link>
+            <span className="text-border-light">|</span>
+            {/* Staff sign-in is deliberately a low-profile link: each
+                organizational audience has its own entry under /admin,
+                /super-admin, /moderator, /finance and /support/desk. */}
+            <Link
+              href="/admin/login"
+              className="text-[11px] text-text-faint transition-colors hover:text-text-secondary"
+            >
+              ورود کارکنان
+            </Link>
           </div>
         </div>
       </div>

@@ -60,6 +60,7 @@ const suites = [
   { name: "51. Sensitive-Action Step-Up (server freshness / assurance / TOTP step-up / guard in request path)", file: "src/tests/step-up.test.ts" },
   { name: "52. Durable Rate Limiting (postgres backend in auth path / persisted windows / no in-memory auth calls)", file: "src/tests/durable-rate-limit.test.ts" },
   { name: "53. Dev-Mode / Test-Auth Production Gate (fail-closed runtime detection / no client-visible env auth bypass)", file: "src/tests/dev-mode-security.test.ts" },
+  { name: "54. Separated Auth Entries (one screen per audience / public entry passkey removed / entry↔role enforced server-side / no-guard-loop)", file: "src/tests/auth-entries.test.ts" },
 ];
 
 console.log("\n=======================================================");

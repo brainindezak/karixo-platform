@@ -119,11 +119,13 @@ async function main() {
     check("getStoredToken() never exposes a token", getStoredToken() === null);
 
     // ── 3. OTP verify returns authoritative redirectPath + role homes ───────
+    // Each role authenticates through ITS OWN entry (see `@/core/auth/entries`);
+    // the public entry accepts client + specialist only.
     const rolesCases = [
-      { role: "client", expected: "/client/dashboard" },
-      { role: "specialist", expected: "/specialist/dashboard" },
-      { role: "support_agent", expected: "/support/desk" },
-      { role: "super_admin", expected: "/super-admin" },
+      { role: "client", expected: "/client/dashboard", entry: "public" },
+      { role: "specialist", expected: "/specialist/dashboard", entry: "public" },
+      { role: "support_agent", expected: "/support/desk", entry: "support" },
+      { role: "super_admin", expected: "/super-admin", entry: "super-admin" },
     ];
 
     for (const tc of rolesCases) {
@@ -137,7 +139,7 @@ async function main() {
       const reqBody = await req.json().catch(() => ({}));
       const code = (reqBody as { _dev_otp?: string })._dev_otp || DEV_OTP;
 
-      const res = await otpVerify(fakeReq({ phone, code }, {}, undefined));
+      const res = await otpVerify(fakeReq({ phone, code, entry: tc.entry }, {}, undefined));
       const body = await res.json().catch(() => ({}));
       check(`otp/verify ok for ${tc.role}`, res.status === 200, { status: res.status, body });
       check(
@@ -258,7 +260,95 @@ async function main() {
       (devClientBody as { data?: { redirectPath?: string } }).data?.redirectPath === "/client/dashboard"
     );
 
+    // ── 5b. Entries are separate: a session is only issued by an entry that
+    //        lists the account's role. Both checks run AFTER a valid OTP, so
+    //        they can never act as an account-existence oracle.
+    {
+      const requestCode = async (phone: string) => {
+        const req = await otpRequest(fakeReq({ phone, register: false }));
+        const b = await req.json();
+        return (b as { _dev_otp?: string })._dev_otp || DEV_OTP;
+      };
+
+      // A normal customer posting to the administrative entry.
+      const clientPhone = phoneFromRole("client", "wrong-entry");
+      await db.insert(users).values({
+        id: `usr_entry_client_${Date.now()}`,
+        phone: clientPhone,
+        role: "client" as never,
+        isActive: true,
+        isVerified: true,
+      }).onConflictDoNothing();
+      const clientCode = await requestCode(clientPhone);
+      const clientEntryRes = await otpVerify(
+        fakeReq({ phone: clientPhone, code: clientCode, entry: "admin" })
+      );
+      const clientEntryBody = await clientEntryRes.json();
+      check(
+        "client CANNOT log in through the admin entry (403 WRONG_ENTRY)",
+        clientEntryRes.status === 403 && clientEntryBody.error === "WRONG_ENTRY",
+        { status: clientEntryRes.status, body: clientEntryBody }
+      );
+      check(
+        "wrong-entry response sends the client to the public entry",
+        clientEntryBody.loginPath === "/login",
+        clientEntryBody.loginPath
+      );
+      check(
+        "no session cookie is issued on a wrong entry",
+        !clientEntryRes.cookies?.get?.("karixo_session")?.value
+      );
+
+      // A staff account posting to the public entry.
+      const staffPhone = phoneFromRole("super_admin", "wrong-entry");
+      await db.insert(users).values({
+        id: `usr_entry_staff_${Date.now()}`,
+        phone: staffPhone,
+        role: "super_admin" as never,
+        isActive: true,
+        isVerified: true,
+      }).onConflictDoNothing();
+      const staffCode = await requestCode(staffPhone);
+      const staffEntryRes = await otpVerify(
+        fakeReq({ phone: staffPhone, code: staffCode, entry: "public" })
+      );
+      const staffEntryBody = await staffEntryRes.json();
+      check(
+        "staff CANNOT log in through the public entry (403 WRONG_ENTRY)",
+        staffEntryRes.status === 403 && staffEntryBody.error === "WRONG_ENTRY",
+        { status: staffEntryRes.status, body: staffEntryBody }
+      );
+      check(
+        "wrong-entry response sends staff to their own organizational entry",
+        staffEntryBody.loginPath === "/super-admin/login",
+        staffEntryBody.loginPath
+      );
+      check(
+        "no session cookie is issued for a staff account on the public entry",
+        !staffEntryRes.cookies?.get?.("karixo_session")?.value
+      );
+
+      // A staff entry can never mint a new account.
+      const regOnStaffRes = await otpVerify(
+        fakeReq({ phone: staffPhone, code: staffCode, entry: "admin", register: true, firstName: "x", lastName: "y", acceptedTerms: true, termsVersion: CURRENT_TERMS_VERSION })
+      );
+      check(
+        "registration is rejected on an organizational entry",
+        regOnStaffRes.status === 403,
+        regOnStaffRes.status
+      );
+    }
+
     // ── 6. `/api/admin/verification/review` uses the permission matrix ─────
+    const entryForRoleKey: Record<string, string> = {
+      client: "public",
+      specialist: "public",
+      support_agent: "support",
+      moderator: "moderator",
+      financial_manager: "finance",
+      admin: "admin",
+      super_admin: "super-admin",
+    };
     const createUser = async (role: string) => {
       const phone = phoneFromRole(role, "review");
       await db.insert(users).values({
@@ -271,7 +361,7 @@ async function main() {
       const req = await otpRequest(fakeReq({ phone, register: false }));
       const reqB = await req.json();
       const code = (reqB as { _dev_otp?: string })._dev_otp || DEV_OTP;
-      const res = await otpVerify(fakeReq({ phone, code }));
+      const res = await otpVerify(fakeReq({ phone, code, entry: entryForRoleKey[role] ?? "public" }));
       const cookie = res.cookies?.get?.("karixo_session")?.value;
       return { phone, cookie };
     };

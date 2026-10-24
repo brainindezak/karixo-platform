@@ -7,9 +7,9 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false, noarchive: true, nosnippet: true },
 };
 
-const ALLOWED: Role[] = ["moderator", "admin", "super_admin"];
+const ALLOWED: Role[] = ["financial_manager", "admin", "super_admin"];
 
-export default async function ModeratorLayout({ children }: { children: ReactNode }) {
-  await requireServerPageRole(ALLOWED);
+export default async function FinanceLayout({ children }: { children: ReactNode }) {
+  await requireServerPageRole(ALLOWED, "finance");
   return <>{children}</>;
 }

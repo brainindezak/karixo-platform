@@ -4,7 +4,8 @@
 //
 //   1. reads the HttpOnly session cookie (never localStorage),
 //   2. resolves it against the sessions table (never trusts cookie presence),
-//   3. redirects guests to /login,
+//   3. redirects guests to the login ENTRY that owns this area (never a shared
+//      catch-all), preserving `?next=`,
 //   4. redirects logged-in-but-wrong-role users to their role home,
 //   5. only then renders the protected UI.
 //
@@ -14,7 +15,7 @@
 //
 // Server-only: imports `@/db` (via session-manager) and Next server APIs.
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { users } from "@/db/schema";
@@ -22,6 +23,8 @@ import { eq } from "drizzle-orm";
 import { validateSession, SESSION_COOKIE } from "./session-manager";
 import { resolvePermissionsForUser } from "./authorization";
 import { homeForRole } from "@/core/auth/destination";
+import { authEntry, type AuthEntryKey } from "@/core/auth/entries";
+import { sanitizeRedirectUrl } from "@/core/security/securityHelpers";
 import type { Role } from "@/core/auth/rbac";
 
 export interface AuthorizedPageUser {
@@ -30,23 +33,48 @@ export interface AuthorizedPageUser {
 }
 
 /**
+ * Bounce to the login screen of the entry that owns the current area.
+ *
+ * The intended path is forwarded by `proxy.ts` in `x-karixo-path` for
+ * cookie-bearing requests, so a session that expired or was revoked
+ * server-side still returns the user to where they were going after they
+ * log back in. The value is sanitized to a relative path before it is
+ * echoed into the redirect — it is never trusted as a destination on its own.
+ */
+async function entryLoginUrl(entryKey: AuthEntryKey): Promise<string> {
+  const entry = authEntry(entryKey);
+  const requestHeaders = await headers();
+  const intended = sanitizeRedirectUrl(requestHeaders.get("x-karixo-path"));
+
+  return intended
+    ? `${entry.path}?next=${encodeURIComponent(intended)}`
+    : entry.path;
+}
+
+/**
  * Require the current server request to have an authenticated session whose
  * role is in `allow`. Redirects instead of rendering when the check fails.
  *
+ * `entry` names the login screen that owns this area (defaults to the public
+ * entry) so guests are never sent to a login screen for a different audience.
+ *
  * Returns the server-resolved identity so a layout can use it if needed.
  */
-export async function requireServerPageRole(allow: Role[]): Promise<AuthorizedPageUser> {
+export async function requireServerPageRole(
+  allow: Role[],
+  entry: AuthEntryKey = "public"
+): Promise<AuthorizedPageUser> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE)?.value;
   if (!token) {
     // The edge proxy normally captures `?next=` before this runs. This branch
     // is the DB-backed fallback when a request reaches the server component.
-    redirect("/login");
+    redirect(await entryLoginUrl(entry));
   }
 
   const sessionUser = await validateSession(token);
   if (!sessionUser) {
-    redirect("/login");
+    redirect(await entryLoginUrl(entry));
   }
 
   const role = sessionUser.role as Role;
@@ -75,21 +103,22 @@ export const ANY_AUTHENTICATED_ROLES: Role[] = [
  * the permission is absent.
  */
 export async function requireServerPagePermission(
-  permissionKeys: string[]
+  permissionKeys: string[],
+  entry: AuthEntryKey = "public"
 ): Promise<AuthorizedPageUser> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE)?.value;
-  if (!token) redirect("/login");
+  if (!token) redirect(await entryLoginUrl(entry));
 
   const sessionUser = await validateSession(token);
-  if (!sessionUser) redirect("/login");
+  if (!sessionUser) redirect(await entryLoginUrl(entry));
 
   const [user] = await db
     .select({ id: users.id, role: users.role })
     .from(users)
     .where(eq(users.id, sessionUser.id))
     .limit(1);
-  if (!user) redirect("/login");
+  if (!user) redirect(await entryLoginUrl(entry));
 
   const role = user.role as Role;
   const permissions = await resolvePermissionsForUser(user);

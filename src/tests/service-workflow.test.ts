@@ -347,7 +347,7 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
       const offenders: string[] = [];
       // The registry is the only definition site, so every consumer must read it.
       const files = [
-        "src/app/admin/specialists/page.tsx",
+        "src/app/admin/(panel)/specialists/page.tsx",
         "src/app/specialist/profile/page.tsx",
         "src/app/specialist/verification/page.tsx",
         "src/app/api/specialists/me/documents/route.ts",

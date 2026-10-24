@@ -29,7 +29,12 @@ src/
 │   ├── (admin)/           # Admin panel: users, finance, disputes
 │   ├── chat/              # Messaging workspace (REST + polling)
 │   ├── services/          # SEO-friendly service browsing
-│   ├── login/, register/  # OTP authentication
+│   ├── login/, register/  # PUBLIC entry: phone + OTP (client/specialist)
+│   ├── admin/login/       # organizational entries — one per staff audience:
+│   ├── super-admin/login/ #   /admin/login, /super-admin/login, /moderator/login,
+│   ├── moderator/login/   #   /finance/login, /support/desk/login
+│   ├── finance/login/     #   (see docs/auth-entries.md)
+│   ├── support/desk/login/
 │   └── api/               # REST API endpoints
 │
 ├── components/            # Reusable UI components
