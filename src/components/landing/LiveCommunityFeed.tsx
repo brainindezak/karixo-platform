@@ -25,10 +25,35 @@ export function LiveCommunityFeed() {
   const [currentIndex, setCurrentIndex] = useState(0);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentIndex((prev) => (prev + 1) % ACTIVITIES.length);
-    }, 4500);
-    return () => clearInterval(timer);
+    const desktop = window.matchMedia("(min-width: 640px)");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const syncTimer = () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+      if (
+        !desktop.matches ||
+        reducedMotion.matches ||
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+      timer = setInterval(() => {
+        setCurrentIndex((prev) => (prev + 1) % ACTIVITIES.length);
+      }, 4500);
+    };
+
+    syncTimer();
+    desktop.addEventListener("change", syncTimer);
+    reducedMotion.addEventListener("change", syncTimer);
+    document.addEventListener("visibilitychange", syncTimer);
+    return () => {
+      if (timer) clearInterval(timer);
+      desktop.removeEventListener("change", syncTimer);
+      reducedMotion.removeEventListener("change", syncTimer);
+      document.removeEventListener("visibilitychange", syncTimer);
+    };
   }, []);
 
   const current = ACTIVITIES[currentIndex];

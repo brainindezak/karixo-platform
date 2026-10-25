@@ -43,6 +43,8 @@ interface FinanceData {
     requestTitle: string | null;
     customerName: string | null;
     amount: number;
+    customerPayableAmount: number;
+    platformFeeAmount: number;
     commissionAmount: number;
     settlementAmount: number;
     status: string;
@@ -89,6 +91,7 @@ const escrowLabels: Record<string, { label: string; variant: "success" | "warnin
   release_requested: { label: "در انتظار آزادسازی", variant: "warning" },
   settled: { label: "تسویه شده", variant: "success" },
   refunded: { label: "بازگشت وجه", variant: "danger" },
+  refund_processing: { label: "در حال استرداد / تطبیق", variant: "warning" },
   disputed: { label: "اختلاف", variant: "danger" },
 };
 
@@ -96,14 +99,15 @@ const refundLabels: Record<string, { label: string; variant: "success" | "warnin
   requested: { label: "درخواست شده", variant: "warning" },
   under_review: { label: "در حال بررسی", variant: "warning" },
   approved: { label: "تایید شده", variant: "info" },
+  processing: { label: "در انتظار نتیجه درگاه / تطبیق", variant: "warning" },
   rejected: { label: "رد شده", variant: "danger" },
   completed: { label: "تکمیل شد", variant: "success" },
 };
 
 const withdrawalLabels: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" }> = {
-  pending: { label: "در انتظار", variant: "default" },
-  processing: { label: "در حال پردازش", variant: "warning" },
-  completed: { label: "پرداخت شد", variant: "success" },
+  pending: { label: "در انتظار بررسی", variant: "default" },
+  processing: { label: "تایید شده، در انتظار انتقال", variant: "warning" },
+  completed: { label: "انتقال ثبت‌شده؛ نیازمند مغایرت", variant: "warning" },
   failed: { label: "رد شد", variant: "danger" },
 };
 
@@ -152,13 +156,17 @@ export default function AdminFinancePage() {
   };
 
   const runWithdrawalAction = async (id: string, action: string) => {
+    const providerReference = action === "complete"
+      ? window.prompt("شماره پیگیری ثبت‌شده از بانک را وارد کنید. ابتدا انتقال را در سامانه بانکی انجام دهید.")?.trim()
+      : undefined;
+    if (action === "complete" && (!providerReference || providerReference.length < 4)) return;
     setProcessingId(`${id}:${action}`);
     playClickTick();
     try {
       const res = await fetch(`/api/finance/withdrawals/${id}/process`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, providerReference }),
       });
       const d = await res.json();
       if (res.ok) {
@@ -189,9 +197,9 @@ export default function AdminFinancePage() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
               {[
                 { label: "پرداخت‌های موفق", value: formatToman(data.summary.totalAmount), hint: `${data.summary.totalPayments.toLocaleString("fa-IR")} تراکنش`, icon: <DollarSign size={20} />, color: "text-blue-400" },
-                { label: "کمیسیون کاریکسو", value: formatToman(data.summary.totalCommission), hint: "۱۰٪ از پرداخت‌ها", icon: <TrendingUp size={20} />, color: "text-emerald-400" },
+                { label: "درآمد خالص ثبت‌شده پلتفرم", value: formatToman(data.summary.totalCommission), hint: "از دفترکل درآمد، پس از برگشت‌های ثبت‌شده", icon: <TrendingUp size={20} />, color: "text-emerald-400" },
                 { label: "در انتظار تسویه", value: formatToman(data.summary.escrowHeldAmount), hint: `${data.summary.escrowHeldCount.toLocaleString("fa-IR")} پروژه فعال`, icon: <ShieldCheck size={20} />, color: "text-amber-400" },
-                { label: "برداشت متخصصان", value: formatToman(data.summary.withdrawnAmount), hint: `${data.summary.pendingWithdrawals.toLocaleString("fa-IR")} در انتظار`, icon: <Wallet size={20} />, color: "text-cyan-400" },
+                { label: "انتقال‌های ثبت‌شده", value: formatToman(data.summary.withdrawnAmount), hint: `${data.summary.pendingWithdrawals.toLocaleString("fa-IR")} درخواست در انتظار؛ انتقال ثبت‌شده نیازمند تطبیق است`, icon: <Wallet size={20} />, color: "text-cyan-400" },
                 { label: "بازگشت وجه", value: formatToman(data.summary.refundedAmount), hint: `${data.summary.activeRefunds.toLocaleString("fa-IR")} درخواست فعال`, icon: <RotateCcw size={20} />, color: "text-red-400" },
                 { label: "مبالغ تسویه‌شده", value: formatToman(data.summary.escrowSettledAmount), hint: "تسویه ثبت‌شده", icon: <CheckCircle size={20} />, color: "text-emerald-400" },
               ].map((s, i) => (
@@ -228,8 +236,8 @@ export default function AdminFinancePage() {
                         <tr>
                           <th className="text-right px-4 py-3.5 font-medium">درخواست</th>
                           <th className="text-right px-4 py-3.5 font-medium">مشتری</th>
-                          <th className="text-right px-4 py-3.5 font-medium">مبلغ</th>
-                          <th className="text-right px-4 py-3.5 font-medium">کمیسیون</th>
+                          <th className="text-right px-4 py-3.5 font-medium">دریافتی مشتری</th>
+                          <th className="text-right px-4 py-3.5 font-medium">درآمد پلتفرم</th>
                           <th className="text-right px-4 py-3.5 font-medium">وضعیت</th>
                           <th className="text-right px-4 py-3.5 font-medium">تاریخ</th>
                         </tr>
@@ -241,8 +249,8 @@ export default function AdminFinancePage() {
                               <Link href={`/requests/${p.requestId}`} className="font-bold text-white hover:text-blue-400">{p.requestTitle || p.requestId}</Link>
                             </td>
                             <td className="px-4 py-3.5 text-zinc-300">{p.customerName || "—"}</td>
-                            <td className="px-4 py-3.5 font-bold text-white">{formatToman(p.amount)}</td>
-                            <td className="px-4 py-3.5 text-red-400">-{formatToman(p.commissionAmount)}</td>
+                            <td className="px-4 py-3.5 font-bold text-white">{formatToman(p.customerPayableAmount)}</td>
+                            <td className="px-4 py-3.5 text-emerald-400">{formatToman(p.platformFeeAmount)}</td>
                             <td className="px-4 py-3.5">
                               <Badge variant="success" size="sm">{p.status === "paid" ? "پرداخت شد" : p.status}</Badge>
                             </td>
@@ -368,10 +376,17 @@ export default function AdminFinancePage() {
                             </div>
                             {actionable && (
                               <div className="flex items-center gap-2 shrink-0">
-                                <Button size="sm" variant="success" className="text-xs font-bold" loading={processingId === `${w.id}:approve`} onClick={() => void runWithdrawalAction(w.id, "approve")}>
-                                  <CheckCircle size={14} className="ml-1" />
-                                  پرداخت شد
-                                </Button>
+                                {w.status === "pending" ? (
+                                  <Button size="sm" variant="success" className="text-xs font-bold" loading={processingId === `${w.id}:approve`} onClick={() => void runWithdrawalAction(w.id, "approve")}>
+                                    <CheckCircle size={14} className="ml-1" />
+                                    تایید برای انتقال
+                                  </Button>
+                                ) : (
+                                  <Button size="sm" variant="success" className="text-xs font-bold" loading={processingId === `${w.id}:complete`} onClick={() => void runWithdrawalAction(w.id, "complete")}>
+                                    <CheckCircle size={14} className="ml-1" />
+                                    ثبت پیگیری انتقال
+                                  </Button>
+                                )}
                                 <Button size="sm" variant="danger" className="text-xs font-bold" loading={processingId === `${w.id}:reject`} onClick={() => void runWithdrawalAction(w.id, "reject")}>
                                   <XCircle size={14} className="ml-1" />
                                   رد

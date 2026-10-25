@@ -8,7 +8,6 @@ import {
   Users,
   ArrowLeft,
   CheckCircle,
-  Sparkles,
   Layers,
   ShieldCheck,
 } from "lucide-react";

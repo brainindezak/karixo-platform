@@ -13,6 +13,7 @@ import {
   DatabaseBackup,
   History,
   BarChart3,
+  LifeBuoy,
   ShieldAlert,
   Download,
   Upload,
@@ -28,6 +29,7 @@ import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 const navItems: PanelNavItem[] = [
   { href: "/super-admin", label: "داشبورد ارشد", icon: <LayoutDashboard size={18} /> },
+  { href: "/super-admin/tickets", label: "نظارت بر تیکت‌ها", icon: <LifeBuoy size={18} /> },
   { href: "/admin/system-users", label: "مدیریت کارکنان", icon: <UserCog size={18} /> },
   { href: "/admin/roles", label: "مدیریت نقش‌ها", icon: <ShieldCheck size={18} /> },
   { href: "/admin/permissions", label: "مدیریت مجوزها", icon: <Lock size={18} /> },

@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { ArrowRight, Check, X, Star, Award, Clock, Briefcase, Sparkles, ShieldCheck } from "lucide-react";
+import { ArrowRight, Check, X, Star, Award, Clock, Briefcase, Scale, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Avatar } from "@/components/ui/Avatar";
@@ -96,7 +96,7 @@ export default function CompareSpecialistsPage() {
             <span>بازگشت به فهرست متخصصین</span>
           </Link>
           <div className="flex items-center gap-2 font-bold text-sm text-white">
-            <Sparkles size={16} className="text-blue-400" />
+            <Scale size={16} className="text-blue-400" />
             <span>مقایسه هوشمند متخصصان</span>
           </div>
           <div className="w-16" />

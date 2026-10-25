@@ -22,10 +22,34 @@ import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { validateSession, SESSION_COOKIE } from "./session-manager";
 import { resolvePermissionsForUser } from "./authorization";
+import { isStaffRole } from "@/core/security/accountStatus";
 import { homeForRole } from "@/core/auth/destination";
 import { authEntry, type AuthEntryKey } from "@/core/auth/entries";
 import { sanitizeRedirectUrl } from "@/core/security/securityHelpers";
 import type { Role } from "@/core/auth/rbac";
+
+/** Where a staff member goes to replace a password the platform issued. */
+export const PASSWORD_CHANGE_PATH = "/admin/account/password";
+
+/**
+ * True when the identity still has to replace its password.
+ *
+ * Fails OPEN on a database error (returns false): the guard above already
+ * proved the session and the role, and a drifted schema without the column must
+ * not lock every staff member out of the panel.
+ */
+async function hasPendingPasswordChange(userId: string): Promise<boolean> {
+  try {
+    const [row] = await db
+      .select({ mustChangePassword: users.mustChangePassword })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    return row?.mustChangePassword === true;
+  } catch {
+    return false;
+  }
+}
 
 export interface AuthorizedPageUser {
   id: string;
@@ -62,7 +86,8 @@ async function entryLoginUrl(entryKey: AuthEntryKey): Promise<string> {
  */
 export async function requireServerPageRole(
   allow: Role[],
-  entry: AuthEntryKey = "public"
+  entry: AuthEntryKey = "public",
+  options: { allowPendingPasswordChange?: boolean } = {}
 ): Promise<AuthorizedPageUser> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE)?.value;
@@ -80,6 +105,17 @@ export async function requireServerPageRole(
   const role = sessionUser.role as Role;
   if (!allow.includes(role)) {
     redirect(homeForRole(role));
+  }
+
+  // A password issued by a super admin (or expired by policy) must be replaced
+  // before the panel is usable. This is the server-side enforcement of
+  // `users.must_change_password`; the login response only *points* here, it
+  // does not enforce anything on its own.
+  // Only organizational accounts can carry a platform-issued password; public
+  // accounts never do, so they do not pay for the extra query.
+  if (!options.allowPendingPasswordChange && isStaffRole(role)) {
+    const pendingChange = await hasPendingPasswordChange(sessionUser.id);
+    if (pendingChange) redirect(PASSWORD_CHANGE_PATH);
   }
 
   return { id: sessionUser.id, role };

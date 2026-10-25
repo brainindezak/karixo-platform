@@ -9,7 +9,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   RotateCcw,
-  Sparkles,
+  UsersRound,
   Shield,
   Search,
   Check,
@@ -55,7 +55,7 @@ interface AgentStats {
 
 const ACTION_TYPE_META: Record<string, { label: string; color: string; icon: React.ReactNode }> = {
   smart_search: { label: "جستجوی معنایی", color: "text-blue-400 bg-blue-500/10", icon: <Search size={14} /> },
-  matchmaking: { label: "تطبیق متخصصان", color: "text-emerald-400 bg-emerald-500/10", icon: <Sparkles size={14} /> },
+  matchmaking: { label: "تطبیق متخصصان", color: "text-emerald-400 bg-emerald-500/10", icon: <UsersRound size={14} /> },
   support_chat: { label: "پشتیبانی ۲۴ ساعته", color: "text-cyan-400 bg-cyan-500/10", icon: <MessageSquare size={14} /> },
   fraud_guard: { label: "نگهبان امنیت و تقلب", color: "text-red-400 bg-red-500/10", icon: <Shield size={14} /> },
   auto_operation: { label: "پایش سلامت سیستم", color: "text-purple-400 bg-purple-500/10", icon: <Activity size={14} /> },
@@ -203,7 +203,7 @@ export default function AdminAgentOversightPage() {
 
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 card-lift">
             <div className="w-10 h-10 rounded-2xl bg-cyan-500/10 flex items-center justify-center text-cyan-400 mb-3">
-              <Sparkles size={20} />
+              <Activity size={20} />
             </div>
             <div className="text-2xl font-black text-cyan-400">{stats.autoExecuted.toLocaleString("fa-IR")}</div>
             <div className="text-xs text-zinc-400 mt-1">اجراهای مستقل موفق</div>

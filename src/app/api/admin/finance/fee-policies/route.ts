@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { feePolicies } from "@/db/schema";
+import { categories, feePolicies, services } from "@/db/schema";
 import { requireStaffAccess } from "../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../_lib/step-up";
 import { writeFinancialAudit } from "@/services/finance/ledger-service";
 import { PLATFORM_CURRENCY } from "@/core/finance/money";
+import { PLATFORM_MAX_TRANSACTION_AMOUNT } from "@/core/finance/platformRates";
 
 export async function GET(req: NextRequest) {
   const staff = await requireStaffAccess(req, "admin.finance.manage");
@@ -43,6 +44,8 @@ export async function POST(req: NextRequest) {
     specialistFeeValue?: number;
     customerFeeType?: string;
     specialistFeeType?: string;
+    categoryId?: string | null;
+    serviceId?: string | null;
   };
   try {
     body = await req.json();
@@ -52,8 +55,36 @@ export async function POST(req: NextRequest) {
 
   const specialistFeeValue = Number(body.specialistFeeValue);
   const customerFeeValue = Number(body.customerFeeValue ?? 0);
-  if (!Number.isFinite(specialistFeeValue) || specialistFeeValue < 0 || specialistFeeValue > 100) {
-    return NextResponse.json({ error: "VALIDATION_ERROR", message: "نرخ کارمزد متخصص نامعتبر است" }, { status: 400 });
+  if ((body.specialistFeeType != null && !["fixed", "percentage"].includes(body.specialistFeeType)) ||
+      (body.customerFeeType != null && !["fixed", "percentage"].includes(body.customerFeeType))) {
+    return NextResponse.json({ error: "VALIDATION_ERROR", message: "نوع کارمزد نامعتبر است" }, { status: 400 });
+  }
+  const specialistFeeType = body.specialistFeeType === "fixed" ? "fixed" : "percentage";
+  const customerFeeType = body.customerFeeType === "fixed" ? "fixed" : "percentage";
+  const specialistMax = specialistFeeType === "fixed" ? PLATFORM_MAX_TRANSACTION_AMOUNT : 100;
+  const customerMax = customerFeeType === "fixed" ? PLATFORM_MAX_TRANSACTION_AMOUNT : 100;
+  if (!Number.isFinite(specialistFeeValue) || specialistFeeValue < 0 || specialistFeeValue > specialistMax) {
+    return NextResponse.json({ error: "VALIDATION_ERROR", message: "مقدار کارمزد متخصص نامعتبر است" }, { status: 400 });
+  }
+  if (!Number.isFinite(customerFeeValue) || customerFeeValue < 0 || customerFeeValue > customerMax) {
+    return NextResponse.json({ error: "VALIDATION_ERROR", message: "مقدار کارمزد مشتری نامعتبر است" }, { status: 400 });
+  }
+
+  const name = String(body.name ?? "").trim().slice(0, 200);
+  const categoryId = body.categoryId == null ? null : String(body.categoryId).trim();
+  const serviceId = body.serviceId == null ? null : String(body.serviceId).trim();
+  if (!name || (body.categoryId != null && !categoryId) || (body.serviceId != null && !serviceId)) {
+    return NextResponse.json({ error: "VALIDATION_ERROR", message: "نام یا محدوده سیاست نامعتبر است" }, { status: 400 });
+  }
+  if (categoryId) {
+    const [category] = await db.select({ id: categories.id }).from(categories).where(eq(categories.id, categoryId)).limit(1);
+    if (!category) return NextResponse.json({ error: "VALIDATION_ERROR", message: "دسته‌بندی پیدا نشد" }, { status: 400 });
+  }
+  if (serviceId) {
+    const [service] = await db.select({ id: services.id, categoryId: services.categoryId }).from(services).where(eq(services.id, serviceId)).limit(1);
+    if (!service || (categoryId && service.categoryId !== categoryId)) {
+      return NextResponse.json({ error: "VALIDATION_ERROR", message: "خدمت با دسته‌بندی انتخاب‌شده سازگار نیست" }, { status: 400 });
+    }
   }
 
   const existing = await db.select({ version: feePolicies.version }).from(feePolicies);
@@ -65,11 +96,13 @@ export async function POST(req: NextRequest) {
     .values({
       id,
       version: nextVersion,
-      name: String(body.name ?? `سیاست کارمزد نسخه ${nextVersion}`).slice(0, 200),
-      customerFeeType: body.customerFeeType === "fixed" ? "fixed" : "percentage",
+      name,
+      customerFeeType,
       customerFeeValue: customerFeeValue.toFixed(2),
-      specialistFeeType: body.specialistFeeType === "fixed" ? "fixed" : "percentage",
+      specialistFeeType,
       specialistFeeValue: specialistFeeValue.toFixed(2),
+      categoryId,
+      serviceId,
       currency: PLATFORM_CURRENCY,
       isActive: true,
       createdBy: staff.ctx.user.id,

@@ -5,6 +5,13 @@ import { payments, requests, users } from "@/db/schema";
 import { requireStaffAccess } from "../../_lib/authorization";
 import { requireRecentStepUp } from "../../_lib/step-up";
 
+function csvText(value: unknown): string {
+  let text = String(value ?? "");
+  // Spreadsheet programs may execute formula-leading text even in quoted cells.
+  if (/^[\t\r\n ]*[=+@-]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
 // ─── KARIXO FINANCE EXPORT (stability pass) ─────────────────────────────────
 // GET /api/finance/export — real payment ledger as Persian-friendly CSV.
 // Replaces the former mock export (fake TXN rows, no auth). Staff-only
@@ -30,18 +37,20 @@ export async function GET(req: NextRequest) {
     .orderBy(desc(payments.createdAt))
     .limit(5000);
 
-  const header = "شناسه,درخواست,مشتری,مبلغ (تومان),کمیسیون (تومان),خالص (تومان),وضعیت,ارجاع درگاه,تاریخ";
+  const header = "شناسه,درخواست,مشتری,دریافتی از مشتری (تومان),مبلغ خدمت (تومان),کارمزد مشتری (تومان),درآمد پلتفرم (تومان),سهم متخصص (تومان),وضعیت,ارجاع درگاه,تاریخ";
   const body = rows.map((r) =>
     [
-      r.payment.id,
-      `"${(r.requestTitle ?? r.payment.requestId).replace(/"/g, '""')}"`,
-      `"${`${r.customerFirstName ?? ""} ${r.customerLastName ?? ""}`.trim().replace(/"/g, '""')}"`,
+      csvText(r.payment.id),
+      csvText(r.requestTitle ?? r.payment.requestId),
+      csvText(`${r.customerFirstName ?? ""} ${r.customerLastName ?? ""}`.trim()),
+      Number(r.payment.amount) + Number(r.payment.customerFeeAmount ?? 0),
       Number(r.payment.amount),
-      Number(r.payment.commissionAmount),
-      Number(r.payment.amount) - Number(r.payment.commissionAmount),
-      r.payment.status,
-      r.payment.gatewayRef ?? "",
-      r.payment.paidAt?.toISOString() ?? r.payment.createdAt.toISOString(),
+      Number(r.payment.customerFeeAmount ?? 0),
+      Number(r.payment.platformFeeAmount ?? r.payment.commissionAmount),
+      Number(r.payment.settlementAmount),
+      csvText(r.payment.status),
+      csvText(r.payment.gatewayRef ?? ""),
+      csvText(r.payment.paidAt?.toISOString() ?? r.payment.createdAt.toISOString()),
     ].join(",")
   );
 

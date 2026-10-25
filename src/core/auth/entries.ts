@@ -3,9 +3,9 @@
 // entries lets each audience reach authentication through its own address,
 // with its own copy, its own allowed roles and its own policy:
 //
-//   /login                     → public      (client, specialist)
-//   /admin/login               → admin       (all staff roles)
-//   /super-admin/login         → super-admin (super_admin)
+//   /login                     → public      (client, specialist)   phone + OTP
+//   /admin/login               → admin       (all staff roles)      username + password
+//   /super-admin/login         → super-admin (super_admin)          username + password
 //   /moderator/login           → moderator   (moderator, admin, super_admin)
 //   /finance/login             → finance     (financial_manager, admin, super_admin)
 //   /support/desk/login        → support     (support_agent, admin, super_admin)
@@ -14,16 +14,20 @@
 // no React, no Next internals) because it is imported by:
 //   • the edge proxy            (must stay bundle-safe — see proxy-bundle test)
 //   • the server page guard     (src/app/api/_lib/page-guard.ts)
-//   • the auth API routes       (OTP / WebAuthn / recovery verify)
+//   • the auth API routes       (OTP / staff password / recovery verify)
 //   • the login screens         (browser + server components)
 //
 // Security contract enforced by the API routes:
 //   • an account may only obtain a session through an entry that lists its
 //     role — a staff account posting to the public entry, or a client posting
-//     to a staff entry, is rejected with `WRONG_ENTRY` AFTER the OTP has been
-//     verified (so it is never an account-existence oracle).
-//   • the public entry never issues a passkey challenge: passkeys are a staff
-//     credential (see WEB_AUTHN_STAFF_ROLES) and live on staff entries only.
+//     to a staff entry, is rejected with `WRONG_ENTRY` AFTER the credential has
+//     been verified (so it is never an account-existence oracle).
+//   • every entry declares exactly ONE credential type (`credential`). A phone
+//     number is not a staff credential and a password is not a public
+//     credential: the two login paths can never be mixed, and no endpoint
+//     accepts a credential the entry does not declare.
+//   • the public entry never offers a passkey: passkeys are a staff *step-up*
+//     factor for sensitive actions (see `/api/auth/stepup/webauthn/*`).
 
 import type { Role } from "./rbac";
 
@@ -63,12 +67,21 @@ export interface AuthEntryDefinition {
   /** Hero third line. */
   heroTagline: string;
   /**
-   * Whether this entry may offer the WebAuthn "passkey" button. Passkeys are
-   * only enrollable by admin / super_admin, so only entries that accept those
-   * roles can realistically use it. The public entry is ALWAYS false.
+   * The ONLY credential this entry accepts.
+   *
+   *   "phone-otp"         → public entry: phone + SMS code (clients/specialists)
+   *   "username-password" → staff entry: username + password (+ TOTP when the
+   *                         account has an authenticator enrolled)
+   *
+   * The value is enforced server-side: `POST /api/auth/staff/login` refuses a
+   * non-staff entry, and `POST /api/auth/otp/verify` refuses a staff role. There
+   * is no endpoint that accepts both credential types, so the two audiences can
+   * never authenticate through each other's screen.
    */
-  passkey: boolean;
+  credential: AuthEntryCredential;
 }
+
+export type AuthEntryCredential = "phone-otp" | "username-password";
 
 export const PUBLIC_ENTRY_PATH = "/login";
 
@@ -82,7 +95,7 @@ const PUBLIC_ENTRY: AuthEntryDefinition = {
   subtitle: "شماره موبایل خود را وارد کنید",
   heroSubtitle: "پلتفرم هوشمند خدمات تخصصی",
   heroTagline: "ارتباط امن، پرداخت مطمئن، اجرای حرفه‌ای خدمات",
-  passkey: false,
+  credential: "phone-otp",
 };
 
 export const AUTH_ENTRIES: Readonly<Record<AuthEntryKey, AuthEntryDefinition>> = {
@@ -91,15 +104,17 @@ export const AUTH_ENTRIES: Readonly<Record<AuthEntryKey, AuthEntryDefinition>> =
     key: "admin",
     path: "/admin/login",
     staff: true,
-    roles: STAFF_ROLES,
+    // Managers only. Every other audience has its own door below, so a
+    // moderator/finance/support account is never authenticated here — it is
+    // pointed at its own entry instead. `super_admin` keeps this door because
+    // it owns the platform-wide admin panel.
+    roles: ["admin", "super_admin"],
     label: "مدیریت",
     title: "ورود مدیران",
     subtitle: "این ورودی مخصوص مدیران و کارکنان کاریکسو است",
     heroSubtitle: "ورودی اختصاصی مدیریت",
     heroTagline: "دسترسی سازمانی، جدا از ورود عمومی کاربران",
-    // Only admin / super_admin can enroll a passkey; the button is shown on
-    // this entry because both roles are accepted here.
-    passkey: true,
+    credential: "username-password",
   },
   "super-admin": {
     key: "super-admin",
@@ -111,43 +126,43 @@ export const AUTH_ENTRIES: Readonly<Record<AuthEntryKey, AuthEntryDefinition>> =
     subtitle: "این ورودی فقط برای مدیر ارشد سامانه است",
     heroSubtitle: "ورودی اختصاصی مدیر ارشد",
     heroTagline: "کنترل کامل سامانه، تنها با احراز هویت مدیر ارشد",
-    passkey: true,
+    credential: "username-password",
   },
   moderator: {
     key: "moderator",
     path: "/moderator/login",
     staff: true,
-    roles: ["moderator", "admin", "super_admin"],
+    roles: ["moderator"],
     label: "نظارت",
     title: "ورود ناظران",
     subtitle: "این ورودی مخصوص تیم نظارت و بازبینی محتواست",
     heroSubtitle: "ورودی اختصاصی تیم نظارت",
     heroTagline: "بازبینی محتوا، رسیدگی به گزارش‌ها و کنترل کیفیت",
-    passkey: false,
+    credential: "username-password",
   },
   finance: {
     key: "finance",
     path: "/finance/login",
     staff: true,
-    roles: ["financial_manager", "admin", "super_admin"],
+    roles: ["financial_manager"],
     label: "مالی",
     title: "ورود مدیران مالی",
     subtitle: "این ورودی مخصوص واحد مالی و تسویه‌هاست",
     heroSubtitle: "ورودی اختصاصی واحد مالی",
     heroTagline: "اسکرو، تسویه و گزارش‌های مالی در یک محیط ایزوله",
-    passkey: false,
+    credential: "username-password",
   },
   support: {
     key: "support",
     path: "/support/desk/login",
     staff: true,
-    roles: ["support_agent", "admin", "super_admin"],
+    roles: ["support_agent"],
     label: "پشتیبانی",
     title: "ورود تیم پشتیبانی",
     subtitle: "این ورودی مخصوص میز پشتیبانی کاریکسوست",
     heroSubtitle: "ورودی اختصاصی میز پشتیبانی",
     heroTagline: "تیکت‌ها، گفتگوها و پیگیری درخواست کاربران",
-    passkey: false,
+    credential: "username-password",
   },
 };
 
@@ -218,9 +233,41 @@ export function isStaffRole(role: Role | string | null | undefined): boolean {
   return !!role && STAFF_ROLES.includes(role as Role);
 }
 
+/**
+ * True when `role` must authenticate with a username + password and can never
+ * obtain a session from the public phone+OTP entry.
+ */
+export function roleRequiresPassword(role: Role | string | null | undefined): boolean {
+  return isStaffRole(role);
+}
+
+/** The entry that owns a role, used to point a user at the right screen. */
+export function entryPathForRole(role: Role | string | null | undefined): string {
+  return entryForRole(role).path;
+}
+
+/** Credential type accepted by an entry (unknown → public phone+OTP). */
+export function entryCredential(
+  entry: AuthEntryKey | string | null | undefined
+): AuthEntryCredential {
+  return authEntry(entry).credential;
+}
+
+/** True when this entry exists to authenticate organizational (staff) accounts. */
+export function isPasswordEntry(entry: AuthEntryKey | string | null | undefined): boolean {
+  return isAuthEntryKey(entry) && AUTH_ENTRIES[entry].credential === "username-password";
+}
+
+/** All organizational entry paths (used by the edge proxy to exempt its logins). */
+export function passwordEntryPaths(): string[] {
+  return AUTH_ENTRY_LIST.filter((entry) => entry.credential === "username-password").map(
+    (entry) => entry.path
+  );
+}
+
 /** All staff entry paths (used by the edge proxy to exempt its own logins). */
 export function staffEntryPaths(): string[] {
-  return AUTH_ENTRY_LIST.filter((entry) => entry.staff).map((entry) => entry.path);
+  return passwordEntryPaths();
 }
 
 /** Normalize a URL pathname: strip query/trailing slash (keeps the root "/"). */

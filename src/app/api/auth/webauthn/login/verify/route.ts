@@ -7,6 +7,7 @@ import { users } from "@/db/schema";
 import {
   consumeWebAuthnChallenge,
   findWebAuthnCredential,
+  isPasskeyLoginEnabled,
   isWebAuthnBase64UrlId,
   isWebAuthnEligibleRole,
   shouldAcceptWebAuthnCounter,
@@ -42,6 +43,19 @@ import {
 
 export async function POST(req: NextRequest) {
   try {
+    // See /login/options: username + password is the staff credential; passkey
+    // login is opt-in only (default off) so it can never bypass the password.
+    if (!isPasskeyLoginEnabled()) {
+      return NextResponse.json(
+        {
+          error: "PASSWORD_LOGIN_REQUIRED",
+          message: "ورود کارکنان فقط با نام کاربری و رمز عبور سازمانی انجام می‌شود",
+          loginPath: "/admin/login",
+        },
+        { status: 403 }
+      );
+    }
+
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
     const limit = await consumeRateLimit(
       `webauthn-login-verify:${ip}`,

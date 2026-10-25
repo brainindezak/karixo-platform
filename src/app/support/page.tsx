@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   HelpCircle,
@@ -10,9 +11,6 @@ import {
   Mail,
   Bot,
   Send,
-  Sparkles,
-  ShieldCheck,
-  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
@@ -20,39 +18,38 @@ import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
 import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
-import { SearchPicker } from "@/components/ui/SearchPicker";
+import { TicketCategoryField, TicketPriorityField } from "@/components/tickets/TicketCategoryField";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { formatJalaliDate } from "@/core/utils/jalali";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { playClickTick } from "@/core/sound/soundEngine";
+import {
+  ticketCategory,
+  ticketPriority,
+  ticketStatus,
+  validateTicketDraft,
+} from "@/core/tickets/taxonomy";
 
 interface Ticket {
   id: string;
   subject: string;
   status: string;
+  statusLabel?: string;
   priority: string;
+  priorityLabel?: string;
   category: string;
+  categoryLabel?: string;
+  categoryIcon?: string;
   createdAt: string;
-  lastReplyAt: string;
+  lastMessageAt?: string | null;
+  lastReplyAt?: string | null;
+  unread?: boolean;
+  assignee?: { id: string; name: string | null } | null;
 }
 
-type StatusVariant = "default" | "success" | "warning" | "danger" | "info";
-const statusMap: Record<string, { label: string; variant: StatusVariant }> = {
-  open: { label: "باز", variant: "info" },
-  in_progress: { label: "در حال بررسی", variant: "warning" },
-  waiting_user: { label: "منتظر پاسخ شما", variant: "warning" },
-  resolved: { label: "حل شده", variant: "success" },
-  closed: { label: "بسته", variant: "default" },
-};
-
-const CATEGORIES = [
-  { id: "technical", label: "فنی و عیب‌یابی" },
-  { id: "financial", label: "مالی، پرداخت و تسویه" },
-  { id: "dispute", label: "شکایت و داوری" },
-  { id: "verification", label: "احراز هویت متخصص" },
-  { id: "other", label: "سایر موارد" },
-];
+// Categories come from the shared taxonomy (`@/core/tickets/taxonomy`), so the
+// public form, the API and the staff desks can never drift apart.
 
 interface ChatMsg {
   id: string;
@@ -66,8 +63,17 @@ export default function SupportPage() {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ subject: "", description: "", category: "", priority: "normal" });
-  const { user } = useCurrentUser();
+  const [form, setForm] = useState({
+    subject: "",
+    description: "",
+    category: "",
+    priority: "",
+    relatedRequestId: "",
+  });
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const selectedCategory = form.category ? ticketCategory(form.category) : null;
+  const { isAuthenticated, isLoading: sessionLoading } = useCurrentUser();
+  const router = useRouter();
 
   // AI Live Concierge State
   const [aiMessages, setAiMessages] = useState<ChatMsg[]>([
@@ -85,12 +91,22 @@ export default function SupportPage() {
   const [aiLoading, setAiLoading] = useState(false);
   const aiEndRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    fetch("/api/tickets")
-      .then((r) => r.json())
-      .then((d) => { if (d.success) setTickets(d.data); })
-      .finally(() => setLoading(false));
+  const loadTickets = useCallback(async () => {
+    try {
+      const res = await fetch("/api/tickets", { cache: "no-store" });
+      const data = await res.json();
+      if (data.success) setTickets(data.data || []);
+    } catch {
+      showToast("error", "خطا در دریافت تیکت‌ها");
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadTickets();
+  }, [loadTickets]);
 
   const handleAiSend = async (customText?: string) => {
     const text = (customText || aiInput).trim();
@@ -133,28 +149,70 @@ export default function SupportPage() {
     }
   };
 
-  const create = async () => {
-    if (!form.subject.trim() || !form.description.trim() || !form.category) {
-      showToast("error", "همه فیلدها را پر کنید");
+  // Opening the composer is a session action: `/api/tickets` needs a real
+  // caller, so a guest is sent to the login screen (with a return path) instead
+  // of filling the form and getting a 401 at the last step.
+  const openTicketModal = () => {
+    playClickTick();
+    if (!sessionLoading && !isAuthenticated) {
+      showToast("error", "برای ثبت تیکت رسمی ابتدا وارد حساب خود شوید");
+      router.push("/login?next=/support" as never);
       return;
     }
+    setModalOpen(true);
+  };
+
+  const create = async () => {
+    // Validate with the SAME module the API uses. Before this, an empty
+    // category was accepted here and silently stored as "other" — which is
+    // exactly why the picker looked broken.
+    const validated = validateTicketDraft({
+      subject: form.subject,
+      description: form.description,
+      category: form.category,
+      priority: form.priority || undefined,
+      relatedRequestId: form.relatedRequestId,
+    });
+
+    if (!validated.ok) {
+      setFormErrors(validated.errors);
+      showToast("error", Object.values(validated.errors)[0] || "فرم را کامل کنید");
+      return;
+    }
+
+    setFormErrors({});
     setCreating(true);
     playClickTick();
     try {
       const res = await fetch("/api/tickets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          subject: validated.draft.subject,
+          description: validated.draft.description,
+          category: validated.draft.category,
+          priority: validated.draft.priority,
+          relatedRequestId: validated.draft.relatedRequestId,
+        }),
       });
       const data = await res.json();
       if (res.ok) {
         showToast("success", data.message || "تیکت با موفقیت ثبت شد");
-        setTickets([data.data, ...tickets]);
         setModalOpen(false);
-        setForm({ subject: "", description: "", category: "", priority: "normal" });
+        setForm({ subject: "", description: "", category: "", priority: "", relatedRequestId: "" });
+        // Reload from the server so the new row carries the enriched fields
+        // (assignment, SLA, labels) instead of an optimistic stub.
+        await loadTickets();
+      } else if (res.status === 401) {
+        setModalOpen(false);
+        showToast("error", "نشست شما منقضی شده است؛ لطفا دوباره وارد شوید");
+        router.push("/login?next=/support" as never);
       } else {
+        if (data?.details && typeof data.details === "object") setFormErrors(data.details);
         showToast("error", data.message || "خطا در ثبت تیکت");
       }
+    } catch {
+      showToast("error", "ارتباط با سرور برقرار نشد");
     } finally {
       setCreating(false);
     }
@@ -177,7 +235,11 @@ export default function SupportPage() {
             <MessageCircle size={16} className="text-blue-400" />
             <span>مرکز پشتیبانی ۲۴ ساعته کاریکسو</span>
           </div>
-          <Button size="sm" onClick={() => setModalOpen(true)} className="bg-accent hover:bg-accent-hover text-xs font-bold rounded-xl">
+          <Button
+            size="sm"
+            onClick={() => openTicketModal()}
+            className="bg-accent hover:bg-accent-hover text-xs font-bold rounded-xl"
+          >
             <Plus size={14} className="ml-1" />
             تیکت جدید
           </Button>
@@ -299,13 +361,15 @@ export default function SupportPage() {
                 icon="🎫"
                 title="تیکت فعالی ندارید"
                 description="در صورت نیاز به پیگیری رسمی توسط کارشناسان، تیکت جدید ثبت کنید."
-                action={<Button size="sm" onClick={() => setModalOpen(true)} className="bg-accent hover:bg-accent-hover text-xs font-bold rounded-xl mt-3">ایجاد تیکت جدید</Button>}
+                action={<Button size="sm" onClick={() => openTicketModal()} className="bg-accent hover:bg-accent-hover text-xs font-bold rounded-xl mt-3">ایجاد تیکت جدید</Button>}
               />
             </div>
           ) : (
             <div className="space-y-3">
               {tickets.map((t) => {
-                const status = statusMap[t.status] || { label: t.status, variant: "default" as const };
+                const status = ticketStatus(t.status);
+                const category = ticketCategory(t.category);
+                const priority = ticketPriority(t.priority);
                 return (
                   <Link
                     key={t.id}
@@ -315,15 +379,30 @@ export default function SupportPage() {
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="text-xs text-zinc-500">{String(t.id).slice(0, 8)}</span>
-                          <Badge variant={status.variant} size="sm">{status.label}</Badge>
+                        <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                          <Badge variant={status.tone} size="sm">
+                            {t.statusLabel || status.customerLabel}
+                          </Badge>
+                          <Badge variant={priority.tone} size="sm">
+                            {t.priorityLabel || priority.label}
+                          </Badge>
+                          <span className="text-[11px] text-zinc-400">
+                            <span aria-hidden="true">{t.categoryIcon || category.icon}</span>{" "}
+                            {t.categoryLabel || category.label}
+                          </span>
+                          {t.unread && (
+                            <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-bold text-white">
+                              پاسخ جدید
+                            </span>
+                          )}
                         </div>
                         <h3 className="font-bold text-sm text-white truncate">{t.subject}</h3>
                         <p className="text-xs text-zinc-400 mt-1">
                           {formatJalaliDate(t.createdAt)}
+                          {t.assignee?.name ? ` · کارشناس: ${t.assignee.name}` : " · در صف بررسی"}
                         </p>
                       </div>
+                      <ArrowRight size={16} className="shrink-0 rotate-180 text-zinc-500" aria-hidden="true" />
                     </div>
                   </Link>
                 );
@@ -334,38 +413,99 @@ export default function SupportPage() {
       </main>
 
       {/* New Ticket Modal */}
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="ایجاد تیکت رسمی پشتیبانی" size="md">
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title="ایجاد تیکت رسمی پشتیبانی"
+        size="md"
+      >
         <div className="space-y-4 py-2">
           <Input
             label="موضوع تیکت"
             value={form.subject}
-            onChange={(e) => setForm({ ...form, subject: e.target.value })}
+            onChange={(e) => {
+              setForm({ ...form, subject: e.target.value });
+              if (formErrors.subject) setFormErrors({ ...formErrors, subject: "" });
+            }}
             placeholder="عنوان درخواست..."
             required
+            error={formErrors.subject}
             className="bg-zinc-950"
           />
-          <SearchPicker
-            options={CATEGORIES}
+
+          {/* Category: always-visible radio cards fed by the shared taxonomy.
+              Rendered inline (not as a floating dropdown) so the choice can
+              never be lost to an overlay inside this modal. */}
+          <TicketCategoryField
             value={form.category}
-            onChange={(opt) => setForm({ ...form, category: opt?.id || "" })}
-            label="دسته‌بندی موضوع"
-            placeholder="انتخاب دسته..."
-            required
+            onChange={(category) => {
+              setForm({ ...form, category: category.id, priority: "" });
+              if (formErrors.category) setFormErrors({ ...formErrors, category: "" });
+            }}
+            error={formErrors.category}
           />
+
+          {selectedCategory?.hint && (
+            <p className="rounded-xl border border-blue-500/25 bg-blue-500/10 px-3 py-2 text-[11px] leading-relaxed text-blue-200">
+              {selectedCategory.hint}
+            </p>
+          )}
+
+          {selectedCategory?.requiresRequest && (
+            <Input
+              label="شناسه سفارش مرتبط"
+              value={form.relatedRequestId}
+              onChange={(e) => {
+                setForm({ ...form, relatedRequestId: e.target.value });
+                if (formErrors.relatedRequestId) setFormErrors({ ...formErrors, relatedRequestId: "" });
+              }}
+              placeholder="مثلاً req_1234..."
+              required
+              dir="ltr"
+              error={formErrors.relatedRequestId}
+              className="bg-zinc-950"
+            />
+          )}
+
+          <TicketPriorityField
+            value={form.priority}
+            fallback={selectedCategory ? selectedCategory.defaultPriority : "normal"}
+            maxPriority={selectedCategory?.maxUserPriority}
+            onChange={(priority) => setForm({ ...form, priority })}
+          />
+
           <Textarea
             label="شرح کامل مشکل یا درخواست"
             value={form.description}
-            onChange={(e) => setForm({ ...form, description: e.target.value })}
+            onChange={(e) => {
+              setForm({ ...form, description: e.target.value });
+              if (formErrors.description) setFormErrors({ ...formErrors, description: "" });
+            }}
             rows={5}
             placeholder="شرح جزئیات..."
             required
+            error={formErrors.description}
             className="bg-zinc-950"
           />
-          <div className="flex gap-2 pt-2">
-            <Button className="flex-1 bg-accent hover:bg-accent-hover font-bold rounded-xl text-xs" onClick={create} loading={creating}>
+
+          <p className="text-[11px] leading-relaxed text-zinc-500">
+            تیکت شما به‌صورت خودکار به کارشناس کم‌بارتر ارجاع می‌شود و مهلت پاسخ بر اساس اولویت
+            محاسبه می‌گردد.
+          </p>
+
+          <div className="flex gap-2 pt-1">
+            <Button
+              className="flex-1 bg-accent hover:bg-accent-hover font-bold rounded-xl text-xs"
+              onClick={create}
+              loading={creating}
+            >
               ثبت و ارسال تیکت
             </Button>
-            <Button variant="outline" className="border-zinc-800 text-xs rounded-xl" onClick={() => setModalOpen(false)}>
+            <Button
+              variant="outline"
+              className="border-zinc-800 text-xs rounded-xl"
+              onClick={() => setModalOpen(false)}
+            >
               انصراف
             </Button>
           </div>

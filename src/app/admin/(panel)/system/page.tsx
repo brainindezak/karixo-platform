@@ -9,6 +9,7 @@ import { playClickTick } from "@/core/sound/soundEngine";
 
 interface ServiceStatus {
   ok: boolean;
+  state?: "healthy" | "configured" | "simulated" | "unconfigured";
   latencyMs?: number;
   message: string;
 }
@@ -42,7 +43,9 @@ export default function AdminSystemPage() {
 
   const fetchStatus = async () => {
     const res = await fetch("/api/system/status", { cache: "no-store" });
-    return res.json();
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error("SYSTEM_STATUS_UNAVAILABLE");
+    return data;
   };
 
   const load = async () => {
@@ -50,7 +53,9 @@ export default function AdminSystemPage() {
     playClickTick();
     try {
       const data = await fetchStatus();
-      if (data.success) setStatus(data.data);
+      setStatus(data.data);
+    } catch {
+      setStatus(null);
     } finally {
       setLoading(false);
     }
@@ -100,7 +105,7 @@ export default function AdminSystemPage() {
                 <div className="flex items-center gap-2 mb-1.5">
                   <h2 className="text-base sm:text-lg font-bold text-white">وضعیت عملیاتی کل پلتفرم</h2>
                   <Badge variant={status.status === "operational" ? "success" : "warning"} size="sm">
-                    {status.status === "operational" ? "فعال و کاملاً پایدار ✓" : "کاهش موقت کیفیت"}
+                    {status.status === "operational" ? "پایش‌های انجام‌شده سالم‌اند ✓" : "برخی سرویس‌ها شبیه‌سازی، تنظیم‌نشده یا آزمون‌نشده‌اند"}
                   </Badge>
                 </div>
                 <p className="text-xs text-zinc-400">
@@ -115,13 +120,15 @@ export default function AdminSystemPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {Object.entries(status.services).map(([key, service]) => {
                 const meta = serviceMeta[key] || { label: key, icon: <Activity size={20} /> };
+                const stateLabel = service.state === "healthy" ? "سالم" : service.state === "configured" ? "پیکربندی‌شده؛ آزمون‌نشده" : service.state === "simulated" ? "شبیه‌سازی" : "پیکربندی‌نشده";
+                const badgeVariant = service.state === "healthy" ? "success" : service.state === "configured" ? "warning" : "danger";
                 return (
                   <div key={key} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 card-lift">
                     <div className="flex items-start justify-between mb-4">
-                      <div className={`w-12 h-12 rounded-2xl flex items-center justify-center border ${service.ok ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400" : "bg-red-500/10 border-red-500/20 text-red-400"}`}>
+                      <div className={`w-12 h-12 rounded-2xl flex items-center justify-center border ${service.state === "healthy" ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400" : service.state === "configured" ? "bg-amber-500/10 border-amber-500/20 text-amber-400" : "bg-red-500/10 border-red-500/20 text-red-400"}`}>
                         {meta.icon}
                       </div>
-                      <Badge variant={service.ok ? "success" : "danger"} size="sm">{service.ok ? "سالم" : "خطا"}</Badge>
+                      <Badge variant={badgeVariant} size="sm">{stateLabel}</Badge>
                     </div>
                     <h3 className="font-bold text-sm text-white mb-1">{meta.label}</h3>
                     <p className="text-xs text-zinc-400 leading-relaxed mb-3">{service.message}</p>

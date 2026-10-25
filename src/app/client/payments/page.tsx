@@ -43,6 +43,8 @@ const statusMap: Record<string, { label: string; variant: StatusVariant; icon: R
   held_in_escrow: { label: "پرداخت محافظت‌شده", variant: "warning", icon: <ShieldCheck size={14} /> },
   settled: { label: "تسویه شده", variant: "success", icon: <CheckCircle size={14} /> },
   refunded: { label: "بازگشت داده شد", variant: "danger", icon: <ArrowDownLeft size={14} /> },
+  refund_processing: { label: "در انتظار نتیجه بازگشت", variant: "warning", icon: <Clock size={14} /> },
+  partially_refunded: { label: "بازگشت جزئی ثبت‌شده", variant: "warning", icon: <ArrowDownLeft size={14} /> },
   cancelled: { label: "لغو شده", variant: "danger", icon: <XCircle size={14} /> },
 };
 
@@ -50,6 +52,7 @@ const refundStatusMap: Record<string, { label: string; variant: StatusVariant }>
   requested: { label: "درخواست بازگشت", variant: "warning" },
   under_review: { label: "بازگشت در بررسی", variant: "warning" },
   approved: { label: "بازگشت تایید شد", variant: "info" },
+  processing: { label: "در انتظار نتیجه درگاه / تطبیق", variant: "warning" },
   rejected: { label: "بازگشت رد شد", variant: "danger" },
   completed: { label: "بازگشت انجام شد", variant: "success" },
 };

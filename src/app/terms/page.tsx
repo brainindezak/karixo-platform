@@ -8,7 +8,7 @@ import {
   TERMS_EFFECTIVE_AT_JALALI,
   TERMS_UPDATED_AT_GREGORIAN,
 } from "@/core/legal/terms";
-import { ShieldCheck, Scale, Lock, FileText, ArrowLeft, Sparkles } from "lucide-react";
+import { ShieldCheck, Scale, Lock, FileText, ArrowLeft } from "lucide-react";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 

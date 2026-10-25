@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Plus, Edit, Trash2, Search, Layers, Sparkles } from "lucide-react";
+import { ArrowRight, Plus, Edit, Trash2, Search, Layers } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";

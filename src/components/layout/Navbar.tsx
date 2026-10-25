@@ -5,17 +5,18 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
 import {
-  Menu,
-  X,
-  Search,
   Bell,
-  User,
+  LifeBuoy,
   LogOut,
-  Settings,
+  Menu,
   MessageSquare,
+  Search,
+  Settings,
+  ShieldCheck,
+  User,
   Volume2,
   VolumeX,
-  ShieldCheck,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
@@ -303,6 +304,19 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                               پنل مدیریت
                             </Link>
                           )}
+
+                          {/* Every role can reach its own ticket record: the
+                              list, the conversation and the per-ticket history
+                              (`/support/[id]`). Staff also get the desk entry
+                              inside their own panel navigation. */}
+                          <Link
+                            href="/support"
+                            onClick={() => setUserMenuOpen(false)}
+                            className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text"
+                          >
+                            <LifeBuoy size={15} aria-hidden="true" />
+                            تیکت‌ها و سوابق پشتیبانی
+                          </Link>
 
                           <Link
                             href="/profile"

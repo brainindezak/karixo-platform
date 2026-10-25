@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireStaffAccess } from "../../../../_lib/authorization";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { adminActivityLogs, systemUsers } from "@/db/schema";
+import { adminActivityLogs, systemUsers, users } from "@/db/schema";
 import { isUuid } from "@/core/validation/identifiers";
 
 /** Returns the audit trail for a single staff member. */
@@ -16,7 +16,20 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: "NOT_FOUND", message: "کاربر سیستمی یافت نشد" }, { status: 404 });
   }
 
-  const [staff] = await db.select().from(systemUsers).where(eq(systemUsers.id, id)).limit(1);
+  const [staff] = await db
+    .select({
+      id: systemUsers.id,
+      firstName: systemUsers.firstName,
+      lastName: systemUsers.lastName,
+      lastLoginAt: systemUsers.lastLoginAt,
+      lastLoginIp: systemUsers.lastLoginIp,
+      status: systemUsers.status,
+      username: users.username,
+    })
+    .from(systemUsers)
+    .leftJoin(users, eq(users.id, systemUsers.userId))
+    .where(eq(systemUsers.id, id))
+    .limit(1);
   if (!staff) {
     return NextResponse.json({ error: "NOT_FOUND", message: "کارمند یافت نشد" }, { status: 404 });
   }
@@ -37,6 +50,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         lastLoginAt: staff.lastLoginAt,
         lastLoginIp: staff.lastLoginIp,
         status: staff.status,
+        username: staff.username,
       },
       logs,
     },

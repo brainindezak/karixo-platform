@@ -54,12 +54,30 @@ export function PremiumCursor() {
     let cursorY = mouseY;
     let raf = 0;
 
+    const writeCursor = () => {
+      if (cursorRef.current) {
+        cursorRef.current.style.transform = `translate3d(${cursorX}px, ${cursorY}px, 0) translate(-50%, -50%)`;
+      }
+    };
+    const animate = () => {
+      raf = 0;
+      cursorX += (mouseX - cursorX) * 0.18;
+      cursorY += (mouseY - cursorY) * 0.18;
+      writeCursor();
+      if (Math.abs(mouseX - cursorX) > 0.35 || Math.abs(mouseY - cursorY) > 0.35) {
+        raf = requestAnimationFrame(animate);
+      }
+    };
+
     const onMouseMove = (e: MouseEvent) => {
       mouseX = e.clientX;
       mouseY = e.clientY;
       if (dotRef.current) {
         dotRef.current.style.transform = `translate3d(${mouseX}px, ${mouseY}px, 0) translate(-50%, -50%)`;
       }
+      // Do not run an always-on animation loop: animate only while catching up
+      // to actual pointer movement, then let the browser sleep again.
+      if (!raf) raf = requestAnimationFrame(animate);
     };
 
     const onMouseOver = (e: MouseEvent) => {
@@ -70,18 +88,12 @@ export function PremiumCursor() {
       }
     };
 
-    const animate = () => {
-      cursorX += (mouseX - cursorX) * 0.18;
-      cursorY += (mouseY - cursorY) * 0.18;
-      if (cursorRef.current) {
-        cursorRef.current.style.transform = `translate3d(${cursorX}px, ${cursorY}px, 0) translate(-50%, -50%)`;
-      }
-      raf = requestAnimationFrame(animate);
-    };
-
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseover", onMouseOver);
-    animate();
+    writeCursor();
+    if (dotRef.current) {
+      dotRef.current.style.transform = `translate3d(${mouseX}px, ${mouseY}px, 0) translate(-50%, -50%)`;
+    }
+    window.addEventListener("mousemove", onMouseMove, { passive: true });
+    window.addEventListener("mouseover", onMouseOver, { passive: true });
 
     return () => {
       window.removeEventListener("mousemove", onMouseMove);

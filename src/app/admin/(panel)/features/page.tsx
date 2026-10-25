@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { ArrowRight, ToggleLeft, RefreshCcw, Sparkles, Sliders } from "lucide-react";
+import { ArrowRight, ToggleLeft, RefreshCcw, Sliders } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Skeleton } from "@/components/ui/Skeleton";

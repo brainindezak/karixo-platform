@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ShieldCheck, Users, Star, TrendingUp, Sparkles, CheckCircle2, ArrowLeft } from "lucide-react";
+import { ShieldCheck, Users, Star, TrendingUp, Building2, CheckCircle2, ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
@@ -44,7 +44,7 @@ export default function AboutPage() {
 
         <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center relative z-10">
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-bold text-blue-400 mb-6">
-            <Sparkles size={14} />
+            <Building2 size={14} />
             <span>درباره کاریکسو</span>
           </div>
 

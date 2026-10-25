@@ -14,8 +14,10 @@ import {
   resolveSpecialistOnboardingComplete,
 } from "../../../_lib/auth-redirect";
 import {
+  AUTH_ENTRIES,
   entryAllowsRole,
   isAuthEntryKey,
+  isPasswordEntry,
   isStaffEntry,
   loginPathForRole,
   type AuthEntryKey,
@@ -54,6 +56,20 @@ export async function POST(req: NextRequest) {
       );
     }
     const entry: AuthEntryKey = isAuthEntryKey(rawEntry) ? rawEntry : "public";
+
+    // Organizational entries authenticate with username + password only. A
+    // recovery code is a phone-based fallback and must never mint a staff
+    // session — otherwise it would be a password bypass.
+    if (isPasswordEntry(entry)) {
+      return NextResponse.json(
+        {
+          error: "PASSWORD_LOGIN_REQUIRED",
+          message: "ورود کارکنان فقط با نام کاربری و رمز عبور سازمانی انجام می‌شود",
+          loginPath: AUTH_ENTRIES[entry].path,
+        },
+        { status: 403 }
+      );
+    }
 
     if (!phone || !code) {
       return NextResponse.json(

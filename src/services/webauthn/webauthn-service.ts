@@ -49,6 +49,24 @@ export function isWebAuthnEligibleRole(role: string): boolean {
   return (WEB_AUTHN_STAFF_ROLES as readonly string[]).includes(role);
 }
 
+/**
+ * Passkey LOGIN master switch.
+ *
+ * Staff authentication is username + password (`POST /api/auth/staff/login`).
+ * A passkey can still mint a session, but only when the deployment explicitly
+ * opts in — otherwise a single-possession credential would be an alternative
+ * way into the panel that bypasses the password entirely. WebAuthn keeps its
+ * role as the phishing-resistant STEP-UP factor for sensitive actions
+ * (`/api/auth/stepup/webauthn/*`), which is independent of this switch.
+ *
+ * Default: disabled.
+ */
+export function isPasskeyLoginEnabled(): boolean {
+  return ["true", "1", "yes"].includes(
+    String(process.env.STAFF_PASSKEY_LOGIN ?? "").toLowerCase()
+  );
+}
+
 export function hashWebAuthnChallenge(challenge: string): string {
   return createHash("sha256").update(challenge).digest("hex");
 }

@@ -46,7 +46,14 @@ export async function POST(req: NextRequest) {
         gatewayUrl: result.gatewayUrl,
       },
     });
-  } catch {
+  } catch (error) {
+    const code = error instanceof Error ? error.message : "PAYMENT_ERROR";
+    if (code === "PAYMENT_BELOW_MINIMUM") {
+      return NextResponse.json({ error: code, message: "مبلغ پیشنهاد کمتر از حداقل مبلغ سیاست پرداخت است" }, { status: 400 });
+    }
+    if (code === "UNSUPPORTED_PAYMENT_MODE") {
+      return NextResponse.json({ error: code, message: "سیاست پرداخت این درخواست هنوز پشتیبانی نمی‌شود" }, { status: 409 });
+    }
     return NextResponse.json(
       { error: "PAYMENT_ERROR", message: "خطا در ایجاد پرداخت" },
       { status: 400 }

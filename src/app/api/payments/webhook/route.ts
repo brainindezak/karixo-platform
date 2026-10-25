@@ -74,7 +74,11 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const parsed = await paymentGatewayService.handleCallback(payload);
+  const requestedProvider = typeof payload.provider === "string" ? payload.provider.toLowerCase() : undefined;
+  if (requestedProvider && !["zarinpal", "zibal", "mock"].includes(requestedProvider)) {
+    return NextResponse.json({ error: "UNSUPPORTED_PROVIDER" }, { status: 400 });
+  }
+  const parsed = await paymentGatewayService.handleCallback(payload, requestedProvider);
   if (parsed.errorCode === "signature_invalid") {
     return NextResponse.json({ error: "SIGNATURE_INVALID", message: "امضای وب‌هوک نامعتبر است" }, { status: 401 });
   }
@@ -83,14 +87,13 @@ export async function POST(req: NextRequest) {
   }
 
   const [payment] = await db.select().from(payments).where(eq(payments.gatewayRef, parsed.gatewayRef)).limit(1);
-  if (!payment) {
+  if (!payment || (requestedProvider && payment.provider && payment.provider !== requestedProvider && payment.provider !== "gateway")) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پرداخت متناظر یافت نشد" }, { status: 404 });
   }
 
   if (!parsed.success) {
-    if (payment.status === "created" || payment.status === "payment_pending") {
-      await db.update(payments).set({ status: "failed", updatedAt: new Date() }).where(eq(payments.id, payment.id));
-    }
+    // Provider callback state is not terminal evidence. Keep the attempt pending
+    // and let a later authenticated provider verification/reconciliation decide.
     await writeFinancialAudit({
       actorId: payment.userId,
       action: "webhook_payment_failed",

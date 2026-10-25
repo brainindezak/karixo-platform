@@ -25,7 +25,8 @@ import {
   PALETTE,
   type ConstellationData,
 } from "../heroCinematic/scene";
-import { scrollBus, progressBus, easeJourney, buildCameraJourney, makeRng } from "./journey";
+import { scrollBus, progressBus } from "./scrollBus";
+import { easeJourney, buildCameraJourney, makeRng } from "./journey";
 
 // ── Node halos — Points cloud, round soft sprite, additive blend. ───────────
 function Nodes({ data, glow }: { data: ConstellationData; glow: THREE.Texture }) {
@@ -106,49 +107,79 @@ function Web({ data }: { data: ConstellationData }) {
   );
 }
 
-// ── Drifting light-dust (replaces drei <Sparkles/>). ────────────────────────
+// ── Drifting light-dust particles. ─────────────────────────────────────────
 function Dust({ glow, quality }: { glow: THREE.Texture; quality: number }) {
   const ref = useRef<THREE.Points>(null);
+  const matRef = useRef<THREE.ShaderMaterial>(null);
   const count = Math.round(90 * quality);
   const geom = useMemo(() => {
     const rng = makeRng(909);
     const pos = new Float32Array(count * 3);
     const spd = new Float32Array(count);
+    const phase = new Float32Array(count);
     for (let i = 0; i < count; i++) {
       pos[i * 3] = (rng() - 0.5) * 26;
       pos[i * 3 + 1] = (rng() - 0.5) * 16;
       pos[i * 3 + 2] = (rng() - 0.5) * 26;
       spd[i] = 0.15 + rng() * 0.35;
+      phase[i] = rng() * Math.PI * 2;
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     g.setAttribute("aSpd", new THREE.BufferAttribute(spd, 1));
+    g.setAttribute("aPhase", new THREE.BufferAttribute(phase, 1));
     return g;
   }, [count]);
 
-  useFrame((s, delta) => {
-    const p = geom.getAttribute("position") as THREE.BufferAttribute;
-    const spd = geom.getAttribute("aSpd") as THREE.BufferAttribute;
-    for (let i = 0; i < p.count; i++) {
-      let y = p.getY(i) + spd.getX(i) * delta;
-      if (y > 8) y = -8;
-      p.setY(i, y);
-    }
-    p.needsUpdate = true;
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uTex: { value: glow },
+      uColor: { value: new THREE.Color(PALETTE.sky) },
+    }),
+    [glow]
+  );
+
+  // Dust motion is evaluated on the GPU. The old loop touched every point and
+  // re-uploaded the position buffer on every frame; now only one float uniform
+  // changes, keeping the main thread free during scroll.
+  useFrame((s) => {
+    if (matRef.current) matRef.current.uniforms.uTime.value = s.clock.elapsedTime;
     if (ref.current) ref.current.rotation.y = s.clock.elapsedTime * 0.02;
   });
 
   return (
     <points ref={ref} geometry={geom} frustumCulled={false}>
-      <pointsMaterial
-        map={glow}
-        color={PALETTE.sky}
-        size={0.35}
-        sizeAttenuation
+      <shaderMaterial
+        ref={matRef}
+        uniforms={uniforms}
         transparent
-        opacity={0.5}
         depthWrite={false}
         blending={THREE.AdditiveBlending}
+        vertexShader={`
+          attribute float aSpd;
+          attribute float aPhase;
+          uniform float uTime;
+          varying float vAlpha;
+          void main() {
+            vec3 p = position;
+            p.y = mod(p.y + 8.0 + uTime * aSpd, 16.0) - 8.0;
+            vec4 mv = modelViewMatrix * vec4(p, 1.0);
+            vAlpha = 0.62 + 0.38 * sin(uTime * 0.8 + aPhase);
+            gl_PointSize = 0.35 * (320.0 / max(1.0, -mv.z)) * vAlpha;
+            gl_Position = projectionMatrix * mv;
+          }
+        `}
+        fragmentShader={`
+          uniform sampler2D uTex;
+          uniform vec3 uColor;
+          varying float vAlpha;
+          void main() {
+            vec4 sprite = texture2D(uTex, gl_PointCoord);
+            if (sprite.a < 0.02) discard;
+            gl_FragColor = vec4(uColor, sprite.a * vAlpha * 0.5);
+          }
+        `}
       />
     </points>
   );
@@ -262,9 +293,17 @@ function FlyCamera() {
 }
 
 // ── Lightweight FPS monitor → adjusts quality + DPR (replaces drei). ────────
-function QualityGovernor({ onQuality }: { onQuality: (q: number) => void }) {
+function QualityGovernor({
+  quality,
+  maxQuality,
+  onQuality,
+}: {
+  quality: number;
+  maxQuality: number;
+  onQuality: (q: number) => void;
+}) {
   const { gl } = useThree();
-  const acc = useRef({ t: 0, frames: 0, q: 1, cooldown: 0 });
+  const acc = useRef({ t: 0, frames: 0, q: quality, cooldown: 0 });
 
   useFrame((_s, delta) => {
     const a = acc.current;
@@ -277,8 +316,8 @@ function QualityGovernor({ onQuality }: { onQuality: (q: number) => void }) {
       a.frames = 0;
       if (a.cooldown <= 0) {
         let next = a.q;
-        if (fps < 40 && a.q > 0.5) next = Math.max(0.5, a.q - 0.25);
-        else if (fps > 55 && a.q < 1) next = Math.min(1, a.q + 0.25);
+        if (fps < 48 && a.q > 0.4) next = Math.max(0.4, a.q - 0.2);
+        else if (fps > 57 && a.q < maxQuality) next = Math.min(maxQuality, a.q + 0.2);
         if (next !== a.q) {
           a.q = next;
           a.cooldown = 2; // avoid oscillation
@@ -295,9 +334,11 @@ function QualityGovernor({ onQuality }: { onQuality: (q: number) => void }) {
 
 function SceneContents({
   quality,
+  maxQuality,
   onQuality,
 }: {
   quality: number;
+  maxQuality: number;
   onQuality: (q: number) => void;
 }) {
   const count = Math.round(THREE.MathUtils.lerp(150, 360, quality));
@@ -319,7 +360,7 @@ function SceneContents({
       <color attach="background" args={[PALETTE.bg]} />
       <fog attach="fog" args={[PALETTE.bg, 8, 34]} />
       <FlyCamera />
-      <QualityGovernor onQuality={onQuality} />
+      <QualityGovernor quality={quality} maxQuality={maxQuality} onQuality={onQuality} />
       <group>
         <Core glow={glow} />
         <Web data={data} />
@@ -331,13 +372,22 @@ function SceneContents({
   );
 }
 
-export default function IglooScene({ onReady }: { onReady?: () => void }) {
-  const [quality, setQuality] = useState(1);
+export default function IglooScene({
+  initialQuality = 1,
+  onReady,
+}: {
+  initialQuality?: number;
+  onReady?: () => void;
+}) {
+  const [quality, setQuality] = useState(initialQuality);
   const handleCreated = useCallback(() => onReady?.(), [onReady]);
 
   return (
     <Canvas
-      dpr={[1, 1.8]}
+      dpr={Math.min(
+        THREE.MathUtils.lerp(1, 1.8, initialQuality),
+        window.devicePixelRatio || 1
+      )}
       gl={{
         antialias: true,
         alpha: false,
@@ -348,7 +398,11 @@ export default function IglooScene({ onReady }: { onReady?: () => void }) {
       onCreated={handleCreated}
       style={{ width: "100%", height: "100%", display: "block" }}
     >
-      <SceneContents quality={quality} onQuality={setQuality} />
+      <SceneContents
+        quality={quality}
+        maxQuality={initialQuality}
+        onQuality={setQuality}
+      />
     </Canvas>
   );
 }

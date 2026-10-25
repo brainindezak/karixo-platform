@@ -45,12 +45,15 @@ export function Modal({ open, onClose, title, ariaLabel, children, size = "md", 
             e.preventDefault();
             lastFocusedRef.current?.focus?.();
           }}
-          className={`fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] ${sizeClasses[size]} -translate-x-1/2
-            -translate-y-1/2 bg-surface border border-border rounded-3xl
-            shadow-2xl animate-fade-in overflow-hidden focus:outline-none`}
+          // No `overflow-hidden`: a searchable picker inside the modal can only
+          // render its floating panel inside this element (Radix disables
+          // pointer events outside it), so clipping here would cut it off.
+          className={`fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)]
+            ${sizeClasses[size]} -translate-x-1/2 -translate-y-1/2 flex-col bg-surface border border-border
+            rounded-3xl shadow-2xl animate-fade-in focus:outline-none`}
         >
           {title ? (
-            <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+            <div className="flex shrink-0 items-center justify-between border-b border-border px-6 py-4">
               <Dialog.Title className="text-lg font-bold">{title}</Dialog.Title>
               {showClose && (
                 <Dialog.Close
@@ -66,7 +69,11 @@ export function Modal({ open, onClose, title, ariaLabel, children, size = "md", 
             // visually hidden when the caller only supplied an aria-label.
             <Dialog.Title className="sr-only">{ariaLabel ?? "گفتگو"}</Dialog.Title>
           )}
-          <div className="p-6">{children}</div>
+          {/* The body scrolls once the content is taller than the viewport, so a
+              long form (e.g. the ticket composer) can never push its actions
+              off-screen. The picker panels are portalled into THIS element (not
+              into this scroll box), so they are still never clipped. */}
+          <div className="min-h-0 flex-1 overflow-y-auto p-6">{children}</div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

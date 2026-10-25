@@ -177,8 +177,22 @@ async function main() {
     check("register/verify rejects a malformed credential response (400)", badReg.status === 400, badReg.status);
 
     // ── 6. Login options (unauthenticated, no username/probe) ───────────────
-    // Passkeys are a STAFF entry credential — the public /login screen no
-    // longer offers this flow, and the API refuses to issue a challenge there.
+    // Passkey LOGIN is opt-in: staff authenticate with username + password, so
+    // the ceremony is closed unless the deployment sets STAFF_PASSKEY_LOGIN.
+    delete process.env.STAFF_PASSKEY_LOGIN;
+    const disabledOptions = await loginOptions(fakeReq({ entry: "admin" }));
+    const disabledBody = await disabledOptions.json().catch(() => ({}));
+    check(
+      "login/options is closed by default (403 PASSWORD_LOGIN_REQUIRED)",
+      disabledOptions.status === 403 && disabledBody.error === "PASSWORD_LOGIN_REQUIRED",
+      { status: disabledOptions.status, body: disabledBody }
+    );
+
+    // Opt in for the remainder of this suite (tests the ceremony itself).
+    process.env.STAFF_PASSKEY_LOGIN = "true";
+
+    // The public /login screen no longer offers this flow, and the API refuses
+    // to issue a challenge there even when passkey login is enabled.
     const publicOptions = await loginOptions(fakeReq({ entry: "public" }));
     check(
       "login/options FORBIDDEN on the public entry (403 WRONG_ENTRY)",
@@ -283,6 +297,7 @@ async function main() {
       body: unknownBody,
     });
 
+    delete process.env.STAFF_PASSKEY_LOGIN;
     console.log(`\nWebAuthn suite: ${passed} passed, ${failed} failed`);
     process.exit(failed > 0 ? 1 : 0);
   } catch (err) {

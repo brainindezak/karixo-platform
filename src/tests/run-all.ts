@@ -61,6 +61,16 @@ const suites = [
   { name: "52. Durable Rate Limiting (postgres backend in auth path / persisted windows / no in-memory auth calls)", file: "src/tests/durable-rate-limit.test.ts" },
   { name: "53. Dev-Mode / Test-Auth Production Gate (fail-closed runtime detection / no client-visible env auth bypass)", file: "src/tests/dev-mode-security.test.ts" },
   { name: "54. Separated Auth Entries (one screen per audience / public entry passkey removed / entry↔role enforced server-side / no-guard-loop)", file: "src/tests/auth-entries.test.ts" },
+  { name: "55. Unified Ticket System (taxonomy SSOT / SLA clock / fair routing / staff vs customer contract)", file: "src/tests/ticket-system.test.ts" },
+  { name: "56. Idle-aware Performance (hero/GPU budgets / scroll RAF / deferred homepage data / hidden-tab timers)", file: "src/tests/performance-contract.test.ts" },
+  { name: "62. Staff Username + Password Auth (scrypt verifier / lockout / policy / entry-credential separation / panel provisioning)", file: "src/tests/staff-password-auth.test.ts" },
+  { name: "63. Financial Payment Hardening (gateway boundary / refund fail-closed / payout evidence)", file: "src/tests/financial-payment-hardening.test.ts" },
+  { name: "64. Analytics Integrity (real denominators / no fabricated KPIs / truthful error states)", file: "src/tests/analytics-integrity.test.ts" },
+  { name: "65. Provider Truthfulness (storage fail-closed / notification delivery / health status)", file: "src/tests/provider-truthfulness.test.ts" },
+  { name: "66. Booking Availability Contract (IDOR / date bounds / private calendar / stale UI state)", file: "src/tests/availability-contract.test.ts" },
+  { name: "67. Public Profile Privacy (published-only access / least-privilege select / bounded reviews)", file: "src/tests/public-profile-privacy.test.ts" },
+  { name: "68. Public Specialist Search Isolation (verified-only API / no internal user IDs / admin boundary)", file: "src/tests/public-specialists-search.test.ts" },
+  { name: "69. Admin User Data Access (least-privilege columns / role mutation boundary / PII admin scope)", file: "src/tests/admin-data-access.test.ts" }
 ];
 
 console.log("\n=======================================================");

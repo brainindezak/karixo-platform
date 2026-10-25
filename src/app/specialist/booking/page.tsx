@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { Badge } from "@/components/ui/Badge";
-import { ShieldCheck, Award, Clock, TrendingUp, AlertTriangle, ArrowRight, Sparkles } from "lucide-react";
+import { ShieldCheck, Award, Clock, TrendingUp, AlertTriangle, ArrowRight } from "lucide-react";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 

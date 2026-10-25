@@ -32,7 +32,7 @@ import {
   ArrowLeft,
   ChevronDown,
   ShieldCheck,
-  Sparkles,
+  BriefcaseBusiness,
   Network,
   Store,
 } from "lucide-react";
@@ -54,7 +54,7 @@ const BEATS = [
     id: "ignite",
     range: [0, 0.28] as const,
     tag: "کاریکسو",
-    icon: Sparkles,
+    icon: BriefcaseBusiness,
     title: "هر کاری، متخصص خودش را دارد",
     description:
       "بازار آنلاین خدمات ایران؛ جایی که کارفرما و متخصص، مستقیم و بی‌واسطه به هم می‌رسند.",

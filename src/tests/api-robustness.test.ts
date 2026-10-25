@@ -331,7 +331,7 @@ async function main() {
   );
   check(
     "payments.ts uses timestamp + random bytes for the payment id",
-    /pay_\$\{Date\.now\(\)\}_\$\{randomBytes\(4\)\.toString\("hex"\)\}/.test(paymentsLib)
+    /pay_\$\{Date\.now\(\)\}_\$\{randomBytes\(8\)\.toString\("hex"\)\}/.test(paymentsLib)
   );
   check(
     "payments.ts no longer ships a pure-timestamp payment id",

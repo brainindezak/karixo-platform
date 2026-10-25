@@ -6,7 +6,7 @@
 import Link from "next/link";
 import {
   ShieldCheck,
-  Sparkles,
+  Workflow,
   MapPin,
   ArrowLeft,
   CheckCircle2,
@@ -76,7 +76,7 @@ function FaqBlock({ items }: { items: FaqItem[] }) {
 function HowItWorks() {
   return (
     <section className="space-y-4" aria-labelledby="how-heading">
-      <SectionTitle icon={<Sparkles size={20} />}>کاریکسو چگونه کار می‌کند؟</SectionTitle>
+      <SectionTitle icon={<Workflow size={20} />}>کاریکسو چگونه کار می‌کند؟</SectionTitle>
       <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {HOW_IT_WORKS.map((step) => (
           <li key={step.title} className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-5">

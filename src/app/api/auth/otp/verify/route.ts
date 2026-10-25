@@ -18,9 +18,11 @@ import {
   resolveSpecialistOnboardingComplete,
 } from "../../../_lib/auth-redirect";
 import {
+  AUTH_ENTRIES,
   PUBLIC_ENTRY_PATH,
   entryAllowsRole,
   isAuthEntryKey,
+  isPasswordEntry,
   isStaffEntry,
   loginPathForRole,
   type AuthEntryKey,
@@ -70,6 +72,21 @@ export async function POST(req: NextRequest) {
       );
     }
     const entry: AuthEntryKey = isAuthEntryKey(rawEntry) ? rawEntry : "public";
+
+    // ── Credential separation ──────────────────────────────────────────────
+    // Organizational entries authenticate with username + password only. A
+    // phone code is refused here — BEFORE the challenge is touched — so an SMS
+    // can never be turned into a staff session, even by a direct API call.
+    if (isPasswordEntry(entry)) {
+      return NextResponse.json(
+        {
+          error: "PASSWORD_LOGIN_REQUIRED",
+          message: "ورود کارکنان فقط با نام کاربری و رمز عبور سازمانی انجام می‌شود",
+          loginPath: AUTH_ENTRIES[entry].path,
+        },
+        { status: 403 }
+      );
+    }
 
     // Accounts are only ever created through the public entry. Rejected before
     // the challenge is touched, so a staff entry can never mint an identity and

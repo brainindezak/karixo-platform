@@ -207,4 +207,11 @@ export const RATE_LIMITS = {
   webauthnLoginOptions: { max: 10, windowMs: 300_000 },
   webauthnVerify: { max: 8, windowMs: 120_000 },
   superAdminBootstrap: { max: 5, windowMs: 3_600_000 },
+  // Organizational (username + password) login. Two independent buckets are
+  // consumed per attempt: one per IP (shared by everyone behind it) and one per
+  // username (so rotating IPs does not multiply the guesses per account).
+  staffLoginIp: { max: 12, windowMs: 300_000 },
+  staffLoginUser: { max: 6, windowMs: 300_000 },
+  // Self-service password change (session required).
+  staffPasswordChange: { max: 5, windowMs: 900_000 },
 } as const;

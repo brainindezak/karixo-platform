@@ -4,17 +4,20 @@
 // mirroring OTP / payment / storage provider seams.
 
 import type { BankProvider, BankAccountInput, BankVerificationResult } from "./bank-provider";
-import { MockBankProvider } from "./bank-provider";
+import { FailClosedBankProvider, MockBankProvider } from "./bank-provider";
+import { isProductionRuntime } from "@/core/dev/devMode";
 
 const BANK_TIMEOUT_MS = 10000;
 
 function resolveProvider(): BankProvider {
-  const configured = process.env.BANK_PROVIDER;
-  switch (configured) {
-    // case "sheba-gateway": return new ShebaGatewayProvider({ ... });
-    default:
-      return new MockBankProvider();
+  const configured = (process.env.BANK_PROVIDER || "").toLowerCase();
+  if (configured === "mock" || configured === "") {
+    // A format-only mock must never approve a payout destination in production.
+    return isProductionRuntime() ? new FailClosedBankProvider() : new MockBankProvider();
   }
+  // No real bank-ownership provider is currently implemented. Unknown or
+  // unsupported configuration therefore fails closed rather than falling back.
+  return new FailClosedBankProvider();
 }
 
 class BankService {

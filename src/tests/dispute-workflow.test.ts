@@ -54,8 +54,12 @@ function phoneFromId(id: string): string {
 }
 
 function fakeReq(token: string | null, body: unknown = {}): any {
+  // The ticket route reads the raw body (`req.text()`) so it can enforce the
+  // byte cap before parsing; the harness mirrors a real NextRequest.
+  const text = JSON.stringify(body);
   return {
     json: async () => body,
+    text: async () => text,
     headers: { get: () => null },
     cookies: {
       get: (name: string) =>
@@ -286,7 +290,7 @@ async function main() {
       .limit(1);
     check(
       "filing a dispute ticket creates an arbitration case",
-      res.status === 200 && !!disputeId && disputeRow?.status === "opened",
+      res.status === 201 && !!disputeId && disputeRow?.status === "opened",
       { status: res.status, body }
     );
 

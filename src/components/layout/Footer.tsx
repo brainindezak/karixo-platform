@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Mail, Clock, ShieldCheck } from "lucide-react";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
+import { EnamadSeal } from "@/components/layout/EnamadSeal";
 
 function getCurrentJalaliYear(): string {
   try {
@@ -31,6 +32,11 @@ export function Footer() {
               <ShieldCheck size={14} />
               <span>پوشش ۳۱ استان کشور</span>
             </div>
+
+            {/* eNamad trust mark — the seal is issued for the domain and is the
+                credential Iranian visitors check before paying, so it sits with
+                the brand column rather than buried in the legal links row. */}
+            <EnamadSeal className="pt-1" />
           </div>
 
           <div>

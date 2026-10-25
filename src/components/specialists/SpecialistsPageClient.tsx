@@ -42,7 +42,6 @@ interface Specialist {
   isVerified: boolean;
   isActive: boolean;
   isAvailable?: boolean;
-  verificationStatus?: string;
   experienceYears: number;
   basePrice: number;
   minProjectPrice?: number | null;
@@ -64,12 +63,6 @@ const EXPERIENCE_OPTIONS = [
   { id: "3", label: "حداقل ۳ سال" },
   { id: "5", label: "حداقل ۵ سال" },
   { id: "10", label: "حداقل ۱۰ سال" },
-];
-
-const VERIFICATION_OPTIONS = [
-  { id: "", label: "همه متخصصین" },
-  { id: "verified", label: "فقط تاییدشده‌ها" },
-  { id: "all", label: "شامل در انتظار تایید (ادمین)" },
 ];
 
 const SORT_OPTIONS = [
@@ -101,7 +94,6 @@ function SpecialistsContent() {
   const [minExperience, setMinExperience] = useState(searchParams.get("minExperience") ?? "");
   const [minPrice, setMinPrice] = useState(searchParams.get("minPrice") ?? "");
   const [maxPrice, setMaxPrice] = useState(searchParams.get("maxPrice") ?? "");
-  const [verification, setVerification] = useState(searchParams.get("verified") ?? "");
   const [availableOnly, setAvailableOnly] = useState(searchParams.get("available") === "true");
   const [sortBy, setSortBy] = useState(searchParams.get("sortBy") ?? "rating");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">(
@@ -170,8 +162,6 @@ function SpecialistsContent() {
       if (minPrice) params.set("minPrice", minPrice);
       if (maxPrice) params.set("maxPrice", maxPrice);
       if (availableOnly) params.set("available", "true");
-      if (verification === "verified") params.set("verified", "true");
-      if (verification === "all") params.set("verified", "false");
       if (sortBy) params.set("sortBy", sortBy);
       if (sortOrder) params.set("sortOrder", sortOrder);
       params.set("page", String(page));
@@ -217,7 +207,6 @@ function SpecialistsContent() {
     minPrice,
     maxPrice,
     availableOnly,
-    verification,
     sortBy,
     sortOrder,
     page,
@@ -228,7 +217,7 @@ function SpecialistsContent() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPage(1);
-  }, [search, category, subcategory, specialty, province, city, minRating, minExperience, minPrice, maxPrice, availableOnly, verification, sortBy, sortOrder]);
+  }, [search, category, subcategory, specialty, province, city, minRating, minExperience, minPrice, maxPrice, availableOnly, sortBy, sortOrder]);
 
   useEffect(() => {
     const timer = setTimeout(fetchSpecialists, 250);
@@ -246,7 +235,6 @@ function SpecialistsContent() {
       minExperience ||
       minPrice ||
       maxPrice ||
-      verification ||
       availableOnly ||
       sortBy !== "rating"
   );
@@ -262,7 +250,6 @@ function SpecialistsContent() {
     setMinExperience("");
     setMinPrice("");
     setMaxPrice("");
-    setVerification("");
     setAvailableOnly(false);
     setSortBy("rating");
     setSortOrder("desc");
@@ -278,7 +265,6 @@ function SpecialistsContent() {
     minExperience,
     minPrice,
     maxPrice,
-    verification,
     availableOnly ? "1" : "",
   ].filter(Boolean).length;
 
@@ -424,21 +410,6 @@ function SpecialistsContent() {
                       className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent"
                     >
                       {EXPERIENCE_OPTIONS.map((o) => (
-                        <option key={o.id} value={o.id}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] text-text-muted mb-1.5" htmlFor="specialists-page-f3">وضعیت تایید</label>
-                    <select id="specialists-page-f3"
-                      value={verification}
-                      onChange={(e) => setVerification(e.target.value)}
-                      className="w-full bg-bg border border-border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-accent"
-                    >
-                      {VERIFICATION_OPTIONS.map((o) => (
                         <option key={o.id} value={o.id}>
                           {o.label}
                         </option>

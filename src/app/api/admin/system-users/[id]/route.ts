@@ -3,12 +3,37 @@ import { requireStaffAccess } from "../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../_lib/step-up";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { systemUsers, roles } from "@/db/schema";
+import { systemUsers, roles, users } from "@/db/schema";
 import { recordAudit, resolveActor } from "@/core/services/auditService";
+import { revokeAllUserSessions } from "../../../_lib/session-manager";
 import { isUuid } from "@/core/validation/identifiers";
+import {
+  canManageRole,
+  loadManageableStaff,
+  retireStaffIdentity,
+  setStaffPassword,
+  syncStaffIdentity,
+  unlockStaffIdentity,
+} from "@/services/auth/staff-provisioning";
+import { checkUsername, generateStrongPassword } from "@/core/auth/staff-credentials";
+import { isUsernameTaken } from "@/services/auth/staff-auth-service";
+import { isStaffRole } from "@/core/security/accountStatus";
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }
-) {
+// ─── STAFF ACCOUNT MANAGEMENT (ONE STAFF MEMBER) ───────────────────────────
+// Every mutation writes through to the linked `users` identity, because THAT
+// row — not `system_users` — decides whether a login succeeds. A panel action
+// that only touched `system_users` would leave the credential live, which is
+// exactly the class of bug this endpoint is built to prevent.
+//
+// Guards:
+//   • `staff.manage` + a fresh second factor (step-up) for every write;
+//   • the role-rank rules and the immutable super-admin account live in
+//     `staff-provisioning.ts`, not here;
+//   • a temporary password is returned exactly once and never persisted in
+//     plaintext, never audited;
+//   • suspend / disable / password-reset revoke every live session immediately.
+
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireStaffAccess(req, "staff.manage");
   if (!auth.ok) return auth.res;
 
@@ -16,22 +41,49 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "کاربر سیستمی یافت نشد" }, { status: 404 });
   }
-  const [user] = await db.select().from(systemUsers).where(eq(systemUsers.id, id)).limit(1);
 
-  if (!user) {
+  const [row] = await db
+    .select({
+      id: systemUsers.id,
+      userId: systemUsers.userId,
+      phone: systemUsers.phone,
+      email: systemUsers.email,
+      firstName: systemUsers.firstName,
+      lastName: systemUsers.lastName,
+      roleId: systemUsers.roleId,
+      isActive: systemUsers.isActive,
+      status: systemUsers.status,
+      mustResetPassword: systemUsers.mustResetPassword,
+      suspendedAt: systemUsers.suspendedAt,
+      suspendedReason: systemUsers.suspendedReason,
+      lastLoginAt: systemUsers.lastLoginAt,
+      lastLoginIp: systemUsers.lastLoginIp,
+      createdAt: systemUsers.createdAt,
+      updatedAt: systemUsers.updatedAt,
+      roleName: roles.name,
+      roleKey: roles.key,
+      username: users.username,
+      mustChangePassword: users.mustChangePassword,
+      lockedUntil: users.lockedUntil,
+      failedLoginAttempts: users.failedLoginAttempts,
+      passwordUpdatedAt: users.passwordUpdatedAt,
+    })
+    .from(systemUsers)
+    .leftJoin(roles, eq(systemUsers.roleId, roles.id))
+    .leftJoin(users, eq(users.id, systemUsers.userId))
+    .where(eq(systemUsers.id, id))
+    .limit(1);
+
+  if (!row) {
     return NextResponse.json({ error: "NOT_FOUND", message: "کارمند یافت نشد" }, { status: 404 });
   }
 
-  const [role] = await db.select().from(roles).where(eq(roles.id, user.roleId)).limit(1);
-
-  return NextResponse.json({
-    success: true,
-    data: { ...user, passwordHash: undefined, roleName: role?.name, roleKey: role?.key },
-  });
+  // Explicit projection — `password_hash` is never selected, so it can never
+  // reach the response even if a future column is added to the table.
+  return NextResponse.json({ success: true, data: row });
 }
 
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }
-) {
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireStaffAccess(req, "staff.manage");
   if (!auth.ok) return auth.res;
   const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
@@ -44,35 +96,106 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const actor = resolveActor(req.headers);
 
   try {
-    const body = await req.json();
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
 
-    const [existing] = await db.select().from(systemUsers).where(eq(systemUsers.id, id)).limit(1);
-    if (!existing) {
-      return NextResponse.json({ error: "NOT_FOUND", message: "کارمند یافت نشد" }, { status: 404 });
+    const manageable = await loadManageableStaff(id, auth.ctx.user.role);
+    if (!manageable.ok) {
+      return NextResponse.json(
+        { error: manageable.code, message: manageable.message },
+        { status: manageable.status }
+      );
     }
+    const target = manageable.target;
+    const staffName = `${target.firstName} ${target.lastName}`;
 
-    const staffName = `${existing.firstName} ${existing.lastName}`;
     const updates: Partial<typeof systemUsers.$inferInsert> = { updatedAt: new Date() };
     const messages: string[] = [];
     const auditActions: string[] = [];
+    let revokeSessions = false;
+    let temporaryPassword: string | null = null;
 
-    if (typeof body.firstName === "string" && body.firstName.trim()) updates.firstName = body.firstName.trim();
-    if (typeof body.lastName === "string" && body.lastName.trim()) updates.lastName = body.lastName.trim();
-    if (typeof body.email === "string") updates.email = body.email || null;
-
-    if (typeof body.roleId === "string" && body.roleId) {
-      updates.roleId = body.roleId;
-      const [newRole] = await db.select().from(roles).where(eq(roles.id, body.roleId)).limit(1);
-      messages.push("نقش کاربر تغییر کرد");
-      auditActions.push(`تغییر نقش «${staffName}» به «${newRole?.name ?? "نامشخص"}»`);
+    // ── Descriptive fields ────────────────────────────────────────────────
+    if (typeof body.firstName === "string" && body.firstName.trim()) {
+      updates.firstName = body.firstName.trim().slice(0, 100);
+    }
+    if (typeof body.lastName === "string" && body.lastName.trim()) {
+      updates.lastName = body.lastName.trim().slice(0, 100);
+    }
+    if (typeof body.email === "string") {
+      updates.email = body.email.trim() || null;
     }
 
-    // Activate / deactivate
+    // ── Username ──────────────────────────────────────────────────────────
+    if (typeof body.username === "string" && body.username.trim()) {
+      if (!target.userId) {
+        return NextResponse.json(
+          {
+            error: "NO_IDENTITY",
+            message: "این حساب هنوز ورودی ندارد؛ برای ساخت ورود، رمز عبور تعیین کنید",
+          },
+          { status: 400 }
+        );
+      }
+      const check = checkUsername(body.username);
+      if (!check.ok) {
+        return NextResponse.json(
+          { error: "INVALID_USERNAME", message: check.error ?? "نام کاربری نامعتبر است" },
+          { status: 400 }
+        );
+      }
+      if (await isUsernameTaken(check.normalized, target.userId)) {
+        return NextResponse.json(
+          { error: "USERNAME_TAKEN", message: "این نام کاربری قبلاً استفاده شده است" },
+          { status: 409 }
+        );
+      }
+      await db
+        .update(users)
+        .set({ username: check.normalized, updatedAt: new Date() })
+        .where(eq(users.id, target.userId));
+      messages.push("نام کاربری تغییر کرد");
+      auditActions.push(`تغییر نام کاربری «${staffName}» به «${check.normalized}»`);
+    }
+
+    // ── Role ──────────────────────────────────────────────────────────────
+    if (typeof body.roleId === "string" && body.roleId) {
+      const [newRole] = await db.select().from(roles).where(eq(roles.id, body.roleId)).limit(1);
+      if (!newRole) {
+        return NextResponse.json({ error: "VALIDATION_ERROR", message: "نقش انتخاب شده معتبر نیست" }, { status: 400 });
+      }
+      if (!isStaffRole(newRole.key) || newRole.key === "super_admin") {
+        return NextResponse.json(
+          {
+            error: "FORBIDDEN",
+            message: "این نقش از طریق پنل قابل تخصیص نیست",
+          },
+          { status: 403 }
+        );
+      }
+      // The caller may not grant a role above their own (the same rule that
+      // governs creation, so the two paths cannot diverge).
+      if (!canManageRole(auth.ctx.user.role, newRole.key)) {
+        return NextResponse.json(
+          { error: "FORBIDDEN", message: "شما مجاز به تخصیص این نقش نیستید" },
+          { status: 403 }
+        );
+      }
+
+      updates.roleId = newRole.id;
+      await syncStaffIdentity({ userId: target.userId, roleKey: newRole.key });
+      revokeSessions = true;
+      messages.push("نقش کاربر تغییر کرد");
+      auditActions.push(`تغییر نقش «${staffName}» به «${newRole.name}»`);
+    }
+
+    // ── Activation ────────────────────────────────────────────────────────
     if (body.isActive === false) {
       updates.isActive = false;
       updates.status = "inactive";
       messages.push("کاربر غیرفعال شد");
       auditActions.push(`غیرفعال‌سازی کارمند «${staffName}»`);
+      revokeSessions = true;
+      await syncStaffIdentity({ userId: target.userId, isActive: false });
     } else if (body.isActive === true) {
       updates.isActive = true;
       updates.status = "active";
@@ -80,17 +203,20 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       updates.suspendedReason = null;
       messages.push("کاربر فعال شد");
       auditActions.push(`فعال‌سازی کارمند «${staffName}»`);
+      await syncStaffIdentity({ userId: target.userId, isActive: true, suspended: false });
     }
 
-    // Suspend (temporary, with reason) / lift suspension
+    // ── Suspension ────────────────────────────────────────────────────────
     if (body.suspend === true) {
       updates.status = "suspended";
       updates.isActive = false;
       updates.suspendedAt = new Date();
-      updates.suspendedReason = typeof body.reason === "string" ? body.reason : null;
+      updates.suspendedReason = typeof body.reason === "string" ? body.reason.slice(0, 500) : null;
       updates.forcedLogoutAt = new Date();
       messages.push("کاربر تعلیق شد");
       auditActions.push(`تعلیق کارمند «${staffName}»${body.reason ? ` — دلیل: ${body.reason}` : ""}`);
+      revokeSessions = true;
+      await syncStaffIdentity({ userId: target.userId, suspended: true });
     } else if (body.suspend === false) {
       updates.status = "active";
       updates.isActive = true;
@@ -98,22 +224,85 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       updates.suspendedReason = null;
       messages.push("تعلیق برداشته شد");
       auditActions.push(`رفع تعلیق کارمند «${staffName}»`);
+      await syncStaffIdentity({ userId: target.userId, isActive: true, suspended: false });
     }
 
-    if (body.resetPassword === true) {
-      updates.mustResetPassword = true;
-      updates.forcedLogoutAt = new Date();
-      messages.push("رمز عبور ریست و نشست‌های فعال خاتمه یافت");
-      auditActions.push(`ریست رمز عبور کارمند «${staffName}»`);
+    // ── Password ──────────────────────────────────────────────────────────
+    // Two modes:
+    //   • `password` supplied → the super admin chose it;
+    //   • `resetPassword: true` with no password → one is generated here and
+    //     returned exactly once (never stored, never audited).
+    const passwordInput = typeof body.password === "string" ? body.password : "";
+    const wantsReset = body.resetPassword === true;
+
+    if (passwordInput || wantsReset) {
+      if (!target.userId) {
+        return NextResponse.json(
+          {
+            error: "NO_IDENTITY",
+            message: "این حساب ورودی ندارد؛ ابتدا نام کاربری و رمز عبور تعیین کنید",
+          },
+          { status: 400 }
+        );
+      }
+
+      const newPassword = passwordInput || generateStrongPassword(24);
+      const mustChange = body.mustChangePassword !== false;
+      const applied = await setStaffPassword({
+        target,
+        password: newPassword,
+        mustChangePassword: mustChange,
+      });
+      if (!applied.ok) {
+        return NextResponse.json(
+          {
+            error: applied.code ?? "WEAK_PASSWORD",
+            message: applied.message ?? "رمز عبور تعیین نشد",
+            ...(applied.details ? { details: applied.details } : {}),
+          },
+          { status: applied.status ?? 400 }
+        );
+      }
+      // A newly issued password invalidates every existing session.
+      revokeSessions = true;
+      if (!passwordInput) temporaryPassword = newPassword;
+      messages.push("رمز عبور بازنشانی شد و نشست‌های فعال خاتمه یافت");
+      auditActions.push(
+        `بازنشانی رمز عبور کارمند «${staffName}»${mustChange ? " با تغییر اجباری در ورود بعدی" : ""}`
+      );
     }
 
+    // ── Forced logout / unlock ────────────────────────────────────────────
     if (body.forceLogout === true) {
       updates.forcedLogoutAt = new Date();
       messages.push("کاربر از همه دستگاه‌ها خارج شد");
       auditActions.push(`خروج اجباری کارمند «${staffName}» از تمام دستگاه‌ها`);
+      revokeSessions = true;
     }
 
+    if (body.unlock === true) {
+      const cleared = await unlockStaffIdentity(target.userId);
+      messages.push(
+        cleared ? "قفل ورود حساب برداشته شد" : "این حساب ورودی ندارد"
+      );
+      if (cleared) auditActions.push(`رفع قفل ورود کارمند «${staffName}»`);
+    }
+
+    // ── Persist the profile row ───────────────────────────────────────────
     await db.update(systemUsers).set(updates).where(eq(systemUsers.id, id));
+
+    if (updates.firstName || updates.lastName || updates.email !== undefined) {
+      await syncStaffIdentity({
+        userId: target.userId,
+        firstName: typeof updates.firstName === "string" ? updates.firstName : undefined,
+        lastName: typeof updates.lastName === "string" ? updates.lastName : undefined,
+        email: updates.email as string | null | undefined,
+      });
+    }
+
+    if (revokeSessions && target.userId) {
+      await revokeAllUserSessions(target.userId);
+    }
 
     if (auditActions.length === 0) auditActions.push(`ویرایش اطلاعات کارمند «${staffName}»`);
     for (const action of auditActions) {
@@ -127,11 +316,19 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       });
     }
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       message: messages.length ? messages.join("، ") : "اطلاعات کارمند به‌روزرسانی شد",
+      // Returned exactly once, only when the server generated it.
+      ...(temporaryPassword ? { data: { temporaryPassword } } : {}),
     });
-  } catch {
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  } catch (err) {
+    console.error(
+      "[admin/system-users/:id] patch failed",
+      err instanceof Error ? `${err.name}: ${err.message}` : err
+    );
     await recordAudit({
       userName: actor.userName,
       roleName: actor.roleName,
@@ -146,8 +343,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 /** Soft delete — preserves audit history while removing the staff member. */
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }
-) {
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireStaffAccess(req, "staff.manage");
   if (!auth.ok) return auth.res;
   const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
@@ -159,18 +355,18 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   }
   const actor = resolveActor(req.headers);
 
-  const [existing] = await db.select().from(systemUsers).where(eq(systemUsers.id, id)).limit(1);
-  if (!existing) {
-    return NextResponse.json({ error: "NOT_FOUND", message: "کارمند یافت نشد" }, { status: 404 });
-  }
-
-  const [role] = await db.select().from(roles).where(eq(roles.id, existing.roleId)).limit(1);
-  if (role?.key === "super_admin") {
+  const manageable = await loadManageableStaff(id, auth.ctx.user.role);
+  if (!manageable.ok) {
     return NextResponse.json(
-      { error: "FORBIDDEN", message: "حذف مدیر ارشد مجاز نیست" },
-      { status: 403 }
+      { error: manageable.code, message: manageable.message },
+      { status: manageable.status }
     );
   }
+  const target = manageable.target;
+
+  // Revoke first: a deleted account must lose its sessions even if the row
+  // update below fails.
+  if (target.userId) await revokeAllUserSessions(target.userId);
 
   await db
     .update(systemUsers)
@@ -183,10 +379,14 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     })
     .where(eq(systemUsers.id, id));
 
+  // Free the username and make the identity unusable for login, while keeping
+  // the row (and its audit references) intact.
+  await retireStaffIdentity(target.userId);
+
   await recordAudit({
     userName: actor.userName,
     roleName: actor.roleName,
-    action: `حذف کارمند «${existing.firstName} ${existing.lastName}»`,
+    action: `حذف کارمند «${target.firstName} ${target.lastName}»`,
     module: "staff",
     systemUserId: id,
     headers: req.headers,

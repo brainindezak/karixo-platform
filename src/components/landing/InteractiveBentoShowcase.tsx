@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   CheckCircle2,
   TrendingUp,
-  Sparkles,
+  Compass,
   Award,
   Zap,
 } from "lucide-react";
@@ -28,14 +28,128 @@ interface SpecialistItem {
   skill: string;
 }
 
-interface InteractiveBentoShowcaseProps {
-  specialists: SpecialistItem[];
+const DEFAULT_FEATURED: SpecialistItem[] = [
+  {
+    id: "spc_001",
+    name: "حسین رضایی",
+    rating: "۴.۹",
+    reviews: 128,
+    jobs: 230,
+    bio: "متخصص ارشد تاسیسات، سیستم‌های برودتی و حرارتی با گارانتی کار",
+    skill: "تاسیسات",
+  },
+  {
+    id: "spc_002",
+    name: "مهدی کریمی",
+    rating: "۴.۹",
+    reviews: 210,
+    jobs: 560,
+    bio: "خدمات حرفه‌ای نظافت، بهداشت و نگهداری اماکن تجاری و مسکونی",
+    skill: "نظافت",
+  },
+  {
+    id: "spc_004",
+    name: "امیر حسینی",
+    rating: "۴.۸",
+    reviews: 95,
+    jobs: 142,
+    bio: "توسعه‌دهنده وب و اپلیکیشن، تعمیرات بردهای الکترونیکی و دیجیتال",
+    skill: "دیجیتال",
+  },
+  {
+    id: "spc_005",
+    name: "سعید مرادی",
+    rating: "۴.۷",
+    reviews: 60,
+    jobs: 85,
+    bio: "معماری داخلی، بازسازی ساختمان و نقاشی دکوراتیو با قرارداد رسمی",
+    skill: "ساختمان",
+  },
+];
+
+interface SpecialistApiItem {
+  id: string;
+  name: string;
+  rating: number | null;
+  totalReviews: number;
+  completedJobs: number;
+  bio: string | null;
+  skills: string[];
 }
 
-export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowcaseProps) {
+/**
+ * Keep the server-rendered defaults, but defer the live request until this
+ * below-the-fold section is approaching the viewport. Data updates stay local
+ * to the Bento subtree instead of re-rendering the hero and the whole homepage.
+ */
+export function InteractiveBentoShowcase() {
   const router = useRouter();
+  const sectionRef = useRef<HTMLElement>(null);
+  const [specialists, setSpecialists] = useState<SpecialistItem[]>(DEFAULT_FEATURED);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
+
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (!section) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+    let requested = false;
+
+    const loadFeatured = async () => {
+      if (requested) return;
+      requested = true;
+      try {
+        const response = await fetch("/api/explore/specialists", {
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const result = await response.json();
+        const items: unknown = result?.data?.items;
+        if (cancelled || !Array.isArray(items) || items.length === 0) return;
+
+        const mapped = (items as SpecialistApiItem[]).map((specialist) => ({
+          id: specialist.id,
+          name: specialist.name,
+          rating: (specialist.rating ?? 4.8).toLocaleString("fa-IR", {
+            maximumFractionDigits: 1,
+          }),
+          reviews: specialist.totalReviews || 12,
+          jobs: specialist.completedJobs || 18,
+          bio: specialist.bio ?? "متخصص مجرب بازار کاریکسو با سابقه پروژه‌های موفق",
+          skill: specialist.skills?.[0] ?? "تخصصی",
+        }));
+        setSpecialists(mapped);
+      } catch {
+        // The server-rendered featured cards remain usable if the request fails.
+      }
+    };
+
+    if (typeof IntersectionObserver === "undefined") {
+      void loadFeatured();
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        void loadFeatured();
+      },
+      { rootMargin: "600px 0px" }
+    );
+    observer.observe(section);
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      observer.disconnect();
+    };
+  }, []);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,7 +166,11 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
       : SEED_CATEGORIES.filter((c) => c.slug === selectedCategory);
 
   return (
-    <section className="relative mx-auto max-w-7xl overflow-x-clip px-4 py-24 sm:px-6 lg:overflow-x-visible lg:px-8">
+    <section
+      ref={sectionRef}
+      id="home-featured-specialists"
+      className="relative mx-auto max-w-7xl overflow-x-clip px-4 py-24 sm:px-6 lg:overflow-x-visible lg:px-8"
+    >
       {/* Background ambient lighting */}
       <div className="absolute top-1/3 right-10 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-10 left-10 w-80 h-80 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -60,7 +178,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
       {/* Section Header with Big Display Typography */}
       <div className="text-center sm:text-right mb-16">
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-medium text-blue-400 mb-4">
-          <Sparkles size={14} />
+          <Compass size={14} />
           <span>کاوش در بازار خدمات کاریکسو</span>
         </div>
         <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight leading-tight">

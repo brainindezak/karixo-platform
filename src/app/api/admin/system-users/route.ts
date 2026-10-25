@@ -3,7 +3,10 @@ import { requireStaffAccess } from "../../_lib/authorization";
 import { requireRecentStepUp } from "../../_lib/step-up";
 import { and, desc, eq, ilike, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
-import { systemUsers, roles } from "@/db/schema";
+import { systemUsers, roles, users } from "@/db/schema";
+import { recordAudit, resolveActor } from "@/core/services/auditService";
+import { createStaffMember } from "@/services/auth/staff-provisioning";
+import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
 import { RBAC_DEFAULT_ROLES, RBAC_DEFAULT_PERMISSIONS } from "@/db/rbacSeed";
 import { permissions, rolePermissions } from "@/db/schema";
 
@@ -26,6 +29,7 @@ async function bootstrapRolesIfEmpty() {
   }
 }
 
+/** Dev/test only (see the call site): seeded profiles have no login identity. */
 async function bootstrapStaffIfEmpty(allRoles: Array<{ id: string; key: string }>) {
   const existing = await db.select({ id: systemUsers.id }).from(systemUsers).limit(1);
   if (existing.length > 0) return;
@@ -59,7 +63,10 @@ export async function GET(req: NextRequest) {
 
   await bootstrapRolesIfEmpty();
   const allRoles = await db.select().from(roles);
-  await bootstrapStaffIfEmpty(allRoles);
+  // Demo staff rows are a development convenience only. In production the
+  // panel starts with the environment-defined super admin and whoever the
+  // super admin actually creates — no phantom accounts with no credentials.
+  if (DEV_TOOLS_ENABLED) await bootstrapStaffIfEmpty(allRoles);
 
   // Every filter runs in SQL. This used to select every staff row with `*` and
   // sift it in JavaScript, which shipped the whole table — password hashes
@@ -83,7 +90,8 @@ export async function GET(req: NextRequest) {
       or(
         ilike(systemUsers.firstName, term),
         ilike(systemUsers.lastName, term),
-        ilike(systemUsers.phone, term)
+        ilike(systemUsers.phone, term),
+        ilike(users.username, term)
       )!
     );
   }
@@ -112,9 +120,19 @@ export async function GET(req: NextRequest) {
       updatedAt: systemUsers.updatedAt,
       roleName: roles.name,
       roleKey: roles.key,
+      // ── Login identity (null username ⇒ the profile has no credential) ──
+      // Only non-secret columns are exposed. `password_hash` is never listed,
+      // so it cannot leak even if a future column is added to the table.
+      identityUserId: users.id,
+      username: users.username,
+      mustChangePassword: users.mustChangePassword,
+      lockedUntil: users.lockedUntil,
+      failedLoginAttempts: users.failedLoginAttempts,
+      passwordUpdatedAt: users.passwordUpdatedAt,
     })
     .from(systemUsers)
     .leftJoin(roles, eq(systemUsers.roleId, roles.id))
+    .leftJoin(users, eq(users.id, systemUsers.userId))
     .where(and(...filters))
     .orderBy(desc(systemUsers.createdAt))
     .limit(MAX_STAFF_PAGE_SIZE);
@@ -132,52 +150,100 @@ export async function POST(req: NextRequest) {
   const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
   if (!stepUp.ok) return stepUp.res;
 
-  try {
-    const { phone, email, firstName, lastName, roleId } = await req.json();
+  const actor = resolveActor(req.headers);
 
-    if (!phone || !firstName || !lastName || !roleId) {
+  try {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+
+    const firstName = typeof body.firstName === "string" ? body.firstName.trim() : "";
+    const lastName = typeof body.lastName === "string" ? body.lastName.trim() : "";
+    const rawPhone = typeof body.phone === "string" ? body.phone : "";
+    const email = typeof body.email === "string" ? body.email.trim() : "";
+    const roleId = typeof body.roleId === "string" ? body.roleId : "";
+    const username = typeof body.username === "string" ? body.username : "";
+    const password = typeof body.password === "string" ? body.password : "";
+
+    if (!firstName || !lastName || !roleId || !rawPhone || !username || !password) {
       return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "نام، نام خانوادگی، شماره و نقش الزامی هستند" },
+        {
+          error: "VALIDATION_ERROR",
+          message: "نام، نام خانوادگی، شماره موبایل، نقش، نام کاربری و رمز عبور الزامی هستند",
+        },
         { status: 400 }
       );
     }
 
-    if (!/^09\d{9}$/.test(phone.replace(/[\s\-()]+/g, ""))) {
+    if (firstName.length > 100 || lastName.length > 100) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "نام و نام خانوادگی حداکثر ۱۰۰ کاراکتر است" },
+        { status: 400 }
+      );
+    }
+
+    const phone = rawPhone.replace(/[\s\-()]+/g, "");
+    if (!/^09\d{9}$/.test(phone)) {
       return NextResponse.json(
         { error: "VALIDATION_ERROR", message: "شماره موبایل معتبر نیست" },
         { status: 400 }
       );
     }
 
-    const [role] = await db.select().from(roles).where(eq(roles.id, roleId)).limit(1);
-    if (!role) {
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
       return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "نقش انتخاب شده معتبر نیست" },
+        { error: "VALIDATION_ERROR", message: "ایمیل معتبر نیست" },
         { status: 400 }
       );
     }
 
-    const [user] = await db
-      .insert(systemUsers)
-      .values({
-        phone: phone.replace(/[\s\-()]+/g, ""),
-        email: email || null,
-        firstName,
-        lastName,
-        roleId,
-        mustResetPassword: true,
-      })
-      .returning();
+    // Every rule that decides *who may exist* lives in the provisioning
+    // service (role rank, super-admin protection, public-account collision),
+    // so the panel and any future caller share one implementation.
+    const result = await createStaffMember({
+      firstName,
+      lastName,
+      phone,
+      email: email || null,
+      roleId,
+      username,
+      password,
+      mustChangePassword: body.mustChangePassword !== false,
+      actorRole: auth.ctx.user.role,
+      actorUserId: auth.ctx.user.id,
+    });
+
+    if (!result.ok) {
+      return NextResponse.json(
+        { error: result.code, message: result.message, ...(result.details ? { details: result.details } : {}) },
+        { status: result.status }
+      );
+    }
+
+    await recordAudit({
+      userName: actor.userName,
+      roleName: actor.roleName,
+      action: `ایجاد حساب سازمانی «${firstName} ${lastName}» با نام کاربری «${result.staff.username}» و نقش «${result.staff.roleKey}»`,
+      module: "staff",
+      systemUserId: result.staff.userId,
+      headers: req.headers,
+    });
 
     return NextResponse.json({
       success: true,
-      message: "کاربر داخلی ایجاد شد. رمز موقت ارسال و تغییر اجباری تنظیم گردید.",
-      data: { ...user, passwordHash: undefined },
+      // The password itself is never echoed back — the person who typed it
+      // already knows it, and a response is the easiest place to leak it.
+      message: "حساب سازمانی ایجاد شد و می‌تواند با نام کاربری و رمز عبور وارد شود",
+      data: {
+        id: result.staff.systemUserId,
+        userId: result.staff.userId,
+        username: result.staff.username,
+        roleKey: result.staff.roleKey,
+      },
     });
   } catch (err) {
-    const message = err instanceof Error && err.message.includes("unique")
-      ? "این شماره موبایل قبلا ثبت شده است"
-      : "خطا در ایجاد کاربر";
-    return NextResponse.json({ error: "STAFF_ERROR", message }, { status: 500 });
+    console.error(
+      "[admin/system-users] create failed",
+      err instanceof Error ? `${err.name}: ${err.message}` : err
+    );
+    return NextResponse.json({ error: "STAFF_ERROR", message: "خطا در ایجاد کاربر" }, { status: 500 });
   }
 }

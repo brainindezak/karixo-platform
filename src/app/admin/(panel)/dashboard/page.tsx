@@ -108,13 +108,17 @@ export default function AdminDashboard() {
     router.push("/");
   };
   const [data, setData] = useState<DashboardData | null>(null);
+  const [error, setError] = useState(false);
 
   useEffect(() => {
-    fetch("/api/admin/dashboard")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) setData(d.data);
-      });
+    fetch("/api/admin/dashboard", { cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error("ADMIN_DASHBOARD_UNAVAILABLE");
+        return result;
+      })
+      .then((result) => setData(result.data as DashboardData))
+      .catch(() => setError(true));
   }, []);
 
   const adminLinks = [
@@ -125,6 +129,7 @@ export default function AdminDashboard() {
     { href: "/admin/finance", label: "مدیریت مالی", desc: "کمیسیون و تسویه‌ها", icon: <DollarSign size={18} />, color: "text-amber-400" },
     { href: "/admin/disputes", label: "مدیریت اختلافات", desc: "بررسی و حل دعاوی", icon: <AlertCircle size={18} />, color: "text-red-400" },
     { href: "/admin/tickets", label: "مدیریت تیکت‌ها", desc: "پشتیبانی و مکالمات", icon: <MessageSquare size={18} />, color: "text-cyan-400" },
+    { href: "/admin/tickets/oversight", label: "نظارت بر تیکت‌ها", desc: "SLA، توزیع و عملکرد پشتیبان‌ها", icon: <BarChart3 size={18} />, color: "text-rose-400" },
     { href: "/admin/services", label: "مدیریت خدمات", desc: "دسته‌بندی‌ها و خدمات", icon: <Layers size={18} />, color: "text-emerald-400" },
     { href: "/admin/settings", label: "تنظیمات سیستم", desc: "قوانین و پارامترها", icon: <Settings size={18} />, color: "text-zinc-400" },
     { href: "/admin/system", label: "سلامت سرور و سرویس‌ها", desc: "وضعیت دیتابیس و پیامک", icon: <Shield size={18} />, color: "text-blue-400" },
@@ -176,16 +181,24 @@ export default function AdminDashboard() {
               <h1 className="mb-1 text-xl font-bold text-text">داشبورد مدیریت کل کاریکسو</h1>
               <p className="text-xs text-text-muted">{formatJalaliLong(new Date())}</p>
             </div>
-            <Badge variant={data?.systemHealth?.database?.ok === false ? "danger" : "success"} size="sm">
+            <Badge
+              variant={data && Object.values(data.systemHealth).every((service) => service.ok) ? "success" : "warning"}
+              size="sm"
+            >
               <CheckCircle size={13} className="ml-1" />
-              {data?.systemHealth?.database?.ok === false ? "اختلال در سرویس‌ها" : "همه سرویس‌ها فعال و پایدار"}
+              {!data ? "وضعیت سرویس‌ها نامشخص" : Object.values(data.systemHealth).every((service) => service.ok) ? "پایش‌های انجام‌شده سالم‌اند" : "یک یا چند سرویس نیازمند پیکربندی/بررسی‌اند"}
             </Badge>
           </div>
 
           {/* KPIs Grid */}
           <section>
             <h2 className="mb-3 text-sm font-bold text-text-muted">شاخص‌های کلیدی عملکرد پلتفرم</h2>
-            {!data ? (
+            {!data ? error ? (
+              <div className="flex items-center justify-between gap-4 rounded-2xl border border-danger/20 bg-danger/10 p-5 text-sm">
+                <span className="text-text-secondary">داده‌های داشبورد دریافت نشدند؛ ارقام صفر یا تخمینی نمایش داده نمی‌شوند.</span>
+                <Button variant="outline" size="sm" onClick={() => window.location.reload()}>تلاش دوباره</Button>
+              </div>
+            ) : (
               <KpiSkeleton count={8} />
             ) : (
             <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
@@ -193,8 +206,8 @@ export default function AdminDashboard() {
                 { label: "کل کاربران ثبت‌شده", value: data.kpis.totalUsers.toLocaleString("fa-IR"), icon: <Users size={18} />, color: "text-accent" },
                 { label: "متخصصین فعال", value: data.kpis.activeSpecialists.toLocaleString("fa-IR"), icon: <UserCheck size={18} />, color: "text-success" },
                 { label: "درخواست‌های باز", value: data.kpis.activeRequests.toLocaleString("fa-IR"), icon: <FileText size={18} />, color: "text-warning" },
-                { label: "گردش مالی کل", value: `${(data.kpis.totalRevenue / 1000000).toLocaleString("fa-IR")}M تومان`, icon: <DollarSign size={18} />, color: "text-success" },
-                { label: "کمیسیون پلتفرم", value: `${(data.kpis.totalCommission / 1000000).toLocaleString("fa-IR")}M تومان`, icon: <TrendingUp size={18} />, color: "text-accent" },
+                { label: "پرداخت‌های ثبت‌شده (ناخالص)", value: `${(data.kpis.totalRevenue / 1000000).toLocaleString("fa-IR")}M تومان`, icon: <DollarSign size={18} />, color: "text-success" },
+                { label: "کمیسیون ثبت‌شده (ناخالص)", value: `${(data.kpis.totalCommission / 1000000).toLocaleString("fa-IR")}M تومان`, icon: <TrendingUp size={18} />, color: "text-accent" },
                 { label: "تسویه‌های معلق", value: data.kpis.pendingSettlements.toLocaleString("fa-IR"), icon: <Clock size={18} />, color: "text-warning" },
                 { label: "دعاوی و اختلافات", value: data.kpis.openDisputes.toLocaleString("fa-IR"), icon: <AlertCircle size={18} />, color: "text-danger" },
                 { label: "احراز هویت در انتظار", value: data.kpis.pendingVerifications.toLocaleString("fa-IR"), icon: <ShieldCheck size={18} />, color: "text-[#a855f7]" },
@@ -213,7 +226,7 @@ export default function AdminDashboard() {
           {data && (
             <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="surface-card p-5">
-                <h3 className="mb-4 text-xs font-bold text-text-secondary">روند درآمد پلتفرم (۶ ماه گذشته)</h3>
+                <h3 className="mb-4 text-xs font-bold text-text-secondary">روند مبلغ پرداخت ثبت‌شده (۶ ماه، ناخالص)</h3>
                 <MiniBarChart data={data.charts.revenueTrend} color="#22c55e" moneyFormat />
               </div>
               <div className="surface-card p-5">

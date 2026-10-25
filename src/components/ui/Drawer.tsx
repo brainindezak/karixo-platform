@@ -39,7 +39,9 @@ export function Drawer({ open, onClose, title, children, side = "right", size = 
             e.preventDefault();
             lastFocusedRef.current?.focus?.();
           }}
-          className={`fixed top-0 z-50 h-full w-full ${sizes[size]} bg-surface shadow-2xl overflow-hidden flex flex-col
+          // See Modal.tsx — the content must not clip the floating panels its
+          // own pickers render (they are portalled into this element).
+          className={`fixed top-0 z-50 h-full w-full ${sizes[size]} bg-surface shadow-2xl flex flex-col
             focus:outline-none ${
               side === "right"
                 ? "right-0 border-l border-border animate-slide-in-right"

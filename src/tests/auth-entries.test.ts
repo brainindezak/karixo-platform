@@ -2,8 +2,10 @@
 // Guards the "one login screen per audience" contract:
 //
 //   • the registry is total, unique and role-complete (single source of truth)
-//   • the PUBLIC entry accepts client + specialist only and NEVER offers a
-//     passkey (removed from /login by product decision)
+//   • the PUBLIC entry accepts client + specialist only, authenticates with
+//     phone + OTP and never offers a passkey (removed by product decision)
+//   • every organizational entry authenticates with username + password and
+//     no endpoint accepts both credential types
 //   • every staff role has its own organizational address
 //   • private areas map to the entry that owns them, and login screens are
 //     never treated as their own guard (no redirect loop)
@@ -27,6 +29,7 @@ import {
   entryForPrivatePath,
   entryForRole,
   isAuthEntryKey,
+  isPasswordEntry,
   isStaffEntry,
   isStaffRole,
   loginPathForRole,
@@ -89,10 +92,17 @@ console.log("\n══════ 54. SEPARATED AUTH ENTRIES ══════\
   );
   check("the public entry lives at /login", AUTH_ENTRIES.public.path === PUBLIC_ENTRY_PATH);
   check("the public entry is not a staff entry", !AUTH_ENTRIES.public.staff);
-  check("the public entry can never offer a passkey", AUTH_ENTRIES.public.passkey === false);
   check(
-    "only staff entries can offer a passkey",
-    AUTH_ENTRY_LIST.every((e) => (e.staff ? true : e.passkey === false))
+    "the public entry authenticates with phone + OTP only",
+    AUTH_ENTRIES.public.credential === "phone-otp"
+  );
+  check(
+    "every staff entry authenticates with username + password",
+    AUTH_ENTRY_LIST.filter((e) => e.staff).every((e) => e.credential === "username-password")
+  );
+  check(
+    "no entry mixes the two credential types (a public entry is never a password entry)",
+    AUTH_ENTRY_LIST.every((e) => isPasswordEntry(e.key) === e.staff)
   );
   check(
     "staff-only roles are exactly the five organizational roles",
@@ -116,6 +126,31 @@ console.log("\n══════ 54. SEPARATED AUTH ENTRIES ══════\
   check(
     "every staff role is accepted by at least one entry",
     STAFF_ROLES.every((role) => AUTH_ENTRY_LIST.some((e) => entryAllowsRole(e.key, role)))
+  );
+  check(
+    "a role can only authenticate at the entry that owns it",
+    STAFF_ROLES.every((role) => entryAllowsRole(ROLE_ENTRY[role], role))
+  );
+  check(
+    "role-specific entries accept exactly one audience",
+    (["moderator", "finance", "support"] as const).every((key) => AUTH_ENTRIES[key].roles.length === 1)
+  );
+  check(
+    "the finance entry refuses a moderator and vice versa",
+    !entryAllowsRole("finance", "moderator") && !entryAllowsRole("moderator", "financial_manager")
+  );
+  check(
+    "the admin entry serves managers plus the platform owner only",
+    entryAllowsRole("admin", "admin") &&
+      entryAllowsRole("admin", "super_admin") &&
+      !entryAllowsRole("admin", "moderator") &&
+      !entryAllowsRole("admin", "support_agent") &&
+      !entryAllowsRole("admin", "financial_manager")
+  );
+  check(
+    "the super-admin entry is not a general staff door",
+    entryAllowsRole("super-admin", "super_admin") &&
+      STAFF_ROLES.filter((r) => r !== "super_admin").every((r) => !entryAllowsRole("super-admin", r))
   );
   check(
     "every non-public entry rejects client and specialist",
@@ -327,7 +362,8 @@ console.log("\n══════ 54. SEPARATED AUTH ENTRIES ══════\
     if (exists(page)) {
       check(
         `${page} renders the shared staff screen for "${key}"`,
-        read(page).includes(`<StaffLoginScreen entryKey="${key}" />`)
+        read(page).includes(`entryKey="${key}"`) &&
+        read(page).includes("initialNext={params.next")
       );
     }
     const layout = page.replace(/page\.tsx$/, "layout.tsx");
@@ -339,13 +375,19 @@ console.log("\n══════ 54. SEPARATED AUTH ENTRIES ══════\
   }
 
   const screen = stripComments(read("src/components/auth/StaffLoginScreen.tsx"));
-  check("the staff screen sends the entry key with OTP verify", screen.includes("entry: entry.key"));
+  check(
+    "the staff screen posts the username + password credential with the entry key",
+    screen.includes("/api/auth/staff/login") && screen.includes("entry: entry.key") && screen.includes("username")
+  );
   check(
     "the staff screen handles the second factor (TOTP_REQUIRED)",
     screen.includes("TOTP_REQUIRED") && screen.includes("totp")
   );
   check("the staff screen handles WRONG_ENTRY via the server's loginPath", screen.includes("WRONG_ENTRY"));
-  check("the staff screen only offers a passkey when the entry allows it", screen.includes("entry.passkey"));
+  check(
+    "the staff screen never asks for a phone number or an SMS code",
+    !screen.includes("/api/auth/otp/") && !screen.includes("OtpInput") && !screen.includes("phone")
+  );
   check(
     "the staff screen never guesses a destination from localStorage",
     screen.includes("redirectPath") && !screen.includes("homeByRole")

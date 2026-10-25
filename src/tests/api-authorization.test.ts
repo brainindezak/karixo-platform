@@ -162,11 +162,15 @@ for (const [route, budget] of [
 {
   const MUTATING = /export\s+async\s+function\s+(POST|PUT|PATCH|DELETE)/;
   const GUARD =
-    /requireCallerUser|getCaller|requireCaller|guardAdmin|guardStaff|guardSystem|requireStaffAccess|requireAdmin|DEV_TOOLS_ENABLED|checkRateLimit|enforceRateLimit|consumeRateLimit/;
+    /requireCallerUser|getCaller|requireCaller|guardAdmin|guardStaff|guardSystem|requireStaffAccess|requirePlatformAdminAccess|requireAdmin|DEV_TOOLS_ENABLED|checkRateLimit|enforceRateLimit|consumeRateLimit/;
 
   // Logging out deliberately needs no valid session: a user with an expired or
   // malformed cookie must still be able to clear it.
-  const ALLOWED_UNGUARDED = new Set(["/auth/logout"]);
+  //
+  // The former super-admin bootstrap endpoint is retired: it now answers 410
+  // and mints nothing (the super admin comes from the environment), so it has
+  // no session, no credentials and nothing to guard.
+  const ALLOWED_UNGUARDED = new Set(["/auth/logout", "/auth/super-admin/bootstrap"]);
 
   const unguarded = routes
     .filter((file) => {

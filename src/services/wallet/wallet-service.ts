@@ -62,6 +62,7 @@ async function postPayable(
     account: LedgerAccount;
     direction: "debit" | "credit";
     reference?: string;
+    refundId?: string;
   }
 ) {
   const amountMinor = toMinor(input.amount);
@@ -72,6 +73,7 @@ async function postPayable(
     currency: PLATFORM_CURRENCY,
     direction: input.direction,
     account: input.account,
+    refundId: input.refundId ?? null,
     reference: input.reference ?? null,
     status: "posted",
   });
@@ -182,7 +184,7 @@ export class WalletService {
   }
 
   /** Cancel a pending payable (refund path). */
-  async refund(userId: string, amount: number, tx?: Tx): Promise<WalletSnapshot> {
+  async refund(userId: string, amount: number, tx?: Tx, refundId?: string): Promise<WalletSnapshot> {
     assertPositiveAmount(amount);
     const conn = (tx ?? db) as Conn;
     await ensureWallet(userId, conn);
@@ -198,6 +200,7 @@ export class WalletService {
       entryType: "refund_completed",
       account: "specialist_payable_pending",
       direction: "debit",
+      refundId,
     });
     return toSnapshot(userId, snap.availableMinor, snap.pendingMinor);
   }

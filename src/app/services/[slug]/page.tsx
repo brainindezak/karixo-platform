@@ -10,7 +10,6 @@ import {
   ShieldCheck,
   Briefcase,
   Layers,
-  Sparkles,
   CheckCircle2,
   Coins,
 } from "lucide-react";

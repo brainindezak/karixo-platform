@@ -2,7 +2,7 @@
 
 import React from "react";
 import { CountUp } from "@/components/landing/CountUp";
-import { ShieldCheck, Users, CheckCircle, Sparkles } from "lucide-react";
+import { ShieldCheck, Users, CheckCircle, ThumbsUp } from "lucide-react";
 
 export function TrustStatsBento() {
   return (
@@ -31,7 +31,7 @@ export function TrustStatsBento() {
             sub: "پرداخت ثبت‌شده و قابل پیگیری",
           },
           {
-            icon: Sparkles,
+            icon: ThumbsUp,
             num: 96,
             suffix: "٪",
             label: "رضایت ثبت‌شده مشتریان",

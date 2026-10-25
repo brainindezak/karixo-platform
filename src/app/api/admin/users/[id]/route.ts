@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, count, eq, inArray, sum } from "drizzle-orm";
 import { db } from "@/db";
 import { users, requests, payments, specialistProfiles, clientProfiles } from "@/db/schema";
-import { requireStaffAccess } from "../../../_lib/authorization";
+import { requirePlatformAdminAccess } from "../../../_lib/authorization";
 import { logAdminAction, clientIp } from "../../../_lib/audit";
 import { createSpecialistProfileForUser } from "../../../_lib/slice";
 import { revokeAllUserSessions } from "../../../_lib/session-manager";
@@ -30,7 +30,22 @@ type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
 async function loadUser(id: string) {
   const [row] = await db
     .select({
-      user: users,
+      user: {
+        id: users.id,
+        phone: users.phone,
+        email: users.email,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        avatarUrl: users.avatarUrl,
+        role: users.role,
+        isActive: users.isActive,
+        isVerified: users.isVerified,
+        acceptedTerms: users.acceptedTerms,
+        termsVersion: users.termsVersion,
+        createdAt: users.createdAt,
+        lastLoginAt: users.lastLoginAt,
+        phoneVerifiedAt: users.phoneVerifiedAt,
+      },
       specialistProfileId: specialistProfiles.id,
       verificationStatus: specialistProfiles.verificationStatus,
       clientProfileId: clientProfiles.id,
@@ -88,7 +103,7 @@ async function loadUser(id: string) {
 }
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireStaffAccess(req, "admin.users.view");
+  const auth = await requirePlatformAdminAccess(req);
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
@@ -100,7 +115,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireStaffAccess(req, "admin.users.view");
+  const auth = await requirePlatformAdminAccess(req);
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
@@ -115,7 +130,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     );
   }
 
-  const [existing] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  const [existing] = await db
+    .select({ id: users.id, role: users.role, isActive: users.isActive, isVerified: users.isVerified, suspendedAt: users.suspendedAt })
+    .from(users)
+    .where(eq(users.id, id))
+    .limit(1);
   if (!existing) {
     return NextResponse.json({ error: "NOT_FOUND", message: "کاربر یافت نشد" }, { status: 404 });
   }

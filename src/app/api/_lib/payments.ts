@@ -29,12 +29,15 @@ import {
   toDecimalString,
   toMinor,
   toMinorAllowZero,
+  addMinor,
 } from "@/core/finance/money";
-import { quoteFees, resolveFeePolicy } from "@/core/finance/feeEngine";
+import { quoteFees } from "@/core/finance/feeEngine";
+import { DEFAULT_PAYMENT_POLICY } from "@/core/finance/paymentPolicy";
 import {
   createContractFromAcceptance,
   getContractByRequest,
   quoteFromContractSnapshot,
+  quoteForOffer,
 } from "@/services/finance/contract-service";
 import { postLedgerEntry, writeFinancialAudit } from "@/services/finance/ledger-service";
 import { fromDbPaymentStatus, transitionPayment } from "@/core/finance/paymentStateMachine";
@@ -56,6 +59,24 @@ export interface PaymentOutput {
   platformFeeAmount?: number;
   customerPayable?: number;
   specialistNet?: number;
+}
+
+function paymentGatewayUrl(p: typeof payments.$inferSelect, requestId: string): string | null {
+  if (p.gatewayUrl) return p.gatewayUrl;
+  const ref = p.gatewayRef;
+  if (p.provider === "mock") {
+    return `/payment-gateway?txn=${encodeURIComponent(ref ?? p.id)}&amount=${Number(p.amount)}&request=${encodeURIComponent(requestId)}`;
+  }
+  if (!ref) return null;
+  const provider = p.provider === "gateway" ? (process.env.PAYMENT_GATEWAY || "").toLowerCase() : p.provider;
+  if (provider === "zibal") return `https://gateway.zibal.ir/start/${encodeURIComponent(ref)}`;
+  if (provider === "zarinpal") {
+    const base = process.env.ZARINPAL_SANDBOX === "true"
+      ? "https://sandbox.zarinpal.com/pg/StartPay/"
+      : "https://payment.zarinpal.com/pg/StartPay/";
+    return `${base}${encodeURIComponent(ref)}`;
+  }
+  return null;
 }
 
 function serializePayment(p: typeof payments.$inferSelect): PaymentOutput {
@@ -96,15 +117,34 @@ export async function buildQuoteForRequest(requestId: string) {
   const contract = await getContractByRequest(requestId);
   if (contract) {
     const quote = quoteFromContractSnapshot(contract);
-    return { request, contract, quote, currency: quote.currency };
+    const terms = contract.paymentTerms as Record<string, unknown> | null;
+    const minPaymentMinor = terms?.minPaymentMinor == null
+      ? DEFAULT_PAYMENT_POLICY.minPaymentMinor
+      : BigInt(String(terms.minPaymentMinor));
+    return {
+      request,
+      contract,
+      quote,
+      paymentPolicy: {
+        paymentMode: contract.paymentMode,
+        contactUnlockRule: contract.contactUnlockRule,
+        minPaymentMinor,
+        refundPolicyVersion: contract.refundPolicyVersion ?? DEFAULT_PAYMENT_POLICY.refundPolicyVersion,
+        disputeWindowHours: Number(terms?.disputeWindowHours ?? DEFAULT_PAYMENT_POLICY.disputeWindowHours),
+        reviewWindowHours: Number(terms?.reviewWindowHours ?? DEFAULT_PAYMENT_POLICY.reviewWindowHours),
+      },
+      currency: quote.currency,
+    };
   }
-  if (!request.selectedOfferId) return { request, contract: null, quote: null, currency: PLATFORM_CURRENCY };
+  if (!request.selectedOfferId) return { request, contract: null, quote: null, paymentPolicy: null, currency: PLATFORM_CURRENCY };
   const [offer] = await db.select().from(offers).where(eq(offers.id, request.selectedOfferId)).limit(1);
-  if (!offer) return { request, contract: null, quote: null, currency: PLATFORM_CURRENCY };
-  const amountMinor = toMinor(Number(offer.price));
-  const policy = resolveFeePolicy({ amountMinor, categoryId: request.categoryId });
-  const quote = quoteFees(amountMinor, policy);
-  return { request, contract: null, quote, currency: quote.currency };
+  if (!offer) return { request, contract: null, quote: null, paymentPolicy: null, currency: PLATFORM_CURRENCY };
+  const { quote, policy } = await quoteForOffer({
+    price: offer.price,
+    categoryId: request.categoryId,
+    serviceId: request.serviceId,
+  });
+  return { request, contract: null, quote, paymentPolicy: policy, currency: quote.currency };
 }
 
 export async function createPaymentForRequest(
@@ -152,6 +192,7 @@ export async function createPaymentForRequest(
       specialistId: request.selectedSpecialistId,
       price: offer.price,
       categoryId: request.categoryId,
+      serviceId: request.serviceId,
     });
     contract = await getContractByRequest(request.id);
     if (!contract) {
@@ -163,7 +204,7 @@ export async function createPaymentForRequest(
 
   const quote = contract
     ? quoteFromContractSnapshot(contract)
-    : quoteFees(toMinor(Number(offer.price)), resolveFeePolicy({ amountMinor: toMinor(Number(offer.price)), categoryId: request.categoryId }));
+    : (await quoteForOffer({ price: offer.price, categoryId: request.categoryId, serviceId: request.serviceId })).quote;
 
   return persistPayment(callerUser, request, offer, quote, contract?.id ?? null);
 }
@@ -175,60 +216,38 @@ async function persistPayment(
   quote: ReturnType<typeof quoteFees>,
   contractId: string | null
 ) {
-  const idempotencyKey = `pay:${request.id}:full`;
+  const providerName = paymentGatewayService.providerName;
+  const id = `pay_${Date.now()}_${randomBytes(8).toString("hex")}`;
+  const idempotencyKey = `pay:${request.id}:full:${id}`;
 
-  const [existing] = await db
-    .select()
-    .from(payments)
-    .where(and(eq(payments.requestId, request.id), inArray(payments.status, ["created", "payment_pending"])))
-    .limit(1);
-  if (existing) {
-    return {
-      ok: true as const,
-      payment: serializePayment(existing),
-      gatewayUrl: existing.gatewayRef
-        ? `/payment-gateway?txn=${existing.gatewayRef}&amount=${Number(existing.amount)}&request=${request.id}`
-        : `/payment-gateway?txn=${existing.id}&amount=${Number(existing.amount)}&request=${request.id}`,
-    };
-  }
+  // Reserve one active payment under a request-row lock before calling the
+  // external provider. Concurrent requests therefore reuse the same attempt
+  // instead of creating two live gateway sessions.
+  const reservation = await db.transaction(async (tx) => {
+    const [lockedRequest] = await tx
+      .select({ id: requests.id })
+      .from(requests)
+      .where(eq(requests.id, request.id))
+      .for("update")
+      .limit(1);
+    if (!lockedRequest) return { kind: "not_found" as const };
 
-  const [alreadyPaid] = await db
-    .select()
-    .from(payments)
-    .where(and(eq(payments.requestId, request.id), inArray(payments.status, ["paid", "held_in_escrow", "settled"])))
-    .limit(1);
-  if (alreadyPaid) {
-    return {
-      ok: false as const,
-      status: 409,
-      error: "ALREADY_PAID",
-      message: "برای این قرارداد پرداخت موفقی ثبت شده است",
-    };
-  }
+    const [existing] = await tx
+      .select()
+      .from(payments)
+      .where(and(eq(payments.requestId, request.id), inArray(payments.status, ["created", "payment_pending"])))
+      .for("update")
+      .limit(1);
+    if (existing) return { kind: "existing" as const, payment: existing };
 
-  const gateway = await paymentGatewayService.createPayment({
-    amount: Number(quote.customerPayableMinor),
-    requestId: request.id,
-    description: `KARIXO ${request.id}`,
-  });
-  if (!gateway.success) {
-    return {
-      ok: false as const,
-      status: 502,
-      error: gateway.errorCode ?? "PROVIDER_ERROR",
-      message: gateway.message || "درگاه پرداخت در دسترس نیست",
-    };
-  }
+    const [alreadyPaid] = await tx
+      .select()
+      .from(payments)
+      .where(and(eq(payments.requestId, request.id), inArray(payments.status, ["paid", "held_in_escrow", "settled", "refund_requested", "refund_processing", "partially_refunded", "refunded", "disputed"])))
+      .limit(1);
+    if (alreadyPaid) return { kind: "already_paid" as const };
 
-  // FORENSIC FIX (audit round 3): a pure `Date.now()` ID can collide for two
-  // concurrent payment creations in the same millisecond, and the DB-level
-  // unique constraint is on `idempotencyKey` (per request, not per call) and
-  // `gatewayRef` — a same-ms id collision would surface as a 500 with no
-  // actionable client message. Adopt the repo's established convention
-  // (timestamp + 4 random bytes hex) so the primary key is collision-free.
-  const id = `pay_${Date.now()}_${randomBytes(4).toString("hex")}`;
-  try {
-    const [payment] = await db
+    const [payment] = await tx
       .insert(payments)
       .values({
         id,
@@ -237,57 +256,122 @@ async function persistPayment(
         amount: toDecimalString(quote.contractAmountMinor),
         commissionAmount: toDecimalString(quote.specialistFeeMinor),
         settlementAmount: toDecimalString(quote.specialistNetMinor),
-        status: "created",
-        gatewayRef: gateway.gatewayRef || null,
+        status: "payment_pending",
+        gatewayRef: null,
+        gatewayUrl: null,
         currency: quote.currency,
         amountMinor: Number(quote.contractAmountMinor),
         idempotencyKey,
         contractId,
-        provider: paymentGatewayService.mockProvider ? "mock" : "gateway",
+        provider: providerName,
         feePolicyVersion: quote.feePolicyVersion,
         customerFeeAmount: toDecimalString(quote.customerFeeMinor),
         specialistFeeAmount: toDecimalString(quote.specialistFeeMinor),
         platformFeeAmount: toDecimalString(quote.platformFeeMinor),
       })
       .returning();
+    return { kind: "created" as const, payment };
+  });
 
+  if (reservation.kind === "not_found") {
+    return { ok: false as const, status: 404, error: "NOT_FOUND", message: "درخواست یافت نشد" };
+  }
+  if (reservation.kind === "already_paid") {
+    return { ok: false as const, status: 409, error: "ALREADY_PAID", message: "برای این قرارداد پرداخت موفقی ثبت شده است" };
+  }
+  if (reservation.kind === "existing") {
+    const gatewayUrl = paymentGatewayUrl(reservation.payment, request.id);
+    if (!gatewayUrl) {
+      return {
+        ok: false as const,
+        status: 409,
+        error: "PAYMENT_ATTEMPT_UNRESOLVED",
+        message: "تلاش قبلی پرداخت هنوز از درگاه نتیجه قابل بازیابی ندارد؛ از تلاش مجدد خودکار خودداری کنید",
+      };
+    }
+    return { ok: true as const, payment: serializePayment(reservation.payment), gatewayUrl };
+  }
+
+  const callbackUrl = new URL(
+    "/api/payments/callback",
+    process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir"
+  );
+  callbackUrl.searchParams.set("provider", providerName);
+  callbackUrl.searchParams.set("requestId", request.id);
+  callbackUrl.searchParams.set("paymentId", reservation.payment.id);
+
+  await writeFinancialAudit({
+    actorId: callerUser.user.id,
+    actorRole: callerUser.user.role,
+    action: "payment_attempt_reserved",
+    entityType: "payment",
+    entityId: reservation.payment.id,
+    amountMinor: quote.customerPayableMinor,
+    currency: quote.currency,
+    metadata: { requestId: request.id, offerId: offer.id, provider: providerName },
+  });
+
+  const gateway = await paymentGatewayService.createPayment(
+    {
+      amount: Number(quote.customerPayableMinor),
+      requestId: request.id,
+      attemptId: reservation.payment.id,
+      callbackUrl: callbackUrl.toString(),
+      idempotencyKey,
+      description: `KARIXO ${request.id}`,
+    },
+    providerName
+  );
+
+  if (!gateway.success || !gateway.gatewayRef || !gateway.redirectUrl) {
+    // Keep the reservation active on timeout/outage: the gateway may have
+    // created a payment despite a lost response. Never issue a second create
+    // until the attempt is resolved by callback or reconciliation.
+    const definitive = providerName === "fail_closed" || gateway.errorCode === "invalid_request";
+    if (definitive) {
+      await db.update(payments)
+        .set({ status: "failed", updatedAt: new Date() })
+        .where(eq(payments.id, reservation.payment.id));
+    }
     await writeFinancialAudit({
       actorId: callerUser.user.id,
       actorRole: callerUser.user.role,
-      action: "payment_created",
+      action: definitive ? "payment_attempt_rejected" : "payment_attempt_uncertain",
       entityType: "payment",
-      entityId: payment.id,
+      entityId: reservation.payment.id,
       amountMinor: quote.customerPayableMinor,
       currency: quote.currency,
-      metadata: { requestId: request.id, offerId: offer.id },
+      reason: gateway.errorCode ?? "PROVIDER_ERROR",
+      metadata: { requestId: request.id, provider: providerName, outcome: definitive ? "definitive_failure" : "uncertain" },
     });
-
-    const gatewayUrl =
-      gateway.redirectUrl ||
-      `/payment-gateway?txn=${payment.gatewayRef ?? payment.id}&amount=${Number(quote.customerPayableMinor)}&request=${request.id}`;
-
-    return { ok: true as const, payment: serializePayment(payment), gatewayUrl };
-  } catch (err) {
-    const dbErr = err as { code?: string; cause?: { code?: string } };
-    if (dbErr.code === "23505" || dbErr.cause?.code === "23505") {
-      const [dup] = await db.select().from(payments).where(eq(payments.idempotencyKey, idempotencyKey)).limit(1);
-      if (dup) {
-        return {
-          ok: true as const,
-          payment: serializePayment(dup),
-          gatewayUrl: `/payment-gateway?txn=${dup.gatewayRef ?? dup.id}&amount=${Number(dup.amount)}&request=${request.id}`,
-        };
-      }
-    }
-    return { ok: false as const, status: 500, error: "PAYMENT_ERROR", message: "خطا در ایجاد پرداخت" };
+    return {
+      ok: false as const,
+      status: 502,
+      error: gateway.errorCode ?? "PROVIDER_ERROR",
+      message: gateway.message || "درگاه پرداخت نتیجه قطعی برنگرداند؛ برای جلوگیری از پرداخت تکراری وضعیت در حال بررسی است",
+    };
   }
+
+  const [payment] = await db.update(payments)
+    .set({
+      status: "created",
+      gatewayRef: gateway.gatewayRef,
+      gatewayUrl: gateway.redirectUrl,
+      provider: providerName,
+      updatedAt: new Date(),
+    })
+    .where(eq(payments.id, reservation.payment.id))
+    .returning();
+
+  return { ok: true as const, payment: serializePayment(payment), gatewayUrl: gateway.redirectUrl };
 }
 
 export async function confirmPaymentForRequest(
   callerUser: CallerUser,
   paymentId: string,
   gatewayRef: string,
-  opts?: { paidAmount?: number; currency?: string; skipProviderVerify?: boolean }
+  opts?: { paidAmount?: number; currency?: string; skipProviderVerify?: boolean },
+  callbackProvider?: string
 ): Promise<
   | {
       ok: true;
@@ -310,6 +394,15 @@ export async function confirmPaymentForRequest(
       const isStaff = ["admin", "super_admin", "financial_manager"].includes(callerUser.user.role);
       if (!isStaff && payment.userId !== callerUser.user.id) {
         return { ok: false, status: 403, error: "FORBIDDEN", message: "این پرداخت متعلق به شما نیست" };
+      }
+
+      if (!payment.gatewayRef || payment.gatewayRef !== gatewayRef) {
+        return {
+          ok: false,
+          status: 409,
+          error: "PAYMENT_CONFLICT",
+          message: "ارجاع پرداخت با تلاش ثبت‌شده مطابقت ندارد",
+        };
       }
 
       if (payment.status === "paid" || payment.status === "held_in_escrow") {
@@ -335,7 +428,11 @@ export async function confirmPaymentForRequest(
         };
       }
 
-      const expectedMinor = toMinorAllowZero(payment.amountMinor ?? Number(payment.amount));
+      const contractAmountMinor = toMinorAllowZero(payment.amountMinor ?? Number(payment.amount));
+      const expectedMinor = addMinor(
+        contractAmountMinor,
+        toMinorAllowZero(Number(payment.customerFeeAmount ?? 0))
+      );
       const currency = payment.currency || PLATFORM_CURRENCY;
       try {
         assertCurrency(currency);
@@ -345,31 +442,32 @@ export async function confirmPaymentForRequest(
       }
 
       if (!opts?.skipProviderVerify) {
-        const verified = await paymentGatewayService.verifyPayment({
-          gatewayRef,
-          amount: Number(expectedMinor),
-        });
+        const effectiveProvider = callbackProvider ??
+          (payment.provider && payment.provider !== "gateway" ? payment.provider : undefined);
+        const verified = await paymentGatewayService.verifyPayment(
+          { gatewayRef, amount: Number(expectedMinor) },
+          effectiveProvider
+        );
         if (!verified.success) {
-          await tx
-            .update(payments)
-            .set({ status: "failed", updatedAt: new Date() })
-            .where(eq(payments.id, paymentId));
+          // A failed server-to-server query can mean timeout or provider outage,
+          // not that the customer was not charged. Keep the payment retryable;
+          // a later verification or reconciliation can resolve it safely.
           await writeFinancialAudit({
             actorId: callerUser.user.id,
             actorRole: callerUser.user.role,
-            action: "payment_failed",
+            action: "payment_verification_pending",
             entityType: "payment",
             entityId: paymentId,
             amountMinor: expectedMinor,
             currency,
             reason: verified.errorCode ?? "VERIFICATION_FAILED",
-            metadata: { gatewayRef },
+            metadata: { gatewayRef, provider: effectiveProvider ?? "configured" },
           });
           return {
             ok: false,
-            status: 400,
+            status: verified.errorCode === "provider_timeout" || verified.errorCode === "provider_unavailable" ? 503 : 409,
             error: verified.errorCode ?? "VERIFICATION_FAILED",
-            message: verified.message || "تایید پرداخت در درگاه ناموفق بود",
+            message: verified.message || "وضعیت پرداخت هنوز از درگاه تایید نشده است؛ بعداً دوباره بررسی کنید",
           };
         }
         if (verified.paidAmount != null) {
@@ -404,15 +502,6 @@ export async function confirmPaymentForRequest(
           status: 409,
           error: "REQUEST_STATE_CONFLICT",
           message: "وضعیت درخواست اجازه تایید پرداخت را نمی‌دهد",
-        };
-      }
-
-      if (payment.gatewayRef && payment.gatewayRef !== gatewayRef) {
-        return {
-          ok: false,
-          status: 409,
-          error: "PAYMENT_CONFLICT",
-          message: "این پرداخت با ارجاع دیگری تایید شده است",
         };
       }
 
@@ -495,8 +584,8 @@ export async function confirmPaymentForRequest(
             specialistId: specialistProfile.id,
             amount: payment.amount,
             commissionRate: String(
-              expectedMinor > 0n
-                ? Number((feeMinor * 10000n) / expectedMinor) / 100
+              contractAmountMinor > 0n
+                ? Number((feeMinor * 10000n) / contractAmountMinor) / 100
                 : 10
             ),
             commissionAmount: payment.commissionAmount,

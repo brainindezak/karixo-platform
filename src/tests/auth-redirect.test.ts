@@ -18,7 +18,7 @@ import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { resolvePostAuthDestination, canRoleAccessPath, homeForRole } from "@/core/auth/destination";
 import { resolveAuthRedirectPath } from "@/app/api/_lib/auth-redirect";
-import { getSessionToken } from "@/app/api/_lib/session-manager";
+import { createSession, getSessionToken } from "@/app/api/_lib/session-manager";
 import { authHeaders, getStoredToken } from "@/components/auth/session";
 import { TEST_USERS, E2E_OTP as DEV_OTP } from "../../e2e/helpers/dev-login";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
@@ -121,18 +121,14 @@ async function main() {
     // ── 3. OTP verify returns authoritative redirectPath + role homes ───────
     // Each role authenticates through ITS OWN entry (see `@/core/auth/entries`);
     // the public entry accepts client + specialist only.
+    // The PUBLIC entry keeps phone + OTP for the public audience only.
     const rolesCases = [
       { role: "client", expected: "/client/dashboard", entry: "public" },
       { role: "specialist", expected: "/specialist/dashboard", entry: "public" },
-      { role: "support_agent", expected: "/support/desk", entry: "support" },
-      { role: "super_admin", expected: "/super-admin", entry: "super-admin" },
     ];
 
     for (const tc of rolesCases) {
-      const phone = tc.role === "client" ? TEST_USERS.client.phone
-        : tc.role === "specialist" ? TEST_USERS.specialist.phone
-        : tc.role === "support_agent" ? TEST_USERS.support.phone
-        : TEST_USERS.admin.phone;
+      const phone = tc.role === "client" ? TEST_USERS.client.phone : TEST_USERS.specialist.phone;
 
       const req = await otpRequest(fakeReq({ phone, register: false }));
       check(`otp/request ok for ${tc.role}`, req.status === 200, req.status);
@@ -148,6 +144,34 @@ async function main() {
         (body as { data?: { redirectPath?: string } }).data?.redirectPath
       );
       check(`otp/verify sets session cookie for ${tc.role}`, res.cookies?.get?.("karixo_session")?.value?.length === 64);
+    }
+
+    // Organizational entries no longer accept a phone code AT ALL — not even
+    // for an account that legitimately belongs there. The password is the only
+    // primary credential for staff, and this refusal happens before the
+    // challenge is consumed, so no SMS can ever become a staff session.
+    for (const [role, entry, homePath] of [
+      ["support_agent", "support", "/support/desk/login"],
+      ["super_admin", "super-admin", "/super-admin/login"],
+      ["moderator", "moderator", "/moderator/login"],
+      ["admin", "admin", "/admin/login"],
+    ] as const) {
+      const refused = await otpVerify(fakeReq({ phone: TEST_USERS.support.phone, code: DEV_OTP, entry }));
+      const refusedBody = await refused.json().catch(() => ({}));
+      check(
+        `otp/verify refuses the ${entry} entry (${role} audience)`,
+        refused.status === 403 && (refusedBody as { error?: string }).error === "PASSWORD_LOGIN_REQUIRED",
+        { status: refused.status, body: refusedBody }
+      );
+      check(
+        `the ${entry} entry never mints a session from a phone code`,
+        !refused.cookies?.get?.("karixo_session")?.value
+      );
+      check(
+        `the ${entry} entry points at its own password screen`,
+        (refusedBody as { loginPath?: string }).loginPath === homePath,
+        (refusedBody as { loginPath?: string }).loginPath
+      );
     }
 
     // Direct `/admin/dashboard` for client must be resolved to client home, not
@@ -233,16 +257,35 @@ async function main() {
     check("recovery codes generated for support", Array.isArray(codes) && codes.length > 0);
 
     if (codes && codes.length > 0) {
+      // A recovery code is a phone-based fallback credential: it must NOT be a
+      // way into an organizational account, otherwise it would bypass the
+      // password entirely. Staff recovery is the panel's "reset password".
       const recoveryReq = await recoveryVerify(fakeReq({
         phone: TEST_USERS.support.phone,
         code: codes[0],
       }));
       const recoveryBody = await recoveryReq.json().catch(() => ({}));
-      check("recovery/verify ok for support", recoveryReq.status === 200, { status: recoveryReq.status, recoveryBody });
       check(
-        "recovery/verify redirectPath = support desk",
-        (recoveryBody as { data?: { redirectPath?: string } }).data?.redirectPath === "/support/desk",
-        (recoveryBody as { data?: { redirectPath?: string } }).data?.redirectPath
+        "recovery/verify refuses a staff account (no password bypass)",
+        recoveryReq.status === 403,
+        { status: recoveryReq.status, body: recoveryBody }
+      );
+      check(
+        "the refused recovery attempt mints no staff session",
+        !recoveryReq.cookies?.get?.("karixo_session")?.value
+      );
+
+      // The same code on the organizational entry is refused outright.
+      const onStaffEntry = await recoveryVerify(fakeReq({
+        phone: TEST_USERS.support.phone,
+        code: codes[1] ?? codes[0],
+        entry: "support",
+      }));
+      const onStaffBody = await onStaffEntry.json().catch(() => ({}));
+      check(
+        "recovery/verify refuses an organizational entry",
+        onStaffEntry.status === 403 && (onStaffBody as { error?: string }).error === "PASSWORD_LOGIN_REQUIRED",
+        { status: onStaffEntry.status, body: onStaffBody }
       );
     }
 
@@ -285,14 +328,18 @@ async function main() {
       );
       const clientEntryBody = await clientEntryRes.json();
       check(
-        "client CANNOT log in through the admin entry (403 WRONG_ENTRY)",
-        clientEntryRes.status === 403 && clientEntryBody.error === "WRONG_ENTRY",
+        "client CANNOT log in through the admin entry",
+        clientEntryRes.status === 403,
         { status: clientEntryRes.status, body: clientEntryBody }
       );
       check(
-        "wrong-entry response sends the client to the public entry",
-        clientEntryBody.loginPath === "/login",
-        clientEntryBody.loginPath
+        "the admin entry answers with PASSWORD_LOGIN_REQUIRED (its own credential)",
+        (clientEntryBody as { error?: string }).error === "PASSWORD_LOGIN_REQUIRED",
+        clientEntryBody
+      );
+      check(
+        "a phone code is never even requested for a staff entry",
+        (await otpRequest(fakeReq({ phone: clientPhone, register: false, entry: "admin" }))).status === 403
       );
       check(
         "no session cookie is issued on a wrong entry",
@@ -358,6 +405,20 @@ async function main() {
         isActive: true,
         isVerified: true,
       }).onConflictDoNothing();
+      // Staff roles no longer obtain a session from a phone code: the password
+      // endpoint is the only door. These tests are about the route's RBAC, so
+      // they mint the session directly (the same row the password login would
+      // create) instead of going through a credential that is now refused.
+      if (role !== "client" && role !== "specialist") {
+        const [row] = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.phone, phone))
+          .limit(1);
+        const session = await createSession({ userId: row.id });
+        return { phone, cookie: session.token };
+      }
+
       const req = await otpRequest(fakeReq({ phone, register: false }));
       const reqB = await req.json();
       const code = (reqB as { _dev_otp?: string })._dev_otp || DEV_OTP;

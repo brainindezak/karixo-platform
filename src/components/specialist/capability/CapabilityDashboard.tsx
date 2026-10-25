@@ -18,7 +18,7 @@
 // at click time (§I.3.4), so this cache being stale can never grant anything.
 
 import Link from "next/link";
-import { ArrowLeft, ChevronLeft, Layers, Sparkles } from "lucide-react";
+import { ArrowLeft, ChevronLeft, Layers, ClipboardCheck, Route } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CardSkeleton } from "@/components/ui/Skeleton";
@@ -241,7 +241,7 @@ export function CapabilityDashboard() {
             className="surface-card surface-card-hover card-lift flex items-center gap-4 border-accent/30 bg-accent/[0.06] p-5"
           >
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-accent/15 text-accent-bright">
-              <Sparkles size={22} aria-hidden="true" />
+              <ClipboardCheck size={22} aria-hidden="true" />
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-bold text-text">
@@ -259,7 +259,7 @@ export function CapabilityDashboard() {
       {/* ── Primary ladder modules ───────────────────────────────────────── */}
       <section>
         <SectionHeader
-          icon={<Sparkles size={16} />}
+          icon={<Route size={16} />}
           title="مسیر فعالیت شما"
           href="/specialist/qualifications"
           hrefLabel="احراز صلاحیت خدمات"

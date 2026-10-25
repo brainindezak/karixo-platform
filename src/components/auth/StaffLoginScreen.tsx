@@ -1,6 +1,6 @@
 "use client";
 
-// ─── KARIXO STAFF LOGIN SCREEN ─────────────────────────────────────────────
+// ─── KARIXO ORGANIZATIONAL LOGIN SCREEN ────────────────────────────────────
 // One component, one visual language, five organizational entries:
 //
 //   /admin/login            (all staff roles)
@@ -9,39 +9,31 @@
 //   /finance/login          (financial_manager, admin, super_admin)
 //   /support/desk/login     (support_agent, admin, super_admin)
 //
-// It reuses the exact same background + hero panel as the public /login screen
-// so every entry looks like part of the same product, while the ENTRY ITSELF is
-// the only thing that differs: copy, allowed roles and whether the passkey
-// ceremony is offered.
+// CREDENTIAL: username + password (plus a TOTP code when the account has an
+// authenticator enrolled). Phone + SMS code is NOT accepted here — the server
+// refuses it — and a password is never accepted on the public /login screen.
+// The two audiences therefore cannot authenticate through each other's entry.
 //
-// Security posture (all enforced server-side; this file only reflects it):
-//   • the `entry` key is sent with every request, and the server rejects a
-//     role that the entry does not list (WRONG_ENTRY);
-//   • passkeys are a staff credential, so the public entry no longer offers
-//     one — the button here is rendered only for entries that accept
-//     admin / super_admin;
-//   • the destination after success is the SERVER's `redirectPath`, never a
-//     client-side role guess.
+// Everything security-relevant is decided by the server:
+//   • `entry` is sent with every request and the server rejects a role this
+//     entry does not list (`WRONG_ENTRY`) — only AFTER the password is proven;
+//   • failures are indistinguishable (`INVALID_CREDENTIALS`) whether the
+//     username exists, the password is wrong or the account is locked;
+//   • the destination is the server's `redirectPath`, never a client guess;
+//   • the session cookie is HttpOnly and is regenerated on every login.
+//
+// This file only renders the form and shows the server's answer.
 
-import { useEffect, useMemo, useState, Suspense } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Fingerprint, KeyRound, Phone, ShieldCheck } from "lucide-react";
-import {
-  browserSupportsWebAuthn,
-  startAuthentication,
-} from "@simplewebauthn/browser";
+import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, ShieldCheck, User } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { OtpInput } from "@/components/ui/OtpInput";
 import { showToast } from "@/components/ui/Toast";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
-import {
-  LoginHeroPanel,
-  LoginPageBackground,
-} from "@/components/auth/LoginHeroPanel";
+import { LoginHeroPanel, LoginPageBackground } from "@/components/auth/LoginHeroPanel";
 import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
-import { authService } from "@/core/services/authService";
 import { sanitizeRedirectUrl } from "@/core/security/securityHelpers";
 import {
   AUTH_ENTRIES,
@@ -51,250 +43,218 @@ import {
   type AuthEntryKey,
 } from "@/core/auth/entries";
 
-function StaffLoginForm({ entry }: { entry: AuthEntryDefinition }) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const nextUrl = sanitizeRedirectUrl(searchParams.get("next"));
-  const prefilledPhone = searchParams.get("phone") ?? "";
+/** Response body of `POST /api/auth/staff/login`. */
+interface StaffLoginResponse {
+  success?: boolean;
+  message?: string;
+  error?: string;
+  reason?: string;
+  loginPath?: string;
+  data?: {
+    user?: {
+      id: string;
+      username: string;
+      firstName: string | null;
+      lastName: string | null;
+      role: string;
+      mustChangePassword: boolean;
+    };
+    redirectPath?: string;
+  };
+}
 
-  const [step, setStep] = useState<"phone" | "otp">("phone");
-  const [phone, setPhone] = useState(prefilledPhone);
-  const [otp, setOtp] = useState(["", "", "", "", "", ""]);
-  const [phoneError, setPhoneError] = useState("");
-  const [otpError, setOtpError] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [timer, setTimer] = useState(0);
-  const [totpRequired, setTotpRequired] = useState(false);
+export interface StaffLoginScreenProps {
+  entryKey: AuthEntryKey;
+  /**
+   * `?next=` resolved on the SERVER (the page component reads `searchParams`).
+   * Reading it here with `useSearchParams` would push the whole form into a
+   * client-only Suspense boundary: the HTML would ship an empty shell and the
+   * fields would only exist after hydration. Doing it on the server keeps the
+   * form server-rendered, first-paint fast, and testable with plain HTTP.
+   */
+  initialNext?: string | null;
+  /** Optional username pre-fill when bouncing between entries (never a secret). */
+  initialUsername?: string | null;
+}
+
+function StaffLoginForm({
+  entry,
+  next: nextRaw,
+  username: usernameRaw,
+}: {
+  entry: AuthEntryDefinition;
+  next?: string | null;
+  username?: string | null;
+}) {
+  const router = useRouter();
+  const nextUrl = sanitizeRedirectUrl(nextRaw ?? null);
+  // Optional pre-fill only: a username is not a credential and is re-verified
+  // by the server; it just saves retyping when an account is on the wrong entry.
+  const prefilledUsername = (usernameRaw ?? "").slice(0, 32).trim();
+
+  const [username, setUsername] = useState(prefilledUsername);
+  const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [totpRequired, setTotpRequired] = useState(false);
+  const [usernameError, setUsernameError] = useState("");
+  const [passwordError, setPasswordError] = useState("");
   const [totpError, setTotpError] = useState("");
-  const [noticeDismissed, setNoticeDismissed] = useState(false);
-  const [webauthnSupported] = useState(() => browserSupportsWebAuthn());
-  const [passkeyLoading, setPasskeyLoading] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState("");
 
   // The other organizational entries, minus the one being viewed.
   const siblingEntries = useMemo(
-    () => AUTH_ENTRY_LIST.filter((e) => e.staff && e.key !== entry.key),
+    () => AUTH_ENTRY_LIST.filter((e) => e.key !== entry.key && e.credential === "username-password"),
     [entry.key]
   );
 
+  // Auto-dismiss the "wrong entry" notice so it never becomes permanent chrome.
   useEffect(() => {
-    if (timer <= 0) return;
-    const interval = setInterval(() => setTimer((t) => t - 1), 1000);
-    return () => clearInterval(interval);
-  }, [timer]);
+    if (!notice) return;
+    const timeout = setTimeout(() => setNotice(""), 15_000);
+    return () => clearTimeout(timeout);
+  }, [notice]);
 
-  // A person bounced here from the public screen already proved their phone,
-  // but that attempt consumed the OTP challenge. Derived (not state-in-effect)
-  // so there is no cascading render on mount.
-  const notice =
-    prefilledPhone && !noticeDismissed && step === "phone"
-      ? "شماره شما از ورود عمومی منتقل شد؛ برای ادامه کد تأیید جدید دریافت کنید."
-      : "";
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (loading) return;
 
-  const cleanedPhone = phone.replace(/[\s\-()]+/g, "");
+    const trimmedUsername = username.trim();
+    let invalid = false;
 
-  const query = () => {
-    const params = new URLSearchParams();
-    if (nextUrl) params.set("next", nextUrl);
-    if (cleanedPhone) params.set("phone", cleanedPhone);
-    const q = params.toString();
-    return q ? `?${q}` : "";
-  };
-
-  const handleRequestOtp = async () => {
-    if (!/^09\d{9}$/.test(cleanedPhone)) {
-      setPhoneError("شماره موبایل معتبر نیست. مثال: ۰۹۱۲۳۴۵۶۷۸۹");
-      showToast("error", "شماره موبایل معتبر نیست. مثال: ۰۹۱۲۳۴۵۶۷۸۹");
-      return;
+    if (!trimmedUsername) {
+      setUsernameError("نام کاربری الزامی است");
+      invalid = true;
+    } else {
+      setUsernameError("");
     }
-    setPhoneError("");
-    setLoading(true);
 
-    try {
-      const res = await fetch("/api/auth/otp/request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // `register: false` — a staff entry never creates an account.
-        body: JSON.stringify({ phone: cleanedPhone, register: false, entry: entry.key }),
-      });
-      const data = await res.json();
+    if (!password) {
+      setPasswordError("رمز عبور الزامی است");
+      invalid = true;
+    } else {
+      setPasswordError("");
+    }
 
-      if (res.ok) {
-        setStep("otp");
-        setTimer(120);
-        setOtpError(false);
-        setTotpRequired(false);
-        setTotp("");
-        setNoticeDismissed(true);
-        showToast("success", "کد تأیید ارسال شد");
-        if (data._dev_otp) setOtp(String(data._dev_otp).split(""));
-      } else {
-        showToast("error", data.message || "خطا در ارسال کد");
-      }
-    } catch {
-      showToast("error", "خطا در ارتباط با سرور");
-    } finally {
-      setLoading(false);
+    if (totpRequired && !/^\d{6}$/.test(totp)) {
+      setTotpError("کد ۶ رقمی برنامه احراز هویت را وارد کنید");
+      invalid = true;
+    } else {
+      setTotpError("");
     }
-  };
 
-  /** Re-issue the OTP without leaving the verification step. */
-  const requestCodeSilently = async () => {
-    try {
-      const res = await fetch("/api/auth/otp/request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: cleanedPhone, register: false, entry: entry.key }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setTimer(120);
-        if (data._dev_otp) setOtp(String(data._dev_otp).split(""));
-      }
-    } catch {
-      // Non-fatal: the user can still press «ارسال مجدد کد».
-    }
-  };
-
-  const handleVerifyOtp = async (code?: string, totpCode?: string) => {
-    const finalCode = code || otp.join("");
-    if (finalCode.length !== 6) {
-      setOtpError(true);
-      showToast("error", "کد تأیید ۶ رقمی را وارد کنید");
-      return;
-    }
-    if (totpRequired && !totpCode) {
-      setTotpError("کد احراز دومرحله‌ای الزامی است");
-      return;
-    }
+    if (invalid) return;
 
     setLoading(true);
-    setOtpError(false);
-    setTotpError("");
+    setFormError("");
 
     try {
-      const res = await fetch("/api/auth/otp/verify", {
+      const res = await fetch("/api/auth/staff/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        // The entry travels with the credential: the server decides whether
+        // this audience may authenticate here.
         body: JSON.stringify({
-          phone: cleanedPhone,
-          code: finalCode,
           entry: entry.key,
-          ...(totpCode ? { totp: totpCode } : {}),
+          username: trimmedUsername,
+          password,
+          ...(totp ? { totp } : {}),
           ...(nextUrl ? { next: nextUrl } : {}),
         }),
       });
-      const data = await res.json();
 
-      // Second factor (TOTP) is required for this staff account. The OTP
-      // challenge was consumed by this attempt (the OTP itself was correct), so
-      // fetch a fresh code silently — otherwise the retry would fail on an
-      // already-used challenge and the staff member would be stuck.
+      const data = (await res.json()) as StaffLoginResponse;
+
+      // ── Second factor needed ────────────────────────────────────────────
       if (data.error === "TOTP_REQUIRED") {
-        // The account has no authenticator enrolled yet — re-sending a code
-        // cannot help, so surface the message and stop.
-        if (data.reason === "totp_enrollment_required") {
-          showToast("error", data.message || "ابتدا احراز دومرحله‌ای را فعال کنید");
-          return;
-        }
-
-        setTotpRequired(true);
+        const required = data.reason !== "totp_enrollment_required";
+        setTotpRequired(required);
+        setTotp("");
         setTotpError(data.message || "کد احراز دومرحله‌ای را وارد کنید");
-        setOtp(["", "", "", "", "", ""]);
-        setOtpError(false);
-        showToast(
-          "error",
-          data.message || "برای این حساب احراز دومرحله‌ای لازم است؛ کد تأیید تازه ارسال شد"
-        );
-        void requestCodeSilently();
+        if (!required) {
+          // The account has no authenticator yet and the deployment requires
+          // one: re-sending the password cannot fix it.
+          setFormError(data.message || "ابتدا احراز دومرحله‌ای را فعال کنید");
+        }
         return;
       }
 
-      // The account belongs to a different audience → the server names the
-      // entry that owns it. We never guess a destination on the client.
+      // ── Wrong audience ──────────────────────────────────────────────────
       if (data.error === "WRONG_ENTRY") {
-        showToast("error", data.message || "این حساب در این ورودی مجاز نیست");
         const target = typeof data.loginPath === "string" ? data.loginPath : null;
-        if (target && target.startsWith("/")) {
+        // Credential already proven → naming the owning entry is safe.
+        setNotice(data.message || "این حساب در این ورودی مجاز نیست");
+        showToast("error", data.message || "این حساب در این ورودی مجاز نیست");
+        if (target && target.startsWith("/") && target !== entry.path) {
           const params = new URLSearchParams();
           if (nextUrl) params.set("next", nextUrl);
-          // Carry the phone over so the correct entry pre-fills it.
-          if (cleanedPhone) params.set("phone", cleanedPhone);
+          params.set("username", trimmedUsername);
           const q = params.toString();
-          router.push((q ? `${target}?${q}` : target) as never);
+          // Small delay so the message is readable before the hand-off.
+          setTimeout(() => router.push((q ? `${target}?${q}` : target) as never), 1200);
         }
         return;
       }
 
-      if (data.error === "REGISTRATION_REQUIRED") {
-        showToast("error", "این شماره ثبت‌نام نشده است؛ ابتدا از صفحه ثبت‌نام حساب بسازید");
+      if (data.error === "RATE_LIMITED") {
+        setFormError(data.message || "تلاش‌های بیش از حد مجاز");
+        showToast("error", data.message || "تلاش‌های بیش از حد مجاز");
         return;
       }
 
       if (res.ok && data.data?.user) {
-        // The HttpOnly session cookie is the authoritative credential; the
-        // localStorage object is only a UI mirror for the session store.
-        localStorage.setItem("karixo_user", JSON.stringify(data.data.user));
+        // The HttpOnly cookie is the credential; this object is only the UI
+        // mirror the session store subscribes to.
+        localStorage.setItem(
+          "karixo_user",
+          JSON.stringify({
+            id: data.data.user.id,
+            username: data.data.user.username,
+            firstName: data.data.user.firstName ?? "",
+            lastName: data.data.user.lastName ?? "",
+            role: data.data.user.role,
+          })
+        );
         broadcastAuthChange();
         showToast("success", "خوش آمدید!");
 
-        const destination = data.data.redirectPath as string | undefined;
+        const destination = data.data.redirectPath;
         if (destination && destination.startsWith("/")) {
           router.push(destination as never);
         }
         return;
       }
 
-      setOtpError(true);
-      showToast("error", data.message || "کد تأیید نامعتبر است");
+      // Uniform failure (wrong username, wrong password, locked, disabled).
+      const message = data.message || "نام کاربری یا رمز عبور نادرست است";
+      setFormError(message);
+      setPassword("");
+      if (totpRequired) setTotp("");
+      showToast("error", message);
     } catch {
+      setFormError("خطا در ارتباط با سرور");
       showToast("error", "خطا در ارتباط با سرور");
     } finally {
       setLoading(false);
     }
   };
 
-  const handlePasskeyLogin = async () => {
-    setPasskeyLoading(true);
-    try {
-      const begin = await authService.beginWebAuthnLogin(nextUrl || null, entry.key);
-      if (!begin.success || !begin.options) {
-        showToast("error", begin.message || "ورود با کلید عبور در دسترس نیست");
-        return;
-      }
-
-      const response = await startAuthentication({
-        optionsJSON: begin.options as Parameters<typeof startAuthentication>[0]["optionsJSON"],
-      });
-
-      const finish = await authService.finishWebAuthnLogin(response, nextUrl || null, entry.key);
-
-      if (finish.success && finish.redirectPath) {
-        if (finish.user) {
-          localStorage.setItem("karixo_user", JSON.stringify(finish.user));
-          broadcastAuthChange();
-        }
-        showToast("success", "ورود با کلید عبور موفقیت‌آمیز بود");
-        router.push(finish.redirectPath as never);
-        return;
-      }
-
-      showToast("error", finish.message || "ورود با کلید عبور ناموفق بود");
-    } catch (err) {
-      showToast("error", "ورود با کلید عبور ناموفق بود");
-      console.error("[staff-login] passkey", err);
-    } finally {
-      setPasskeyLoading(false);
-    }
+  /** Build an entry URL carrying only non-secret context (`next`, username). */
+  const hrefForEntry = (path: string) => {
+    const params = new URLSearchParams();
+    if (nextUrl) params.set("next", nextUrl);
+    const cleaned = username.trim();
+    if (cleaned) params.set("username", cleaned);
+    const q = params.toString();
+    return q ? `${path}?${q}` : path;
   };
 
-  const heading = step === "phone" ? entry.title : totpRequired ? "تأیید دومرحله‌ای" : "تأیید کد";
-  const subheading =
-    step === "phone"
-      ? entry.subtitle
-      : totpRequired
-      ? "کد ۶ رقمی برنامه احراز هویت (Authenticator) را وارد کنید"
-      : `کد ۶ رقمی ارسال شده به ${phone} را وارد کنید`;
+  const heading = totpRequired ? "تأیید دومرحله‌ای" : entry.title;
+  const subheading = totpRequired
+    ? "رمز عبور تأیید شد؛ کد ۶ رقمی برنامه Authenticator را وارد کنید"
+    : entry.subtitle;
 
   return (
     <div className="flex min-h-screen w-full min-w-0 max-w-full">
@@ -322,149 +282,113 @@ function StaffLoginForm({ entry }: { entry: AuthEntryDefinition }) {
             <p className="text-sm text-text-secondary">{subheading}</p>
           </div>
 
-          {notice && step === "phone" && (
-            <p className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning" role="status">
+          {notice && (
+            <p
+              className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-warning"
+              role="status"
+            >
               {notice}
             </p>
           )}
 
-          {step === "phone" ? (
-            <div className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            <Input
+              label="نام کاربری سازمانی"
+              placeholder="username"
+              value={username}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                if (usernameError) setUsernameError("");
+                if (formError) setFormError("");
+              }}
+              icon={<User size={18} />}
+              type="text"
+              dir="ltr"
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              required
+              disabled={loading}
+              error={usernameError}
+            />
+
+            <div>
               <Input
-                label="شماره موبایل سازمانی"
-                placeholder="۰۹۱۲۳۴۵۶۷۸۹"
-                value={phone}
+                label="رمز عبور"
+                placeholder="••••••••••••"
+                value={password}
                 onChange={(e) => {
-                  setPhone(e.target.value);
-                  if (phoneError) setPhoneError("");
+                  setPassword(e.target.value);
+                  if (passwordError) setPasswordError("");
+                  if (formError) setFormError("");
                 }}
-                icon={<Phone size={18} />}
-                type="tel"
-                dir="ltr"
-                required
-                error={phoneError}
-                hint="شماره باید با ۰۹ شروع شود"
-              />
-
-              <Button className="w-full" size="lg" onClick={handleRequestOtp} loading={loading}>
-                دریافت کد تأیید
-                <ArrowLeft size={18} className="mr-1" />
-              </Button>
-
-              {entry.passkey && webauthnSupported && (
-                <>
-                  <div className="flex items-center gap-3 py-1">
-                    <span className="h-px flex-1 bg-border" />
-                    <span className="text-xs text-text-muted">یا</span>
-                    <span className="h-px flex-1 bg-border" />
-                  </div>
-                  <Button
-                    variant="outline"
-                    className="w-full"
-                    size="lg"
-                    onClick={handlePasskeyLogin}
-                    loading={passkeyLoading}
+                icon={<Lock size={18} />}
+                leftIcon={
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? "پنهان کردن رمز عبور" : "نمایش رمز عبور"}
+                    className="rounded-md p-1 text-text-muted transition-colors hover:text-text"
+                    tabIndex={-1}
                   >
-                    <Fingerprint size={18} className="ml-1" />
-                    ورود با کلید عبور
-                  </Button>
-                </>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-6">
-              <OtpInput
-                value={otp}
-                onChange={(next) => {
-                  setOtp(next);
-                  setOtpError(false);
-                }}
-                // Organizational entries do NOT auto-submit: the second factor
-                // (when enrolled) is entered in the same step, and a premature
-                // verify would consume the single-use OTP challenge.
-                onComplete={() => setOtpError(false)}
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                }
+                type={showPassword ? "text" : "password"}
+                dir="ltr"
+                autoComplete="current-password"
+                required
                 disabled={loading}
-                error={otpError}
+                error={passwordError}
               />
-              {otpError && (
-                <p className="text-center text-xs text-danger" role="alert">
-                  کد وارد شده نامعتبر است
-                </p>
-              )}
+            </div>
 
-              {/* Staff entries always expose the second-factor field: filling it
-                  together with the OTP keeps the OTP challenge single-use and
-                  avoids a new SMS on every attempt. */}
+            {totpRequired && (
               <Input
-                label={totpRequired ? "کد احراز دومرحله‌ای" : "کد احراز دومرحله‌ای (در صورت فعال بودن)"}
+                label="کد احراز دومرحله‌ای"
                 placeholder="۱۲۳۴۵۶"
                 value={totp}
                 onChange={(e) => {
                   setTotp(e.target.value.replace(/\D/g, "").slice(0, 6));
                   if (totpError) setTotpError("");
                 }}
+                icon={<KeyRound size={18} />}
                 type="text"
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 dir="ltr"
+                required
+                disabled={loading}
                 error={totpError}
-                hint={
-                  totpRequired
-                    ? "کد تأیید تازه ارسال شد؛ کد پیامکی جدید و کد برنامه Authenticator را وارد کنید"
-                    : "از برنامه Authenticator روی دستگاه شما — برای حساب‌های دارای 2FA الزامی است"
-                }
-                required={totpRequired}
+                hint="کد ۶ رقمی برنامه Authenticator روی دستگاه شما"
               />
+            )}
 
-              <Button
-                className="w-full"
-                size="lg"
-                onClick={() => handleVerifyOtp(undefined, totpRequired ? totp : undefined)}
-                loading={loading}
-                disabled={otp.some((d) => !d) || (totpRequired && totp.length !== 6)}
-              >
-                تأیید و ورود
-                <KeyRound size={18} className="mr-1" />
-              </Button>
+            {formError && (
+              <p className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs leading-relaxed text-danger" role="alert">
+                {formError}
+              </p>
+            )}
 
-              <div className="text-center">
-                {timer > 0 ? (
-                  <p className="num-tabular text-sm text-text-muted">
-                    ارسال مجدد کد تا{" "}
-                    {Math.floor(timer / 60).toLocaleString("fa-IR")}:
-                    {(timer % 60).toLocaleString("fa-IR", {
-                      minimumIntegerDigits: 2,
-                    })}
-                  </p>
-                ) : (
-                  <button onClick={handleRequestOtp} className="text-sm text-accent hover:underline">
-                    ارسال مجدد کد
-                  </button>
-                )}
-              </div>
+            <Button type="submit" className="w-full" size="lg" loading={loading}>
+              {totpRequired ? "تأیید و ورود" : "ورود امن"}
+              <ArrowLeft size={18} className="mr-1" />
+            </Button>
+          </form>
 
-              <button
-                onClick={() => {
-                  setStep("phone");
-                  setOtp(["", "", "", "", "", ""]);
-                  setOtpError(false);
-                  setTotpRequired(false);
-                  setTotp("");
-                  setTotpError("");
-                }}
-                className="w-full text-sm text-text-secondary transition-colors hover:text-text"
-              >
-                اصلاح شماره موبایل
-              </button>
-            </div>
-          )}
+          <p className="mt-4 flex items-start gap-1.5 text-[11px] leading-relaxed text-text-faint">
+            <Lock size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
+            ورود کارکنان فقط با نام کاربری و رمز عبور سازمانی انجام می‌شود. رمز عبور شما هرگز
+            در مرورگر ذخیره نمی‌شود و تمام تلاش‌های ناموفق ثبت و محدود می‌شوند.
+          </p>
 
           {/* ── Entry navigation ─────────────────────────────────────────
-              Staff members never land on the public screen by accident, and
-              a customer who wandered in here gets a one-click way out. */}
+              Staff never land on the public screen by accident, and someone
+              who wandered in here gets a one-click way out. */}
           <div className="mt-8 space-y-4 border-t border-border pt-6">
             <Link
-              href={`${PUBLIC_ENTRY_PATH}${query()}`}
+              href={hrefForEntry(PUBLIC_ENTRY_PATH)}
               className="block text-center text-sm text-text-muted transition-colors hover:text-text-secondary"
             >
               ورود کاربران عادی (مشتری و متخصص)
@@ -477,7 +401,9 @@ function StaffLoginForm({ entry }: { entry: AuthEntryDefinition }) {
                   {siblingEntries.map((sibling) => (
                     <Link
                       key={sibling.key}
-                      href={`${sibling.path}${query()}`}
+                      /* Only `next` + username travel between entries — never
+                         the password, never a session. */
+                      href={hrefForEntry(sibling.path)}
                       className="rounded-full border border-border px-2.5 py-1 text-[11px] text-text-muted transition-colors hover:border-accent/40 hover:text-text-secondary"
                     >
                       {sibling.label}
@@ -498,12 +424,7 @@ function StaffLoginForm({ entry }: { entry: AuthEntryDefinition }) {
 }
 
 /** Screen shell keyed by entry — one thin page per organizational address. */
-export function StaffLoginScreen({ entryKey }: { entryKey: AuthEntryKey }) {
+export function StaffLoginScreen({ entryKey, initialNext, initialUsername }: StaffLoginScreenProps) {
   const entry = AUTH_ENTRIES[entryKey];
-
-  return (
-    <Suspense fallback={<div className="min-h-screen bg-bg" />}>
-      <StaffLoginForm entry={entry} />
-    </Suspense>
-  );
+  return <StaffLoginForm entry={entry} next={initialNext} username={initialUsername} />;
 }

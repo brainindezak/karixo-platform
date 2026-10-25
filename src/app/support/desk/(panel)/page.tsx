@@ -1,386 +1,504 @@
 "use client";
 
-import { useState, useEffect } from "react";
+// ─── SUPPORT DESK · WORK DASHBOARD ─────────────────────────────────────────
+// The support agent's landing page: a *briefing*, not a second queue.
+//
+//   • my day        → the tickets on my desk, the riskiest first
+//   • shared pool   → unowned tickets, with a one-click «برداشتن» that really
+//                     claims them (the same PATCH the workspace uses)
+//   • at risk       → first-response deadline passed or about to pass
+//   • team load     → everyone's open load, so the distribution is visible
+//
+// Every number and every action here comes from the same staff API the queue
+// workspace uses (`/api/staff/tickets`), so the two surfaces can never disagree.
+// The heavy work (thread, internal notes, status changes, history) happens in
+// `/support/desk/tickets`, which each row deep-links into with `?ticket=<id>`.
+
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
+  ArrowLeft,
+  Clock,
+  Inbox,
   LayoutDashboard,
-  Ticket,
   MessageSquare,
-  StickyNote,
-  Send,
-  ArrowLeftRight,
-  Zap,
-  PackageSearch,
-  ChevronLeft,
+  RefreshCcw,
+  ShieldAlert,
+  Timer,
+  Ticket,
+  UserCheck,
+  Users,
 } from "lucide-react";
 import { RolePanelShell, type PanelNavItem } from "@/components/staff/RolePanelShell";
-import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
-import { Modal } from "@/components/ui/Modal";
-import { Drawer } from "@/components/ui/Drawer";
-import { Textarea } from "@/components/ui/Textarea";
-import { SearchPicker } from "@/components/ui/SearchPicker";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
+import { formatJalaliDateTime, formatRelativeTime } from "@/core/utils/jalali";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
+
+const QUEUE = "/support/desk/tickets";
 
 const navItems: PanelNavItem[] = [
   { href: "/support/desk", label: "میز کار پشتیبانی", icon: <LayoutDashboard size={18} /> },
-  { href: "/admin/tickets", label: "همه تیکت‌ها", icon: <Ticket size={18} /> },
+  { href: QUEUE, label: "صف و بررسی تیکت‌ها", icon: <Ticket size={18} /> },
+  { href: "/admin/tickets", label: "همه تیکت‌ها", icon: <Inbox size={18} /> },
   { href: "/chat", label: "گفتگوها", icon: <MessageSquare size={18} /> },
 ];
 
-interface RealTicket {
+type SlaState = "on_track" | "due_soon" | "breached" | "met" | "none";
+
+interface TicketRow {
   id: string;
   subject: string;
-  description: string | null;
   status: string;
+  statusLabel: string;
   priority: string;
-  category: string | null;
-  relatedRequestId: string | null;
-  userName: string | null;
+  priorityLabel: string;
+  category: string;
+  categoryLabel: string;
+  categoryIcon: string;
   createdAt: string;
-  updatedAt: string;
-  lastReplyAt: string | null;
+  lastMessageAt: string | null;
+  sla: SlaState;
+  slaDueAt: string | null;
+  unread: boolean;
+  requester: { id: string; name: string | null; role: string } | null;
+  assignee: { id: string; name: string | null } | null;
 }
 
-interface TicketMessage {
-  id: string;
-  senderId: string;
-  senderName: string;
-  content: string;
-  createdAt: string;
+interface Stats {
+  total: number;
+  open: number;
+  inProgress: number;
+  waitingUser: number;
+  resolved: number;
+  closed: number;
+  unassigned: number;
+  mine: number;
+  overdue: number;
+  dueSoon: number;
+  avgFirstResponseMinutes: number | null;
 }
 
-const CANNED_REPLIES = [
-  { id: "c1", label: "دریافت تیکت", text: "سلام وقت بخیر. تیکت شما دریافت شد و در صف بررسی پشتیبانی قرار گرفت." },
-  { id: "c2", label: "درخواست اطلاعات", text: "برای پیگیری دقیق‌تر، لطفا شناسه درخواست و تاریخ سرویس را ارسال کنید." },
-  { id: "c3", label: "ارجاع به مالی", text: "موضوع شما به واحد مالی ارجاع شد. نتیجه پس از بررسی طبق سیاست قرارداد اعلام می‌شود." },
-  { id: "c4", label: "بستن تیکت", text: "مشکل شما برطرف شد. در صورت نیاز مجدد، خوشحال می‌شویم در خدمت شما باشیم." },
-];
+interface AgentLoad {
+  userId: string;
+  firstName: string | null;
+  lastName: string | null;
+  role: string;
+  openCount: number;
+  weight: number;
+  lastAssignedAt: string | null;
+}
 
-const TRANSFER_TARGETS = [
-  { id: "financial_manager", label: "واحد مالی" },
-  { id: "moderator", label: "واحد نظارت" },
-  { id: "admin", label: "مدیریت" },
-];
-
-const priorityMeta: Record<string, { label: string; variant: "danger" | "info" | "default" }> = {
-  high: { label: "اولویت بالا", variant: "danger" },
-  normal: { label: "عادی", variant: "info" },
-  low: { label: "کم", variant: "default" },
-  urgent: { label: "فوری", variant: "danger" },
+const SLA_META: Record<SlaState, { label: string; tone: "default" | "success" | "warning" | "danger" | "info" }> = {
+  on_track: { label: "روی زمان", tone: "success" },
+  due_soon: { label: "نزدیک سررسید", tone: "warning" },
+  breached: { label: "نقض SLA", tone: "danger" },
+  met: { label: "پاسخ داده شد", tone: "info" },
+  none: { label: "بدون مهلت", tone: "default" },
 };
 
-const statusMeta: Record<string, { label: string; variant: "info" | "warning" | "success" | "default" }> = {
-  open: { label: "باز", variant: "info" },
-  in_progress: { label: "در حال بررسی", variant: "warning" },
-  waiting_user: { label: "منتظر کاربر", variant: "warning" },
-  resolved: { label: "حل شده", variant: "success" },
-  closed: { label: "بسته", variant: "default" },
+const PRIORITY_TONE: Record<string, "danger" | "warning" | "info" | "default"> = {
+  urgent: "danger",
+  high: "warning",
+  normal: "info",
+  low: "default",
 };
 
-export default function SupportDeskPanel() {
-  const [tickets, setTickets] = useState<RealTicket[]>([]);
+function fa(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
+  return Number(n).toLocaleString("fa-IR");
+}
+
+function agentName(agent: AgentLoad): string {
+  const full = `${agent.firstName ?? ""} ${agent.lastName ?? ""}`.trim();
+  return full || "کارشناس";
+}
+
+export default function SupportDeskPage() {
+  const [mine, setMine] = useState<TicketRow[]>([]);
+  const [pool, setPool] = useState<TicketRow[]>([]);
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [workload, setWorkload] = useState<AgentLoad[]>([]);
+  const [viewerId, setViewerId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [active, setActive] = useState<RealTicket | null>(null);
-  const [messages, setMessages] = useState<TicketMessage[]>([]);
-  const [messagesLoading, setMessagesLoading] = useState(false);
-  const [reply, setReply] = useState("");
-  const [note, setNote] = useState("");
-  const [transferOpen, setTransferOpen] = useState(false);
-  const [transferTo, setTransferTo] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [claiming, setClaiming] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-  const loadTickets = async () => {
-    setLoading(true);
+  const load = useCallback(async (options: { silent?: boolean } = {}) => {
+    if (options.silent) setRefreshing(true);
+    else setLoading(true);
+    setError("");
     try {
-      const res = await fetch("/api/tickets", { headers: authHeaders() });
-      const data = await res.json();
-      if (data.success) setTickets(data.data || []);
+      const headers = authHeaders();
+      const [mineRes, poolRes] = await Promise.all([
+        fetch(`/api/staff/tickets?assignment=me&limit=50`, { headers, cache: "no-store" }),
+        fetch(`/api/staff/tickets?assignment=unassigned&limit=20`, { headers, cache: "no-store" }),
+      ]);
+
+      const minePayload = await mineRes.json();
+      const poolPayload = await poolRes.json();
+
+      if (!mineRes.ok) {
+        setError(minePayload?.message || "خطا در دریافت تیکت‌های شما");
+        return;
+      }
+
+      setMine((minePayload.data?.tickets ?? []) as TicketRow[]);
+      setStats((minePayload.data?.stats ?? null) as Stats | null);
+      setWorkload((minePayload.data?.workload ?? []) as AgentLoad[]);
+      setViewerId(minePayload.data?.viewer?.id ?? null);
+
+      if (poolRes.ok) {
+        setPool((poolPayload.data?.tickets ?? []) as TicketRow[]);
+      }
     } catch {
-      showToast("error", "خطا در دریافت تیکت‌ها");
+      setError("ارتباط با سرور برقرار نشد");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadTickets();
-  }, []);
+    void load();
+  }, [load]);
 
-  const openTicket = async (ticket: RealTicket) => {
-    setActive(ticket);
-    setMessagesLoading(true);
+  // A desk is a live surface: refresh quietly while the tab is visible.
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") void load({ silent: true });
+    };
+    const id = window.setInterval(tick, 45_000);
+    return () => window.clearInterval(id);
+  }, [load]);
+
+  const claim = async (ticketId: string) => {
+    setClaiming(ticketId);
     playClickTick();
     try {
-      const res = await fetch(`/api/tickets/${ticket.id}`, { headers: authHeaders() });
-      const data = await res.json();
-      if (data.success) setMessages(data.data.messages || []);
-    } catch {
-      showToast("error", "خطا در دریافت پیام‌ها");
-    } finally {
-      setMessagesLoading(false);
-    }
-  };
-
-  const sendReply = async () => {
-    if (!active) return;
-    if (!reply.trim()) {
-      showToast("error", "متن پاسخ را وارد کنید");
-      return;
-    }
-    setBusy(true);
-    playClickTick();
-    try {
-      const res = await fetch(`/api/tickets/${active.id}`, {
-        method: "POST",
+      const res = await fetch(`/api/staff/tickets/${ticketId}`, {
+        method: "PATCH",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ content: reply }),
+        body: JSON.stringify({ action: "claim" }),
       });
-      const data = await res.json();
-      if (res.ok) {
-        playSuccessChime();
-        showToast("success", `پاسخ به تیکت با موفقیت ارسال شد`);
-        setReply("");
-        const msgRes = await fetch(`/api/tickets/${active.id}`, { headers: authHeaders() });
-        const msgData = await msgRes.json();
-        if (msgData.success) setMessages(msgData.data.messages || []);
-        loadTickets();
-      } else {
-        showToast("error", data.message || "خطا در ارسال پاسخ");
+      const payload = await res.json();
+      if (!res.ok) {
+        showToast("error", payload?.message || "برداشتن تیکت ناموفق بود");
+        return;
       }
+      playSuccessChime();
+      showToast("success", "تیکت به میز کار شما منتقل شد");
+      await load({ silent: true });
     } catch {
-      showToast("error", "خطا در ارتباط با سرور");
+      showToast("error", "ارتباط با سرور برقرار نشد");
     } finally {
-      setBusy(false);
+      setClaiming(null);
     }
   };
 
-  const saveNote = () => {
-    if (!note.trim()) {
-      showToast("error", "متن یادداشت خالی است");
-      return;
-    }
-    playClickTick();
-    showToast("success", "یادداشت داخلی با موفقیت در لاگ ممیزی ثبت شد");
-    setNote("");
-  };
+  const atRisk = useMemo(
+    () => mine.filter((ticket) => ticket.sla === "breached" || ticket.sla === "due_soon"),
+    [mine]
+  );
 
-  const doTransfer = () => {
-    if (!transferTo) {
-      showToast("error", "واحد مقصد را انتخاب کنید");
-      return;
-    }
-    playClickTick();
-    const target = TRANSFER_TARGETS.find((t) => t.id === transferTo)?.label;
-    showToast("success", `تیکت به ${target} منتقل شد`);
-    setTransferOpen(false);
-    setTransferTo("");
-    setActive(null);
-  };
+  const worstFirst = useMemo(() => {
+    const rank: Record<SlaState, number> = { breached: 0, due_soon: 1, on_track: 2, met: 3, none: 4 };
+    return [...mine].sort((a, b) => {
+      const diff = rank[a.sla] - rank[b.sla];
+      if (diff !== 0) return diff;
+      return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    });
+  }, [mine]);
+
+  const maxLoad = Math.max(1, ...workload.map((agent) => agent.openCount));
 
   return (
     <RolePanelShell
       roleKey="support_agent"
       roleLabel="پشتیبان"
       title="میز کار پشتیبانی"
-      subtitle="پاسخگویی به تیکت‌ها، شکایات و گفتگو با کاربران"
+      subtitle="بریفینگ روزانه: تیکت‌های من، صف مشترک و موارد در معرض خطر"
       navItems={navItems}
       accent="blue"
     >
       <ToastContainer />
-      <section className="font-sans">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-base font-bold flex items-center gap-2 text-white">
-            <Ticket size={18} className="text-blue-400" />
-            صف تیکت‌های پشتیبانی — {tickets.length.toLocaleString("fa-IR")} تیکت
-          </h2>
-          <Link href="/admin/tickets" className="text-xs text-blue-400 hover:underline flex items-center gap-1">
-            همه تیکت‌ها
-            <ChevronLeft size={13} />
-          </Link>
-        </div>
 
-        {loading ? (
-          <div className="space-y-3">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-20 w-full rounded-3xl bg-zinc-900/60" />
-            ))}
+      <div className="space-y-6 font-sans">
+        {/* Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs text-text-muted">
+            <UserCheck size={14} aria-hidden="true" />
+            {mine.length > 0
+              ? `${fa(mine.length)} تیکت روی میز شما — پرخطرترین‌ها بالا هستند`
+              : "در حال حاضر تیکتی روی میز شما نیست"}
           </div>
-        ) : tickets.length === 0 ? (
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
-            <EmptyState icon={<Ticket size={40} className="text-zinc-600" />} title="تیکتی یافت نشد" description="هنگامی که کاربری تیکت جدید ثبت کند، اینجا نمایش داده می‌شود" />
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {tickets.map((ticket) => {
-              const priority = priorityMeta[ticket.priority] || { label: ticket.priority, variant: "default" as const };
-              const status = statusMeta[ticket.status] || { label: ticket.status, variant: "info" as const };
-              return (
-                <button
-                  key={ticket.id}
-                  onClick={() => openTicket(ticket)}
-                  className="w-full text-right bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 hover:border-blue-500/40 transition-all card-lift cursor-pointer"
-                >
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap mb-1">
-                        <Badge variant={status.variant} size="sm">
-                          {status.label}
-                        </Badge>
-                        <Badge variant={priority.variant} size="sm">
-                          {priority.label}
-                        </Badge>
-                        {ticket.category && (
-                          <Badge variant="default" size="sm">
-                            {ticket.category}
-                          </Badge>
-                        )}
-                      </div>
-                      <h3 className="font-bold text-sm text-white">{ticket.subject}</h3>
-                      <div className="text-xs text-zinc-400 mt-1">
-                        {ticket.userName || "کاربر"} • {formatRelativeTime(ticket.createdAt)}
-                      </div>
-                    </div>
-                    <ChevronLeft size={17} className="text-zinc-500 shrink-0 mt-1" />
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      <Drawer open={Boolean(active)} onClose={() => setActive(null)} title={active ? `${active.subject}` : ""} side="left" size="lg">
-        {active && (
-          <div className="space-y-5 text-xs font-sans">
-            {active.relatedRequestId && (
-              <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4">
-                <div className="text-xs text-zinc-400 mb-2 flex items-center gap-1.5">
-                  <PackageSearch size={13} />
-                  اطلاعات درخواست مرتبط
-                </div>
-                <div className="text-xs text-white" dir="ltr">{active.relatedRequestId}</div>
-                <Link href={`/requests/${active.relatedRequestId}`} className="text-xs text-blue-400 hover:underline mt-1 block">
-                  مشاهده صفحه درخواست در بازار
-                </Link>
-              </div>
-            )}
-
-            <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4">
-              <div className="text-xs text-zinc-400 mb-1">شرح تیکت کاربر</div>
-              <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed">{active.description || "بدون توضیح"}</p>
-            </div>
-
-            {/* Messages */}
-            <div>
-              <h4 className="text-xs font-bold text-zinc-200 mb-2">تاریخچه پیام‌ها</h4>
-              {messagesLoading ? (
-                <div className="space-y-2">
-                  {Array.from({ length: 3 }).map((_, i) => (
-                    <Skeleton key={i} className="h-12 w-full rounded-2xl bg-zinc-900/60" />
-                  ))}
-                </div>
-              ) : messages.length === 0 ? (
-                <p className="text-xs text-zinc-500">هنوز پیامی ثبت نشده</p>
-              ) : (
-                <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
-                  {messages.map((m) => (
-                    <div key={m.id} className="bg-zinc-950 border border-zinc-800 rounded-2xl p-3">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-bold text-white">{m.senderName}</span>
-                        <span className="text-[10px] text-zinc-500">{formatRelativeTime(m.createdAt)}</span>
-                      </div>
-                      <p className="text-xs text-zinc-300 leading-relaxed">{m.content}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-300 mb-2">
-                <Zap size={14} className="text-amber-400" />
-                پاسخ‌های آماده و سریع
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {CANNED_REPLIES.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      playClickTick();
-                      setReply(c.text);
-                    }}
-                    className="px-3 py-1.5 rounded-xl border border-zinc-800 bg-zinc-950 text-xs text-zinc-300 hover:border-blue-500/50 hover:text-white transition-all cursor-pointer"
-                  >
-                    {c.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <Textarea
-              label="پاسخ به کاربر"
-              value={reply}
-              onChange={(e) => setReply(e.target.value)}
-              rows={4}
-              placeholder="پاسخ خود را بنویسید یا از پاسخ‌های آماده استفاده کنید..."
-              className="bg-zinc-950"
-            />
-            <Button className="w-full bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl py-3" onClick={sendReply} loading={busy}>
-              <Send size={15} className="ml-1" />
-              ارسال پاسخ به کاربر
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={() => void load({ silent: true })} loading={refreshing}>
+              <RefreshCcw size={13} />
+              به‌روزرسانی
             </Button>
-
-            <div className="pt-4 border-t border-zinc-800">
-              <Textarea
-                label="یادداشت داخلی (فقط کارکنان)"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                rows={2}
-                placeholder="یادداشتی برای همکاران خود بگذارید..."
-                className="bg-zinc-950"
-              />
-              <Button variant="outline" className="w-full mt-2 text-xs border-zinc-800" onClick={saveNote}>
-                <StickyNote size={15} className="ml-1" />
-                ثبت یادداشت در گزارش ممیزی
+            <Link href={QUEUE as never}>
+              <Button variant="primary" size="sm">
+                ورود به صف و بررسی تیکت‌ها
+                <ArrowLeft size={13} className="mr-1" aria-hidden="true" />
               </Button>
-            </div>
+            </Link>
+          </div>
+        </div>
 
-            <Button variant="secondary" className="w-full text-xs font-bold rounded-xl" onClick={() => setTransferOpen(true)}>
-              <ArrowLeftRight size={15} className="ml-1" />
-              انتقال تیکت به واحد دیگر
+        {error && (
+          <div className="surface-card flex flex-wrap items-center gap-3 p-4">
+            <AlertTriangle size={17} className="text-danger" aria-hidden="true" />
+            <p className="flex-1 text-xs font-bold text-text">{error}</p>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              تلاش مجدد
             </Button>
           </div>
         )}
-      </Drawer>
 
-      <Modal open={transferOpen} onClose={() => setTransferOpen(false)} title="انتقال تیکت به واحد دیگر">
-        <div className="space-y-4 py-2 text-xs font-sans">
-          <SearchPicker
-            label="واحد مقصد"
-            options={TRANSFER_TARGETS}
-            value={transferTo}
-            onChange={(opt) => setTransferTo(opt?.id || "")}
-            placeholder="انتخاب واحد..."
-            required
-          />
-          <div className="flex gap-2 pt-2">
-            <Button className="flex-1 bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl" onClick={doTransfer}>
-              تایید انتقال
-            </Button>
-            <Button variant="outline" className="border-zinc-800 text-xs rounded-xl" onClick={() => setTransferOpen(false)}>
-              انصراف
-            </Button>
+        {/* Snapshot */}
+        <section>
+          <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-text">
+            <Clock size={16} className="text-accent" aria-hidden="true" />
+            وضعیت لحظه‌ای
+          </h2>
+          {loading ? (
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {Array.from({ length: 4 }).map((_, index) => (
+                <Skeleton key={index} className="h-20 w-full rounded-2xl" />
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Snapshot label="تیکت‌های من (فعال)" value={fa(stats?.mine)} icon={<UserCheck size={15} />} tone="text-accent" />
+              <Snapshot
+                label="بدون صاحب در صف"
+                value={fa(stats?.unassigned)}
+                icon={<Users size={15} />}
+                tone={(stats?.unassigned ?? 0) > 0 ? "text-warning" : "text-success"}
+              />
+              <Snapshot
+                label="نقض مهلت پاسخ"
+                value={fa(stats?.overdue)}
+                icon={<ShieldAlert size={15} />}
+                tone={(stats?.overdue ?? 0) > 0 ? "text-danger" : "text-success"}
+              />
+              <Snapshot
+                label="نزدیک سررسید"
+                value={fa(stats?.dueSoon)}
+                icon={<Timer size={15} />}
+                tone={(stats?.dueSoon ?? 0) > 0 ? "text-warning" : "text-success"}
+              />
+            </div>
+          )}
+        </section>
+
+        {/* At risk */}
+        {!loading && atRisk.length > 0 && (
+          <section>
+            <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-text">
+              <ShieldAlert size={16} className="text-danger" aria-hidden="true" />
+              نیازمند پاسخ فوری از میز شما ({fa(atRisk.length)})
+            </h2>
+            <ul className="space-y-2">
+              {atRisk.map((ticket) => (
+                <TicketLine key={ticket.id} ticket={ticket} />
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* My queue */}
+        <section>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-bold text-text">
+              <Ticket size={16} className="text-accent" aria-hidden="true" />
+              تیکت‌های من
+            </h2>
+            <Link href={`${QUEUE}?assignment=me` as never} className="text-[11px] text-accent hover:underline">
+              مشاهده در صف کامل
+            </Link>
           </div>
-        </div>
-      </Modal>
+          {loading ? (
+            <div className="space-y-2">
+              {Array.from({ length: 3 }).map((_, index) => (
+                <Skeleton key={index} className="h-16 w-full rounded-2xl" />
+              ))}
+            </div>
+          ) : worstFirst.length === 0 ? (
+            <div className="surface-card p-4">
+              <EmptyState
+                icon={<Inbox size={28} />}
+                title="میز کار شما خالی است"
+                description="تیکتی را از صف مشترک بردارید یا منتظر ارجاع خودکار بمانید."
+              />
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {worstFirst.map((ticket) => (
+                <TicketLine key={ticket.id} ticket={ticket} />
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Shared pool */}
+        <section>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-bold text-text">
+              <Users size={16} className="text-warning" aria-hidden="true" />
+              صف مشترک (بدون صاحب)
+            </h2>
+            <span className="text-[11px] text-text-muted">
+              برداشتن تیکت آن را به میز شما منتقل می‌کند و وضعیت را «در حال بررسی» می‌گذارد
+            </span>
+          </div>
+          {loading ? (
+            <div className="space-y-2">
+              {Array.from({ length: 2 }).map((_, index) => (
+                <Skeleton key={index} className="h-16 w-full rounded-2xl" />
+              ))}
+            </div>
+          ) : pool.length === 0 ? (
+            <div className="surface-card flex items-center gap-2 p-4 text-xs text-text-secondary">
+              <ShieldAlert size={15} className="text-success" aria-hidden="true" />
+              صف مشترک خالی است؛ همه تیکت‌های فعال صاحب دارند.
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {pool.map((ticket) => (
+                <TicketLine
+                  key={ticket.id}
+                  ticket={ticket}
+                  action={
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void claim(ticket.id)}
+                      loading={claiming === ticket.id}
+                    >
+                      <UserCheck size={13} className="ml-1" aria-hidden="true" />
+                      برداشتن
+                    </Button>
+                  }
+                />
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Team load */}
+        <section className="surface-card p-4">
+          <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-text">
+            <Users size={16} className="text-success" aria-hidden="true" />
+            بار کاری تیم
+          </h2>
+          {workload.length === 0 ? (
+            <p className="text-xs text-text-muted">کارشناس واجد شرایطی ثبت نشده است.</p>
+          ) : (
+            <ul className="space-y-2">
+              {workload.map((agent) => (
+                <li key={agent.userId}>
+                  <div className="mb-1 flex items-center justify-between text-[11px]">
+                    <span className={`font-bold ${agent.userId === viewerId ? "text-accent" : "text-text"}`}>
+                      {agentName(agent)}
+                      {agent.userId === viewerId && <span className="mr-1 text-[10px]">(شما)</span>}
+                    </span>
+                    <span className="num-tabular text-text-muted">
+                      {fa(agent.openCount)} تیکت فعال
+                    </span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-surface-active">
+                    <div
+                      className={`h-full rounded-full ${agent.userId === viewerId ? "bg-accent" : "bg-success/70"}`}
+                      style={{ width: `${Math.round((agent.openCount / maxLoad) * 100)}%` }}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-3 text-[10px] leading-relaxed text-text-faint">
+            تیکت جدید به کارشناس کم‌بارتر ارجاع می‌شود؛ اگر تیکتی بدون صاحب بماند، مدیر ارشد آن را در
+            داشبورد نظارتی می‌بیند.
+          </p>
+        </section>
+      </div>
     </RolePanelShell>
+  );
+}
+
+// ─── Small presentational pieces ───────────────────────────────────────────
+
+function Snapshot({
+  label,
+  value,
+  icon,
+  tone,
+}: {
+  label: string;
+  value: string;
+  icon: React.ReactNode;
+  tone: string;
+}) {
+  return (
+    <div className="surface-card p-3.5">
+      <div className={`mb-2 ${tone}`}>{icon}</div>
+      <div className="num-tabular text-lg font-bold text-text">{value}</div>
+      <div className="mt-0.5 text-[11px] text-text-muted">{label}</div>
+    </div>
+  );
+}
+
+function TicketLine({
+  ticket,
+  action,
+}: {
+  ticket: TicketRow;
+  action?: React.ReactNode;
+}) {
+  const sla = SLA_META[ticket.sla] ?? SLA_META.none;
+  return (
+    <li className="surface-card surface-card-hover flex flex-wrap items-center justify-between gap-3 p-3.5">
+      <Link
+        href={`${QUEUE}?ticket=${ticket.id}` as never}
+        className="min-w-0 flex-1"
+        onClick={() => playClickTick()}
+      >
+        <div className="mb-1 flex flex-wrap items-center gap-1.5">
+          <Badge variant={sla.tone} size="sm">
+            {sla.label}
+          </Badge>
+          <Badge variant={PRIORITY_TONE[ticket.priority] ?? "default"} size="sm">
+            {ticket.priorityLabel}
+          </Badge>
+          <Badge variant="default" size="sm">
+            {ticket.statusLabel}
+          </Badge>
+          {ticket.unread && (
+            <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-bold text-white">
+              پیام جدید
+            </span>
+          )}
+        </div>
+        <p className="truncate text-xs font-bold text-text">{ticket.subject}</p>
+        <p className="mt-0.5 truncate text-[10px] text-text-muted">
+          <span aria-hidden="true">{ticket.categoryIcon}</span> {ticket.categoryLabel}
+          {" · "}
+          {ticket.requester?.name ?? "کاربر"}
+          {" · "}
+          {formatRelativeTime(ticket.lastMessageAt ?? ticket.createdAt)}
+          {ticket.slaDueAt && ticket.sla !== "met" ? ` · سررسید ${formatJalaliDateTime(ticket.slaDueAt)}` : ""}
+        </p>
+      </Link>
+      <div className="flex shrink-0 items-center gap-2">{action}</div>
+    </li>
   );
 }

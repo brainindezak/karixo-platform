@@ -1,37 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import {
-  disputes,
-  requests,
-  specialistProfiles,
-  tickets,
-  ticketMessages,
-  transactions,
-  users,
-} from "@/db/schema";
+import { disputes, requests, specialistProfiles, tickets, transactions, users } from "@/db/schema";
 import { requireCallerUser } from "../_lib/slice";
 import { logActivity } from "../_lib/activity";
+import { ensureTicketSchema } from "@/db/ensure-ticket-schema";
+import { autoAssignTicket } from "@/services/tickets/ticket-routing";
+import { recordTicketEvent } from "@/services/tickets/ticket-events";
+import { isStaffViewer, listTickets, loadTicketStats } from "@/services/tickets/ticket-service";
+import { slaDueAt, validateTicketDraft } from "@/core/tickets/taxonomy";
 
-// ─── KARIXO TICKETS API (PostgreSQL-backed) ─────────────────────────────────
-// Tickets live in the `tickets` table; replies in `ticket_messages`.
-//   - customers/specialists → their own tickets
-//   - staff → ALL tickets (support desk / admin monitoring)
+// ─── KARIXO TICKETS API ─────────────────────────────────────────────────────
+// GET  /api/tickets  → the caller's tickets (staff: the whole queue)
+// POST /api/tickets  → open a ticket
+//
+// The queue maths (filters, labels, SLA, unread) lives in
+// `src/services/tickets/ticket-service.ts`; this route only authenticates,
+// validates the draft with the shared taxonomy and stores it.
 
-export interface TicketOutput {
-  id: string;
-  subject: string;
-  description: string | null;
-  status: string;
-  priority: string;
-  category: string | null;
-  relatedRequestId: string | null;
-  createdAt: string;
-  updatedAt: string;
-  lastReplyAt: string | null;
-  unreadReplies: number;
-  userName?: string | null;
-}
+export const dynamic = "force-dynamic";
 
 const STAFF_ROLES = ["moderator", "support_agent", "financial_manager", "admin", "super_admin"];
 
@@ -102,100 +89,108 @@ async function canFileDispute(
   return { ok: false, status: 403, message: "شما مجاز به ثبت اختلاف نیستید" };
 }
 
+// ─── GET ────────────────────────────────────────────────────────────────────
+
 export async function GET(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
 
-  const isStaff = STAFF_ROLES.includes(auth.callerUser.user.role);
+  const viewer = { id: auth.callerUser.user.id, role: String(auth.callerUser.user.role) };
+  const staff = isStaffViewer(viewer.role);
+  const params = req.nextUrl.searchParams;
 
-  const rows = isStaff
-    ? await db
-        .select({
-          ticket: tickets,
-          firstName: users.firstName,
-          lastName: users.lastName,
-        })
-        .from(tickets)
-        .leftJoin(users, eq(tickets.userId, users.id))
-        .orderBy(desc(tickets.updatedAt))
-        .limit(200)
-    : await db
-        .select({
-          ticket: tickets,
-          firstName: users.firstName,
-          lastName: users.lastName,
-        })
-        .from(tickets)
-        .leftJoin(users, eq(tickets.userId, users.id))
-        .where(eq(tickets.userId, auth.callerUser.user.id))
-        .orderBy(desc(tickets.updatedAt))
-        .limit(200);
+  try {
+    // Staff asking for the workspace view get filters; the plain customer call
+    // stays a simple "my tickets, newest first".
+    const [rows, stats] = await Promise.all([
+      listTickets({
+        viewer,
+        filters: staff
+          ? {
+              assignment: "all",
+              includeClosed: params.get("includeClosed") === "1",
+              limit: 200,
+            }
+          : {
+              includeClosed: true,
+              limit: 200,
+            },
+      }),
+      loadTicketStats({ viewer }),
+    ]);
 
-  // Last reply time + unread count (messages not written by the caller).
-  const outputs: TicketOutput[] = [];
-  for (const row of rows) {
-    const t = row.ticket;
-    const [last] = await db
-      .select({ createdAt: ticketMessages.createdAt })
-      .from(ticketMessages)
-      .where(eq(ticketMessages.ticketId, t.id))
-      .orderBy(desc(ticketMessages.createdAt))
-      .limit(1);
-    outputs.push({
-      userName:
-        `${row.firstName ?? ""} ${row.lastName ?? ""}`.trim() || null,
-      id: t.id,
-      subject: t.subject,
-      description: t.description,
-      status: t.status,
-      priority: t.priority,
-      category: t.category,
-      relatedRequestId: t.relatedRequestId,
-      createdAt: t.createdAt.toISOString(),
-      updatedAt: t.updatedAt.toISOString(),
-      lastReplyAt: last?.createdAt.toISOString() ?? null,
-      unreadReplies: 0,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        data: rows,
+        stats,
+        // Kept for callers that only ever needed the flat list.
+        meta: { count: rows.length, staff },
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err) {
+    console.error("[tickets] list failed:", err instanceof Error ? err.message : err);
+    return NextResponse.json(
+      { error: "SERVER_ERROR", message: "خطا در دریافت تیکت‌ها" },
+      { status: 500 }
+    );
   }
-
-  return NextResponse.json({ success: true, data: outputs });
 }
+
+// ─── POST ───────────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
 
+  await ensureTicketSchema();
+
+  let body: Record<string, unknown> = {};
   try {
-    const body = await req.json();
-    const subject = String(body.subject ?? "").trim();
-    const description = String(body.description ?? "").trim();
-
-    if (!subject || subject.length < 4 || subject.length > 500) {
+    const raw = await req.text();
+    if (raw.length > 32 * 1024) {
       return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "عنوان تیکت باید بین ۴ تا ۵۰۰ کاراکتر باشد" },
+        { error: "VALIDATION_ERROR", message: "متن تیکت بیش از حد طولانی است" },
         { status: 400 }
       );
     }
-    if (!description || description.length < 10) {
-      return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "شرح مشکل باید حداقل ۱۰ کاراکتر باشد" },
-        { status: 400 }
-      );
-    }
+    const parsed = raw ? JSON.parse(raw) : {};
+    body = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return NextResponse.json(
+      { error: "VALIDATION_ERROR", message: "اطلاعات تیکت معتبر نیست" },
+      { status: 400 }
+    );
+  }
 
-    const category = String(body.category ?? "other").trim().slice(0, 50);
-    const priority = String(body.priority ?? "normal").trim().slice(0, 20);
-    const relatedRequestId = body.relatedRequestId ? String(body.relatedRequestId) : null;
+  // Same validator the browser uses → the form can never submit something the
+  // API silently rewrites (this is what hid the broken category picker).
+  const validated = validateTicketDraft({
+    subject: body.subject,
+    description: body.description,
+    category: body.category,
+    priority: body.priority,
+    relatedRequestId: body.relatedRequestId,
+  });
 
+  if (!validated.ok) {
+    return NextResponse.json(
+      {
+        error: "VALIDATION_ERROR",
+        message: Object.values(validated.errors)[0] ?? "اطلاعات تیکت معتبر نیست",
+        details: validated.errors,
+      },
+      { status: 400 }
+    );
+  }
+
+  const draft = validated.draft;
+
+  try {
     // ── Dispute promotion: ticket (support desk) + arbitration case (escrow hold) ──
-    if (category === "dispute") {
-      if (!relatedRequestId) {
-        return NextResponse.json(
-          { error: "VALIDATION_ERROR", message: "برای ثبت اختلاف، شناسه سفارش الزامی است" },
-          { status: 400 }
-        );
-      }
-      const permission = await canFileDispute(relatedRequestId, auth.callerUser);
+    if (draft.category === "dispute" && draft.relatedRequestId) {
+      const permission = await canFileDispute(draft.relatedRequestId, auth.callerUser);
       if (!permission.ok) {
         return NextResponse.json(
           { error: "FORBIDDEN", message: permission.message },
@@ -204,44 +199,49 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const now = new Date();
     const created = await db.transaction(async (tx) => {
       const [ticket] = await tx
         .insert(tickets)
         .values({
           userId: auth.callerUser.user.id,
-          subject,
-          description,
+          subject: draft.subject,
+          description: draft.description,
           status: "open",
-          priority,
-          category: category || "other",
-          relatedRequestId,
+          priority: draft.priority,
+          category: draft.category,
+          team: draft.team,
+          relatedRequestId: draft.relatedRequestId,
+          slaDueAt: slaDueAt(draft.priority, now),
+          lastMessageAt: now,
+          lastCustomerMessageAt: now,
         })
         .returning();
 
       let disputeId: string | null = null;
-      if (category === "dispute" && relatedRequestId) {
+      if (draft.category === "dispute" && draft.relatedRequestId) {
         // One open case per request — a second filing becomes a ticket only.
         const [existing] = await tx
           .select({ id: disputes.id })
           .from(disputes)
           .where(
             and(
-              eq(disputes.requestId, relatedRequestId),
+              eq(disputes.requestId, draft.relatedRequestId),
               inArray(disputes.status, OPEN_DISPUTE_STATUSES)
             )
           )
           .limit(1);
         if (!existing) {
-          const transactionId = await findPaidTransaction(tx, relatedRequestId);
+          const transactionId = await findPaidTransaction(tx, draft.relatedRequestId);
           const [dispute] = await tx
             .insert(disputes)
             .values({
-              requestId: relatedRequestId,
+              requestId: draft.relatedRequestId,
               transactionId,
               filedById: auth.callerUser.user.id,
               filedByRole: String(auth.callerUser.user.role).slice(0, 20),
-              reason: subject.slice(0, 200),
-              description,
+              reason: draft.subject.slice(0, 200),
+              description: draft.description,
               evidence: [],
               status: "opened",
             })
@@ -252,12 +252,42 @@ export async function POST(req: NextRequest) {
       return { ticket, disputeId };
     });
 
+    // History: the creation record is the first row of the ticket's own
+    // timeline, and the only one that is always public (the customer sees it
+    // immediately on `/support/[id]`, even before any agent replies).
+    await recordTicketEvent({
+      ticketId: created.ticket.id,
+      actorId: auth.callerUser.user.id,
+      actorRole: String(auth.callerUser.user.role),
+      type: "created",
+      toValue: draft.category,
+      visibility: "public",
+      note: created.disputeId ? "پرونده داوری مرتبط نیز ایجاد شد" : null,
+    });
+
+    // Hand the ticket to the least-loaded agent. A failure here must never lose
+    // the ticket: it stays in the shared queue and the desk picks it up.
+    const assignment = await autoAssignTicket({
+      ticketId: created.ticket.id,
+      priority: created.ticket.priority,
+      team: created.ticket.team,
+    }).catch((err) => {
+      console.error("[tickets] auto-assign failed:", err instanceof Error ? err.message : err);
+      return { assigned: false, agentId: null, agentName: null, reason: "no_agent" as const };
+    });
+
     await logActivity({
       userId: auth.callerUser.user.id,
       action: "ticket_created",
       entityType: "ticket",
       entityId: created.ticket.id,
-      metadata: { subject, category },
+      metadata: {
+        subject: draft.subject,
+        category: draft.category,
+        priority: draft.priority,
+        team: draft.team,
+        assignedTo: assignment.agentId,
+      },
     });
     if (created.disputeId) {
       await logActivity({
@@ -265,32 +295,39 @@ export async function POST(req: NextRequest) {
         action: "dispute_opened",
         entityType: "dispute",
         entityId: created.disputeId,
-        metadata: { subject, requestId: relatedRequestId },
+        metadata: { subject: draft.subject, requestId: draft.relatedRequestId },
       });
     }
 
-    return NextResponse.json({
-      success: true,
-      message:
-        category === "dispute"
-          ? "شکایت شما ثبت و پرونده به شورای داوری کاریکسو ارجاع شد"
-          : "تیکت شما ثبت شد. تیم پشتیبانی بررسی می‌کند.",
-      data: {
-        id: created.ticket.id,
-        subject: created.ticket.subject,
-        description: created.ticket.description,
-        status: created.ticket.status,
-        priority: created.ticket.priority,
-        category: created.ticket.category,
-        relatedRequestId: created.ticket.relatedRequestId,
-        disputeId: created.disputeId,
-        createdAt: created.ticket.createdAt.toISOString(),
-      },
-    });
-  } catch {
     return NextResponse.json(
-      { error: "VALIDATION_ERROR", message: "اطلاعات تیکت معتبر نیست" },
-      { status: 400 }
+      {
+        success: true,
+        message:
+          draft.category === "dispute"
+            ? "شکایت شما ثبت و پرونده به شورای داوری کاریکسو ارجاع شد"
+            : assignment.assigned
+              ? "تیکت شما ثبت شد و به کارشناس پشتیبانی ارجاع شد"
+              : "تیکت شما ثبت شد و در صف پشتیبانی قرار گرفت",
+        data: {
+          id: created.ticket.id,
+          subject: created.ticket.subject,
+          status: created.ticket.status,
+          priority: created.ticket.priority,
+          category: created.ticket.category,
+          team: created.ticket.team,
+          slaDueAt: created.ticket.slaDueAt?.toISOString() ?? null,
+          assignedAgent: assignment.agentName,
+          disputeId: created.disputeId,
+          createdAt: created.ticket.createdAt.toISOString(),
+        },
+      },
+      { status: 201, headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err) {
+    console.error("[tickets] create failed:", err instanceof Error ? err.message : err);
+    return NextResponse.json(
+      { error: "SERVER_ERROR", message: "ثبت تیکت ناموفق بود؛ لطفا دوباره تلاش کنید" },
+      { status: 500 }
     );
   }
 }

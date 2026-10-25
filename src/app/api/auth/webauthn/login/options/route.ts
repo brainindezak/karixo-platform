@@ -3,6 +3,7 @@ import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import {
   createWebAuthnChallenge,
+  isPasskeyLoginEnabled,
   webAuthnChallengeBytes,
   WEB_AUTHN_CHALLENGE_TTL_MS,
 } from "@/services/webauthn/webauthn-service";
@@ -25,6 +26,20 @@ import {
 // this flow and therefore never reaches this endpoint.
 
 export async function POST(req: NextRequest) {
+  // Organizational login is username + password. A passkey can only start a
+  // session when the deployment opts in explicitly; by default this endpoint
+  // is a closed door rather than a password bypass.
+  if (!isPasskeyLoginEnabled()) {
+    return NextResponse.json(
+      {
+        error: "PASSWORD_LOGIN_REQUIRED",
+        message: "ورود کارکنان فقط با نام کاربری و رمز عبور سازمانی انجام می‌شود",
+        loginPath: "/admin/login",
+      },
+      { status: 403 }
+    );
+  }
+
   const body = await req.json().catch(() => ({}));
   const rawEntry = (body as { entry?: unknown }).entry;
   const entry: AuthEntryKey = isAuthEntryKey(rawEntry) ? rawEntry : "public";

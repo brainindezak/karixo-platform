@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 // Organizational entry — never indexed, never treated as a public page.
 export const metadata: Metadata = {
   title: { absolute: "ورود ناظران | کاریکسو" },
-  description: "ورودی اختصاصی تیم نظارت کاریکسو — بازبینی محتوا، گزارش‌ها و رسیدگی به تخلفات",
+  description: "ورودی اختصاصی تیم نظارت کاریکسو — ورود با نام کاربری و رمز عبور سازمانی",
   robots: {
     index: false,
     follow: false,

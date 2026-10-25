@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Save, Settings, DollarSign, Shield, ToggleLeft, Package, Sparkles } from "lucide-react";
+import { ArrowRight, Save, Settings, DollarSign, Shield, ToggleLeft, Package } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Tabs } from "@/components/ui/Tabs";

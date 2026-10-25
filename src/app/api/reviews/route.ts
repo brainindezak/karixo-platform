@@ -11,6 +11,7 @@ import {
 import { getCaller } from "../_lib/session";
 import { notificationService } from "@/services/notification/notification-service";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
+import { parsePage } from "../_lib/pagination";
 
 // Second join onto users for the reviewed specialist's display name.
 const specialistUsers = alias(users, "specialist_users");
@@ -55,8 +56,10 @@ async function serializeReviews(rows: Array<{
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const specialistId = url.searchParams.get("specialistId");
+  const page = parsePage(url.searchParams.get("page"));
 
-  const conditions = [];
+  // Public reads expose only non-reported reviews and are always bounded.
+  const conditions = [eq(reviews.isReported, false)];
   if (specialistId) conditions.push(eq(reviews.specialistId, specialistId));
 
   const rows = await db
@@ -71,10 +74,12 @@ export async function GET(req: NextRequest) {
     .leftJoin(specialistProfiles, eq(reviews.specialistId, specialistProfiles.id))
     .leftJoin(specialistUsers, eq(specialistProfiles.userId, specialistUsers.id))
     .leftJoin(users, eq(reviews.reviewerId, users.id))
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
-    .orderBy(desc(reviews.createdAt));
+    .where(and(...conditions))
+    .orderBy(desc(reviews.createdAt))
+    .limit(50)
+    .offset((page - 1) * 50);
 
-  return NextResponse.json({ success: true, data: await serializeReviews(rows) });
+  return NextResponse.json({ success: true, data: await serializeReviews(rows) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(req: NextRequest) {

@@ -182,18 +182,3 @@ export function makeGlowTexture(): THREE.Texture {
   tex.needsUpdate = true;
   return tex;
 }
-
-/** Lightweight WebGL capability probe (SSR-safe). */
-export function hasWebGL(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    const c = document.createElement("canvas");
-    return !!(
-      c.getContext("webgl2") ||
-      c.getContext("webgl") ||
-      c.getContext("experimental-webgl")
-    );
-  } catch {
-    return false;
-  }
-}

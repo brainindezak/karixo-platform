@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { ArrowRight, BarChart3, TrendingUp, Percent, Wallet, Sparkles } from "lucide-react";
+import { ArrowRight, BarChart3, TrendingUp, Percent, Wallet } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { formatToman } from "@/core/utils/jalali";
@@ -26,7 +26,7 @@ interface Analytics {
   requestsByCategory: CategorySlice[];
   funnel: FunnelStep[];
   kpis: {
-    registrationRate: number;
+    registrationRate: number | null;
     offerConversion: number;
     paymentSuccess: number;
     avgTicketSize: number;
@@ -61,7 +61,10 @@ function BarChart({ data }: { data: RevenuePoint[] }) {
 }
 
 function DonutChart({ data }: { data: CategorySlice[] }) {
-  const total = data.reduce((s, d) => s + d.value, 0) || 1;
+  const total = data.reduce((s, d) => s + d.value, 0);
+  if (data.length === 0 || total === 0) {
+    return <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-6 text-center text-xs text-zinc-500">هنوز درخواستی برای دسته‌بندی ثبت نشده است.</div>;
+  }
   const radius = 60;
   const circumference = 2 * Math.PI * radius;
 
@@ -113,27 +116,20 @@ function DonutChart({ data }: { data: CategorySlice[] }) {
 }
 
 function FunnelChart({ data }: { data: FunnelStep[] }) {
-  const max = data[0]?.value || 1;
+  const max = Math.max(1, ...data.map((step) => step.value));
   return (
     <div className="space-y-2.5">
-      {data.map((step, index) => {
-        const width = (step.value / max) * 100;
-        const prev = index > 0 ? data[index - 1].value : step.value;
-        const conversion = index === 0 ? 100 : (step.value / prev) * 100;
+      {data.map((step) => {
+        const width = Math.min(100, (step.value / max) * 100);
         return (
           <div key={step.label}>
-            <div className="flex items-center justify-between text-xs mb-1">
-              <span className="text-zinc-300 font-medium">{step.label}</span>
-              <span className="text-zinc-400">
-                {step.value.toLocaleString("fa-IR")}
-                {index > 0 && (
-                  <span className="text-emerald-400 font-bold mr-2">({conversion.toFixed(0)}٪)</span>
-                )}
-              </span>
+            <div className="mb-1 flex items-center justify-between text-xs">
+              <span className="font-medium text-zinc-300">{step.label}</span>
+              <span className="text-zinc-400">{step.value.toLocaleString("fa-IR")}</span>
             </div>
-            <div className="h-6 bg-zinc-950 rounded-lg overflow-hidden border border-zinc-800" dir="rtl">
+            <div className="h-6 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950" dir="rtl">
               <div
-                className="h-full bg-gradient-to-l from-blue-600 to-cyan-400 rounded-lg transition-all"
+                className="h-full rounded-lg bg-gradient-to-l from-blue-600 to-cyan-400 transition-all"
                 style={{ width: `${width}%` }}
               />
             </div>
@@ -147,13 +143,17 @@ function FunnelChart({ data }: { data: FunnelStep[] }) {
 export default function AdminAnalyticsPage() {
   const [data, setData] = useState<Analytics | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/admin/analytics")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) setData(d.data);
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error("ANALYTICS_UNAVAILABLE");
+        return result;
       })
+      .then((result) => setData(result.data as Analytics))
+      .catch(() => setError("گزارش‌های تحلیلی بارگذاری نشدند. اتصال را بررسی و دوباره تلاش کنید."))
       .finally(() => setLoading(false));
   }, []);
 
@@ -165,13 +165,22 @@ export default function AdminAnalyticsPage() {
     );
   }
 
-  if (!data) return null;
+  if (!data) {
+    return (
+      <div className="mx-auto flex min-h-[60vh] max-w-3xl flex-col items-center justify-center gap-4 px-6 text-center text-white">
+        <p className="text-sm text-zinc-300">{error ?? "گزارش تحلیلی در دسترس نیست."}</p>
+        <button type="button" onClick={() => window.location.reload()} className="rounded-xl border border-zinc-700 px-4 py-2 text-xs font-bold hover:bg-zinc-900">
+          تلاش دوباره
+        </button>
+      </div>
+    );
+  }
 
   const kpiCards = [
-    { label: "نرخ تکمیل ثبت‌نام", value: `${data.kpis.registrationRate}٪`, icon: <Percent size={18} />, color: "text-blue-400" },
-    { label: "نرخ تبدیل پیشنهاد به پروژه", value: `${data.kpis.offerConversion}٪`, icon: <TrendingUp size={18} />, color: "text-emerald-400" },
-    { label: "موفقیت پرداخت درگاه", value: `${data.kpis.paymentSuccess}٪`, icon: <Wallet size={18} />, color: "text-amber-400" },
-    { label: "گردش ماهانه پلتفرم", value: `${(data.kpis.monthlyRevenue / 1000000).toFixed(0)}M تومان`, icon: <BarChart3 size={18} />, color: "text-emerald-400" },
+    { label: "نرخ تبدیل درخواست به پذیرش پیشنهاد", value: `${data.kpis.offerConversion}٪`, icon: <TrendingUp size={18} />, color: "text-emerald-400" },
+    { label: "موفقیت تلاش‌های پرداخت", value: `${data.kpis.paymentSuccess}٪`, icon: <Wallet size={18} />, color: "text-amber-400" },
+    { label: "گردش پرداخت ۳۰ روز اخیر", value: `${(data.kpis.monthlyRevenue / 1000000).toFixed(0)}M تومان`, icon: <BarChart3 size={18} />, color: "text-emerald-400" },
+    { label: "نرخ تکمیل ثبت‌نام", value: data.kpis.registrationRate == null ? "—" : `${data.kpis.registrationRate}٪`, hint: "دادهٔ بازدید/نشست برای محاسبه ذخیره نمی‌شود", icon: <Percent size={18} />, color: "text-blue-400" },
   ];
 
   return (
@@ -197,7 +206,8 @@ export default function AdminAnalyticsPage() {
             <div key={kpi.label} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 card-lift">
               <div className={`${kpi.color} mb-2`}>{kpi.icon}</div>
               <div className="text-2xl font-black text-white">{kpi.value}</div>
-              <div className="text-xs text-zinc-400 mt-1">{kpi.label}</div>
+              <div className="mt-1 text-xs text-zinc-400">{kpi.label}</div>
+              {"hint" in kpi && <div className="mt-1 text-[10px] leading-5 text-zinc-500">{kpi.hint}</div>}
             </div>
           ))}
         </div>
@@ -206,7 +216,7 @@ export default function AdminAnalyticsPage() {
           {/* Revenue bar chart */}
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
             <div className="flex items-center justify-between mb-5">
-              <h3 className="font-bold text-sm text-white">روند درآمد روزانه</h3>
+              <h3 className="font-bold text-sm text-white">مبلغ پرداخت ثبت‌شده روزانه (ناخالص)</h3>
               <Badge variant="success" size="sm">{formatToman(data.revenueByDay.reduce((s, d) => s + d.value, 0))}</Badge>
             </div>
             <BarChart data={data.revenueByDay} />
@@ -222,8 +232,8 @@ export default function AdminAnalyticsPage() {
         {/* Conversion funnel */}
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div className="flex items-center justify-between mb-5">
-            <h3 className="font-bold text-sm text-white">قیف تبدیل کاربر (Conversion Funnel)</h3>
-            <span className="text-xs text-zinc-400">از ورود و ثبت سفارش تا تسویه نهایی</span>
+            <h3 className="font-bold text-sm text-white">تعداد تجمیعی در هر مرحله</h3>
+            <span className="text-xs text-zinc-400">این شمارش‌ها cohort مشترک نیستند؛ بازدید و نرخ تبدیل تخمینی نمایش داده نمی‌شود</span>
           </div>
           <FunnelChart data={data.funnel} />
         </div>

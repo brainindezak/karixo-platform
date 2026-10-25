@@ -869,7 +869,7 @@ export const CATEGORIES: Category[] = [
     slug: "beauty",
     name: "زیبایی و آرایش",
     nameEn: "Beauty & Grooming",
-    icon: "✨",
+    icon: "💄",
     keywords: ["آرایشگاه", "سالن زیبایی", "زیبایی"],
     subcategories: [
       {

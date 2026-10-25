@@ -5,9 +5,10 @@ import { refunds, escrows, payments, specialistProfiles } from "@/db/schema";
 import { requireStaffAccess } from "../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../_lib/step-up";
 import { walletService } from "@/services/wallet/wallet-service";
+import { paymentGatewayService } from "@/services/payment/payment-service";
 import { createNotification } from "../../../_lib/notify";
 import { logActivity } from "../../../_lib/activity";
-import { writeFinancialAudit } from "@/services/finance/ledger-service";
+import { postLedgerEntry, writeFinancialAudit } from "@/services/finance/ledger-service";
 import { isUuid } from "@/core/validation/identifiers";
 import { toMinorAllowZero } from "@/core/finance/money";
 import { refundWouldExceedPaid } from "@/core/finance/refundBounds";
@@ -52,6 +53,98 @@ export async function POST(
       );
     }
 
+    let providerReference: string | null = null;
+
+    if (action === "complete") {
+      // Claim the refund and freeze the escrow before touching a provider. If a
+      // provider call times out, the row remains processing for reconciliation
+      // and cannot be blindly submitted a second time.
+      const claim = await db.transaction(async (tx) => {
+        const [refund] = await tx.select().from(refunds).where(eq(refunds.id, id)).for("update").limit(1);
+        if (!refund) return { kind: "not_found" as const };
+        if (refund.status !== "approved") return { kind: "state_conflict" as const };
+
+        const [escrow] = await tx.select().from(escrows).where(eq(escrows.requestId, refund.requestId)).for("update").limit(1);
+        if (!escrow || ["settled", "refunded", "refund_processing", "disputed", "cancelled"].includes(escrow.status)) {
+          return { kind: "escrow_not_refundable" as const };
+        }
+        const [payment] = refund.paymentId
+          ? await tx.select().from(payments).where(eq(payments.id, refund.paymentId)).for("update").limit(1)
+          : [undefined];
+        if (!payment?.gatewayRef) return { kind: "provider_reference_missing" as const };
+
+        const prior = await tx.select({ amount: refunds.amount, status: refunds.status, id: refunds.id })
+          .from(refunds).where(eq(refunds.requestId, refund.requestId));
+        const already = prior.filter((r) => r.status === "completed" && r.id !== refund.id)
+          .reduce((sum, r) => sum + Number(r.amount), 0);
+        const paidAmount = Number(payment.amount) + Number(payment.customerFeeAmount ?? 0);
+        const paidMinor = toMinorAllowZero(paidAmount);
+        const alreadyMinor = toMinorAllowZero(already);
+        const refundMinor = toMinorAllowZero(Number(refund.amount));
+        if (refundWouldExceedPaid(paidMinor, alreadyMinor, refundMinor)) return { kind: "refund_exceeds" as const };
+        // Partial allocations across specialist payable, platform fees and
+        // customer fees are a commercial policy decision. Refuse them until an
+        // approved allocation policy exists; never refund full internal funds
+        // for a smaller provider refund.
+        if (alreadyMinor > 0n || refundMinor !== paidMinor) return { kind: "partial_refund_unsupported" as const };
+
+        await tx.update(refunds).set({ status: "processing", updatedAt: new Date() }).where(eq(refunds.id, refund.id));
+        await tx.update(escrows).set({ status: "refund_processing", updatedAt: new Date() }).where(eq(escrows.id, escrow.id));
+        await tx.update(payments).set({ status: "refund_processing", updatedAt: new Date() }).where(eq(payments.id, payment.id));
+        return { kind: "claimed" as const, refund, escrow, payment };
+      });
+
+      if (claim.kind !== "claimed") {
+        const status = claim.kind === "not_found" ? 404 : claim.kind === "state_conflict" ? 409 : 409;
+        const error = claim.kind === "not_found" ? "NOT_FOUND"
+          : claim.kind === "state_conflict" ? "STATE_CONFLICT"
+          : claim.kind === "refund_exceeds" ? "REFUND_EXCEEDS_PAID"
+          : claim.kind === "partial_refund_unsupported" ? "PARTIAL_REFUND_UNSUPPORTED"
+          : claim.kind === "provider_reference_missing" ? "PROVIDER_REFERENCE_MISSING"
+          : "ESCROW_NOT_REFUNDABLE";
+        const message = claim.kind === "partial_refund_unsupported"
+          ? "بازپرداخت جزئی تا زمان تصویب نحوه تخصیص کارمزد و سهم متخصص پشتیبانی نمی‌شود"
+          : "استرداد آماده ارسال به درگاه نیست؛ وضعیت و ارجاع پرداخت را بررسی کنید";
+        return NextResponse.json({ error, message }, { status });
+      }
+
+      const providerResult = await paymentGatewayService.refundPayment({
+        gatewayRef: claim.payment.gatewayRef!,
+        amount: Number(claim.refund.amount),
+        idempotencyKey: claim.refund.id,
+      }, claim.payment.provider && claim.payment.provider !== "gateway" ? claim.payment.provider : undefined);
+
+      if (!providerResult.success) {
+        // A deterministic rejection can be retried after review. Timeouts and
+        // network errors remain processing because the provider outcome is
+        // uncertain and must not be double-submitted.
+        const definitive = providerResult.errorCode === "refund_failed" || providerResult.errorCode === "invalid_request";
+        if (definitive) {
+          await db.transaction(async (tx) => {
+            await tx.update(refunds).set({ status: "failed", updatedAt: new Date() }).where(eq(refunds.id, claim.refund.id));
+            await tx.update(escrows).set({ status: claim.escrow.status, updatedAt: new Date() }).where(eq(escrows.id, claim.escrow.id));
+            await tx.update(payments).set({ status: "paid", updatedAt: new Date() }).where(eq(payments.id, claim.payment.id));
+          });
+        }
+        await writeFinancialAudit({
+          actorId: staff.ctx.user.id,
+          actorRole: staff.ctx.user.role,
+          action: definitive ? "refund_provider_rejected" : "refund_provider_uncertain",
+          entityType: "refund",
+          entityId: claim.refund.id,
+          amountMinor: toMinorAllowZero(Number(claim.refund.amount)),
+          currency: claim.refund.currency ?? claim.payment.currency ?? "TOMAN",
+          reason: providerResult.errorCode ?? "REFUND_UNCONFIRMED",
+          metadata: { paymentId: claim.payment.id, provider: claim.payment.provider, idempotencyKey: claim.refund.id },
+        });
+        return NextResponse.json({
+          error: providerResult.errorCode ?? "REFUND_UNCONFIRMED",
+          message: providerResult.message || "استرداد از سمت درگاه تایید نشد؛ وضعیت مالی تغییر نکرده است",
+        }, { status: 502 });
+      }
+      providerReference = providerResult.providerReference ?? null;
+    }
+
     const result = await db.transaction(async (tx) => {
       const [refund] = await tx
         .select()
@@ -64,7 +157,9 @@ export async function POST(
       const now = new Date();
 
       if (action === "complete") {
-        if (refund.status !== "approved") {
+        // The row was atomically claimed as processing before the provider call.
+        // Only this in-flight attempt may now complete the money movement.
+        if (refund.status !== "processing") {
           return { kind: "state_conflict" as const };
         }
 
@@ -92,7 +187,9 @@ export async function POST(
         const [paid] = refund.paymentId
           ? await tx.select().from(payments).where(eq(payments.id, refund.paymentId)).limit(1)
           : [undefined];
-        const paidAmount = paid?.amount ?? escrow.amount;
+        const paidAmount = paid
+          ? Number(paid.amount) + Number(paid.customerFeeAmount ?? 0)
+          : escrow.amount;
         const prior = await tx
           .select({ amount: refunds.amount, status: refunds.status, id: refunds.id })
           .from(refunds)
@@ -114,9 +211,29 @@ export async function POST(
         const wallet = await walletService.refund(
           profile.userId,
           Number(escrow.settlementAmount),
-          tx as never
+          tx as never,
+          refund.id
         );
         if (!wallet) return { kind: "wallet_error" as const };
+
+        // Reverse the recorded platform fee as well as the specialist payable.
+        // Both entries carry the refund id so reconciliation can trace them.
+        const platformFeeMinor = toMinorAllowZero(Number(paid?.platformFeeAmount ?? paid?.commissionAmount ?? 0));
+        if (platformFeeMinor > 0n) {
+          await postLedgerEntry(tx as never, {
+            requestId: refund.requestId,
+            paymentId: refund.paymentId,
+            refundId: refund.id,
+            actorId: refund.customerId,
+            entryType: "refund_completed",
+            amountMinor: platformFeeMinor,
+            currency: paid?.currency ?? "TOMAN",
+            direction: "debit",
+            account: "platform_revenue",
+            reference: refund.id,
+            status: "posted",
+          });
+        }
 
         await tx
           .update(escrows)
@@ -136,6 +253,7 @@ export async function POST(
             reviewNote,
             reviewedAt: now,
             completedAt: now,
+            providerReference,
             updatedAt: now,
           })
           .where(eq(refunds.id, refund.id));

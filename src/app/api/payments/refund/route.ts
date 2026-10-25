@@ -109,7 +109,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const amount = Number(payment.amount);
+    // The customer refund cap is the captured payable, including any customer fee.
+    const amount = Number(payment.amount) + Number(payment.customerFeeAmount ?? 0);
     const completedRows = await db
       .select({ amount: refunds.amount, status: refunds.status })
       .from(refunds)
