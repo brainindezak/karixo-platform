@@ -71,6 +71,13 @@ const suites = [
   { name: "67. Public Profile Privacy (published-only access / least-privilege select / bounded reviews)", file: "src/tests/public-profile-privacy.test.ts" },
   { name: "68. Public Specialist Search Isolation (verified-only API / no internal user IDs / admin boundary)", file: "src/tests/public-specialists-search.test.ts" },
   { name: "69. Admin User Data Access (least-privilege columns / role mutation boundary / PII admin scope)", file: "src/tests/admin-data-access.test.ts" }
+,
+  { name: "70. KIV Architecture (fail-closed state machine / human-only decisions / explicit consent / safe pending migration)", file: "src/tests/kiv-architecture.test.ts" },
+  { name: "71. KIV Model Supply Chain (offline-only local artifacts / approved license / path containment / pinned SHA-256)", file: "src/tests/kiv-model-artifact.test.ts" },
+  { name: "72. KIV Encrypted Artifact Storage (AES-256-GCM / key rotation / serverless fail-closed / retention deletion)", file: "src/tests/kiv-storage.test.ts" },
+  { name: "73. KIV Bounded Multipart Upload (stream limits / allowlisted fields / no pre-buffering)", file: "src/tests/kiv-multipart.test.ts" },
+  { name: "74. KIV One-Time Migration Runner (checksum / ledger / interruption detection / fail-closed replay guard)", file: "src/tests/kiv-migration-runner.test.ts" },
+  { name: "75. KIV Security Boundary (storage / access scope / logs / telemetry / external services)", file: "src/tests/kiv-security-boundary.test.ts" },
 ];
 
 console.log("\n=======================================================");

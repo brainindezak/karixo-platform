@@ -1,15 +1,32 @@
 // ─── KARIXO OBSERVABILITY PII SCRUB (P5) ─────────────────────────────────
 // Sentry payloads must never carry personal data: phones, emails and IPs are
 // personal data under Iranian privacy expectations and GDPR-style care. Every
-// event that leaves the app passes through `scrubEvent` (wired as the Sentry
-// `beforeSend` hook) AND every value logged by loggerService is scrubbed at
-// ingest. `sendDefaultPii` stays false so the SDK does not attach device/ip
-// by default either.
+// non-KIV event that leaves the app passes through `scrubEvent` (wired as the
+// Sentry `beforeSend` hook); every value logged by loggerService is scrubbed
+// at ingest. KIV API events are dropped rather than exported.
 //
 // The scrubber is pure and dependency-light so it can run in any runtime
 // (server, edge, client) and be unit-tested without a database.
 
 import { maskMobile } from "@/services/otp/otp-phone";
+
+/** Sentry v11 defaults to collecting request/database/AI data; opt out explicitly. */
+export function restrictiveSentryDataCollection() {
+  return {
+    userInfo: false,
+    cookies: false,
+    httpHeaders: false,
+    httpBodies: [],
+    urlQueryParams: false,
+    graphQL: { document: false, variables: false },
+    genAI: { inputs: false, outputs: false },
+    mcp: { inputs: false, outputs: false },
+    databaseQueryData: false,
+    queues: false,
+    stackFrameVariables: false,
+    frameContextLines: 0,
+  };
+}
 
 /** Iranian mobile in any common form (with/without +98 / 0098 / leading 0). */
 const PHONE_RE =
@@ -50,13 +67,43 @@ export function scrubValue(value: unknown): unknown {
   return value;
 }
 
+const KIV_API_PATH = /(?:^|\/)api\/specialists\/me\/identity-cases(?:\/|$)/i;
+
+function isKivApiPath(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  if (KIV_API_PATH.test(value)) return true;
+  try {
+    return KIV_API_PATH.test(new URL(value, "https://karixo.invalid").pathname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * KIV route failures are not sent to Sentry at all. Generic PII scrubbing is
+ * not an adequate boundary for identity-document/biometric data, so KIV API
+ * telemetry is dropped rather than transformed and exported.
+ */
+export function shouldDropKivEvent(event: unknown): boolean {
+  if (typeof event !== "object" || event === null) return false;
+  const value = event as Record<string, unknown>;
+  const request = value.request as Record<string, unknown> | undefined;
+  const contexts = value.contexts as Record<string, unknown> | undefined;
+  const contextRequest = contexts?.request as Record<string, unknown> | undefined;
+  const tags = value.tags as Record<string, unknown> | undefined;
+  return [
+    request?.url,
+    contextRequest?.url,
+    value.transaction,
+    tags?.["http.route"],
+    tags?.transaction,
+  ].some(isKivApiPath);
+}
+
 /**
  * Sentry `beforeSend` hook: scrubs every PII-bearing part of a captured
- * event. Works on the plain-JSON Sentry event shape without depending on SDK
- * internals. Mutates and returns the SAME event (never drops it —
- * observability is out-of-band, but PII removal is mandatory). Generic so it
- * satisfies Sentry's `ErrorEvent` typing at the call site without coupling
- * this module to the SDK.
+ * non-KIV event. Works on the plain-JSON Sentry event shape without depending
+ * on SDK internals. Mutates and returns the same event.
  */
 export function scrubEvent<T extends object>(event: T): T {
   const e = event as unknown as Record<string, unknown>;

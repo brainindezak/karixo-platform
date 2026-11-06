@@ -1,12 +1,12 @@
 // ─── SENTRY SERVER CONFIG (P5 — errors only) ─────────────────────────────
-// Server/route-handler runtime. Errors-only: no tracing spans, no session
-// replay. PII scrub is mandatory (`scrubEvent` beforeSend) and the SDK never
-// sends default PII. If SENTRY_DSN is absent (dev, or DSN not yet configured)
-// the SDK is not initialized — `captureException` calls then no-op and the
-// app is completely unaffected (observability is out-of-band).
+// Server/route-handler runtime. Errors-only: no tracing spans or session
+// replay. Non-KIV events pass through the mandatory scrubEvent beforeSend hook;
+// KIV API events are dropped entirely because generic PII scrubbing is not a
+// sufficient biometric-data boundary. If SENTRY_DSN is absent, the SDK is not
+// initialized and captureException calls no-op.
 
 import * as Sentry from "@sentry/nextjs";
-import { scrubEvent } from "@/core/observability/scrub";
+import { restrictiveSentryDataCollection, scrubEvent, shouldDropKivEvent } from "@/core/observability/scrub";
 
 if (process.env.SENTRY_DSN) {
   Sentry.init({
@@ -17,7 +17,7 @@ if (process.env.SENTRY_DSN) {
     // Errors only (per approved P5 scope): tracing stays off until explicitly
     // enabled after staging validation.
     tracesSampleRate: 0,
-    sendDefaultPii: false,
-    beforeSend: (event) => scrubEvent(event),
+    dataCollection: restrictiveSentryDataCollection(),
+    beforeSend: (event) => shouldDropKivEvent(event) ? null : scrubEvent(event),
   });
 }

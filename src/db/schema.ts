@@ -1025,6 +1025,7 @@ export const settlements = pgTable("settlements", {
     index("idx_settlements_transaction_id").on(table.transactionId),
     uniqueIndex("idx_settlements_transaction_id_unique").on(table.transactionId),
     index("idx_settlements_contract_id").on(table.contractId),
+    index("idx_settlements_approved_by").on(table.approvedBy),
   ]
 );
 

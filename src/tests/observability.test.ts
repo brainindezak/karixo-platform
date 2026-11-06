@@ -16,6 +16,8 @@ import {
   scrubString,
   scrubValue,
   scrubEvent,
+  shouldDropKivEvent,
+  restrictiveSentryDataCollection,
 } from "@/core/observability/scrub";
 import { loggerService } from "@/core/services/loggerService";
 import { ErrorHandler } from "@/core/utils/errorHandler";
@@ -104,7 +106,15 @@ function main() {
       !e.contexts.request.headers["x-forwarded-for"].includes("10.0.0.9")
     );
   })());
-  check("scrubEvent never drops the event", (event as any).event_id === "abc");
+  check("scrubEvent never drops a non-KIV event", (event as any).event_id === "abc");
+  check("Sentry drops KIV request events instead of exporting biometric-context errors", shouldDropKivEvent({ request: { url: "https://karixo.ir/api/specialists/me/identity-cases/00000000-0000-4000-8000-000000000001/artifacts" } }));
+  check("Sentry drops KIV transaction names even without a request object", shouldDropKivEvent({ transaction: "POST /api/specialists/me/identity-cases" }));
+  check("Sentry drops KIV route tags", shouldDropKivEvent({ tags: { "http.route": "/api/specialists/me/identity-cases/[caseId]" } }));
+  check("Sentry does not suppress unrelated routes", !shouldDropKivEvent({ request: { url: "https://karixo.ir/api/payments" } }));
+  const collection = restrictiveSentryDataCollection();
+  check("Sentry v11 automatic user/cookie/header/body/query collection is explicitly disabled", !collection.userInfo && collection.cookies === false && collection.httpHeaders === false && collection.httpBodies.length === 0 && collection.urlQueryParams === false);
+  check("Sentry v11 database/AI/queue/GraphQL/MCP payload collection is disabled", !collection.databaseQueryData && !collection.queues && !collection.genAI.inputs && !collection.genAI.outputs && !collection.mcp.inputs && !collection.mcp.outputs && !collection.graphQL.document && !collection.graphQL.variables);
+  check("Sentry v11 stack variables and source context are disabled", collection.stackFrameVariables === false && collection.frameContextLines === 0);
 
   // ── 4. loggerService: scrub at ingest + dead sink removed ───────────────
   loggerService.clearLogs();
