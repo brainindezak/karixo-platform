@@ -1,44 +1,28 @@
-"use client";
+const MARKETPLACE_POINTS = [
+  "بازار خدمات کاریکسو",
+  "پروفایل متخصصان احراز هویت‌شده",
+  "صلاحیت هر خدمت جداگانه بررسی می‌شود",
+  "وضعیت مالی قابل پیگیری",
+  "ثبت درخواست و دریافت پیشنهاد",
+] as const;
 
-import React from "react";
-import { motion } from "framer-motion";
-
-const MARQUEE_ITEMS = [
-  "کاریکسو",
-  "بازار آنلاین خدمات ایران",
-  "پرداخت، قرارداد و تسویه شفاف",
-  "بیش از ۱۰۰۰+ متخصص احراز هویت شده",
-  "بازگشت وجه طبق سیاست قرارداد",
-  "پوشش ۳۱ استان کشور",
-  "ثبت رایگان پروژه‌ها",
-  "ارتباط مستقیم و بدون واسطه",
-];
-
+/** A lightweight, non-animated strip; avoids continuous motion and unsupported reach claims. */
 export function LandoMarquee() {
   return (
-    <div className="relative w-full min-w-0 max-w-full overflow-hidden bg-zinc-950 border-y border-zinc-800/80 py-4 select-none font-sans">
-      <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-blue-500/40 to-transparent" />
-      <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-blue-500/40 to-transparent" />
-
-      <motion.div
-        className="flex whitespace-nowrap gap-8 items-center"
-        animate={{ x: ["0%", "-50%"] }}
-        transition={{
-          repeat: Infinity,
-          ease: "linear",
-          duration: 32,
-        }}
-      >
-        {[...MARQUEE_ITEMS, ...MARQUEE_ITEMS].map((item, idx) => (
-          <div key={idx} className="flex items-center gap-8">
-            <span className="text-sm sm:text-base font-black tracking-tight text-zinc-300 hover:text-blue-400 transition-colors">
-              {item}
-            </span>
-            <span className="w-2 h-2 rounded-full bg-blue-500 shadow-sm shadow-blue-500/80" />
-          </div>
+    <section
+      aria-label="ویژگی‌های بازار خدمات کاریکسو"
+      className="w-full min-w-0 max-w-full overflow-hidden border-y border-zinc-800/80 bg-zinc-950 px-4 py-4 font-sans"
+    >
+      <ul className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-6 gap-y-3">
+        {MARKETPLACE_POINTS.map((item) => (
+          <li key={item} className="flex items-center gap-3 text-center text-xs font-bold text-zinc-300 sm:text-sm">
+            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-blue-400" />
+            {item}
+          </li>
         ))}
-      </motion.div>
-    </div>
+      </ul>
+    </section>
   );
 }
+
 export default LandoMarquee;

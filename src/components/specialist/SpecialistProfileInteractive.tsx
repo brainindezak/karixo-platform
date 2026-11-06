@@ -102,13 +102,17 @@ export default function SpecialistProfileInteractive({
                 </p>
               )}
               <div className="flex items-center gap-4 justify-center sm:justify-start text-xs text-zinc-400 flex-wrap">
-                <span className="flex items-center gap-1 text-amber-400 font-bold">
-                  <Star size={13} className="fill-amber-400" />
-                  {(specialist.rating ?? 4.8).toLocaleString("fa-IR", { maximumFractionDigits: 1 })} ({specialist.totalReviews.toLocaleString("fa-IR")} نظر)
-                </span>
+                {specialist.rating !== null && specialist.totalReviews > 0 ? (
+                  <span className="flex items-center gap-1 text-amber-400 font-bold">
+                    <Star size={13} className="fill-amber-400" />
+                    {specialist.rating.toLocaleString("fa-IR", { maximumFractionDigits: 1 })} ({specialist.totalReviews.toLocaleString("fa-IR")} نظر)
+                  </span>
+                ) : (
+                  <span>هنوز نظری ثبت نشده است</span>
+                )}
                 <span className="flex items-center gap-1">
                   <Briefcase size={13} className="text-blue-400" />
-                  {specialist.completedJobs.toLocaleString("fa-IR")} پروژه موفق
+                  {specialist.completedJobs.toLocaleString("fa-IR")} پروژه تکمیل‌شده
                 </span>
                 <span className="flex items-center gap-1 text-emerald-400 font-bold">
                   <ShieldCheck size={13} />
@@ -171,10 +175,10 @@ export default function SpecialistProfileInteractive({
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[
-                  { icon: <Award size={20} />, label: "سابقه کاری", value: `${(specialist.experienceYears ?? 3).toLocaleString("fa-IR")} سال` },
-                  { icon: <Clock size={20} />, label: "سرعت پاسخگویی", value: `~ ${(specialist.responseTimeMinutes ?? 15).toLocaleString("fa-IR")} دقیقه` },
+                  { icon: <Award size={20} />, label: "سابقه کاری", value: specialist.experienceYears == null ? "ثبت نشده" : `${specialist.experienceYears.toLocaleString("fa-IR")} سال` },
+                  { icon: <Clock size={20} />, label: "سرعت پاسخگویی", value: specialist.responseTimeMinutes == null ? "ثبت نشده" : `${specialist.responseTimeMinutes.toLocaleString("fa-IR")} دقیقه` },
                   { icon: <ShieldCheck size={20} />, label: "احراز مدارک", value: specialist.isVerified ? "تایید شده" : "در انتظار" },
-                  { icon: <Star size={20} />, label: "میانگین رضایت", value: (specialist.rating ?? 4.8).toLocaleString("fa-IR", { maximumFractionDigits: 1 }) },
+                  { icon: <Star size={20} />, label: "میانگین امتیاز", value: specialist.rating === null || specialist.totalReviews === 0 ? "نظر ثبت نشده" : specialist.rating.toLocaleString("fa-IR", { maximumFractionDigits: 1 }) },
                 ].map((s) => (
                   <div key={s.label} className="surface-card surface-card-hover card-lift p-4 text-center">
                     <div className="text-blue-400 flex justify-center mb-1.5">{s.icon}</div>

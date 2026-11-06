@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireStaffAccess } from "../../_lib/authorization";
 import { requireRecentStepUp } from "../../_lib/step-up";
-import { and, desc, eq, ilike, isNull, or } from "drizzle-orm";
+import { and, desc, eq, ilike, isNull, notInArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import { systemUsers, roles, users } from "@/db/schema";
 import { recordAudit, resolveActor } from "@/core/services/auditService";
 import { createStaffMember } from "@/services/auth/staff-provisioning";
-import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
 import { RBAC_DEFAULT_ROLES, RBAC_DEFAULT_PERMISSIONS } from "@/db/rbacSeed";
 import { permissions, rolePermissions } from "@/db/schema";
 
@@ -29,29 +28,15 @@ async function bootstrapRolesIfEmpty() {
   }
 }
 
-/** Dev/test only (see the call site): seeded profiles have no login identity. */
-async function bootstrapStaffIfEmpty(allRoles: Array<{ id: string; key: string }>) {
-  const existing = await db.select({ id: systemUsers.id }).from(systemUsers).limit(1);
-  if (existing.length > 0) return;
-
-  const roleIdByKey = (key: string) => allRoles.find((r) => r.key === key)?.id;
-  const seeds = [
-    { firstName: "مدیر", lastName: "ارشد سیستم", phone: "09120000001", roleKey: "super_admin" },
-    { firstName: "امیر", lastName: "عباسی", phone: "09120000002", roleKey: "admin" },
-    { firstName: "نسترن", lastName: "قاسمی", phone: "09120000003", roleKey: "financial_manager" },
-    { firstName: "علی", lastName: "توکلی", phone: "09120000004", roleKey: "support_agent" },
-    { firstName: "محمد", lastName: "صالحی", phone: "09120000005", roleKey: "moderator" },
-  ];
-
-  const rows = seeds
-    .map((s) => {
-      const roleId = roleIdByKey(s.roleKey);
-      return roleId ? { firstName: s.firstName, lastName: s.lastName, phone: s.phone, roleId } : null;
-    })
-    .filter(Boolean) as Array<{ firstName: string; lastName: string; phone: string; roleId: string }>;
-
-  if (rows.length) await db.insert(systemUsers).values(rows).onConflictDoNothing();
-}
+// Phone numbers written by the retired preview-only demo staff bootstrap.
+// Hide legacy rows without deleting or mutating production data.
+const LEGACY_DEMO_STAFF_PHONES = [
+  "09120000001",
+  "09120000002",
+  "09120000003",
+  "09120000004",
+  "09120000005",
+] as const;
 
 export async function GET(req: NextRequest) {
   const auth = await requireStaffAccess(req, "staff.manage");
@@ -63,16 +48,14 @@ export async function GET(req: NextRequest) {
 
   await bootstrapRolesIfEmpty();
   const allRoles = await db.select().from(roles);
-  // Demo staff rows are a development convenience only. In production the
-  // panel starts with the environment-defined super admin and whoever the
-  // super admin actually creates — no phantom accounts with no credentials.
-  if (DEV_TOOLS_ENABLED) await bootstrapStaffIfEmpty(allRoles);
-
   // Every filter runs in SQL. This used to select every staff row with `*` and
   // sift it in JavaScript, which shipped the whole table — password hashes
   // included — to the app on each request: 9x slower end to end at 20k rows,
   // and unbounded by construction.
-  const filters = [isNull(systemUsers.deletedAt)];
+  const filters = [
+    isNull(systemUsers.deletedAt),
+    notInArray(systemUsers.phone, [...LEGACY_DEMO_STAFF_PHONES]),
+  ];
 
   if (roleKey) {
     const role = allRoles.find((r) => r.key === roleKey);

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, desc, eq, gte, lte, sql, count, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lte, sql, count, inArray, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   specialistProfiles,
@@ -14,6 +14,7 @@ import {
 } from "@/db/schema";
 import { CATEGORIES, CATEGORY_BY_SLUG, ALL_SUBCATEGORIES, getSubcategorySpecialties } from "@/db/taxonomy";
 import { identityApprovedFilter } from "@/db/identity-status";
+import { DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
 import { parseLimit, parsePage } from "../_lib/pagination";
@@ -77,7 +78,7 @@ export async function GET(req: NextRequest) {
     sortOrder = "asc";
   }
 
-  const conditions: any[] = [];
+  const conditions: SQL[] = [...DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS];
 
   // Base: only active users
   conditions.push(eq(users.isActive, true));
@@ -277,7 +278,7 @@ export async function GET(req: NextRequest) {
       fullName: `${r.firstName ?? ""} ${r.lastName ?? ""}`.trim() || "متخصص",
       avatarUrl: r.avatarUrl,
       bio: r.bio ?? "",
-      rating: r.rating == null ? 0 : Number(r.rating),
+      rating: r.rating == null || r.totalReviews <= 0 ? null : Number(r.rating),
       totalReviews: r.totalReviews,
       completedJobs: r.completedJobs,
       skills: (r.skills as string[]) ?? [],

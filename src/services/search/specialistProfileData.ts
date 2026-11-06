@@ -11,7 +11,7 @@
 // public qualification badges, and the canonical bookable services) — never
 // contact details, private documents or financial state.
 
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   cities as citiesTable,
@@ -30,6 +30,8 @@ import { publicCapabilitySummary } from "@/core/specialist/deliveryCapabilities"
 import { isIdentityApproved, buildPublicQualificationSummary } from "@/core/trust/qualification";
 import { getServiceRiskProfile } from "@/db/service-risk";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
+import { getRealReviewStats, PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
+import { isDevelopmentOnlySpecialistId } from "@/core/dev/testData";
 
 export type PublicSpecialistProfile = {
   id: string;
@@ -64,6 +66,8 @@ export type PublicSpecialistProfile = {
 export async function getPublicSpecialistProfile(
   id: string
 ): Promise<PublicSpecialistProfile | null> {
+  if (isDevelopmentOnlySpecialistId(id)) return null;
+
   try {
     const [row] = await db
       .select({
@@ -72,8 +76,6 @@ export async function getPublicSpecialistProfile(
         lastName: users.lastName,
         avatarUrl: users.avatarUrl,
         bio: specialistProfiles.bio,
-        rating: specialistProfiles.rating,
-        totalReviews: specialistProfiles.totalReviews,
         completedJobs: specialistProfiles.completedJobs,
         experienceYears: specialistProfiles.experienceYears,
         responseTimeMinutes: specialistProfiles.responseTimeMinutes,
@@ -91,7 +93,7 @@ export async function getPublicSpecialistProfile(
       .innerJoin(users, eq(specialistProfiles.userId, users.id))
       .leftJoin(provincesTable, eq(specialistProfiles.provinceId, provincesTable.id))
       .leftJoin(citiesTable, eq(specialistProfiles.cityId, citiesTable.id))
-      .where(eq(specialistProfiles.id, id))
+      .where(and(eq(specialistProfiles.id, id), ...PUBLIC_SPECIALIST_CONDITIONS))
       .limit(1);
 
     if (!row) return null;
@@ -108,9 +110,10 @@ export async function getPublicSpecialistProfile(
       })
       .from(reviews)
       .leftJoin(users, eq(reviews.reviewerId, users.id))
-      .where(eq(reviews.specialistId, id))
-      .orderBy(sql`created_at desc`)
+      .where(and(eq(reviews.specialistId, id), eq(reviews.isReported, false)))
+      .orderBy(desc(reviews.createdAt))
       .limit(10);
+    const realReviewStats = await getRealReviewStats(id);
 
     // Public portfolio (20 most recent).
     const portfolioRows = await db
@@ -189,9 +192,10 @@ export async function getPublicSpecialistProfile(
         name: e.summary.serviceName,
       }));
 
-    const rating = row.rating == null ? null : Number(row.rating);
+    const rating = realReviewStats.count > 0 ? realReviewStats.average : null;
+    const totalReviews = realReviewStats.count;
     const trustScore =
-      row.trustScore ?? computeTrustScore(rating, row.completedJobs, row.totalReviews);
+      row.trustScore ?? computeTrustScore(rating, row.completedJobs, totalReviews);
 
     const fullName = `${row.firstName ?? ""} ${row.lastName ?? ""}`.trim() || "متخصص";
 
@@ -203,7 +207,7 @@ export async function getPublicSpecialistProfile(
       avatarUrl: row.avatarUrl,
       bio: row.bio,
       rating,
-      totalReviews: row.totalReviews,
+      totalReviews,
       completedJobs: row.completedJobs,
       experienceYears: row.experienceYears,
       responseTimeMinutes: row.responseTimeMinutes,

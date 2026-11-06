@@ -39,7 +39,7 @@ interface AgentLog {
   inputSummary: string;
   outputSummary: string;
   reasoning: string | null;
-  confidenceScore: number;
+  confidenceScore: number | null;
   status: string;
   reviewedBy: string | null;
   reviewNote: string | null;
@@ -48,7 +48,7 @@ interface AgentLog {
 
 interface AgentStats {
   totalActions: number;
-  avgConfidence: number;
+  avgConfidence: number | null;
   flaggedCount: number;
   autoExecuted: number;
 }
@@ -56,9 +56,9 @@ interface AgentStats {
 const ACTION_TYPE_META: Record<string, { label: string; color: string; icon: React.ReactNode }> = {
   smart_search: { label: "جستجوی معنایی", color: "text-blue-400 bg-blue-500/10", icon: <Search size={14} /> },
   matchmaking: { label: "تطبیق متخصصان", color: "text-emerald-400 bg-emerald-500/10", icon: <UsersRound size={14} /> },
-  support_chat: { label: "پشتیبانی ۲۴ ساعته", color: "text-cyan-400 bg-cyan-500/10", icon: <MessageSquare size={14} /> },
+  support_chat: { label: "گفت‌وگوی پشتیبانی", color: "text-cyan-400 bg-cyan-500/10", icon: <MessageSquare size={14} /> },
   fraud_guard: { label: "نگهبان امنیت و تقلب", color: "text-red-400 bg-red-500/10", icon: <Shield size={14} /> },
-  auto_operation: { label: "پایش سلامت سیستم", color: "text-purple-400 bg-purple-500/10", icon: <Activity size={14} /> },
+  auto_operation: { label: "گزارش عملیات", color: "text-purple-400 bg-purple-500/10", icon: <Activity size={14} /> },
 };
 
 const STATUS_META: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" | "info" }> = {
@@ -71,7 +71,7 @@ const STATUS_META: Record<string, { label: string; variant: "success" | "warning
 
 export default function AdminAgentOversightPage() {
   const [logs, setLogs] = useState<AgentLog[]>([]);
-  const [stats, setStats] = useState<AgentStats>({ totalActions: 0, avgConfidence: 95, flaggedCount: 0, autoExecuted: 0 });
+  const [stats, setStats] = useState<AgentStats>({ totalActions: 0, avgConfidence: null, flaggedCount: 0, autoExecuted: 0 });
   const [loading, setLoading] = useState(true);
   const [actionFilter, setActionFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -91,7 +91,7 @@ export default function AdminAgentOversightPage() {
         if (!active) return;
         if (d.success) {
           setLogs(d.data.logs || []);
-          setStats(d.data.stats || { totalActions: 0, avgConfidence: 95, flaggedCount: 0, autoExecuted: 0 });
+          setStats(d.data.stats || { totalActions: 0, avgConfidence: null, flaggedCount: 0, autoExecuted: 0 });
         }
       })
       .catch(() => undefined)
@@ -115,7 +115,7 @@ export default function AdminAgentOversightPage() {
       .then((d) => {
         if (d.success) {
           setLogs(d.data.logs || []);
-          setStats(d.data.stats || { totalActions: 0, avgConfidence: 95, flaggedCount: 0, autoExecuted: 0 });
+          setStats(d.data.stats || { totalActions: 0, avgConfidence: null, flaggedCount: 0, autoExecuted: 0 });
         }
       })
       .catch(() => undefined)
@@ -164,7 +164,7 @@ export default function AdminAgentOversightPage() {
               <Bot size={18} className="text-cyan-400" />
               <span>مرکز پایش و کنترل ایجنت هوشمند (Karixo AI Core)</span>
             </div>
-            <Badge variant="info" size="sm">LIVE AUTONOMOUS AGENT</Badge>
+            <Badge variant="info" size="sm">ثبت و بازبینی فعالیت‌ها</Badge>
           </div>
 
           <Button size="sm" variant="outline" onClick={loadData} className="text-xs border-zinc-800">
@@ -182,15 +182,15 @@ export default function AdminAgentOversightPage() {
               <BrainCircuit size={20} />
             </div>
             <div className="text-2xl font-black text-white">{stats.totalActions.toLocaleString("fa-IR")}</div>
-            <div className="text-xs text-zinc-400 mt-1">تصمیمات و عملیات خودکار</div>
+            <div className="text-xs text-zinc-400 mt-1">فعالیت‌های ثبت‌شده</div>
           </div>
 
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 card-lift">
             <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 flex items-center justify-center text-emerald-400 mb-3">
               <CheckCircle2 size={20} />
             </div>
-            <div className="text-2xl font-black text-emerald-400">{stats.avgConfidence}٪</div>
-            <div className="text-xs text-zinc-400 mt-1">میانگین ضریب اطمینان (Accuracy)</div>
+            <div className="text-sm font-bold text-zinc-300">{stats.avgConfidence == null ? "اندازه‌گیری نشده" : `${stats.avgConfidence}٪`}</div>
+            <div className="text-xs text-zinc-400 mt-1">دقت مدل (نیازمند ارزیابی مستقل)</div>
           </div>
 
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 card-lift">
@@ -206,7 +206,7 @@ export default function AdminAgentOversightPage() {
               <Activity size={20} />
             </div>
             <div className="text-2xl font-black text-cyan-400">{stats.autoExecuted.toLocaleString("fa-IR")}</div>
-            <div className="text-xs text-zinc-400 mt-1">اجراهای مستقل موفق</div>
+            <div className="text-xs text-zinc-400 mt-1">فعالیت‌های ثبت‌شده خودکار</div>
           </div>
         </div>
 
@@ -305,8 +305,8 @@ export default function AdminAgentOversightPage() {
                         </td>
 
                         <td className="px-4 py-3.5">
-                          <span className={`font-bold ${log.confidenceScore >= 90 ? "text-emerald-400" : log.confidenceScore >= 75 ? "text-amber-400" : "text-red-400"}`}>
-                            {log.confidenceScore}٪
+                          <span className="font-bold text-zinc-500">
+                            {log.confidenceScore == null ? "اندازه‌گیری نشده" : `${log.confidenceScore}٪`}
                           </span>
                         </td>
 
@@ -360,8 +360,8 @@ export default function AdminAgentOversightPage() {
                 <span className="text-emerald-400">{selectedLog.outputSummary}</span>
               </div>
               <div>
-                <span className="text-zinc-500">ضریب اطمینان AI: </span>
-                <span className="text-white font-bold">{selectedLog.confidenceScore}٪</span>
+                <span className="text-zinc-500">دقت کالیبره‌شده مدل: </span>
+                <span className="text-white font-bold">{selectedLog.confidenceScore == null ? "اندازه‌گیری نشده" : `${selectedLog.confidenceScore}٪`}</span>
               </div>
             </div>
 

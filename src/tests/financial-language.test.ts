@@ -144,6 +144,16 @@ async function main() {
       support.reply.includes("بانک")
   );
 
+  const priceResponse = await karixoAgent.handleSupportChat({
+    message: "هزینه تعمیر کولر چقدر می‌شود؟",
+  });
+  check(
+    "Agent refuses unsupported numeric price ranges",
+    priceResponse.category === "pricing_estimate" &&
+      priceResponse.reply.includes("دادهٔ کافی") &&
+      !/[0-9۰-۹]{3,}/.test(priceResponse.reply)
+  );
+
   const footer = read("src/components/layout/Footer.tsx");
   check(
     "Footer links to قوانین، پرداخت و تسویه",

@@ -1,76 +1,76 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { motion, useSpring } from "framer-motion";
+
+type CursorVariant = "default" | "hover" | "canvas";
+const INTERACTIVE_SELECTOR = "a, button, [role='button'], input, canvas";
 
 export function InteractiveCursor() {
   const [isVisible, setIsVisible] = useState(false);
   const [cursorText, setCursorText] = useState("");
-  const [cursorVariant, setCursorVariant] = useState<"default" | "hover" | "canvas">("default");
-
+  const [cursorVariant, setCursorVariant] = useState<CursorVariant>("default");
   const springConfig = { damping: 28, stiffness: 350, mass: 0.5 };
   const cursorX = useSpring(-100, springConfig);
   const cursorY = useSpring(-100, springConfig);
 
   useEffect(() => {
-    // Only enable on fine pointer (desktop mouse)
-    if (typeof window === "undefined" || !window.matchMedia("(pointer: fine)").matches) {
-      return;
-    }
+    const finePointer = window.matchMedia("(pointer: fine)");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (!finePointer.matches || reducedMotion.matches) return;
 
-    const moveCursor = (e: MouseEvent) => {
-      cursorX.set(e.clientX);
-      cursorY.set(e.clientY);
-      if (!isVisible) setIsVisible(true);
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      cursorX.set(event.clientX);
+      cursorY.set(event.clientY);
+      setIsVisible(true);
     };
 
-    const handleMouseLeave = () => setIsVisible(false);
-    const handleMouseEnter = () => setIsVisible(true);
-
-    const handleElementsHover = () => {
-      const interactiveEls = document.querySelectorAll("a, button, [role='button'], input, canvas");
-      interactiveEls.forEach((el) => {
-        el.addEventListener("mouseenter", () => {
-          if (el.tagName.toLowerCase() === "canvas") {
-            setCursorVariant("canvas");
-            setCursorText("SCROLL");
-          } else {
-            setCursorVariant("hover");
-            setCursorText("");
-          }
-        });
-        el.addEventListener("mouseleave", () => {
-          setCursorVariant("default");
-          setCursorText("");
-        });
-      });
+    const onPointerOver = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const interactive = target.closest(INTERACTIVE_SELECTOR);
+      if (!interactive) return;
+      const isCanvas = interactive.tagName.toLowerCase() === "canvas";
+      setCursorVariant(isCanvas ? "canvas" : "hover");
+      setCursorText(isCanvas ? "SCROLL" : "");
     };
 
-    window.addEventListener("mousemove", moveCursor);
-    document.addEventListener("mouseleave", handleMouseLeave);
-    document.addEventListener("mouseenter", handleMouseEnter);
+    const onPointerOut = (event: PointerEvent) => {
+      const target = event.target;
+      const related = event.relatedTarget;
+      if (!(target instanceof Element)) return;
+      const interactive = target.closest(INTERACTIVE_SELECTOR);
+      if (interactive && related instanceof Node && interactive.contains(related)) return;
+      setCursorVariant("default");
+      setCursorText("");
+    };
 
-    handleElementsHover();
-    const observer = new MutationObserver(handleElementsHover);
-    observer.observe(document.body, { childList: true, subtree: true });
+    const onPointerLeave = () => setIsVisible(false);
+    const onPointerEnter = () => setIsVisible(true);
+
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    document.addEventListener("pointerover", onPointerOver, { passive: true });
+    document.addEventListener("pointerout", onPointerOut, { passive: true });
+    window.addEventListener("blur", onPointerLeave);
+    window.addEventListener("focus", onPointerEnter);
 
     return () => {
-      window.removeEventListener("mousemove", moveCursor);
-      document.removeEventListener("mouseleave", handleMouseLeave);
-      document.removeEventListener("mouseenter", handleMouseEnter);
-      observer.disconnect();
+      window.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("pointerover", onPointerOver);
+      document.removeEventListener("pointerout", onPointerOut);
+      window.removeEventListener("blur", onPointerLeave);
+      window.removeEventListener("focus", onPointerEnter);
     };
-  }, [cursorX, cursorY, isVisible]);
+  }, [cursorX, cursorY]);
 
   if (!isVisible) return null;
 
   return (
     <motion.div
-      className="fixed top-0 left-0 pointer-events-none z-50 flex items-center justify-center -translate-x-1/2 -translate-y-1/2"
-      style={{
-        x: cursorX,
-        y: cursorY,
-      }}
+      aria-hidden="true"
+      className="fixed left-0 top-0 z-50 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center pointer-events-none"
+      style={{ x: cursorX, y: cursorY }}
     >
       <motion.div
         animate={{
@@ -87,10 +87,10 @@ export function InteractiveCursor() {
               : "rgba(255, 255, 255, 0.4)",
         }}
         transition={{ duration: 0.18, ease: "easeOut" }}
-        className="w-4 h-4 rounded-full border border-white/50 backdrop-blur-xs flex items-center justify-center shadow-lg shadow-blue-500/20"
+        className="flex h-4 w-4 items-center justify-center rounded-full border border-white/50 shadow-lg shadow-blue-500/20 backdrop-blur-xs"
       >
         {cursorText && (
-          <span className="text-[7px] font-mono font-black text-white tracking-widest uppercase">
+          <span className="font-mono text-[7px] font-black uppercase tracking-widest text-white">
             {cursorText}
           </span>
         )}
@@ -98,4 +98,5 @@ export function InteractiveCursor() {
     </motion.div>
   );
 }
+
 export default InteractiveCursor;

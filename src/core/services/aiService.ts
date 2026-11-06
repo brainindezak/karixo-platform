@@ -16,11 +16,9 @@ export interface CategoryPrediction {
 }
 
 export interface PriceEstimate {
-  min: number;
-  max: number;
-  suggested: number;
-  confidence: number;
-  factors: string[];
+  available: false;
+  reason: "insufficient_verified_market_data";
+  message: string;
 }
 
 interface IntentRule {
@@ -77,50 +75,18 @@ class AiService {
       .sort((a, b) => b.confidence - a.confidence);
   }
 
-  async estimatePrice(input: {
+  async estimatePrice(_input: {
     categoryId: string;
     description: string;
     city?: string;
   }): Promise<PriceEstimate> {
-    const base: Record<string, [number, number]> = {
-      facilities: [450000, 1850000],
-      "building-repair": [1200000, 14500000],
-      "home-electronics": [350000, 2400000],
-      cleaning: [380000, 1400000],
-      transport: [650000, 4500000],
-      auto: [500000, 6500000],
-      digital: [3500000, 28000000],
-      beauty: [300000, 3800000],
-      education: [250000, 1200000],
-      "health-care": [400000, 2200000],
-      "professional-services": [1500000, 18000000],
-      events: [2000000, 25000000],
-      photography: [1800000, 12000000],
-      carpentry: [1400000, 16000000],
-      gardening: [450000, 3800000],
-      security: [850000, 7500000],
-      "design-art": [1200000, 8500000],
-      fitness: [400000, 2500000],
-      "pet-care": [300000, 1800000],
-      tailoring: [350000, 3200000],
-      industrial: [2500000, 35000000],
-      "real-estate": [1000000, 15000000],
-      tourism: [1500000, 22000000],
-      food: [500000, 6000000],
-      entertainment: [1500000, 14000000],
-    };
-
-    const [min, max] = base[input.categoryId] || [500000, 3000000];
-    const urgentFactor = input.description.includes("فوری") ? 1.25 : 1;
-    const adjustedMin = Math.round(min * urgentFactor);
-    const adjustedMax = Math.round(max * urgentFactor);
-
+    // Do not manufacture market ranges. Until a reviewed estimator can derive
+    // values from a sufficient sample of completed, non-test transactions,
+    // the API must clearly say that a reliable estimate is unavailable.
     return {
-      min: adjustedMin,
-      max: adjustedMax,
-      suggested: Math.round((adjustedMin + adjustedMax) / 2),
-      confidence: 0.88,
-      factors: ["پوشش ۲۵ دسته‌بندی تخصصی", "میانگین تراکنش‌های ثبت‌شده", "شاخص‌های جغرافیایی", input.city ? "شهر انتخابی" : ""].filter(Boolean),
+      available: false,
+      reason: "insufficient_verified_market_data",
+      message: "برای اعلام بازهٔ قابل اتکا، دادهٔ کافی از پروژه‌های واقعی و تکمیل‌شده در دسترس نیست. مبلغ را از پیشنهادهای متخصصان دریافت کنید.",
     };
   }
 }

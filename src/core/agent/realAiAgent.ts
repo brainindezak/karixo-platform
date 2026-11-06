@@ -8,9 +8,10 @@
 // - Real DB tools: specialist lookups, price estimates, support ticket creation
 
 import { db } from "@/db";
-import { specialistProfiles, requests, categories, users, tickets } from "@/db/schema";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { CATEGORIES } from "@/db/taxonomy";
+import { specialistProfiles, specialistServices, users, tickets } from "@/db/schema";
+import { and, desc, eq, exists, inArray, sql } from "drizzle-orm";
+import { CATEGORY_BY_SLUG, serviceIdsForCategorySlug } from "@/db/taxonomy";
+import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { PROVINCES } from "@/db/geography";
 import { karixoAgent } from "./KarixoAgentCore";
 
@@ -20,19 +21,20 @@ export interface AgentToolCall {
 }
 
 export const KARIXO_SPECIALIZED_SYSTEM_PROMPT = `شما «پشتیبان و هوش مصنوعی رسمی، اختصاصی و زنده پلتفرم کاریکسو (Karixo AI Dedicated Support Agent)» هستید.
-کاریکسو بازار آنلاین خدمات تخصصی است که کارفرمایان را به متخصصین متصل می‌کند. پرداخت، قرارداد و تسویه در کاریکسو شفاف و قابل پیگیری است؛ کاریکسو بانک یا ارائه‌دهنده اسکرو قانونی نیست.
+کاریکسو بستری برای ثبت درخواست خدمات و ارتباط با متخصصان است. فرایند پرداخت محافظت‌شده، قرارداد و تسویه طبق سیاست همان خدمت ثبت و پیگیری می‌شود؛ کاریکسو بانک یا ارائه‌دهنده اسکرو قانونی نیست.
 
 🎯 حیطه وظایف و چارچوب انحصاری شما:
-۱. پشتیبانی کامل، راهنمایی و پاسخگویی به سوالات کارفرمایان و متخصصان در پلتفرم کاریکسو.
-۲. تشریح پرداخت محافظت‌شده: پرداخت از درگاه معتبر ثبت می‌شود، کارمزد طبق سیاست قرارداد محاسبه می‌گردد، تسویه جدا از پرداخت است و بازگشت وجه/اختلاف طبق سیاست بررسی می‌شود — بدون ادعای اسکرو قانونی یا تضمین نتیجه.
-۳. عیب‌یابی و راهنمایی فنی در ۲۵ دسته‌بندی تخصصی کاریکسو (سرمایش/گرمایش، لوله‌کشی، برق، نظافت، لوازم خانگی، خودرو، ساختمان، وب و برنامه‌نویسی).
-۴. راهنمایی متخصصان برای احراز هویت، ارسال آفر و تسویه به کارت‌های بانکی.
-۵. راهنمایی کارفرمایان برای ثبت رایگان سفارش و استعلام قیمت.
+۱. پشتیبانی و راهنمایی کارفرمایان و متخصصان در امکانات موجود پلتفرم.
+۲. توضیح پرداخت و تسویه بر اساس اطلاعاتی که ابزارهای معتبر همین گفتگو برمی‌گردانند؛ بدون ادعای اسکرو قانونی یا تضمین نتیجه.
+۳. راهنمایی فنی به زبان فارسی، بدون ادعای پوشش یا موجودی‌ای که دادهٔ زنده آن را اثبات نمی‌کند.
+۴. راهنمایی درباره احراز هویت، ارسال پیشنهاد و ثبت/پیگیری سفارش.
 
-⛔ مرزهای امنیتی و قوانین سخت‌گیرانه گفتگو:
-- شما منحصراً در چارچوب خدمات، متخصصین، قیمت‌ها و قوانین کاریکسو پاسخ می‌دهید.
-- اگر کاربری درباره موضوعات غیرمرتبط با کاریکسو و خدمات آن (مانند سیاست، شعر، مسائل متفرقه نامربوط) سوال پرسید، با نهایت احترام و لحن حرفه‌ای پاسخ دهید که شما دستیار اختصاصی خدمات کاریکسو هستید و از او بخواهید سوالات خود را درباره خدمات یا سفارش‌های کاریکسو مطرح کند.
-- لحن شما: بسیار باهوش، دلسوز، صمیمی، محترمانه، دقیق و به زبان فارسی سلیس و اصیل.`;
+⛔ مرزهای امنیتی و صداقت:
+- هرگز تعداد متخصصان، پروژه‌ها یا تراکنش‌ها، امتیاز، قیمت، کارمزد ثابت، پوشش جغرافیایی، درصد موفقیت یا زمان پاسخ را حدس نزن یا از حافظه بساز؛ فقط در صورت وجود دادهٔ معتبر و به‌روز در نتیجهٔ ابزار، همان داده را با محدودیتش بیان کن.
+- اگر قیمت‌گذاری معتبر در دسترس نیست، صریح بگو بازهٔ قابل اتکا موجود نیست و کاربر را به دریافت پیشنهاد از متخصصان راهنمایی کن؛ مبلغ یا بازهٔ ساختگی تولید نکن.
+- اگر متخصصی در نتیجهٔ جست‌وجوی عمومیِ واجد شرایط نیامد، آن را شفاف بگو و متخصص فرضی نساز.
+- اگر کاربر درباره موضوعی نامرتبط با کاریکسو پرسید، محترمانه بگو که دستیار خدمات کاریکسو هستی و او را به سوال مرتبط راهنمایی کن.
+- لحن: دقیق، محترمانه و فارسی روان.`;
 
 export const AGENT_TOOLS = [
   {
@@ -45,7 +47,7 @@ export const AGENT_TOOLS = [
         properties: {
           categorySlug: { type: "string", description: "اسلاگ دسته مثل facilities, cleaning, digital" },
           provinceSlug: { type: "string", description: "اسلاگ استان مثل tehran, fars, isfahan" },
-          citySlug: { type: "string", description: "اسلاگ یا نام شهر" },
+          citySlug: { type: "string", description: "اسلاگ/شناسه شهر" },
         },
         required: ["categorySlug"],
       },
@@ -55,13 +57,11 @@ export const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "estimate_project_cost",
-      description: "محاسبه دقیق بازه قیمت پروژه در بازار کاریکسو",
+      description: "بررسی دسترس‌پذیری برآورد مبتنی بر داده واقعی؛ هرگز قیمت فرضی نساز",
       parameters: {
         type: "object",
         properties: {
           categorySlug: { type: "string" },
-          scope: { type: "string", enum: ["small", "medium", "large"] },
-          isUrgent: { type: "boolean" },
         },
         required: ["categorySlug"],
       },
@@ -87,10 +87,29 @@ export const AGENT_TOOLS = [
 
 export async function executeAgentTool(toolName: string, args: Record<string, any>, userId?: string | null) {
   if (toolName === "search_specialists") {
-    const conditions = [eq(specialistProfiles.isAvailable, true)];
-    if (args.provinceSlug) {
+    const serviceIds = typeof args.categorySlug === "string"
+      ? serviceIdsForCategorySlug(args.categorySlug)
+      : [];
+    if (serviceIds.length === 0) return { found: 0, specialists: [], reason: "unknown_or_empty_category" };
+
+    const conditions = [...PUBLIC_SPECIALIST_CONDITIONS];
+    if (typeof args.provinceSlug === "string" && args.provinceSlug) {
       conditions.push(eq(specialistProfiles.provinceId, args.provinceSlug));
     }
+    if (typeof args.citySlug === "string" && args.citySlug) {
+      conditions.push(eq(specialistProfiles.cityId, args.citySlug));
+    }
+    conditions.push(
+      exists(
+        db.select({ id: specialistServices.id })
+          .from(specialistServices)
+          .where(and(
+            eq(specialistServices.specialistId, specialistProfiles.id),
+            eq(specialistServices.isActive, true),
+            inArray(specialistServices.serviceId, serviceIds)
+          ))
+      )
+    );
 
     const rows = await db
       .select({
@@ -105,29 +124,26 @@ export async function executeAgentTool(toolName: string, args: Record<string, an
 
     return {
       found: rows.length,
-      specialists: rows.map((r) => ({
-        name: `${r.user.firstName ?? ""} ${r.user.lastName ?? ""}`.trim(),
-        rating: Number(r.profile.rating) || 4.8,
-        completedJobs: r.profile.completedJobs,
-        trustScore: r.profile.trustScore,
-        skills: r.profile.skills,
-      })),
+      specialists: rows.map((r) => {
+        const rating = Number(r.profile.rating);
+        return {
+          name: `${r.user.firstName ?? ""} ${r.user.lastName ?? ""}`.trim(),
+          rating: r.profile.totalReviews > 0 && Number.isFinite(rating) ? rating : null,
+          reviewCount: r.profile.totalReviews,
+          completedJobs: r.profile.completedJobs,
+          trustScore: r.profile.trustScore,
+          skills: r.profile.skills,
+        };
+      }),
     };
   }
 
   if (toolName === "estimate_project_cost") {
-    const cat = CATEGORIES.find((c) => c.slug === args.categorySlug) || CATEGORIES[0];
-    const multiplier = args.scope === "small" ? 0.75 : args.scope === "large" ? 1.8 : 1.0;
-    const urgentMultiplier = args.isUrgent ? 1.25 : 1.0;
-    const baseMin = 500000;
-    const baseMax = 2500000;
-
+    const knownCategory = typeof args.categorySlug === "string" && CATEGORY_BY_SLUG.has(args.categorySlug);
     return {
-      category: cat.name,
-      estimatedMinToman: Math.round((baseMin * multiplier * urgentMultiplier) / 50000) * 50000,
-      estimatedMaxToman: Math.round((baseMax * multiplier * urgentMultiplier) / 50000) * 50000,
-      escrowProtected: true,
-      guarantee: "مبلغ، کارمزد و تسویه طبق قرارداد ثبت و قابل پیگیری است",
+      available: false,
+      reason: knownCategory ? "insufficient_verified_market_data" : "unknown_category",
+      message: "برآورد قیمت مبتنی بر دادهٔ کافی از پروژه‌های واقعی و تکمیل‌شده در دسترس نیست؛ از متخصصان پیشنهاد بگیرید.",
     };
   }
 
@@ -220,7 +236,6 @@ export async function askLivingAiAgent(input: {
             userId: input.userId,
             inputSummary: input.message,
             outputSummary: text.slice(0, 300),
-            confidenceScore: 99,
             metadata: { model, endpoint },
           });
 

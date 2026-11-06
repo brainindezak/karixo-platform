@@ -9,7 +9,7 @@ const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export const metadata: Metadata = {
   title: { absolute: "درباره کاریکسو | بازار آنلاین خدمات ایران" },
-  description: "درباره کاریکسو، پلتفرم حرفه‌ای ارتباط مشتریان و متخصصین در ایران — پرداخت محافظت‌شده، متخصصین احراز هویت شده، ۳۱ استان.",
+  description: "درباره کاریکسو، پلتفرم حرفه‌ای ارتباط مشتریان و متخصصین در ایران — پروفایل‌های احراز هویت‌شده و جزئیات مالی قابل پیگیری.",
   alternates: { canonical: `${baseUrl}/about` },
   openGraph: {
     title: "درباره کاریکسو",

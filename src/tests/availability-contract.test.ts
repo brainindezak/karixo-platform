@@ -6,7 +6,7 @@ const widget = readFileSync(join(process.cwd(), "src/components/booking/BookingW
 const checks: Array<[string, boolean]> = [
   ["public date inputs are strict calendar dates", route.includes("function isCalendarDate") && route.includes("toISOString().slice(0, 10) === value")],
   ["availability range is capped to prevent unbounded calendar/DB work", route.includes("MAX_RANGE_DAYS = 31") && route.includes("rangeDays > MAX_RANGE_DAYS")],
-  ["availability is hidden for unapproved or unavailable specialists", route.includes("identityApprovedFilter()") && route.includes("!profile || !profile.isAvailable")],
+  ["availability is hidden for unapproved or unavailable specialists", route.includes("identityApprovedFilter()") && route.includes("!profile || !profile.isActive || !profile.isAvailable")],
   ["unknown service IDs are not presented as bookable", route.includes('error: "SERVICE_NOT_BOOKABLE"') && route.includes("if (!config)")],
   ["unavailable private booking slots are not serialized", !route.includes("allSlots:")],
   ["only available slots are returned and the response is not cached", route.includes("slots: availableSlots") && route.includes('"Cache-Control": "no-store"')],

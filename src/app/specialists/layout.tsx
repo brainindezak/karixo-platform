@@ -6,7 +6,7 @@ const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 export const metadata: Metadata = {
   title: { absolute: "متخصصین احراز هویت شده کاریکسو | جستجوی متخصص در ایران" },
   description:
-    "متخصص مورد نیاز خود را در کاریکسو پیدا کنید — جستجو بر اساس مهارت، استان و شهر (۳۱ استان)، امتیاز، تجربه، قیمت و وضعیت تایید. پرداخت محافظت‌شده و قرارداد شفاف.",
+    "متخصص مورد نیاز خود را در کاریکسو پیدا کنید — جستجو بر اساس مهارت، استان، شهر، امتیاز، تجربه، قیمت و وضعیت تایید. وضعیت مالی معامله قابل پیگیری است.",
   alternates: {
     canonical: `${baseUrl}/specialists`,
   },
@@ -35,7 +35,7 @@ const collectionJsonLd = {
   "@context": "https://schema.org",
   "@type": "CollectionPage",
   name: "متخصصین کاریکسو",
-  description: "لیست متخصصین احراز هویت شده در ۳۱ استان ایران — فیلتر بر اساس مهارت، امتیاز، تجربه و قیمت",
+  description: "فهرست متخصصان احراز هویت‌شدهٔ در دسترس — فیلتر بر اساس مهارت، شهر، امتیاز، تجربه و قیمت",
   url: `${baseUrl}/specialists`,
   isPartOf: { "@type": "WebSite", name: "کاریکسو", url: baseUrl },
 };

@@ -1,21 +1,18 @@
-"use client";
-
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { SmoothScrollProvider } from "@/components/landing/SmoothScrollProvider";
 import { InteractiveCursor } from "@/components/landing/InteractiveCursor";
 import { HeroIgloo } from "@/components/landing/HeroIgloo";
 import { LandoMarquee } from "@/components/landing/LandoMarquee";
-import { InteractiveBentoShowcase } from "@/components/landing/InteractiveBentoShowcase";
+import { InteractiveBentoShowcase, type FeaturedLandingCategory } from "@/components/landing/InteractiveBentoShowcase";
 import { InstantPriceEstimator } from "@/components/landing/InstantPriceEstimator";
 import { ProcessTimeline } from "@/components/landing/ProcessTimeline";
 import { EscrowInteractivePipeline } from "@/components/landing/EscrowInteractivePipeline";
 import { TrustStatsBento } from "@/components/landing/TrustStatsBento";
 import { LandoFooterCTA } from "@/components/landing/LandoFooterCTA";
-import { LiveCommunityFeed } from "@/components/landing/LiveCommunityFeed";
 
 
-export default function HomeClient() {
+export default function HomeClient({ featuredCategories }: { featuredCategories: FeaturedLandingCategory[] }) {
   return (
     <SmoothScrollProvider>
       {/* NOTE: no `overflow-x-hidden` here — an overflow value other than
@@ -37,9 +34,9 @@ export default function HomeClient() {
         <LandoMarquee />
 
         {/* 3. Bento Grid Showcase & Live Search */}
-        <InteractiveBentoShowcase />
+        <InteractiveBentoShowcase categories={featuredCategories} />
 
-        {/* 4. Instant AI Price & Timeline Estimator */}
+        {/* 4. Honest pricing guidance — no unsupported market averages */}
         <InstantPriceEstimator />
 
         {/* 4.5 Interactive payment 4-stage pipeline */}
@@ -48,14 +45,11 @@ export default function HomeClient() {
         {/* 5. Process Timeline (4 Steps) */}
         <ProcessTimeline />
 
-        {/* 6. Trust & Statistics Counters */}
+        {/* 6. Product trust rules (no invented counters) */}
         <TrustStatsBento />
 
         {/* 7. Massive Backdrop CTA */}
         <LandoFooterCTA />
-
-        {/* 8. Live Real-time Activity Pulse */}
-        <LiveCommunityFeed />
 
         {/* Footer */}
         <Footer />

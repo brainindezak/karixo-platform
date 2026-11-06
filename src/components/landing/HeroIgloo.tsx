@@ -49,16 +49,16 @@ const BEATS = [
     range: [0.26, 0.5] as const,
     icon: Network,
     tag: "شبکه متخصصان",
-    title: "بیش از ۱۰۰۰ متخصص احراز هویت‌شده",
-    desc: "در ۳۱ استان کشور — با سوابق کاری، امتیاز واقعی و نمونه‌کار قابل مقایسه پیش از انتخاب.",
+    title: "متخصصان احراز هویت‌شده",
+    desc: "پروفایل‌های در دسترس را بررسی کنید و پیش از انتخاب، سوابق و جزئیات ثبت‌شده را ببینید.",
   },
   {
     id: "trust",
     range: [0.52, 0.76] as const,
     icon: ShieldCheck,
-    tag: "پرداخت مطمئن",
-    title: "پرداخت محافظت‌شده و قابل پیگیری",
-    desc: "پرداخت، کارمزد و تسویه هر معامله شفاف ثبت می‌شود؛ کاریکسو مالک وجوه شما نیست.",
+    tag: "شفافیت مالی",
+    title: "وضعیت مالی معامله قابل پیگیری است",
+    desc: "جزئیات پرداخت، کارمزد و تسویه در مسیرهای ثبت‌شده نمایش داده می‌شود؛ کاریکسو مالک وجوه نیست.",
   },
   {
     id: "market",
@@ -320,22 +320,17 @@ export function HeroIgloo() {
               </Link>
             </div>
 
-            {/* Trust stats */}
+            {/* Product facts, without unsupported marketing metrics */}
             <div className="mt-9 flex flex-wrap gap-x-8 gap-y-4 border-t border-zinc-700/50 pt-6">
               {[
-                { icon: Users, value: "۱۰۰۰+", label: "متخصص احراز هویت‌شده" },
-                { icon: ShieldCheck, value: "۱۰۰٪", label: "پرداخت محافظت‌شده" },
-              ].map((s) => (
-                <div key={s.label} className="flex items-center gap-2.5">
+                { icon: Users, label: "فهرست متخصصان فعال و احراز هویت‌شده" },
+                { icon: ShieldCheck, label: "جزئیات مالی قابل پیگیری" },
+              ].map((item) => (
+                <div key={item.label} className="flex items-center gap-2.5">
                   <span className="rounded-xl bg-accent/12 p-2 text-accent-bright backdrop-blur-sm">
-                    <s.icon size={18} />
+                    <item.icon size={18} />
                   </span>
-                  <div>
-                    <div className="text-lg font-black leading-none text-white">
-                      {s.value}
-                    </div>
-                    <div className="mt-1 text-xs text-zinc-300">{s.label}</div>
-                  </div>
+                  <span className="text-sm font-medium text-zinc-200">{item.label}</span>
                 </div>
               ))}
             </div>

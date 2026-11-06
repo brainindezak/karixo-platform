@@ -8,9 +8,11 @@ import {
   bookings,
   serviceBookingConfigs,
   specialistProfiles,
+  users,
 } from "@/db/schema";
 import { identityApprovedFilter } from "@/db/identity-status";
 import { generateAvailableSlots, getNextAvailableSlot } from "@/core/booking/availabilityEngine";
+import { isDevelopmentOnlySpecialistId } from "@/core/dev/testData";
 
 const MAX_RANGE_DAYS = 31;
 
@@ -28,6 +30,9 @@ function error(message: string, status: number) {
 // GET /api/specialists/[id]/availability?from=YYYY-MM-DD&to=YYYY-MM-DD&serviceId=...
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id: specialistId } = await params;
+  if (isDevelopmentOnlySpecialistId(specialistId)) {
+    return NextResponse.json({ success: false, error: "NOT_FOUND" }, { status: 404 });
+  }
   const url = new URL(req.url);
   const today = new Date().toISOString().slice(0, 10);
   const defaultEnd = new Date(`${today}T00:00:00.000Z`);
@@ -47,11 +52,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   // A specialist's private calendar is only exposed after identity approval
   // and while the public profile is available in the marketplace.
   const [profile] = await db
-    .select({ isAvailable: specialistProfiles.isAvailable })
+    .select({ isAvailable: specialistProfiles.isAvailable, isActive: users.isActive })
     .from(specialistProfiles)
+    .innerJoin(users, eq(specialistProfiles.userId, users.id))
     .where(and(eq(specialistProfiles.id, specialistId), identityApprovedFilter()))
     .limit(1);
-  if (!profile || !profile.isAvailable) {
+  if (!profile || !profile.isActive || !profile.isAvailable) {
     return NextResponse.json({ success: false, error: "NOT_FOUND" }, { status: 404 });
   }
 

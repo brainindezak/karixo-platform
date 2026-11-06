@@ -16,6 +16,7 @@ import { publicCapabilitySummary } from "@/core/specialist/deliveryCapabilities"
 import { isIdentityApproved, buildPublicQualificationSummary } from "@/core/trust/qualification";
 import { getServiceRiskProfile } from "@/db/service-risk";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
+import { isDevelopmentOnlySpecialistId } from "@/core/dev/testData";
 
 // ─── KARIXO PUBLIC SPECIALIST PROFILE ──────────────────────────────────────
 // Professional marketplace profile for a specialist. Public data only:
@@ -44,6 +45,7 @@ export async function GET(
       skills: specialistProfiles.skills,
       isAvailable: specialistProfiles.isAvailable,
       verificationStatus: specialistProfiles.verificationStatus,
+      isActive: users.isActive,
       minProjectPrice: specialistProfiles.minProjectPrice,
       hourlyRate: specialistProfiles.hourlyRate,
       workHours: specialistProfiles.workHours,
@@ -54,7 +56,13 @@ export async function GET(
     .where(eq(specialistProfiles.id, id))
     .limit(1);
 
-  if (!row || !isIdentityApproved(row.verificationStatus) || !row.isAvailable) {
+  if (
+    !row ||
+    isDevelopmentOnlySpecialistId(id) ||
+    !row.isActive ||
+    !isIdentityApproved(row.verificationStatus) ||
+    !row.isAvailable
+  ) {
     return NextResponse.json(
       { error: "NOT_FOUND", message: "متخصص یافت نشد" },
       { status: 404 }

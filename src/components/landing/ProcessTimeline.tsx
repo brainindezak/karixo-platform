@@ -1,7 +1,3 @@
-"use client";
-
-import React from "react";
-import { motion } from "framer-motion";
 import { FileEdit, MessageSquareText, ShieldAlert, CheckCircle2 } from "lucide-react";
 
 const STEPS = [

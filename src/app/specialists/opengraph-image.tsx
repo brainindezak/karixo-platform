@@ -71,7 +71,7 @@ export default async function SpecialistsOpenGraphImage() {
           marginBottom: 36,
         }}
       >
-        جستجو بر اساس مهارت، استان، شهر، امتیاز، تجربه و قیمت در ۳۱ استان ایران
+        جستجو بر اساس مهارت، استان، شهر، امتیاز، تجربه و قیمت
       </div>
       <div
         style={{
@@ -83,7 +83,7 @@ export default async function SpecialistsOpenGraphImage() {
           fontWeight: 700,
         }}
       >
-        <span>پرداخت محافظت‌شده</span>
+        <span>وضعیت مالی قابل پیگیری</span>
         <span style={{ width: 8, height: 8, borderRadius: 999, backgroundColor: "#38bdf8" }} />
         <span>قرارداد شفاف</span>
         <span style={{ width: 8, height: 8, borderRadius: 999, backgroundColor: "#38bdf8" }} />

@@ -1,35 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireStaffAccess } from "../../_lib/authorization";
-import { and, count, desc, eq, or } from "drizzle-orm";
+import { and, count, desc, eq, notInArray } from "drizzle-orm";
 import { db } from "@/db";
 import { staffNotifications } from "@/db/schema";
 
-/** Canonical seed of role-targeted internal notifications. */
-const SEED = [
-  { targetRoleKey: "support_agent", category: "ticket", severity: "info", title: "تیکت جدید ثبت شد", body: "TIC-004 — مشکل در ثبت درخواست", link: "/support/desk" },
-  { targetRoleKey: "support_agent", category: "complaint", severity: "warning", title: "شکایت جدید دریافت شد", body: "کاربر از تاخیر متخصص شکایت کرده است", link: "/support/desk" },
-  { targetRoleKey: "financial_manager", category: "settlement", severity: "info", title: "درخواست تسویه جدید", body: "حسین رضایی — ۴۰۵,۰۰۰ تومان", link: "/finance" },
-  { targetRoleKey: "financial_manager", category: "payment", severity: "error", title: "پرداخت ناموفق", body: "TXN-118 در درگاه ناموفق بود", link: "/finance" },
-  { targetRoleKey: "admin", category: "verification", severity: "warning", title: "متخصص منتظر تایید", body: "۸ پرونده احراز هویت در صف بررسی است", link: "/admin/specialists" },
-  { targetRoleKey: "admin", category: "dispute", severity: "error", title: "اختلاف جدید ثبت شد", body: "DSP-003 — خدمات ناقص", link: "/admin/disputes" },
-  { targetRoleKey: "moderator", category: "report", severity: "warning", title: "گزارش تخلف جدید", body: "نظر گزارش‌شده در انتظار بررسی", link: "/moderator" },
-  { targetRoleKey: "super_admin", category: "security", severity: "error", title: "هشدار امنیتی", body: "۳ تلاش ناموفق ورود از IP ناشناس", link: "/super-admin" },
-  { targetRoleKey: "super_admin", category: "backup", severity: "info", title: "پشتیبان‌گیری موفق", body: "نسخه پشتیبان شبانه با موفقیت ذخیره شد", link: "/super-admin" },
-  { targetRoleKey: "super_admin", category: "system", severity: "warning", title: "خطای سیستم", body: "افزایش تاخیر پاسخ در سرویس پیامک", link: "/super-admin" },
-];
+// Legacy rows inserted by the old demo bootstrap have no provenance column.
+// Exclude their exact bodies so a previously initialized database never
+// presents those fixtures as live notifications. New notifications must be
+// created by real operational events.
+const LEGACY_DEMO_NOTIFICATION_BODIES = [
+  "TIC-004 — مشکل در ثبت درخواست",
+  "کاربر از تاخیر متخصص شکایت کرده است",
+  "حسین رضایی — ۴۰۵,۰۰۰ تومان",
+  "TXN-118 در درگاه ناموفق بود",
+  "۸ پرونده احراز هویت در صف بررسی است",
+  "DSP-003 — خدمات ناقص",
+  "نظر گزارش‌شده در انتظار بررسی",
+  "۳ تلاش ناموفق ورود از IP ناشناس",
+  "نسخه پشتیبان شبانه با موفقیت ذخیره شد",
+  "افزایش تاخیر پاسخ در سرویس پیامک",
+] as const;
 
-async function bootstrapIfEmpty() {
-  const existing = await db.select({ id: staffNotifications.id }).from(staffNotifications).limit(1);
-  if (existing.length === 0) {
-    await db.insert(staffNotifications).values(SEED);
-  }
+function nonDemoNotificationFilter() {
+  return notInArray(staffNotifications.body, [...LEGACY_DEMO_NOTIFICATION_BODIES]);
 }
 
 export async function GET(req: NextRequest) {
   const auth = await requireStaffAccess(req, "system.status.view");
   if (!auth.ok) return auth.res;
-
-  await bootstrapIfEmpty();
 
   const url = new URL(req.url);
   const roleKey = url.searchParams.get("role");
@@ -45,7 +43,7 @@ export async function GET(req: NextRequest) {
   const rows = await db
     .select()
     .from(staffNotifications)
-    .where(scope)
+    .where(scope ? and(scope, nonDemoNotificationFilter()) : nonDemoNotificationFilter())
     .orderBy(desc(staffNotifications.createdAt))
     .limit(60);
 
@@ -57,8 +55,8 @@ export async function GET(req: NextRequest) {
     .from(staffNotifications)
     .where(
       scope
-        ? and(scope, eq(staffNotifications.isRead, false))
-        : eq(staffNotifications.isRead, false)
+        ? and(scope, eq(staffNotifications.isRead, false), nonDemoNotificationFilter())
+        : and(eq(staffNotifications.isRead, false), nonDemoNotificationFilter())
     );
 
   return NextResponse.json({
@@ -89,10 +87,11 @@ export async function PATCH(req: NextRequest) {
         .set({ isRead: true })
         .where(
           scoped
-            ? eq(staffNotifications.isRead, false)
+            ? and(eq(staffNotifications.isRead, false), nonDemoNotificationFilter())
             : and(
                 eq(staffNotifications.isRead, false),
-                eq(staffNotifications.targetRoleKey, roleKey)
+                eq(staffNotifications.targetRoleKey, roleKey),
+                nonDemoNotificationFilter()
               )
         );
       return NextResponse.json({ success: true, message: "تمام اعلان‌ها خوانده شد" });

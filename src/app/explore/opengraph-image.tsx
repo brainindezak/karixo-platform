@@ -63,7 +63,7 @@ export default async function ExploreOpenGraphImage() {
           marginBottom: 36,
         }}
       >
-        جدیدترین درخواست‌های مشتریان و متخصصین برتر در ۳۱ استان ایران
+        درخواست‌های فعال و پروفایل‌های احراز هویت‌شده
       </div>
       <div
         style={{
@@ -75,11 +75,11 @@ export default async function ExploreOpenGraphImage() {
           fontWeight: 700,
         }}
       >
-        <span>درخواست‌های واقعی</span>
+        <span>درخواست‌های فعال</span>
         <span style={{ width: 8, height: 8, borderRadius: 999, backgroundColor: "#38bdf8" }} />
         <span>متخصص احراز هویت شده</span>
         <span style={{ width: 8, height: 8, borderRadius: 999, backgroundColor: "#38bdf8" }} />
-        <span>۳۱ استان</span>
+        <span>فهرست قابل جستجو</span>
       </div>
     </div>,
     { ...OG_SIZE, fonts }

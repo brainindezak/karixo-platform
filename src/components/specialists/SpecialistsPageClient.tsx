@@ -29,7 +29,7 @@ interface Specialist {
   lastName: string;
   avatarUrl: string | null;
   bio: string;
-  rating: number;
+  rating: number | null;
   totalReviews: number;
   completedJobs: number;
   skills: string[];

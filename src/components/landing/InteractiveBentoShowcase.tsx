@@ -3,20 +3,23 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
 import {
   Search,
   ArrowLeft,
   Star,
   ShieldCheck,
-  CheckCircle2,
   TrendingUp,
   Compass,
   Award,
-  Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { SEED_CATEGORIES } from "@/db/seed";
+
+export interface FeaturedLandingCategory {
+  slug: string;
+  name: string;
+  icon: string;
+  subcategoryCount: number;
+}
 
 interface SpecialistItem {
   id: string;
@@ -27,45 +30,6 @@ interface SpecialistItem {
   bio: string;
   skill: string;
 }
-
-const DEFAULT_FEATURED: SpecialistItem[] = [
-  {
-    id: "spc_001",
-    name: "حسین رضایی",
-    rating: "۴.۹",
-    reviews: 128,
-    jobs: 230,
-    bio: "متخصص ارشد تاسیسات، سیستم‌های برودتی و حرارتی با گارانتی کار",
-    skill: "تاسیسات",
-  },
-  {
-    id: "spc_002",
-    name: "مهدی کریمی",
-    rating: "۴.۹",
-    reviews: 210,
-    jobs: 560,
-    bio: "خدمات حرفه‌ای نظافت، بهداشت و نگهداری اماکن تجاری و مسکونی",
-    skill: "نظافت",
-  },
-  {
-    id: "spc_004",
-    name: "امیر حسینی",
-    rating: "۴.۸",
-    reviews: 95,
-    jobs: 142,
-    bio: "توسعه‌دهنده وب و اپلیکیشن، تعمیرات بردهای الکترونیکی و دیجیتال",
-    skill: "دیجیتال",
-  },
-  {
-    id: "spc_005",
-    name: "سعید مرادی",
-    rating: "۴.۷",
-    reviews: 60,
-    jobs: 85,
-    bio: "معماری داخلی، بازسازی ساختمان و نقاشی دکوراتیو با قرارداد رسمی",
-    skill: "ساختمان",
-  },
-];
 
 interface SpecialistApiItem {
   id: string;
@@ -78,16 +42,17 @@ interface SpecialistApiItem {
 }
 
 /**
- * Keep the server-rendered defaults, but defer the live request until this
- * below-the-fold section is approaching the viewport. Data updates stay local
- * to the Bento subtree instead of re-rendering the hero and the whole homepage.
+ * Defer the live DB-backed request until this below-the-fold section is near
+ * the viewport. No fabricated specialist fallback is rendered when data is
+ * unavailable; failures and empty results are reported plainly.
  */
-export function InteractiveBentoShowcase() {
+export function InteractiveBentoShowcase({ categories }: { categories: FeaturedLandingCategory[] }) {
   const router = useRouter();
   const sectionRef = useRef<HTMLElement>(null);
-  const [specialists, setSpecialists] = useState<SpecialistItem[]>(DEFAULT_FEATURED);
+  const [specialists, setSpecialists] = useState<SpecialistItem[]>([]);
+  const [loadingSpecialists, setLoadingSpecialists] = useState(true);
+  const [specialistLoadError, setSpecialistLoadError] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState<string>("all");
 
   useEffect(() => {
     const section = sectionRef.current;
@@ -104,25 +69,28 @@ export function InteractiveBentoShowcase() {
         const response = await fetch("/api/explore/specialists", {
           signal: controller.signal,
         });
-        if (!response.ok) return;
+        if (!response.ok) throw new Error("SPECIALIST_LIST_UNAVAILABLE");
         const result = await response.json();
         const items: unknown = result?.data?.items;
-        if (cancelled || !Array.isArray(items) || items.length === 0) return;
+        if (cancelled) return;
+        if (!Array.isArray(items)) throw new Error("INVALID_SPECIALIST_LIST");
 
         const mapped = (items as SpecialistApiItem[]).map((specialist) => ({
           id: specialist.id,
           name: specialist.name,
-          rating: (specialist.rating ?? 4.8).toLocaleString("fa-IR", {
-            maximumFractionDigits: 1,
-          }),
-          reviews: specialist.totalReviews || 12,
-          jobs: specialist.completedJobs || 18,
-          bio: specialist.bio ?? "متخصص مجرب بازار کاریکسو با سابقه پروژه‌های موفق",
-          skill: specialist.skills?.[0] ?? "تخصصی",
+          rating: specialist.rating == null
+            ? "—"
+            : specialist.rating.toLocaleString("fa-IR", { maximumFractionDigits: 1 }),
+          reviews: specialist.totalReviews,
+          jobs: specialist.completedJobs,
+          bio: specialist.bio ?? "",
+          skill: specialist.skills?.[0] ?? "",
         }));
         setSpecialists(mapped);
       } catch {
-        // The server-rendered featured cards remain usable if the request fails.
+        if (!cancelled) setSpecialistLoadError(true);
+      } finally {
+        if (!cancelled) setLoadingSpecialists(false);
       }
     };
 
@@ -160,10 +128,7 @@ export function InteractiveBentoShowcase() {
     }
   };
 
-  const filteredCategories =
-    selectedCategory === "all"
-      ? SEED_CATEGORIES.slice(0, 8)
-      : SEED_CATEGORIES.filter((c) => c.slug === selectedCategory);
+  const featuredCategories = categories.slice(0, 8);
 
   return (
     <section
@@ -237,7 +202,7 @@ export function InteractiveBentoShowcase() {
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-            {filteredCategories.map((cat, i) => (
+            {featuredCategories.map((cat) => (
               <Link
                 key={cat.slug}
                 href={`/services/${cat.slug}`}
@@ -250,7 +215,7 @@ export function InteractiveBentoShowcase() {
                   {cat.name}
                 </div>
                 <div className="text-[11px] text-zinc-400 mt-1 font-medium">
-                  {cat.services.length} زیرخدمت
+                  {cat.subcategoryCount.toLocaleString("fa-IR")} زیردسته
                 </div>
                 <div className="absolute bottom-2 left-2 opacity-0 group-hover:opacity-100 transition-opacity text-blue-400">
                   <ArrowLeft size={14} />
@@ -268,7 +233,7 @@ export function InteractiveBentoShowcase() {
                   <span>شفافیت مالی معامله</span>
                 </div>
                 <h4 className="text-xl sm:text-2xl font-black text-white mb-2">
-                  پرداخت محافظت‌شده کاریکسو
+                  پیگیری شفاف وضعیت مالی
                 </h4>
                 <p className="text-xs sm:text-sm text-zinc-400 max-w-lg leading-relaxed">
                   پرداخت، قرارداد و وضعیت مالی معامله در کاریکسو شفاف و قابل پیگیری است.
@@ -278,7 +243,7 @@ export function InteractiveBentoShowcase() {
 
               <Link href="/client/create-request" className="shrink-0">
                 <Button className="rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs px-5 py-2.5">
-                  شروع پروژه امن
+                  ثبت درخواست خدمت
                 </Button>
               </Link>
             </div>
@@ -291,14 +256,29 @@ export function InteractiveBentoShowcase() {
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Award size={18} className="text-amber-400" />
-                <span>متخصصان برتر ماه</span>
+                <span>متخصصان فعال</span>
               </h3>
               <span className="text-[11px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                احراز شده
+                احراز هویت‌شده
               </span>
             </div>
 
             <div className="space-y-3">
+              {loadingSpecialists && (
+                <p className="rounded-2xl border border-zinc-800 p-4 text-xs text-zinc-400" aria-live="polite">
+                  در حال دریافت فهرست متخصصان…
+                </p>
+              )}
+              {!loadingSpecialists && specialistLoadError && (
+                <p className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-4 text-xs text-zinc-300" role="status">
+                  اطلاعات متخصصان فعلاً در دسترس نیست؛ دادهٔ نمونه نمایش داده نمی‌شود.
+                </p>
+              )}
+              {!loadingSpecialists && !specialistLoadError && specialists.length === 0 && (
+                <p className="rounded-2xl border border-zinc-800 p-4 text-xs text-zinc-400" role="status">
+                  هنوز متخصص فعالی برای نمایش در این بخش وجود ندارد.
+                </p>
+              )}
               {specialists.slice(0, 3).map((sp) => (
                 <Link
                   key={sp.id}
@@ -316,17 +296,17 @@ export function InteractiveBentoShowcase() {
                         </h5>
                         <div className="flex items-center gap-1 text-xs text-amber-400 font-bold">
                           <Star size={12} className="fill-amber-400" />
-                          <span>{sp.rating}</span>
+                          <span>{sp.rating === "—" ? "بدون امتیاز" : sp.rating}</span>
                         </div>
                       </div>
                       <p className="text-xs text-zinc-400 truncate mt-0.5">
-                        {sp.bio}
+                        {sp.bio || "بیوگرافی ثبت نشده"}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center justify-between text-[11px] font-medium text-zinc-400 mt-2.5 pt-2 border-t border-zinc-800/60">
-                    <span>{sp.jobs} پروژه موفق</span>
-                    <span className="text-blue-400">{sp.skill}</span>
+                    <span>{sp.reviews.toLocaleString("fa-IR")} نظر • {sp.jobs.toLocaleString("fa-IR")} پروژه ثبت‌شده</span>
+                    <span className="text-blue-400">{sp.skill || "خدمت تخصصی"}</span>
                   </div>
                 </Link>
               ))}

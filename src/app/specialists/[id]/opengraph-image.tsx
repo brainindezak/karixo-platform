@@ -116,7 +116,7 @@ function SpecialistOgMarkup({
           fontWeight: 700,
         }}
       >
-        <span>پرداخت محافظت‌شده</span>
+        <span>وضعیت مالی قابل پیگیری</span>
         <span style={{ width: 8, height: 8, borderRadius: 999, backgroundColor: "#38bdf8" }} />
         <span>کاریکسو</span>
       </div>
@@ -134,7 +134,7 @@ export default async function SpecialistOpenGraphImage({
   let skills: string[] = [];
   let cityName: string | null = null;
   let provinceName: string | null = null;
-  let rating = 4.8;
+  let rating = 0;
   let reviewCount = 0;
 
   try {

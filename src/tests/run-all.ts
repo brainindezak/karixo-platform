@@ -78,6 +78,7 @@ const suites = [
   { name: "73. KIV Bounded Multipart Upload (stream limits / allowlisted fields / no pre-buffering)", file: "src/tests/kiv-multipart.test.ts" },
   { name: "74. KIV One-Time Migration Runner (checksum / ledger / interruption detection / fail-closed replay guard)", file: "src/tests/kiv-migration-runner.test.ts" },
   { name: "75. KIV Security Boundary (storage / access scope / logs / telemetry / external services)", file: "src/tests/kiv-security-boundary.test.ts" },
+  { name: "76. Public Fixture Exclusion (production seed guard / no fabricated user-facing data)", file: "src/tests/public-fixture-exclusion.test.ts" },
 ];
 
 console.log("\n=======================================================");

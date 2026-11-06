@@ -13,6 +13,7 @@ import { getBankNameFromCardNumber, MockBankProvider } from "@/services/bank/ban
 import { notificationService } from "@/services/notification/notification-service";
 import { InAppNotificationChannel, SmsNotificationChannel, EmailNotificationChannel } from "@/services/notification/notification-channels";
 import { executeAgentTool, KARIXO_SPECIALIZED_SYSTEM_PROMPT } from "@/core/agent/realAiAgent";
+import { aiService } from "@/core/services/aiService";
 import { otpService } from "@/services/otp/otp-service";
 import {
   MelipayamakProvider,
@@ -172,10 +173,18 @@ const tests: TestCase[] = [
 
   // 5. Living AI Tools Execution
   {
-    name: "Living AI Agent: Tool calling executes price estimation accurately",
+    name: "Living AI Agent: no synthetic price or escrow claims without verified market data",
     test: async () => {
-      const result = await executeAgentTool("estimate_project_cost", { categorySlug: "facilities", scope: "medium" });
-      return (result as any).escrowProtected === true && (result as any).estimatedMinToman > 0;
+      const [agentResult, apiResult] = await Promise.all([
+        executeAgentTool("estimate_project_cost", { categorySlug: "facilities" }),
+        aiService.estimatePrice({ categoryId: "facilities", description: "تعمیر پکیج", city: "تهران" }),
+      ]);
+      return (agentResult as any).available === false &&
+        (agentResult as any).reason === "insufficient_verified_market_data" &&
+        !("estimatedMinToman" in (agentResult as any)) &&
+        !("escrowProtected" in (agentResult as any)) &&
+        apiResult.available === false &&
+        apiResult.reason === "insufficient_verified_market_data";
     },
   },
   {

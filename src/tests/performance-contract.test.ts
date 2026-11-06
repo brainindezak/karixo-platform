@@ -25,10 +25,13 @@ const scene = read("src/components/landing/heroIgloo/IglooScene.tsx");
 const webgl = read("src/components/landing/heroCinematic/webgl.ts");
 const smoothScroll = read("src/components/landing/SmoothScrollProvider.tsx");
 const cursor = read("src/components/ui/PremiumCursor.tsx");
+const landingCursor = read("src/components/landing/InteractiveCursor.tsx");
+const marquee = read("src/components/landing/LandoMarquee.tsx");
+const estimator = read("src/components/landing/InstantPriceEstimator.tsx");
 const home = read("src/components/landing/HomeClient.tsx");
+const trust = read("src/components/landing/TrustStatsBento.tsx");
 const bento = read("src/components/landing/InteractiveBentoShowcase.tsx");
 const feed = read("src/components/landing/LiveCommunityFeed.tsx");
-const countUp = read("src/components/landing/CountUp.tsx");
 
 console.log("\n⚡ Performance contracts");
 console.log("=".repeat(58));
@@ -84,13 +87,26 @@ check(
     /AbortController/.test(bento)
 );
 check(
-  "the live activity ticker pauses on mobile, hidden tabs and reduced motion",
-  /min-width:\s*640px/.test(feed) && /prefers-reduced-motion:\s*reduce/.test(feed) &&
-    /visibilityState\s*!==\s*"visible"/.test(feed)
+  "the fake activity ticker is not rendered or animated without a live event source",
+  /return null/.test(feed) && !/setInterval|requestAnimationFrame|framer-motion|TXN-/.test(feed) &&
+    !/LiveCommunityFeed/.test(home)
 );
 check(
-  "server-rendered counters contain their real value (not zero placeholders)",
-  /useState\(end\)/.test(countUp) && /setValue\(0\)/.test(countUp)
+  "landing cursor uses delegated pointer events without MutationObserver rescans",
+  /pointermove/.test(landingCursor) && /pointerover/.test(landingCursor) &&
+    !/MutationObserver|querySelectorAll/.test(landingCursor)
+);
+check(
+  "homepage marquee is static rather than a permanent animation loop",
+  !/framer-motion|animate=|requestAnimationFrame|setInterval/.test(marquee)
+);
+check(
+  "homepage price guidance carries no client-side synthetic benchmark table",
+  !/CATEGORY_PRICE_RANGES|baseMin|avgOffers|useState/.test(estimator)
+);
+check(
+  "the landing composition and trust block remain server-rendered",
+  !/^\"use client\"/m.test(home) && !/^\"use client\"/m.test(trust) && !/CountUp/.test(home)
 );
 
 const options = { count: 360, radius: 8.6, linkDist: 3, maxLinksPerNode: 3, seed: 11 };
