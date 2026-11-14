@@ -15,11 +15,14 @@ export async function POST(req: NextRequest) {
       );
     }
     const estimate = await aiService.estimatePrice({ categoryId, description, city });
-    return NextResponse.json({
-      success: true,
-      data: estimate,
-      message: "برآورد قیمت آماده است",
-    });
+    return NextResponse.json(
+      {
+        success: estimate.available,
+        data: estimate,
+        message: estimate.message,
+      },
+      { status: estimate.available ? 200 : 503 }
+    );
   } catch {
     return NextResponse.json(
       { error: "AI_ERROR", message: "خطا در برآورد قیمت" },

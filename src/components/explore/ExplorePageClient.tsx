@@ -418,7 +418,7 @@ function ExplorePageContent() {
       )}
 
       <section className="border-b border-border bg-gradient-to-b from-accent/10 to-transparent">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-7 sm:py-9">
           {/* The H1 + intro are rendered server-side by /explore/page.tsx so the
               initial HTML is meaningful for crawlers. This client component
               intentionally does NOT re-emit a competing H1. The H2 below is the
@@ -455,14 +455,14 @@ function ExplorePageContent() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-2 mt-6">
+          <div className="flex flex-nowrap items-center justify-start sm:justify-center gap-2 mt-4 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
             {categories.slice(0, 10).map((cat) => (
               <button
                 key={cat.id}
                 onClick={() => {
                   setCategory(cat.id === category ? "" : cat.id);
                 }}
-                className={`px-4 py-2 rounded-full text-sm border transition-all ${
+                className={`shrink-0 whitespace-nowrap px-4 py-2 rounded-full text-sm border transition-all ${
                   category === cat.id
                     ? "bg-accent text-white border-accent"
                     : "bg-surface border-border text-text-secondary hover:border-border-light hover:text-text"

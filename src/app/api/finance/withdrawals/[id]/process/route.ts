@@ -12,13 +12,13 @@ import { toMinorAllowZero } from "@/core/finance/money";
 import { isUuid } from "@/core/validation/identifiers";
 
 // ─── WITHDRAWAL PROCESSING (STAFF) ─────────────────────────────────────────
-// POST /api/finance/withdrawals/[id]/process  { action: "approve" | "reject" }
+// POST /api/finance/withdrawals/[id]/process
+//   approve → approve for manual bank transfer; status stays processing
+//   complete → second staff member records the bank transfer reference
+//   reject  → cancel and return the held amount to the specialist payable
 //
-// Financial managers / admins process a specialist's payout request:
-//   approve → settlement completed (payout done via the bank provider seam)
-//   reject  → settlement failed + the held amount returns to the wallet
-//
-// The wallet mutation is atomic with the status transition.
+// No transfer is performed by this endpoint. Completion requires a reference
+// and a different staff member from the approver.
 
 export async function POST(
   req: NextRequest,
@@ -36,10 +36,17 @@ export async function POST(
   try {
     const body = await req.json();
     const action = String(body.action ?? "");
+    const providerReference = String(body.providerReference ?? "").trim().slice(0, 255);
 
-    if (!["approve", "reject"].includes(action)) {
+    if (!["approve", "reject", "complete"].includes(action)) {
       return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "عملیات باید approve یا reject باشد" },
+        { error: "VALIDATION_ERROR", message: "عملیات باید approve، reject یا complete باشد" },
+        { status: 400 }
+      );
+    }
+    if (action === "complete" && providerReference.length < 4) {
+      return NextResponse.json(
+        { error: "TRANSFER_REFERENCE_REQUIRED", message: "شماره پیگیری انتقال بانکی الزامی است" },
         { status: 400 }
       );
     }
@@ -53,8 +60,17 @@ export async function POST(
         .limit(1);
       if (!settlement) return { kind: "not_found" as const };
 
-      if (!["pending", "processing"].includes(settlement.status)) {
+      if (action === "approve" && settlement.status !== "pending") {
         return { kind: "state_conflict" as const };
+      }
+      if (action === "complete" && settlement.status !== "processing") {
+        return { kind: "state_conflict" as const };
+      }
+      if (action === "reject" && !["pending", "processing"].includes(settlement.status)) {
+        return { kind: "state_conflict" as const };
+      }
+      if (action === "complete" && settlement.approvedBy === staff.ctx.user.id) {
+        return { kind: "same_approver" as const };
       }
 
       const [profile] = await tx
@@ -64,37 +80,42 @@ export async function POST(
         .limit(1);
       if (!profile) return { kind: "not_found" as const };
 
+      // Return the payable before changing settlement/transaction state; because
+      // all operations share this transaction, a later failure rolls both back.
+      if (action === "reject") {
+        await walletService.credit(profile.userId, Number(settlement.amount), tx as never);
+      }
+
       const now = new Date();
-      const settledStatus = action === "approve" ? "completed" : "failed";
+      const settledStatus = action === "approve" ? "processing" : action === "complete" ? "completed" : "failed";
 
       await tx
         .update(settlements)
-        .set({ status: settledStatus, processedAt: now, updatedAt: now })
+        .set({
+          status: settledStatus,
+          approvedBy: action === "approve" ? staff.ctx.user.id : settlement.approvedBy,
+          providerReference: action === "complete" ? providerReference : settlement.providerReference,
+          processedAt: action === "approve" ? null : now,
+          updatedAt: now,
+        })
         .where(eq(settlements.id, settlement.id));
 
       const [ledger] = await tx
         .update(transactions)
         .set({
-          status: action === "approve" ? "settled" : "cancelled",
-          settledAt: action === "approve" ? now : null,
+          status: action === "complete" ? "settled" : action === "approve" ? "payment_pending" : "cancelled",
+          gatewayRef: action === "complete" ? providerReference : undefined,
+          settledAt: action === "complete" ? now : null,
           description:
-            action === "approve"
-              ? "برداشت پردازش و پرداخت شد"
+            action === "complete"
+              ? "انتقال بانکی با شماره پیگیری ثبت شد"
+              : action === "approve"
+              ? "برداشت تایید شد و در انتظار انتقال بانکی است"
               : "درخواست برداشت رد شد",
           updatedAt: now,
         })
         .where(eq(transactions.id, settlement.transactionId))
         .returning();
-
-      // Rejection returns the held amount to the wallet.
-      if (action === "reject") {
-        const credited = await walletService.credit(
-          profile.userId,
-          Number(settlement.amount),
-          tx as never
-        );
-        if (!credited) return { kind: "wallet_error" as const };
-      }
 
       return { kind: "ok" as const, settlement, profile, ledger };
     });
@@ -107,13 +128,13 @@ export async function POST(
         );
       case "state_conflict":
         return NextResponse.json(
-          { error: "STATE_CONFLICT", message: "این درخواست قبلاً پردازش شده است" },
+          { error: "STATE_CONFLICT", message: "وضعیت فعلی اجازه این عملیات را نمی‌دهد" },
           { status: 409 }
         );
-      case "wallet_error":
+      case "same_approver":
         return NextResponse.json(
-          { error: "WALLET_ERROR", message: "خطا در بازگشت مبلغ به حسابداری تسویه" },
-          { status: 500 }
+          { error: "DUAL_CONTROL_REQUIRED", message: "تکمیل انتقال باید توسط کاربر دیگری غیر از تاییدکننده انجام شود" },
+          { status: 403 }
         );
       case "ok": {
         const [user] = await db
@@ -126,17 +147,22 @@ export async function POST(
         await createNotification({
           userId: result.profile.userId,
           type: "payment",
-          title: action === "approve" ? "برداشت پرداخت شد" : "درخواست برداشت رد شد",
+          title:
+            action === "complete" ? "انتقال برداشت ثبت شد"
+              : action === "approve" ? "درخواست برداشت برای پرداخت تایید شد"
+              : "درخواست برداشت رد شد",
           body:
-            action === "approve"
-              ? `مبلغ ${amount.toLocaleString("fa-IR")} تومان به حساب بانکی شما واریز شد`
+            action === "complete"
+              ? `انتقال ${amount.toLocaleString("fa-IR")} تومان با شماره پیگیری ${providerReference} ثبت شد؛ واریز بانکی باید جداگانه مغایرت‌گیری شود.`
+              : action === "approve"
+              ? "درخواست برداشت تایید شد و در انتظار انجام انتقال بانکی است. این تایید به‌معنای واریز وجه نیست."
               : `مبلغ ${amount.toLocaleString("fa-IR")} تومان به مبالغ تسویه‌شده بازگشت`,
           link: "/specialist/earnings",
         });
 
         await logActivity({
           userId: staff.ctx.user.id,
-          action: action === "approve" ? "withdrawal_approved" : "withdrawal_rejected",
+          action: action === "complete" ? "withdrawal_completed" : action === "approve" ? "withdrawal_approved" : "withdrawal_rejected",
           entityType: "settlement",
           entityId: result.settlement.id,
           metadata: {
@@ -149,22 +175,25 @@ export async function POST(
         await writeFinancialAudit({
           actorId: staff.ctx.user.id,
           actorRole: staff.ctx.user.role,
-          action: action === "approve" ? "withdrawal_approved" : "withdrawal_rejected",
+          action: action === "complete" ? "withdrawal_completed" : action === "approve" ? "withdrawal_approved" : "withdrawal_rejected",
           entityType: "settlement",
           entityId: result.settlement.id,
           amountMinor: toMinorAllowZero(amount),
-          metadata: { specialistId: result.profile.id },
+          metadata: { specialistId: result.profile.id, providerReference: action === "complete" ? providerReference : null },
         });
 
         return NextResponse.json({
           success: true,
           message:
-            action === "approve"
-              ? "برداشت تایید و پرداخت شد"
+            action === "complete"
+              ? "شماره پیگیری انتقال ثبت شد؛ انجام واقعی واریز باید با صورت‌حساب بانکی تطبیق داده شود"
+              : action === "approve"
+              ? "برداشت تایید شد و در انتظار انتقال بانکی است؛ وجه هنوز پرداخت نشده است"
               : "درخواست برداشت رد شد و مبلغ به حسابداری تسویه بازگشت",
           data: {
             id: result.settlement.id,
-            status: action === "approve" ? "completed" : "failed",
+            status: action === "approve" ? "processing" : action === "complete" ? "completed" : "failed",
+            providerReference: action === "complete" ? providerReference : null,
             processedAt: result.settlement.processedAt?.toISOString() ?? null,
           },
         });

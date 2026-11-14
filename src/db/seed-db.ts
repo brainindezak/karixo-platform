@@ -1,6 +1,6 @@
 // ─── KARIXO DATABASE SEED — SECURE DEVELOPMENT TEST ACCOUNTS ─────────────
-// Seeds the PostgreSQL database with the 5 new development test accounts
-// and demo data. Idempotent, safe to re-run, production-safe.
+// Seeds canonical reference data and local development fixtures. Demo users,
+// specialists and requests are never created in deployed environments.
 
 import { db } from "./index";
 import { eq, sql } from "drizzle-orm";
@@ -37,10 +37,19 @@ import { buildSpecialistSeedRows } from "./specialist-seed-data";
 async function main() {
   const isProdRuntime = isProductionRuntime();
   const allowTestSeed = process.env.ALLOW_TEST_SEED === "true";
+  const isDeployedRuntime = Boolean(
+    process.env.NETLIFY || process.env.VERCEL || process.env.CONTEXT
+  );
 
+  // Refuse before any writes. Even an explicit test flag must never seed demo
+  // identities into production, deploy previews or branch deployments.
+  if ((isDeployedRuntime || isProdRuntime) && allowTestSeed) {
+    throw new Error("Test/demo seed data is forbidden in production and deployed runtimes");
+  }
+
+  const seedDevelopmentFixtures = !isDeployedRuntime && !isProdRuntime;
   console.log(
-    `Seeding in ${isProdRuntime ? "production" : "development/preview"} mode` +
-      (isProdRuntime && allowTestSeed ? " (with ALLOW_TEST_SEED)" : "")
+    `Seeding in ${isProdRuntime ? "production" : isDeployedRuntime ? "deployed preview" : "local development"} mode`
   );
 
   // 1. Geography (Provinces & Cities) — FIRST so FKs succeed
@@ -95,11 +104,9 @@ async function main() {
     });
   console.log(`seeded ${serviceRows.length} services`);
 
-  // 3. Users — 5 test accounts. Never seeded in a production runtime unless a
-  // SERVER-ONLY operator explicitly opts in (ALLOW_TEST_SEED=true). The
-  // client-visible NEXT_PUBLIC_USE_MOCK_API flag cannot create auth bypass
-  // accounts.
-  if (!isProdRuntime || allowTestSeed) {
+  // 3. Development fixtures — never seeded in a production runtime. The
+  // client-visible NEXT_PUBLIC_USE_MOCK_API flag cannot create test accounts.
+  if (seedDevelopmentFixtures) {
     const userRows: NewUser[] = TEST_ACCOUNTS.map((a) => ({
       id: a.id,
       phone: a.phone,

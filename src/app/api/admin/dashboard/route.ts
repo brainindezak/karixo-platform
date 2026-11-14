@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaffAccess } from "../../_lib/authorization";
 import { guardAdminDashboard } from "../../_lib/guards";
 import { pool } from "@/db";
 import { db } from "@/db";
-import { and, count, eq, gte, sql } from "drizzle-orm";
+import { and, count, eq, gte, inArray, sql } from "drizzle-orm";
 import {
   users,
   specialistProfiles,
@@ -16,10 +15,12 @@ import {
 } from "@/db/schema";
 import { identityApprovedFilter } from "@/db/identity-status";
 
-export async function GET(req: NextRequest) {
-  const auth = await requireStaffAccess(req, "admin.users.view");
-  if (!auth.ok) return auth.res;
+const CAPTURED_PAYMENT_STATUSES = [
+  "paid", "held_in_escrow", "service_completed", "release_requested", "settled",
+  "refund_processing", "partially_refunded", "refunded",
+] as const;
 
+export async function GET(req: NextRequest) {
   const guard = await guardAdminDashboard(req);
   if (!guard.ok) return guard.res;
 
@@ -49,7 +50,7 @@ export async function GET(req: NextRequest) {
         commission: sql<number>`coalesce(sum(${payments.commissionAmount}),0)`,
       })
       .from(payments)
-      .where(eq(payments.status, "paid"));
+.where(inArray(payments.status, CAPTURED_PAYMENT_STATUSES));
     const [pendingSettlements] = await db
       .select({ value: count() })
       .from(escrows)
@@ -94,7 +95,7 @@ export async function GET(req: NextRequest) {
         const [row] = await db
           .select({ total: sql<number>`coalesce(sum(${payments.amount}),0)` })
           .from(payments)
-          .where(and(eq(payments.status, "paid"), gte(payments.paidAt, start), sql`${payments.paidAt} < ${end}`));
+          .where(and(inArray(payments.status, CAPTURED_PAYMENT_STATUSES), gte(payments.paidAt, start), sql`${payments.paidAt} < ${end}`));
         return { label: monthsFa[d.getMonth()] ?? `${d.getMonth() + 1}`, value: Number(row?.total ?? 0) };
       })
     );
@@ -130,7 +131,10 @@ export async function GET(req: NextRequest) {
       .select({ value: count() })
       .from(requests)
       .where(sql`${requests.offerCount} > 0`);
-    const [paidRequests] = await db.select({ value: count() }).from(payments).where(eq(payments.status, "paid"));
+    const [paidRequests] = await db
+      .select({ value: sql<number>`count(distinct ${payments.requestId})` })
+      .from(payments)
+      .where(inArray(payments.status, CAPTURED_PAYMENT_STATUSES));
     const [completed] = await db
       .select({ value: count() })
       .from(requests)
@@ -187,55 +191,36 @@ export async function GET(req: NextRequest) {
           unansweredTickets: unansweredTicketsCount,
         },
         systemHealth: {
-          api: { ok: true, label: "سالم" },
-          database: { ok: database.ok, label: database.ok ? "سالم" : "خطا", latencyMs: database.latencyMs },
-          storage: { ok: true, label: "سالم" },
-          sms: { ok: true, label: "متصل" },
-          email: { ok: true, label: "متصل" },
-          cache: { ok: true, label: "سالم" },
-          queue: { ok: true, label: "فعال" },
+          api: { ok: true, label: "این مسیر پاسخ‌گو است؛ پایش کلی انجام نشده" },
+          database: { ok: database.ok, label: database.ok ? "query موفق" : "اتصال ناموفق", latencyMs: database.latencyMs },
+          storage: {
+            ok: false,
+            label: process.env.STORAGE_PROVIDER === "supabase" && process.env.SUPABASE_URL && (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY)
+              ? "تنظیم شده؛ اتصال آزمون نشده"
+              : "ذخیره‌سازی پایدار در دسترس نیست",
+          },
+          sms: {
+            ok: false,
+            label: process.env.MELIPAYAMAK_USERNAME && process.env.MELIPAYAMAK_PASSWORD && process.env.MELIPAYAMAK_PATTERN_ID
+              ? "تنظیم شده؛ ارسال آزمون نشده"
+              : "تنظیم نشده یا الگوی پیامک ناقص است",
+          },
+          payment: { ok: false, label: "پرداخت واقعی تا تأیید قرارداد provider غیرفعال است" },
+          email: { ok: false, label: "provider ارسال ایمیل پیاده‌سازی نشده است" },
+          cache: { ok: false, label: "سرویس cache مستقل پیکربندی نشده است" },
+          queue: { ok: false, label: "صف/worker مستقل در این deployment پیکربندی نشده است" },
         },
       },
     });
   } catch (err) {
     console.error("[admin/dashboard] real KPI error", err);
-    // Fallback to minimal real data with 0s if query fails (no mock)
-    return NextResponse.json({
-      success: true,
-      data: {
-        kpis: {
-          totalUsers: 0,
-          activeSpecialists: 0,
-          activeRequests: 0,
-          totalRevenue: 0,
-          totalCommission: 0,
-          pendingSettlements: 0,
-          openDisputes: 0,
-          pendingVerifications: 0,
-        },
-        charts: {
-          revenueTrend: [],
-          requestTrend: [],
-          userGrowth: [],
-          conversion: [],
-        },
-        recentActivity: [],
-        urgentActions: {
-          pendingVerifications: 0,
-          openDisputes: 0,
-          pendingSettlements: 0,
-          unansweredTickets: 0,
-        },
-        systemHealth: {
-          api: { ok: true, label: "سالم" },
-          database: { ok: database.ok, label: database.ok ? "سالم" : "خطا", latencyMs: database.latencyMs },
-          storage: { ok: true, label: "سالم" },
-          sms: { ok: true, label: "متصل" },
-          email: { ok: true, label: "متصل" },
-          cache: { ok: true, label: "سالم" },
-          queue: { ok: true, label: "فعال" },
-        },
+    return NextResponse.json(
+      {
+        success: false,
+        error: "ADMIN_DASHBOARD_UNAVAILABLE",
+        message: "داده‌های داشبورد مدیریت موقتاً در دسترس نیست",
       },
-    });
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
   }
 }

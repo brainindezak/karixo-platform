@@ -42,7 +42,7 @@ const MARKETING_FILES = [
   "src/app/specialist/dashboard/page.tsx",
   "src/app/specialist/earnings/page.tsx",
   "src/app/services/page.tsx",
-  "src/app/support/desk/page.tsx",
+  "src/app/support/desk/(panel)/page.tsx",
   "src/app/client/payment-methods/page.tsx",
 ];
 
@@ -144,6 +144,16 @@ async function main() {
       support.reply.includes("بانک")
   );
 
+  const priceResponse = await karixoAgent.handleSupportChat({
+    message: "هزینه تعمیر کولر چقدر می‌شود؟",
+  });
+  check(
+    "Agent refuses unsupported numeric price ranges",
+    priceResponse.category === "pricing_estimate" &&
+      priceResponse.reply.includes("دادهٔ کافی") &&
+      !/[0-9۰-۹]{3,}/.test(priceResponse.reply)
+  );
+
   const footer = read("src/components/layout/Footer.tsx");
   check(
     "Footer links to قوانین، پرداخت و تسویه",
@@ -155,8 +165,8 @@ async function main() {
   );
   check(
     "Support canned replies do not promise a refund/dispute SLA",
-    !read("src/app/support/desk/page.tsx").includes("حداکثر تا ۲۴ ساعت") &&
-      !read("src/app/support/desk/page.tsx").includes("حداکثر تا ۲ ساعت")
+    !read("src/app/support/desk/(panel)/page.tsx").includes("حداکثر تا ۲۴ ساعت") &&
+      !read("src/app/support/desk/(panel)/page.tsx").includes("حداکثر تا ۲ ساعت")
   );
 
   console.log("==================================================");

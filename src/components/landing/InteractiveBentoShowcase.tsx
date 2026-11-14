@@ -1,22 +1,25 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
 import {
   Search,
   ArrowLeft,
   Star,
   ShieldCheck,
-  CheckCircle2,
   TrendingUp,
-  Sparkles,
+  Compass,
   Award,
-  Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { SEED_CATEGORIES } from "@/db/seed";
+
+export interface FeaturedLandingCategory {
+  slug: string;
+  name: string;
+  icon: string;
+  subcategoryCount: number;
+}
 
 interface SpecialistItem {
   id: string;
@@ -28,14 +31,93 @@ interface SpecialistItem {
   skill: string;
 }
 
-interface InteractiveBentoShowcaseProps {
-  specialists: SpecialistItem[];
+interface SpecialistApiItem {
+  id: string;
+  name: string;
+  rating: number | null;
+  totalReviews: number;
+  completedJobs: number;
+  bio: string | null;
+  skills: string[];
 }
 
-export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowcaseProps) {
+/**
+ * Defer the live DB-backed request until this below-the-fold section is near
+ * the viewport. No fabricated specialist fallback is rendered when data is
+ * unavailable; failures and empty results are reported plainly.
+ */
+export function InteractiveBentoShowcase({ categories }: { categories: FeaturedLandingCategory[] }) {
   const router = useRouter();
+  const sectionRef = useRef<HTMLElement>(null);
+  const [specialists, setSpecialists] = useState<SpecialistItem[]>([]);
+  const [loadingSpecialists, setLoadingSpecialists] = useState(true);
+  const [specialistLoadError, setSpecialistLoadError] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState<string>("all");
+
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (!section) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+    let requested = false;
+
+    const loadFeatured = async () => {
+      if (requested) return;
+      requested = true;
+      try {
+        const response = await fetch("/api/explore/specialists", {
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("SPECIALIST_LIST_UNAVAILABLE");
+        const result = await response.json();
+        const items: unknown = result?.data?.items;
+        if (cancelled) return;
+        if (!Array.isArray(items)) throw new Error("INVALID_SPECIALIST_LIST");
+
+        const mapped = (items as SpecialistApiItem[]).map((specialist) => ({
+          id: specialist.id,
+          name: specialist.name,
+          rating: specialist.rating == null
+            ? "—"
+            : specialist.rating.toLocaleString("fa-IR", { maximumFractionDigits: 1 }),
+          reviews: specialist.totalReviews,
+          jobs: specialist.completedJobs,
+          bio: specialist.bio ?? "",
+          skill: specialist.skills?.[0] ?? "",
+        }));
+        setSpecialists(mapped);
+      } catch {
+        if (!cancelled) setSpecialistLoadError(true);
+      } finally {
+        if (!cancelled) setLoadingSpecialists(false);
+      }
+    };
+
+    if (typeof IntersectionObserver === "undefined") {
+      void loadFeatured();
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        void loadFeatured();
+      },
+      { rootMargin: "600px 0px" }
+    );
+    observer.observe(section);
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      observer.disconnect();
+    };
+  }, []);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,13 +128,14 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
     }
   };
 
-  const filteredCategories =
-    selectedCategory === "all"
-      ? SEED_CATEGORIES.slice(0, 8)
-      : SEED_CATEGORIES.filter((c) => c.slug === selectedCategory);
+  const featuredCategories = categories.slice(0, 8);
 
   return (
-    <section className="relative mx-auto max-w-7xl overflow-x-clip px-4 py-24 sm:px-6 lg:overflow-x-visible lg:px-8">
+    <section
+      ref={sectionRef}
+      id="home-featured-specialists"
+      className="relative mx-auto max-w-7xl overflow-x-clip px-4 py-24 sm:px-6 lg:overflow-x-visible lg:px-8"
+    >
       {/* Background ambient lighting */}
       <div className="absolute top-1/3 right-10 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-10 left-10 w-80 h-80 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -60,7 +143,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
       {/* Section Header with Big Display Typography */}
       <div className="text-center sm:text-right mb-16">
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-medium text-blue-400 mb-4">
-          <Sparkles size={14} />
+          <Compass size={14} />
           <span>کاوش در بازار خدمات کاریکسو</span>
         </div>
         <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight leading-tight">
@@ -119,7 +202,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-            {filteredCategories.map((cat, i) => (
+            {featuredCategories.map((cat) => (
               <Link
                 key={cat.slug}
                 href={`/services/${cat.slug}`}
@@ -132,7 +215,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
                   {cat.name}
                 </div>
                 <div className="text-[11px] text-zinc-400 mt-1 font-medium">
-                  {cat.services.length} زیرخدمت
+                  {cat.subcategoryCount.toLocaleString("fa-IR")} زیردسته
                 </div>
                 <div className="absolute bottom-2 left-2 opacity-0 group-hover:opacity-100 transition-opacity text-blue-400">
                   <ArrowLeft size={14} />
@@ -150,7 +233,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
                   <span>شفافیت مالی معامله</span>
                 </div>
                 <h4 className="text-xl sm:text-2xl font-black text-white mb-2">
-                  پرداخت محافظت‌شده کاریکسو
+                  پیگیری شفاف وضعیت مالی
                 </h4>
                 <p className="text-xs sm:text-sm text-zinc-400 max-w-lg leading-relaxed">
                   پرداخت، قرارداد و وضعیت مالی معامله در کاریکسو شفاف و قابل پیگیری است.
@@ -160,7 +243,7 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
 
               <Link href="/client/create-request" className="shrink-0">
                 <Button className="rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs px-5 py-2.5">
-                  شروع پروژه امن
+                  ثبت درخواست خدمت
                 </Button>
               </Link>
             </div>
@@ -173,14 +256,29 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Award size={18} className="text-amber-400" />
-                <span>متخصصان برتر ماه</span>
+                <span>متخصصان فعال</span>
               </h3>
               <span className="text-[11px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                احراز شده
+                احراز هویت‌شده
               </span>
             </div>
 
             <div className="space-y-3">
+              {loadingSpecialists && (
+                <p className="rounded-2xl border border-zinc-800 p-4 text-xs text-zinc-400" aria-live="polite">
+                  در حال دریافت فهرست متخصصان…
+                </p>
+              )}
+              {!loadingSpecialists && specialistLoadError && (
+                <p className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-4 text-xs text-zinc-300" role="status">
+                  اطلاعات متخصصان فعلاً در دسترس نیست؛ دادهٔ نمونه نمایش داده نمی‌شود.
+                </p>
+              )}
+              {!loadingSpecialists && !specialistLoadError && specialists.length === 0 && (
+                <p className="rounded-2xl border border-zinc-800 p-4 text-xs text-zinc-400" role="status">
+                  هنوز متخصص فعالی برای نمایش در این بخش وجود ندارد.
+                </p>
+              )}
               {specialists.slice(0, 3).map((sp) => (
                 <Link
                   key={sp.id}
@@ -198,17 +296,17 @@ export function InteractiveBentoShowcase({ specialists }: InteractiveBentoShowca
                         </h5>
                         <div className="flex items-center gap-1 text-xs text-amber-400 font-bold">
                           <Star size={12} className="fill-amber-400" />
-                          <span>{sp.rating}</span>
+                          <span>{sp.rating === "—" ? "بدون امتیاز" : sp.rating}</span>
                         </div>
                       </div>
                       <p className="text-xs text-zinc-400 truncate mt-0.5">
-                        {sp.bio}
+                        {sp.bio || "بیوگرافی ثبت نشده"}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center justify-between text-[11px] font-medium text-zinc-400 mt-2.5 pt-2 border-t border-zinc-800/60">
-                    <span>{sp.jobs} پروژه موفق</span>
-                    <span className="text-blue-400">{sp.skill}</span>
+                    <span>{sp.reviews.toLocaleString("fa-IR")} نظر • {sp.jobs.toLocaleString("fa-IR")} پروژه ثبت‌شده</span>
+                    <span className="text-blue-400">{sp.skill || "خدمت تخصصی"}</span>
                   </div>
                 </Link>
               ))}

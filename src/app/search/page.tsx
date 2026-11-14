@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ChevronLeft, Search as SearchIcon, Sparkles } from "lucide-react";
+import { ChevronLeft, Search as SearchIcon } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/Badge";
@@ -117,7 +117,7 @@ function SearchContent() {
 
         <div className="relative z-10 mx-auto max-w-3xl px-4 text-center sm:px-6">
           <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-accent/20 bg-accent/10 px-3.5 py-1 text-xs font-bold text-accent">
-            <Sparkles size={14} />
+            <SearchIcon size={14} />
             <span>جستجوی هوشمند و سراسری کاریکسو</span>
           </div>
 

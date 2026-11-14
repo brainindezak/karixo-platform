@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
 import {
@@ -11,6 +11,7 @@ import {
   users,
   clientProfiles,
   specialistProfiles,
+  ledgerEntries,
 } from "@/db/schema";
 import { requireStaffAccess } from "../../_lib/authorization";
 
@@ -34,11 +35,17 @@ export async function GET(req: NextRequest) {
   const [kpi] = await db
     .select({
       totalPayments: sql<number>`count(*)`,
-      totalAmount: sql<number>`coalesce(sum(${payments.amount}), 0)`,
-      totalCommission: sql<number>`coalesce(sum(${payments.commissionAmount}), 0)`,
+      totalAmount: sql<number>`coalesce(sum(${payments.amount} + coalesce(${payments.customerFeeAmount}, 0)), 0)`,
     })
     .from(payments)
-    .where(eq(payments.status, "paid"));
+    .where(inArray(payments.status, ["paid", "held_in_escrow", "service_completed", "release_requested", "settled", "refund_processing", "partially_refunded", "refunded"]));
+
+  const [revenueKpi] = await db
+    .select({
+      totalCommission: sql<number>`coalesce(sum(case when ${ledgerEntries.direction} = 'credit' then ${ledgerEntries.amountMinor} else -${ledgerEntries.amountMinor} end), 0)`,
+    })
+    .from(ledgerEntries)
+    .where(sql`${ledgerEntries.account} = 'platform_revenue' and ${ledgerEntries.status} = 'posted'`);
 
   const [escrowKpi] = await db
     .select({
@@ -58,7 +65,7 @@ export async function GET(req: NextRequest) {
 
   const [refundKpi] = await db
     .select({
-      activeCount: sql<number>`count(*) filter (where ${refunds.status} in ('requested', 'under_review', 'approved'))`,
+      activeCount: sql<number>`count(*) filter (where ${refunds.status} in ('requested', 'under_review', 'approved', 'processing'))`,
       refundedAmount: sql<number>`coalesce(sum(${refunds.amount}) filter (where ${refunds.status} = 'completed'), 0)`,
     })
     .from(refunds);
@@ -129,7 +136,7 @@ export async function GET(req: NextRequest) {
       summary: {
         totalPayments: Number(kpi?.totalPayments ?? 0),
         totalAmount: Number(kpi?.totalAmount ?? 0),
-        totalCommission: Number(kpi?.totalCommission ?? 0),
+        totalCommission: Number(revenueKpi?.totalCommission ?? 0),
         escrowHeldCount: Number(escrowKpi?.heldCount ?? 0),
         escrowHeldAmount: Number(escrowKpi?.heldAmount ?? 0),
         escrowSettledAmount: Number(escrowKpi?.settledAmount ?? 0),
@@ -145,6 +152,8 @@ export async function GET(req: NextRequest) {
         requestTitle: r.requestTitle,
         customerName: `${r.customerFirstName ?? ""} ${r.customerLastName ?? ""}`.trim() || null,
         amount: Number(r.payment.amount),
+        customerPayableAmount: Number(r.payment.amount) + Number(r.payment.customerFeeAmount ?? 0),
+        platformFeeAmount: Number(r.payment.platformFeeAmount ?? r.payment.commissionAmount),
         commissionAmount: Number(r.payment.commissionAmount),
         settlementAmount: Number(r.payment.settlementAmount),
         status: r.payment.status,
@@ -181,6 +190,8 @@ export async function GET(req: NextRequest) {
           `${r.specialistFirstName ?? ""} ${r.specialistLastName ?? ""}`.trim() || null,
         amount: Number(r.settlement.amount),
         status: r.settlement.status,
+        approvedBy: r.settlement.approvedBy,
+        providerReference: r.settlement.providerReference,
         processedAt: r.settlement.processedAt?.toISOString() ?? null,
         createdAt: r.settlement.createdAt.toISOString(),
       })),

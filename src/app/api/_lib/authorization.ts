@@ -158,6 +158,26 @@ export async function requireStaffAccess(
     };
   }
 
+  // A password the platform issued (panel reset / new account) must be
+  // replaced before the account can act. The page guard already bounces the
+  // UI here; this is the API half, so a temp password known to the operator
+  // who set it cannot be used to drive privileged endpoints directly.
+  // `/api/auth/staff/password` deliberately uses `requireCallerUser` instead,
+  // which is how the account gets out of this state.
+  if (auth.ctx.user.mustChangePassword === true) {
+    return {
+      ok: false,
+      res: NextResponse.json(
+        {
+          error: "PASSWORD_CHANGE_REQUIRED",
+          message: "برای ادامه ابتدا رمز عبور موقت خود را تغییر دهید",
+          data: { required: true, redirectPath: "/admin/account/password" },
+        },
+        { status: 403 }
+      ),
+    };
+  }
+
   const perms = auth.ctx.permissions;
   const allowed = perms.includes("*") || perms.includes(permissionKey);
   if (!allowed) {
@@ -171,6 +191,26 @@ export async function requireStaffAccess(
   }
 
   return { ok: true, ctx: auth.ctx };
+}
+
+/** Global business analytics include cross-user and financial aggregates; only
+ * the platform admin roles may read them, even if another staff permission is
+ * granted elsewhere. */
+export async function requirePlatformAdminAccess(
+  req: NextRequest
+): Promise<{ ok: true; ctx: AuthorizationContext } | { ok: false; res: NextResponse }> {
+  const auth = await requireStaffAccess(req, "admin.users.view");
+  if (!auth.ok) return auth;
+  if (auth.ctx.user.role !== "admin" && auth.ctx.user.role !== "super_admin") {
+    return {
+      ok: false,
+      res: NextResponse.json(
+        { error: "FORBIDDEN", message: "این گزارش فقط برای مدیران پلتفرم در دسترس است" },
+        { status: 403 }
+      ),
+    };
+  }
+  return auth;
 }
 
 /**

@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { specialistProfiles, users } from "@/db/schema";
-import { identityApprovedFilter } from "@/db/identity-status";
+import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { parseBoundedInt, parsePage } from "../../_lib/pagination";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
 
@@ -24,10 +24,7 @@ export async function GET(req: NextRequest) {
   const province = url.searchParams.get("province") || "";
   const city = url.searchParams.get("city") || "";
 
-  const conditions = [
-    identityApprovedFilter(),
-    eq(specialistProfiles.isAvailable, true),
-  ];
+  const conditions: SQL[] = [...PUBLIC_SPECIALIST_CONDITIONS];
   if (minRating > 0) conditions.push(gte(specialistProfiles.rating, String(minRating)));
   if (province) conditions.push(eq(specialistProfiles.provinceId, province));
   if (city) conditions.push(eq(specialistProfiles.cityId, city));
@@ -74,7 +71,7 @@ export async function GET(req: NextRequest) {
     id: r.id,
     name: `${r.firstName ?? ""} ${r.lastName ?? ""}`.trim() || "متخصص",
     bio: r.bio,
-    rating: r.rating == null ? null : Number(r.rating),
+    rating: r.rating == null || r.totalReviews <= 0 ? null : Number(r.rating),
     totalReviews: r.totalReviews,
     completedJobs: r.completedJobs,
     experienceYears: r.experienceYears,

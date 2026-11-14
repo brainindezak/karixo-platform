@@ -32,7 +32,7 @@ import {
   ArrowLeft,
   ChevronDown,
   ShieldCheck,
-  Sparkles,
+  BriefcaseBusiness,
   Network,
   Store,
 } from "lucide-react";
@@ -54,7 +54,7 @@ const BEATS = [
     id: "ignite",
     range: [0, 0.28] as const,
     tag: "کاریکسو",
-    icon: Sparkles,
+    icon: BriefcaseBusiness,
     title: "هر کاری، متخصص خودش را دارد",
     description:
       "بازار آنلاین خدمات ایران؛ جایی که کارفرما و متخصص، مستقیم و بی‌واسطه به هم می‌رسند.",
@@ -64,18 +64,18 @@ const BEATS = [
     range: [0.28, 0.56] as const,
     tag: "شبکه متخصصان",
     icon: Network,
-    title: "بیش از ۱۰۰۰ متخصص احراز هویت‌شده",
+    title: "متخصصان احراز هویت‌شده",
     description:
-      "در ۳۱ استان کشور — با سوابق کاری، امتیاز واقعی و نمونه‌کار قابل مقایسه پیش از انتخاب.",
+      "پروفایل‌های در دسترس را بررسی کنید و پیش از انتخاب، سوابق و جزئیات ثبت‌شده را ببینید.",
   },
   {
     id: "trust",
     range: [0.56, 0.78] as const,
-    tag: "پرداخت مطمئن",
+    tag: "شفافیت مالی",
     icon: ShieldCheck,
-    title: "پرداخت محافظت‌شده و قابل پیگیری",
+    title: "وضعیت مالی معامله قابل پیگیری است",
     description:
-      "پرداخت، کارمزد و تسویه هر معامله شفاف ثبت می‌شود؛ کاریکسو مالک وجوه شما نیست.",
+      "جزئیات پرداخت، کارمزد و تسویه در مسیرهای ثبت‌شده نمایش داده می‌شود؛ کاریکسو مالک وجوه نیست.",
   },
   {
     id: "market",
@@ -467,9 +467,8 @@ function HeroStaticFallback() {
             هر کاری، متخصص خودش را دارد
           </h1>
           <p className="mb-7 max-w-xl text-base leading-relaxed text-zinc-300">
-            بازار آنلاین خدمات ایران با بیش از ۱۰۰۰ متخصص احراز هویت‌شده در ۳۱
-            استان — پرداخت محافظت‌شده و قابل پیگیری، قرارداد شفاف و ارتباط مستقیم
-            و بی‌واسطه با متخصص.
+            بازار آنلاین خدمات با پروفایل‌های احراز هویت‌شده، اطلاعات قابل بررسی و
+            وضعیت مالی قابل پیگیری؛ کاریکسو مالک وجوه مشتری نیست.
           </p>
           <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
             <Link href="/explore" className="block">

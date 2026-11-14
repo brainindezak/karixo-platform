@@ -14,7 +14,7 @@
 //
 // Discrepancies are recorded in reconciliation_records for human review.
 
-import { and, eq, sql, count, sum, inArray, isNull } from "drizzle-orm";
+import { and, eq, sql, count, sum, inArray, isNull, lt } from "drizzle-orm";
 import { db } from "@/db";
 import {
   payments,
@@ -23,6 +23,7 @@ import {
   refunds,
   ledgerEntries,
   reconciliationRecords,
+  settlements,
 } from "@/db/schema";
 
 export interface Discrepancy {
@@ -32,7 +33,10 @@ export interface Discrepancy {
     | "status_inconsistency"
     | "duplicate_reference"
     | "orphaned_record"
-    | "missing_transaction";
+    | "missing_transaction"
+    | "uncertain_provider_outcome"
+    | "stuck_refund"
+    | "unreconciled_payout";
   severity: "low" | "medium" | "high" | "critical";
   entityType: string;
   entityId: string;
@@ -216,6 +220,60 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
     }
   }
 
+  // ── Check 6: Stale payment sessions that need provider reconciliation ──
+  const stalePaymentBefore = new Date(Date.now() - 30 * 60 * 1000);
+  const stalePayments = await db
+    .select({ id: payments.id, requestId: payments.requestId, provider: payments.provider, gatewayRef: payments.gatewayRef, status: payments.status })
+    .from(payments)
+    .where(and(inArray(payments.status, ["created", "payment_pending"]), lt(payments.createdAt, stalePaymentBefore)))
+    .limit(500);
+  for (const payment of stalePayments) {
+    discrepancies.push({
+      type: "uncertain_provider_outcome",
+      severity: "high",
+      entityType: "payment",
+      entityId: payment.id,
+      details: `Payment session ${payment.id} remains ${payment.status} beyond 30 minutes; verify provider status before retrying`,
+      metadata: { requestId: payment.requestId, provider: payment.provider, gatewayRef: payment.gatewayRef },
+    });
+  }
+
+  // ── Check 7: Refund provider calls left in an uncertain processing state ─
+  const staleRefundBefore = new Date(Date.now() - 15 * 60 * 1000);
+  const staleRefunds = await db
+    .select({ id: refunds.id, requestId: refunds.requestId, paymentId: refunds.paymentId, amount: refunds.amount })
+    .from(refunds)
+    .where(and(eq(refunds.status, "processing"), lt(refunds.updatedAt, staleRefundBefore)))
+    .limit(500);
+  for (const refund of staleRefunds) {
+    discrepancies.push({
+      type: "stuck_refund",
+      severity: "critical",
+      entityType: "refund",
+      entityId: refund.id,
+      details: `Refund ${refund.id} remains processing beyond 15 minutes; query provider before any retry`,
+      metadata: { requestId: refund.requestId, paymentId: refund.paymentId, amount: refund.amount },
+    });
+  }
+
+  // ── Check 8: Bank transfers still awaiting staff action ─────────────────
+  const stalePayoutBefore = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const stalePayouts = await db
+    .select({ id: settlements.id, specialistId: settlements.specialistId, amount: settlements.amount, providerReference: settlements.providerReference })
+    .from(settlements)
+    .where(and(eq(settlements.status, "processing"), lt(settlements.updatedAt, stalePayoutBefore)))
+    .limit(500);
+  for (const payout of stalePayouts) {
+    discrepancies.push({
+      type: "unreconciled_payout",
+      severity: "high",
+      entityType: "settlement",
+      entityId: payout.id,
+      details: `Payout ${payout.id} has remained in processing beyond 24 hours; bank transfer evidence is still required`,
+      metadata: { specialistId: payout.specialistId, amount: payout.amount, providerReference: payout.providerReference },
+    });
+  }
+
   // ── Summary ───────────────────────────────────────────────────────────
   const summary = {
     critical: discrepancies.filter((d) => d.severity === "critical").length,
@@ -226,7 +284,7 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
 
   return {
     runAt: new Date().toISOString(),
-    totalChecks: 5,
+    totalChecks: 8,
     discrepancies,
     summary,
   };

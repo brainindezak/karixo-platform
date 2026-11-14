@@ -136,6 +136,7 @@ export async function POST(
         specialistId: offer.specialistId,
         price: offer.price,
         categoryId: request.categoryId,
+        serviceId: request.serviceId,
       });
 
       return { kind: "ok" as const, offerId: id, specialistId: offer.specialistId };

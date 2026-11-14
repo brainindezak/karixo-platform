@@ -5,12 +5,7 @@
 // useFrame and eases toward it. This is what makes the fly-through buttery.
 
 import * as THREE from "three";
-
-export const scrollBus = { current: 0 };
-/** Eased camera-flight progress (0→1), written by the scene, read by effects. */
-export const progressBus = { current: 0 };
-
-export const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+import { clamp01 } from "./scrollBus";
 
 /** Deterministic PRNG (mulberry32) — pure, seedable, no Math.random. */
 export function makeRng(seed: number) {

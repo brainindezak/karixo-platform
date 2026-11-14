@@ -38,7 +38,6 @@ export async function GET(req: NextRequest) {
     const [stats] = await db
       .select({
         totalActions: sql<number>`count(*)`,
-        avgConfidence: sql<number>`round(coalesce(avg(${agentAuditLogs.confidenceScore}), 90))`,
         flaggedCount: sql<number>`count(*) filter (where ${agentAuditLogs.status} = 'flagged_for_review')`,
         autoExecuted: sql<number>`count(*) filter (where ${agentAuditLogs.status} = 'auto_executed')`,
       })
@@ -49,7 +48,7 @@ export async function GET(req: NextRequest) {
       data: {
         stats: {
           totalActions: Number(stats?.totalActions ?? 0),
-          avgConfidence: Number(stats?.avgConfidence ?? 90),
+          avgConfidence: null,
           flaggedCount: Number(stats?.flaggedCount ?? 0),
           autoExecuted: Number(stats?.autoExecuted ?? 0),
         },
@@ -63,7 +62,8 @@ export async function GET(req: NextRequest) {
           inputSummary: r.log.inputSummary,
           outputSummary: r.log.outputSummary,
           reasoning: r.log.reasoning,
-          confidenceScore: r.log.confidenceScore,
+          // Historical scores were uncalibrated heuristics; do not present them as accuracy.
+          confidenceScore: null,
           status: r.log.status,
           reviewedBy: r.log.reviewedBy,
           reviewNote: r.log.reviewNote,

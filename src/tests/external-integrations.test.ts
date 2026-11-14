@@ -13,6 +13,7 @@ import { getBankNameFromCardNumber, MockBankProvider } from "@/services/bank/ban
 import { notificationService } from "@/services/notification/notification-service";
 import { InAppNotificationChannel, SmsNotificationChannel, EmailNotificationChannel } from "@/services/notification/notification-channels";
 import { executeAgentTool, KARIXO_SPECIALIZED_SYSTEM_PROMPT } from "@/core/agent/realAiAgent";
+import { aiService } from "@/core/services/aiService";
 import { otpService } from "@/services/otp/otp-service";
 import {
   MelipayamakProvider,
@@ -39,16 +40,27 @@ async function withStubbedFetch<T>(
   }
 }
 
-/** Temporarily forces NODE_ENV=production (no dev fallbacks). */
+/**
+ * Temporarily forces a production runtime (no dev fallbacks).
+ *
+ * `isProductionRuntime()` reads NODE_ENV *and* the hosting markers, so setting
+ * NODE_ENV alone is not enough: a developer machine or a deploy preview also
+ * carries CONTEXT/VERCEL_ENV, which would keep the dev fallbacks enabled and
+ * make these assertions depend on where the suite runs.
+ */
 async function inProduction<T>(fn: () => Promise<T>): Promise<T> {
   const env = process.env as Record<string, string | undefined>;
-  const original = env.NODE_ENV;
+  const keys = ["NODE_ENV", "CONTEXT", "VERCEL_ENV", "NETLIFY"] as const;
+  const original = Object.fromEntries(keys.map((k) => [k, env[k]]));
   env.NODE_ENV = "production";
+  for (const k of ["CONTEXT", "VERCEL_ENV", "NETLIFY"]) delete env[k];
   try {
     return await fn();
   } finally {
-    if (original === undefined) delete env.NODE_ENV;
-    else env.NODE_ENV = original;
+    for (const k of keys) {
+      if (original[k] === undefined) delete env[k];
+      else env[k] = original[k];
+    }
   }
 }
 
@@ -161,10 +173,18 @@ const tests: TestCase[] = [
 
   // 5. Living AI Tools Execution
   {
-    name: "Living AI Agent: Tool calling executes price estimation accurately",
+    name: "Living AI Agent: no synthetic price or escrow claims without verified market data",
     test: async () => {
-      const result = await executeAgentTool("estimate_project_cost", { categorySlug: "facilities", scope: "medium" });
-      return (result as any).escrowProtected === true && (result as any).estimatedMinToman > 0;
+      const [agentResult, apiResult] = await Promise.all([
+        executeAgentTool("estimate_project_cost", { categorySlug: "facilities" }),
+        aiService.estimatePrice({ categoryId: "facilities", description: "تعمیر پکیج", city: "تهران" }),
+      ]);
+      return (agentResult as any).available === false &&
+        (agentResult as any).reason === "insufficient_verified_market_data" &&
+        !("estimatedMinToman" in (agentResult as any)) &&
+        !("escrowProtected" in (agentResult as any)) &&
+        apiResult.available === false &&
+        apiResult.reason === "insufficient_verified_market_data";
     },
   },
   {
@@ -223,7 +243,7 @@ const tests: TestCase[] = [
   },
   {
     name: "Melipayamak Provider: HTTP 500 is handled and normalized to provider_unavailable",
-    test: async () => {
+    test: async () => inProduction(async () => {
       const result = await inProduction(() =>
         withStubbedFetch(
           async () => new Response("upstream failure", { status: 500 }),
@@ -235,11 +255,11 @@ const tests: TestCase[] = [
         ),
       );
       return result.success === false && result.errorCode === "provider_unavailable";
-    },
+    }),
   },
   {
     name: "Melipayamak Provider: Network outage never throws and returns provider_unavailable",
-    test: async () => {
+    test: async () => inProduction(async () => {
       const result = await inProduction(() =>
         withStubbedFetch(
           async () => {
@@ -253,11 +273,11 @@ const tests: TestCase[] = [
         ),
       );
       return result.success === false && result.errorCode === "provider_unavailable";
-    },
+    }),
   },
   {
     name: "Melipayamak Provider: Gateway error code 18 maps to invalid_phone (شماره گیرنده نامعتبر)",
-    test: async () => {
+    test: async () => inProduction(async () => {
       const result = await inProduction(() =>
         withStubbedFetch(
           async () => jsonResponse({ Value: "18", RetStatus: 1, StrRetStatus: "Ok" }),
@@ -269,7 +289,7 @@ const tests: TestCase[] = [
         ),
       );
       return result.success === false && result.errorCode === "invalid_phone";
-    },
+    }),
   },
   {
     name: "Melipayamak Provider: Missing credentials in production fail fast without a network call",

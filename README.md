@@ -6,7 +6,7 @@
 
 - 🇮🇷 **Persian-First:** 100% RTL, Vazirmatn font, Jalali dates, Persian numbers.
 - 👥 **Multi-Role:** Client, Specialist, Moderator, Support Agent, Financial Manager, Admin, Super Admin.
-- 🔐 **OTP Authentication:** Phone-based auth with Iranian mobile validation.
+- 🔐 **Two separate credential worlds:** clients/specialists sign in with phone + SMS OTP, while staff (moderator → super admin) sign in at their own URL with **username + password** (scrypt + pepper, lockout, TOTP second factor). See [`docs/staff-auth.md`](docs/staff-auth.md) and [`docs/auth-entries.md`](docs/auth-entries.md).
 - 📋 **Request/Offer Marketplace:** Clients create requests, specialists submit offers.
 - 💰 **Protected Payment:** Gateway-tracked payments, policy-based fees, refunds, disputes and settlement — KARIXO is not a custodial wallet.
 - 🔒 **Contact Protection:** Direct contact unlocks according to contract and service policy, not payment alone.
@@ -29,7 +29,12 @@ src/
 │   ├── (admin)/           # Admin panel: users, finance, disputes
 │   ├── chat/              # Messaging workspace (REST + polling)
 │   ├── services/          # SEO-friendly service browsing
-│   ├── login/, register/  # OTP authentication
+│   ├── login/, register/  # PUBLIC entry: phone + OTP (client/specialist)
+│   ├── admin/login/       # organizational entries — one per staff audience:
+│   ├── super-admin/login/ #   /admin/login, /super-admin/login, /moderator/login,
+│   ├── moderator/login/   #   /finance/login, /support/desk/login
+│   ├── finance/login/     #   (see docs/auth-entries.md, docs/staff-auth.md)
+│   ├── support/desk/login/
 │   └── api/               # REST API endpoints
 │
 ├── components/            # Reusable UI components
@@ -116,7 +121,12 @@ Copy `.env.example` to `.env` and configure:
 
 ## 🔐 Security
 
-- OTP-based authentication.
+- Public accounts: phone + OTP. Organizational accounts: username + password
+  (scrypt verifier + server-side pepper, per-account lockout + per-IP throttles,
+  TOTP second factor, session regeneration on every login).
+- The first super admin is defined by the environment
+  (`SUPER_ADMIN_USERNAME` + `SUPER_ADMIN_PASSWORD_HASH`); every other staff
+  account is provisioned from the panel with role + username + password.
 - Role-based access control (RBAC).
 - Contact information locked until payment confirmed.
 - CSRF-protected API routes.

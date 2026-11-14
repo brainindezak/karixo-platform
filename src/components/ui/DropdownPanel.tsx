@@ -63,15 +63,21 @@ export function DropdownPanel({
 
   if (!open || !position || typeof document === "undefined") return null;
 
+  // Inside a modal dialog the panel MUST live in that dialog: Radix disables
+  // pointer events outside it and traps focus inside it, so a panel portalled
+  // to <body> would render but could never be clicked or typed into.
+  const host = position.host ?? document.body;
+
   return createPortal(
     <div
       ref={panelRef}
       id={id}
       role={role}
       aria-label={ariaLabel}
-      className="fixed z-[1000] flex flex-col overflow-hidden rounded-2xl border
+      className="z-[1000] flex flex-col overflow-hidden rounded-2xl border
         border-border bg-surface shadow-2xl animate-fade-in"
       style={{
+        position: position.strategy,
         left: position.left,
         width: position.width,
         top: position.top,
@@ -81,6 +87,6 @@ export function DropdownPanel({
     >
       {children}
     </div>,
-    document.body
+    host
   );
 }

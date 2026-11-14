@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { ChevronDown, HelpCircle, Search, Sparkles, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { ChevronDown, HelpCircle, Search, ShieldCheck, CheckCircle2 } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Input } from "@/components/ui/Input";

@@ -30,37 +30,46 @@ export function BookingWidget({ specialistId, services = [] }: BookingWidgetProp
   const [selectedService, setSelectedService] = useState<string>("");
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().slice(0,10));
   const [selectedTime, setSelectedTime] = useState<string>("");
-  const [loading, setLoading] = useState(true);
+  const [loadedAvailabilityKey, setLoadedAvailabilityKey] = useState<string | null>(null);
+  const availabilityKey = `${specialistId}:${selectedService}`;
+  const loading = loadedAvailabilityKey !== availabilityKey;
   const [bookingLoading, setBookingLoading] = useState(false);
   const [message, setMessage] = useState<string>("");
 
   useEffect(() => {
-    // Check if booking enabled and load slots
+    const controller = new AbortController();
+    let active = true;
+    const requestKey = `${specialistId}:${selectedService}`;
+
     const load = async () => {
       try {
-        const from = new Date().toISOString().slice(0,10);
+        const from = new Date().toISOString().slice(0, 10);
         const toDate = new Date();
-        toDate.setDate(toDate.getDate()+7);
-        const to = toDate.toISOString().slice(0,10);
-        const url = `/api/specialists/${specialistId}/availability?from=${from}&to=${to}${selectedService ? `&serviceId=${selectedService}` : ""}`;
-        const res = await fetch(url);
-        const json = await res.json();
-        if (json.success) {
-          setIsBookingEnabled(json.data.isBookingEnabled);
-          if (json.data.isBookingEnabled) {
-            setSlots(json.data.slots || []);
-            setNextAvailable(json.data.nextAvailable || null);
-          }
-        } else {
-          setIsBookingEnabled(false);
-        }
+        toDate.setUTCDate(toDate.getUTCDate() + 7);
+        const to = toDate.toISOString().slice(0, 10);
+        const url = `/api/specialists/${specialistId}/availability?from=${from}&to=${to}${selectedService ? `&serviceId=${encodeURIComponent(selectedService)}` : ""}`;
+        const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+        const result = await response.json();
+        if (!active) return;
+        if (!response.ok || !result.success) throw new Error("AVAILABILITY_UNAVAILABLE");
+        setIsBookingEnabled(Boolean(result.data.isBookingEnabled));
+        setSlots(result.data.isBookingEnabled ? result.data.slots || [] : []);
+        setNextAvailable(result.data.nextAvailable || null);
       } catch {
-        setIsBookingEnabled(false);
+        if (active) {
+          setIsBookingEnabled(false);
+          setSlots([]);
+          setNextAvailable(null);
+        }
       } finally {
-        setLoading(false);
+        if (active) setLoadedAvailabilityKey(requestKey);
       }
     };
-    load();
+    void load();
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [specialistId, selectedService]);
 
   const handleBooking = async () => {
@@ -135,7 +144,7 @@ export function BookingWidget({ specialistId, services = [] }: BookingWidgetProp
           <label className="text-sm font-medium" htmlFor="booking-bookingwidget-f1">۱. انتخاب خدمت</label>
           <select id="booking-bookingwidget-f1"
             value={selectedService}
-            onChange={(e) => setSelectedService(e.target.value)}
+            onChange={(e) => { setSelectedService(e.target.value); setSelectedTime(""); setSlots([]); }}
             className="w-full mt-1 border rounded-lg p-2.5 bg-bg"
           >
             <option value="">— خدمت را انتخاب کنید —</option>
@@ -153,8 +162,9 @@ export function BookingWidget({ specialistId, services = [] }: BookingWidgetProp
           <input id="booking-bookingwidget-f2"
             type="date"
             value={selectedDate}
-            onChange={(e) => setSelectedDate(e.target.value)}
+            onChange={(e) => { setSelectedDate(e.target.value); setSelectedTime(""); }}
             min={new Date().toISOString().slice(0,10)}
+            max={(() => { const maxDate = new Date(); maxDate.setUTCDate(maxDate.getUTCDate() + 7); return maxDate.toISOString().slice(0, 10); })()}
             className="w-full mt-1 border rounded-lg p-2.5 bg-bg"
           />
         </div>

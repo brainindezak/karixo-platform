@@ -177,7 +177,36 @@ async function main() {
     check("register/verify rejects a malformed credential response (400)", badReg.status === 400, badReg.status);
 
     // ── 6. Login options (unauthenticated, no username/probe) ───────────────
-    const loginRes = await loginOptions(fakeReq({}));
+    // Passkey LOGIN is opt-in: staff authenticate with username + password, so
+    // the ceremony is closed unless the deployment sets STAFF_PASSKEY_LOGIN.
+    delete process.env.STAFF_PASSKEY_LOGIN;
+    const disabledOptions = await loginOptions(fakeReq({ entry: "admin" }));
+    const disabledBody = await disabledOptions.json().catch(() => ({}));
+    check(
+      "login/options is closed by default (403 PASSWORD_LOGIN_REQUIRED)",
+      disabledOptions.status === 403 && disabledBody.error === "PASSWORD_LOGIN_REQUIRED",
+      { status: disabledOptions.status, body: disabledBody }
+    );
+
+    // Opt in for the remainder of this suite (tests the ceremony itself).
+    process.env.STAFF_PASSKEY_LOGIN = "true";
+
+    // The public /login screen no longer offers this flow, and the API refuses
+    // to issue a challenge there even when passkey login is enabled.
+    const publicOptions = await loginOptions(fakeReq({ entry: "public" }));
+    check(
+      "login/options FORBIDDEN on the public entry (403 WRONG_ENTRY)",
+      publicOptions.status === 403,
+      publicOptions.status
+    );
+    const noEntryOptions = await loginOptions(fakeReq({}));
+    check(
+      "login/options without an entry is treated as public and refused",
+      noEntryOptions.status === 403,
+      noEntryOptions.status
+    );
+
+    const loginRes = await loginOptions(fakeReq({ entry: "admin" }));
     const loginBody = await loginRes.json().catch(() => ({}));
     const loginOptionsJSON = loginBody.data?.options as { challenge?: string; rpID?: string } | undefined;
     check("login/options returns 200 without auth", loginRes.status === 200, loginRes.status);
@@ -250,13 +279,25 @@ async function main() {
     check("unbacked multi-device regression rejected", !shouldAcceptWebAuthnCounter(2, 3, "multiDevice", "multiDevice", false));
 
     // ── 9. Login verify is enumeration-safe ─────────────────────────────────
-    const unknownLogin = await loginVerify(fakeReq({ response: { id: `missing_${stamp}`, response: {} } }));
+    const publicEntryLogin = await loginVerify(
+      fakeReq({ response: { id: `missing_${stamp}`, response: {} }, entry: "public" })
+    );
+    check(
+      "login/verify FORBIDDEN on the public entry (403 WRONG_ENTRY)",
+      publicEntryLogin.status === 403,
+      publicEntryLogin.status
+    );
+
+    const unknownLogin = await loginVerify(
+      fakeReq({ response: { id: `missing_${stamp}`, response: {} }, entry: "admin" })
+    );
     const unknownBody = await unknownLogin.json().catch(() => ({}));
     check("unknown credential returns generic 400 INVALID_CREDENTIAL", unknownLogin.status === 400 && unknownBody.error === "INVALID_CREDENTIAL", {
       status: unknownLogin.status,
       body: unknownBody,
     });
 
+    delete process.env.STAFF_PASSKEY_LOGIN;
     console.log(`\nWebAuthn suite: ${passed} passed, ${failed} failed`);
     process.exit(failed > 0 ? 1 : 0);
   } catch (err) {

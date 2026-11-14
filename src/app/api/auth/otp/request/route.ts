@@ -11,6 +11,12 @@ import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { isAccountUsable } from "@/core/security/accountStatus";
 import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
 import { isTestPhone } from "@/core/dev/testAccounts";
+import {
+  AUTH_ENTRIES,
+  isAuthEntryKey,
+  isPasswordEntry,
+  type AuthEntryKey,
+} from "@/core/auth/entries";
 
 const GENERIC_OK = {
   success: true,
@@ -21,6 +27,28 @@ const GENERIC_OK = {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
+
+    // ── Credential separation ──────────────────────────────────────────────
+    // Staff entries issue no SMS codes at all: their credential is a username
+    // + password. Refused before any challenge/SMS work is done.
+    const rawEntry = (body as { entry?: unknown }).entry;
+    if (rawEntry !== undefined && rawEntry !== null && !isAuthEntryKey(rawEntry)) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "ورودی ورود معتبر نیست" },
+        { status: 400 }
+      );
+    }
+    if (isPasswordEntry(isAuthEntryKey(rawEntry) ? rawEntry : "public")) {
+      return NextResponse.json(
+        {
+          error: "PASSWORD_LOGIN_REQUIRED",
+          message: "ورود کارکنان فقط با نام کاربری و رمز عبور سازمانی انجام می‌شود",
+          loginPath: AUTH_ENTRIES[rawEntry as AuthEntryKey].path,
+        },
+        { status: 403 }
+      );
+    }
+
     const normalizedPhone = normalizeIranianMobile(String((body as { phone?: string }).phone ?? ""));
 
     if (!normalizedPhone) {

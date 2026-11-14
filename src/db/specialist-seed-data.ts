@@ -1,12 +1,10 @@
-// ─── KARIXO CURATED SPECIALIST SEED DATA (P3) ─────────────────────────────
-// Previously the in-memory specialist registry (src/db/specialists.ts).
-// Every user-facing search path is now DB-first, so this module is reduced to
-// its original purpose: curated DEMO SEED DATA, loaded into PostgreSQL by
-// src/db/seed-db.ts so development/staging search and sitemap keep showing
-// the same specialists they did before the cutover (seed parity).
+// ─── KARIXO CURATED SPECIALIST DEMO FIXTURES ───────────────────────────────
+// Development-only fixture rows for local workflows. `seed-db.ts` inserts
+// them only in local non-production runtimes. Their reserved IDs are excluded
+// by every public specialist surface, including if old rows remain in a DB.
 //
-// This module MUST NOT be imported by any runtime route — it is seed-only.
-// The public search contract lives in src/services/search/specialistSearch.ts.
+// This module MUST NOT be imported by runtime routes. The public search
+// contract lives in src/services/search/specialistSearch.ts.
 
 import { specialistProfiles, users } from "./schema";
 import { SPECIALTY_BY_SLUG, ALL_SPECIALTIES, serviceIdFromSlug } from "./taxonomy";

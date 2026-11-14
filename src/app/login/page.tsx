@@ -3,18 +3,13 @@
 import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Phone, ArrowLeft, KeyRound, Fingerprint } from "lucide-react";
-import {
-  browserSupportsWebAuthn,
-  startAuthentication,
-} from "@simplewebauthn/browser";
+import { Phone, ArrowLeft, KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { OtpInput } from "@/components/ui/OtpInput";
 import { showToast } from "@/components/ui/Toast";
 import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
-import { authService } from "@/core/services/authService";
 import {
   LoginHeroPanel,
   LoginPageBackground,
@@ -27,16 +22,19 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const rawNextUrl = searchParams.get("next");
   const nextUrl = sanitizeRedirectUrl(rawNextUrl);
+  // A staff member who authenticated on this entry is handed to their own
+  // entry with `?phone=`, and the reverse hand-off (staff entry → here)
+  // pre-fills the number they already proved. Never trusted for auth, only
+  // for the input's initial value.
+  const prefilledPhone = (searchParams.get("phone") ?? "").replace(/[\s\-()]+/g, "").slice(0, 11);
 
   const [step, setStep] = useState<"phone" | "otp">("phone");
-  const [phone, setPhone] = useState("");
+  const [phone, setPhone] = useState(prefilledPhone);
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
   const [phoneError, setPhoneError] = useState("");
   const [otpError, setOtpError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [timer, setTimer] = useState(0);
-  const [webauthnSupported] = useState(() => browserSupportsWebAuthn());
-  const [passkeyLoading, setPasskeyLoading] = useState(false);
 
   useEffect(() => {
     if (timer > 0) {
@@ -115,11 +113,29 @@ function LoginForm() {
         body: JSON.stringify({
           phone: cleanedPhone,
           code: finalCode,
+          // This screen is the PUBLIC entry: client + specialist accounts only.
+          // Staff roles authenticate through their own organizational entry.
+          entry: "public",
           next: nextUrl,
         }),
       });
 
       const data = await res.json();
+
+      // The account authenticated, but it belongs to the staff audience. The
+      // server tells us which entry owns the role; send the (already
+      // phone-verified) person there instead of stranding them here.
+      if (data.error === "WRONG_ENTRY") {
+        showToast("error", data.message || "این حساب در این ورودی مجاز نیست");
+
+        const target = typeof data.loginPath === "string" ? data.loginPath : null;
+        if (target && target.startsWith("/") && target !== "/login") {
+          const params = new URLSearchParams({ phone: cleanedPhone });
+          if (nextUrl) params.set("next", nextUrl);
+          router.push(`${target}?${params.toString()}` as never);
+        }
+        return;
+      }
 
       if (data.error === "REGISTRATION_REQUIRED") {
         showToast("error", data.message || "ابتدا ثبت‌نام کنید");
@@ -154,40 +170,6 @@ function LoginForm() {
       showToast("error", "خطا در ارتباط با سرور");
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handlePasskeyLogin = async () => {
-    setPasskeyLoading(true);
-    try {
-      const begin = await authService.beginWebAuthnLogin(nextUrl || null);
-      if (!begin.success || !begin.options) {
-        showToast("error", begin.message || "ورود با کلید عبور در دسترس نیست");
-        return;
-      }
-
-      const response = await startAuthentication({
-        optionsJSON: begin.options as Parameters<typeof startAuthentication>[0]["optionsJSON"],
-      });
-
-      const finish = await authService.finishWebAuthnLogin(response, nextUrl || null);
-
-      if (finish.success && finish.redirectPath) {
-        if (finish.user) {
-          localStorage.setItem("karixo_user", JSON.stringify(finish.user));
-          broadcastAuthChange();
-        }
-        showToast("success", "ورود با کلید عبور موفقیت‌آمیز بود");
-        router.push(finish.redirectPath as never);
-        return;
-      }
-
-      showToast("error", finish.message || "ورود با کلید عبور ناموفق بود");
-    } catch (err) {
-      showToast("error", "ورود با کلید عبور ناموفق بود");
-      console.error("[login] passkey", err);
-    } finally {
-      setPasskeyLoading(false);
     }
   };
 
@@ -237,26 +219,6 @@ function LoginForm() {
                 دریافت کد تأیید
                 <ArrowLeft size={18} className="mr-1" />
               </Button>
-
-              {webauthnSupported && (
-                <>
-                  <div className="flex items-center gap-3 py-1">
-                    <span className="h-px flex-1 bg-border" />
-                    <span className="text-xs text-text-muted">یا</span>
-                    <span className="h-px flex-1 bg-border" />
-                  </div>
-                  <Button
-                    variant="outline"
-                    className="w-full"
-                    size="lg"
-                    onClick={handlePasskeyLogin}
-                    loading={passkeyLoading}
-                  >
-                    <Fingerprint size={18} className="ml-1" />
-                    ورود با کلید عبور
-                  </Button>
-                </>
-              )}
             </div>
           ) : (
             <div className="space-y-6">

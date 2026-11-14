@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   specialistProfiles,
@@ -16,6 +16,7 @@ import { publicCapabilitySummary } from "@/core/specialist/deliveryCapabilities"
 import { isIdentityApproved, buildPublicQualificationSummary } from "@/core/trust/qualification";
 import { getServiceRiskProfile } from "@/db/service-risk";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
+import { isDevelopmentOnlySpecialistId } from "@/core/dev/testData";
 
 // ─── KARIXO PUBLIC SPECIALIST PROFILE ──────────────────────────────────────
 // Professional marketplace profile for a specialist. Public data only:
@@ -44,10 +45,10 @@ export async function GET(
       skills: specialistProfiles.skills,
       isAvailable: specialistProfiles.isAvailable,
       verificationStatus: specialistProfiles.verificationStatus,
+      isActive: users.isActive,
       minProjectPrice: specialistProfiles.minProjectPrice,
       hourlyRate: specialistProfiles.hourlyRate,
       workHours: specialistProfiles.workHours,
-      workHistory: specialistProfiles.workHistory,
       trustScore: specialistProfiles.trustScore,
     })
     .from(specialistProfiles)
@@ -55,7 +56,13 @@ export async function GET(
     .where(eq(specialistProfiles.id, id))
     .limit(1);
 
-  if (!row) {
+  if (
+    !row ||
+    isDevelopmentOnlySpecialistId(id) ||
+    !row.isActive ||
+    !isIdentityApproved(row.verificationStatus) ||
+    !row.isAvailable
+  ) {
     return NextResponse.json(
       { error: "NOT_FOUND", message: "متخصص یافت نشد" },
       { status: 404 }
@@ -74,13 +81,19 @@ export async function GET(
     })
     .from(reviews)
     .leftJoin(users, eq(reviews.reviewerId, users.id))
-    .where(eq(reviews.specialistId, id))
-    .orderBy(sql`created_at desc`)
+    .where(and(eq(reviews.specialistId, id), eq(reviews.isReported, false)))
+    .orderBy(desc(reviews.createdAt))
     .limit(10);
 
-  // Public portfolio items.
+  // Public portfolio items — select only fields intentionally serialized.
   const portfolioRows = await db
-    .select()
+    .select({
+      id: specialistPortfolio.id,
+      title: specialistPortfolio.title,
+      description: specialistPortfolio.description,
+      imageUrl: specialistPortfolio.imageUrl,
+      projectDate: specialistPortfolio.projectDate,
+    })
     .from(specialistPortfolio)
     .where(eq(specialistPortfolio.specialistId, id))
     .orderBy(desc(specialistPortfolio.createdAt))

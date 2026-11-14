@@ -117,6 +117,53 @@ async function ensureAccountLifecycleColumns(): Promise<void> {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_users_suspended_at" ON "users" ("suspended_at")`);
 }
 
+/**
+ * Username + password credentials for organizational accounts (migration 0036).
+ *
+ * Staff login reads/writes these columns on every attempt, so a drifted
+ * database (migration not applied at deploy time) would otherwise 500 the whole
+ * staff entry. Idempotent and non-destructive: existing rows keep
+ * `username = NULL` (public accounts) and cannot accidentally match a login.
+ */
+async function ensureStaffCredentialColumns(): Promise<void> {
+  await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "username" varchar(32)`);
+  await db.execute(
+    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "password_updated_at" timestamp with time zone`
+  );
+  await db.execute(
+    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "failed_login_attempts" integer NOT NULL DEFAULT 0`
+  );
+  await db.execute(
+    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "locked_until" timestamp with time zone`
+  );
+  await db.execute(
+    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "must_change_password" boolean NOT NULL DEFAULT false`
+  );
+  await db.execute(
+    sql`CREATE UNIQUE INDEX IF NOT EXISTS "idx_users_username_unique" ON "users" ("username")`
+  );
+  await db.execute(
+    sql`CREATE INDEX IF NOT EXISTS "idx_users_staff_login" ON "users" ("role", "is_active")`
+  );
+
+  // `system_users` is created by the RBAC migrations; link it when it exists.
+  await db
+    .execute(sql`
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'system_users'
+        ) THEN
+          ALTER TABLE "system_users" ADD COLUMN IF NOT EXISTS "user_id" text;
+          CREATE UNIQUE INDEX IF NOT EXISTS "idx_system_users_user_id_unique"
+            ON "system_users" ("user_id");
+        END IF;
+      END $$
+    `)
+    .catch(() => undefined);
+}
+
 /** HMAC-backed OTP challenges. Idempotent on both fresh and drifted databases. */
 async function ensureOtpChallengesTable(): Promise<void> {
   await db.execute(sql`
@@ -276,6 +323,7 @@ async function applyAuthSchema(): Promise<void> {
   await ensureUsersTable();
   await ensureSessionsTable();
   await ensureTermsColumns();
+  await ensureStaffCredentialColumns();
   await ensureAgentAuditLogsTable();
   await ensureWebAuthnTables();
   await ensureStepUpTable();

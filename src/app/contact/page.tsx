@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Mail, MapPin, MessageSquare, Send, Sparkles } from "lucide-react";
+import { Mail, MapPin, MessageSquare, Send, Headset } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Button } from "@/components/ui/Button";
@@ -58,7 +58,7 @@ export default function ContactPage() {
 
         <div className="max-w-4xl mx-auto px-4 sm:px-6 relative z-10">
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-bold text-blue-400 mb-4">
-            <Sparkles size={14} />
+            <Headset size={14} />
             <span>مرکز ارتباط و صدای مشتریان کاریکسو</span>
           </div>
 

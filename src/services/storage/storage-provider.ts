@@ -131,6 +131,27 @@ export class MockStorageProvider implements StorageProvider {
   }
 }
 
+/** Production fallback when durable storage is not explicitly configured. */
+export class FailClosedStorageProvider implements StorageProvider {
+  readonly name = "fail_closed";
+
+  async upload(input: UploadInput): Promise<UploadResult> {
+    return { success: false, key: input.key, errorCode: "provider_unavailable" };
+  }
+
+  async delete(): Promise<{ success: boolean; errorCode?: StorageErrorCode }> {
+    return { success: false, errorCode: "provider_unavailable" };
+  }
+
+  async getSignedUrl(_key: string, _expiresInSeconds?: number, _bucket?: string): Promise<null> {
+    return null;
+  }
+
+  getPublicUrl(_key: string, _bucket?: string): null {
+    return null;
+  }
+}
+
 // ─── SUPABASE STORAGE PROVIDER (REAL) ─────────────────────────────────────
 // Talks to the Supabase Storage REST API directly (no SDK dependency), the
 // same way the Melipayamak/Zarinpal providers use `fetch`.

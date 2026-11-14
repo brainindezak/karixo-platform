@@ -27,7 +27,7 @@ export class ZibalProvider implements PaymentProvider {
   private callbackUrl: string;
 
   constructor(config: ZibalConfig) {
-    this.merchantKey = config.merchantKey || process.env.ZIBAL_MERCHANT_KEY || "zibal";
+    this.merchantKey = config.merchantKey || process.env.ZIBAL_MERCHANT_KEY || "";
     this.callbackUrl =
       config.callbackUrl ||
       process.env.ZIBAL_CALLBACK_URL ||
@@ -44,9 +44,9 @@ export class ZibalProvider implements PaymentProvider {
         body: JSON.stringify({
           merchant: this.merchantKey,
           amount: amountInRials,
-          callbackUrl: `${this.callbackUrl}?requestId=${encodeURIComponent(input.requestId)}`,
+          callbackUrl: input.callbackUrl || `${this.callbackUrl}${this.callbackUrl.includes("?") ? "&" : "?"}requestId=${encodeURIComponent(input.requestId)}`,
           description: input.description || `کاریکسو - سفارش ${input.requestId}`,
-          orderId: input.requestId,
+          orderId: input.attemptId || input.requestId,
         }),
       });
 
@@ -96,7 +96,9 @@ export class ZibalProvider implements PaymentProvider {
         return {
           success: true,
           message: `پرداخت با موفقیت در زیبال تایید شد (شماره ارجاع: ${json.refNumber})`,
-          paidAmount: input.amount,
+          // Do not echo the requested amount as if it came from the provider.
+          // The trackId is verified server-to-server; any reported amount must
+          // be parsed only after its unit is confirmed against provider docs.
           errorCode: "none",
         };
       }
@@ -109,17 +111,18 @@ export class ZibalProvider implements PaymentProvider {
     } catch {
       return {
         success: false,
-        message: "خطا در استعلام وضعیت پرداخت از زیبال",
-        errorCode: "verification_failed",
+        message: "ارتباط با زیبال قطع شد؛ وضعیت پرداخت نامشخص است",
+        errorCode: "provider_unavailable",
       };
     }
   }
 
-  async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentResult> {
+  async refundPayment(_input: RefundPaymentInput): Promise<RefundPaymentResult> {
+    // Fail closed until an approved Zibal refund API contract is implemented.
     return {
-      success: true,
-      message: `درخواست استرداد وجه ${input.gatewayRef} در زیبال ثبت شد`,
-      errorCode: "none",
+      success: false,
+      message: "استرداد خودکار زیبال در این نسخه پیکربندی نشده است",
+      errorCode: "refund_failed",
     };
   }
 

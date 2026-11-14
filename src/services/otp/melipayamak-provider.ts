@@ -123,7 +123,7 @@ export class MelipayamakProvider implements OtpProvider {
   }
 
   private get isConfigured(): boolean {
-    return Boolean(this.username && this.password);
+    return Boolean(this.username && this.password && this.patternId);
   }
 
   async sendOTP(phone: string, code: string): Promise<OtpSendResult> {

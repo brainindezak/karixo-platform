@@ -7,6 +7,7 @@ import { users } from "@/db/schema";
 import {
   consumeWebAuthnChallenge,
   findWebAuthnCredential,
+  isPasskeyLoginEnabled,
   isWebAuthnBase64UrlId,
   isWebAuthnEligibleRole,
   shouldAcceptWebAuthnCounter,
@@ -21,6 +22,14 @@ import {
   resolveAuthRedirectPath,
   resolveSpecialistOnboardingComplete,
 } from "@/app/api/_lib/auth-redirect";
+import {
+  PUBLIC_ENTRY_PATH,
+  entryAllowsRole,
+  isAuthEntryKey,
+  isStaffEntry,
+  loginPathForRole,
+  type AuthEntryKey,
+} from "@/core/auth/entries";
 
 // ─── PASSKEY LOGIN VERIFY (Phase 5) ────────────────────────────────────────
 // Verifies a discoverable-credential assertion without leaking which user it
@@ -34,6 +43,19 @@ import {
 
 export async function POST(req: NextRequest) {
   try {
+    // See /login/options: username + password is the staff credential; passkey
+    // login is opt-in only (default off) so it can never bypass the password.
+    if (!isPasskeyLoginEnabled()) {
+      return NextResponse.json(
+        {
+          error: "PASSWORD_LOGIN_REQUIRED",
+          message: "ورود کارکنان فقط با نام کاربری و رمز عبور سازمانی انجام می‌شود",
+          loginPath: "/admin/login",
+        },
+        { status: 403 }
+      );
+    }
+
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
     const limit = await consumeRateLimit(
       `webauthn-login-verify:${ip}`,
@@ -51,6 +73,27 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
+
+    // Passkeys belong to staff entries only — see `@/core/auth/entries`.
+    const rawEntry = (body as { entry?: unknown }).entry;
+    if (rawEntry !== undefined && rawEntry !== null && !isAuthEntryKey(rawEntry)) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "ورودی ورود معتبر نیست" },
+        { status: 400 }
+      );
+    }
+    const entry: AuthEntryKey = isAuthEntryKey(rawEntry) ? rawEntry : "public";
+    if (!isStaffEntry(entry)) {
+      return NextResponse.json(
+        {
+          error: "WRONG_ENTRY",
+          message: "ورود با کلید عبور فقط از ورودی کارکنان امکان‌پذیر است",
+          loginPath: PUBLIC_ENTRY_PATH,
+        },
+        { status: 403 }
+      );
+    }
+
     const response = body.response;
     const next = typeof body.next === "string" ? body.next : null;
     if (!response || typeof response.id !== "string" || !isWebAuthnBase64UrlId(response.id) || typeof response.response !== "object") {
@@ -78,6 +121,26 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "INVALID_CREDENTIAL", message: "ورود با کلید عبور ناموفق بود" },
         { status: 400 }
+      );
+    }
+
+    // The credential's owner must be accepted by THIS entry, exactly like the
+    // OTP path. Generic on the way in, explicit only after the assertion has
+    // been tied to a real (already staff-eligible) account.
+    if (!entryAllowsRole(entry, user.role)) {
+      await logActivity({
+        userId: user.id,
+        action: "login_wrong_entry",
+        entityType: "auth",
+        metadata: { entry, role: user.role, method: "webauthn" },
+      });
+      return NextResponse.json(
+        {
+          error: "WRONG_ENTRY",
+          message: "این حساب در این ورودی مجاز نیست",
+          loginPath: loginPathForRole(user.role),
+        },
+        { status: 403 }
       );
     }
 

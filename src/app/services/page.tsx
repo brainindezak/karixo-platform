@@ -6,7 +6,6 @@ import {
   Search,
   Layers,
   ChevronLeft,
-  Sparkles,
   ShieldCheck,
   Zap,
   ArrowLeft,

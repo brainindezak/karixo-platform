@@ -42,6 +42,7 @@ import {
 } from "@/db/taxonomy";
 import { PROVINCE_BY_SLUG, type Province } from "@/db/geography";
 import { identityApprovedFilter } from "@/db/identity-status";
+import { DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import {
   resolveSeoCity,
@@ -65,14 +66,10 @@ export const MIN_CITY_SUPPLY = 1;
 const PUBLIC_AND = and(
   eq(users.isActive, true),
   identityApprovedFilter(),
-  eq(specialistProfiles.isAvailable, true)
+  eq(specialistProfiles.isAvailable, true),
+  ...DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS
 );
 
-// Dev / test account exclusion — same predicate as the public-eligibility
-// gate in services/search/specialistSearch.ts. A SQL-level filter so the
-// `LIMIT` cannot be eaten by dev rows before filtering. Public-facing service
-// pages must NEVER list placeholder-named accounts (`متخصص تاییدشده - تست`).
-const NO_DEV_TEST_ACCOUNTS = sql`${specialistProfiles.id} not like 'spc_%_dev'`;
 
 // ── Public specialist card shape for SEO pages (no private data) ─────────────
 export interface SeoSpecialistCard {
@@ -237,7 +234,6 @@ async function fetchServiceSpecialists(
     PUBLIC_AND,
     eq(specialistServices.serviceId, serviceId),
     eq(specialistServices.isActive, true),
-    NO_DEV_TEST_ACCOUNTS,
   ];
   if (opts?.provinceSlug) {
     conds.push(eq(specialistProfiles.provinceId, opts.provinceSlug));
@@ -283,7 +279,6 @@ async function fetchServiceLocationSupply(
         PUBLIC_AND,
         eq(specialistServices.serviceId, serviceId),
         eq(specialistServices.isActive, true),
-        NO_DEV_TEST_ACCOUNTS
       )
     )
     .groupBy(provincesTable.slug, provincesTable.name)
@@ -302,7 +297,6 @@ async function fetchServiceCitySupply(
     PUBLIC_AND,
     eq(specialistServices.serviceId, serviceId),
     eq(specialistServices.isActive, true),
-    NO_DEV_TEST_ACCOUNTS,
   ];
   if (opts?.provinceSlug) {
     conds.push(eq(specialistProfiles.provinceId, opts.provinceSlug));
@@ -505,7 +499,6 @@ export async function getIndexableServiceMatrix(): Promise<SitemapServiceEntry[]
       and(
         PUBLIC_AND,
         eq(specialistServices.isActive, true),
-        NO_DEV_TEST_ACCOUNTS
       )
     )
     .groupBy(specialistServices.serviceId, provincesTable.slug, specialistProfiles.cityId);

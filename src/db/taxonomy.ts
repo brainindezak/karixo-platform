@@ -869,7 +869,7 @@ export const CATEGORIES: Category[] = [
     slug: "beauty",
     name: "زیبایی و آرایش",
     nameEn: "Beauty & Grooming",
-    icon: "✨",
+    icon: "💄",
     keywords: ["آرایشگاه", "سالن زیبایی", "زیبایی"],
     subcategories: [
       {
@@ -2199,6 +2199,17 @@ export const ALL_SERVICE_GROUPS: FlatServiceGroup[] = CATEGORIES.flatMap((catego
  */
 export function serviceIdFromSlug(slug: string): string {
   return `svc_${slug.replace(/-/g, "_")}`;
+}
+
+/** Canonical specialist-service IDs contained by one top-level category. */
+export function serviceIdsForCategorySlug(categorySlug: string): string[] {
+  const category = CATEGORY_BY_SLUG.get(categorySlug);
+  if (!category) return [];
+  return [...new Set(
+    category.subcategories
+      .flatMap(getSubcategorySpecialties)
+      .map((specialty) => serviceIdFromSlug(specialty.slug))
+  )];
 }
 
 /** Inverse of `serviceIdFromSlug`; returns null for non-service ids. */

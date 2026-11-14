@@ -7,7 +7,7 @@ import { CardSkeleton } from "@/components/ui/Skeleton";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
-import { ShieldCheck, Award, Clock, Star, CheckCircle, AlertTriangle, Briefcase, TrendingUp, ArrowRight, Sparkles } from "lucide-react";
+import { ShieldCheck, Award, Clock, Star, CheckCircle, AlertTriangle, Briefcase, TrendingUp, ArrowRight } from "lucide-react";
 import { formatJalaliDate } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
 import { isIdentityApproved } from "@/core/trust/identityStatus";

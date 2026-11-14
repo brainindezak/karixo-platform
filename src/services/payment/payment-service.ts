@@ -1,14 +1,11 @@
 // ─── KARIXO PAYMENT GATEWAY SERVICE ────────────────────────────────────────
-// The ONLY entry point for gateway interactions. Financial persistence
-// (payments/ledger/escrow/wallet) stays in the payment DB layer; this service
-// abstracts WHICH gateway is used.
+// Provider selection is explicit per operation. Payment rows persist the exact
+// provider used, so a later deployment/configuration change cannot route an
+// in-flight payment to a different gateway.
 //
-// Hardening provided here:
-//   - environment-driven provider selection (PAYMENT_GATEWAY / ZARINPAL / ZIBAL)
-//   - timeout handling (AbortController race)
-//   - bounded retry for transient create failures
-//   - normalized error results (business code never sees gateway exceptions)
-//   - callback parsing + signature-verification hook delegation
+// A create timeout is deliberately NOT retried here: the provider may have
+// created a transaction even when its response was lost. The caller must retain
+// the attempt as uncertain and reconcile it instead of creating a second charge.
 
 import type {
   PaymentProvider,
@@ -31,34 +28,54 @@ import { ZarinPalProvider } from "./zarinpal-provider";
 import { ZibalProvider } from "./zibal-provider";
 
 const GATEWAY_TIMEOUT_MS = 10000;
-const CREATE_RETRIES = 1;
 
-function resolveProvider(): PaymentProvider {
-  const configured = (process.env.PAYMENT_GATEWAY || "").toLowerCase();
+// Do not send real charges until current official endpoint, currency-unit,
+// callback and verification contracts are reviewed and sandbox-tested. Adapter
+// classes remain available for isolated contract tests, but production routing
+// is intentionally fail-closed for now.
+const LIVE_PROVIDER_CONTRACTS_VERIFIED = false;
+
+function resolveProvider(providerName?: string): PaymentProvider {
+  const configured = (providerName ?? process.env.PAYMENT_GATEWAY ?? "").toLowerCase();
   const hasZarinpal = Boolean(process.env.ZARINPAL_MERCHANT_ID);
   const hasZibal = Boolean(process.env.ZIBAL_MERCHANT_KEY);
 
-  if (configured === "zarinpal" || hasZarinpal) {
-    return new ZarinPalProvider({
-      merchantId: process.env.ZARINPAL_MERCHANT_ID || "",
-      sandbox: process.env.ZARINPAL_SANDBOX === "true",
-    });
+  if (configured === "zarinpal") {
+    return LIVE_PROVIDER_CONTRACTS_VERIFIED && hasZarinpal
+      ? new ZarinPalProvider({
+          merchantId: process.env.ZARINPAL_MERCHANT_ID!,
+          sandbox: process.env.ZARINPAL_SANDBOX === "true",
+        })
+      : new FailClosedPaymentProvider();
   }
 
-  if (configured === "zibal" || hasZibal) {
-    return new ZibalProvider({
-      merchantKey: process.env.ZIBAL_MERCHANT_KEY || "",
-    });
+  if (configured === "zibal") {
+    return LIVE_PROVIDER_CONTRACTS_VERIFIED && hasZibal
+      ? new ZibalProvider({ merchantKey: process.env.ZIBAL_MERCHANT_KEY! })
+      : new FailClosedPaymentProvider();
   }
 
-  // Production is fail-closed: mock cannot create, verify, refund, or parse a
-  // successful payment. NEXT_PUBLIC_USE_MOCK_API must not override this.
-  if (configured === "mock" || configured === "") {
-    if (!allowMockPaymentProvider()) return new FailClosedPaymentProvider();
+  if (configured === "mock") {
+    return allowMockPaymentProvider() ? new MockPaymentProvider() : new FailClosedPaymentProvider();
+  }
+
+  // Do not silently choose a gateway when multiple credentials are present.
+  // Explicit PAYMENT_GATEWAY is required in that case.
+  if (!configured && hasZarinpal !== hasZibal) {
+    if (!LIVE_PROVIDER_CONTRACTS_VERIFIED) return new FailClosedPaymentProvider();
+    return hasZarinpal
+      ? new ZarinPalProvider({
+          merchantId: process.env.ZARINPAL_MERCHANT_ID!,
+          sandbox: process.env.ZARINPAL_SANDBOX === "true",
+        })
+      : new ZibalProvider({ merchantKey: process.env.ZIBAL_MERCHANT_KEY! });
+  }
+
+  if (!configured && !hasZarinpal && !hasZibal && allowMockPaymentProvider()) {
     return new MockPaymentProvider();
   }
 
-  return allowMockPaymentProvider() ? new MockPaymentProvider() : new FailClosedPaymentProvider();
+  return new FailClosedPaymentProvider();
 }
 
 function toErrorCode(err: unknown): PaymentErrorCode {
@@ -67,15 +84,23 @@ function toErrorCode(err: unknown): PaymentErrorCode {
 }
 
 class PaymentGatewayService {
-  private provider: PaymentProvider | null = null;
+  private providers = new Map<string, PaymentProvider>();
+  private testingProvider: PaymentProvider | null = null;
 
-  private getProvider(): PaymentProvider {
-    if (!this.provider) this.provider = resolveProvider();
-    return this.provider;
+  private getProvider(providerName?: string): PaymentProvider {
+    if (this.testingProvider) return this.testingProvider;
+    const key = (providerName ?? process.env.PAYMENT_GATEWAY ?? "").toLowerCase() || "default";
+    let provider = this.providers.get(key);
+    if (!provider) {
+      provider = resolveProvider(providerName);
+      this.providers.set(key, provider);
+    }
+    return provider;
   }
 
-  setProviderForTesting(p: PaymentProvider | null) {
-    this.provider = p;
+  setProviderForTesting(provider: PaymentProvider | null) {
+    this.testingProvider = provider;
+    this.providers.clear();
   }
 
   private async withTimeout<T>(fn: () => Promise<T>): Promise<T> {
@@ -93,62 +118,47 @@ class PaymentGatewayService {
     }
   }
 
-  async createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult> {
-    let lastError: CreatePaymentResult | null = null;
-    for (let attempt = 0; attempt <= CREATE_RETRIES; attempt++) {
-      try {
-        const result = await this.withTimeout(() => this.getProvider().createPayment(input));
-        if (result.success) return result;
-        lastError = result;
-        if (result.errorCode !== "provider_unavailable") return result;
-      } catch (err) {
-        lastError = {
-          success: false,
-          gatewayRef: "",
-          redirectUrl: "",
-          message: "درگاه پرداخت در دسترس نیست",
-          errorCode: toErrorCode(err),
-        };
-      }
-    }
-    return (
-      lastError ?? {
+  async createPayment(input: CreatePaymentInput, providerName?: string): Promise<CreatePaymentResult> {
+    try {
+      return await this.withTimeout(() => this.getProvider(providerName).createPayment(input));
+    } catch (err) {
+      return {
         success: false,
         gatewayRef: "",
         redirectUrl: "",
-        message: "درگاه پرداخت در دسترس نیست",
-        errorCode: "provider_unavailable" as PaymentErrorCode,
-      }
-    );
-  }
-
-  async verifyPayment(input: VerifyPaymentInput): Promise<VerifyPaymentResult> {
-    try {
-      return await this.withTimeout(() => this.getProvider().verifyPayment(input));
-    } catch (err) {
-      return {
-        success: false,
-        message: "تایید پرداخت در درگاه ناموفق بود",
+        message: "نتیجه ایجاد پرداخت نامشخص است؛ پیش از تلاش مجدد وضعیت درگاه باید بررسی شود",
         errorCode: toErrorCode(err),
       };
     }
   }
 
-  async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentResult> {
+  async verifyPayment(input: VerifyPaymentInput, providerName?: string): Promise<VerifyPaymentResult> {
     try {
-      return await this.withTimeout(() => this.getProvider().refundPayment(input));
+      return await this.withTimeout(() => this.getProvider(providerName).verifyPayment(input));
     } catch (err) {
       return {
         success: false,
-        message: "بازگشت وجه ناموفق بود",
+        message: "نتیجه استعلام پرداخت نامشخص است؛ امکان تلاش مجدد وجود دارد",
         errorCode: toErrorCode(err),
       };
     }
   }
 
-  /** Parses a gateway callback and runs the provider's signature check. */
-  async handleCallback(payload: GatewayCallbackPayload): Promise<CallbackParsedResult> {
-    const provider = this.getProvider();
+  async refundPayment(input: RefundPaymentInput, providerName?: string): Promise<RefundPaymentResult> {
+    try {
+      return await this.withTimeout(() => this.getProvider(providerName).refundPayment(input));
+    } catch (err) {
+      return {
+        success: false,
+        message: "نتیجه استرداد نامشخص است؛ از ارسال مجدد تا مغایرت‌گیری خودداری کنید",
+        errorCode: toErrorCode(err),
+      };
+    }
+  }
+
+  /** Callback fields are untrusted; callers must verify the reference server-side. */
+  async handleCallback(payload: GatewayCallbackPayload, providerName?: string): Promise<CallbackParsedResult> {
+    const provider = this.getProvider(providerName);
     if (!provider.parseCallback) {
       return { gatewayRef: "", success: false, errorCode: "unknown" };
     }
@@ -163,10 +173,10 @@ class PaymentGatewayService {
     }
   }
 
-  /** Test hook: expose the mock provider for the failure test matrix. */
+  /** Test hook: expose the currently selected mock provider. */
   get mockProvider(): MockPaymentProvider | null {
-    const p = this.getProvider();
-    return p instanceof MockPaymentProvider ? (p as MockPaymentProvider) : null;
+    const provider = this.getProvider();
+    return provider instanceof MockPaymentProvider ? provider : null;
   }
 
   get providerName(): string {

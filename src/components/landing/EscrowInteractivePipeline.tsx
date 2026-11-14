@@ -9,7 +9,7 @@ import {
   CheckCircle2,
   Wallet,
   ArrowLeft,
-  Sparkles,
+  MessageSquareText,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
@@ -33,7 +33,7 @@ const ESCROW_STAGES = [
     fullDetails:
       "در طول اجرای خدمت، گفتگوها و توافقات در پیام‌رسان کاریکسو مستند می‌شود. تغییر زمان‌بندی یا جزئیات باید در همین محیط ثبت شود تا قابل پیگیری بماند. کیفیت اجرا بر عهده متخصص است و کاریکسو بستر قرارداد، پیگیری و داوری را فراهم می‌کند.",
     guarantee: "مستندسازی گفتگو و توافقات در پلتفرم",
-    icon: Sparkles,
+    icon: MessageSquareText,
     color: "text-cyan-400 bg-cyan-500/10 border-cyan-500/30",
   },
   {

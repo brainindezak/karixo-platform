@@ -2,16 +2,16 @@
 // Created when a specialist is selected. Financial fields are a SNAPSHOT:
 // later fee-policy edits never rewrite this row.
 
-import { eq } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lte, or } from "drizzle-orm";
 import { db } from "@/db";
-import { serviceContracts, paymentPlans, requests, categories } from "@/db/schema";
+import { serviceContracts, paymentPlans, requests, categories, feePolicies, paymentPolicies } from "@/db/schema";
 import {
   PLATFORM_CURRENCY,
   toDecimalString,
   toMinor,
   fromMinor,
 } from "@/core/finance/money";
-import { quoteFees, resolveFeePolicy, type FeeQuote } from "@/core/finance/feeEngine";
+import { DEFAULT_FEE_POLICY, quoteFees, resolveFeePolicy, type FeeQuote, type FeePolicy } from "@/core/finance/feeEngine";
 import {
   DEFAULT_PAYMENT_POLICY,
   type PaymentPolicy,
@@ -20,17 +20,100 @@ import {
 
 type Conn = typeof db;
 
+async function resolveStoredFeePolicy(
+  categoryId: string | null | undefined,
+  serviceId: string | null | undefined,
+  amountMinor: bigint
+): Promise<FeePolicy> {
+  const now = new Date();
+  const applicability = [
+    eq(feePolicies.isActive, true),
+    lte(feePolicies.effectiveFrom, now),
+    or(isNull(feePolicies.effectiveUntil), gt(feePolicies.effectiveUntil, now))!,
+    categoryId ? or(eq(feePolicies.categoryId, categoryId), isNull(feePolicies.categoryId))! : isNull(feePolicies.categoryId),
+    serviceId ? or(eq(feePolicies.serviceId, serviceId), isNull(feePolicies.serviceId))! : isNull(feePolicies.serviceId),
+  ];
+
+  const rows = await db.select().from(feePolicies).where(and(...applicability)).orderBy(desc(feePolicies.version)).limit(50);
+  const servicePolicy = serviceId ? rows.find((row) => row.serviceId === serviceId) : undefined;
+  const categoryPolicy = categoryId ? rows.find((row) => row.categoryId === categoryId && row.serviceId == null) : undefined;
+  const globalPolicy = rows.find((row) => row.categoryId == null && row.serviceId == null);
+  const legacyPolicy = resolveFeePolicy({ amountMinor, categoryId: categoryId ?? undefined });
+
+  // Preserve existing facilities/digital category rules unless an administrator
+  // explicitly publishes a matching category policy. Global policy versions
+  // govern the remaining categories and replace the compile-time default.
+  const row = servicePolicy ?? categoryPolicy ?? (legacyPolicy.id === DEFAULT_FEE_POLICY.id ? globalPolicy : undefined);
+  if (!row) return legacyPolicy;
+
+  return {
+    id: row.id,
+    version: row.version,
+    name: row.name,
+    customerFeeType: row.customerFeeType === "fixed" ? "fixed" : "percentage",
+    customerFeeValue: Number(row.customerFeeValue),
+    specialistFeeType: row.specialistFeeType === "fixed" ? "fixed" : "percentage",
+    specialistFeeValue: Number(row.specialistFeeValue),
+    minFeeMinor: toMinor(Number(row.minFee)),
+    maxFeeMinor: row.maxFee == null ? null : toMinor(Number(row.maxFee)),
+    currency: (row.currency as "TOMAN" | "IRR") || PLATFORM_CURRENCY,
+    categoryId: row.categoryId ?? undefined,
+    serviceId: row.serviceId ?? undefined,
+    effectiveFrom: row.effectiveFrom,
+    effectiveUntil: row.effectiveUntil,
+  };
+}
+
+async function resolveStoredPaymentPolicy(
+  categoryId?: string | null,
+  serviceId?: string | null
+): Promise<PaymentPolicy> {
+  const filters = [
+    eq(paymentPolicies.isActive, true),
+    categoryId ? or(eq(paymentPolicies.categoryId, categoryId), isNull(paymentPolicies.categoryId))! : isNull(paymentPolicies.categoryId),
+    serviceId ? or(eq(paymentPolicies.serviceId, serviceId), isNull(paymentPolicies.serviceId))! : isNull(paymentPolicies.serviceId),
+  ];
+
+  const rows = await db.select().from(paymentPolicies).where(and(...filters)).orderBy(desc(paymentPolicies.version)).limit(50);
+  const selected = (serviceId ? rows.find((row) => row.serviceId === serviceId) : undefined)
+    ?? (categoryId ? rows.find((row) => row.categoryId === categoryId && row.serviceId == null) : undefined)
+    ?? rows.find((row) => row.isDefault && row.categoryId == null && row.serviceId == null)
+    ?? rows.find((row) => row.categoryId == null && row.serviceId == null);
+  if (!selected) return resolvePaymentPolicy({ categoryId });
+
+  // The marketplace currently implements full, upfront payment only. Do not
+  // silently snapshot milestone/post-completion policies without their money
+  // collection and release workflows.
+  if (selected.paymentMode !== "full") throw new Error("UNSUPPORTED_PAYMENT_MODE");
+
+  return {
+    id: selected.id,
+    version: selected.version,
+    name: selected.name,
+    paymentMode: selected.paymentMode,
+    contactUnlockRule: selected.contactUnlockRule,
+    milestoneEnabled: false,
+    minPaymentMinor: toMinor(Number(selected.minPayment)),
+    refundPolicyVersion: selected.refundPolicyVersion,
+    disputeWindowHours: selected.disputeWindowHours,
+    reviewWindowHours: selected.reviewWindowHours,
+    settlementPolicy: selected.settlementPolicy as PaymentPolicy["settlementPolicy"],
+    feePolicyId: selected.feePolicyId ?? "fee_policy_default_v1",
+    categoryId: selected.categoryId ?? undefined,
+    serviceId: selected.serviceId ?? undefined,
+  };
+}
+
 export async function quoteForOffer(input: {
   price: number | string;
   categoryId?: string | null;
+  serviceId?: string | null;
 }): Promise<{ quote: FeeQuote; policy: PaymentPolicy }> {
   const amountMinor = toMinor(typeof input.price === "number" ? input.price : Number(input.price));
-  const feePolicy = resolveFeePolicy({
-    amountMinor,
-    categoryId: input.categoryId ?? undefined,
-  });
+  const feePolicy = await resolveStoredFeePolicy(input.categoryId, input.serviceId, amountMinor);
   const quote = quoteFees(amountMinor, feePolicy);
-  const policy = resolvePaymentPolicy({ categoryId: input.categoryId });
+  const policy = await resolveStoredPaymentPolicy(input.categoryId, input.serviceId);
+  if (amountMinor < policy.minPaymentMinor) throw new Error("PAYMENT_BELOW_MINIMUM");
   return { quote, policy };
 }
 
@@ -43,11 +126,13 @@ export async function createContractFromAcceptance(
     specialistId: string;
     price: number | string;
     categoryId?: string | null;
+    serviceId?: string | null;
   }
 ): Promise<{ contractId: string; quote: FeeQuote; policy: PaymentPolicy }> {
   const { quote, policy } = await quoteForOffer({
     price: input.price,
     categoryId: input.categoryId,
+    serviceId: input.serviceId,
   });
 
   const [existing] = await conn
@@ -86,6 +171,15 @@ export async function createContractFromAcceptance(
         currency: quote.currency,
         rateLabel: quote.rateLabel,
         appliedRule: quote.appliedRule,
+        paymentPolicyId: policy.id,
+        paymentPolicyVersion: policy.version,
+        paymentPolicyName: policy.name,
+        paymentPolicyCategoryId: policy.categoryId ?? null,
+        paymentPolicyServiceId: policy.serviceId ?? null,
+        minPaymentMinor: policy.minPaymentMinor.toString(),
+        settlementPolicy: policy.settlementPolicy,
+        disputeWindowHours: policy.disputeWindowHours,
+        reviewWindowHours: policy.reviewWindowHours,
       },
       status: "active",
     })

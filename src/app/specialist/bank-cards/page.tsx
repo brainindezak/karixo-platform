@@ -12,7 +12,6 @@ import {
   CheckCircle,
   ShieldCheck,
   XCircle,
-  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { KarixoBrandLink } from "@/components/ui/KarixoLogo";

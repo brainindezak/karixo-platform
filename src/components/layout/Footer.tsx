@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { Mail, Clock, ShieldCheck } from "lucide-react";
+import { Mail, Clock } from "lucide-react";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
+import { EnamadSeal } from "@/components/layout/EnamadSeal";
 
 function getCurrentJalaliYear(): string {
   try {
@@ -25,12 +26,12 @@ export function Footer() {
               <KarixoLogo size={32} />
             </Link>
             <p className="text-xs leading-relaxed text-text-secondary sm:text-sm">
-              پلتفرم مدرن ارتباط کارفرمایان با برترین متخصصین سراسر کشور. پرداخت، قرارداد و وضعیت مالی معامله در کاریکسو شفاف و قابل پیگیری است.
+              بازار خدمات آنلاین برای ارتباط مشتریان با متخصصان. جزئیات قرارداد و وضعیت مالی معامله از مسیرهای ثبت‌شده قابل پیگیری است.
             </p>
-            <div className="flex w-fit items-center gap-2 rounded-full border border-success/20 bg-success/10 px-3 py-1 text-xs font-bold text-success">
-              <ShieldCheck size={14} />
-              <span>پوشش ۳۱ استان کشور</span>
-            </div>
+            {/* eNamad trust mark — the seal is issued for the domain and is the
+                credential Iranian visitors check before paying, so it sits with
+                the brand column rather than buried in the legal links row. */}
+            <EnamadSeal className="pt-1" />
           </div>
 
           <div>
@@ -143,6 +144,16 @@ export function Footer() {
             <span className="text-border-light">|</span>
             <Link href="/contact" className="text-[11px] text-text-faint transition-colors hover:text-text-secondary">
               تماس
+            </Link>
+            <span className="text-border-light">|</span>
+            {/* Staff sign-in is deliberately a low-profile link: each
+                organizational audience has its own entry under /admin,
+                /super-admin, /moderator, /finance and /support/desk. */}
+            <Link
+              href="/admin/login"
+              className="text-[11px] text-text-faint transition-colors hover:text-text-secondary"
+            >
+              ورود کارکنان
             </Link>
           </div>
         </div>

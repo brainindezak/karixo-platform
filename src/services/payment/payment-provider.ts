@@ -10,6 +10,7 @@
 //   - provider transaction id propagation
 //   - normalized errors (business code never sees raw gateway exceptions)
 
+import { randomUUID } from "node:crypto";
 import { isProductionRuntime } from "@/core/dev/devMode";
 
 export type PaymentErrorCode =
@@ -26,6 +27,12 @@ export type PaymentErrorCode =
 export interface CreatePaymentInput {
   amount: number;
   requestId: string;
+  /** Stable internal attempt id included in the return URL for reconciliation. */
+  attemptId?: string;
+  /** Provider callback URL; adapters append only provider-required fields. */
+  callbackUrl?: string;
+  /** Sent only to providers whose documented API supports idempotency. */
+  idempotencyKey?: string;
   /** Client/customer reference shown on the gateway. */
   description?: string;
 }
@@ -56,11 +63,14 @@ export interface VerifyPaymentResult {
 export interface RefundPaymentInput {
   gatewayRef: string;
   amount: number;
+  /** Stable internal refund id; adapters must use provider idempotency if documented. */
+  idempotencyKey?: string;
 }
 
 export interface RefundPaymentResult {
   success: boolean;
   message: string;
+  providerReference?: string;
   errorCode?: PaymentErrorCode;
 }
 
@@ -174,7 +184,7 @@ export class MockPaymentProvider implements PaymentProvider {
         errorCode: "provider_unavailable",
       };
     }
-    const gatewayRef = `GW_${Date.now()}`;
+    const gatewayRef = `GW_${randomUUID()}`;
     return {
       success: true,
       gatewayRef,

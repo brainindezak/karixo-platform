@@ -6,6 +6,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { toPersianNumber } from "@/core/utils/validation";
+import { useReducedMotion } from "framer-motion";
 
 interface CountUpProps {
   end: number;
@@ -28,18 +29,22 @@ export function CountUp({
   useCommas = true,
   className = "",
 }: CountUpProps) {
-  const [value, setValue] = useState(0);
+  // The real statistic is present in server HTML and remains correct if JS is
+  // disabled. When motion is allowed, it animates only when it enters view.
+  const [value, setValue] = useState(end);
   const [started, setStarted] = useState(false);
+  const reduceMotion = useReducedMotion();
   const ref = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || reduceMotion) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting && !started) {
+            setValue(0);
             setStarted(true);
             observer.disconnect();
           }
@@ -50,10 +55,10 @@ export function CountUp({
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, [started]);
+  }, [started, reduceMotion]);
 
   useEffect(() => {
-    if (!started) return;
+    if (!started || reduceMotion) return;
 
     const start = performance.now();
     let raf = 0;
@@ -69,7 +74,7 @@ export function CountUp({
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [started, end, duration]);
+  }, [started, end, duration, reduceMotion]);
 
   const formatted = useCommas
     ? value.toLocaleString("en-US")

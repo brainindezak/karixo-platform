@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { count, eq } from "drizzle-orm";
+import { and, count, eq, notInArray } from "drizzle-orm";
 import { db } from "@/db";
 import { requests, offers, categories, provinces, cities } from "@/db/schema";
+import { DEVELOPMENT_ONLY_REQUEST_IDS, DEVELOPMENT_ONLY_USER_IDS } from "@/core/dev/testData";
 
 // ─── KARIXO PUBLIC REQUEST DETAIL ─────────────────────────────────────────
 // Public marketplace view of a single open request. Returns ONLY public
@@ -37,7 +38,11 @@ export async function GET(
     .leftJoin(categories, eq(requests.categoryId, categories.id))
     .leftJoin(provinces, eq(requests.provinceId, provinces.id))
     .leftJoin(cities, eq(requests.cityId, cities.id))
-    .where(eq(requests.id, id))
+    .where(and(
+      eq(requests.id, id),
+      notInArray(requests.id, [...DEVELOPMENT_ONLY_REQUEST_IDS]),
+      notInArray(requests.userId, [...DEVELOPMENT_ONLY_USER_IDS])
+    ))
     .limit(1);
 
   if (!row) {

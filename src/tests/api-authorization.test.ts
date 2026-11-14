@@ -162,11 +162,15 @@ for (const [route, budget] of [
 {
   const MUTATING = /export\s+async\s+function\s+(POST|PUT|PATCH|DELETE)/;
   const GUARD =
-    /requireCallerUser|getCaller|requireCaller|guardAdmin|guardStaff|guardSystem|requireStaffAccess|requireAdmin|DEV_TOOLS_ENABLED|checkRateLimit|enforceRateLimit|consumeRateLimit/;
+    /requireCallerUser|getCaller|requireCaller|guardAdmin|guardStaff|guardSystem|requireStaffAccess|requirePlatformAdminAccess|requireAdmin|DEV_TOOLS_ENABLED|checkRateLimit|enforceRateLimit|consumeRateLimit/;
 
   // Logging out deliberately needs no valid session: a user with an expired or
   // malformed cookie must still be able to clear it.
-  const ALLOWED_UNGUARDED = new Set(["/auth/logout"]);
+  //
+  // The former super-admin bootstrap endpoint is retired: it now answers 410
+  // and mints nothing (the super admin comes from the environment), so it has
+  // no session, no credentials and nothing to guard.
+  const ALLOWED_UNGUARDED = new Set(["/auth/logout", "/auth/super-admin/bootstrap"]);
 
   const unguarded = routes
     .filter((file) => {
@@ -191,7 +195,7 @@ for (const [route, budget] of [
 
   if (existsSync(proxyPath)) {
     const src = readFileSync(proxyPath, "utf8");
-    const covered = [
+    const privatePrefixes = [
       "/admin",
       "/super-admin",
       "/moderator",
@@ -202,8 +206,22 @@ for (const [route, budget] of [
       "/chat",
       "/notifications",
       "/requests",
-    ].filter((prefix) => src.includes(`"${prefix}"`));
+    ];
 
+    // The area → login-entry map is the single source of truth (the proxy
+    // delegates to it), so the registry must list every private area...
+    const registryPath = join(process.cwd(), "src", "core", "auth", "entries.ts");
+    check("auth-entry registry exists", existsSync(registryPath));
+    const registry = existsSync(registryPath) ? readFileSync(registryPath, "utf8") : "";
+    const registered = privatePrefixes.filter((prefix) => registry.includes(`prefix: "${prefix}"`));
+    check(
+      "auth-entry registry maps all 10 private prefixes to an entry",
+      registered.length === privatePrefixes.length,
+      registered
+    );
+
+    // ...and the edge matcher must still run on every one of them.
+    const covered = privatePrefixes.filter((prefix) => src.includes(`"${prefix}/:path*"`));
     check("edge proxy covers all 10 private prefixes", covered.length === 10, covered);
     check("edge proxy preserves the intended destination", src.includes("next"));
     // API routes must keep returning JSON 401s instead of an HTML redirect.

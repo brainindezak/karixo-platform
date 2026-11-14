@@ -8,7 +8,8 @@ import type {
   UploadResult,
   StorageErrorCode,
 } from "./storage-provider";
-import { MockStorageProvider, SupabaseStorageProvider } from "./storage-provider";
+import { isProductionRuntime } from "@/core/dev/devMode";
+import { FailClosedStorageProvider, MockStorageProvider, SupabaseStorageProvider } from "./storage-provider";
 
 const STORAGE_TIMEOUT_MS = 15000;
 
@@ -17,10 +18,11 @@ function resolveProvider(): StorageProvider {
   switch (configured) {
     case "supabase":
       return new SupabaseStorageProvider();
-    // case "cloudflare-r2": return new R2Provider({ accountId: ..., accessKeyId: ..., secretAccessKey: ... });
-    // case "s3": return new S3Provider({ region: ..., bucket: ..., credentials: ... });
+    case "mock":
+      return isProductionRuntime() ? new FailClosedStorageProvider() : new MockStorageProvider();
+    // Unknown providers fail closed rather than silently returning fake URLs.
     default:
-      return new MockStorageProvider();
+      return new FailClosedStorageProvider();
   }
 }
 
@@ -30,6 +32,10 @@ class StorageService {
   private getProvider(): StorageProvider {
     if (!this.provider) this.provider = resolveProvider();
     return this.provider;
+  }
+
+  get activeProviderName(): string {
+    return this.getProvider().name;
   }
 
   private async withTimeout<T>(fn: () => Promise<T>): Promise<T> {

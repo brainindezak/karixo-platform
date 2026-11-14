@@ -71,7 +71,7 @@ export class ZarinPalProvider implements PaymentProvider {
         body: JSON.stringify({
           merchant_id: this.merchantId,
           amount: input.amount,
-          callback_url: `${this.callbackUrl}?requestId=${encodeURIComponent(input.requestId)}`,
+          callback_url: input.callbackUrl || `${this.callbackUrl}${this.callbackUrl.includes("?") ? "&" : "?"}requestId=${encodeURIComponent(input.requestId)}`,
           description: input.description || `پرداخت امن پروژه کاریکسو - شناسه: ${input.requestId}`,
           metadata: {
             requestId: input.requestId,
@@ -154,21 +154,21 @@ export class ZarinPalProvider implements PaymentProvider {
         message: json.errors?.message || `تایید پرداخت ناموفق بود (کد: ${code})`,
         errorCode: "verification_failed",
       };
-    } catch (err) {
+    } catch {
       return {
         success: false,
-        message: "خطا در تایید تراکنش درگاه",
-        errorCode: "verification_failed",
+        message: "ارتباط با زرین‌پال قطع شد؛ وضعیت پرداخت نامشخص است",
+        errorCode: "provider_unavailable",
       };
     }
   }
 
-  async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentResult> {
-    // ZarinPal refund API integration
+  async refundPayment(_input: RefundPaymentInput): Promise<RefundPaymentResult> {
+    // Fail closed until an approved ZarinPal refund API contract is implemented.
     return {
-      success: true,
-      message: `درخواست استرداد وجه ${input.gatewayRef} ثبت شد`,
-      errorCode: "none",
+      success: false,
+      message: "استرداد خودکار زرین‌پال در این نسخه پیکربندی نشده است",
+      errorCode: "refund_failed",
     };
   }
 

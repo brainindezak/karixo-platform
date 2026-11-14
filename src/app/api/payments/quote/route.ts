@@ -3,7 +3,6 @@ import { requireCallerUser } from "../../_lib/slice";
 import { buildQuoteForRequest } from "../../_lib/payments";
 import { DEFAULT_PAYMENT_POLICY, disputePolicySummary, refundPolicySummary } from "@/core/finance/paymentPolicy";
 import { minorToNumber } from "@/core/finance/money";
-import { getContractByRequest } from "@/services/finance/contract-service";
 
 export async function GET(req: NextRequest) {
   const auth = await requireCallerUser(req);
@@ -17,7 +16,16 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const built = await buildQuoteForRequest(requestId);
+  let built: Awaited<ReturnType<typeof buildQuoteForRequest>>;
+  try {
+    built = await buildQuoteForRequest(requestId);
+  } catch (error) {
+    const code = error instanceof Error ? error.message : "PAYMENT_POLICY_ERROR";
+    if (code === "PAYMENT_BELOW_MINIMUM") {
+      return NextResponse.json({ error: code, message: "مبلغ پیشنهاد کمتر از حداقل مبلغ سیاست پرداخت است" }, { status: 400 });
+    }
+    return NextResponse.json({ error: code, message: "سیاست پرداخت برای این درخواست قابل اعمال نیست" }, { status: 409 });
+  }
   if (!built) {
     return NextResponse.json({ error: "NOT_FOUND", message: "درخواست یافت نشد" }, { status: 404 });
   }
@@ -34,8 +42,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const contract = built.contract ?? (await getContractByRequest(requestId));
-  const policy = DEFAULT_PAYMENT_POLICY;
+  const policy = built.paymentPolicy ?? DEFAULT_PAYMENT_POLICY;
 
   return NextResponse.json({
     success: true,
@@ -49,9 +56,10 @@ export async function GET(req: NextRequest) {
       specialistNet: minorToNumber(built.quote.specialistNetMinor),
       feePolicyVersion: built.quote.feePolicyVersion,
       rateLabel: built.quote.rateLabel,
-      paymentMode: contract?.paymentMode ?? policy.paymentMode,
-      contactUnlockRule: contract?.contactUnlockRule ?? policy.contactUnlockRule,
-      refundPolicySummary: refundPolicySummary(contract?.refundPolicyVersion ?? 1),
+      paymentMode: policy.paymentMode,
+      contactUnlockRule: policy.contactUnlockRule,
+      minPayment: minorToNumber(policy.minPaymentMinor),
+      refundPolicySummary: refundPolicySummary(policy.refundPolicyVersion),
       disputePolicySummary: disputePolicySummary(policy.disputeWindowHours),
     },
   });

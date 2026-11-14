@@ -13,7 +13,6 @@ import {
   CheckCircle,
   Briefcase,
   Calendar,
-  Sparkles,
   ShieldCheck,
   DollarSign,
 } from "lucide-react";

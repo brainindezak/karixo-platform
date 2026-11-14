@@ -1,5 +1,6 @@
 node_modules/
 .next/
+.netlify/
 .env
 .env.local
 .env.production
@@ -17,6 +18,8 @@ next-env.d.ts
 *.local.mts
 *.local.sh
 *.local.ts
+# sandbox-only DB runner (uses a throwaway migration log; never shipped)
+scripts/_local-migrate.mjs
 
 # Playwright output (never commit)
 test-results/

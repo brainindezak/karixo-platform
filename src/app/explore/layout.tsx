@@ -4,15 +4,15 @@ import type { ReactNode } from "react";
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export const metadata: Metadata = {
-  title: { absolute: "بازار خدمات کاریکسو | درخواست‌ها و متخصصین برتر ایران" },
+  title: { absolute: "بازار خدمات کاریکسو | درخواست‌ها و متخصصان احراز هویت‌شده" },
   description:
-    "درخواست‌های واقعی مشتریان و متخصصین برتر را در بازار خدمات کاریکسو کشف کنید. فیلتر بر اساس استان، شهر، دسته‌بندی، بودجه و امتیاز.",
+    "در بازار خدمات کاریکسو درخواست‌های فعال و پروفایل‌های احراز هویت‌شده را جستجو کنید. فیلتر بر اساس استان، شهر، دسته‌بندی و بودجه.",
   alternates: {
     canonical: `${baseUrl}/explore`,
   },
   openGraph: {
     title: "بازار خدمات کاریکسو — درخواست‌ها و متخصصین",
-    description: "بازار خدمات کاریکسو — جدیدترین درخواست‌های مشتریان و متخصصین برتر در ۳۱ استان ایران",
+    description: "بازار خدمات کاریکسو — جستجوی درخواست‌های فعال و پروفایل‌های احراز هویت‌شده",
     url: `${baseUrl}/explore`,
     type: "website",
   },
@@ -40,7 +40,7 @@ const collectionJsonLd = {
   "@context": "https://schema.org",
   "@type": "CollectionPage",
   name: "بازار خدمات کاریکسو",
-  description: "بازار خدمات — درخواست‌های واقعی مشتریان و متخصصین برتر در ۳۱ استان",
+  description: "بازار خدمات — درخواست‌های فعال و پروفایل‌های احراز هویت‌شده",
   url: `${baseUrl}/explore`,
   isPartOf: {
     "@type": "WebSite",

@@ -29,7 +29,6 @@ import {
   MessageSquare,
   Search,
   ShieldCheck,
-  Sparkles,
   UserCircle,
   Wallet,
 } from "lucide-react";

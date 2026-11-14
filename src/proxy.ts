@@ -12,6 +12,12 @@
 // to redirect them. That is wasted bandwidth, a slower redirect, and it puts
 // privileged page chunks in the caches of people who never had an account.
 //
+// It also routes guests to the RIGHT login screen: each private area belongs
+// to an auth entry (see `@/core/auth/entries`), so /admin/* sends guests to
+// /admin/login, /finance/* to /finance/login, and so on — never to a shared
+// catch-all /login. The login screens themselves are always public, which is
+// why they are exempted before the area match runs.
+//
 // Deliberately cookie-presence only: this runs on the edge runtime,
 // where the pg driver cannot run, so it must not be trusted to decide *who*
 // the caller is or *what role* they hold. A forged cookie gets past this file
@@ -24,20 +30,9 @@ import { NextRequest, NextResponse } from "next/server";
 // which would make this entry an async module with empty synchronous exports
 // (Netlify then fails with "nextHandler is not a function").
 import { SESSION_COOKIE } from "@/app/api/_lib/session-cookie";
-
-/** Page prefixes that make no sense without a session. */
-const PRIVATE_PREFIXES = [
-  "/admin",
-  "/super-admin",
-  "/moderator",
-  "/specialist",
-  "/client",
-  "/finance",
-  "/profile",
-  "/chat",
-  "/notifications",
-  "/requests",
-];
+// Also dependency-free (types + plain data only) so the edge bundle stays
+// synchronously loadable.
+import { entryForLoginPath, entryForPrivatePath } from "@/core/auth/entries";
 
 export default function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
@@ -49,17 +44,26 @@ export default function proxy(req: NextRequest) {
     return NextResponse.next();
   }
 
-  const isPrivate = PRIVATE_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-  );
-  if (!isPrivate) return NextResponse.next();
+  // A login screen is public by definition. Checked BEFORE the private-area
+  // match, otherwise /admin/login would be bounced by its own /admin prefix
+  // into an infinite redirect loop.
+  if (entryForLoginPath(pathname)) return NextResponse.next();
 
-  // Presence only — validity is decided by the API layer against the DB.
-  if (req.cookies.get(SESSION_COOKIE)?.value) return NextResponse.next();
+  const area = entryForPrivatePath(pathname);
+  if (!area) return NextResponse.next();
 
-  // Preserve the intended destination so login can return the user to it,
-  // matching the `?next=` contract RouteGuard already uses.
-  const loginUrl = new URL("/login", req.url);
+  if (req.cookies.get(SESSION_COOKIE)?.value) {
+    // Presence only — validity is decided by the API layer against the DB.
+    // Forward the intended path so the server page guard can still honour the
+    // `?next=` contract if it has to bounce an expired/revoked session.
+    const headers = new Headers(req.headers);
+    headers.set("x-karixo-path", `${pathname}${search}`);
+    return NextResponse.next({ request: { headers } });
+  }
+
+  // Preserve the intended destination so the entry's login screen can return
+  // the user to it, matching the `?next=` contract RouteGuard already uses.
+  const loginUrl = new URL(area.path, req.url);
   loginUrl.searchParams.set("next", `${pathname}${search}`);
 
   const res = NextResponse.redirect(loginUrl);
@@ -69,11 +73,11 @@ export default function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // The proxy ONLY runs against the protected page prefixes listed above.
+  // The proxy ONLY runs against the protected page prefixes listed below.
   // Everything else — static assets, public files, the image optimizer, and
   // metadata routes such as /manifest.webmanifest, /robots.txt, /sitemap.xml,
   // /opengraph-image and /twitter-image — never reaches this file, so it can
-  // never be 401'd or bounced to /login by the edge layer.
+  // never be 401'd or bounced to a login screen by the edge layer.
   //
   // API routes are likewise untouched here: they do their own DB-backed
   // authorization and must keep returning JSON 401s rather than an HTML
@@ -82,12 +86,13 @@ export const config = {
     "/admin/:path*",
     "/super-admin/:path*",
     "/moderator/:path*",
+    "/finance/:path*",
     "/specialist/:path*",
     "/client/:path*",
-    "/finance/:path*",
     "/profile/:path*",
     "/chat/:path*",
     "/notifications/:path*",
     "/requests/:path*",
+    "/support/desk/:path*",
   ],
 };

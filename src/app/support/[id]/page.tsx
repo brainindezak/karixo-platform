@@ -1,19 +1,39 @@
 "use client";
 
-import { useState, useEffect, useRef, use } from "react";
+// ─── CUSTOMER TICKET THREAD ────────────────────────────────────────────────
+// The customer's side of one ticket: what the platform recorded, who owns it,
+// how long until the first response is due, and the conversation itself.
+//
+// Internal staff notes never reach this page — the API filters them out for a
+// non-staff caller (`GET /api/tickets/[id]`), so nothing here can leak one.
+//
+// A reply to a resolved/closed ticket re-opens it (the server decides the new
+// status); the page simply re-reads the ticket afterwards so the header and
+// the composer stay truthful.
+
+import { useCallback, useEffect, useRef, useState, use } from "react";
 import Link from "next/link";
-import { ArrowRight, Send, Headphones, User as UserIcon, MessageSquare, ShieldCheck } from "lucide-react";
+import { ArrowRight, Send, Headphones, User as UserIcon, MessageSquare, ShieldCheck, Timer } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { TicketHistoryTimeline, type TicketHistoryEvent } from "@/components/tickets/TicketHistory";
 import { formatJalaliDateTime, formatRelativeTime } from "@/core/utils/jalali";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
+import {
+  slaState,
+  ticketCategory,
+  ticketPriority,
+  ticketStatus,
+} from "@/core/tickets/taxonomy";
 
 interface TicketMessage {
   id: string;
-  senderName: string;
-  senderRole: "user" | "support";
+  senderId: string;
+  senderName: string | null;
+  senderRole: string | null;
+  isInternal: boolean;
   content: string;
   createdAt: string;
 }
@@ -21,32 +41,25 @@ interface TicketMessage {
 interface TicketDetail {
   id: string;
   subject: string;
-  description: string;
+  description: string | null;
   status: string;
+  statusLabel: string;
   priority: string;
+  priorityLabel: string;
   category: string;
+  categoryLabel: string;
+  categoryIcon: string;
   createdAt: string;
+  firstResponseAt: string | null;
+  slaDueAt: string | null;
+  canReply: boolean;
+  assignee: { id: string; name: string | null; role: string } | null;
   messages: TicketMessage[];
+  /** The ticket record. The API sends only the `public` rows to a customer. */
+  history?: TicketHistoryEvent[];
 }
 
-type Variant = "default" | "success" | "warning" | "danger" | "info";
-
-const statusMap: Record<string, { label: string; variant: Variant }> = {
-  open: { label: "باز", variant: "info" },
-  in_progress: { label: "در حال بررسی", variant: "warning" },
-  waiting_user: { label: "منتظر پاسخ شما", variant: "warning" },
-  resolved: { label: "حل شده", variant: "success" },
-  closed: { label: "بسته", variant: "default" },
-};
-
-const categoryLabels: Record<string, string> = {
-  technical: "پشتیبانی فنی",
-  financial: "امور مالی، پرداخت و تسویه",
-  dispute: "داوری و حل اختلاف",
-  verification: "احراز هویت و مدارک",
-  support: "پشتیبانی عمومی",
-  other: "سایر موارد",
-};
+const STAFF_ROLES = ["support_agent", "admin", "super_admin", "moderator", "financial_manager"];
 
 export default function TicketDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -56,47 +69,49 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
   const [sending, setSending] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    fetch(`/api/tickets/${id}`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) setTicket(d.data);
-      })
-      .catch(() => undefined)
-      .finally(() => setLoading(false));
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/tickets/${id}`, { cache: "no-store" });
+      const data = await res.json();
+      if (res.ok) setTicket(data.data);
+      else showToast("error", data?.message || "تیکت یافت نشد");
+    } catch {
+      showToast("error", "خطا در دریافت تیکت");
+    } finally {
+      setLoading(false);
+    }
   }, [id]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+  }, [load]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [ticket?.messages.length]);
 
   const send = async () => {
-    if (!reply.trim() || !ticket) return;
+    const content = reply.trim();
+    if (!content || !ticket) return;
     setSending(true);
     playClickTick();
-
-    const optimistic: TicketMessage = {
-      id: `tmp_${Date.now()}`,
-      senderName: "شما",
-      senderRole: "user",
-      content: reply.trim(),
-      createdAt: new Date().toISOString(),
-    };
-    setTicket({ ...ticket, messages: [...ticket.messages, optimistic] });
-    setReply("");
 
     try {
       const res = await fetch(`/api/tickets/${id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: optimistic.content }),
+        body: JSON.stringify({ content }),
       });
       const data = await res.json();
       if (!res.ok) {
-        showToast("error", data.message || "خطا در ارسال پیام");
-      } else {
-        playSuccessChime();
+        showToast("error", data?.message || "خطا در ارسال پیام");
+        return;
       }
+      playSuccessChime();
+      setReply("");
+      // Re-read: the reply may have re-opened a resolved ticket.
+      await load();
     } catch {
       showToast("error", "خطا در ارتباط با سرور");
     } finally {
@@ -106,69 +121,120 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#050507] p-6 max-w-3xl mx-auto flex items-center justify-center text-xs text-zinc-400">
-        در حال بارگذاری گفتگو و جزئیات تیکت...
+      <div className="min-h-screen bg-bg p-6">
+        <div className="mx-auto max-w-3xl space-y-3">
+          <Skeleton className="h-28 w-full rounded-3xl" />
+          <Skeleton className="h-52 w-full rounded-3xl" />
+        </div>
       </div>
     );
   }
 
   if (!ticket) {
     return (
-      <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center flex-col gap-4">
-        <span className="text-5xl">🎫</span>
-        <p className="text-zinc-400">تیکت مورد نظر یافت نشد</p>
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-bg text-text">
+        <MessageSquare size={40} className="text-text-muted" aria-hidden="true" />
+        <p className="text-sm text-text-muted">تیکت مورد نظر یافت نشد</p>
         <Link href="/support">
-          <Button variant="outline" className="border-zinc-800 text-xs">بازگشت به پشتیبانی</Button>
+          <Button variant="outline" size="sm">
+            بازگشت به پشتیبانی
+          </Button>
         </Link>
       </div>
     );
   }
 
-  const status = statusMap[ticket.status] || { label: ticket.status, variant: "default" as const };
+  const status = ticketStatus(ticket.status);
+  const category = ticketCategory(ticket.category);
+  const priority = ticketPriority(ticket.priority);
+  const sla = slaState({ dueAt: ticket.slaDueAt, firstResponseAt: ticket.firstResponseAt });
   const isClosed = ticket.status === "closed";
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
+    <div className="flex min-h-screen flex-col bg-bg font-sans text-text">
       <ToastContainer />
-      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#050507]/80 backdrop-blur-xl">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/support" className="flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors">
-            <ArrowRight size={16} />
+
+      <header className="sticky top-0 z-30 border-b border-border bg-bg/85 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-3xl items-center justify-between px-4 sm:px-6">
+          <Link
+            href="/support"
+            className="flex items-center gap-2 text-xs font-medium text-text-muted transition-colors hover:text-text"
+          >
+            <ArrowRight size={16} aria-hidden="true" />
             <span>بازگشت به مرکز پشتیبانی</span>
           </Link>
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
-            <MessageSquare size={16} className="text-blue-400" />
+          <div className="flex items-center gap-2 text-sm font-bold text-text">
+            <MessageSquare size={16} className="text-accent" aria-hidden="true" />
             <span>پیگیری پرونده تیکت</span>
           </div>
           <div className="w-16" />
         </div>
       </header>
 
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+      <main className="mx-auto w-full max-w-3xl flex-1 space-y-5 px-4 py-8 sm:px-6">
         {/* Ticket header */}
-        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8">
-          <div className="flex items-center gap-2 flex-wrap mb-3 text-xs">
-            <Badge variant={status.variant}>{status.label}</Badge>
-            <Badge variant="default">{categoryLabels[ticket.category] || ticket.category}</Badge>
+        <div className="surface-card p-5 sm:p-7">
+          <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
+            <Badge variant={status.tone}>{status.customerLabel}</Badge>
+            <Badge variant={priority.tone}>{priority.label}</Badge>
+            <span className="inline-flex items-center gap-1 text-[11px] text-text-muted">
+              <span aria-hidden="true">{category.icon}</span>
+              {category.label}
+            </span>
+            {sla === "met" && (
+              <Badge variant="success" size="sm">
+                <ShieldCheck size={11} className="ml-1" aria-hidden="true" />
+                پاسخ داده شد
+              </Badge>
+            )}
+            {(sla === "on_track" || sla === "due_soon" || sla === "breached") && ticket.slaDueAt && (
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] ${
+                  sla === "breached" ? "text-danger" : "text-text-muted"
+                }`}
+              >
+                <Timer size={11} aria-hidden="true" />
+                {sla === "breached" ? "مهلت پاسخ گذشته" : "مهلت پاسخ"}:{" "}
+                {formatJalaliDateTime(ticket.slaDueAt)}
+              </span>
+            )}
           </div>
-          <h2 className="text-xl font-bold text-white mb-2">{ticket.subject}</h2>
-          <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">{ticket.description}</p>
-          <p className="text-[11px] text-zinc-500 mt-4">
-            ثبت شده در تاریخ {formatJalaliDateTime(ticket.createdAt)}
-          </p>
+
+          <h2 className="mb-2 text-xl font-bold text-text">{ticket.subject}</h2>
+          {ticket.description && (
+            <p className="text-xs leading-relaxed text-text-secondary sm:text-sm">{ticket.description}</p>
+          )}
+
+          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text-muted">
+            <span>ثبت شده در {formatJalaliDateTime(ticket.createdAt)}</span>
+            <span className="inline-flex items-center gap-1">
+              <Headphones size={12} aria-hidden="true" />
+              {ticket.assignee?.name
+                ? `کارشناس پیگیر: ${ticket.assignee.name}`
+                : "در صف بررسی — به‌زودی به کارشناس ارجاع می‌شود"}
+            </span>
+          </div>
         </div>
 
         {/* Conversation */}
-        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 sm:p-6 space-y-4">
-          <h3 className="font-bold text-sm text-zinc-200 mb-2">تاریخچه پاسخ‌ها و مکاتبه</h3>
+        <div className="surface-card space-y-4 p-5 sm:p-6">
+          <h3 className="text-sm font-bold text-text">تاریخچه پاسخ‌ها و مکاتبه</h3>
+
+          {ticket.messages.length === 0 && (
+            <p className="rounded-2xl border border-dashed border-border p-4 text-center text-xs text-text-muted">
+              هنوز پیامی ثبت نشده است؛ اولین پاسخ کارشناس به شما اطلاع داده می‌شود.
+            </p>
+          )}
 
           {ticket.messages.map((msg) => {
-            const isSupport = msg.senderRole === "support";
+            const isSupport = STAFF_ROLES.includes(msg.senderRole ?? "");
             return (
               <div key={msg.id} className={`flex gap-3 ${isSupport ? "" : "flex-row-reverse"}`}>
                 <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                    isSupport ? "bg-blue-500/15 border-blue-500/30 text-blue-400" : "bg-emerald-500/15 border-emerald-500/30 text-emerald-400"
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                    isSupport
+                      ? "border-info/40 bg-info/15 text-info"
+                      : "border-success/40 bg-success/15 text-success"
                   }`}
                 >
                   {isSupport ? <Headphones size={16} /> : <UserIcon size={16} />}
@@ -176,17 +242,19 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
 
                 <div className={`max-w-[80%] ${isSupport ? "" : "text-left"}`}>
                   <div
-                    className={`rounded-2xl px-4 py-3 text-xs sm:text-[13px] leading-relaxed ${
+                    className={`rounded-2xl px-4 py-3 text-xs leading-relaxed sm:text-[13px] ${
                       isSupport
-                        ? "bg-zinc-950 border border-zinc-800 text-zinc-200 rounded-tr-md text-right"
-                        : "bg-blue-600 text-white rounded-tl-md text-right"
+                        ? "rounded-tr-md border border-border bg-surface-muted text-text-secondary"
+                        : "rounded-tl-md bg-accent text-white"
                     }`}
                   >
                     <p className="whitespace-pre-line">{msg.content}</p>
                   </div>
-                  <div className="flex items-center gap-2 mt-1 px-1 justify-start">
-                    <span className="text-[10px] text-zinc-400 font-bold">{msg.senderName}</span>
-                    <span className="text-[10px] text-zinc-500">{formatRelativeTime(msg.createdAt)}</span>
+                  <div className="mt-1 flex items-center justify-start gap-2 px-1">
+                    <span className="text-[10px] font-bold text-text-muted">
+                      {msg.senderName ?? (isSupport ? "پشتیبانی کاریکسو" : "شما")}
+                    </span>
+                    <span className="text-[10px] text-text-faint">{formatRelativeTime(msg.createdAt)}</span>
                   </div>
                 </div>
               </div>
@@ -195,13 +263,30 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
           <div ref={endRef} />
         </div>
 
+        {/* History — the ticket's own record, from creation to resolution. */}
+        <section className="surface-card p-5 sm:p-6">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-text">سوابق و تغییرات این تیکت</h3>
+            <span className="text-[11px] text-text-muted">
+              {(ticket.history?.length ?? 0).toLocaleString("fa-IR")} رویداد ثبت‌شده
+            </span>
+          </div>
+          <TicketHistoryTimeline
+            events={ticket.history ?? []}
+            emptyDescription="به‌محض ثبت اولین تغییر (ارجاع، پاسخ یا تغییر وضعیت) این بخش به‌روزرسانی می‌شود."
+          />
+        </section>
+
         {/* Reply */}
         {isClosed ? (
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 text-center text-xs text-zinc-400">
-            این تیکت مختومه اعلام شده است. برای موضوع جدید، تیکت تازه ایجاد فرمایید.
+          <div className="surface-card p-5 text-center text-xs text-text-muted">
+            این تیکت بسته شده است. اگر موضوع جدیدی دارید، تیکت تازه ثبت کنید یا همین‌جا پاسخ بدهید تا
+            دوباره باز شود.
           </div>
-        ) : (
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5">
+        ) : null}
+
+        {ticket.canReply ? (
+          <div className="surface-card p-5">
             <div className="flex items-end gap-2">
               <textarea
                 value={reply}
@@ -209,20 +294,25 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
-                    send();
+                    void send();
                   }
                 }}
                 rows={2}
                 placeholder="پاسخ خود را بنویسید..."
-                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white outline-none
-                  focus:border-blue-500 resize-none transition-all"
-              aria-label="پاسخ خود را بنویسید" />
-              <Button onClick={send} loading={sending} disabled={!reply.trim()} size="lg" className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-2xl">
-                <Send size={15} />
+                className="flex-1 resize-none rounded-2xl border border-border bg-bg px-4 py-3 text-xs text-text outline-none transition-all focus:border-accent sm:text-sm"
+                aria-label="پاسخ خود را بنویسید"
+              />
+              <Button
+                onClick={() => void send()}
+                loading={sending}
+                disabled={!reply.trim()}
+                size="lg"
+              >
+                <Send size={15} aria-hidden="true" />
               </Button>
             </div>
           </div>
-        )}
+        ) : null}
       </main>
     </div>
   );

@@ -1,28 +1,28 @@
 // ─── KARIXO DB-FIRST SPECIALIST SEARCH SERVICE (P3) ───────────────────────
 // The single DB-backed source for every user-facing specialist lookup that
 // previously read the in-memory registry (global search, sitemap, profile
-// metadata). Replaces src/db/specialists.ts runtime queries — the curated
-// seed data moved to src/db/specialist-seed-data.ts (seed-only) and is loaded
-// into PostgreSQL by seed-db.ts (seed parity).
+// metadata). Development/demo seed records are explicitly excluded from
+// public queries, even if legacy rows remain in PostgreSQL.
 //
-// Filters mirror /api/specialists (public contract):
-//   users.is_active = true AND identity-approved AND is_available = true
-//   — unverified / inactive / unavailable specialists never leak into public
-//   surfaces. "Identity-approved" is `identityApprovedFilter()` (one
-//   vocabulary for both historical spellings), never a raw string compare.
-//
+// Public eligibility requires an active account, approved identity, current
+// availability, and a non-demo profile ID. Identity approval is the shared
+// `identityApprovedFilter()` predicate, never a raw string comparison.
 // Search text uses buildPersianLikePattern (normalize query + ILIKE — ZWNJ /
 // Arabic letterform / digit tolerant, byte-safe on SQL_ASCII and UTF-8) over
 // users.first_name, users.last_name, specialist_profiles.bio and skills.
 //
 // All queries are parameterized (Drizzle); read-only; no auth surface.
 
-import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, notInArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { specialistProfiles, users, provinces, cities, reviews } from "@/db/schema";
 import { identityApprovedFilter } from "@/db/identity-status";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import { buildPersianLikePattern, normalizePersian } from "@/core/utils/persianSearch";
+import {
+  DEVELOPMENT_ONLY_SPECIALIST_PROFILE_IDS,
+  isDevelopmentOnlySpecialistId,
+} from "@/core/dev/testData";
 
 /** Cap for sitemap size (plan §13: bounded sitemap query). */
 export const SITEMAP_SPECIALIST_LIMIT = 50_000;
@@ -30,26 +30,15 @@ export const SITEMAP_SPECIALIST_LIMIT = 50_000;
 export const SEARCH_SPECIALIST_LIMIT = 50;
 
 /**
- * Specialist IDs that must NEVER reach the public index or the prerender set.
- *
- * These are the well-known development test accounts (see `core/dev/testAccounts.ts`
- * + `db/seed-db.ts`): their `firstName/lastName` are placeholders like
- * "متخصص تاییدشده - تست" and the profile is intended for local login testing,
- * not for organic search. Hard-excluding them by ID prefix is the only
- * reliable gate — the public-eligibility predicate alone passes them because
- * they intentionally have a 4.8 rating, 240 jobs, etc.
- *
- * Production safety: even if a future migration or a misconfigured seed
- * accidentally promotes a test account, this prefix check keeps it out of
- * every public surface.
+ * Reserved development/demo specialist IDs. Their public eligibility fields
+ * can look production-ready, so IDs are excluded independently of verification,
+ * availability, ratings or activity.
  */
 export const DEV_TEST_SPECIALIST_ID_PREFIX = "spc_";
 export const DEV_TEST_SPECIALIST_ID_SUFFIXES = ["_dev"] as const;
 
 export function isDevTestSpecialist(id: string | null | undefined): boolean {
-  if (!id) return false;
-  if (!id.startsWith(DEV_TEST_SPECIALIST_ID_PREFIX)) return false;
-  return DEV_TEST_SPECIALIST_ID_SUFFIXES.some((s) => id.endsWith(s));
+  return isDevelopmentOnlySpecialistId(id);
 }
 
 export interface SpecialistSearchRow {
@@ -76,11 +65,22 @@ export interface SpecialistSearchRow {
   updatedAt: Date;
 }
 
-/** Verified + active predicate shared by every public specialist query. */
+/**
+ * SQL-level exclusion shared by every public specialist surface. Exact seeded
+ * demo IDs cover legacy curated rows; the suffix pattern also blocks future
+ * test-account profiles before pagination/ordering can expose them.
+ */
+export const DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS: SQL[] = [
+  notInArray(specialistProfiles.id, [...DEVELOPMENT_ONLY_SPECIALIST_PROFILE_IDS]),
+  sql`${specialistProfiles.id} !~ '^spc_.*_dev$'`,
+];
+
+/** Verified + active + non-demo predicate shared by public specialist queries. */
 export const PUBLIC_SPECIALIST_CONDITIONS: SQL[] = [
   eq(users.isActive, true),
   identityApprovedFilter(),
   eq(specialistProfiles.isAvailable, true),
+  ...DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS,
 ];
 
 const SEARCH_SELECT = {
@@ -197,9 +197,7 @@ export async function searchSpecialistsDb(opts: {
 
 /**
  * Sitemap specialist list: verified + active only, bounded (sitemap size cap).
- * Dev / test accounts (matching `isDevTestSpecialist()`) are excluded so a
- * misconfigured seed can never leak placeholder-named accounts to the
- * public sitemap.
+ * Development and curated demo IDs are excluded by the shared SQL predicate.
  *
  * Ordered newest-first for stable builds; `updatedAt`/`createdAt` are exposed
  * for `lastModified`.
@@ -216,10 +214,7 @@ export async function getSitemapSpecialists(opts?: {
     .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
     .where(
       and(
-        ...PUBLIC_SPECIALIST_CONDITIONS,
-        // Exclude development test accounts by ID suffix. SQL-level filter
-        // so the limit can't be eaten by dev rows before filtering.
-        sql`${specialistProfiles.id} not like ${`${DEV_TEST_SPECIALIST_ID_PREFIX}%${DEV_TEST_SPECIALIST_ID_SUFFIXES[0]}`}`
+        ...PUBLIC_SPECIALIST_CONDITIONS
       )
     )
     .orderBy(desc(specialistProfiles.updatedAt), desc(specialistProfiles.createdAt))
@@ -228,9 +223,9 @@ export async function getSitemapSpecialists(opts?: {
 }
 
 /**
- * Single specialist by id for profile metadata/JSON-LD. No verified/active
- * filter (parity with the old registry's getSpecialistById — any row the URL
- * refers to), but DB failures degrade to `null` so metadata pages never 500.
+ * Single publicly-eligible specialist by id for profile metadata/JSON-LD.
+ * Non-public, inactive, unavailable and development-only records resolve to
+ * null, matching the public profile page and API. DB failures degrade to null.
  */
 export async function getSpecialistByIdDb(id: string): Promise<SpecialistSearchRow | null> {
   try {
@@ -240,7 +235,7 @@ export async function getSpecialistByIdDb(id: string): Promise<SpecialistSearchR
       .innerJoin(users, eq(specialistProfiles.userId, users.id))
       .leftJoin(provinces, eq(specialistProfiles.provinceId, provinces.id))
       .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
-      .where(eq(specialistProfiles.id, id))
+      .where(and(eq(specialistProfiles.id, id), ...PUBLIC_SPECIALIST_CONDITIONS))
       .limit(1);
     return rows.length > 0 ? toRow(rows[0]) : null;
   } catch (err) {

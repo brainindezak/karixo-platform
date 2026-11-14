@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Alert } from "@/components/ui/Alert";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { AppPage } from "@/components/layout/AppPage";
+import { EnamadSeal } from "@/components/layout/EnamadSeal";
 import { showToast } from "@/components/ui/Toast";
 import { paymentService } from "@/core/services/paymentService";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
@@ -49,10 +50,14 @@ function PaymentFlow() {
         playEscrowTick();
         showToast("info", "در حال انتقال به درگاه پرداخت شاپرک...");
         const gatewayUrl = new URL(result.gatewayUrl, window.location.origin);
+        // Real gateways must receive a full external navigation. Never strip
+        // the hostname and accidentally render a local card-collection page.
+        if (gatewayUrl.origin !== window.location.origin) {
+          window.location.assign(gatewayUrl.toString());
+          return;
+        }
         if (requestId) gatewayUrl.searchParams.set("request", requestId);
-        setTimeout(() => {
-          router.push(`${gatewayUrl.pathname}${gatewayUrl.search}` as never);
-        }, 900);
+        setTimeout(() => router.push(`${gatewayUrl.pathname}${gatewayUrl.search}` as never), 900);
       } else {
         showToast("error", result.message || "خطا در ایجاد پرداخت");
       }
@@ -140,6 +145,11 @@ function PaymentFlow() {
                 </p>
               )}
             </Alert>
+
+            {/* The seal belongs where money changes hands: eNamad is the
+                credential an Iranian payer looks for right before entering a
+                gateway, not only in the footer. */}
+            <EnamadSeal size="sm" className="rounded-2xl border border-border bg-surface px-3 py-2" />
 
             <Button size="lg" className="cta-shine w-full" onClick={handlePay} loading={processing}>
               <CreditCard size={18} />

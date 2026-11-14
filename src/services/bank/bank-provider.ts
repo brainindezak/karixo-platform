@@ -66,6 +66,14 @@ export function getBankNameFromCardNumber(cardNumber: string): string | null {
   return IRANIAN_BANK_BINS[bin] || null;
 }
 
+export class FailClosedBankProvider implements BankProvider {
+  readonly name = "fail_closed";
+
+  async verifyAccount(): Promise<BankVerificationResult> {
+    return { verified: false, message: "تایید واقعی حساب بانکی در این محیط پیکربندی نشده است" };
+  }
+}
+
 export class MockBankProvider implements BankProvider {
   readonly name = "mock";
 

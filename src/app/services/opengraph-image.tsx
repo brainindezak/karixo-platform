@@ -65,7 +65,7 @@ export default async function ServicesOpenGraphImage() {
           marginBottom: 36,
         }}
       >
-        {`${stats.categories.toLocaleString("fa-IR")} دسته‌بندی • ${stats.specialties.toLocaleString("fa-IR")} تخصص قابل سفارش در ۳۱ استان ایران`}
+        {`${stats.categories.toLocaleString("fa-IR")} دسته‌بندی • ${stats.specialties.toLocaleString("fa-IR")} خدمت در فهرست کاریکسو`}
       </div>
       <div
         style={{
@@ -77,7 +77,7 @@ export default async function ServicesOpenGraphImage() {
           fontWeight: 700,
         }}
       >
-        <span>پرداخت محافظت‌شده</span>
+        <span>وضعیت مالی قابل پیگیری</span>
         <span style={{ width: 8, height: 8, borderRadius: 999, backgroundColor: "#38bdf8" }} />
         <span>متخصص احراز هویت شده</span>
         <span style={{ width: 8, height: 8, borderRadius: 999, backgroundColor: "#38bdf8" }} />

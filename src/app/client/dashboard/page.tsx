@@ -10,6 +10,7 @@ import {
   FileText,
   CreditCard,
   AlertCircle,
+  LifeBuoy,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -120,6 +121,17 @@ export default function ClientDashboard() {
             <Star size={18} className="mx-auto mb-1.5 text-warning" />
             <div className="text-xs font-bold text-text">نشان‌شده‌ها</div>
             <div className="mt-0.5 text-[11px] text-text-muted">متخصصان منتخب</div>
+          </Link>
+          {/* Every user can always find the record of their own tickets:
+              the list, the thread and the per-ticket history. */}
+          <Link
+            href="/support"
+            onClick={playClickTick}
+            className="surface-card surface-card-hover card-lift p-4 text-center"
+          >
+            <LifeBuoy size={18} className="mx-auto mb-1.5 text-info" />
+            <div className="text-xs font-bold text-text">تیکت‌ها و سوابق</div>
+            <div className="mt-0.5 text-[11px] text-text-muted">پیگیری و تاریخچه</div>
           </Link>
         </div>
 

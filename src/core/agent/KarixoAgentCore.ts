@@ -9,8 +9,8 @@
 import { db } from "@/db";
 import {
   specialistProfiles,
+  specialistServices,
   requests,
-  categories,
   services,
   provinces,
   cities,
@@ -19,11 +19,12 @@ import {
   users,
   escrows,
 } from "@/db/schema";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, sql } from "drizzle-orm";
 import { PROVINCES } from "@/db/geography";
-import { CATEGORIES } from "@/db/taxonomy";
+import { CATEGORIES, serviceIdsForCategorySlug } from "@/db/taxonomy";
+import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
+import { isDevelopmentOnlyRequestId, isDevelopmentOnlyUserId } from "@/core/dev/testData";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
-import { isIdentityApproved } from "@/core/trust/identityStatus";
 
 export interface SupportAction {
   label: string;
@@ -35,28 +36,27 @@ export interface DeepSupportResponse {
   reply: string;
   suggestedActions: SupportAction[];
   followUpChips: string[];
-  confidence: number;
   category: "technical_troubleshoot" | "pricing_estimate" | "escrow_safety" | "specialist_consult" | "general_guide";
   intentSummary: string;
 }
 
 const KARIXO_SYSTEM_PROMPT = `
-شما «پشتیبان و دستیار هوشمند اختصاصی کاریکسو (Karixo AI Agent)» هستید. کاریکسو بزرگترین بازار آنلاین خدمات در ایران است که کارفرمایان را به بیش از ۱۰۰۰+ متخصص احراز هویت شده متصل می‌کند.
+شما «پشتیبان و دستیار هوشمند اختصاصی کاریکسو (Karixo AI Agent)» هستید و به کاربران در ثبت و پیگیری درخواست خدمات کمک می‌کنید. درباره اندازه بازار یا تعداد کاربران و متخصصان ادعای عددی نکنید.
 
 قوانین و ویژگی‌های کلیدی کاریکسو که باید به آن‌ها مسلط باشید:
 ۱. کاریکسو بازار غیرامانی خدمات است: معامله، قرارداد، پرداخت، کارمزد، بازگشت وجه، اختلاف و تسویه را ثبت و پیگیری می‌کند. بانک، کیف پول بانکی یا ارائه‌دهنده اسکرو قانونی نیست و مالک وجوه کاربران محسوب نمی‌شود.
 ۲. ثبت سفارش برای کارفرمایان کاملاً رایگان است.
 ۳. متخصصان پس از احراز هویت می‌توانند برای پروژه‌ها آفر ارسال کنند.
-۴. کمیسیون پیش‌فرض پلتفرم ۱۰٪ از سهم متخصص است.
-۵. بازگشت وجه و داوری اختلاف طبق سیاست قرارداد بررسی می‌شود؛ نتیجه به نفع هیچ طرفی تضمین نمی‌شود.
-۶. پشتیبانی از ۳۱ استان کشور و ۲۵ دسته‌بندی تخصصی (تاسیسات، ساختمان، برق، نظافت، خودرو، دیجیتال، زیبایی، آموزش، سلامت و...).
-۷. روش پرداخت (کامل، مرحله‌ای یا پس از اتمام) وابسته به نوع خدمت است. دسترسی تماس تابع قرارداد است، نه پرداخت به‌تنهایی.
+۴. بازگشت وجه و داوری اختلاف طبق سیاست قرارداد بررسی می‌شود؛ نتیجه به نفع هیچ طرفی تضمین نمی‌شود.
+۵. روش پرداخت و دسترسی تماس وابسته به شرایط همان خدمت و قرارداد است.
 
 لحن و شیوه پاسخگویی شما:
-- صمیمی، بسیار باهوش، محترمانه، دقیق و بدون پاسخ‌های کلیشه‌ای و تکراری.
-- در پاسخ به سوالات فنی و عیب‌یابی (کولر، پکیج، لوله، برق)، علت‌های احتمالی و نکات ایمنی را به صورت گام‌به‌گام شرح دهید.
-- برای سوالات هزینه‌ای، بازه قیمت تقریبی و شفافیت نرخ‌ها را توضیح دهید.
-- همیشه راه‌حل عملی و کاربردی به زبان فارسی شیوا ارائه دهید.
+- صمیمی، محترمانه، دقیق و بدون پاسخ‌های کلیشه‌ای و تکراری.
+- درباره تعداد کاربران و متخصصان، قیمت، نرخ کمیسیون، پوشش جغرافیایی، درصد موفقیت یا زمان پاسخ عدد نسازید؛ فقط دادهٔ تازه و معتبر ابزارها را بیان کنید.
+- اگر دادهٔ کافی برای قیمت‌گذاری موجود نیست، صریح بگویید برآورد قابل اتکا در دسترس نیست و کاربر را به دریافت پیشنهاد از متخصصان راهنمایی کنید.
+- در جست‌وجو فقط متخصصان فعال، تأییدشده و واقعاً واجد شرایط را نمایش دهید؛ فرد، امتیاز یا سابقهٔ فرضی نسازید.
+- در عیب‌یابی فنی علت‌های احتمالی و نکات ایمنی را بدون قطعیت بی‌پشتوانه شرح دهید.
+- همیشه راه‌حل عملی و کاربردی به زبان فارسی ارائه دهید.
 `;
 
 export class KarixoAgentCore {
@@ -71,7 +71,6 @@ export class KarixoAgentCore {
     inputSummary: string;
     outputSummary: string;
     reasoning?: string;
-    confidenceScore?: number;
     status?: "auto_executed" | "flagged_for_review" | "approved" | "overridden" | "rejected";
     metadata?: Record<string, unknown>;
   }): Promise<string> {
@@ -87,7 +86,7 @@ export class KarixoAgentCore {
         inputSummary: input.inputSummary.slice(0, 500),
         outputSummary: input.outputSummary.slice(0, 1000),
         reasoning: input.reasoning,
-        confidenceScore: Math.min(100, Math.max(0, input.confidenceScore ?? 95)),
+        confidenceScore: 0, // schema sentinel: no calibrated model score is available
         status: input.status ?? "auto_executed",
         metadata: input.metadata ?? {},
         createdAt: new Date(),
@@ -111,9 +110,24 @@ export class KarixoAgentCore {
 
     const intent = this.extractEntities(raw);
 
-    const conditions = [];
+    const conditions = [...PUBLIC_SPECIALIST_CONDITIONS];
     if (intent.provinceSlug) {
       conditions.push(eq(specialistProfiles.provinceId, intent.provinceSlug));
+    }
+    if (intent.citySlug) {
+      conditions.push(eq(specialistProfiles.cityId, intent.citySlug));
+    }
+    if (intent.categorySlug) {
+      const serviceIds = serviceIdsForCategorySlug(intent.categorySlug);
+      conditions.push(serviceIds.length > 0
+        ? exists(db.select({ id: specialistServices.id })
+            .from(specialistServices)
+            .where(and(
+              eq(specialistServices.specialistId, specialistProfiles.id),
+              eq(specialistServices.isActive, true),
+              inArray(specialistServices.serviceId, serviceIds)
+            )))
+        : sql`false`);
     }
 
     const rows = await db
@@ -132,30 +146,14 @@ export class KarixoAgentCore {
       .limit(10);
 
     const specialists = rows.map((r) => {
-      let score = 75;
-      const reasons: string[] = [];
-
-      if (isIdentityApproved(r.profile.verificationStatus)) {
-        score += 15;
-        reasons.push("احراز هویت شده");
-      }
-      if (r.profile.provinceId && r.profile.provinceId === intent.provinceSlug) {
-        score += 15;
-        reasons.push(`فعال در ${intent.provinceName || "استان انتخابی"}`);
-      }
-      if (Number(r.profile.rating) >= 4.5) {
-        score += 10;
-        reasons.push("رضایت ۹۵٪+ مشتریان");
-      }
-
+      const rating = Number(r.profile.rating);
       return {
         id: r.profile.id,
-        name: `${r.user.firstName ?? ""} ${r.user.lastName ?? ""}`.trim() || "متخصص کاریکسو",
-        rating: Number(r.profile.rating) || 4.8,
+        name: `${r.user.firstName ?? ""} ${r.user.lastName ?? ""}`.trim() || "متخصص",
+        rating: r.profile.totalReviews > 0 && Number.isFinite(rating) ? rating : null,
+        reviewCount: r.profile.totalReviews,
         completedJobs: r.profile.completedJobs,
         trustScore: r.profile.trustScore,
-        matchScore: Math.min(100, score),
-        matchReason: reasons.join(" • ") || "انطباق با مهارت و موقعیت",
         provinceName: r.province?.name,
         cityName: r.city?.name,
       };
@@ -166,7 +164,6 @@ export class KarixoAgentCore {
       userId,
       inputSummary: `جستجوی معنایی: "${raw}"`,
       outputSummary: `استخراج: [دسته: ${intent.categoryName || "—"} | مکان: ${intent.cityName || intent.provinceName || "—"}] -> ${specialists.length} متخصص یافت شد`,
-      confidenceScore: Math.round(intent.confidence * 100),
       metadata: { intent, totalResults: specialists.length },
     });
 
@@ -190,10 +187,8 @@ export class KarixoAgentCore {
       cityName?: string;
       serviceName?: string;
       isUrgent?: boolean;
-      confidence: number;
     } = {
       rawQuery: raw,
-      confidence: 0.9,
     };
 
     for (const p of PROVINCES) {
@@ -315,7 +310,6 @@ export class KarixoAgentCore {
                 "هزینه این کار حدوداً چقدر میشه؟",
                 "چطور متخصص انتخاب کنم؟",
               ],
-              confidence: 0.99,
               category: "general_guide",
               intentSummary: `پاسخ زنده هوش مصنوعی به: "${raw.slice(0, 60)}"`,
             };
@@ -325,7 +319,6 @@ export class KarixoAgentCore {
               userId: input.userId,
               inputSummary: raw,
               outputSummary: aiText.slice(0, 300),
-              confidenceScore: 99,
               metadata: { provider: "llm_gateway" },
             });
 
@@ -380,7 +373,6 @@ export class KarixoAgentCore {
           "چقدر طول میکشه متخصص بیاد؟",
           "پرداخت چطوری انجام میشه؟",
         ],
-        confidence: 0.98,
         category: "technical_troubleshoot",
         intentSummary: `تشخیص فنی برای: ${serviceTitle}`,
       };
@@ -390,54 +382,38 @@ export class KarixoAgentCore {
         userId: input.userId,
         inputSummary: `سوال فنی: "${raw}"`,
         outputSummary: `ارائه تشخیص فنی برای ${serviceTitle}`,
-        confidenceScore: 98,
       });
 
       return response;
     }
 
     if (/چقدر میشه|هزینه|قیمت|تعرفه|نرخ|دست‌مزد|اجرت|حدوداً چنده/i.test(raw)) {
-      let priceEstimateText = "";
-      const categorySlug = entities.categorySlug || "facilities";
-
-      if (/کولر/i.test(raw)) {
-        priceEstimateText = "سرویس و شستشوی کامل: حدود ۴۰۰,۰۰۰ تا ۷۵۰,۰۰۰ تومان | شارژ گاز کامل: ۱,۲۰۰,۰۰۰ تا ۲,۸۰۰,۰۰۰ تومان";
-      } else if (/پکیج/i.test(raw)) {
-        priceEstimateText = "سرویس دوره‌ای و اسیدشویی مبدل: ۶۵۰,۰۰۰ تا ۱,۴۰۰,۰۰۰ تومان | رفع نشتی و تنظیمات: ۳۵۰,۰۰۰ تا ۸۰۰,۰۰۰ تومان";
-      } else if (/نظافت/i.test(raw)) {
-        priceEstimateText = "نظافت ۴ ساعته منزل: حدود ۳۸۰,۰۰۰ تا ۵۵۰,۰۰۰ تومان | نظافت ۸ ساعته کامل: ۶۵۰,۰۰۰ تا ۹۸۰,۰۰۰ تومان";
-      } else if (/سایت|وب|برنامه‌نویسی/i.test(raw)) {
-        priceEstimateText = "طراحی سایت شرکتی: ۴,۰۰۰,۰۰۰ تا ۱۲,۰۰۰,۰۰۰ تومان | فروشگاه اینترنتی اختصاصی: ۱۲,۰۰۰,۰۰۰ تا ۳۵,۰۰۰,۰۰۰ تومان";
-      } else {
-        priceEstimateText = "هزینه‌ها در کاریکسو بر اساس جزئیات درخواست و پیشنهادهای رقابتی متخصصان ارسال می‌شود.";
-      }
-
+      const categorySlug = entities.categorySlug;
       const response: DeepSupportResponse = {
-        reply: `📊 **برآورد هوشمند هزینه خدمات در کاریکسو:**
-
-${priceEstimateText}
-
-💡 **نکته مهم:** روش پرداخت بر اساس نوع خدمت و قرارداد تعیین می‌شود. مبلغ، کارمزد و تسویه در کاریکسو ثبت و قابل پیگیری است. کاریکسو مالک پول شما نیست.`,
+        reply: "برای این خدمت، فعلاً دادهٔ کافی و تأییدشده از پروژه‌های واقعیِ تکمیل‌شده برای اعلام بازهٔ قیمت در دسترس نیست. مبلغ نهایی را از پیشنهادهای متخصصان و شرایط قرارداد بررسی کنید؛ کاریکسو قیمت یا نتیجه را تضمین نمی‌کند.",
         suggestedActions: [
-          { label: "ثبت درخواست و استعلام قیمت دقیق", href: `/client/create-request?category=${categorySlug}`, variant: "primary" },
-          { label: "تخمین‌گر هوشمند قیمت", href: "/#estimator", variant: "outline" },
+          {
+            label: "ثبت درخواست و دریافت پیشنهاد واقعی",
+            href: categorySlug
+              ? `/client/create-request?category=${encodeURIComponent(categorySlug)}`
+              : "/client/create-request",
+            variant: "primary",
+          },
         ],
         followUpChips: [
-          "آیا پرداخت قبل از شروع کار به حساب متخصصه؟",
-          "چند تا آفر برام میاد؟",
-          "بازگشت وجه طبق سیاست چطوره؟",
+          "چه جزئیاتی برای دریافت پیشنهاد لازم است؟",
+          "روش پرداخت هر خدمت چطور مشخص می‌شود؟",
+          "بازگشت وجه طبق سیاست چطور بررسی می‌شود؟",
         ],
-        confidence: 0.96,
         category: "pricing_estimate",
-        intentSummary: "استعلام برآورد هزینه خدمات",
+        intentSummary: "راهنمای دریافت پیشنهاد قیمت از متخصصان",
       };
 
       await this.logAction({
         actionType: "support_chat",
         userId: input.userId,
         inputSummary: `استعلام هزینه: "${raw}"`,
-        outputSummary: `ارائه بازه قیمتی`,
-        confidenceScore: 96,
+        outputSummary: "برآورد عددی ارائه نشد؛ دادهٔ کافی و تأییدشده در دسترس نیست",
       });
 
       return response;
@@ -460,7 +436,6 @@ ${priceEstimateText}
           "کمیسیون کاریکسو چقدره؟",
           "اطلاعات تماس متخصص کی نشون داده میشه؟",
         ],
-        confidence: 0.99,
         category: "escrow_safety",
         intentSummary: "توضیح پرداخت محافظت‌شده",
       };
@@ -470,7 +445,6 @@ ${priceEstimateText}
         userId: input.userId,
         inputSummary: `سوال پرداخت و تسویه: "${raw}"`,
         outputSummary: `راهنمای پرداخت محافظت‌شده`,
-        confidenceScore: 99,
       });
 
       return response;
@@ -493,7 +467,6 @@ ${priceEstimateText}
           "امتیاز اعتماد چطور بالا میره؟",
           "کمیسیون چقدر کسر میشه؟",
         ],
-        confidence: 0.97,
         category: "specialist_consult",
         intentSummary: "راهنمای ثبت‌نام متخصصین",
       };
@@ -503,7 +476,6 @@ ${priceEstimateText}
         userId: input.userId,
         inputSummary: `راهنمای متخصص: "${raw}"`,
         outputSummary: `مسیر ورود متخصصان`,
-        confidenceScore: 97,
       });
 
       return response;
@@ -530,7 +502,6 @@ ${priceEstimateText}
         "پرداخت در کاریکسو چطوره؟",
         "چطور متخصص بشم؟",
       ],
-      confidence: 0.92,
       category: "general_guide",
       intentSummary: "پاسخ هوشمند زنده و منوی اقدامات کاریکسو",
     };
@@ -540,7 +511,6 @@ ${priceEstimateText}
       userId: input.userId,
       inputSummary: `مکالمه آزاد: "${raw}"`,
       outputSummary: `پاسخ تحلیلی هوشمند`,
-      confidenceScore: 92,
     });
 
     return response;
@@ -552,15 +522,32 @@ ${priceEstimateText}
   async matchmakeRequest(requestId: string): Promise<{ matchedCount: number; specialistIds: string[] }> {
     try {
       const [req] = await db.select().from(requests).where(eq(requests.id, requestId)).limit(1);
-      if (!req) return { matchedCount: 0, specialistIds: [] };
+      if (
+        !req ||
+        isDevelopmentOnlyRequestId(req.id) ||
+        isDevelopmentOnlyUserId(req.userId) ||
+        !["waiting_for_offers", "offers_received"].includes(req.status)
+      ) return { matchedCount: 0, specialistIds: [] };
 
-      const conditions = [
-        eq(specialistProfiles.isAvailable, true),
-      ];
+      const serviceIds = req.serviceId
+        ? [req.serviceId]
+        : serviceIdsForCategorySlug(req.categoryId);
+      if (serviceIds.length === 0) return { matchedCount: 0, specialistIds: [] };
 
-      if (req.provinceId) {
-        conditions.push(eq(specialistProfiles.provinceId, req.provinceId));
-      }
+      const conditions = [...PUBLIC_SPECIALIST_CONDITIONS];
+      if (req.provinceId) conditions.push(eq(specialistProfiles.provinceId, req.provinceId));
+      if (req.cityId) conditions.push(eq(specialistProfiles.cityId, req.cityId));
+      conditions.push(
+        exists(
+          db.select({ id: specialistServices.id })
+            .from(specialistServices)
+            .where(and(
+              eq(specialistServices.specialistId, specialistProfiles.id),
+              eq(specialistServices.isActive, true),
+              inArray(specialistServices.serviceId, serviceIds)
+            ))
+        )
+      );
 
       const candidates = await db
         .select({
@@ -596,7 +583,6 @@ ${priceEstimateText}
         entityId: req.id,
         inputSummary: `تطبیق هوشمند برای: "${req.title}"`,
         outputSummary: `ارسال اعلان اختصاصی به ${candidates.length} متخصص برتر`,
-        confidenceScore: 96,
         status: "auto_executed",
         metadata: { matchedSpecialistIds: specialistIds },
       });
@@ -647,7 +633,6 @@ ${priceEstimateText}
         entityId: input.conversationId,
         inputSummary: `متن پیام: "${raw.slice(0, 100)}..."`,
         outputSummary: `شناسایی الگوی دور زدن: [${detected.join("، ")}] -> صدور هشدار`,
-        confidenceScore: 96,
         status: "flagged_for_review",
         metadata: { detectedPatterns: detected },
       });
@@ -666,7 +651,11 @@ ${priceEstimateText}
   /**
    * 5. Autonomous Operations
    */
-  async runAutomatedOperations() {
+  async runAutomatedOperations(): Promise<{
+    success: boolean;
+    checkedEscrows: number | null;
+    activeRequestsCount: number | null;
+  }> {
     try {
       const allHeld = await db
         .select()
@@ -680,21 +669,20 @@ ${priceEstimateText}
 
       await this.logAction({
         actionType: "auto_operation",
-        inputSummary: "اجرای پایش خودکار ۲۴ ساعته وضعیت پرداخت‌ها و پروژه‌ها",
-        outputSummary: `پایش ${allHeld.length} پرداخت در انتظار تسویه و ${activeReqs.length} پروژه فعال — وضعیت پایدار است`,
-        confidenceScore: 100,
+        inputSummary: "درخواست شمارش خواندنی وضعیت درخواست‌ها و پرداخت‌های در انتظار تسویه",
+        outputSummary: `شمارش خواندنی انجام شد: ${allHeld.length} پرداخت در انتظار تسویه، ${activeReqs.length} درخواست فعال؛ هیچ وضعیت مالی یا پروژه‌ای تغییر نکرد`,
         status: "auto_executed",
         metadata: { totalEscrows: allHeld.length, activeRequests: activeReqs.length },
       });
 
       return {
+        success: true,
         checkedEscrows: allHeld.length,
-        staleEscrowsCount: 0,
         activeRequestsCount: activeReqs.length,
       };
     } catch (err) {
       console.error("[KarixoAgentCore] Operations check failed:", err);
-      return { checkedEscrows: 0, staleEscrowsCount: 0, activeRequestsCount: 0 };
+      return { success: false, checkedEscrows: null, activeRequestsCount: null };
     }
   }
 }

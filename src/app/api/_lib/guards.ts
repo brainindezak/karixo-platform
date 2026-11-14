@@ -3,15 +3,15 @@
 // with a single line each. Delegates to the centralized authorization module.
 
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaffAccess, type AuthorizationContext } from "./authorization";
+import { requirePlatformAdminAccess, requireStaffAccess, type AuthorizationContext } from "./authorization";
 
 export type GuardResult =
   | { ok: true; ctx: AuthorizationContext }
   | { ok: false; res: NextResponse };
 
-/** Guard for the admin dashboard (any admin-level permission). */
+/** Guard for global admin analytics (platform-admin roles only). */
 export async function guardAdminDashboard(req: NextRequest): Promise<GuardResult> {
-  return requireStaffAccess(req, "admin.users.view");
+  return requirePlatformAdminAccess(req);
 }
 
 /** Guard for staff dashboards / staff notification endpoints. */

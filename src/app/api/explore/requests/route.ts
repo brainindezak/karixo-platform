@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, gte, lte, sql, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, lte, sql, inArray, notInArray } from "drizzle-orm";
 import { db } from "@/db";
 import { requests, offers, categories, cities, provinces } from "@/db/schema";
 import { parseLimit, parsePage } from "../../_lib/pagination";
+import { DEVELOPMENT_ONLY_REQUEST_IDS, DEVELOPMENT_ONLY_USER_IDS } from "@/core/dev/testData";
 
 // ─── KARIXO EXPLORE REQUESTS (PUBLIC MARKETPLACE) ─────────────────────────
 // Public discovery of open requests. ONLY marketplace-eligible requests are
@@ -28,6 +29,8 @@ export async function GET(req: NextRequest) {
 
   const conditions = [
     inArray(requests.status, [...PUBLIC_REQUEST_STATUSES]),
+    notInArray(requests.id, [...DEVELOPMENT_ONLY_REQUEST_IDS]),
+    notInArray(requests.userId, [...DEVELOPMENT_ONLY_USER_IDS]),
   ];
   if (category) conditions.push(eq(requests.categoryId, category));
   if (province) conditions.push(eq(requests.provinceId, province));

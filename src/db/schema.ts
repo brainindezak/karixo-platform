@@ -273,7 +273,26 @@ export const users = pgTable(
     id: text("id").primaryKey(),
     phone: varchar("phone", { length: 15 }).notNull().unique(),
     email: varchar("email", { length: 255 }),
+    /**
+     * Organizational (staff) login name. NULL for every public account —
+     * clients and specialists authenticate with phone + OTP only. Always
+     * stored in its canonical form (`normalizeUsername`), so lookups are a
+     * plain indexed equality match.
+     */
+    username: varchar("username", { length: 32 }),
+    /**
+     * scrypt verifier — see `src/core/security/password.ts`. Never a plaintext
+     * or reversible value. Format: `scrypt$1$N$r$p$salt$key`.
+     */
     passwordHash: varchar("password_hash", { length: 255 }),
+    /** When the password was last changed (drives forced rotation policies). */
+    passwordUpdatedAt: timestamp("password_updated_at", { withTimezone: true }),
+    /** Consecutive failed password logins — drives the per-account lockout. */
+    failedLoginAttempts: integer("failed_login_attempts").notNull().default(0),
+    /** Hard lockout window: no password login is accepted before this instant. */
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    /** Staff must pick a new password on the next successful login. */
+    mustChangePassword: boolean("must_change_password").notNull().default(false),
     firstName: varchar("first_name", { length: 100 }),
     lastName: varchar("last_name", { length: 100 }),
     avatarUrl: text("avatar_url"),
@@ -301,6 +320,9 @@ export const users = pgTable(
   },
   (table) => [
     index("idx_users_phone").on(table.phone),
+    // Staff usernames are unique platform-wide (NULLs are not compared, so the
+    // millions of public accounts are unaffected).
+    uniqueIndex("idx_users_username_unique").on(table.username),
     index("idx_users_role").on(table.role),
     index("idx_users_created_at").on(table.createdAt),
     index("idx_users_deleted_at").on(table.deletedAt),
@@ -767,6 +789,7 @@ export const payments = pgTable(
     }).notNull().default("0"),
     status: paymentStatusEnum("status").notNull().default("created"),
     gatewayRef: varchar("gateway_ref", { length: 255 }),
+    gatewayUrl: text("gateway_url"),
     paidAt: timestamp("paid_at", { withTimezone: true }),
     currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
     amountMinor: integer("amount_minor"),
@@ -963,7 +986,7 @@ export const refunds = pgTable(
     index("idx_refunds_reviewed_by").on(table.reviewedBy),
     uniqueIndex("idx_refunds_one_active_per_request")
       .on(table.requestId)
-      .where(sql`${table.status} in ('requested', 'under_review', 'approved')`),
+      .where(sql`${table.status} in ('requested', 'under_review', 'approved', 'processing')`),
     index("idx_refunds_request_id").on(table.requestId),
     index("idx_refunds_customer_id").on(table.customerId),
     index("idx_refunds_status").on(table.status),
@@ -995,12 +1018,14 @@ export const settlements = pgTable("settlements", {
   currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
   amountMinor: integer("amount_minor"),
   providerReference: varchar("provider_reference", { length: 255 }),
+  approvedBy: text("approved_by").references(() => users.id, { onDelete: "set null" }),
 },
   (table) => [
     index("idx_settlements_specialist_id").on(table.specialistId),
     index("idx_settlements_transaction_id").on(table.transactionId),
     uniqueIndex("idx_settlements_transaction_id_unique").on(table.transactionId),
     index("idx_settlements_contract_id").on(table.contractId),
+    index("idx_settlements_approved_by").on(table.approvedBy),
   ]
 );
 
@@ -1538,7 +1563,9 @@ export const tickets = pgTable("tickets", {
   description: text("description"),
   status: ticketStatusEnum("status").notNull().default("open"),
   priority: varchar("priority", { length: 20 }).notNull().default("normal"), // low, normal, high, urgent
-  category: varchar("category", { length: 50 }), // dispute, technical, financial, verification, other
+  category: varchar("category", { length: 50 }), // see src/core/tickets/taxonomy.ts
+  /** Team that owns the ticket (support | finance | moderation | admin). */
+  team: varchar("team", { length: 20 }).notNull().default("support"),
   relatedRequestId: text("related_request_id").references(() => requests.id),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
@@ -1546,11 +1573,27 @@ export const tickets = pgTable("tickets", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
+  // ── Assignment & SLA ledger ────────────────────────────────────────────
+  /** When the current owner was assigned (round-robin tie-break). */
+  assignedAt: timestamp("assigned_at", { withTimezone: true }),
+  /** First staff reply — stops the first-response SLA clock. */
+  firstResponseAt: timestamp("first_response_at", { withTimezone: true }),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  /** Any message (customer or staff, public or internal) touched the thread. */
+  lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
+  lastCustomerMessageAt: timestamp("last_customer_message_at", { withTimezone: true }),
+  lastStaffMessageAt: timestamp("last_staff_message_at", { withTimezone: true }),
+  /** First-response deadline derived from the priority at creation. */
+  slaDueAt: timestamp("sla_due_at", { withTimezone: true }),
 },
   (table) => [
     index("idx_tickets_assigned_to").on(table.assignedTo),
     index("idx_tickets_related_request_id").on(table.relatedRequestId),
     index("idx_tickets_user_id").on(table.userId),
+    index("idx_tickets_status_updated").on(table.status, table.updatedAt),
+    index("idx_tickets_assignee_status").on(table.assignedTo, table.status),
+    index("idx_tickets_team_status").on(table.team, table.status),
   ]
 );
 
@@ -1566,6 +1609,10 @@ export const ticketMessages = pgTable("ticket_messages", {
     .references(() => users.id),
   content: text("content").notNull(),
   attachments: jsonb("attachments").$type<string[]>().notNull().default([]),
+  /** Internal note: visible to staff only, never rendered to the customer. */
+  isInternal: boolean("is_internal").notNull().default(false),
+  /** Author role captured at write time (customer vs staff). */
+  authorRole: varchar("author_role", { length: 20 }),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -1573,6 +1620,43 @@ export const ticketMessages = pgTable("ticket_messages", {
   (table) => [
     index("idx_ticket_messages_sender_id").on(table.senderId),
     index("idx_ticket_messages_ticket_id").on(table.ticketId),
+    index("idx_ticket_messages_ticket_created").on(table.ticketId, table.createdAt),
+  ]
+);
+
+// ─── TICKET EVENTS (PER-TICKET HISTORY LEDGER) ──────────────────────────────
+// One append-only row per meaningful change: created, assigned, claimed,
+// released, status/priority/category/team change, reply, internal note,
+// SLA breach, re-open.
+//
+// `visibility` is decided at WRITE time, never at read time:
+//   public → the ticket owner may read it (created, status, reply, resolved…)
+//   staff  → internal only (reassignment, internal note, SLA sweep)
+// That is the single privacy decision for the whole feature, so a customer can
+// never infer an internal note or an agent's identity from the history.
+
+export const ticketEvents = pgTable("ticket_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ticketId: uuid("ticket_id")
+    .notNull()
+    .references(() => tickets.id, { onDelete: "cascade" }),
+  /** NULL for system events (SLA sweep, backfill). */
+  actorId: text("actor_id").references(() => users.id),
+  actorRole: varchar("actor_role", { length: 20 }),
+  /** created | assigned | claimed | released | status | priority | category |
+   *  team | reply | internal_note | sla_breached | reopened */
+  type: varchar("type", { length: 40 }).notNull(),
+  fromValue: text("from_value"),
+  toValue: text("to_value"),
+  note: text("note"),
+  /** public → visible to the ticket owner; staff → internal only. */
+  visibility: varchar("visibility", { length: 10 }).notNull().default("staff"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+},
+  (table) => [
+    index("idx_ticket_events_ticket_created").on(table.ticketId, table.createdAt),
+    index("idx_ticket_events_actor_created").on(table.actorId, table.createdAt),
+    index("idx_ticket_events_type_created").on(table.type, table.createdAt),
   ]
 );
 
@@ -2665,6 +2749,18 @@ export const ticketsRelations = relations(tickets, ({ one, many }) => ({
     references: [users.id],
   }),
   messages: many(ticketMessages),
+  events: many(ticketEvents),
+}));
+
+export const ticketEventsRelations = relations(ticketEvents, ({ one }) => ({
+  ticket: one(tickets, {
+    fields: [ticketEvents.ticketId],
+    references: [tickets.id],
+  }),
+  actor: one(users, {
+    fields: [ticketEvents.actorId],
+    references: [users.id],
+  }),
 }));
 
 export const ticketMessagesRelations = relations(ticketMessages, ({ one }) => ({
@@ -2758,6 +2854,18 @@ export const userRoles = pgTable(
 
 export const systemUsers = pgTable("system_users", {
   id: uuid("id").primaryKey().defaultRandom(),
+  /**
+   * The identity row this staff profile belongs to.
+   *
+   * `users` is the ONLY authentication subject (sessions are keyed to
+   * `users.id`), so a staff member is created as a pair: a `users` row that
+   * holds the username + password verifier + role, and this `system_users`
+   * row that holds the organizational profile, status and audit target.
+   * Every panel action (suspend / disable / reset password / delete) writes
+   * through to the linked `users` row so it takes effect at the next login.
+   * NULL only for legacy/seeded rows that never had a login.
+   */
+  userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
   phone: varchar("phone", { length: 15 }).notNull().unique(),
   email: varchar("email", { length: 255 }),
   firstName: varchar("first_name", { length: 100 }).notNull(),
@@ -2785,6 +2893,7 @@ export const systemUsers = pgTable("system_users", {
 },
   (table) => [
     index("idx_system_users_role_id").on(table.roleId),
+    uniqueIndex("idx_system_users_user_id_unique").on(table.userId),
   ]
 );
 

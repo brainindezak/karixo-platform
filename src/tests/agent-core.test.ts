@@ -110,10 +110,17 @@ async function runTests() {
   });
 
   // 4. Autonomous Operations
-  await test("Agent Operations: Executes background health check and logs action", async () => {
+  await test("Agent Operations: reports read-only counts honestly and fails closed when DB is unavailable", async () => {
     const res = await karixoAgent.runAutomatedOperations();
-    assert.equal(typeof res.checkedEscrows, "number");
-    assert.equal(typeof res.activeRequestsCount, "number");
+    assert.equal(typeof res.success, "boolean");
+    if (res.success) {
+      assert.equal(typeof res.checkedEscrows, "number");
+      assert.equal(typeof res.activeRequestsCount, "number");
+    } else {
+      assert.equal(res.checkedEscrows, null);
+      assert.equal(res.activeRequestsCount, null);
+    }
+    assert.equal("staleEscrowsCount" in res, false);
   });
 
   console.log("==================================================");

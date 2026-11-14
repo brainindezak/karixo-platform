@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
-import { Search, Sparkles } from "lucide-react";
+import { Search, Target } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
@@ -269,7 +269,7 @@ export default function OpportunitiesListPage() {
                       : "border-border bg-surface-muted text-text-muted hover:text-text"
                   }`}
                 >
-                  <Sparkles size={14} />
+                  <Target size={14} />
                   درخواست‌های متناسب با مهارت من
                 </button>
               </>

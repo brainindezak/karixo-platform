@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, desc, eq, gte, lte, sql, count, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lte, sql, count, inArray, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   specialistProfiles,
@@ -14,7 +14,10 @@ import {
 } from "@/db/schema";
 import { CATEGORIES, CATEGORY_BY_SLUG, ALL_SUBCATEGORIES, getSubcategorySpecialties } from "@/db/taxonomy";
 import { identityApprovedFilter } from "@/db/identity-status";
+import { DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { isIdentityApproved } from "@/core/trust/qualification";
+import { computeTrustScore } from "@/core/trust/marketplaceTrust";
+import { parseLimit, parsePage } from "../_lib/pagination";
 
 /**
  * Public specialist search — Customer Marketplace DB-FIRST.
@@ -60,13 +63,12 @@ export async function GET(req: NextRequest) {
   const maxExperience = parseNumber(url.searchParams.get("maxExperience"));
   const minPrice = parseNumber(url.searchParams.get("minPrice"));
   const maxPrice = parseNumber(url.searchParams.get("maxPrice"));
-  const verifiedParam = url.searchParams.get("verified"); // "true"/"false"/null
   const availableParam = url.searchParams.get("available");
   const deliveryMode = url.searchParams.get("delivery")?.trim() || "";
   const sortByRaw = url.searchParams.get("sortBy") as SortBy | null;
   const sortOrderRaw = url.searchParams.get("sortOrder") as "asc" | "desc" | null;
-  const page = Math.max(1, parseNumber(url.searchParams.get("page")) ?? 1);
-  const pageSize = Math.min(50, Math.max(1, parseNumber(url.searchParams.get("pageSize") || url.searchParams.get("limit")) ?? 12));
+  const page = parsePage(url.searchParams.get("page"));
+  const pageSize = parseLimit(url.searchParams.get("pageSize") || url.searchParams.get("limit"), 12);
 
   // Sorting validation — safe default, never raw SQL from client
   const sortBy: SortBy = ALLOWED_SORT_BY.includes(sortByRaw as any) ? (sortByRaw as SortBy) : "rating";
@@ -76,19 +78,14 @@ export async function GET(req: NextRequest) {
     sortOrder = "asc";
   }
 
-  const conditions: any[] = [];
+  const conditions: SQL[] = [...DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS];
 
   // Base: only active users
   conditions.push(eq(users.isActive, true));
 
-  // Public endpoint default: only verified + available, unless verified=false explicitly (admin view)
-  const publicOnly = verifiedParam !== "false";
-  if (publicOnly) {
-    conditions.push(identityApprovedFilter());
-    conditions.push(eq(specialistProfiles.isAvailable, true));
-  } else {
-    // When verified=false, admin wants all — still respect activeOnly
-  }
+  // Public marketplace searches must never reveal unapproved specialist profiles.
+  // Staff review queues use the separately authorized /api/admin/specialists API.
+  conditions.push(identityApprovedFilter());
 
   if (availableParam === "true") {
     conditions.push(eq(specialistProfiles.isAvailable, true));
@@ -245,7 +242,6 @@ export async function GET(req: NextRequest) {
     const rows = await db
       .select({
         id: specialistProfiles.id,
-        userId: specialistProfiles.userId,
         firstName: users.firstName,
         lastName: users.lastName,
         avatarUrl: users.avatarUrl,
@@ -277,13 +273,12 @@ export async function GET(req: NextRequest) {
 
     const items = rows.map((r) => ({
       id: r.id,
-      userId: r.userId,
       firstName: r.firstName ?? "",
       lastName: r.lastName ?? "",
       fullName: `${r.firstName ?? ""} ${r.lastName ?? ""}`.trim() || "متخصص",
       avatarUrl: r.avatarUrl,
       bio: r.bio ?? "",
-      rating: r.rating == null ? 0 : Number(r.rating),
+      rating: r.rating == null || r.totalReviews <= 0 ? null : Number(r.rating),
       totalReviews: r.totalReviews,
       completedJobs: r.completedJobs,
       skills: (r.skills as string[]) ?? [],
@@ -296,7 +291,6 @@ export async function GET(req: NextRequest) {
       cityName: r.cityName ?? "",
       citySlug: r.cityId ?? "",
       isVerified: isIdentityApproved(r.verificationStatus),
-      verificationStatus: r.verificationStatus,
       isAvailable: r.isAvailable,
       isActive: r.userIsActive && r.isAvailable,
       experienceYears: r.experienceYears,
@@ -304,7 +298,7 @@ export async function GET(req: NextRequest) {
       basePrice: r.minProjectPrice != null ? Number(r.minProjectPrice) : 0,
       minProjectPrice: r.minProjectPrice != null ? Number(r.minProjectPrice) : null,
       hourlyRate: r.hourlyRate != null ? Number(r.hourlyRate) : null,
-      trustScore: r.trustScore ?? 0,
+      trustScore: r.trustScore ?? computeTrustScore(r.rating, r.completedJobs, r.totalReviews),
     }));
 
     return NextResponse.json({

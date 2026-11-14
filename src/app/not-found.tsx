@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowLeft, Home, Layers, Search, Sparkles } from "lucide-react";
+import { ArrowLeft, Home, Layers, Search, MapPinOff } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
 // 404 must NEVER be indexed: an indexed 404 wastes crawl budget and creates
@@ -25,7 +25,7 @@ export default function NotFound() {
 
       <div className="relative z-10 text-center max-w-lg w-full bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 sm:p-12 shadow-2xl backdrop-blur-xl">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-bold text-blue-400 mb-6">
-          <Sparkles size={14} />
+          <MapPinOff size={14} />
           <span>خطای آدرس ۴۰۴</span>
         </div>
 

@@ -2,13 +2,12 @@
 // Verifies the DB-first search cutover:
 //   - the static specialist registry (src/db/specialists.ts) is retired and
 //     no runtime route imports it anymore
-//   - seed parity: the curated specialists now live in PostgreSQL via
-//     specialist-seed-data.ts + seed-db.ts (same 16 records, 15 approved +
-//     1 intentionally-unverified)
+//   - development demo seed records remain excluded from public search,
+//     sitemap and profile metadata even when seeded in local databases
 //   - a newly registered + approved specialist appears in global search AND
 //     the sitemap without any code change (acceptance criterion)
-//   - unverified / inactive / unavailable specialists NEVER appear in public
-//     surfaces (search + sitemap) but profile metadata still resolves by id
+//   - unverified / inactive / unavailable and reserved demo specialists NEVER
+//     appear in public surfaces (search + sitemap + profile metadata)
 //   - Persian-robust matching works against the DB (ZWNJ / letterforms /
 //     digits via buildPersianLikePattern — even where the old in-memory
 //     matchesQuery missed it)
@@ -160,7 +159,7 @@ async function main() {
         curated.profiles.every((p) => p.isAvailable === true)
     );
     check(
-      "seed parity: verified records map to approved (public), unverified to pending (hidden)",
+      "seed parity: curated fixtures include both approved and pending states",
       curated.profiles.some((p) => p.id === "spc_001" && p.verificationStatus === "approved") &&
         curated.profiles.some((p) => p.id === "spc_016" && p.verificationStatus === "pending")
     );
@@ -200,16 +199,12 @@ async function main() {
 
     const allPublic = await searchSpecialistsDb({});
     const allIds = new Set(allPublic.map((s) => s.id));
-    check("curated approved specialists visible to DB search", allIds.has("spc_001") && allIds.has("spc_002"), allIds.size);
+    check("approved curated demo specialists are excluded from DB search", !allIds.has("spc_001") && !allIds.has("spc_002"), allIds.size);
     check("intentionally-unverified specialist never visible to DB search", !allIds.has("spc_016"));
-    check("DB search rows carry fullName + skills + city for UI", (() => {
-      const s = allPublic.find((x) => x.id === "spc_001");
-      return !!s && s.fullName.includes("حسین") && s.skills.length >= 1;
-    })());
 
     const sitemapRows = await getSitemapSpecialists();
     const sitemapIds = new Set(sitemapRows.map((s) => s.id));
-    check("sitemap includes curated approved specialists", sitemapIds.has("spc_001"));
+    check("sitemap excludes approved curated demo specialists", !sitemapIds.has("spc_001"));
     check("sitemap excludes the unverified specialist", !sitemapIds.has("spc_016"));
     check("sitemap rows expose lastModified timestamps", sitemapRows.every((s) => s.updatedAt instanceof Date));
 
@@ -329,10 +324,9 @@ async function main() {
     const hiddenApiHits = (hiddenApiBody?.data?.results ?? []).filter((r: { type: string }) => r.type === "specialist");
     check("hidden specialists never surface via the search API", hiddenApiHits.length === 0, hiddenApiHits);
 
-    // Profile metadata for a non-public row still resolves by id (URL parity
-    // with the old getSpecialistById — the page exists, it's just not indexed).
+    // Public metadata lookup is now gated by the same eligibility predicate.
     const hiddenMeta = await getSpecialistByIdDb(hiddenPendingId);
-    check("getSpecialistByIdDb resolves any row by id (page URL parity)", hiddenMeta?.id === hiddenPendingId);
+    check("getSpecialistByIdDb excludes non-public rows", hiddenMeta === null);
 
     // ── 6. Bounds ──────────────────────────────────────────────────────────
     const bounded = await searchSpecialistsDb({ limit: 3 });
@@ -350,12 +344,13 @@ async function main() {
       "agent parseAndSearch returns DB specialists after registry removal",
       Array.isArray(agentRes.specialists) &&
         agentRes.specialists.length >= 1 &&
-        agentRes.specialists.some((s: { id: string }) => s.id === freshId || s.id === "spc_001"),
+        agentRes.specialists.some((s: { id: string }) => s.id === freshId) &&
+        agentRes.specialists.every((s: { id: string }) => s.id !== "spc_001"),
       agentRes.specialists?.map((s: { id: string }) => s.id)
     );
 
     // ── 8. Public conditions export sanity (used by service) ───────────────
-    check("PUBLIC_SPECIALIST_CONDITIONS exported and non-empty", PUBLIC_SPECIALIST_CONDITIONS.length === 3);
+    check("PUBLIC_SPECIALIST_CONDITIONS include active, verified, available and demo exclusions", PUBLIC_SPECIALIST_CONDITIONS.length >= 5);
 
     // cleanup
     await deleteSpecialist(freshId);

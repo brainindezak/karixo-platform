@@ -45,15 +45,13 @@ const tests: TestCase[] = [
     },
   },
   {
-    name: "Payment provider timeout → normalized error result",
+    name: "Payment create timeout is normalized and never retried automatically",
     test: async () => {
       const mock = paymentGatewayService.mockProvider;
       if (!mock) return false;
       mock.timeoutNextCreate = true;
-      // The create retry loop runs once; with the hook true the first call
-      // throws (timeout), the retry succeeds — proving graceful handling.
       const result = await paymentGatewayService.createPayment({ amount: 1000, requestId: "req_x" });
-      return result.success === true && result.errorCode === "none";
+      return result.success === false && result.errorCode === "provider_timeout" && (mock as { timeoutNextCreate: boolean }).timeoutNextCreate === false;
     },
   },
   {

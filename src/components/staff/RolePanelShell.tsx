@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AlertTriangle, RefreshCcw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -12,6 +12,8 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { KpiCard, type KpiTone } from "@/components/staff/KpiCard";
 import { StaffNotificationBell } from "@/components/staff/StaffNotificationBell";
 import { formatJalaliLong } from "@/core/utils/jalali";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { loginPathForRole } from "@/core/auth/entries";
 
 export interface PanelNavItem {
   href: string;
@@ -61,6 +63,8 @@ export function RolePanelShell({
   accent = "blue",
 }: RolePanelShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
+  const { logout } = useCurrentUser();
   const [kpis, setKpis] = useState<Kpi[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -119,9 +123,18 @@ export function RolePanelShell({
             <Link href="/">
               <Button variant="ghost" size="sm">سایت</Button>
             </Link>
-            <Link href="/login">
-              <Button variant="ghost" size="sm">خروج</Button>
-            </Link>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                // Revoke the HttpOnly session, clear the UI mirror, and return
+                // to THIS role's organizational entry — never the public login.
+                logout();
+                router.push(loginPathForRole(roleKey) as never);
+              }}
+            >
+              خروج
+            </Button>
           </div>
         </div>
       </header>

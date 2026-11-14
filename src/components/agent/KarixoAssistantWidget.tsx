@@ -8,7 +8,7 @@ import {
   X,
   Send,
   ArrowLeft,
-  Sparkles,
+  Headphones,
   ShieldCheck,
   Minimize2,
   Maximize2,
@@ -269,7 +269,7 @@ export function KarixoAssistantWidget() {
                     <span>پشتیبان هوشمند کاریکسو</span>
                   </h4>
                   <p className="text-[11px] text-zinc-400 font-medium flex items-center gap-1">
-                    <Sparkles size={11} className="text-cyan-400" />
+                    <Headphones size={11} className="text-cyan-400" />
                     <span>پاسخگویی زنده ۲۴ ساعته</span>
                   </p>
                 </div>

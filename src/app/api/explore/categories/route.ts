@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { count, eq, inArray } from "drizzle-orm";
+import { and, count, inArray, notInArray } from "drizzle-orm";
 import { db } from "@/db";
 import { categories, requests } from "@/db/schema";
+import { DEVELOPMENT_ONLY_REQUEST_IDS, DEVELOPMENT_ONLY_USER_IDS } from "@/core/dev/testData";
 
 // ─── KARIXO EXPLORE CATEGORIES (PUBLIC) ────────────────────────────────────
 // Categories with live open-request counts for marketplace browsing.
@@ -17,7 +18,11 @@ export async function GET() {
   const countRows = await db
     .select({ categoryId: requests.categoryId, value: count() })
     .from(requests)
-    .where(inArray(requests.status, [...OPEN_STATUSES]))
+    .where(and(
+      inArray(requests.status, [...OPEN_STATUSES]),
+      notInArray(requests.id, [...DEVELOPMENT_ONLY_REQUEST_IDS]),
+      notInArray(requests.userId, [...DEVELOPMENT_ONLY_USER_IDS])
+    ))
     .groupBy(requests.categoryId);
   const countByCategory = new Map(countRows.map((r) => [r.categoryId, Number(r.value)]));
 

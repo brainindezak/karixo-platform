@@ -7,14 +7,14 @@ const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 export const metadata: Metadata = {
   title: "کاریکسو | بازار آنلاین خدمات و ارتباط با متخصصین در ایران",
   description:
-    "کاریکسو بازار آنلاین خدمات در ایران — سفارش خدمات ساختمانی، تاسیسات، نظافت، خودرو، دیجیتال، زیبایی، آموزش و حقوقی با قرارداد شفاف، پرداخت قابل پیگیری و متخصصان احراز هویت شده در ۳۱ استان کشور.",
+    "کاریکسو بازار آنلاین خدمات — جستجوی خدمات تخصصی، بررسی پروفایل‌های احراز هویت‌شده و پیگیری شفاف وضعیت معامله.",
   alternates: {
     canonical: `${baseUrl}/`,
   },
   openGraph: {
     title: "کاریکسو | بازار آنلاین خدمات و ارتباط با متخصصین در ایران",
     description:
-      "سفارش آنلاین انواع خدمات تخصصی با پرداخت محافظت‌شده، پیگیری شفاف معامله و متخصصین تایید شده در سراسر ایران",
+      "جستجوی خدمات تخصصی، بررسی پروفایل‌های احراز هویت‌شده و پیگیری شفاف وضعیت معامله",
     url: `${baseUrl}/`,
     type: "website",
     siteName: "کاریکسو",
@@ -31,7 +31,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "کاریکسو | هر کاری، متخصص خودش را دارد",
-    description: "بازار آنلاین خدمات با پرداخت محافظت‌شده و قرارداد شفاف — کاریکسو",
+    description: "بازار آنلاین خدمات با اطلاعات شفاف و متخصصان احراز هویت‌شده — کاریکسو",
     images: ["/brand/logo/icon-512x512.png"],
   },
 };
@@ -53,7 +53,7 @@ const categoriesJsonLd = {
   "@context": "https://schema.org",
   "@type": "ItemList",
   name: "دسته‌بندی‌های خدمات کاریکسو",
-  description: `لیست ${CATEGORIES.length.toLocaleString("fa-IR")} دسته‌بندی جامع خدمات فعال در سراسر ایران`,
+  description: `دسته‌بندی‌های خدمات کاریکسو (${CATEGORIES.length.toLocaleString("fa-IR")} حوزه در فهرست خدمات)`,
   itemListElement: CATEGORIES.map((cat, index) => ({
     "@type": "ListItem",
     position: index + 1,
@@ -63,6 +63,13 @@ const categoriesJsonLd = {
 };
 
 export default function HomePage() {
+  const featuredCategories = CATEGORIES.slice(0, 8).map((category) => ({
+    slug: category.slug,
+    name: category.name,
+    icon: category.icon,
+    subcategoryCount: category.subcategories.length,
+  }));
+
   return (
     <>
       <script
@@ -73,7 +80,7 @@ export default function HomePage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(categoriesJsonLd) }}
       />
-      <HomeClient />
+      <HomeClient featuredCategories={featuredCategories} />
     </>
   );
 }

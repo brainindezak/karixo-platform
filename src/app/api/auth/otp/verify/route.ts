@@ -17,6 +17,16 @@ import {
   resolveAuthRedirectPath,
   resolveSpecialistOnboardingComplete,
 } from "../../../_lib/auth-redirect";
+import {
+  AUTH_ENTRIES,
+  PUBLIC_ENTRY_PATH,
+  entryAllowsRole,
+  isAuthEntryKey,
+  isPasswordEntry,
+  isStaffEntry,
+  loginPathForRole,
+  type AuthEntryKey,
+} from "@/core/auth/entries";
 
 const DEV_USERS: Record<string, { id: string; phone: string; firstName: string; lastName: string; role: string }> =
   Object.fromEntries(
@@ -40,6 +50,7 @@ export async function POST(req: NextRequest) {
       phone: string;
       code: string;
       totp?: string;
+      entry?: string;
       register?: boolean;
       firstName?: string;
       lastName?: string;
@@ -48,6 +59,48 @@ export async function POST(req: NextRequest) {
       termsVersion?: string;
       next?: string | null;
     };
+
+    // ── Which login screen is this? ────────────────────────────────────────
+    // Every login screen is a separate entry with its own audience. The entry
+    // is decided by the SERVER from an explicit key — never inferred from the
+    // phone, the client role or localStorage. Missing → public entry.
+    const rawEntry = (body as { entry?: unknown }).entry;
+    if (rawEntry !== undefined && rawEntry !== null && !isAuthEntryKey(rawEntry)) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "ورودی ورود معتبر نیست" },
+        { status: 400 }
+      );
+    }
+    const entry: AuthEntryKey = isAuthEntryKey(rawEntry) ? rawEntry : "public";
+
+    // ── Credential separation ──────────────────────────────────────────────
+    // Organizational entries authenticate with username + password only. A
+    // phone code is refused here — BEFORE the challenge is touched — so an SMS
+    // can never be turned into a staff session, even by a direct API call.
+    if (isPasswordEntry(entry)) {
+      return NextResponse.json(
+        {
+          error: "PASSWORD_LOGIN_REQUIRED",
+          message: "ورود کارکنان فقط با نام کاربری و رمز عبور سازمانی انجام می‌شود",
+          loginPath: AUTH_ENTRIES[entry].path,
+        },
+        { status: 403 }
+      );
+    }
+
+    // Accounts are only ever created through the public entry. Rejected before
+    // the challenge is touched, so a staff entry can never mint an identity and
+    // never consumes a legitimate OTP.
+    if (isStaffEntry(entry) && (body as { register?: boolean }).register === true) {
+      return NextResponse.json(
+        {
+          error: "WRONG_ENTRY",
+          message: "این ورودی مخصوص کارکنان است و امکان ثبت‌نام ندارد",
+          loginPath: PUBLIC_ENTRY_PATH,
+        },
+        { status: 403 }
+      );
+    }
 
     if (!phone || !code) {
       return NextResponse.json(
@@ -268,6 +321,32 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(INVALID_OTP, { status: 400 });
     }
 
+    // ── Entry / role separation ────────────────────────────────────────────
+    // Runs AFTER the OTP has been verified, so it can never be used to probe
+    // which phone numbers belong to staff. A staff account may only obtain a
+    // session from a staff entry, and a client/specialist only from the public
+    // entry. The response carries the correct login path so the UI can move
+    // the (already phone-verified) person to the right screen.
+    if (!entryAllowsRole(entry, user.role)) {
+      await logActivity({
+        userId: user.id,
+        action: "login_wrong_entry",
+        entityType: "auth",
+        metadata: { phone: cleanedPhone, entry, role: user.role },
+      });
+
+      return NextResponse.json(
+        {
+          error: "WRONG_ENTRY",
+          message: isStaffEntry(entry)
+            ? "این حساب کاربری عادی است؛ لطفاً از صفحه ورود عمومی وارد شوید"
+            : "این حساب از نوع کارکنان است؛ لطفاً از ورودی اختصاصی نقش خود وارد شوید",
+          loginPath: loginPathForRole(user.role),
+        },
+        { status: 403 }
+      );
+    }
+
     if (user.role === "specialist") {
       await createSpecialistProfileForUser(user.id);
     }
@@ -281,6 +360,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: "TOTP_REQUIRED",
+          reason: totpGate.reason,
           message:
             totpGate.reason === "totp_enrollment_required"
               ? "برای ورود به حساب کارمندی ابتدا احراز دومرحله‌ای (TOTP) را فعال کنید"

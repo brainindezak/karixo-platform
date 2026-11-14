@@ -10,18 +10,18 @@ import {
   ShieldCheck,
   Briefcase,
   Layers,
-  Sparkles,
   CheckCircle2,
   Coins,
 } from "lucide-react";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, notInArray, sql } from "drizzle-orm";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/Badge";
 import { db } from "@/db";
-import { requests, cities, specialistProfiles, users } from "@/db/schema";
-import { CATEGORIES, getSubcategorySpecialties } from "@/db/taxonomy";
-import { identityApprovedFilter } from "@/db/identity-status";
+import { requests, cities, specialistProfiles, specialistServices, users, reviews } from "@/db/schema";
+import { CATEGORIES, getSubcategorySpecialties, serviceIdsForCategorySlug } from "@/db/taxonomy";
+import { DEVELOPMENT_ONLY_REQUEST_IDS, DEVELOPMENT_ONLY_USER_IDS } from "@/core/dev/testData";
+import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { formatRelativeTime, formatToman } from "@/core/utils/jalali";
 
 const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
@@ -42,7 +42,7 @@ export async function generateMetadata({
   const allSpecialties = category.subcategories.flatMap((s) => getSubcategorySpecialties(s));
   const sampleSpecialties = allSpecialties.slice(0, 6).map((s) => s.name).join("، ");
   const title = `خدمات ${category.name} | سفارش آنلاین با پرداخت محافظت‌شده کاریکسو`;
-  const description = `لیست کامل خدمات ${category.name} در کاریکسو شامل ${sampleSpecialties} و ${allSpecialties.length} خدمت تخصصی دیگر با قرارداد شفاف، پرداخت قابل پیگیری و متخصصین تایید شده در سراسر کشور.`;
+  const description = `لیست کامل خدمات ${category.name} در کاریکسو شامل ${sampleSpecialties} و ${allSpecialties.length} خدمت تخصصی دیگر با قرارداد شفاف، پرداخت قابل پیگیری و پروفایل‌های احراز هویت‌شده.`;
   const url = `${baseUrl}/services/${category.slug}`;
 
   return {
@@ -99,7 +99,8 @@ export default async function ServiceCategoryPage({
     id: string;
     firstName: string | null;
     lastName: string | null;
-    rating: string;
+    rating: number | null;
+    totalReviews: number;
     completedJobs: number;
     skills: string[];
   }> = [];
@@ -121,31 +122,63 @@ export default async function ServiceCategoryPage({
       .where(
         and(
           eq(requests.categoryId, slug),
-          inArray(requests.status, ["waiting_for_offers", "offers_received"])
+          inArray(requests.status, ["waiting_for_offers", "offers_received"]),
+          notInArray(requests.id, [...DEVELOPMENT_ONLY_REQUEST_IDS]),
+          notInArray(requests.userId, [...DEVELOPMENT_ONLY_USER_IDS])
         )
       )
       .orderBy(desc(requests.createdAt))
       .limit(6);
 
-    relatedSpecialistRows = await db
-      .select({
-        id: specialistProfiles.id,
-        firstName: users.firstName,
-        lastName: users.lastName,
-        rating: specialistProfiles.rating,
-        completedJobs: specialistProfiles.completedJobs,
-        skills: specialistProfiles.skills,
-      })
-      .from(specialistProfiles)
-      .innerJoin(users, eq(specialistProfiles.userId, users.id))
-      .where(
-        and(
-          identityApprovedFilter(),
-          eq(specialistProfiles.isAvailable, true)
+    const categoryServiceIds = serviceIdsForCategorySlug(slug);
+    if (categoryServiceIds.length > 0) {
+      const categorySpecialistConditions = [
+        ...PUBLIC_SPECIALIST_CONDITIONS,
+        exists(
+          db.select({ id: specialistServices.id })
+            .from(specialistServices)
+            .where(and(
+              eq(specialistServices.specialistId, specialistProfiles.id),
+              eq(specialistServices.isActive, true),
+              inArray(specialistServices.serviceId, categoryServiceIds)
+            ))
+        ),
+      ];
+
+      relatedSpecialistRows = await db
+        .select({
+          id: specialistProfiles.id,
+          firstName: users.firstName,
+          lastName: users.lastName,
+          rating: sql<number | null>`(
+            select avg(${reviews.rating})
+            from ${reviews}
+            where ${reviews.specialistId} = ${specialistProfiles.id}
+              and ${reviews.isReported} = false
+          )`.mapWith((value) => value == null ? null : Number(value)),
+          totalReviews: sql<number>`(
+            select count(*)
+            from ${reviews}
+            where ${reviews.specialistId} = ${specialistProfiles.id}
+              and ${reviews.isReported} = false
+          )`.mapWith(Number),
+          completedJobs: specialistProfiles.completedJobs,
+          skills: specialistProfiles.skills,
+        })
+        .from(specialistProfiles)
+        .innerJoin(users, eq(specialistProfiles.userId, users.id))
+        .where(and(...categorySpecialistConditions))
+        .orderBy(
+          sql`coalesce((
+            select avg(${reviews.rating})
+            from ${reviews}
+            where ${reviews.specialistId} = ${specialistProfiles.id}
+              and ${reviews.isReported} = false
+          ), 0) desc`,
+          desc(specialistProfiles.completedJobs)
         )
-      )
-      .orderBy(desc(specialistProfiles.rating))
-      .limit(4);
+        .limit(4);
+    }
   } catch {
     // Build fallback when DB is not ready
   }
@@ -389,7 +422,7 @@ export default async function ServiceCategoryPage({
         {relatedSpecialistRows.length > 0 && (
           <section className="space-y-4 pt-6 border-t border-zinc-800/80">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-white">متخصصان برتر {category.name}</h2>
+              <h2 className="text-lg font-bold text-white">متخصصان فعال {category.name}</h2>
               <Link href={`/specialists?category=${category.slug}`} className="text-xs font-bold text-blue-400 hover:underline">
                 مشاهده همه متخصصین ←
               </Link>
@@ -408,8 +441,14 @@ export default async function ServiceCategoryPage({
                     <div className="min-w-0">
                       <div className="font-bold text-xs text-white truncate">{sp.firstName} {sp.lastName}</div>
                       <div className="flex items-center gap-1 text-[11px] text-amber-400">
-                        <Star size={11} className="fill-amber-400" />
-                        <span>{(Number(sp.rating) || 4.8).toLocaleString("fa-IR", { maximumFractionDigits: 1 })}</span>
+                        {sp.totalReviews > 0 && sp.rating !== null ? (
+                          <>
+                            <Star size={11} className="fill-amber-400" />
+                            <span>{sp.rating.toLocaleString("fa-IR", { maximumFractionDigits: 1 })} ({sp.totalReviews.toLocaleString("fa-IR")} نظر)</span>
+                          </>
+                        ) : (
+                          <span className="text-zinc-400">هنوز نظری ثبت نشده</span>
+                        )}
                       </div>
                     </div>
                   </div>

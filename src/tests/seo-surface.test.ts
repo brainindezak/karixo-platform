@@ -147,12 +147,15 @@ function exists(rel: string): boolean {
 // ─── 4. PRIVATE LAYOUTS ALL NOINDEX ────────────────────────────────────────
 {
   const privateLayouts = [
-    "src/app/admin/layout.tsx",
+    // Panel layouts live in a route group so each area's LOGIN screen can sit
+    // outside the guard at /admin/login, /finance/login, … (URLs unchanged).
+    "src/app/admin/(panel)/layout.tsx",
     "src/app/client/layout.tsx",
     "src/app/specialist/layout.tsx",
-    "src/app/finance/layout.tsx",
-    "src/app/moderator/layout.tsx",
-    "src/app/super-admin/layout.tsx",
+    "src/app/finance/(panel)/layout.tsx",
+    "src/app/moderator/(panel)/layout.tsx",
+    "src/app/super-admin/(panel)/layout.tsx",
+    "src/app/support/desk/(panel)/layout.tsx",
     "src/app/support/layout.tsx",
     "src/app/chat/layout.tsx",
     "src/app/payment-gateway/layout.tsx",
@@ -162,6 +165,12 @@ function exists(rel: string): boolean {
     "src/app/login/layout.tsx",
     "src/app/register/layout.tsx",
     "src/app/search/layout.tsx",
+    // Organizational login entries — one per staff audience.
+    "src/app/admin/login/layout.tsx",
+    "src/app/super-admin/login/layout.tsx",
+    "src/app/moderator/login/layout.tsx",
+    "src/app/finance/login/layout.tsx",
+    "src/app/support/desk/login/layout.tsx",
   ];
   for (const rel of privateLayouts) {
     if (!exists(rel)) {
@@ -376,12 +385,12 @@ function exists(rel: string): boolean {
 // be silently indexable for an auth-only route)
 {
   const guardedLayouts = [
-    "src/app/admin/layout.tsx",
+    "src/app/admin/(panel)/layout.tsx",
     "src/app/client/layout.tsx",
     "src/app/specialist/layout.tsx",
-    "src/app/finance/layout.tsx",
-    "src/app/moderator/layout.tsx",
-    "src/app/super-admin/layout.tsx",
+    "src/app/finance/(panel)/layout.tsx",
+    "src/app/moderator/(panel)/layout.tsx",
+    "src/app/super-admin/(panel)/layout.tsx",
     "src/app/support/layout.tsx",
     "src/app/chat/layout.tsx",
     "src/app/payment-gateway/layout.tsx",
@@ -415,8 +424,12 @@ function exists(rel: string): boolean {
     /isSpecialistIndexable[\s\S]{0,500}isDevTestSpecialist/.test(search)
   );
   check(
-    "getSitemapSpecialists excludes dev test accounts at SQL level",
-    /getSitemapSpecialists[\s\S]{0,2500}not like[\s\S]{0,300}DEV_TEST_SPECIALIST_ID_PREFIX/.test(search)
+    "public specialist queries share exact-ID and suffix-based demo exclusions",
+    /DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS[\s\S]{0,500}notInArray[\s\S]{0,250}!~/.test(search)
+  );
+  check(
+    "sitemap uses the shared public specialist conditions before its limit",
+    /getSitemapSpecialists[\s\S]{0,1800}PUBLIC_SPECIALIST_CONDITIONS[\s\S]{0,500}limit\(limit\)/.test(search)
   );
   check(
     "DEV_TEST_SPECIALIST_ID_PREFIX exported for consumers",
@@ -430,24 +443,12 @@ function exists(rel: string): boolean {
   // pages don't list a placeholder-named "متخصص تاییدشده - تست" in their
   // ItemList JSON-LD.
   check(
-    "serviceSeo declares a NO_DEV_TEST_ACCOUNTS predicate",
-    /const NO_DEV_TEST_ACCOUNTS\s*=\s*sql/.test(serviceSeo)
+    "serviceSeo PUBLIC_AND includes shared development-only exclusions",
+    /const PUBLIC_AND = and\([\s\S]{0,500}DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS/.test(serviceSeo)
   );
   check(
-    "serviceSeo fetchServiceSpecialists applies NO_DEV_TEST_ACCOUNTS",
-    /fetchServiceSpecialists[\s\S]{0,1500}NO_DEV_TEST_ACCOUNTS/.test(serviceSeo)
-  );
-  check(
-    "serviceSeo fetchServiceLocationSupply applies NO_DEV_TEST_ACCOUNTS",
-    /fetchServiceLocationSupply[\s\S]{0,1500}NO_DEV_TEST_ACCOUNTS/.test(serviceSeo)
-  );
-  check(
-    "serviceSeo fetchServiceCitySupply applies NO_DEV_TEST_ACCOUNTS",
-    /fetchServiceCitySupply[\s\S]{0,1500}NO_DEV_TEST_ACCOUNTS/.test(serviceSeo)
-  );
-  check(
-    "serviceSeo getIndexableServiceMatrix applies NO_DEV_TEST_ACCOUNTS",
-    /getIndexableServiceMatrix[\s\S]{0,2000}NO_DEV_TEST_ACCOUNTS/.test(serviceSeo)
+    "serviceSeo public service queries use the shared eligibility predicate",
+    (serviceSeo.match(/PUBLIC_AND/g) ?? []).length >= 5
   );
 }
 

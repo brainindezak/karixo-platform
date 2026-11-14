@@ -1,67 +1,42 @@
-"use client";
+import { FileCheck2, ListChecks, WalletCards } from "lucide-react";
 
-import React from "react";
-import { CountUp } from "@/components/landing/CountUp";
-import { ShieldCheck, Users, CheckCircle, Sparkles } from "lucide-react";
+const trustPrinciples = [
+  {
+    icon: FileCheck2,
+    title: "هویت و صلاحیت جداگانه",
+    description: "تأیید هویت به‌تنهایی مجوز انجام هر خدمت نیست؛ صلاحیت هر خدمت جداگانه بررسی می‌شود.",
+  },
+  {
+    icon: ListChecks,
+    title: "فهرست متخصصان با شرط دسترسی",
+    description: "فهرست عمومی بر اساس حساب فعال، هویت تأییدشده و وضعیت در دسترس ساخته می‌شود.",
+  },
+  {
+    icon: WalletCards,
+    title: "جزئیات مالی قابل پیگیری",
+    description: "وضعیت معامله و پرداخت را از مسیرهای ثبت‌شده دنبال کنید؛ کاریکسو مالک وجوه مشتری نیست.",
+  },
+] as const;
 
+/** Static product behavior; intentionally contains no invented counters or reviews. */
 export function TrustStatsBento() {
   return (
-    <section className="py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-zinc-800/80">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-        {[
-          {
-            icon: Users,
-            num: 1250,
-            suffix: "+",
-            label: "کاربر و کارفرمای فعال",
-            sub: "رشد مداوم جامعه کاریکسو",
-          },
-          {
-            icon: ShieldCheck,
-            num: 340,
-            suffix: "+",
-            label: "متخصص تایید هویت شده",
-            sub: "پایش مدارک و صلاحیت حرفه‌ای",
-          },
-          {
-            icon: CheckCircle,
-            num: 2140,
-            suffix: "+",
-            label: "پروژه موفق و تسویه شده",
-            sub: "پرداخت ثبت‌شده و قابل پیگیری",
-          },
-          {
-            icon: Sparkles,
-            num: 96,
-            suffix: "٪",
-            label: "رضایت ثبت‌شده مشتریان",
-            sub: "فرآیند بازگشت وجه و داوری طبق سیاست",
-            useCommas: false,
-          },
-        ].map((item, idx) => (
-          <div
-            key={idx}
-            className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 text-center card-lift group hover:border-blue-500/40 transition-all"
-          >
-            <div className="w-10 h-10 mx-auto mb-4 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-              <item.icon size={20} />
-            </div>
-
-            <div className="text-3xl sm:text-4xl font-black text-white tracking-tight mb-1">
-              <CountUp end={item.num} suffix={item.suffix} useCommas={item.useCommas ?? true} />
-            </div>
-
-            <div className="text-sm font-bold text-zinc-200 mt-1">
-              {item.label}
-            </div>
-
-            <div className="text-xs text-zinc-400 mt-1">
-              {item.sub}
-            </div>
-          </div>
+    <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8" aria-labelledby="trust-principles-heading">
+      <div className="mb-8 max-w-2xl">
+        <p className="text-xs font-bold uppercase tracking-wider text-blue-300">شفافیت و اعتماد</p>
+        <h2 id="trust-principles-heading" className="mt-2 text-2xl font-black text-white sm:text-3xl">
+          تصمیم‌گیری بر اساس اطلاعات قابل بررسی
+        </h2>
+      </div>
+      <div className="grid gap-4 md:grid-cols-3">
+        {trustPrinciples.map(({ icon: Icon, title, description }) => (
+          <article key={title} className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
+            <Icon size={20} className="text-blue-300" aria-hidden="true" />
+            <h3 className="mt-4 text-sm font-bold text-white">{title}</h3>
+            <p className="mt-2 text-xs leading-6 text-zinc-400">{description}</p>
+          </article>
         ))}
       </div>
     </section>
   );
 }
-export default TrustStatsBento;

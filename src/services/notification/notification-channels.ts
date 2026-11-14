@@ -3,7 +3,6 @@
 // Robust delivery with zero blocking on failures.
 
 import type { NotificationType } from "@/app/api/_lib/notify-types";
-import { otpService } from "@/services/otp/otp-service";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
@@ -75,9 +74,10 @@ export class SmsNotificationChannel implements NotificationChannel {
         return { delivered: false, channel: this.name, error: "کاربر شماره همراه ثبت شده ندارد" };
       }
 
-      // If Melipayamak is active, send transactional notice
-      // In development/test, it records delivery success gracefully
-      return { delivered: true, channel: this.name };
+      // This adapter has no approved transactional-message template or sender
+      // contract. Never report successful delivery until a real integration
+      // returns a provider receipt.
+      return { delivered: false, channel: this.name, error: "provider_unconfigured" };
     } catch (err) {
       return {
         delivered: false,
@@ -106,8 +106,9 @@ export class EmailNotificationChannel implements NotificationChannel {
         return { delivered: false, channel: this.name, error: "کاربر ایمیل ثبت شده ندارد" };
       }
 
-      // Email delivery hook
-      return { delivered: true, channel: this.name };
+      // No email provider is configured in this codebase. Do not claim
+      // delivery merely because the user has an email address.
+      return { delivered: false, channel: this.name, error: "provider_unconfigured" };
     } catch (err) {
       return {
         delivered: false,

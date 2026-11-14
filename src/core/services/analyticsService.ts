@@ -31,22 +31,9 @@ class AnalyticsService {
 
     this.listeners.forEach((cb) => cb(event));
 
-    // In production, send to analytics endpoint
-    if (process.env.NODE_ENV === "production") {
-      this.flush([event]);
-    }
-  }
-
-  private async flush(events: AnalyticsEvent[]) {
-    try {
-      await fetch("/api/analytics", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ events }),
-      });
-    } catch {
-      // Fail silently
-    }
+    // Events are process-local diagnostics only. The production admin
+    // dashboard derives analytics from persisted business tables; there is no
+    // unauthenticated /api/analytics ingestion endpoint or external event sink.
   }
 
   subscribe(callback: AnalyticsCallback): () => void {

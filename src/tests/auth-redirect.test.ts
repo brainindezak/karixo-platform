@@ -18,7 +18,7 @@ import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { resolvePostAuthDestination, canRoleAccessPath, homeForRole } from "@/core/auth/destination";
 import { resolveAuthRedirectPath } from "@/app/api/_lib/auth-redirect";
-import { getSessionToken } from "@/app/api/_lib/session-manager";
+import { createSession, getSessionToken } from "@/app/api/_lib/session-manager";
 import { authHeaders, getStoredToken } from "@/components/auth/session";
 import { TEST_USERS, E2E_OTP as DEV_OTP } from "../../e2e/helpers/dev-login";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
@@ -119,25 +119,23 @@ async function main() {
     check("getStoredToken() never exposes a token", getStoredToken() === null);
 
     // ── 3. OTP verify returns authoritative redirectPath + role homes ───────
+    // Each role authenticates through ITS OWN entry (see `@/core/auth/entries`);
+    // the public entry accepts client + specialist only.
+    // The PUBLIC entry keeps phone + OTP for the public audience only.
     const rolesCases = [
-      { role: "client", expected: "/client/dashboard" },
-      { role: "specialist", expected: "/specialist/dashboard" },
-      { role: "support_agent", expected: "/support/desk" },
-      { role: "super_admin", expected: "/super-admin" },
+      { role: "client", expected: "/client/dashboard", entry: "public" },
+      { role: "specialist", expected: "/specialist/dashboard", entry: "public" },
     ];
 
     for (const tc of rolesCases) {
-      const phone = tc.role === "client" ? TEST_USERS.client.phone
-        : tc.role === "specialist" ? TEST_USERS.specialist.phone
-        : tc.role === "support_agent" ? TEST_USERS.support.phone
-        : TEST_USERS.admin.phone;
+      const phone = tc.role === "client" ? TEST_USERS.client.phone : TEST_USERS.specialist.phone;
 
       const req = await otpRequest(fakeReq({ phone, register: false }));
       check(`otp/request ok for ${tc.role}`, req.status === 200, req.status);
       const reqBody = await req.json().catch(() => ({}));
       const code = (reqBody as { _dev_otp?: string })._dev_otp || DEV_OTP;
 
-      const res = await otpVerify(fakeReq({ phone, code }, {}, undefined));
+      const res = await otpVerify(fakeReq({ phone, code, entry: tc.entry }, {}, undefined));
       const body = await res.json().catch(() => ({}));
       check(`otp/verify ok for ${tc.role}`, res.status === 200, { status: res.status, body });
       check(
@@ -146,6 +144,34 @@ async function main() {
         (body as { data?: { redirectPath?: string } }).data?.redirectPath
       );
       check(`otp/verify sets session cookie for ${tc.role}`, res.cookies?.get?.("karixo_session")?.value?.length === 64);
+    }
+
+    // Organizational entries no longer accept a phone code AT ALL — not even
+    // for an account that legitimately belongs there. The password is the only
+    // primary credential for staff, and this refusal happens before the
+    // challenge is consumed, so no SMS can ever become a staff session.
+    for (const [role, entry, homePath] of [
+      ["support_agent", "support", "/support/desk/login"],
+      ["super_admin", "super-admin", "/super-admin/login"],
+      ["moderator", "moderator", "/moderator/login"],
+      ["admin", "admin", "/admin/login"],
+    ] as const) {
+      const refused = await otpVerify(fakeReq({ phone: TEST_USERS.support.phone, code: DEV_OTP, entry }));
+      const refusedBody = await refused.json().catch(() => ({}));
+      check(
+        `otp/verify refuses the ${entry} entry (${role} audience)`,
+        refused.status === 403 && (refusedBody as { error?: string }).error === "PASSWORD_LOGIN_REQUIRED",
+        { status: refused.status, body: refusedBody }
+      );
+      check(
+        `the ${entry} entry never mints a session from a phone code`,
+        !refused.cookies?.get?.("karixo_session")?.value
+      );
+      check(
+        `the ${entry} entry points at its own password screen`,
+        (refusedBody as { loginPath?: string }).loginPath === homePath,
+        (refusedBody as { loginPath?: string }).loginPath
+      );
     }
 
     // Direct `/admin/dashboard` for client must be resolved to client home, not
@@ -231,16 +257,35 @@ async function main() {
     check("recovery codes generated for support", Array.isArray(codes) && codes.length > 0);
 
     if (codes && codes.length > 0) {
+      // A recovery code is a phone-based fallback credential: it must NOT be a
+      // way into an organizational account, otherwise it would bypass the
+      // password entirely. Staff recovery is the panel's "reset password".
       const recoveryReq = await recoveryVerify(fakeReq({
         phone: TEST_USERS.support.phone,
         code: codes[0],
       }));
       const recoveryBody = await recoveryReq.json().catch(() => ({}));
-      check("recovery/verify ok for support", recoveryReq.status === 200, { status: recoveryReq.status, recoveryBody });
       check(
-        "recovery/verify redirectPath = support desk",
-        (recoveryBody as { data?: { redirectPath?: string } }).data?.redirectPath === "/support/desk",
-        (recoveryBody as { data?: { redirectPath?: string } }).data?.redirectPath
+        "recovery/verify refuses a staff account (no password bypass)",
+        recoveryReq.status === 403,
+        { status: recoveryReq.status, body: recoveryBody }
+      );
+      check(
+        "the refused recovery attempt mints no staff session",
+        !recoveryReq.cookies?.get?.("karixo_session")?.value
+      );
+
+      // The same code on the organizational entry is refused outright.
+      const onStaffEntry = await recoveryVerify(fakeReq({
+        phone: TEST_USERS.support.phone,
+        code: codes[1] ?? codes[0],
+        entry: "support",
+      }));
+      const onStaffBody = await onStaffEntry.json().catch(() => ({}));
+      check(
+        "recovery/verify refuses an organizational entry",
+        onStaffEntry.status === 403 && (onStaffBody as { error?: string }).error === "PASSWORD_LOGIN_REQUIRED",
+        { status: onStaffEntry.status, body: onStaffBody }
       );
     }
 
@@ -258,7 +303,99 @@ async function main() {
       (devClientBody as { data?: { redirectPath?: string } }).data?.redirectPath === "/client/dashboard"
     );
 
+    // ── 5b. Entries are separate: a session is only issued by an entry that
+    //        lists the account's role. Both checks run AFTER a valid OTP, so
+    //        they can never act as an account-existence oracle.
+    {
+      const requestCode = async (phone: string) => {
+        const req = await otpRequest(fakeReq({ phone, register: false }));
+        const b = await req.json();
+        return (b as { _dev_otp?: string })._dev_otp || DEV_OTP;
+      };
+
+      // A normal customer posting to the administrative entry.
+      const clientPhone = phoneFromRole("client", "wrong-entry");
+      await db.insert(users).values({
+        id: `usr_entry_client_${Date.now()}`,
+        phone: clientPhone,
+        role: "client" as never,
+        isActive: true,
+        isVerified: true,
+      }).onConflictDoNothing();
+      const clientCode = await requestCode(clientPhone);
+      const clientEntryRes = await otpVerify(
+        fakeReq({ phone: clientPhone, code: clientCode, entry: "admin" })
+      );
+      const clientEntryBody = await clientEntryRes.json();
+      check(
+        "client CANNOT log in through the admin entry",
+        clientEntryRes.status === 403,
+        { status: clientEntryRes.status, body: clientEntryBody }
+      );
+      check(
+        "the admin entry answers with PASSWORD_LOGIN_REQUIRED (its own credential)",
+        (clientEntryBody as { error?: string }).error === "PASSWORD_LOGIN_REQUIRED",
+        clientEntryBody
+      );
+      check(
+        "a phone code is never even requested for a staff entry",
+        (await otpRequest(fakeReq({ phone: clientPhone, register: false, entry: "admin" }))).status === 403
+      );
+      check(
+        "no session cookie is issued on a wrong entry",
+        !clientEntryRes.cookies?.get?.("karixo_session")?.value
+      );
+
+      // A staff account posting to the public entry.
+      const staffPhone = phoneFromRole("super_admin", "wrong-entry");
+      await db.insert(users).values({
+        id: `usr_entry_staff_${Date.now()}`,
+        phone: staffPhone,
+        role: "super_admin" as never,
+        isActive: true,
+        isVerified: true,
+      }).onConflictDoNothing();
+      const staffCode = await requestCode(staffPhone);
+      const staffEntryRes = await otpVerify(
+        fakeReq({ phone: staffPhone, code: staffCode, entry: "public" })
+      );
+      const staffEntryBody = await staffEntryRes.json();
+      check(
+        "staff CANNOT log in through the public entry (403 WRONG_ENTRY)",
+        staffEntryRes.status === 403 && staffEntryBody.error === "WRONG_ENTRY",
+        { status: staffEntryRes.status, body: staffEntryBody }
+      );
+      check(
+        "wrong-entry response sends staff to their own organizational entry",
+        staffEntryBody.loginPath === "/super-admin/login",
+        staffEntryBody.loginPath
+      );
+      check(
+        "no session cookie is issued for a staff account on the public entry",
+        !staffEntryRes.cookies?.get?.("karixo_session")?.value
+      );
+
+      // A staff entry can never mint a new account.
+      const regOnStaffRes = await otpVerify(
+        fakeReq({ phone: staffPhone, code: staffCode, entry: "admin", register: true, firstName: "x", lastName: "y", acceptedTerms: true, termsVersion: CURRENT_TERMS_VERSION })
+      );
+      check(
+        "registration is rejected on an organizational entry",
+        regOnStaffRes.status === 403,
+        regOnStaffRes.status
+      );
+    }
+
     // ── 6. `/api/admin/verification/review` uses the permission matrix ─────
+    const entryForRoleKey: Record<string, string> = {
+      client: "public",
+      specialist: "public",
+      support_agent: "support",
+      moderator: "moderator",
+      financial_manager: "finance",
+      admin: "admin",
+      super_admin: "super-admin",
+    };
     const createUser = async (role: string) => {
       const phone = phoneFromRole(role, "review");
       await db.insert(users).values({
@@ -268,10 +405,24 @@ async function main() {
         isActive: true,
         isVerified: true,
       }).onConflictDoNothing();
+      // Staff roles no longer obtain a session from a phone code: the password
+      // endpoint is the only door. These tests are about the route's RBAC, so
+      // they mint the session directly (the same row the password login would
+      // create) instead of going through a credential that is now refused.
+      if (role !== "client" && role !== "specialist") {
+        const [row] = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.phone, phone))
+          .limit(1);
+        const session = await createSession({ userId: row.id });
+        return { phone, cookie: session.token };
+      }
+
       const req = await otpRequest(fakeReq({ phone, register: false }));
       const reqB = await req.json();
       const code = (reqB as { _dev_otp?: string })._dev_otp || DEV_OTP;
-      const res = await otpVerify(fakeReq({ phone, code }));
+      const res = await otpVerify(fakeReq({ phone, code, entry: entryForRoleKey[role] ?? "public" }));
       const cookie = res.cookies?.get?.("karixo_session")?.value;
       return { phone, cookie };
     };

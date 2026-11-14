@@ -7,8 +7,7 @@
 // cross-fade in sync with the flight. Text/CTAs are real HTML (crisp, a11y,
 // SEO). Falls back to a static poster for SSR / reduced-motion / no-WebGL.
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import dynamic from "next/dynamic";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -24,14 +23,14 @@ import {
   Users,
   Network,
   Store,
-  Sparkles as SparkIcon,
+  BriefcaseBusiness as HeroIcon,
   ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { hasWebGL } from "./heroCinematic/scene";
-import { scrollBus, clamp01 } from "./heroIgloo/journey";
+import { hasWebGL } from "./heroCinematic/webgl";
+import { scrollBus, progressBus, clamp01 } from "./heroIgloo/scrollBus";
 
-const IglooScene = dynamic(() => import("./heroIgloo/IglooScene"), { ssr: false });
+type IglooSceneProps = { initialQuality: number; onReady?: () => void };
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
@@ -40,7 +39,7 @@ const BEATS = [
   {
     id: "intro",
     range: [0.0, 0.24] as const,
-    icon: SparkIcon,
+    icon: HeroIcon,
     tag: "کاریکسو • بازار آنلاین خدمات ایران",
     title: "هر کاری، متخصص خودش را دارد",
     desc: "جایی که کارفرما و متخصص، مستقیم و بی‌واسطه به هم می‌رسند.",
@@ -50,16 +49,16 @@ const BEATS = [
     range: [0.26, 0.5] as const,
     icon: Network,
     tag: "شبکه متخصصان",
-    title: "بیش از ۱۰۰۰ متخصص احراز هویت‌شده",
-    desc: "در ۳۱ استان کشور — با سوابق کاری، امتیاز واقعی و نمونه‌کار قابل مقایسه پیش از انتخاب.",
+    title: "متخصصان احراز هویت‌شده",
+    desc: "پروفایل‌های در دسترس را بررسی کنید و پیش از انتخاب، سوابق و جزئیات ثبت‌شده را ببینید.",
   },
   {
     id: "trust",
     range: [0.52, 0.76] as const,
     icon: ShieldCheck,
-    tag: "پرداخت مطمئن",
-    title: "پرداخت محافظت‌شده و قابل پیگیری",
-    desc: "پرداخت، کارمزد و تسویه هر معامله شفاف ثبت می‌شود؛ کاریکسو مالک وجوه شما نیست.",
+    tag: "شفافیت مالی",
+    title: "وضعیت مالی معامله قابل پیگیری است",
+    desc: "جزئیات پرداخت، کارمزد و تسویه در مسیرهای ثبت‌شده نمایش داده می‌شود؛ کاریکسو مالک وجوه نیست.",
   },
   {
     id: "market",
@@ -104,7 +103,13 @@ function Poster() {
       />
       <div className="pointer-events-none absolute right-[8%] top-1/2 hidden -translate-y-1/2 lg:block">
         <div className="relative h-[380px] w-[380px]">
-          <div className="absolute inset-10 rounded-full bg-accent/25 blur-3xl" />
+          <div
+            className="absolute inset-0 rounded-full"
+            style={{
+              background:
+                "radial-gradient(circle, rgba(37,99,235,0.30) 0%, rgba(37,99,235,0.13) 38%, transparent 72%)",
+            }}
+          />
           <Image
             src="/brand/logo/karixo-logo.webp"
             alt="کاریکسو"
@@ -119,12 +124,28 @@ function Poster() {
   );
 }
 
-// Hydration-safe WebGL read (SSR = false → poster; resolves after mount).
-let cachedWebGL: boolean | null = null;
-const subscribeNoop = () => () => {};
-function getWebGLSnapshot(): boolean {
-  if (cachedWebGL === null) cachedWebGL = hasWebGL();
-  return cachedWebGL;
+/** Start conservatively from actual device signals, then let the FPS governor tune. */
+function initialGpuQuality(): number {
+  const nav = navigator as Navigator & {
+    hardwareConcurrency?: number;
+    deviceMemory?: number;
+    connection?: { saveData?: boolean };
+  };
+  if (nav.connection?.saveData) return 0;
+  if (
+    (nav.hardwareConcurrency ?? 4) <= 2 ||
+    (nav.deviceMemory ?? 4) <= 2
+  ) {
+    return 0.4;
+  }
+  if (
+    window.innerWidth < 640 ||
+    (nav.hardwareConcurrency ?? 4) <= 4 ||
+    (nav.deviceMemory ?? 4) <= 4
+  ) {
+    return 0.7;
+  }
+  return 1;
 }
 
 export function HeroIgloo() {
@@ -133,9 +154,55 @@ export function HeroIgloo() {
   const [inView, setInView] = useState(true);
   const [sceneReady, setSceneReady] = useState(false);
   const [active, setActive] = useState(0);
+  const [Scene, setScene] = useState<ComponentType<IglooSceneProps> | null>(null);
+  const [gpuQuality, setGpuQuality] = useState(1);
 
-  const webglReady = useSyncExternalStore(subscribeNoop, getWebGLSnapshot, () => false);
-  const use3D = webglReady && !reduce;
+  useEffect(() => {
+    // A route remount can happen after the user previously scrolled through the
+    // page; start this new hero at its opening camera beat, not stale progress.
+    scrollBus.current = 0;
+    progressBus.current = 0;
+  }, []);
+
+  // Capability probing can create a GPU context and is deliberately postponed
+  // until idle, so it cannot compete with the text, search, or first paint.
+  useEffect(() => {
+    if (reduce) return;
+
+    let cancelled = false;
+    let idleId: number | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const idleWindow = window;
+    const detect = async () => {
+      if (cancelled) return;
+      const quality = initialGpuQuality();
+      if (quality === 0 || !hasWebGL()) return;
+      try {
+        // The renderer/model/Three.js graph is a true async chunk. Unlike
+        // next/dynamic at module scope, this does not preload it with the page.
+        const sceneModule = await import("./heroIgloo/IglooScene");
+        if (cancelled) return;
+        setGpuQuality(quality);
+        setScene(() => sceneModule.default);
+      } catch {
+        // Keep the SSR poster if the chunk is unavailable or the device refuses it.
+      }
+    };
+
+    if (typeof idleWindow.requestIdleCallback === "function") {
+      idleId = idleWindow.requestIdleCallback(detect, { timeout: 1200 });
+    } else {
+      timer = setTimeout(detect, 300);
+    }
+
+    return () => {
+      cancelled = true;
+      if (idleId !== null) idleWindow.cancelIdleCallback?.(idleId);
+      if (timer) clearTimeout(timer);
+    };
+  }, [reduce]);
+
+  const use3D = Scene !== null && !reduce;
 
   // Scroll progress across the whole tall section → the R3F scroll bus.
   const { scrollYProgress } = useScroll({
@@ -158,7 +225,10 @@ export function HeroIgloo() {
     const el = rootRef.current;
     if (!el) return;
     const io = new IntersectionObserver(
-      ([entry]) => setInView(entry.isIntersecting),
+      ([entry]) => {
+        setInView(entry.isIntersecting);
+        if (!entry.isIntersecting) setSceneReady(false);
+      },
       { rootMargin: "300px" }
     );
     io.observe(el);
@@ -184,7 +254,12 @@ export function HeroIgloo() {
                 sceneReady ? "opacity-100" : "opacity-0"
               }`}
             >
-              <IglooScene onReady={() => setSceneReady(true)} />
+              {Scene ? (
+                <Scene
+                  initialQuality={gpuQuality}
+                  onReady={() => setSceneReady(true)}
+                />
+              ) : null}
             </div>
           ) : null}
           {(!showCanvas || !sceneReady) && <Poster />}
@@ -245,22 +320,17 @@ export function HeroIgloo() {
               </Link>
             </div>
 
-            {/* Trust stats */}
+            {/* Product facts, without unsupported marketing metrics */}
             <div className="mt-9 flex flex-wrap gap-x-8 gap-y-4 border-t border-zinc-700/50 pt-6">
               {[
-                { icon: Users, value: "۱۰۰۰+", label: "متخصص احراز هویت‌شده" },
-                { icon: ShieldCheck, value: "۱۰۰٪", label: "پرداخت محافظت‌شده" },
-              ].map((s) => (
-                <div key={s.label} className="flex items-center gap-2.5">
+                { icon: Users, label: "فهرست متخصصان فعال و احراز هویت‌شده" },
+                { icon: ShieldCheck, label: "جزئیات مالی قابل پیگیری" },
+              ].map((item) => (
+                <div key={item.label} className="flex items-center gap-2.5">
                   <span className="rounded-xl bg-accent/12 p-2 text-accent-bright backdrop-blur-sm">
-                    <s.icon size={18} />
+                    <item.icon size={18} />
                   </span>
-                  <div>
-                    <div className="text-lg font-black leading-none text-white">
-                      {s.value}
-                    </div>
-                    <div className="mt-1 text-xs text-zinc-300">{s.label}</div>
-                  </div>
+                  <span className="text-sm font-medium text-zinc-200">{item.label}</span>
                 </div>
               ))}
             </div>
