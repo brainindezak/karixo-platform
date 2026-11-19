@@ -6,7 +6,7 @@ import { storageService } from "@/services/storage/storage-service";
 import { isUuid } from "@/core/validation/identifiers";
 import { storedFileIdFromAccessPath } from "./files";
 
-const CHAT_OBJECT = /^chat\/(?:(?:minio|arvan)\/v1\/)?[a-f0-9]{32}\.(?:jpg|png|webp|gif|pdf)$/i;
+const CHAT_OBJECT = /^chat\/(?:(?:minio|arvan|s3)\/v1\/)?[a-f0-9]{32}\.(?:jpg|png|webp|gif|pdf)$/i;
 const LEGACY_KEY = /\/(chat\/[a-f0-9]{32}\.(?:jpg|png|webp|gif|pdf))$/i;
 const CHAT_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"]);
 

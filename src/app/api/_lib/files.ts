@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { specialistProfiles, storedFiles, verificationDocuments, requests, offers } from "@/db/schema";
 import { resolvePermissionsForUser } from "./authorization";
 import { isStaffRole } from "@/core/security/accountStatus";
-import { isArvanKey } from "@/services/storage/arvan-s3";
+import { isPrivateS3Key } from "@/services/storage/arvan-s3";
 import { bucketForFolder, type StorageBucket } from "@/services/storage/storage-provider";
 
 export const PRIVATE_FOLDERS = new Set([
@@ -53,9 +53,9 @@ export async function recordStoredFile(input: {
   return { id: row.id };
 }
 
-export async function publicArvanMedia(id: string) {
+export async function publicS3Media(id: string) {
   const [file] = await db.select().from(storedFiles).where(and(eq(storedFiles.id, id), eq(storedFiles.visibility, "public"))).limit(1);
-  if (!file || !isArvanKey(file.objectKey) || !["avatars", "portfolios"].includes(file.bucket) ||
+  if (!file || !isPrivateS3Key(file.objectKey) || !["avatars", "portfolios"].includes(file.bucket) ||
       bucketForFolder(file.folder) !== file.bucket || isPrivateFolder(file.folder) || !file.contentType.startsWith("image/")) return null;
   return file;
 }
@@ -65,7 +65,7 @@ export async function isOwnedRequestAttachment(path: string, userId: string) {
   if (!id) return false;
   const [file] = await db.select({ key: storedFiles.objectKey }).from(storedFiles).where(and(
     eq(storedFiles.id, id), eq(storedFiles.ownerUserId, userId), eq(storedFiles.visibility, "private"), eq(storedFiles.bucket, "attachments"))).limit(1);
-  return !!file && isArvanKey(file.key);
+  return !!file && isPrivateS3Key(file.key);
 }
 
 export async function authorizeStoredFile(
@@ -80,7 +80,7 @@ export async function authorizeStoredFile(
   if (folder === "chat") return null;
   if (file.visibility === "public") return isPrivateFolder(folder) ? null : file;
   if (file.visibility !== "private") return null;
-  if (file.bucket === "attachments" && isArvanKey(file.objectKey)) {
+  if (file.bucket === "attachments" && isPrivateS3Key(file.objectKey)) {
     if (file.ownerUserId === caller.id) return file;
     if (caller.role !== "specialist" || caller.mustChangePassword) return null;
     const [related] = await db.select({ id: requests.id }).from(requests)

@@ -195,7 +195,7 @@ export async function GET(req: NextRequest) {
           database: { ok: database.ok, label: database.ok ? "query موفق" : "اتصال ناموفق", latencyMs: database.latencyMs },
           storage: {
             ok: false,
-            label: (process.env.STORAGE_PROVIDER === "arvan" && process.env.ARVAN_S3_ENDPOINT) || (process.env.STORAGE_PROVIDER === "supabase" && process.env.SUPABASE_URL && (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY))
+            label: ((process.env.STORAGE_PROVIDER === "arvan" && process.env.ARVAN_S3_ENDPOINT) || (process.env.STORAGE_PROVIDER === "s3" && process.env.KARIXO_S3_ENDPOINT)) || (process.env.STORAGE_PROVIDER === "supabase" && process.env.SUPABASE_URL && (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY))
               ? "تنظیم شده؛ اتصال آزمون نشده"
               : "ذخیره‌سازی پایدار در دسترس نیست",
           },

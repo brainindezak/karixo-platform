@@ -26,6 +26,7 @@ test("local HTTP chat probe: concurrent paginated history", async ({ request, pl
     expect(nextCursor).toBeTruthy();
     const newestIds = new Set(newest.map((row: { id: string }) => row.id));
     const times: number[] = [];
+    const upstream: number[] = [];
     const start = performance.now();
     for (let window = 0; window < 3; window++) {
       await Promise.all(Array.from({ length: 24 }, async (_, i) => {
@@ -37,15 +38,18 @@ test("local HTTP chat probe: concurrent paginated history", async ({ request, pl
         expect(data).toHaveLength(50);
         expect(data.every((row: { id: string }) => newestIds.has(row.id) !== priorPage)).toBe(true);
         times.push(performance.now() - sent);
+        const elapsed = response.headers()['x-fixture-upstream-ms'];
+        if (elapsed) upstream.push(Number(elapsed));
         await response.dispose();
       }));
     }
     const elapsedMs = performance.now() - start;
     times.sort((a, b) => a - b);
+    upstream.sort((a, b) => a - b);
     const [db] = await dbQuery(`SELECT pg_database_size(current_database())::text AS bytes,
       numbackends AS connections FROM pg_stat_database WHERE datname = current_database()`);
     const result = { requests: times.length, concurrency: 24, historicalRows: 20000,
-      p50Ms: +times[35].toFixed(1), p95Ms: +times[68].toFixed(1), maxMs: +times.at(-1)!.toFixed(1),
+      p50Ms: +times[35].toFixed(1), p95Ms: +times[68].toFixed(1), maxMs: +times.at(-1)!.toFixed(1), upstreamP95Ms: upstream.at(68) ?? null,
       throughputPerSecond: +(1000 * times.length / elapsedMs).toFixed(1), db };
     console.log("Isolated chat HTTP probe:", JSON.stringify(result));
     await test.info().attach("local-chat-http-probe", { body: JSON.stringify(result, null, 2), contentType: "application/json" });
@@ -55,7 +59,7 @@ test("local HTTP chat probe: concurrent paginated history", async ({ request, pl
   }
 });
 
-test('local HTTPS baseline: 50 independent authenticated sessions', async ({ playwright }) => {
+test('local baseline: 50 independent authenticated sessions', async ({ playwright }) => {
   test.skip(process.env.KARIXO_CHAT_LOAD_PROBE !== '1' || process.env.KARIXO_E2E_ISOLATED !== '1', 'isolated fixture only');
   const [identity] = await dbQuery(`SELECT current_user AS role, current_setting('listen_addresses') AS listen, inet_server_addr() IS NULL AS local_socket`);
   expect(identity).toEqual({ role: 'karixo_qa', listen: '', local_socket: true });
@@ -76,7 +80,7 @@ test('local HTTPS baseline: 50 independent authenticated sessions', async ({ pla
     expect(keys.every(Boolean)).toBe(true);
     expect(new Set(keys).size).toBe(50);
     const paths = ['/api/auth/session', '/api/chat/conversations', `/api/chat/messages?conversationId=${encodeURIComponent(id)}`];
-    const times: { path: number; ms: number; status: number }[] = [];
+    const times: { path: number; ms: number; status: number; upstream?: number }[] = [];
     let maxObservedConnections = 0;
     for (let window = 0; window < 3; window++) {
       const pending = sessions.map(async (ctx, i) => {
@@ -84,7 +88,8 @@ test('local HTTPS baseline: 50 independent authenticated sessions', async ({ pla
         const start = performance.now();
         try {
           const response = await ctx.get(paths[path], { timeout: 15_000 });
-          times.push({path, status: response.status(), ms: performance.now() - start});
+          const upstream = response.headers()['x-fixture-upstream-ms'];
+          times.push({path, status: response.status(), ms: performance.now() - start, upstream: upstream ? Number(upstream) : undefined});
           await response.dispose();
         } catch { times.push({path, status: 0, ms: performance.now() - start}); }
       });
@@ -93,9 +98,12 @@ test('local HTTPS baseline: 50 independent authenticated sessions', async ({ pla
       await Promise.all(pending);
     }
     const ms = times.map(r => r.ms).sort((a,b)=>a-b);
+    const upstream = times.flatMap(r => r.upstream === undefined ? [] : [r.upstream]).sort((a,b) => a-b);
     const results = {
       requests: times.length, sessions: keys.length, distinctActors: 2, errors: times.filter(r => r.status !== 200).length,
-      p95Ms: +ms[Math.ceil(ms.length * .95) - 1].toFixed(1), maxObservedConnections,
+      p95Ms: +ms[Math.ceil(ms.length * .95) - 1].toFixed(1),
+      upstreamP95Ms: upstream[Math.ceil(upstream.length * .95) - 1] ?? null,
+      maxObservedConnections,
       endpoints: paths.map((path, i) => {
         const set = times.filter(r => r.path === i).map(r => r.ms).sort((a,b)=>a-b);
         return { path: path.split('?')[0], p95Ms: +set[Math.ceil(set.length * .95)-1].toFixed(1) };

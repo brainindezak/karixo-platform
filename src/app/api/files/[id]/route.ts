@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCallerUser } from "../../_lib/slice";
-import { authorizeStoredFile, publicArvanMedia } from "../../_lib/files";
+import { authorizeStoredFile, publicS3Media } from "../../_lib/files";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { storageService } from "@/services/storage/storage-service";
@@ -15,17 +15,18 @@ export async function GET(
 ) {
   const { id } = await params;
   if (!isUuid(id)) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404, headers: PRIVATE_HEADERS });
-  // Apply a separate IP budget only to anonymous access; signed-in access
-  // retains its existing identity-scoped budget.
-  if (!req.headers.get("cookie") && !req.headers.get("authorization") && process.env.ARVAN_S3_ENDPOINT) {
-    const limit = await enforceRateLimit(req, "file:public-media", RATE_LIMITS.fileAccess);
-    if (limit) return limit;
-    const media = await publicArvanMedia(id);
-    const signed = media && await storageService.getSignedUrl(media.objectKey, SIGNED_TTL_SECONDS, media.bucket);
-    if (signed) return NextResponse.redirect(signed, { status: 302, headers: PRIVATE_HEADERS });
-  }
   const auth = await requireCallerUser(req);
   if (!auth.ok) {
+    // Other preferences and stale session cookies are often present even for
+    // public image requests. Only intentionally public avatars/portfolios
+    // qualify; never fall back to an unauthenticated general file lookup.
+    if (process.env.KARIXO_S3_ENDPOINT || process.env.ARVAN_S3_ENDPOINT) {
+      const limit = await enforceRateLimit(req, "file:public-media", RATE_LIMITS.fileAccess);
+      if (limit) return limit;
+      const media = await publicS3Media(id);
+      const signed = media && await storageService.getSignedUrl(media.objectKey, SIGNED_TTL_SECONDS, media.bucket);
+      if (signed) return NextResponse.redirect(signed, { status: 302, headers: PRIVATE_HEADERS });
+    }
     for (const [key, value] of Object.entries(PRIVATE_HEADERS)) auth.res.headers.set(key, value);
     return auth.res;
   }

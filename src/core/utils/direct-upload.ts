@@ -1,12 +1,12 @@
 /** Browser-only, optional staging path. No authentication headers cross to S3. */
 export function canUploadDirect(blob: Blob, folder: string) {
-  return !!process.env.NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN && !!globalThis.crypto?.subtle && blob.size >= 256 * 1024 &&
+  return !!(process.env.NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN ?? process.env.NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN) && !!globalThis.crypto?.subtle && blob.size >= 256 * 1024 &&
     ['avatars','portfolio','portfolios','requests'].includes(folder);
 }
 
 export async function uploadDirect(blob: Blob, folder: string, authHeaders: () => Record<string,string>): Promise<string | null> {
   try {
-    const origin = new URL(process.env.NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN ?? '');
+    const origin = new URL((process.env.NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN ?? process.env.NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN) ?? '');
     if (origin.protocol !== 'https:' || origin.href !== `${origin.origin}/`) return null;
     const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())), b => b.toString(16).padStart(2,'0')).join('');
     const api = (body: object) => fetch('/api/files/direct', { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' },

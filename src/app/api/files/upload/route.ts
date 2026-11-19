@@ -1,3 +1,4 @@
+import { isS3WriteProvider } from "@/services/storage/arvan-s3";
 import { sniffMime, extFromMime, validateFileFormat } from "@/services/storage/file-signature";
 import { NextRequest, NextResponse } from "next/server";
 import { registerReservedChatUpload, releaseRejectedChatUpload, reserveChatUpload } from "../../_lib/chat-upload-quota";
@@ -114,15 +115,16 @@ export async function POST(req: NextRequest) {
 
     const ext = extFromMime(mime);
     const bucket = bucketForFolder(folder);
-    const arvan = storageService.activeProviderName === "arvan";
-    if (arvan) {
+    const provider = storageService.activeProviderName;
+    const signedS3 = isS3WriteProvider(provider);
+    if (signedS3) {
       if ((bucket === "avatars" || bucket === "portfolios") && !isSafeImage) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
       if (!await validateFileFormat(buf, mime)) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
       const scan = await scanUpload(buf);
       if (scan !== "clean") return NextResponse.json({ error: scan === "infected" ? "INVALID_FILE" : "UPLOAD_SCAN_UNAVAILABLE" }, { status: scan === "infected" ? 400 : 503 });
     }
-    const privateObject = isPrivateFolder(folder) || (arvan && bucket === "attachments");
-    const prefix = arvan ? `${folder}/arvan/v1` : folder === "chat" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
+    const privateObject = isPrivateFolder(folder) || (signedS3 && bucket === "attachments");
+    const prefix = signedS3 ? `${folder}/${provider}/v1` : folder === "chat" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
     const key = randomObjectKey(prefix, ext);
 
     const reservation = folder === "chat" && process.env.CHAT_UPLOAD_QUOTA_ENABLED === "true"

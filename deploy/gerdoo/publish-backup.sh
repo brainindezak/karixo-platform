@@ -8,7 +8,7 @@ fail() { printf '{"component":"backup","state":"failed","phase":"%s"}\n' "$1" >&
 : "${KARIXO_BACKUP_RCLONE_CONFIG:?Internal secret mount required}"
 : "${KARIXO_BACKUP_DESTINATION:?Approved independent destination required}"
 : "${KARIXO_BACKUP_AGE_RECIPIENT:?Public age recipient required}"
-[[ "$KARIXO_BACKUP_DESTINATION" =~ ^liara-backup:[a-z0-9][a-z0-9/-]+$ && "$KARIXO_BACKUP_DESTINATION" != *..* ]] || fail destination
+[[ "$KARIXO_BACKUP_DESTINATION" =~ ^independent-backup:[a-z0-9][a-z0-9/-]+$ && "$KARIXO_BACKUP_DESTINATION" != *..* ]] || fail destination
 [[ "$KARIXO_BACKUP_AGE_RECIPIENT" =~ ^age1[a-z0-9]+$ ]] || fail recipient
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
 cipher="$work/backup.age"

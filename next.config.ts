@@ -40,7 +40,7 @@ const sentryOrigin = (() => {
 })();
 const directStorageOrigin = (() => {
   try {
-    const uri = new URL(process.env.NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN ?? "");
+    const uri = new URL((process.env.NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN ?? process.env.NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN) ?? "");
     return uri.protocol === "https:" && !uri.port && /^[a-z0-9.-]+$/i.test(uri.hostname) && uri.href === `${uri.origin}/` ? uri.origin : null;
   } catch { return null; }
 })();

@@ -69,11 +69,16 @@ jobs:
           bash scripts/tests/run-local-acceptance.sh "$B/bin" disposable
           bash scripts/tests/run-local-acceptance.sh "$B/bin" candidate
           bash scripts/tests/run-synthetic-recovery.sh "$B/bin"
+      - name: Independent encrypted publication fixture (local remote only)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age rclone
+          bash scripts/tests/run-backup-publish-fixture.sh
 
   browser:
     name: Browser (${{ matrix.browser }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -98,6 +103,15 @@ jobs:
         env:
           PLAYWRIGHT_PROJECT: ${{ matrix.browser }}
           PLAYWRIGHT_NO_VIDEO: '1'
+      - name: Isolated HTTPS performance probes
+        if: matrix.browser == 'chromium'
+        shell: bash
+        run: |
+          B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
+          LD_LIBRARY_PATH="$B/lib" KARIXO_E2E_TLS_PROBE=1 KARIXO_CHAT_LOAD_PROBE=1 \
+            bash scripts/tests/run-local-acceptance.sh "$B/bin" browser chromium
+        env:
+          PLAYWRIGHT_NO_VIDEO: '1'
 
   gerdoo-image:
     name: Gerdoo image build and boot guard
@@ -107,9 +121,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Build web, worker and release (no publish)
+      - name: Build web, worker, release and backup (no publish)
         run: |
-          for target in web worker release; do
+          for target in web worker release backup; do
             docker build --target "$target" --build-arg RELEASE_SHA="$GITHUB_SHA" \
               --build-arg NEXT_PUBLIC_SITE_URL=https://fixture.invalid -t "karixo-$target:ci" .
           done
@@ -123,6 +137,14 @@ jobs:
           set -e
           test "$status" = 1
           grep -F 'startup_failed' "$RUNNER_TEMP/worker-guard.log"
+          test "$(docker run --rm --entrypoint id karixo-backup:ci -un)" = 'postgres'
+          if docker run --rm karixo-backup:ci > "$RUNNER_TEMP/backup-guard.log" 2>&1; then exit 1; fi
+          grep -F '"phase":"configuration"' "$RUNNER_TEMP/backup-guard.log"
           if docker run --rm karixo-web:ci > "$RUNNER_TEMP/web-guard.log" 2>&1; then exit 1; fi
           grep -F 'startup_blocked' "$RUNNER_TEMP/web-guard.log"
           test "$(docker image inspect --format '{{len .Config.ExposedPorts}}' karixo-worker:ci)" = '0'
+
+      - name: Native encrypted capture and isolated logical restore
+        run: |
+          docker run --rm --network none --mount "type=bind,source=$PWD/scripts/tests/run-native-backup-fixture.sh,target=/tmp/restore-fixture.sh,readonly" \
+            --entrypoint bash karixo-backup:ci /tmp/restore-fixture.sh

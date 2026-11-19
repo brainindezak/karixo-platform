@@ -89,26 +89,20 @@ function newSession(input: { userId: string; ip?: string; userAgent?: string }) 
  * not revoked and not expired, refreshes last_used_at, and resolves the
  * user's DB role.
  */
-export async function validateSession(
-  token: string
-): Promise<SessionUser | null> {
+export async function validateSessionAccount(token: string): Promise<typeof users.$inferSelect | null> {
   if (!token || token.length < 32) return null;
 
   const now = new Date();
   const [user] = await db.select({
     sessionId: sessions.id,
     lastUsedAt: sessions.lastUsedAt,
-    id: users.id,
-    role: users.role,
-    isActive: users.isActive,
-    deletedAt: users.deletedAt,
-    suspendedAt: users.suspendedAt,
+    account: users,
   }).from(sessions).innerJoin(users, eq(sessions.userId, users.id)).where(and(
     eq(sessions.tokenHash, hashToken(token)),
     isNull(sessions.revokedAt),
     gt(sessions.expiresAt, now),
   )).limit(1);
-  if (!user || !isAccountUsable(user)) return null;
+  if (!user || !isAccountUsable(user.account)) return null;
 
   // Last-used is display metadata, not proof of auth freshness. Bound the
   // write rate even when concurrent requests hit multiple app instances.
@@ -117,7 +111,12 @@ export async function validateSession(
     eq(sessions.id, user.sessionId), isNull(sessions.revokedAt), gt(sessions.expiresAt, now), lt(sessions.lastUsedAt, cutoff),
   )).catch(() => undefined);
 
-  return { id: user.id, role: user.role };
+  return user.account;
+}
+
+export async function validateSession(token: string): Promise<SessionUser | null> {
+  const account = await validateSessionAccount(token);
+  return account ? { id: account.id, role: account.role } : null;
 }
 
 /** Revokes a session (logout / forced logout). */

@@ -91,7 +91,7 @@ base() {
   clean DATABASE_URL="$(url postgres)" DATABASE_SSL=false NEXT_TELEMETRY_DISABLED=1 \
     NEXT_PUBLIC_SITE_URL="$site_url" NEXT_PUBLIC_API_URL=/api NEXT_PUBLIC_USE_MOCK_API=true \
     OTP_PROVIDER=mock PAYMENT_GATEWAY=mock STORAGE_PROVIDER=mock BANK_PROVIDER=mock \
-    NOTIFICATION_CHANNELS=in_app RATE_LIMIT_BACKEND=postgres "$@"
+    NOTIFICATION_CHANNELS=in_app RATE_LIMIT_BACKEND=postgres DATABASE_POOL_MAX="${KARIXO_FIXTURE_POOL_MAX:-10}" "$@"
 }
 base ALLOW_TEST_SEED=true node --import tsx src/db/seed-db.ts > "$work/seed.log" 2>&1 || { tail -25 "$work/seed.log" >&2; exit 1; }
 if [[ "$mode" == candidate || "$mode" == browser ]]; then
@@ -163,7 +163,7 @@ JS
     browser_scope+=(--reporter=list,github)
   fi
   base CHAT_UPLOAD_QUOTA_ENABLED=true CHAT_PARTICIPANT_STATE=true KARIXO_CHAT_LOAD_PROBE="${KARIXO_CHAT_LOAD_PROBE:-}" KARIXO_E2E_ISOLATED=1 KARIXO_E2E_TOTP_FILE="$work/staff-totp" OTP_HMAC_SECRET="$hmac" \
-    E2E_BASE_URL="$site_url" KARIXO_E2E_TLS_DIR="$tls_dir" \
+    E2E_BASE_URL="$site_url" KARIXO_E2E_TLS_DIR="$tls_dir" WEB_AUTHN_ORIGIN="$site_url" WEB_AUTHN_RP_ID=localhost \
     PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
     PLAYWRIGHT_NO_VIDEO="${PLAYWRIGHT_NO_VIDEO:-}" PLAYWRIGHT_EXECUTABLE_PATH="${PLAYWRIGHT_EXECUTABLE_PATH:-}" \
     npm run test:e2e -- --project="$project" "${browser_scope[@]}"

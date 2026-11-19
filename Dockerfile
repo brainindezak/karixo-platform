@@ -10,6 +10,7 @@ ARG RELEASE_SHA
 ARG NEXT_PUBLIC_SITE_URL
 ARG NEXT_PUBLIC_SENTRY_DSN
 ARG NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN
+ARG NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN
 ARG NEXT_PUBLIC_SENTRY_ENVIRONMENT
 ENV NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_API_URL=/api NEXT_PUBLIC_USE_MOCK_API=false NEXT_PUBLIC_REALTIME_ENABLED=false
 RUN test "$(printf '%s' "$RELEASE_SHA" | grep -Ec '^[a-f0-9]{40}$')" = 1 && \
@@ -43,7 +44,8 @@ COPY --from=build /app/tsconfig.json ./tsconfig.json
 ARG NEXT_PUBLIC_SITE_URL
 ARG NEXT_PUBLIC_SENTRY_DSN
 ARG NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN
-ENV PORT=8080 NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN=$NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN
+ARG NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN
+ENV PORT=8080 NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN=$NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN=$NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN
 COPY deploy/gerdoo/web-start.sh ./deploy/gerdoo/web-start.sh
 EXPOSE 8080
 CMD ["sh", "deploy/gerdoo/web-start.sh"]
@@ -53,3 +55,16 @@ FROM deps AS release
 COPY . .
 USER node
 CMD ["sh", "deploy/gerdoo/release.sh", "plan"]
+
+# Private backup job. pg_dump 18 can read older supported PostgreSQL servers.
+# Mount CA and rclone config read-only, a quota-sized private TMPDIR, and
+# inject backup-only credentials; never mount the age decrypt key here.
+FROM postgres:18-bookworm AS backup
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends age rclone openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=production-deps /app/node_modules ./node_modules
+COPY scripts/managed-postgres.mjs scripts/managed-target.mjs scripts/capture-postgres-backup.mjs ./scripts/
+COPY deploy/gerdoo/publish-backup.sh ./deploy/gerdoo/
+USER postgres
+ENTRYPOINT ["node", "scripts/capture-postgres-backup.mjs"]

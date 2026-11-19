@@ -4,7 +4,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { db } from '@/db';
 import { isUuid } from '@/core/validation/identifiers';
 import { RATE_LIMITS } from '@/core/security/rateLimiter';
-import { ArvanS3Provider } from '@/services/storage/arvan-s3';
+import { configuredS3Provider, isS3WriteProvider } from '@/services/storage/arvan-s3';
 import { scanUpload } from '@/services/storage/upload-scan';
 import { extFromMime, validateFileFormat } from '@/services/storage/file-signature';
 import { storedFiles } from '@/db/schema';
@@ -18,13 +18,13 @@ type Intent = { object_key: string; folder: string; content_type: string; byte_s
 const ok = (data: object) => NextResponse.json({ success: true, data }, { headers: CHAT_PRIVATE });
 
 export async function POST(req: NextRequest) {
-  if (process.env.ARVAN_DIRECT_UPLOAD_ENABLED !== 'true' || process.env.STORAGE_PROVIDER !== 'arvan') return chatError(404, 'NOT_FOUND');
+  if ((process.env.KARIXO_S3_DIRECT_UPLOAD_ENABLED ?? process.env.ARVAN_DIRECT_UPLOAD_ENABLED) !== 'true' || !isS3WriteProvider(process.env.STORAGE_PROVIDER)) return chatError(404, 'NOT_FOUND');
   const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
   const user = auth.callerUser.user;
   const body = await readChatJson(req);
   if (!body) return chatError(400, 'INVALID_INPUT');
-  const adapter = new ArvanS3Provider();
+  const adapter = configuredS3Provider();
   try {
     if (body.action === 'prepare') {
       const { folder, mime, bytes, sha256 } = body;
@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
           typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) return chatError(400, 'INVALID_FILE');
       const limit = await enforceRateLimit(req, 'file:upload', RATE_LIMITS.fileUpload, user.id);
       if (limit) return limit;
-      const key = randomObjectKey(`${folder}/arvan/v1`, extFromMime(mime));
+      const key = randomObjectKey(`${folder}/${adapter.name}/v1`, extFromMime(mime));
       const upload = await adapter.signStagedUpload(key, bucketForFolder(folder), mime, Number(bytes), sha256);
       if (!upload) return chatError(503, 'UPLOAD_UNAVAILABLE');
       const { rows: [intent] } = await db.execute<{ id: string }>(sql`INSERT INTO public.direct_upload_intents

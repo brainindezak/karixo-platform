@@ -15,8 +15,10 @@ const proxy = createServer({ key: readFileSync(join(dir, 'browser-key.pem')), ce
     return;
   }
   const headers = { ...front.headers, 'x-forwarded-host': 'localhost:3443', 'x-forwarded-port': '3443', 'x-forwarded-proto': 'https' };
+  const started = performance.now();
   const back = request({ host: '127.0.0.1', port: 3100, path: front.url, method: front.method, headers }, upstream => {
-    response.writeHead(upstream.statusCode ?? 502, upstream.headers);
+    response.writeHead(upstream.statusCode ?? 502, { ...upstream.headers,
+      'x-fixture-upstream-ms': (performance.now() - started).toFixed(2) });
     upstream.pipe(response);
   });
   back.on('error', () => {

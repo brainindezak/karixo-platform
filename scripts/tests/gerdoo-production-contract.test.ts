@@ -78,3 +78,21 @@ test('active tags are unchanged before the additive queue; pending migration pre
   assert(entries.every((row,index)=>row.idx===index));
   assert.deepEqual(entries.filter((row,index)=>index>0 && row.when<=entries[index-1].when).map(row=>row.tag), ['0028_scheduled_runs']);
 });
+
+test('Gerdoo S3 candidate uses a separate namespace, keys and buckets without moving legacy objects', async () => {
+  const managedKey = key.replace('/arvan/', '/s3/');
+  const env = { ...s3, KARIXO_S3_ENDPOINT: 'https://gerdoo-fixture.example.invalid', KARIXO_S3_REGION: 'default',
+    KARIXO_S3_CHAT_BUCKET: 'separate-chat-fixture', KARIXO_S3_CHAT_ACCESS_KEY: 'candidate-only', KARIXO_S3_CHAT_SECRET_KEY: 'fixture' };
+  const managed = new ArvanS3Provider(env, 's3');
+  const legacy = new ArvanS3Provider(env);
+  assert.equal(await legacy.getSignedUrl(managedKey, 60, 'documents'), null);
+  assert.equal(await managed.getSignedUrl(key, 60, 'documents'), null);
+  assert.equal(await managed.signStagedUpload(key, 'documents', 'application/pdf', 123, 'a'.repeat(64)), null);
+  const signed = new URL((await managed.getSignedUrl(managedKey, 60, 'documents'))!);
+  assert.equal(signed.origin, env.KARIXO_S3_ENDPOINT);
+  assert.equal(signed.pathname, `/separate-chat-fixture/${managedKey}`);
+  assert.match(signed.searchParams.get('X-Amz-Credential')!, /^candidate-only\//);
+  const old = new URL((await legacy.getSignedUrl(key, 60, 'documents'))!);
+  assert.equal(old.origin, env.ARVAN_S3_ENDPOINT);
+  assert.equal(await new ArvanS3Provider(s3, 's3').getSignedUrl(managedKey, 60, 'documents'), null);
+});

@@ -72,3 +72,28 @@ try { assert.equal((await client.query("SELECT to_regclass('public._karixo_migra
 finally { await client.end(); }
 JS
 printf '%s\n' 'Hosted gate: verified TLS is required, wrong target is refused, no ledger is created.'
+
+capture() {
+  local marker=$1 endpoint=$2 ca=$3
+  clean BACKUP_DATABASE_URL="postgresql://karixo_release_runtime:$password@127.0.0.1:$port/postgres" \
+    KARIXO_ALLOW_BACKUP_CAPTURE=YES KARIXO_BACKUP_ROLE=karixo_release_runtime \
+    KARIXO_MANAGED_TARGET_ID="$marker" KARIXO_MANAGED_TARGET_ENDPOINT="$endpoint" NODE_EXTRA_CA_CERTS="$ca" \
+    node scripts/capture-postgres-backup.mjs > "$work/capture.log" 2>&1
+}
+refuse_capture() {
+  local phase=$1; shift
+  if capture "$@"; then echo 'Expected backup refusal' >&2; exit 1; fi
+  grep -Fq "\"phase\":\"$phase\"" "$work/capture.log" || { cat "$work/capture.log" >&2; exit 1; }
+}
+refuse_capture configuration "$id" "127.0.0.1:$((port - 1))" "$work/cert.pem"
+refuse_capture configuration "$id" "127.0.0.1:$port" ''
+refuse_capture target "$other_id" "127.0.0.1:$port" "$work/cert.pem"
+clean FIXTURE_SOCKET="$work/sock" FIXTURE_PORT="$port" node --input-type=module <<'JS'
+import pg from 'pg';
+const client = new pg.Client({database:'postgres',host:process.env.FIXTURE_SOCKET,port:Number(process.env.FIXTURE_PORT),user:'karixo_release_admin'});
+await client.connect();
+try { await client.query('GRANT UPDATE ON karixo_ops.managed_target TO karixo_release_runtime'); }
+finally { await client.end(); }
+JS
+refuse_capture target "$id" "127.0.0.1:$port" "$work/cert.pem"
+printf '%s\n' 'Backup capture gate: independent endpoint, CA, marker and read-only privileges enforced.'

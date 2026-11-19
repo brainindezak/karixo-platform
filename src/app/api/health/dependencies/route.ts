@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { pool } from '@/db';
-import { ArvanS3Provider } from '@/services/storage/arvan-s3';
+import { configuredS3Provider, isS3WriteProvider } from '@/services/storage/arvan-s3';
 
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
   }
   const release = process.env.KARIXO_RELEASE_SHA;
   const [storage, state] = await Promise.all([
-    process.env.STORAGE_PROVIDER === 'arvan' && new ArvanS3Provider().ready(),
+    isS3WriteProvider(process.env.STORAGE_PROVIDER) && configuredS3Provider().ready(),
     pool.query(`SELECT EXISTS (SELECT 1 FROM public.release_worker_heartbeat
           WHERE release_sha=$1 AND seen_at > clock_timestamp() - interval '40 seconds') AS worker`, [release])
       .then(({ rows }) => rows[0] as { worker: boolean }).catch(() => null),
