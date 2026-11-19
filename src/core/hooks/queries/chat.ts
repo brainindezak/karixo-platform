@@ -64,7 +64,7 @@ export function useConversationsQuery(userId: string | null) {
   });
 }
 
-type InboxPage = { data: Conversation[]; nextCursor: string | null; personalState: boolean };
+type InboxPage = { data: Conversation[]; nextCursor: string | null; personalState: boolean; personalPrivacy: boolean };
 export function useChatInbox(userId: string, search: string, archived: boolean) {
   return useInfiniteQuery({
     ...polling, queryKey: [...queryKeys.conversations.forUser(userId), "inbox", search, archived],
@@ -160,7 +160,7 @@ export function buildOptimisticMessage(
     id: `tmp_${crypto.randomUUID()}`,
     senderId: senderId || "unknown",
     content: input.content,
-    attachmentUrl: input.attachment ? `/api/files/${input.attachment.id}` : null,
+    attachmentUrl: null,
     attachmentType: input.attachment?.type ?? null,
     createdAt: new Date().toISOString(),
     isRead: false,

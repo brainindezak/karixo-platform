@@ -1,4 +1,4 @@
-import { visibleChatMessage } from "./chat-personal";
+import { chatPrivacyFiltersEnabled, visibleChatMessage } from "./chat-personal";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { conversations, messages, specialistProfiles, storedFiles } from "@/db/schema";
@@ -40,7 +40,7 @@ export async function authorizeChatAttachment(messageId: string, caller: { id: s
   }).from(messages)
     .innerJoin(conversations, eq(messages.conversationId, conversations.id))
     .leftJoin(specialistProfiles, eq(conversations.specialistId, specialistProfiles.id))
-    .where(and(eq(messages.id, messageId), visibleChatMessage(caller.id))).limit(1);
+    .where(and(eq(messages.id, messageId), visibleChatMessage(caller.id, await chatPrivacyFiltersEnabled()))).limit(1);
   if (!row?.attachmentUrl || (row.customerId !== caller.id && !(caller.role === "specialist" && row.specialistUserId === caller.id))) return null;
   return resolveChatFile(row.senderId, null, row.attachmentUrl);
 }

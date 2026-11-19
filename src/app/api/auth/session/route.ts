@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
+import { isAccountUsable } from "@/core/security/accountStatus";
 import { validateSession, getSessionToken } from "../../_lib/session-manager";
 
 // ─── KARIXO SESSION API (M14 hardening) ────────────────────────────────────
@@ -10,12 +11,14 @@ import { validateSession, getSessionToken } from "../../_lib/session-manager";
 // edits (name, email, avatar) survive logout/login because this endpoint
 // reads the persisted row.
 
+const PRIVATE = { "Cache-Control": "private, no-store" };
+
 export async function GET(req: NextRequest) {
   const token = getSessionToken(req);
   if (!token) {
     return NextResponse.json(
       { error: "UNAUTHORIZED", message: "لطفا وارد شوید" },
-      { status: 401 }
+      { status: 401, headers: PRIVATE }
     );
   }
 
@@ -25,7 +28,7 @@ export async function GET(req: NextRequest) {
   if (!sessionUser) {
     return NextResponse.json(
       { error: "UNAUTHORIZED", message: "نشست معتبر نیست" },
-      { status: 401 }
+      { status: 401, headers: PRIVATE }
     );
   }
 
@@ -36,10 +39,10 @@ export async function GET(req: NextRequest) {
     .where(eq(users.id, sessionUser.id))
     .limit(1);
 
-  if (!user || !user.isActive) {
+  if (!user || !isAccountUsable(user)) {
     return NextResponse.json(
       { error: "UNAUTHORIZED", message: "کاربر در پایگاه داده یافت نشد" },
-      { status: 401 }
+      { status: 401, headers: PRIVATE }
     );
   }
 
@@ -58,5 +61,5 @@ export async function GET(req: NextRequest) {
         isVerified: user.isVerified,
       },
     },
-  });
+  }, { headers: PRIVATE });
 }

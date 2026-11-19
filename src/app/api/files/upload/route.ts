@@ -3,6 +3,7 @@ import { requireChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { MINIO_CHAT_PREFIX } from "@/services/storage/minio-chat";
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { storageService } from "@/services/storage/storage-service";
 import {
   accessUrlForFile,
@@ -159,15 +160,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const recorded = await recordStoredFile({
-      ownerUserId: auth.callerUser.user.id,
-      bucket,
-      objectKey: key,
-      folder,
-      contentType: mime,
-      byteSize: file.size,
-      visibility: privateObject ? "private" : "public",
-    });
+    let recorded: { id: string };
+    try {
+      recorded = await recordStoredFile({
+        ownerUserId: auth.callerUser.user.id, bucket, objectKey: key, folder,
+        contentType: mime, byteSize: file.size, visibility: privateObject ? "private" : "public",
+      });
+    } catch (error) {
+      // A database connection may have dropped after commit. Do not delete
+      // the object, retry the INSERT, or tell clients the input was invalid.
+      console.warn("Stored file registration unconfirmed", { code: safeServiceErrorCode(error) });
+      return NextResponse.json({ error: "UPLOAD_OUTCOME_UNCONFIRMED",
+        message: "ثبت فایل تأیید نشد؛ فایل را در گفتگو یا پرونده بررسی کنید" }, { status: 503 });
+    }
 
     const url = privateObject
       ? accessUrlForFile(recorded.id)

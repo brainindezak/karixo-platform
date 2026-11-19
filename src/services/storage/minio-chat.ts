@@ -63,7 +63,7 @@ export class MinioChatProvider implements StorageProvider {
           "Cache-Control": "private, no-store", "If-None-Match": "*" },
       });
       await res.body?.cancel();
-      return { ...out, success: res.ok, errorCode: res.ok ? "none" : res.status === 403 ? "permission_denied" : [408, 504].includes(res.status) ? "provider_timeout" : "provider_unavailable" };
+      return { ...out, success: res.ok, errorCode: res.ok ? "none" : res.status === 403 ? "permission_denied" : (res.status === 408 || res.status >= 500) ? "provider_timeout" : "provider_unavailable" };
     } catch { return { ...out, success: false, errorCode: writeStarted || signal.aborted ? "provider_timeout" : "provider_unavailable" }; }
   }
 

@@ -126,11 +126,10 @@ export function RolePanelShell({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => {
+              onClick={async () => {
                 // Revoke the HttpOnly session, clear the UI mirror, and return
                 // to THIS role's organizational entry — never the public login.
-                logout();
-                router.push(loginPathForRole(roleKey) as never);
+                if (await logout()) router.replace(loginPathForRole(roleKey) as never);
               }}
             >
               خروج

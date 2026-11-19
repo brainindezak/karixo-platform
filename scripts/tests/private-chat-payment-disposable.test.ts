@@ -24,7 +24,7 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
 
   const { db, pool } = await import("../../src/db/index");
   const schema = await import("../../src/db/schema");
-  const { createSession } = await import("../../src/app/api/_lib/session-manager");
+  const { createSession, hashToken, rotateSession, validateSession } = await import("../../src/app/api/_lib/session-manager");
   const { POST: upload } = await import("../../src/app/api/files/upload/route");
   const { POST: realtimeToken } = await import("../../src/app/api/realtime/token/route");
   const { GET: fileGet } = await import("../../src/app/api/files/[id]/route");
@@ -88,6 +88,35 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
       if (user) headers.set("cookie", cookies[user]);
       return new NextRequest(`https://test.invalid${path}`, { ...init, headers });
     }
+    const sessionRoute = (await import("../../src/app/api/auth/session/route")).GET;
+    assert.equal((await sessionRoute(req("/api/auth/session"))).headers.get("cache-control"), "private, no-store");
+    const validSession = await sessionRoute(req("/api/auth/session", "client"));
+    assert.equal(validSession.status, 200);
+    assert.equal(validSession.headers.get("cache-control"), "private, no-store");
+    const { token } = await createSession({ userId: "outsider" });
+    const hash = hashToken(token);
+    await pool.query("UPDATE sessions SET last_used_at = clock_timestamp() - interval '5 minutes' WHERE token_hash = $1", [hash]);
+    const observedActivity = async () => (await pool.query("SELECT last_used_at FROM sessions WHERE token_hash = $1", [hash])).rows[0].last_used_at.getTime();
+    const priorActivity = await observedActivity();
+    assert.equal((await validateSession(token))?.id, "outsider");
+    const refreshed = await observedActivity();
+    assert.ok(refreshed > priorActivity);
+    assert.ok((await Promise.all(Array.from({length: 4}, () => validateSession(token)))).every(Boolean));
+    assert.equal(await observedActivity(), refreshed, "fresh session reads do not write last_used_at repeatedly");
+    const rotations = await Promise.all(Array.from({length: 4}, () => rotateSession(token)));
+    const successors = rotations.filter((session) => session !== null);
+    assert.equal(successors.length, 1, "a source token can create only one successor");
+    assert.equal(await validateSession(token), null);
+    assert.equal((await validateSession(successors[0].token))?.id, "outsider");
+    const logout = (await import("../../src/app/api/auth/logout/route")).POST;
+    cookies.rotation = `karixo_session=${successors[0].token}`;
+    const refusedLogout = await logout(req("/api/auth/logout", "rotation", { method: "POST", headers: { origin: "https://other.invalid", "sec-fetch-site": "cross-site" } }));
+    assert.equal(refusedLogout.status, 403);
+    assert.ok(await validateSession(successors[0].token));
+    const confirmedLogout = await logout(req("/api/auth/logout", "rotation", { method: "POST", headers: { origin: "https://test.invalid" } }));
+    assert.equal(confirmedLogout.status, 200);
+    assert.match(confirmedLogout.headers.get("set-cookie") ?? "", /Max-Age=0/);
+    assert.equal(await validateSession(successors[0].token), null);
     const staleSession = await realtimeToken(req("/api/realtime/token", "client", { method: "POST", headers: { "X-Karixo-Expected-User": "outsider" } }));
     assert.equal(staleSession.status, 409);
     assert.equal(staleSession.headers.get("cache-control"), "private, no-store");
@@ -120,6 +149,8 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal(chatFile.private, true);
     assert.equal(chatFile.bucket, "documents");
     assert.equal(chatFile.key, undefined);
+    const rawFile = await fileGet(req(chatFile.url, "client"), { params: Promise.resolve({ id: chatFile.id }) });
+    assert.equal(rawFile.status, 403, "the upload handle cannot issue its own download URL, even for its owner");
     assert.equal(await resolveOwnedPrivateDocumentUrl(chatFile.url, "client"), null, "chat cannot be submitted as a KYC document");
     assert.equal((await send("client", { expectedSenderId: "outsider" })).status, 409);
     assert.equal((await send("outsider", { attachmentFileId: chatFile.id })).status, 404);
@@ -311,6 +342,12 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
         assert.equal((await rls.query("SELECT id FROM messages WHERE id = $1", [message.id])).rowCount, expected);
       }
       await rls.query("RESET ROLE");
+      await rls.query("UPDATE users SET suspended_at = now() WHERE id = 'specialist'");
+      await rls.query("SET LOCAL ROLE authenticated");
+      await rls.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: "specialist" })]);
+      assert.equal((await rls.query("SELECT id FROM messages WHERE id = $1", [message.id])).rowCount, 0, "suspension applies to message RLS, not only REST");
+      await rls.query("RESET ROLE");
+      await rls.query("UPDATE users SET suspended_at = NULL WHERE id = 'specialist'");
       await rls.query("UPDATE users SET role = 'support_agent' WHERE id = 'specialist'");
       await rls.query("SET LOCAL ROLE authenticated");
       await rls.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: "specialist" })]);
@@ -340,12 +377,20 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal((await (await ack("clientDevice")).json()).data.updated, 1);
     assert.ok((await receipt()).readAt);
     assert.equal((await receipt()).deliveredAt, firstDelivery);
-    process.env.CHAT_PRIVACY_FILTERS = "true";
+    await pool.query("UPDATE conversations SET last_message_preview = 'synthetic-hidden-preview', last_message_at = clock_timestamp() + interval '1 hour' WHERE id = 'thread'");
+    assert.equal((await act("client", "archive")).status, 200);
+    process.env.CHAT_PRIVACY_FILTERS = "false";
     process.env.CHAT_PARTICIPANT_STATE = "false";
+    const archivedAfterPause = await inboxData("client", "?archived=1");
+    assert.equal(archivedAfterPause.personalState, false);
+    assert.equal(archivedAfterPause.personalPrivacy, true);
+    assert.equal(archivedAfterPause.data.find((row: { id: string }) => row.id === "thread").lastMessagePreview, "after personal cutoff");
+    assert.equal(inThread(await inboxData("client")), false);
     assert.equal((await (await history("client")).json()).data.length, 1);
     assert.equal((await chatDownload(req(message.attachmentUrl, "client"), { params })).status, 404);
     assert.equal((await act("client", "archive")).status, 503);
     process.env.CHAT_PARTICIPANT_STATE = "true";
+    assert.equal((await act("client", "restore")).status, 200);
     assert.equal((await ping("outsider")).status, 404);
     assert.deepEqual((await (await ping("client")).json()).data, { sharing: false, online: false, typing: false, lastSeenAt: null });
     assert.equal((await act("client", "share-presence", { enabled: true })).status, 200);
@@ -390,6 +435,16 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     t.diagnostic(`local socket history: 24 concurrent / 20,000 added rows; p95=${samples[22].toFixed(1)}ms (route handlers, not HTTP/WSS)`);
     const bytes = (await pool.query("SELECT count(*)::int AS total FROM messages WHERE conversation_id = 'thread'")).rows[0].total;
     assert.equal(bytes, 20068, "archive/hide operations did not remove stored messages");
+    const registeredFiles = (await pool.query("SELECT count(*)::int AS total FROM stored_files")).rows[0].total;
+    const writesBeforeRegistrationFailure = calls.length;
+    await pool.query("ALTER TABLE stored_files ADD CONSTRAINT fixture_registration_failure CHECK (byte_size <> 101)");
+    try {
+      const failedRegistration = await uploadFile("client", "chat", 101);
+      assert.equal(failedRegistration.status, 503);
+      assert.equal((await failedRegistration.json()).error, "UPLOAD_OUTCOME_UNCONFIRMED");
+      assert.equal(calls.length, writesBeforeRegistrationFailure + 2, "policy and a single object write, no destructive compensation");
+      assert.equal((await pool.query("SELECT count(*)::int AS total FROM stored_files")).rows[0].total, registeredFiles);
+    } finally { await pool.query("ALTER TABLE stored_files DROP CONSTRAINT fixture_registration_failure"); }
     process.env.CHAT_MINIO_ENDPOINT = minioOrigin;
     process.env.CHAT_MINIO_BUCKET = "sealed-chat";
     process.env.CHAT_MINIO_ACCESS_KEY = "fixture";

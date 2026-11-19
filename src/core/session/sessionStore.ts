@@ -2,7 +2,7 @@
 // Single subscription source for client-side session state.
 //
 // Architecture (useSyncExternalStore):
-//   External session storage (localStorage: karixo_token + karixo_user)
+//   External session storage (localStorage: karixo_user)
 //     ↓  shared snapshot / subscription layer (this module)
 //     ↓  useSyncExternalStore
 //     ↓  React components / hooks (useCurrentUser, pages)
@@ -18,7 +18,7 @@
 //
 // This replaces the previous per-component `useEffect` + localStorage reads.
 
-import type { Role } from "@/core/auth/rbac";
+import { rolePermissions, type Role } from "@/core/auth/rbac";
 
 export interface SessionUser {
   id: string;
@@ -47,23 +47,23 @@ const listeners = new Set<Listener>();
 
 // `undefined` sentinel guarantees the first client read always refreshes.
 let cachedRaw: string | null | undefined = undefined;
-let cachedUser: SessionUser | null = null;
 let cachedSnapshot: SessionSnapshot = SERVER_SNAPSHOT;
-let cacheInitialized = false;
 
 function parseUser(raw: string | null): SessionUser | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<SessionUser>;
-    if (!parsed || typeof parsed !== "object" || !parsed.role) return null;
+    if (!parsed || typeof parsed !== "object" || typeof parsed.id !== "string" || !parsed.id.trim() ||
+        typeof parsed.role !== "string" || !Object.hasOwn(rolePermissions, parsed.role)) return null;
+    const text = (value: unknown) => typeof value === "string" ? value : undefined;
     return {
-      id: parsed.id || "unknown",
-      phone: parsed.phone,
-      email: parsed.email,
-      firstName: parsed.firstName,
-      lastName: parsed.lastName,
-      avatarUrl: parsed.avatarUrl ?? null,
-      role: parsed.role as Role,
+      id: parsed.id,
+      phone: text(parsed.phone),
+      email: text(parsed.email),
+      firstName: text(parsed.firstName),
+      lastName: text(parsed.lastName),
+      avatarUrl: text(parsed.avatarUrl) ?? null,
+      role: parsed.role,
     };
   } catch {
     return null;
@@ -76,11 +76,12 @@ function refreshCache(): boolean {
   // The HttpOnly cookie is the authoritative credential; karixo_user only
   // carries the UI identity. Presence of a stored user implies an active
   // session (the server re-validates on every API call).
-  const raw = window.localStorage.getItem(STORAGE_KEY);
+  let raw: string | null;
+  try { raw = window.localStorage.getItem(STORAGE_KEY); }
+  catch { raw = null; } // disabled storage must not crash React hydration
   if (raw === cachedRaw) return false;
   cachedRaw = raw;
-  cachedUser = parseUser(raw);
-  cachedSnapshot = { user: cachedUser, resolved: true };
+  cachedSnapshot = { user: parseUser(raw), resolved: true };
   return true;
 }
 
@@ -90,10 +91,7 @@ function emitChange() {
 
 /** Client snapshot. Lazily initializes the cache on first call (client-only). */
 export function getSessionSnapshot(): SessionSnapshot {
-  if (!cacheInitialized) {
-    cacheInitialized = true;
-    refreshCache();
-  }
+  if (cachedRaw === undefined || listeners.size === 0) refreshCache();
   return cachedSnapshot;
 }
 
@@ -106,17 +104,29 @@ export function getSessionServerSnapshot(): SessionSnapshot {
  * Subscribes to session changes: the app's own broadcast event (same-tab
  * mutations) and the native `storage` event (other tabs).
  */
+function notifyIfChanged() {
+  if (refreshCache()) emitChange();
+}
+
+function onStorage(event: StorageEvent) {
+  // null denotes localStorage.clear(). Ignore unrelated storage keys.
+  if (event.key === STORAGE_KEY || event.key === null) notifyIfChanged();
+}
+
 export function subscribeSession(listener: Listener): () => void {
+  if (typeof window === "undefined") return () => {};
+  if (listeners.size === 0) {
+    window.addEventListener(SYNC_EVENT, notifyIfChanged);
+    window.addEventListener("storage", onStorage);
+  }
   listeners.add(listener);
-  const onChange = () => {
-    if (refreshCache()) emitChange();
-  };
-  window.addEventListener(SYNC_EVENT, onChange);
-  window.addEventListener("storage", onChange);
+  notifyIfChanged();
   return () => {
     listeners.delete(listener);
-    window.removeEventListener(SYNC_EVENT, onChange);
-    window.removeEventListener("storage", onChange);
+    if (listeners.size === 0) {
+      window.removeEventListener(SYNC_EVENT, notifyIfChanged);
+      window.removeEventListener("storage", onStorage);
+    }
   };
 }
 

@@ -33,7 +33,9 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalo
   SELECT EXISTS (SELECT 1 FROM public.conversations c
     LEFT JOIN public.specialist_profiles p ON p.id = c.specialist_id
     LEFT JOIN public.users u ON u.id = p.user_id AND u.role = 'specialist'
-    WHERE c.id = $2 AND (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub') IN (c.customer_id, u.id))
+    JOIN public.users actor ON actor.id = (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')
+    WHERE c.id = $2 AND actor.id IN (c.customer_id, u.id)
+      AND actor.is_active AND actor.suspended_at IS NULL AND actor.deleted_at IS NULL)
   AND NOT EXISTS (SELECT 1 FROM public.chat_hidden_messages h
     WHERE h.message_id = $1 AND h.user_id = (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))
   AND NOT EXISTS (SELECT 1 FROM public.chat_participant_state s

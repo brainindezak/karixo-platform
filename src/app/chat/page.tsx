@@ -116,6 +116,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
   const activeDenied = accessDenied(detailQuery.error) || (activeId === targetQuery.data?.id && accessDenied(targetQuery.error));
   const activeConv = activeId && !activeDenied ? selected ?? conversations.find((c) => c.id === activeId) : undefined;
   const hasTarget = Boolean(selector);
+  const archiveEnabled = conversationsQuery.data?.pages[0]?.personalPrivacy === true;
   const personalEnabled = conversationsQuery.data?.pages[0]?.personalState === true;
   const presence = useChatPresence(activeId, userId, personalEnabled && Boolean(activeConv?.canSend), presenceRevision);
   const personalAction = async (action: string, args: Record<string, unknown> = {}) => {
@@ -229,6 +230,8 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
           id: data.data.id,
           type: contentType,
         });
+      } else if (data.error === "UPLOAD_OUTCOME_UNCONFIRMED") {
+        showToast("error", "نتیجهٔ بارگذاری تأیید نشد و پیوست ارسال نشد");
       } else {
         showToast("error", "خطا در بارگذاری فایل");
       }
@@ -367,7 +370,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
             </div>
           </div>
 
-          {personalEnabled && <div className="flex gap-2 px-4 py-2 text-xs">
+          {archiveEnabled && <div className="flex gap-2 px-4 py-2 text-xs">
             <Button size="sm" variant="outline" aria-pressed={!archived} onClick={() => setArchived(false)}>صندوق گفتگو</Button>
             <Button size="sm" variant="outline" aria-pressed={archived} onClick={() => setArchived(true)}>آرشیو شخصی</Button>
           </div>}

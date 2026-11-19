@@ -59,6 +59,9 @@ export async function authorizeStoredFile(
   const [file] = await db.select().from(storedFiles).where(eq(storedFiles.id, fileId)).limit(1);
   if (!file) return null;
   const folder = file.folder.toLowerCase();
+  // Chat files have exactly one download boundary: the message route. A
+  // registered upload ID is a send handle, not an alternative download URL.
+  if (folder === "chat") return null;
   if (file.visibility === "public") return isPrivateFolder(folder) ? null : file;
   if (file.visibility !== "private" || file.bucket !== "documents") return null;
   if (file.ownerUserId === caller.id) return file;

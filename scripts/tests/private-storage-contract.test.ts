@@ -115,3 +115,23 @@ test("documents never accept an opt-out of bucket privacy verification", async (
   assert.equal(await provider.getSignedUrl("chat/sample.pdf", 60), null);
   assert.equal(lookups, 3);
 });
+
+test("a failed object write is not replayed or treated as a confirmed rejection", async (t) => {
+  let writes = 0;
+  let mode: "reset" | "server" | "denied" = "reset";
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    if (!init?.method) return Response.json({ id: "documents", public: false });
+    writes++;
+    assert.equal(init.method, "POST");
+    assert.equal(new Headers(init.headers).has("x-upsert"), false, "uploads create a new object, never overwrite one");
+    if (mode === "reset") throw new TypeError("fixture connection lost after submission");
+    return Response.json({}, { status: mode === "server" ? 502 : 403 });
+  });
+  const save = () => provider.upload({ key: "chat/test.pdf", public: false, data: new Uint8Array([1]) });
+  assert.equal((await save()).errorCode, "provider_timeout");
+  mode = "server";
+  assert.equal((await save()).errorCode, "provider_timeout");
+  mode = "denied";
+  assert.equal((await save()).errorCode, "permission_denied");
+  assert.equal(writes, 3);
+});

@@ -68,14 +68,13 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
         }
       : null);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (onLogout) {
       onLogout();
       return;
     }
 
-    session.logout();
-    router.push("/");
+    if (await session.logout()) router.replace("/");
   };
 
   const navLinks = [

@@ -2,6 +2,7 @@ import { and, eq, or, sql } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/db";
 import { conversations, specialistProfiles, userBlocks } from "@/db/schema";
+import { allowsBrowserMutation } from "./request-origin";
 import { requireCallerUser } from "./slice";
 
 export type ChatTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -17,9 +18,7 @@ export function isChatId(value: unknown): value is string {
 
 export async function requireChatCaller(req: NextRequest) {
   // Browser cross-origin cookie mutations must not depend on SameSite alone.
-  const origin = req.headers.get("origin");
-  if (!/^(GET|HEAD|OPTIONS)$/i.test(req.method) && (req.headers.get("sec-fetch-site") === "cross-site" ||
-      (origin !== null && origin !== new URL(req.url).origin && origin !== process.env.NEXT_PUBLIC_SITE_URL))) {
+  if (!/^(GET|HEAD|OPTIONS)$/i.test(req.method) && !allowsBrowserMutation(req)) {
     return { ok: false as const, res: chatError(403, "ORIGIN_FORBIDDEN") };
   }
   const auth = await requireCallerUser(req);

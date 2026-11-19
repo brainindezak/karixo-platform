@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { TEST_USERS, E2E_OTP } from "./helpers/dev-login";
+import { TEST_USERS, E2E_OTP, loginViaDevLogin } from "./helpers/dev-login";
 
 // ─── AUTH FLOW (P4) ────────────────────────────────────────────────────────
 // The OTP login journey is the single most incident-prone flow in this app
@@ -84,4 +84,30 @@ test.describe("auth flow", () => {
     await expect(page).toHaveTitle(/پنل مشتری|کاریکسو/);
     await expect(page.locator("body")).not.toContainText("مرکز فرماندهی مدیریت");
   });
+});
+
+// Browser networking is disabled only for the first attempt; the second goes through the
+// real built route and a fresh session database row.
+test("logout stays on the account after a failed revocation and succeeds on retry", async ({ page, request }) => {
+  const client = await loginViaDevLogin(request, TEST_USERS.client.phone);
+  await page.context().addCookies((await client.storageState()).cookies);
+  await page.goto("/");
+  await page.evaluate(({ id, role }) => {
+    localStorage.setItem("karixo_user", JSON.stringify({ id, role }));
+    window.dispatchEvent(new Event("karixo:auth-change"));
+  }, TEST_USERS.client);
+  await page.goto("/profile");
+  await expect(page).toHaveURL(/\/profile$/);
+  const profileLogout = page.getByRole("button", { name: "خروج از حساب", exact: true }).last();
+  await page.context().setOffline(true);
+  try {
+    await profileLogout.click();
+    await expect(page.getByText(/خروج از حساب تأیید نشد/)).toBeVisible();
+    await expect(page).toHaveURL(/\/profile$/);
+  } finally { await page.context().setOffline(false); }
+  expect((await page.request.get("/api/auth/session")).status()).toBe(200);
+  await profileLogout.click();
+  await expect(page).toHaveURL(/\/$/);
+  expect((await page.request.get("/api/auth/session")).status()).toBe(401);
+  expect((await client.get("/api/auth/session")).status(), "the original token is also revoked in the database").toBe(401);
 });

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, count, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
-import { chatParticipantStateEnabled, personalArchiveStatus, personalConversationJoin, visibleChatMessage, personalEmptyHistory } from "../../_lib/chat-personal";
+import { chatParticipantStateEnabled, chatPrivacyFiltersEnabled, personalArchiveStatus, visibleChatMessage, personalLatestMessage } from "../../_lib/chat-personal";
 import { decodeChatCursor } from "@/core/chat-cursor";
 import { db } from "@/db";
 import { conversations, messages, requests, specialistProfiles, users, userBlocks, serviceContracts } from "@/db/schema";
@@ -49,7 +49,7 @@ export const CONTACT_UNLOCKED_STATUSES = [
 ];
 
 /** Conversations the caller belongs to, serialized to the UI contract. */
-async function getConversationsForCaller(userId: string, role: string, filter?: SQL, cursor?: { at: string; id: string } | null, q = "", size = 30, archive = false) {
+async function getConversationsForCaller(userId: string, role: string, privacy: boolean, filter?: SQL, cursor?: { at: string; id: string } | null, q = "", size = 30, archive = false) {
   // Specialist callers are identified by their user id; resolve their
   // profile id to match conversations.specialistId.
   let specialistProfileId: string | null = null;
@@ -63,13 +63,13 @@ async function getConversationsForCaller(userId: string, role: string, filter?: 
   }
 
   const membership = or(eq(conversations.customerId, userId), specialistProfileId ? eq(conversations.specialistId, specialistProfileId) : undefined);
-  const view = personalConversationJoin(userId);
+  const archiveStatus = personalArchiveStatus(userId, privacy);
   const rawRows = await db
     .select({
       conversation: conversations,
       cursorAt: sql<string>`to_char(${conversations.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
-      archived: personalArchiveStatus(userId),
-      emptyHistory: personalEmptyHistory(userId),
+      archived: archiveStatus,
+      latest: personalLatestMessage(userId, privacy),
       requestTitle: requests.title,
       requestStatus: requests.status,
       contactUnlockRule: serviceContracts.contactUnlockRule,
@@ -80,7 +80,7 @@ async function getConversationsForCaller(userId: string, role: string, filter?: 
     .leftJoin(serviceContracts, and(eq(serviceContracts.requestId, requests.id),
       eq(serviceContracts.customerUserId, conversations.customerId), eq(serviceContracts.specialistId, conversations.specialistId)))
     .where(and(membership, filter,
-      !filter ? view(archive) : undefined,
+      !filter ? sql`${archiveStatus} = ${archive}` : undefined,
       cursor ? sql`(${conversations.updatedAt}, ${conversations.id}) < (${cursor.at}::timestamptz, ${cursor.id})` : undefined,
       q ? sql`(strpos(lower(coalesce(${requests.title}, '')), lower(${q})) > 0 OR EXISTS (
         SELECT 1 FROM users u WHERE u.id = CASE WHEN ${conversations.customerId} = ${userId}
@@ -100,7 +100,7 @@ async function getConversationsForCaller(userId: string, role: string, filter?: 
     .select({ conversationId: messages.conversationId, value: count() })
     .from(messages)
     .where(and(eq(messages.isRead, false), ne(messages.senderId, userId),
-      visibleChatMessage(userId),
+      visibleChatMessage(userId, privacy),
       inArray(messages.conversationId, convRows.map((row) => row.conversation.id))))
     .groupBy(messages.conversationId);
   const unreadByConv = new Map(unreadRows.map((r) => [r.conversationId, Number(r.value)]));
@@ -186,8 +186,8 @@ async function getConversationsForCaller(userId: string, role: string, filter?: 
       isBlocked,
       blockedByMe: Boolean(counterpartUserId && blockedPairs.has(`${userId}:${counterpartUserId}`)),
       canSend: Boolean(counterpartUserId && !isBlocked && conv.isActive && conv.status === "active"),
-      lastMessagePreview: row.emptyHistory ? null : conv.bookingId && !conv.lastMessageAt ? "گفتگوی رزرو" : conv.lastMessagePreview,
-      lastMessageAt: row.emptyHistory ? null : conv.lastMessageAt?.toISOString() ?? null,
+      lastMessagePreview: row.latest?.preview ?? (conv.bookingId && !conv.lastMessageAt ? "گفتگوی رزرو" : privacy ? null : conv.lastMessagePreview),
+      lastMessageAt: privacy ? row.latest?.at ?? null : conv.lastMessageAt?.toISOString() ?? null,
       unreadCount: unreadByConv.get(conv.id) ?? 0,
       relatedRequestId: conv.requestId,
       relatedBookingId: conv.bookingId,
@@ -201,12 +201,15 @@ async function getConversationsForCaller(userId: string, role: string, filter?: 
 export async function GET(req: NextRequest) {
   const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
+  const user = auth.callerUser.user;
+  const limited = await enforceRateLimit(req, "chat:inbox", { max: 180, windowMs: 60_000 }, user.id);
+  if (limited) return limited;
+  const privacy = await chatPrivacyFiltersEnabled();
   if (req.nextUrl.searchParams.get("unread") === "1") {
-    const user = auth.callerUser.user;
     const [row] = await db.select({ unread: count() }).from(messages)
       .innerJoin(conversations, eq(messages.conversationId, conversations.id))
       .leftJoin(specialistProfiles, eq(conversations.specialistId, specialistProfiles.id))
-      .where(and(eq(messages.isRead, false), ne(messages.senderId, user.id), visibleChatMessage(user.id), or(eq(conversations.customerId, user.id),
+      .where(and(eq(messages.isRead, false), ne(messages.senderId, user.id), visibleChatMessage(user.id, privacy), or(eq(conversations.customerId, user.id),
         user.role === "specialist" ? eq(specialistProfiles.userId, user.id) : undefined)));
     return NextResponse.json({ success: true, data: { unread: row?.unread ?? 0 } }, { headers: CHAT_PRIVATE });
   }
@@ -218,13 +221,12 @@ export async function GET(req: NextRequest) {
   if (selectors.filter((x) => x !== null).length > 1 || selectors.some((x) => x !== null && !isChatId(x)) ||
       (before !== null && !cursor) || q.length > 100 || q.includes("\0")) return chatError(400, "VALIDATION_ERROR");
   const [id, requestId, bookingId, profile] = selectors;
-  const user = auth.callerUser.user;
   const selector = id ? eq(conversations.id, id) : requestId ? eq(conversations.requestId, requestId) : bookingId
     ? eq(conversations.bookingId, bookingId) : profile
       ? and(eq(conversations.customerId, user.id), eq(conversations.specialistId, profile)) : undefined;
-  const result = await getConversationsForCaller(user.id, user.role, selector, selector ? null : cursor, selector ? "" : q, selector ? 1 : 30, p.get("archived") === "1");
+  const result = await getConversationsForCaller(user.id, user.role, privacy, selector, selector ? null : cursor, selector ? "" : q, selector ? 1 : 30, p.get("archived") === "1");
   if (selector && !result.data.length) return chatNotFound();
-  return NextResponse.json({ success: true, ...result, personalState: chatParticipantStateEnabled() }, { headers: CHAT_PRIVATE });
+  return NextResponse.json({ success: true, ...result, personalState: chatParticipantStateEnabled(), personalPrivacy: privacy }, { headers: CHAT_PRIVATE });
 }
 
 export async function POST(req: NextRequest) {

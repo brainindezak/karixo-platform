@@ -6,7 +6,7 @@ import { chatAttachmentPath, resolveChatFile } from "../../_lib/chat-attachments
 import { accessUrlForFile } from "../../_lib/files";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { CHAT_PRIVATE, chatBlockExists, chatError, chatMembership, chatNotFound, isChatId, lockChatPair, readChatJson, requireChatCaller } from "../../_lib/chat-access";
-import { chatParticipantStateEnabled, visibleChatMessage } from "../../_lib/chat-personal";
+import { chatParticipantStateEnabled, chatPrivacyFiltersEnabled, visibleChatMessage } from "../../_lib/chat-personal";
 import { isUuid } from "@/core/validation/identifiers";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { detectCircumvention, isConversationBeforeContract } from "@/core/booking/antiCircumvention";
@@ -38,9 +38,10 @@ export async function GET(req: NextRequest) {
   const before = searchParams.get("before");
   const q = searchParams.get("q")?.trim() || "";
   if (!isChatId(conversationId) || (before !== null && !isUuid(before)) || q.length > 100 || q.includes("\0")) return invalid();
-  if (!await chatMembership(conversationId, auth.callerUser.user)) return chatNotFound();
   const limited = await enforceRateLimit(req, "chat:history", { max: 120, windowMs: 60_000 }, auth.callerUser.user.id);
   if (limited) return limited;
+  if (!await chatMembership(conversationId, auth.callerUser.user)) return chatNotFound();
+  const privacy = await chatPrivacyFiltersEnabled();
   if (before) {
     const [cursor] = await db.select({ id: messages.id }).from(messages)
       .where(and(eq(messages.id, before), eq(messages.conversationId, conversationId))).limit(1);
@@ -50,7 +51,7 @@ export async function GET(req: NextRequest) {
   // skip rows within the same millisecond. Search is a literal substring.
   const rows = await db.select(messageColumns()).from(messages).where(and(
     eq(messages.conversationId, conversationId),
-    visibleChatMessage(auth.callerUser.user.id),
+    visibleChatMessage(auth.callerUser.user.id, privacy),
     before ? sql`(${messages.createdAt}, ${messages.id}) < (select created_at, id from messages where id = ${before} and conversation_id = ${conversationId})` : undefined,
     q ? sql`strpos(lower(${messages.content}), lower(${q})) > 0` : undefined,
   )).orderBy(desc(messages.createdAt), desc(messages.id)).limit(PAGE_SIZE + 1);
@@ -76,10 +77,11 @@ export async function PATCH(req: NextRequest) {
   if (!member) return chatNotFound();
   const limited = await enforceRateLimit(req, deliveryOnly ? "chat:deliver" : "chat:read", CHAT_WRITE, user.id);
   if (limited) return limited;
+  const privacy = await chatPrivacyFiltersEnabled();
   const updated = await db.transaction(async (tx) => {
     if (member.counterpart) await lockChatPair(tx, user.id, member.counterpart);
     if ((await chatMembership(conversationId, user, tx))?.counterpart !== member.counterpart) return null;
-    const where = and(eq(messages.conversationId, conversationId), ne(messages.senderId, user.id), visibleChatMessage(user.id), inArray(messages.id, ids));
+    const where = and(eq(messages.conversationId, conversationId), ne(messages.senderId, user.id), visibleChatMessage(user.id, privacy), inArray(messages.id, ids));
     if (receiptsEnabled) {
       const delivery = await tx.execute(sql`update messages set delivered_at = greatest(clock_timestamp(), created_at)
         where ${where} and delivered_at is null`);
@@ -139,7 +141,7 @@ export async function POST(req: NextRequest) {
         if (existing) {
           if (existing.conversationId !== conv.id || existing.senderId !== user.id ||
               (existing.content ?? "") !== content || existing.attachmentUrl !== attachmentUrl) return conflict();
-          const [visible] = await tx.select({ id: messages.id }).from(messages).where(and(eq(messages.id, existing.id), visibleChatMessage(user.id)));
+          const [visible] = await tx.select({ id: messages.id }).from(messages).where(and(eq(messages.id, existing.id), visibleChatMessage(user.id, await chatPrivacyFiltersEnabled(tx))));
           return visible ? json(serialize(existing)) : chatNotFound();
         }
       }

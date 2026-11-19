@@ -239,13 +239,12 @@ export class SupabaseStorageProvider implements StorageProvider {
     return bucket ? bucketForFolder(bucket) : bucketForKey(key);
   }
 
-  private headers(contentType?: string, upsert = false): Record<string, string> {
+  private headers(contentType?: string): Record<string, string> {
     const headers: Record<string, string> = {
       apikey: this.apiKey,
       Authorization: `Bearer ${this.apiKey}`,
     };
     if (contentType) headers["Content-Type"] = contentType;
-    if (upsert) headers["x-upsert"] = "true";
     return headers;
   }
 
@@ -273,12 +272,14 @@ export class SupabaseStorageProvider implements StorageProvider {
 
     const signal = AbortSignal.timeout(this.timeoutMs);
     const privateUpload = bucket === "documents" || input.public === false;
+    let writeStarted = false;
     try {
       // `public: false` on our input cannot override a public Supabase bucket.
       // Verify the actual bucket before sending a single private byte.
       if (privateUpload && !(await this.bucketIsPrivate(bucket, signal))) {
         return { success: false, key: input.key, bucket, errorCode: "permission_denied" };
       }
+      writeStarted = true;
       const res = await fetch(
         `${this.url}/storage/v1/object/${encodeURIComponent(bucket)}/${key}`,
         {
@@ -286,14 +287,14 @@ export class SupabaseStorageProvider implements StorageProvider {
           redirect: "error",
           cache: "no-store",
           signal,
-          headers: this.headers(input.contentType ?? "application/octet-stream", true),
+          headers: this.headers(input.contentType ?? "application/octet-stream"),
           body: input.data as BodyInit,
         }
       );
 
       if (!res.ok) {
         console.error(`[supabase-storage] upload failed (${res.status})`);
-        return { success: false, key: input.key, bucket, errorCode: this.mapError(res.status) };
+        return { success: false, key: input.key, bucket, errorCode: res.status >= 500 ? "provider_timeout" : this.mapError(res.status) };
       }
 
       return {
@@ -305,7 +306,7 @@ export class SupabaseStorageProvider implements StorageProvider {
       };
     } catch {
       console.error("[supabase-storage] upload request failed");
-      return { success: false, key: input.key, bucket, errorCode: signal.aborted ? "provider_timeout" : "provider_unavailable" };
+      return { success: false, key: input.key, bucket, errorCode: writeStarted || signal.aborted ? "provider_timeout" : "provider_unavailable" };
     }
   }
 

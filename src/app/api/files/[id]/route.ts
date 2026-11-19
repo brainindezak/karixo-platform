@@ -14,7 +14,10 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  if (!auth.ok) {
+    for (const [key, value] of Object.entries(PRIVATE_HEADERS)) auth.res.headers.set(key, value);
+    return auth.res;
+  }
 
   const limited = await enforceRateLimit(
     req,
