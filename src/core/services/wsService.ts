@@ -16,7 +16,8 @@
 //     onError; REST polling continues.
 //   * The 5-minute JWT is re-minted and re-applied before expiry.
 
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { startRealtimeTokenLease } from "@/core/realtime/tokenLease";
+import { RealtimeClient } from "@supabase/supabase-js";
 import {
   REALTIME_CHANNELS,
   mapPostgresChange,
@@ -30,15 +31,19 @@ const REALTIME_ENABLED = process.env.NEXT_PUBLIC_REALTIME_ENABLED === "true";
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 
-const TOKEN_REFRESH_MS = 240_000; // re-apply the 5-min JWT before it expires
+function isSecureOrigin(value: string) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.pathname === "/" && !url.username && !url.password && !url.search && !url.hash;
+  } catch { return false; }
+}
 
 class RealtimeWs {
-  private client: SupabaseClient | null = null;
+  private client: RealtimeClient | null = null;
   private userId = "";
-  private listeners = new Map<string, Set<MessageHandler>>();
+  private listeners = new Map<string, Set<{ handler: MessageHandler; userId?: string }>>();
   private errorListeners = new Set<ErrorHandler>();
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private tokenRefreshTimer: ReturnType<typeof setInterval> | null = null;
+  private lease: ReturnType<typeof startRealtimeTokenLease> | null = null;
   private consumers = 0;
   private generation = 0;
 
@@ -48,7 +53,7 @@ class RealtimeWs {
     if (this.userId !== userId) {
       this.disconnect();
       this.userId = userId;
-      void this.init(userId, this.generation);
+      this.init(userId, this.generation);
     }
     this.consumers++;
     const generation = this.generation;
@@ -60,121 +65,82 @@ class RealtimeWs {
     };
   }
 
-  private async init(userId: string, generation: number, attempt = 0) {
-    if (!REALTIME_ENABLED || !SUPABASE_URL || !SUPABASE_ANON_KEY) {
-      // REST fallback mode — components already fetch; stay silent.
-      return;
-    }
+  private init(userId: string, generation: number) {
+    if (!REALTIME_ENABLED || !isSecureOrigin(SUPABASE_URL) || !SUPABASE_ANON_KEY) return;
     const current = () => generation === this.generation;
-    const retry = () => {
-      if (!current() || this.reconnectTimer !== null) return;
-      const delay = Math.min(60_000, 1000 * 2 ** Math.min(attempt, 6)) + Math.random() * 750;
-      this.reconnectTimer = setTimeout(() => {
-        this.reconnectTimer = null;
-        if (current()) void this.init(userId, generation, attempt + 1);
-      }, delay);
-    };
-    const requestToken = () => fetch("/api/realtime/token", {
-      method: "POST", headers: { "X-Karixo-Expected-User": userId }, cache: "no-store", signal: AbortSignal.timeout(10_000),
-    });
-    try {
-      const tokenRes = await requestToken();
-      if (!current()) return;
-      if (!tokenRes.ok) {
-        this.emitError(new Error(`realtime token unavailable (${tokenRes.status}) — REST fallback`));
-        if (![401, 403, 409, 503].includes(tokenRes.status)) retry();
-        // 503 can mean either temporary service failure or unconfigured token service.
-        if (tokenRes.status === 503 && attempt < 5) retry();
-        return;
-      }
-      const body = (await tokenRes.json()) as { data?: { token: string } };
-      if (!current()) return;
-      const token = body.data?.token;
-      if (!token) {
-        this.emitError(new Error("realtime token missing from response — REST fallback"));
-        return;
-      }
-
-      const client = this.client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-        realtime: { params: { eventsPerSecond: 5 } },
-      });
-      await client.realtime.setAuth(token);
-      if (!current()) return;
-
-      client
-        .channel(REALTIME_CHANNELS.messages)
-        .on(
-          "postgres_changes",
-          { event: "INSERT", schema: "public", table: "messages" },
-          (payload) => {
-            if (!current()) return;
-            const evt = mapPostgresChange(payload as never);
-            if (evt) this.emit(evt.type, evt);
-          }
-        )
-        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, (payload) => {
-          if (!current()) return;
-          const event = mapPostgresChange(payload as never);
-          if (event) this.emit(event.type, event);
-        })
-        .subscribe((status) => {
-          if (current() && status === "SUBSCRIBED") this.emit("transport:subscribed", undefined);
+    this.lease = startRealtimeTokenLease({
+      request: async (signal) => {
+        const res = await fetch("/api/realtime/token", { method: "POST", redirect: "error",
+          headers: { "X-Karixo-Expected-User": userId }, cache: "no-store", signal });
+        if (!res.ok) return { status: res.status };
+        const body = await res.json() as { data?: { token?: string; expiresAt?: string } };
+        return { token: body.data?.token ?? "", expiresAt: body.data?.expiresAt ?? "" };
+      },
+      apply: async (token) => {
+        if (!current()) return;
+        if (this.client) {
+          const activeClient = this.client;
+          try { await activeClient.setAuth(token); }
+          catch (error) { if (this.client === activeClient) this.dropClient(); throw error; }
+          return;
+        }
+        // A full SupabaseClient refreshes Realtime from its own auth session
+        // (or falls back to the anon key). Keep the Karixo JWT as the sole
+        // authenticated identity across heartbeat and reconnect.
+        const endpoint = new URL("/realtime/v1", SUPABASE_URL);
+        endpoint.protocol = "wss:";
+        const client = this.client = new RealtimeClient(endpoint.href, {
+          params: { apikey: SUPABASE_ANON_KEY, eventsPerSecond: 5 },
         });
-
-      client
-        .channel(REALTIME_CHANNELS.notifications)
-        .on(
-          "postgres_changes",
-          { event: "INSERT", schema: "public", table: "notifications" },
-          (payload) => {
-            if (!current()) return;
-            const evt = mapPostgresChange(payload as never);
-            if (evt) this.emit(evt.type, evt);
-          }
-        )
-        .subscribe();
-
-      // Re-mint + re-apply before the 5-minute JWT expires (documented
-      // requirement: setAuth must be re-applied on refresh).
-      this.tokenRefreshTimer = setInterval(async () => {
         try {
-          const res = await requestToken();
-          if (!current()) return;
-          if (res.status === 401 || res.status === 409) {
-            this.disconnect();
-            return;
-          }
-          if (res.ok) {
-            const next = (await res.json()) as { data?: { token: string } };
-            if (current() && next.data?.token) await client.realtime.setAuth(next.data.token);
-          }
-        } catch {
-          /* keep current token; next tick retries */
+          await client.setAuth(token);
+          if (!current() || this.client !== client) return;
+          const usable = () => current() && this.client === client && this.lease?.isCurrent() === true;
+          const signalChange = (payload: Parameters<typeof mapPostgresChange>[0]) => {
+            if (!usable()) return;
+            const evt = mapPostgresChange(payload);
+            if (evt) this.emit(evt.type, { ...evt, payload: {} });
+          };
+          const statusChanged = (status: string) => {
+            if (!usable()) return;
+            if (status === "SUBSCRIBED") this.emit("transport:subscribed", undefined);
+            if (status === "TIMED_OUT" || status === "CHANNEL_ERROR") {
+              // Supabase owns channel rejoin. Polling continues and successful
+              // rejoin invalidates REST queries to recover missed events.
+              this.emitError(new Error("realtime channel unavailable — REST fallback"));
+            }
+          };
+          client.channel(REALTIME_CHANNELS.messages)
+            .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, signalChange)
+            .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, signalChange)
+            .subscribe(statusChanged);
+          client.channel(REALTIME_CHANNELS.notifications)
+            .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications" }, signalChange)
+            .subscribe(statusChanged);
+        } catch (error) {
+          if (this.client === client) this.dropClient();
+          throw error;
         }
-      }, TOKEN_REFRESH_MS);
-    } catch (err) {
-      if (current()) {
-        const partial = this.client;
-        this.client = null;
-        if (partial) {
-          partial.realtime.disconnect();
-          void partial.removeAllChannels().catch(() => {});
-        }
-        this.emitError(err instanceof Error ? err : new Error("realtime init failed — REST fallback"));
-        retry();
-      }
-    }
+      },
+      drop: () => { if (current()) this.dropClient(); },
+      degraded: () => this.emitError(new Error("realtime token unavailable — REST fallback")),
+    });
   }
 
-  on(type: string, handler: MessageHandler): () => void {
-    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
-    this.listeners.get(type)?.add(handler);
-    return () => this.listeners.get(type)?.delete(handler);
+  on(type: string, handler: MessageHandler, userId?: string): () => void {
+    const group = this.listeners.get(type) ?? new Set();
+    this.listeners.set(type, group);
+    const entry = { handler, userId };
+    group.add(entry);
+    return () => {
+      group.delete(entry);
+      if (!group.size && this.listeners.get(type) === group) this.listeners.delete(type);
+    };
   }
 
   off(type: string, handler: MessageHandler) {
-    this.listeners.get(type)?.delete(handler);
+    const group = this.listeners.get(type);
+    for (const entry of group ?? []) if (entry.handler === handler) group?.delete(entry);
   }
 
   onError(handler: ErrorHandler): () => void {
@@ -194,19 +160,17 @@ class RealtimeWs {
     this.generation++;
     this.consumers = 0;
     this.userId = "";
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.tokenRefreshTimer) {
-      clearInterval(this.tokenRefreshTimer);
-      this.tokenRefreshTimer = null;
-    }
+    this.lease?.stop();
+    this.lease = null;
+    this.dropClient();
+  }
+
+  private dropClient() {
     const client = this.client;
     this.client = null;
     if (client) {
-      client.realtime.disconnect();
-      void client.removeAllChannels().catch(() => {});
+      for (const channel of client.getChannels()) channel.teardown();
+      void client.disconnect().catch(() => {});
     }
   }
 
@@ -217,7 +181,9 @@ class RealtimeWs {
   }
 
   private emit(type: RealtimeEventType | "transport:subscribed", data: unknown) {
-    this.listeners.get(type)?.forEach((h) => h(data));
+    this.listeners.get(type)?.forEach(({ handler, userId }) => {
+      if (userId === undefined || userId === this.userId) handler(data);
+    });
   }
 
   private emitError(error: Error) {

@@ -168,19 +168,19 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
           queryKey: queryKeys.conversations.messages(evt.conversationId, userId),
         });
       }
-    });
+    }, userId);
     const refreshReceipt = (data: unknown) => {
       const evt = data as { conversationId: string };
       if (evt.conversationId === activeIdRef.current) void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.messages(evt.conversationId, userId) });
     };
-    const unsubRead = wsService.on("message:read", refreshReceipt);
-    const unsubDelivered = wsService.on("message:delivered", refreshReceipt);
+    const unsubRead = wsService.on("message:read", refreshReceipt, userId);
+    const unsubDelivered = wsService.on("message:delivered", refreshReceipt, userId);
     const catchUp = wsService.on("transport:subscribed", () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.forUser(userId) });
       if (activeIdRef.current) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.messages(activeIdRef.current, userId) });
       }
-    });
+    }, userId);
     const disconnect = wsService.connect(userId);
     return () => { unsub(); unsubRead(); unsubDelivered(); catchUp(); disconnect(); };
   }, [userId, queryClient]);
@@ -230,6 +230,8 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
           id: data.data.id,
           type: contentType,
         });
+      } else if (data.error === "CHAT_UPLOAD_QUOTA_EXCEEDED") {
+        showToast("error", "سهمیهٔ پیوست‌های گفتگو پر شده است");
       } else if (data.error === "UPLOAD_OUTCOME_UNCONFIRMED") {
         showToast("error", "نتیجهٔ بارگذاری تأیید نشد و پیوست ارسال نشد");
       } else {

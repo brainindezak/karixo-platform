@@ -120,11 +120,30 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     const staleSession = await realtimeToken(req("/api/realtime/token", "client", { method: "POST", headers: { "X-Karixo-Expected-User": "outsider" } }));
     assert.equal(staleSession.status, 409);
     assert.equal(staleSession.headers.get("cache-control"), "private, no-store");
+    assert.equal((await realtimeToken(req("/api/realtime/token", "client", { method: "POST", headers: { origin: "https://other.invalid" } }))).status, 403);
     await db.insert(schema.specialistProfiles).values({ id: "sp", userId: "specialist" });
     await db.insert(schema.conversations).values({ id: "thread", customerId: "client", specialistId: "sp" });
     function send(user: string, attachment?: Record<string, unknown>) {
       return chatSend(req("/api/chat/messages", user, { method: "POST", body: JSON.stringify({ conversationId: "thread", content: "fixture", ...attachment }) }));
     }
+    process.env.CHAT_UPLOAD_QUOTA_ENABLED = "true";
+    const beforeSchema = new FormData();
+    beforeSchema.append("folder", "chat");
+    beforeSchema.append("file", new Blob(["%PDF-fixture-only"], { type: "application/pdf" }), "sample.pdf");
+    assert.equal((await upload(req("/api/files/upload", "client", { method: "POST", body: beforeSchema }))).status, 503);
+    assert.equal(calls.length, 0, "missing quota schema must fail closed before PUT");
+    const quotaMigration = readFileSync("drizzle/pending/0049_chat_upload_reservations.sql", "utf8");
+    await pool.query(quotaMigration);
+    await pool.query(quotaMigration);
+    const { CHAT_UPLOAD_QUOTA_BYTES, reserveChatUpload, releaseRejectedChatUpload } = await import("../../src/app/api/_lib/chat-upload-quota");
+    const legacyQuotaKey = "chat/legacy-fixture.pdf";
+    await db.insert(schema.storedFiles).values({ ownerUserId: "outsider", objectKey: legacyQuotaKey, byteSize: CHAT_UPLOAD_QUOTA_BYTES - 100,
+      contentType: "application/pdf", bucket: "documents", folder: "CHAT", visibility: "private" });
+    const races = ["a", "b"].map(c => ({ userId: "outsider", key: `chat/${c.repeat(32)}.pdf`, byteSize: 100 }));
+    const admitted = await Promise.all(races.map(reserveChatUpload));
+    assert.equal(admitted.filter(Boolean).length, 1, "concurrent attempts across pool connections cannot oversubscribe the byte limit");
+    await releaseRejectedChatUpload(races[admitted.indexOf(true)]);
+    await db.delete(schema.storedFiles).where(eq(schema.storedFiles.objectKey, legacyQuotaKey));
     function uploadFile(user: string, folder: string, bytes = 100) {
       const form = new FormData();
       form.append("folder", folder);
@@ -142,9 +161,23 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal((await outcomeUnknown.json()).error, "UPLOAD_OUTCOME_UNCONFIRMED");
     assert.equal((await db.select().from(schema.storedFiles)).length, 0);
     assert.equal(calls.length, 2, "policy lookup and one upload, with no replay or delete");
+    const reservationBytes = async () => (await pool.query("SELECT COALESCE(SUM(byte_size), 0)::int AS bytes FROM public.chat_upload_reservations WHERE owner_user_id = 'client'")).rows[0].bytes;
+    assert.equal(await reservationBytes(), 100, "unconfirmed PUT remains charged but not readable");
+    objectStatus = 403;
+    assert.equal((await uploadFile("client", "chat")).status, 500);
+    assert.equal(await reservationBytes(), 100, "definitive rejection releases only its own reservation");
     objectStatus = 200;
     const uploaded = await uploadFile("client", "CHAT");
     assert.equal(uploaded.status, 200);
+    assert.equal(await reservationBytes(), 100, "successful registration converts its reservation rather than double charging");
+    await db.insert(schema.storedFiles).values({ ownerUserId: "client", objectKey: legacyQuotaKey, byteSize: CHAT_UPLOAD_QUOTA_BYTES - 200,
+      contentType: "application/pdf", bucket: "documents", folder: "chat", visibility: "private" });
+    const beforeQuota = calls.length;
+    const full = await uploadFile("client", "chat");
+    assert.equal(full.status, 413);
+    assert.equal((await full.json()).error, "CHAT_UPLOAD_QUOTA_EXCEEDED");
+    assert.equal(calls.length, beforeQuota, "full quota sends no remote request");
+    await db.delete(schema.storedFiles).where(eq(schema.storedFiles.objectKey, legacyQuotaKey));
     const { data: chatFile } = await uploaded.json();
     assert.equal(chatFile.private, true);
     assert.equal(chatFile.bucket, "documents");
@@ -454,6 +487,8 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
       assert.equal(calls.length, writesBeforeRegistrationFailure + 2, "policy and a single object write, no destructive compensation");
       assert.equal((await pool.query("SELECT count(*)::int AS total FROM stored_files")).rows[0].total, registeredFiles);
     } finally { await pool.query("ALTER TABLE stored_files DROP CONSTRAINT fixture_registration_failure"); }
+    await pool.query(readFileSync("drizzle/pending/0049_chat_upload_reservations.down.sql", "utf8"));
+    assert.equal(await reservationBytes(), 201, "rollback and failed metadata conversion preserve the uncertain bytes");
     process.env.CHAT_MINIO_ENDPOINT = minioOrigin;
     process.env.CHAT_MINIO_BUCKET = "sealed-chat";
     process.env.CHAT_MINIO_ACCESS_KEY = "fixture";

@@ -98,7 +98,7 @@ await db.connect();
 try {
   const {rows: [row]} = await db.query("SELECT current_user AS role, inet_server_addr() IS NULL AS unix, current_setting('listen_addresses') AS listen");
   assert.deepEqual(row, {role:'karixo_qa', unix:true, listen:''});
-  const candidates = ['0047_chat_history_indexes', '0048_chat_participant_state'];
+  const candidates = ['0047_chat_history_indexes', '0048_chat_participant_state', '0049_chat_upload_reservations'];
   const includePlatform = process.argv[2] === 'candidate';
   if (includePlatform) candidates.unshift('0043_platform_schema_health');
   if (includePlatform) {
@@ -134,12 +134,12 @@ else
   base node --input-type=module -e 'import { createServer } from "node:net"; const s = createServer(); s.on("error", () => { console.error("E2E port 3100 is occupied"); process.exitCode = 1; }); s.listen(3100, "127.0.0.1", () => s.close());'
   hmac=$(clean node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')
   base NODE_ENV=test OTP_HMAC_SECRET="$hmac" node --import tsx scripts/tests/prepare-local-browser-fixtures.ts "$work/sock" "$work/staff-totp"
-  base CHAT_PARTICIPANT_STATE=true npm run build:e2e
+  base CHAT_UPLOAD_QUOTA_ENABLED=true CHAT_PARTICIPANT_STATE=true npm run build:e2e
   browser_scope=()
   if [[ "${KARIXO_CHAT_LOAD_PROBE:-}" == 1 ]]; then
     browser_scope=(e2e/chat-load.spec.ts --workers=1)
   fi
-  base CHAT_PARTICIPANT_STATE=true KARIXO_CHAT_LOAD_PROBE="${KARIXO_CHAT_LOAD_PROBE:-}" KARIXO_E2E_ISOLATED=1 KARIXO_E2E_TOTP_FILE="$work/staff-totp" OTP_HMAC_SECRET="$hmac" \
+  base CHAT_UPLOAD_QUOTA_ENABLED=true CHAT_PARTICIPANT_STATE=true KARIXO_CHAT_LOAD_PROBE="${KARIXO_CHAT_LOAD_PROBE:-}" KARIXO_E2E_ISOLATED=1 KARIXO_E2E_TOTP_FILE="$work/staff-totp" OTP_HMAC_SECRET="$hmac" \
     PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
     PLAYWRIGHT_NO_VIDEO="${PLAYWRIGHT_NO_VIDEO:-}" PLAYWRIGHT_EXECUTABLE_PATH="${PLAYWRIGHT_EXECUTABLE_PATH:-}" \
     npm run test:e2e -- --project="$project" "${browser_scope[@]}"

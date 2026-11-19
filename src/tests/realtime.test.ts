@@ -219,7 +219,7 @@ async function main() {
 
   // ── 4. Token endpoint + rate-limit contract ─────────────────────────────
   const route = readFileSync(join(process.cwd(), "src/app/api/realtime/token/route.ts"), "utf8");
-  check("token route requires the session (requireCallerUser)", route.includes("requireCallerUser"));
+  check("token route uses the origin and session guard (requireChatCaller)", route.includes("requireChatCaller(req)"));
   check("token route rate-limits minting (enforceRateLimit)", route.includes("enforceRateLimit"));
   check("token route mints via supabaseJwt (mintRealtimeToken)", route.includes("mintRealtimeToken"));
   check(

@@ -25,8 +25,8 @@ export function useUnreadNotifications(userId: string | null) {
   useEffect(() => {
     if (!userId) return;
     const invalidate = () => { void client.invalidateQueries({ queryKey: notificationUserKey(userId) }); };
-    const off = wsService.on("notification:new", invalidate);
-    const catchUp = wsService.on("transport:subscribed", invalidate);
+    const off = wsService.on("notification:new", invalidate, userId);
+    const catchUp = wsService.on("transport:subscribed", invalidate, userId);
     const release = wsService.connect(userId);
     return () => { off(); catchUp(); release(); };
   }, [client, userId]);

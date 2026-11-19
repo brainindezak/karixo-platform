@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireCallerUser } from "../../_lib/slice";
+import { requireChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { mintRealtimeToken } from "@/core/realtime/supabaseJwt";
@@ -20,14 +20,9 @@ import { mintRealtimeToken } from "@/core/realtime/supabaseJwt";
 //     realtime.
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
-
-  const expectedUser = req.headers.get("X-Karixo-Expected-User");
   const headers = { "Cache-Control": "private, no-store" };
-  if (expectedUser !== null && expectedUser !== auth.callerUser.user.id) {
-    return NextResponse.json({ error: "SESSION_CHANGED" }, { status: 409, headers });
-  }
+  const auth = await requireChatCaller(req);
+  if (!auth.ok) return auth.res;
 
   const rateLimit = await enforceRateLimit(
     req,

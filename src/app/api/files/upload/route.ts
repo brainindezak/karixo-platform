@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { registerReservedChatUpload, releaseRejectedChatUpload, reserveChatUpload } from "../../_lib/chat-upload-quota";
 import { requireChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
@@ -139,6 +140,19 @@ export async function POST(req: NextRequest) {
     const prefix = folder === "chat" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
     const key = randomObjectKey(prefix, ext);
 
+    const reservation = folder === "chat" && process.env.CHAT_UPLOAD_QUOTA_ENABLED === "true"
+      ? { userId: auth.callerUser.user.id, key, byteSize: file.size } : null;
+    if (reservation) {
+      try {
+        if (!(await reserveChatUpload(reservation))) {
+          return NextResponse.json({ error: "CHAT_UPLOAD_QUOTA_EXCEEDED", message: "سهمیهٔ پیوست‌های گفتگو پر شده است" }, { status: 413 });
+        }
+      } catch (error) {
+        console.warn("Chat upload admission unavailable", { code: safeServiceErrorCode(error) });
+        return NextResponse.json({ error: "UPLOAD_UNAVAILABLE", message: "بارگذاری فعلاً در دسترس نیست" }, { status: 503 });
+      }
+    }
+
     const result = await storageService.upload({
       key,
       bucket,
@@ -148,7 +162,12 @@ export async function POST(req: NextRequest) {
     });
 
     if (!result.success) {
-      if (result.errorCode === "provider_timeout") {
+      if (reservation && (result.errorCode === "permission_denied" || result.errorCode === "invalid_file" || result.errorCode === "not_found")) {
+        await releaseRejectedChatUpload(reservation).catch((error) => {
+          console.warn("Chat upload release unconfirmed", { code: safeServiceErrorCode(error) });
+        });
+      }
+      if (result.errorCode === "provider_timeout" || (reservation && (!result.errorCode || result.errorCode === "unknown"))) {
         // An upload may have committed remotely even when the response was
         // lost. Do not record metadata, retry, or try to delete it blindly.
         return NextResponse.json({ error: "UPLOAD_OUTCOME_UNCONFIRMED",
@@ -162,7 +181,7 @@ export async function POST(req: NextRequest) {
 
     let recorded: { id: string };
     try {
-      recorded = await recordStoredFile({
+      recorded = reservation ? await registerReservedChatUpload(reservation, mime) : await recordStoredFile({
         ownerUserId: auth.callerUser.user.id, bucket, objectKey: key, folder,
         contentType: mime, byteSize: file.size, visibility: privateObject ? "private" : "public",
       });

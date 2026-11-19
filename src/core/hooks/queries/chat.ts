@@ -95,8 +95,8 @@ export function useChatUnread(userId: string | null) {
   useEffect(() => {
     if (!userId) return;
     const invalidate = () => { void client.invalidateQueries({ queryKey: queryKeys.conversations.forUser(userId) }); };
-    const off = wsService.on("message:new", invalidate);
-    const catchUp = wsService.on("transport:subscribed", invalidate);
+    const off = wsService.on("message:new", invalidate, userId);
+    const catchUp = wsService.on("transport:subscribed", invalidate, userId);
     const disconnect = wsService.connect(userId);
     return () => { off(); catchUp(); disconnect(); };
   }, [client, userId]);
