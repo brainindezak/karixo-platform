@@ -39,6 +39,14 @@ jobs:
         env:
           CONTEXT: deploy-preview
           NEXT_PUBLIC_SITE_URL: https://fixture.invalid
+      - name: Reject a Node VM polyfill in browser chunks
+        shell: bash
+        run: |
+          test -d .next/static/chunks
+          if grep -lr --include='*.js' -E 'Script\.prototype\.runIn(This|New)Context' .next/static/chunks; then
+            echo 'Node VM polyfill leaked into a browser chunk (breaks strict CSP).' >&2
+            exit 1
+          fi
 
   database:
     name: Isolated database and recovery

@@ -72,3 +72,17 @@ test('browser CSP gets the exact WSS source only when realtime is enabled', asyn
     }
   }
 });
+
+test('browser-safe redirects never load server crypto or accept parser-normalized external paths', async () => {
+  const { sanitizeRedirectUrl } = await import('../../src/core/security/redirect-url.ts');
+  assert.equal(sanitizeRedirectUrl('/chat?conversation=example'), '/chat?conversation=example');
+  for (const value of ['//outside.invalid', '/\\outside.invalid', '/\t/outside.invalid', '/\t\\outside.invalid', '/\r/outside.invalid', 'https://outside.invalid']) {
+    assert.equal(sanitizeRedirectUrl(value), null, JSON.stringify(value));
+  }
+  const { readFileSync } = await import('node:fs');
+  for (const file of ['app/login/page.tsx', 'app/register/page.tsx', 'components/auth/StaffLoginScreen.tsx']) {
+    const source = readFileSync(new URL(`../../src/${file}`, import.meta.url), 'utf8');
+    assert.match(source, /import \{ sanitizeRedirectUrl \} from "@\/core\/security\/redirect-url";/);
+    assert.doesNotMatch(source, /securityHelpers/);
+  }
+});

@@ -34,7 +34,7 @@ import { showToast } from "@/components/ui/Toast";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
 import { LoginHeroPanel, LoginPageBackground } from "@/components/auth/LoginHeroPanel";
 import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
-import { sanitizeRedirectUrl } from "@/core/security/securityHelpers";
+import { sanitizeRedirectUrl } from "@/core/security/redirect-url";
 import {
   AUTH_ENTRIES,
   AUTH_ENTRY_LIST,

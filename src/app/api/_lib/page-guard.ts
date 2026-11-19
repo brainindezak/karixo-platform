@@ -25,7 +25,7 @@ import { resolvePermissionsForUser } from "./authorization";
 import { isStaffRole } from "@/core/security/accountStatus";
 import { homeForRole } from "@/core/auth/destination";
 import { authEntry, type AuthEntryKey } from "@/core/auth/entries";
-import { sanitizeRedirectUrl } from "@/core/security/securityHelpers";
+import { sanitizeRedirectUrl } from "@/core/security/redirect-url";
 import type { Role } from "@/core/auth/rbac";
 
 /** Where a staff member goes to replace a password the platform issued. */

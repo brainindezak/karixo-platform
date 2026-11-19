@@ -12,7 +12,7 @@ import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
 import { LoginHeroPanel, LoginPageBackground } from "@/components/auth/LoginHeroPanel";
 import { CURRENT_TERMS_VERSION, TERMS_ROUTE } from "@/core/legal/terms";
-import { sanitizeRedirectUrl } from "@/core/security/securityHelpers";
+import { sanitizeRedirectUrl } from "@/core/security/redirect-url";
 
 function RegisterForm() {
   const router = useRouter();
