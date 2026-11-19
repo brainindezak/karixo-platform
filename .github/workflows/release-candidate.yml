@@ -61,14 +61,26 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - shell: bash
+      - name: Managed release and backup refusal checks
+        shell: bash
         run: |
           B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
-          export LD_LIBRARY_PATH="$B/lib"
-          bash scripts/tests/run-local-hosted-check.sh "$B/bin"
-          bash scripts/tests/run-local-acceptance.sh "$B/bin" disposable
-          bash scripts/tests/run-local-acceptance.sh "$B/bin" candidate
-          bash scripts/tests/run-synthetic-recovery.sh "$B/bin"
+          LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-local-hosted-check.sh "$B/bin"
+      - name: Disposable finance, chat and queue integration
+        shell: bash
+        run: |
+          B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
+          LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-local-acceptance.sh "$B/bin" disposable
+      - name: Candidate schema, access and regression suite
+        shell: bash
+        run: |
+          B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
+          LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-local-acceptance.sh "$B/bin" candidate
+      - name: Synthetic PostgreSQL WAL and file recovery
+        shell: bash
+        run: |
+          B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
+          LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-synthetic-recovery.sh "$B/bin"
       - name: Independent encrypted publication fixture (local remote only)
         run: |
           sudo apt-get update -qq
