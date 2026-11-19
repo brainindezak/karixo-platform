@@ -1,161 +1,113 @@
 #!/usr/bin/env node
-// ─── KARIXO RBAC SYNC (P9) ─────────────────────────────────────────────────
-// Makes the DB roles/permissions layer a generated MIRROR of the static TS
-// matrix (`src/core/auth/rbac.ts`), which remains the single source of truth
-// for runtime enforcement. Idempotent — safe to run on every CI run and on
-// deploy (the drift test fails the build when they disagree).
-//
-// What it does:
-//   - Upserts every matrix permission key into `permissions` (module derived
-//     from the key prefix). Route-level keys already in the DB are preserved.
-//   - Upserts every matrix role into `roles` (guest/client/specialist +
-//     the 5 staff roles) marked isSystem.
-//   - Replaces the role_permissions links of SYSTEM roles with the matrix
-//     lists. Custom (non-system) roles are left untouched — that's the
-//     genuinely dynamic layer along with user_roles/systemUsers.
-//
-// Enforcement is untouched: guards still read the matrix in code; route
-// guards still use ROLE_BUILTIN_PERMISSIONS (admin/super_admin wildcard).
-// This script only reconciles what the admin UI and audit see.
-
-import { spawnSync } from "node:child_process";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+// Explicit P9 reconciliation. No implicit deploy-time writes; managed targets
+// use the same independent endpoint and database proof as the migration tools.
+import { statSync, realpathSync } from "node:fs";
 import pg from "pg";
+import { managedPgConfig, safePgCode } from "./managed-postgres.mjs";
+import { managedTargetQuery, matchesManagedEndpoint, parseManagedTargetId } from "./managed-target.mjs";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) {
-  console.warn("[sync-rbac] DATABASE_URL is not set — skipping sync (build-only environment).");
-  process.exit(0);
-}
-
-// ── 1. Read the matrix from the TS source of truth ─────────────────────────
-// Uses tsx (already a devDependency, same as src/tests/run-all.ts) so the
-// matrix is never duplicated in this script.
-const tsxCli = join(root, "node_modules", "tsx", "dist", "cli.mjs");
-const probe = spawnSync(
-  "node",
-  [
-    tsxCli,
-    "-e",
-    `import { rolePermissions } from './src/core/auth/rbac.ts'; console.log(JSON.stringify(rolePermissions));`,
-  ],
-  { cwd: root, encoding: "utf8" }
-);
-if (probe.status !== 0) {
-  console.error("[sync-rbac] failed to load the matrix from src/core/auth/rbac.ts:");
-  console.error(probe.stderr || probe.stdout);
-  process.exit(1);
-}
-const rolePermissions = JSON.parse(probe.stdout.trim().split("\n").pop());
-const roles = Object.keys(rolePermissions);
-if (roles.length === 0) {
-  console.error("[sync-rbac] matrix is empty — refusing to sync.");
-  process.exit(1);
-}
-
-// ── 2. Connect ─────────────────────────────────────────────────────────────
-const client = new pg.Client({
-  connectionString: databaseUrl,
-  ssl: /localhost|127\.0\.0\.1/.test(databaseUrl) ? undefined : { rejectUnauthorized: false },
-});
-
-/** "auth.login" → module "auth"; "admin.users.manage" → module "admin". */
-function moduleOf(key) {
-  const dot = key.indexOf(".");
-  return dot === -1 ? "system" : key.slice(0, dot);
-}
-
-/** "auth.login" → "Auth Login" (mirror label only; rbacSeed Persian names are kept). */
-function labelOf(key) {
-  return key
-    .split(".")
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).replace(/_/g, " "))
-    .join(" ");
-}
-
-const ROLE_LABELS = {
-  guest: "مهمان",
-  client: "مشتری",
-  specialist: "متخصص",
-  moderator: "ناظر",
-  support_agent: "پشتیبان",
-  financial_manager: "مدیر مالی",
-  admin: "مدیر",
-  super_admin: "مدیر ارشد",
+const roleLabels = {
+  guest: "مهمان", client: "مشتری", specialist: "متخصص", moderator: "ناظر",
+  support_agent: "پشتیبان", financial_manager: "مدیر مالی", admin: "مدیر", super_admin: "مدیر ارشد",
 };
 
-async function main() {
-  await client.connect();
-  try {
-    await client.query("BEGIN");
-
-    // ── 3. Permissions upsert ─────────────────────────────────────────────
-    let insertedPerms = 0;
-    const allMatrixPerms = [...new Set(Object.values(rolePermissions).flat())];
-    for (const key of allMatrixPerms) {
-      const res = await client.query(
-        `INSERT INTO permissions (key, name, module, description)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (key) DO NOTHING`,
-        [key, labelOf(key), moduleOf(key), `Synced from src/core/auth/rbac.ts (P9 mirror)`]
-      );
-      insertedPerms += res.rowCount || 0;
-    }
-    console.log(`[sync-rbac] permissions: ${insertedPerms} new, ${allMatrixPerms.length} in matrix`);
-
-    // ── 4. Roles upsert ───────────────────────────────────────────────────
-    let insertedRoles = 0;
-    const roleIdByKey = new Map();
-    for (const role of roles) {
-      const res = await client.query(
-        `INSERT INTO roles (key, name, description, is_system)
-         VALUES ($1, $2, $3, TRUE)
-         ON CONFLICT (key) DO NOTHING
-         RETURNING id`,
-        [role, ROLE_LABELS[role] || role, `System role mirrored from src/core/auth/rbac.ts (P9)`]
-      );
-      if (res.rowCount && res.rowCount > 0) insertedRoles++;
-      const roleRes = await client.query(`SELECT id, is_system FROM roles WHERE key = $1`, [role]);
-      roleIdByKey.set(role, roleRes.rows[0]);
-    }
-    console.log(`[sync-rbac] roles: ${insertedRoles} new, ${roles.length} total in matrix`);
-
-    // ── 5. role_permissions mirror for SYSTEM roles ───────────────────────
-    // Fetch all permission ids once.
-    const permRows = await client.query(`SELECT id, key FROM permissions`);
-    const permIdByKey = new Map(permRows.rows.map((r) => [r.key, r.id]));
-
-    let relinkedRoles = 0;
-    for (const role of roles) {
-      const dbRole = roleIdByKey.get(role);
-      if (!dbRole || !dbRole.is_system) continue; // custom roles are dynamic — never touched
-
-      await client.query(`DELETE FROM role_permissions WHERE role_id = $1`, [dbRole.id]);
-      const links = (rolePermissions[role] || [])
-        .map((key) => permIdByKey.get(key))
-        .filter(Boolean)
-        .map((permissionId) => `(${client.escapeLiteral(dbRole.id)}, ${client.escapeLiteral(permissionId)})`);
-      if (links.length > 0) {
-        await client.query(
-          `INSERT INTO role_permissions (role_id, permission_id) VALUES ${links.join(",")}`
-        );
-      }
-      relinkedRoles++;
-    }
-    console.log(`[sync-rbac] role_permissions: relinked ${relinkedRoles} system roles to the matrix`);
-
-    await client.query("COMMIT");
-    console.log("[sync-rbac] done — DB mirror matches src/core/auth/rbac.ts (system roles).");
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
-    console.error("[sync-rbac] FAILED:", err instanceof Error ? err.message : err);
-    process.exit(1);
-  } finally {
-    await client.end();
-  }
+function disposableConfig() {
+  // Never parse a DSN for a local write. Only the private runner's socket,
+  // database and role are allowed on this path.
+  const host = process.env.KARIXO_RBAC_TEST_SOCKET;
+  if (!host || !/^\/tmp\/karixo-qa\.[A-Za-z0-9]+\/sock$/.test(host) || realpathSync(host) !== host) throw new Error("INVALID_FIXTURE");
+  const stat = statSync(host);
+  if (stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0 || !statSync(`${host}/.s.PGSQL.5432`).isSocket()) throw new Error("INVALID_FIXTURE");
+  return { host, port: 5432, user: "karixo_qa", database: "postgres", ssl: false, connectionTimeoutMillis: 5000 };
 }
 
-main();
+function managedConfig() {
+  const config = managedPgConfig(process.env.DATABASE_URL ?? "");
+  const id = parseManagedTargetId(process.env.KARIXO_MANAGED_TARGET_ID);
+  if (!id || !matchesManagedEndpoint(config, process.env.KARIXO_MANAGED_TARGET_ENDPOINT)) throw new Error("INVALID_TARGET");
+  return { config, proof: managedTargetQuery(id, config.database, config.user) };
+}
+
+async function inspect(client, matrix) {
+  const keys = Object.keys(matrix);
+  const permKeys = [...new Set(Object.values(matrix).flat())];
+  const roles = (await client.query(`SELECT id,key,is_system,is_active FROM public.roles WHERE key=ANY($1::text[])`, [keys])).rows;
+  const permissions = (await client.query(`SELECT id,key FROM public.permissions WHERE key=ANY($1::text[])`, [permKeys])).rows;
+  const byRole = new Map(roles.map((r) => [r.key, r]));
+  const byPermission = new Map(permissions.map((p) => [p.key, p]));
+  const actual = (await client.query(`SELECT r.key AS role,p.key AS permission FROM public.role_permissions l
+    JOIN public.roles r ON r.id=l.role_id JOIN public.permissions p ON p.id=l.permission_id WHERE r.key=ANY($1::text[])`, [keys])).rows;
+  const links = new Set(actual.map(({ role, permission }) => `${role}\0${permission}`));
+  const managedKeys = new Set(permKeys);
+  return {
+    missingRoles: keys.filter((k) => !byRole.has(k)),
+    missingPermissions: permKeys.filter((k) => !byPermission.has(k)),
+    missingLinks: keys.flatMap((role) => matrix[role].filter((permission) => !links.has(`${role}\0${permission}`)).map((permission) => ({ role, permission }))),
+    conflicts: roles.filter((r) => !r.is_system || !r.is_active).map((r) => r.key),
+    unexpectedMatrixLinks: actual.filter(({ role, permission }) => managedKeys.has(permission) && !matrix[role].includes(permission)),
+    preservedOtherLinks: actual.filter(({permission}) => !managedKeys.has(permission)).length,
+  };
+}
+
+const blocked = (p) => p.conflicts.length > 0 || p.unexpectedMatrixLinks.length > 0;
+const changes = (p) => p.missingRoles.length + p.missingPermissions.length + p.missingLinks.length;
+
+async function main() {
+  const [mode, target, ...extra] = process.argv.slice(2);
+  if (extra.length || !["--check", "--apply"].includes(mode) || !["--managed", "--local-test"].includes(target)) {
+    console.error("Usage: node --import tsx scripts/sync-rbac.mjs --check|--apply --managed|--local-test");
+    process.exitCode = 2;
+    return;
+  }
+  let config, proof;
+  try {
+    if (target === "--managed") ({ config, proof } = managedConfig());
+    else config = disposableConfig();
+  } catch {
+    console.error("[sync-rbac] target configuration refused");
+    process.exitCode = 2;
+    return;
+  }
+  const { rolePermissions: matrix } = await import("../src/core/auth/rbac.ts");
+  if (Object.keys(matrix).length !== Object.keys(roleLabels).length || Object.keys(matrix).some((k) => !Object.hasOwn(roleLabels, k))) throw new Error("INVALID_MATRIX");
+  const apply = mode === "--apply";
+  const client = new pg.Client(config);
+  try {
+    await client.connect();
+    await client.query(apply ? "BEGIN" : "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    await client.query("SET LOCAL statement_timeout = '20s'; SET LOCAL lock_timeout = '5s'; SET LOCAL search_path = pg_catalog, public");
+    const { rows: [identity] } = proof ? await client.query(proof) : await client.query(`SELECT
+      inet_server_addr() IS NULL AND current_database() = 'postgres' AND current_user = 'karixo_qa'
+      AND current_setting('listen_addresses') = '' AND NOT pg_is_in_recovery() AS matched`);
+    if (identity?.matched !== true) throw new Error("TARGET_REFUSED");
+    if (apply) await client.query("LOCK TABLE public.roles, public.permissions, public.role_permissions IN SHARE ROW EXCLUSIVE MODE");
+    const plan = await inspect(client, matrix);
+    if (!apply || blocked(plan)) {
+      await client.query("ROLLBACK");
+      console.log(JSON.stringify({ status: blocked(plan) ? "review_required" : changes(plan) ? "drift" : "current", ...plan }));
+      if (blocked(plan) || changes(plan)) process.exitCode = 3;
+      return;
+    }
+    for (const key of plan.missingRoles) await client.query(
+      "INSERT INTO public.roles(key,name,is_system) VALUES($1,$2,true)", [key, roleLabels[key]]);
+    for (const key of plan.missingPermissions) await client.query(
+      "INSERT INTO public.permissions(key,name,module) VALUES($1,$1,$2)", [key, key.split('.')[0]]);
+    const inserted = await client.query(`INSERT INTO public.role_permissions(role_id,permission_id)
+      SELECT r.id,p.id FROM jsonb_to_recordset($1::jsonb) AS link(role text,permission text)
+      JOIN public.roles r ON r.key=link.role JOIN public.permissions p ON p.key=link.permission`, [JSON.stringify(plan.missingLinks)]);
+    const after = await inspect(client, matrix);
+    if (inserted.rowCount !== plan.missingLinks.length || changes(after) || blocked(after) || after.preservedOtherLinks !== plan.preservedOtherLinks) throw new Error("POSTCHECK_FAILED");
+    await client.query("COMMIT");
+    console.log(JSON.stringify({ status: "applied", rolesAdded: plan.missingRoles.length, permissionsAdded: plan.missingPermissions.length,
+      linksAdded: inserted.rowCount, preservedOtherLinks: after.preservedOtherLinks }));
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("[sync-rbac] reconciliation failed", safePgCode(error));
+    process.exitCode = 1;
+  } finally { await client.end(); }
+}
+
+main().catch((error) => {
+  console.error("[sync-rbac] unable to reconcile", safePgCode(error));
+  process.exitCode = 1;
+});

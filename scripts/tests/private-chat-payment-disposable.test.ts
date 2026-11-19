@@ -250,6 +250,15 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal((await readDoc("reviewer")).status, 403, "staff cannot fetch an unsubmitted file");
     await db.insert(schema.verificationDocuments).values({ specialistId: "sp", documentType: "national_card", fileUrl: document.url });
     assert.equal((await readDoc("support")).status, 403);
+    const [customRole] = await db.insert(schema.roles).values({key: "fixture_document_role", name: "fixture"}).returning();
+    const [fixturePerm] = await db.insert(schema.permissions).values({key: "admin.specialists.verify", name: "fixture", module: "fixture"})
+      .onConflictDoNothing().returning();
+    const [documentPermission] = fixturePerm ? [fixturePerm] : await db.select().from(schema.permissions).where(eq(schema.permissions.key, "admin.specialists.verify"));
+    await db.insert(schema.rolePermissions).values({ roleId: customRole.id, permissionId: documentPermission.id });
+    await db.insert(schema.userRoles).values({ roleId: customRole.id, userId: "support" });
+    assert.equal((await readDoc("support")).status, 302, "an active explicit role grant can authorize a submitted document");
+    await db.update(schema.roles).set({ isActive: false }).where(eq(schema.roles.id, customRole.id));
+    assert.equal((await readDoc("support")).status, 403, "a disabled role cannot authorize a private file even with its assignment retained");
     assert.equal((await readDoc("reviewer")).status, 302);
     await db.update(schema.users).set({ mustChangePassword: true }).where(eq(schema.users.id, "reviewer"));
     assert.equal((await readDoc("reviewer")).status, 403);

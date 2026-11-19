@@ -102,7 +102,7 @@ test("logout stays on the account after a failed revocation and succeeds on retr
   await page.context().setOffline(true);
   try {
     await profileLogout.click();
-    await expect(page.getByText(/خروج از حساب تأیید نشد/)).toBeVisible();
+    await expect(page.getByText("خروج از حساب تأیید نشد؛ دوباره تلاش کنید", { exact: true })).toBeVisible();
     await expect(page).toHaveURL(/\/profile$/);
   } finally { await page.context().setOffline(false); }
   expect((await page.request.get("/api/auth/session")).status()).toBe(200);

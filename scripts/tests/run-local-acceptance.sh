@@ -92,26 +92,40 @@ if [[ "$mode" == candidate || "$mode" == browser ]]; then
 import {readFileSync} from 'node:fs';
 import {strict as assert} from 'node:assert';
 import pg from 'pg';
+import {verifyCandidateIndexes} from './scripts/candidate-indexes.mjs';
 const db = new pg.Client({user:'karixo_qa',database:'postgres'});
 await db.connect();
 try {
   const {rows: [row]} = await db.query("SELECT current_user AS role, inet_server_addr() IS NULL AS unix, current_setting('listen_addresses') AS listen");
   assert.deepEqual(row, {role:'karixo_qa', unix:true, listen:''});
   const candidates = ['0047_chat_history_indexes', '0048_chat_participant_state'];
-  if (process.argv[2] === 'candidate') candidates.unshift('0043_platform_schema_health');
+  const includePlatform = process.argv[2] === 'candidate';
+  if (includePlatform) candidates.unshift('0043_platform_schema_health');
+  if (includePlatform) {
+    await db.query('CREATE INDEX idx_messages_thread_history ON public.messages(sender_id)');
+    await assert.rejects(verifyCandidateIndexes(db, {includePlatform, allowMissing: true}), /wrong definition/);
+    await db.query('DROP INDEX public.idx_messages_thread_history');
+  }
+  await verifyCandidateIndexes(db, {includePlatform, allowMissing: true});
   for (let pass = 0; pass < 2; pass++) {
     for (const tag of candidates) {
       for (const sql of readFileSync(`drizzle/pending/${tag}.sql`, 'utf8').split('--> statement-breakpoint')) await db.query(sql);
     }
   }
-  const indexes = await db.query("SELECT indexrelid::regclass::text AS name FROM pg_index WHERE indrelid = 'public.messages'::regclass AND indisvalid AND indisready AND indexrelid::regclass::text IN ('idx_messages_thread_history','idx_messages_thread_unread')");
-  assert.equal(indexes.rowCount, 2);
+  const status = await verifyCandidateIndexes(db, {includePlatform});
+  assert.equal(status.present, status.expected);
+  if (includePlatform) {
+    await db.query("INSERT INTO public.agent_audit_logs (id, action_type, input_summary, output_summary) VALUES ('fixture-schema-health', 'fixture', 'before', 'after')");
+    await db.query(readFileSync('drizzle/pending/0043_platform_schema_health.down.sql', 'utf8'));
+    assert.equal((await db.query("SELECT id FROM public.agent_audit_logs WHERE id='fixture-schema-health'")).rowCount, 1);
+    assert.deepEqual(await verifyCandidateIndexes(db, {includePlatform}), status);
+  }
 } finally { await db.end(); }
 JS
 fi
 if [[ "$mode" == active || "$mode" == candidate ]]; then
   if [[ "$mode" == candidate ]]; then
-    base node scripts/sync-rbac.mjs
+    clean KARIXO_RBAC_TEST_SOCKET="$work/sock" node scripts/tests/check-local-rbac.mjs
   fi
   base NODE_ENV=test ALLOW_TEST_SEED=true node --import tsx src/tests/run-all.ts
 else
