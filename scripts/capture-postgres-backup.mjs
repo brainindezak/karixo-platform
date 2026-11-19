@@ -28,6 +28,7 @@ function run(command, args, env, timeout, verifyList = false) {
 let phase = 'configuration';
 let workspace;
 let client;
+let snapshotConnectionLost = false;
 try {
   const e = process.env;
   const id = parseManagedTargetId(e.KARIXO_MANAGED_TARGET_ID);
@@ -38,6 +39,7 @@ try {
   if (!(await stat(e.NODE_EXTRA_CA_CERTS)).isFile()) throw new Error();
   phase = 'target';
   client = new pg.Client({ ...config, statement_timeout: 10_000 });
+  client.on('error', () => { snapshotConnectionLost = true; });
   await client.connect();
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   const { rows: [target] } = await client.query(managedTargetQuery(id, config.database, config.user));
@@ -55,11 +57,12 @@ try {
   const archive = join(workspace, 'database.dump');
   phase = 'capture';
   const pgEnv = { PATH: e.PATH, HOME: workspace, LC_ALL: 'C', PGHOST: config.host, PGPORT: String(config.port),
-    PGUSER: config.user, PGDATABASE: config.database, PGPASSWORD: config.password, PGSSLMODE: 'verify-full',
+    PGUSER: config.user, PGDATABASE: config.database, PGPASSWORD: config.password, PGSSLMODE: 'verify-full', PGOPTIONS: '-c default_transaction_read_only=on',
     PGSSLROOTCERT: e.NODE_EXTRA_CA_CERTS, PGCONNECT_TIMEOUT: '10', PGGSSENCMODE: 'disable' };
   // pg_dump leaves row_security OFF: missing policy/visibility must fail, not silently omit rows.
   await run('pg_dump', ['--no-password', '--format=custom', '--lock-wait-timeout=5s', `--snapshot=${snapshot}`,
     `--file=${archive}`, '--no-owner', '--no-acl'], pgEnv, 25 * 60_000);
+  if (snapshotConnectionLost) throw new Error();
   await client.end(); client = undefined;
   phase = 'archive';
   await run('pg_restore', ['--list', archive], { PATH: e.PATH, HOME: workspace, LC_ALL: 'C' }, 30_000, true);

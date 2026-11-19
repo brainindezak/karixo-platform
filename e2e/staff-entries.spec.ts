@@ -13,7 +13,6 @@ import { test, expect } from "@playwright/test";
 // browser-specific rendering.
 
 test.describe("staff login entries", () => {
-  test.skip(({ browserName }) => browserName !== "chromium", "entry separation is browser-agnostic");
 
   test("guest opening the admin area lands on the ADMIN entry", async ({ page }) => {
     await page.goto("/admin/dashboard");
