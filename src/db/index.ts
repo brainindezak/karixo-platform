@@ -1,6 +1,7 @@
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool, type PoolConfig } from "pg";
+import { managedPgConfig } from "../../scripts/managed-postgres.mjs";
 
 const rawDatabaseUrl = process.env.DATABASE_URL;
 
@@ -14,19 +15,19 @@ if (!rawDatabaseUrl) {
 const databaseUrl: string = rawDatabaseUrl;
 
 /**
- * Resolves the SSL config for the PostgreSQL connection.
+ * Backward-compatible SSL configuration outside the explicit verify-full path.
  *
  * Supabase (and most managed hosts) REQUIRE TLS for remote connections. If a
  * Supabase connection string is used as-is, the `pg` driver would otherwise
  * connect without SSL and every query would fail with a `no pg_hba.conf entry
  * … SSL off` error — the classic "registration silently never persists"
- * failure mode. This resolves TLS the same way scripts/migrate.mjs already
- * does, so local dev (no SSL) and Supabase (SSL) both work out of the box.
+ * failure mode. The fallback below preserves legacy runtime behavior. The managed
+ * release explicitly requires verify-full and uses the same parser as its preflight.
  *
  * Precedence:
- *   1. DATABASE_SSL env override (true/false/require/verify-full).
+ *   1. DATABASE_SSL env override (true/false/require/verify-ca).
  *   2. `?sslmode=` in DATABASE_URL (deferred to pg's native handling).
- *   3. Remote host ⇒ SSL (rejectUnauthorized:false, matching migrate.mjs).
+ *   3. Remote host ⇒ SSL (legacy rejectUnauthorized:false).
  *      Local host ⇒ no SSL.
  */
 function resolveSsl(): PoolConfig["ssl"] {
@@ -35,7 +36,7 @@ function resolveSsl(): PoolConfig["ssl"] {
   if (explicit === "true" || explicit === "1" || explicit === "require") {
     return { rejectUnauthorized: false };
   }
-  if (explicit === "verify-full" || explicit === "verify-ca") {
+  if (explicit === "verify-ca") {
     return { rejectUnauthorized: true };
   }
 
@@ -52,6 +53,9 @@ function resolveSsl(): PoolConfig["ssl"] {
   return undefined;
 }
 
+const verifyFull = process.env.DATABASE_SSL?.trim().toLowerCase() === "verify-full";
+const connection = verifyFull ? managedPgConfig(databaseUrl) : { connectionString: databaseUrl, ssl: resolveSsl() };
+
 const globalForDb = globalThis as typeof globalThis & {
   __arenaNextJsPostgresqlPool?: Pool;
 };
@@ -59,8 +63,7 @@ const globalForDb = globalThis as typeof globalThis & {
 export const pool =
   globalForDb.__arenaNextJsPostgresqlPool ??
   new Pool({
-    connectionString: databaseUrl,
-    ssl: resolveSsl(),
+    ...connection,
     // Keep the pool from exhausting on serverless cold starts; Supabase's
     // pooler (port 6543, transaction mode) also works best with bounded pools.
     max: 10,

@@ -7,7 +7,7 @@
 ### Platform
 
 - فایل‌های Platform در `drizzle/*.sql` و ترتیبشان در `drizzle/meta/_journal.json` ثبت می‌شوند.
-- `scripts/migrate.mjs` فقط journal اصلی را می‌خواند و روی `DATABASE_URL` اجرا می‌شود؛ فرمان build در `netlify.toml` همین runner را فراخوانی می‌کند.
+- `scripts/migrate.mjs` فقط journal اصلی را می‌خواند؛ حالت پیش‌فرض محلی است و مقصد مدیریت‌شده مسیر صریح خودش را دارد. `netlify.toml` از [مسیر ساخت بدون مهاجرت](release-handoff-fa.md) استفاده می‌کند.
 - migration پیشنهادی `drizzle/pending/0043_platform_schema_health.sql` عمداً بیرون journal مانده است. پس از بررسی و تأیید مسئول پروژه باید جداگانه به مسیر/journal رسمی منتقل شود؛ در وضعیت فعلی deploy runner آن را نمی‌بیند.
 
 ### KIV

@@ -16,6 +16,7 @@
 //     onError; REST polling continues.
 //   * The 5-minute JWT is re-minted and re-applied before expiry.
 
+import { getRealtimeEndpoint } from "@/core/realtime/endpoint";
 import { startRealtimeTokenLease } from "@/core/realtime/tokenLease";
 import { RealtimeClient } from "@supabase/supabase-js";
 import {
@@ -30,13 +31,6 @@ type ErrorHandler = (error: Error) => void;
 const REALTIME_ENABLED = process.env.NEXT_PUBLIC_REALTIME_ENABLED === "true";
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
-
-function isSecureOrigin(value: string) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && url.pathname === "/" && !url.username && !url.password && !url.search && !url.hash;
-  } catch { return false; }
-}
 
 class RealtimeWs {
   private client: RealtimeClient | null = null;
@@ -66,7 +60,8 @@ class RealtimeWs {
   }
 
   private init(userId: string, generation: number) {
-    if (!REALTIME_ENABLED || !isSecureOrigin(SUPABASE_URL) || !SUPABASE_ANON_KEY) return;
+    const realtime = REALTIME_ENABLED ? getRealtimeEndpoint(SUPABASE_URL) : null;
+    if (!realtime || !SUPABASE_ANON_KEY) return;
     const current = () => generation === this.generation;
     this.lease = startRealtimeTokenLease({
       request: async (signal) => {
@@ -87,9 +82,7 @@ class RealtimeWs {
         // A full SupabaseClient refreshes Realtime from its own auth session
         // (or falls back to the anon key). Keep the Karixo JWT as the sole
         // authenticated identity across heartbeat and reconnect.
-        const endpoint = new URL("/realtime/v1", SUPABASE_URL);
-        endpoint.protocol = "wss:";
-        const client = this.client = new RealtimeClient(endpoint.href, {
+        const client = this.client = new RealtimeClient(realtime.endpoint, {
           params: { apikey: SUPABASE_ANON_KEY, eventsPerSecond: 5 },
         });
         try {

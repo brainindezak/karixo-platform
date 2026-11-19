@@ -1,22 +1,13 @@
 #!/usr/bin/env node
-// ─── KARIXO DEPLOY-TIME MIGRATION RUNNER ───────────────────────────────────
-// Applies all pending SQL migrations in ./drizzle before `next build` on
-// Netlify (see netlify.toml). This closes the schema-drift gap that broke
-// production auth in Aug 2026: code shipped referencing users.accepted_terms
-// while the database had only migrations 0000..0011 applied.
-//
-// Behavior:
-//   - DATABASE_URL missing  → skip with a warning (local builds, CI lint).
-//   - Migrations fail       → FAIL the build. Shipping code against a stale
-//     schema is exactly the incident this script exists to prevent.
-//   - Never prints credentials.
+// Local development or explicit, target-verified managed migration.
+// Hosted builds use scripts/hosted-build.mjs and never invoke a migration.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { managedPgConfig, safePgCode } from "./managed-postgres.mjs";
+import { localPgConfig, managedPgConfig, safePgCode } from "./managed-postgres.mjs";
 import { managedTargetQuery, matchesManagedEndpoint, parseManagedTargetId } from "./managed-target.mjs";
 import { readWorkflowProfiles } from "./workflow-profile-source.mjs";
 import { inspectManagedWorkflow, reconcileManagedWorkflow } from "./managed-workflow-sync.mjs";
@@ -77,12 +68,9 @@ let client;
 let managedConnection;
 try {
   if (managed) managedConnection = managedPgConfig(databaseUrl);
-  client = new pg.Client(managedConnection ?? {
-    connectionString: databaseUrl,
-    ssl: /localhost|127\.0\.0\.1/.test(databaseUrl) ? undefined : { rejectUnauthorized: false },
-  });
+  client = new pg.Client(managedConnection ?? localPgConfig(databaseUrl));
 } catch (err) {
-  console.error("[migrate] invalid PostgreSQL connection configuration (managed mode requires verified TLS)");
+  console.error("[migrate] invalid PostgreSQL connection configuration (default is loopback only; remote requires explicit verified managed mode)");
   process.exit(2);
 }
 

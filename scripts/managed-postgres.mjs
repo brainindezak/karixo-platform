@@ -1,5 +1,7 @@
+import { checkServerIdentity } from "node:tls";
+
 // Shared by the explicit managed migration and its workflow backfill.
-// Leave the legacy Netlify connection path alone. In managed mode use a direct,
+// For managed operations use a direct,
 // certificate-verified PG connection (add a trusted CA via NODE_EXTRA_CA_CERTS).
 export function managedPgConfig(databaseUrl) {
   let url;
@@ -32,11 +34,34 @@ export function managedPgConfig(databaseUrl) {
     host, port, database, user,
     password: decodeURIComponent(url.password) || undefined,
     application_name: url.searchParams.get("application_name") ?? undefined,
-    ssl: { rejectUnauthorized: true },
+    ssl: { rejectUnauthorized: true, checkServerIdentity: (_tlsHost, cert) => checkServerIdentity(host, cert) },
     connectionTimeoutMillis: 10_000,
   };
 }
 
 export function safePgCode(error) {
   return typeof error?.code === "string" && /^[A-Z0-9_]{1,24}$/.test(error.code) ? error.code : "unavailable";
+}
+
+// Default migrate is development only. pg URL query fields can override host
+// or TLS, so never forward a connection string or unchecked PG* overrides.
+export function localPgConfig(value) {
+  const url = new URL(value);
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  if (!["postgres:", "postgresql:"].includes(url.protocol) || !["localhost", "127.0.0.1", "::1"].includes(host) ||
+      !url.username || !/^\/[A-Za-z0-9_-]+$/.test(url.pathname) || url.hash) throw new Error("INVALID_LOCAL_DATABASE");
+  const allowed = new Set(["host", "sslmode"]);
+  for (const key of url.searchParams.keys()) {
+    if (!allowed.has(key) || url.searchParams.getAll(key).length !== 1) throw new Error("INVALID_LOCAL_DATABASE_PARAMETER");
+  }
+  const socket = url.searchParams.get("host");
+  const sslmode = url.searchParams.get("sslmode");
+  if ((socket !== null && (!/^\/[a-zA-Z0-9_./-]+$/.test(socket) || socket.split("/").includes(".."))) ||
+      (sslmode !== null && sslmode !== "disable")) throw new Error("INVALID_LOCAL_DATABASE_PARAMETER");
+  return {
+    host: socket ?? (host === "localhost" ? "127.0.0.1" : host),
+    port: url.port ? Number(url.port) : 5432,
+    user: decodeURIComponent(url.username), password: decodeURIComponent(url.password),
+    database: url.pathname.slice(1), ssl: false, connectionTimeoutMillis: 10_000,
+  };
 }

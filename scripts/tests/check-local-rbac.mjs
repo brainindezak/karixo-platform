@@ -4,6 +4,7 @@ import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { statSync, realpathSync } from "node:fs";
 import pg from "pg";
+import { inspectReleaseState } from "../release-state.mjs";
 
 const socket = process.env.KARIXO_RBAC_TEST_SOCKET;
 assert.match(socket ?? "", /^\/tmp\/karixo-qa\.[A-Za-z0-9]+\/sock$/);
@@ -25,6 +26,11 @@ async function snapshot() {
     ARRAY(SELECT id FROM user_roles ORDER BY id) AS grants`);
   return row;
 }
+async function release(options) {
+  await db.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  try { return await inspectReleaseState(db, options); }
+  finally { await db.query("ROLLBACK"); }
+}
 await db.connect();
 try {
   const { rows: [identity] } = await db.query("SELECT current_user AS role, inet_server_addr() IS NULL AS local, current_setting('listen_addresses') AS listen");
@@ -33,6 +39,7 @@ try {
   const first = await snapshot();
   assert.ok(first.links.length, "include seeded legacy route permissions in the preservation check");
   assert.equal(run("--check", 3).status, "drift");
+  assert.ok((await release()).issues.includes("RBAC_NOT_CURRENT"));
   assert.deepEqual(await snapshot(), first, "check never writes");
   const applied = run("--apply", 0);
   assert.ok(applied.linksAdded > 0);
@@ -42,6 +49,16 @@ try {
   assert.deepEqual(after.grants, first.grants);
   assert.equal(run("--check", 0).status, "current");
   assert.equal(run("--apply", 0).linksAdded, 0);
+  assert.deepEqual(await release({ quota: true }), { issues: [], legacyEntriesUnverified: 43 });
+  await assert.rejects(inspectReleaseState(db), /READ_ONLY_TRANSACTION/);
+  assert.deepEqual((await release({ realtime: true })).issues, ["REALTIME_PUBLICATION_NOT_READY"]);
+  await db.query("CREATE PUBLICATION supabase_realtime FOR TABLE public.messages, public.notifications");
+  try { assert.deepEqual((await release({ realtime: true, quota: true })).issues, []); }
+  finally { await db.query("DROP PUBLICATION supabase_realtime"); }
+  await db.query("ALTER INDEX public.idx_bookings_user_id RENAME TO fixture_bookings_idx");
+  try { assert.ok((await release()).issues.includes("RELEASE_INDEXES_NOT_READY")); }
+  finally { await db.query("ALTER INDEX public.fixture_bookings_idx RENAME TO idx_bookings_user_id"); }
+  console.log("Release gate rehearsal: strict read-only catalog, drift, fixture publication and lost index verified");
   assert.deepEqual(await snapshot(), after, "replay changes no row IDs or assignments");
   await db.query("UPDATE roles SET is_active=false WHERE key='guest'");
   const blocked = run("--apply", 3);

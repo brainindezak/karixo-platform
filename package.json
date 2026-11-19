@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:hosted": "node --import tsx scripts/hosted-build.mjs",
     "start": "next start",
     "lint": "eslint .",
     "test": "node --env-file-if-exists=.env.local --import tsx src/tests/run-all.ts",

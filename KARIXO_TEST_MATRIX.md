@@ -1,6 +1,6 @@
 # ماتریس آزمون و شواهد — ۱۸ نوامبر ۲۰۲۶
 
-نتایج این جدول شواهد فاز بررسی قبل از patch هستند؛ برای نتایج تازه، از جمله رفع L10 و آزمایش PostgreSQL موقت، [ثبت سخت‌سازی محلی](docs/engineering-inventory/LOCAL_HARDENING.md) را ببینید.
+برای وضعیت جاری گیت انتشار، آزمون‌های تازه و مراحل staging، [راهنمای تحویل](docs/release-handoff-fa.md) را ببینید. نتایج این جدول شواهد فاز بررسی قبل از patch هستند؛ برای نتایج تازه، از جمله رفع L10 و آزمایش PostgreSQL موقت، [ثبت سخت‌سازی محلی](docs/engineering-inventory/LOCAL_HARDENING.md) را ببینید.
 
 وضعیت فقط `PASS`, `FAIL`, `BLOCKED`, `NOT_TESTED`؛ معیار دقیق در هر ردیف. محیط محلی Node 22.22.3 و npm 10.9.8، بدون فایل `.env.local`، DSN ساختگی روی loopback غیرقابل اتصال؛ هیچ اتصال واقعی اپ/provider یا تغییر پایگاه. [فهرست فایل‌های آزمون](docs/engineering-inventory/TEST_FILES.md) برای scope، نه نتیجهٔ خودکار.
 
