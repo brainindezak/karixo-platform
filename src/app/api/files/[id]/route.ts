@@ -17,7 +17,7 @@ export async function GET(
   if (!isUuid(id)) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404, headers: PRIVATE_HEADERS });
   // Apply a separate IP budget only to anonymous access; signed-in access
   // retains its existing identity-scoped budget.
-  if (!req.headers.has("cookie") && !req.headers.has("authorization") && process.env.ARVAN_S3_ENDPOINT) {
+  if (!req.headers.get("cookie") && !req.headers.get("authorization") && process.env.ARVAN_S3_ENDPOINT) {
     const limit = await enforceRateLimit(req, "file:public-media", RATE_LIMITS.fileAccess);
     if (limit) return limit;
     const media = await publicArvanMedia(id);

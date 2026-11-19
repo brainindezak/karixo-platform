@@ -33,4 +33,4 @@ KARIXO_E2E_TLS_PROBE=1 bash scripts/tests/run-local-acceptance.sh "$B/bin" brows
 KARIXO_E2E_TLS_PROBE=1 KARIXO_CHAT_LOAD_PROBE=1 bash scripts/tests/run-local-acceptance.sh "$B/bin" browser chromium
 ```
 
-توقف‌های شناخته‌شدهٔ اجرای محلی در حین توسعه: آزمون‌های قدیمی تعداد tag را `43` حدس می‌زدند؛ بعد از migration افزایشی از journal خوانده می‌شود. آزمون dev-auth اتصال fixture را هم‌زمان با تغییر متغیرهای production ایجاد می‌کرد و guard TLS جدید به‌درستی آن را رد کرد؛ اکنون fixture از قبل با Unix socket بالا می‌آید و تست منفی TLS جداست. تاریخ `0028` legacy در journal جابه‌جا نشده است.
+توقف‌های شناخته‌شدهٔ اجرای محلی در حین توسعه: آزمون‌های قدیمی تعداد tag را `43` حدس می‌زدند؛ بعد از migration افزایشی از journal خوانده می‌شود. آزمون dev-auth اتصال fixture را هم‌زمان با تغییر متغیرهای production ایجاد می‌کرد و guard TLS جدید به‌درستی آن را رد کرد؛ اکنون fixture از قبل با Unix socket بالا می‌آید و تست منفی TLS جداست. برای FKهای intent شاخص اضافه شد و مسیر دانلود از قرارداد استاندارد `Headers.get` استفاده می‌کند تا آزمون fixture با runtime هم‌راستا بماند. تاریخ `0028` legacy در journal جابه‌جا نشده است.

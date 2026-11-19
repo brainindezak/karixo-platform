@@ -13,3 +13,7 @@ CREATE TABLE public.direct_upload_intents (
   stored_file_id uuid REFERENCES public.stored_files(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+--> statement-breakpoint
+CREATE INDEX idx_direct_upload_intents_owner ON public.direct_upload_intents (owner_user_id);
+--> statement-breakpoint
+CREATE INDEX idx_direct_upload_intents_stored_file ON public.direct_upload_intents (stored_file_id);
