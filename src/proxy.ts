@@ -41,7 +41,13 @@ export default function proxy(req: NextRequest) {
   // NEVER an HTML redirect to /login. Explicit and first, so a future prefix
   // addition can never accidentally swallow the API namespace.
   if (pathname === "/api" || pathname.startsWith("/api/")) {
-    return NextResponse.next();
+    const requestId = crypto.randomUUID();
+    const headers = new Headers(req.headers);
+    headers.set("x-request-id", requestId);
+    headers.set("x-correlation-id", requestId);
+    const res = NextResponse.next({ request: { headers } });
+    res.headers.set("x-request-id", requestId);
+    return res;
   }
 
   // A login screen is public by definition. Checked BEFORE the private-area
@@ -79,10 +85,9 @@ export const config = {
   // /opengraph-image and /twitter-image — never reaches this file, so it can
   // never be 401'd or bounced to a login screen by the edge layer.
   //
-  // API routes are likewise untouched here: they do their own DB-backed
-  // authorization and must keep returning JSON 401s rather than an HTML
-  // redirect.
+  // API: overwrite untrusted correlation headers; no auth or redirect here.
   matcher: [
+    "/api/:path*",
     "/admin/:path*",
     "/super-admin/:path*",
     "/moderator/:path*",

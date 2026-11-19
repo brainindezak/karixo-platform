@@ -1,0 +1,32 @@
+import { createConnection } from "node:net";
+
+/** ClamAV INSTREAM on an operator-enrolled PRIVATE service only. No filename,
+ * request metadata, or scanner response is logged. A failure never releases bytes. */
+export async function scanUpload(data: Uint8Array, env: Record<string, string | undefined> = process.env): Promise<"clean" | "infected" | "unavailable"> {
+  const host = env.KARIXO_CLAMD_HOST;
+  const port = Number(env.KARIXO_CLAMD_PORT || 3310);
+  if (!host || !/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/i.test(host) ||
+      !Number.isInteger(port) || port < 1 || port > 65535 || data.byteLength > 10 * 1024 * 1024) return "unavailable";
+  return new Promise((resolve) => {
+    const socket = createConnection({ host, port });
+    const done = (result: "clean" | "infected" | "unavailable") => { clearTimeout(timer); socket.destroy(); resolve(result); };
+    const timer = setTimeout(() => done("unavailable"), 5000);
+    let reply = "";
+    socket.on("error", () => done("unavailable"));
+    socket.on("close", () => done("unavailable"));
+    socket.on("connect", () => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.byteLength);
+      socket.write("zINSTREAM\0");
+      socket.write(len);
+      socket.write(data);
+      socket.write(Buffer.alloc(4));
+    });
+    socket.on("data", (chunk: Buffer) => {
+      if (reply.length + chunk.length > 1024) return done("unavailable");
+      reply += chunk.toString("ascii");
+      if (!reply.endsWith("\0")) return;
+      done(reply === "stream: OK\0" ? "clean" : /^stream: [^\0\r\n]+ FOUND\0$/.test(reply) ? "infected" : "unavailable");
+    });
+  });
+}

@@ -31,6 +31,7 @@ import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { runtimePgConfig } from "./managed-postgres.mjs";
 import { readWorkflowProfiles } from "./workflow-profile-source.mjs";
 
 if (process.argv.length > 2) {
@@ -65,10 +66,13 @@ try {
 const bySlug = new Map(profiles.map((p) => [p.slug, p]));
 
 // ── 2. Connect ─────────────────────────────────────────────────────────────
-const client = new pg.Client({
-  connectionString: databaseUrl,
-  ssl: /localhost|127\.0\.0\.1/.test(databaseUrl) ? undefined : { rejectUnauthorized: false },
-});
+let client;
+try {
+  client = new pg.Client(runtimePgConfig(databaseUrl));
+} catch {
+  console.error("[sync-workflow] invalid database connection configuration");
+  process.exit(2);
+}
 
 try {
   await client.connect();

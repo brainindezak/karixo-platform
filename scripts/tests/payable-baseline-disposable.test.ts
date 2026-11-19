@@ -1,3 +1,4 @@
+import { activeMigrationCount } from "./active-migration-count.mjs";
 import assert from "node:assert/strict";
 import { realpathSync, statSync } from "node:fs";
 import test from "node:test";
@@ -22,7 +23,7 @@ test("payable baseline only classifies scoped ledger/cache differences; it canno
     const { rows: [identity] } = await pool.query(`SELECT current_database() AS db, current_user AS role,
       inet_server_addr() IS NULL AS unix, (SELECT count(*)::int FROM users) AS users,
       (SELECT count(*)::int FROM public._karixo_migrations) AS tags`);
-    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: 43 });
+    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: activeMigrationCount });
     const ids = ["match_private", "cache_private", "negative_private", "legacy_currency_private", "bad_amount_private", "missing_cache_private", "out_of_scope"];
     for (const [i, id] of ids.entries()) {
       await pool.query(`INSERT INTO users (id, phone, role) VALUES ($1,$2,'specialist')`, [id, `0000000000${i}`]);

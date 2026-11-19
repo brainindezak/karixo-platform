@@ -1,0 +1,36 @@
+# نتایج و گیت پذیرش Production کاریکسو
+
+## تصمیم انتشار
+
+**No-Go برای Production و Cutover.** ابزارهای build/release و محیط آزمایش محلی اضافه شده‌اند. هیچ حساب Gerdoo/Arvan/Liara/NetNegar/Hamravesh، اعتبارنامه sandbox پیامک/PSP، DNS یا مقصد واقعی مجاز در دسترس نبود. Sandboxed fixtures صرفاً برای اثبات منطق کدند، نه شاهد SLA یا سرویس واقعی. نه پایگاه تولید تغییر کرده، نه DNS، نه داده یا سرویس قدیمی حذف شده است.
+
+| گیت | شاهد محلی / مخزن | شرط پذیرش واقعی |
+|---|---|---|
+| Build/Deploy/Rollback | CI GitHub برای Node و build آفلاین، Docker target های سه‌گانه، guard نبود target/credential. Docker در sandbox محلی موجود نبود. | digest واقعی Web/Worker/Release روی همان environment، بازگشت به digest سازگار، احراز TLS و drain دو Web. |
+| Migration و دسترسی | ledger فعال با دو migration افزایشی، قفل و marker؛ آزمون منفی cert/target/ledger؛ کاندیداهای schema/RBAC محلی. | دریافت grant/CA واقعی و preflight read-only با نقش Web، RBAC و اثر قفل روی اندازه واقعی، تائید کتبی HA/PITR. |
+| ورود/OTP/Recovery/Staff | Chromium روی HTTPS محلی با کاربران و OTP آزمایشی و smoke Staff؛ یک مسیر passkey تحت HTTPS fixture و تست‌های نیازمند flag به‌صورت صریح skip می‌شوند. | گیرنده مجاز SMS، ورود و recovery و Step-up روی دامنه staging واقعی، rate/bounce در edge واقعی. |
+| چت و فایل | REST/polling، وضعیت خواندن، مالکیت، رد غیرعضو و isolation account در suite؛ قرارداد امضا/نوع/طول/قرنطینه با داده مصنوعی. | مرورگر→Arvan، ACL و CORS، link expiry با ساعت واقعی، رد دانلود ناشناس و Staff، scanner با امضای به‌روز، hash/manifest و rollback پس از فایل جدید. |
+| پرداخت | مسیر sandbox محلی با mock **فقط آزمایش** و سناریوهای idempotency/مالی جدا؛ پول واقعی خرج نشده. | PSP sandbox رسمی، callback تکراری، بررسی قرارداد موجود، گزارش مستقل PSP/بانک و تأیید شبا پیش از تسویه. |
+| Worker | تست یک تراکنش enqueue، rollback، دو consumer، dedupe receipt، retry/backoff، dead-letter و دستی؛ صرفاً job نوع `release_probe`. | worker واقعی خصوصی، قطع و restart، heartbeat و هشدار، role مناسب؛ هیچ گردش SMS/پول به این worker وصل نیست. |
+| بازیابی | بازیابی WAL/بایت و ACL در فیکسچر خصوصی PostgreSQL و اشیاء مصنوعی؛ با Liara یا زمان بازیابی واقعی برابر نیست. | dump و فایل مستقل رمزگذاری‌شده، restore نقطه‌ای در مقصد ایزوله، حفظ grant و ACL و آزمون time boxes. |
+| WAF، پایش و Sentry | allowlist scrub و ID سمت سرور در کد؛ تحویل هشدار واقعی اجرا نشده. | Arvan Detection قبل از Protect، سقف body و callback، NetNegar هشدار از داخل/خارج، Sentry Hamravesh با payload مصنوعی و بدون Secret. |
+| ۵۰ نشست | ۵۰ jar و سشن جدا برای **۲ حساب مصنوعی**، ۱۵۰ درخواست HTTPS سه مسیر Auth/Chat، **صفر خطا، P95 کل ۵۹۲٫۹ms**، حداکثر **۱۱ اتصال مشاهده‌شده** شامل اتصال نمونه‌بردار. بار chat جدا: ۷۲ درخواست/۲۴ هم‌زمان روی ۲۰٬۰۰۰ پیام، P95=۱۱۶۹٫۳ms. | **هدف کمتر از ۵۰۰ms هنوز محقق نشده.** اندازه‌گیری SLA، ۵۰ کاربر نماینده در Gerdoo، CPU/RAM چند replica، connection saturation، Storage و درخواست‌های بدون سرویس بیرونی جداگانه. نتیجه محلی برای تعیین پلن کافی نیست. |
+
+برای پذیرش واقعی از [برنامه انتقال](production-migration-plan-fa.md)، [چک‌لیست امنیت](production-security-checklist-fa.md) و [طرح بازیابی](backup-and-disaster-recovery-fa.md) پیروی شود. تا رفع بلوکرها، مالک نباید برای DNS یا Cutover تأیید بدهد.
+
+### اجرای قابل تکرار محلی
+
+```sh
+B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
+export LD_LIBRARY_PATH="$B/lib"
+npm run lint
+npm run typecheck
+bash scripts/tests/run-local-hosted-check.sh "$B/bin"
+bash scripts/tests/run-local-acceptance.sh "$B/bin" disposable
+bash scripts/tests/run-local-acceptance.sh "$B/bin" candidate
+bash scripts/tests/run-synthetic-recovery.sh "$B/bin"
+KARIXO_E2E_TLS_PROBE=1 bash scripts/tests/run-local-acceptance.sh "$B/bin" browser chromium
+KARIXO_E2E_TLS_PROBE=1 KARIXO_CHAT_LOAD_PROBE=1 bash scripts/tests/run-local-acceptance.sh "$B/bin" browser chromium
+```
+
+توقف‌های شناخته‌شدهٔ اجرای محلی در حین توسعه: آزمون‌های قدیمی تعداد tag را `43` حدس می‌زدند؛ بعد از migration افزایشی از journal خوانده می‌شود. آزمون dev-auth اتصال fixture را هم‌زمان با تغییر متغیرهای production ایجاد می‌کرد و guard TLS جدید به‌درستی آن را رد کرد؛ اکنون fixture از قبل با Unix socket بالا می‌آید و تست منفی TLS جداست. تاریخ `0028` legacy در journal جابه‌جا نشده است.

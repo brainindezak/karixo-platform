@@ -1,3 +1,4 @@
+import { activeMigrationCount } from "./active-migration-count.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { test } from "node:test";
@@ -27,7 +28,7 @@ test("managed markers and scheduled mutation safety on a disposable PostgreSQL",
     const { rows: [identity] } = await pool.query(`SELECT current_database() AS db, current_user AS role,
       inet_server_addr() IS NULL AS unix, (SELECT count(*)::int FROM users) AS users,
       (SELECT count(*)::int FROM public._karixo_migrations) AS tags`);
-    assert.deepEqual(identity, { db: "karixo_disposable", role: "karixo_test", unix: true, users: 0, tags: 43 });
+    assert.deepEqual(identity, { db: "karixo_disposable", role: "karixo_test", unix: true, users: 0, tags: activeMigrationCount });
 
     const targetId = "00000000-0000-4000-8000-000000000001";
     const target = { database: db, targetId, databaseName: "karixo_disposable", role: "karixo_test" };
@@ -244,7 +245,7 @@ test("managed markers and scheduled mutation safety on a disposable PostgreSQL",
         "idx_settlements_approved_by", "idx_agent_audit_action_type", "idx_agent_audit_status", "idx_agent_audit_created_at",
       ]]);
     assert.equal(platformIndexes.ready, 4);
-    assert.equal((await pool.query(`SELECT count(*)::int AS total FROM public._karixo_migrations`)).rows[0].total, 43);
+    assert.equal((await pool.query(`SELECT count(*)::int AS total FROM public._karixo_migrations`)).rows[0].total, activeMigrationCount);
     const localDaily = await runManaged("daily");
     assert.equal(localDaily.status, "ran");
     assert.equal(localDaily.summary.failed, 0);

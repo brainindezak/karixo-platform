@@ -1,3 +1,4 @@
+import { activeMigrationCount } from "./active-migration-count.mjs";
 // Invoked only from the fixture runner. Proves preservation, idempotence and
 // failure semantics against real PostgreSQL, with independent CLI processes.
 import { strict as assert } from "node:assert";
@@ -49,7 +50,7 @@ try {
   assert.deepEqual(after.grants, first.grants);
   assert.equal(run("--check", 0).status, "current");
   assert.equal(run("--apply", 0).linksAdded, 0);
-  assert.deepEqual(await release({ quota: true }), { issues: [], legacyEntriesUnverified: 43 });
+  assert.deepEqual(await release({ quota: true }), { issues: [], legacyEntriesUnverified: activeMigrationCount });
   await assert.rejects(inspectReleaseState(db), /READ_ONLY_TRANSACTION/);
   assert.deepEqual((await release({ realtime: true })).issues, ["REALTIME_PUBLICATION_NOT_READY"]);
   await db.query("CREATE PUBLICATION supabase_realtime FOR TABLE public.messages, public.notifications");

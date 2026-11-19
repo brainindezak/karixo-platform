@@ -31,13 +31,26 @@ const isProduction = process.env.NODE_ENV === "production";
 // broadened). The DSN endpoint is scrubbed of PII client-side before send.
 const realtimeCspOrigin = process.env.NEXT_PUBLIC_REALTIME_ENABLED === "true"
   ? getRealtimeEndpoint(process.env.NEXT_PUBLIC_SUPABASE_URL)?.origin : undefined;
+// Include only the exact origin embedded in the approved browser DSN.
+const sentryOrigin = (() => {
+  try {
+    const dsn = new URL(process.env.NEXT_PUBLIC_SENTRY_DSN ?? "");
+    return dsn.protocol === "https:" && !dsn.port && !dsn.password && /^[a-z0-9.-]+$/i.test(dsn.hostname) && /^\/(?:[a-z0-9_-]+\/)*\d+$/.test(dsn.pathname) ? dsn.origin : null;
+  } catch { return null; }
+})();
+const directStorageOrigin = (() => {
+  try {
+    const uri = new URL(process.env.NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN ?? "");
+    return uri.protocol === "https:" && !uri.port && /^[a-z0-9.-]+$/i.test(uri.hostname) && uri.href === `${uri.origin}/` ? uri.origin : null;
+  } catch { return null; }
+})();
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com${isProduction ? "" : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  `connect-src 'self' https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.ingest.sentry.io${realtimeCspOrigin ? ` ${realtimeCspOrigin}` : ""}`,
+  `connect-src 'self' https://cloudflareinsights.com https://static.cloudflareinsights.com${directStorageOrigin ? ` ${directStorageOrigin}` : ""}${sentryOrigin ? ` ${sentryOrigin}` : ""}${realtimeCspOrigin ? ` ${realtimeCspOrigin}` : ""}`,
   "frame-src 'self' https://app.netlify.com",
   "media-src 'self'",
   "object-src 'none'",

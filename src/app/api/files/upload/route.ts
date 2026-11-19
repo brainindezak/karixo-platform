@@ -1,8 +1,10 @@
+import { sniffMime, extFromMime, validateFileFormat } from "@/services/storage/file-signature";
 import { NextRequest, NextResponse } from "next/server";
 import { registerReservedChatUpload, releaseRejectedChatUpload, reserveChatUpload } from "../../_lib/chat-upload-quota";
 import { requireChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
+import { scanUpload } from "@/services/storage/upload-scan";
 import { MINIO_CHAT_PREFIX } from "@/services/storage/minio-chat";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { storageService } from "@/services/storage/storage-service";
@@ -44,30 +46,6 @@ async function readBoundedForm(req: NextRequest): Promise<FormData> {
     cancel: (reason) => source.cancel(reason),
   });
   return new Response(body, { headers: { "Content-Type": contentType } }).formData();
-}
-
-function sniffMime(buf: Uint8Array): string | null {
-  if (buf.length < 12) return null;
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
-  if (
-    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
-    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
-  ) return "image/webp";
-  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return "image/gif";
-  if (buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46) return "application/pdf";
-  return null;
-}
-
-function extFromMime(mime: string): string {
-  const map: Record<string, string> = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-    "image/gif": "gif",
-    "application/pdf": "pdf",
-  };
-  return map[mime] ?? "bin";
 }
 
 export async function POST(req: NextRequest) {
@@ -136,8 +114,15 @@ export async function POST(req: NextRequest) {
 
     const ext = extFromMime(mime);
     const bucket = bucketForFolder(folder);
-    const privateObject = isPrivateFolder(folder);
-    const prefix = folder === "chat" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
+    const arvan = storageService.activeProviderName === "arvan";
+    if (arvan) {
+      if ((bucket === "avatars" || bucket === "portfolios") && !isSafeImage) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
+      if (!await validateFileFormat(buf, mime)) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
+      const scan = await scanUpload(buf);
+      if (scan !== "clean") return NextResponse.json({ error: scan === "infected" ? "INVALID_FILE" : "UPLOAD_SCAN_UNAVAILABLE" }, { status: scan === "infected" ? 400 : 503 });
+    }
+    const privateObject = isPrivateFolder(folder) || (arvan && bucket === "attachments");
+    const prefix = arvan ? `${folder}/arvan/v1` : folder === "chat" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
     const key = randomObjectKey(prefix, ext);
 
     const reservation = folder === "chat" && process.env.CHAT_UPLOAD_QUOTA_ENABLED === "true"

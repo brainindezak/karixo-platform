@@ -1,3 +1,4 @@
+import { storedFileIdFromAccessPath } from "../../_lib/files";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -25,7 +26,7 @@ const MAX_AVATAR = 500;
 
 function isSafeAvatarUrl(url: string): boolean {
   return (
-    url.startsWith("/mock-storage/") ||
+    !!storedFileIdFromAccessPath(url) || url.startsWith("/mock-storage/") ||
     url.startsWith("https://") ||
     url.startsWith("http://")
   );

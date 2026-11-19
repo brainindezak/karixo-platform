@@ -522,28 +522,28 @@
 | `reference` | `"tickets"` | `drizzle/0038_ticket_events.sql:16` |
 | `reference` | `"users"` | `drizzle/0038_ticket_events.sql:18` |
 | `reference` | `"users"` | `drizzle/0040_financial_payout_approval.sql:11` |
-| `reference` | `here` | `drizzle/pending/0043_kiv_foundation.sql:6` |
-| `table declaration` | `kiv_cases` | `drizzle/pending/0043_kiv_foundation.sql:12` |
-| `table declaration` | `kiv_rate_limit_buckets` | `drizzle/pending/0043_kiv_foundation.sql:35` |
-| `table declaration` | `kiv_consents` | `drizzle/pending/0043_kiv_foundation.sql:43` |
-| `reference` | `kiv_cases` | `drizzle/pending/0043_kiv_foundation.sql:45` |
-| `table declaration` | `kiv_artifacts` | `drizzle/pending/0043_kiv_foundation.sql:73` |
-| `reference` | `kiv_cases` | `drizzle/pending/0043_kiv_foundation.sql:75` |
-| `table declaration` | `kiv_challenges` | `drizzle/pending/0043_kiv_foundation.sql:93` |
-| `reference` | `kiv_cases` | `drizzle/pending/0043_kiv_foundation.sql:95` |
-| `table declaration` | `kiv_engine_runs` | `drizzle/pending/0043_kiv_foundation.sql:109` |
-| `reference` | `kiv_cases` | `drizzle/pending/0043_kiv_foundation.sql:111` |
-| `table declaration` | `kiv_outbox` | `drizzle/pending/0043_kiv_foundation.sql:131` |
-| `reference` | `kiv_cases` | `drizzle/pending/0043_kiv_foundation.sql:133` |
-| `reference` | `kiv_artifacts` | `drizzle/pending/0043_kiv_foundation.sql:134` |
-| `table declaration` | `kiv_decisions` | `drizzle/pending/0043_kiv_foundation.sql:152` |
-| `reference` | `kiv_cases` | `drizzle/pending/0043_kiv_foundation.sql:154` |
-| `reference` | `kiv_engine_runs` | `drizzle/pending/0043_kiv_foundation.sql:160` |
-| `table declaration` | `kiv_case_events` | `drizzle/pending/0043_kiv_foundation.sql:167` |
-| `reference` | `kiv_cases` | `drizzle/pending/0043_kiv_foundation.sql:169` |
-| `table declaration` | `kiv_access_events` | `drizzle/pending/0043_kiv_foundation.sql:183` |
-| `reference` | `kiv_cases` | `drizzle/pending/0043_kiv_foundation.sql:185` |
-| `reference` | `kiv_artifacts` | `drizzle/pending/0043_kiv_foundation.sql:186` |
+| `reference` | `here` | `drizzle/pending/0050_kiv_foundation.sql:6` |
+| `table declaration` | `kiv_cases` | `drizzle/pending/0050_kiv_foundation.sql:12` |
+| `table declaration` | `kiv_rate_limit_buckets` | `drizzle/pending/0050_kiv_foundation.sql:35` |
+| `table declaration` | `kiv_consents` | `drizzle/pending/0050_kiv_foundation.sql:43` |
+| `reference` | `kiv_cases` | `drizzle/pending/0050_kiv_foundation.sql:45` |
+| `table declaration` | `kiv_artifacts` | `drizzle/pending/0050_kiv_foundation.sql:73` |
+| `reference` | `kiv_cases` | `drizzle/pending/0050_kiv_foundation.sql:75` |
+| `table declaration` | `kiv_challenges` | `drizzle/pending/0050_kiv_foundation.sql:93` |
+| `reference` | `kiv_cases` | `drizzle/pending/0050_kiv_foundation.sql:95` |
+| `table declaration` | `kiv_engine_runs` | `drizzle/pending/0050_kiv_foundation.sql:109` |
+| `reference` | `kiv_cases` | `drizzle/pending/0050_kiv_foundation.sql:111` |
+| `table declaration` | `kiv_outbox` | `drizzle/pending/0050_kiv_foundation.sql:131` |
+| `reference` | `kiv_cases` | `drizzle/pending/0050_kiv_foundation.sql:133` |
+| `reference` | `kiv_artifacts` | `drizzle/pending/0050_kiv_foundation.sql:134` |
+| `table declaration` | `kiv_decisions` | `drizzle/pending/0050_kiv_foundation.sql:152` |
+| `reference` | `kiv_cases` | `drizzle/pending/0050_kiv_foundation.sql:154` |
+| `reference` | `kiv_engine_runs` | `drizzle/pending/0050_kiv_foundation.sql:160` |
+| `table declaration` | `kiv_case_events` | `drizzle/pending/0050_kiv_foundation.sql:167` |
+| `reference` | `kiv_cases` | `drizzle/pending/0050_kiv_foundation.sql:169` |
+| `table declaration` | `kiv_access_events` | `drizzle/pending/0050_kiv_foundation.sql:183` |
+| `reference` | `kiv_cases` | `drizzle/pending/0050_kiv_foundation.sql:185` |
+| `reference` | `kiv_artifacts` | `drizzle/pending/0050_kiv_foundation.sql:186` |
 | `table declaration` | `"agent_audit_logs"` | `drizzle/pending/0043_platform_schema_health.sql:10` |
 
 ## اعلان‌ها و ارجاعات در DDL کد

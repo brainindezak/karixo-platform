@@ -98,3 +98,31 @@ jobs:
         env:
           PLAYWRIGHT_PROJECT: ${{ matrix.browser }}
           PLAYWRIGHT_NO_VIDEO: '1'
+
+  gerdoo-image:
+    name: Gerdoo image build and boot guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build web, worker and release (no publish)
+        run: |
+          for target in web worker release; do
+            docker build --target "$target" --build-arg RELEASE_SHA="$GITHUB_SHA" \
+              --build-arg NEXT_PUBLIC_SITE_URL=https://fixture.invalid -t "karixo-$target:ci" .
+          done
+      - name: Validate image role and private startup refusal
+        run: |
+          test "$(docker run --rm --entrypoint id karixo-web:ci -u)" = '1000'
+          test "$(docker run --rm --entrypoint id karixo-worker:ci -u)" = '1000'
+          set +e
+          docker run --rm karixo-worker:ci > "$RUNNER_TEMP/worker-guard.log" 2>&1
+          status=$?
+          set -e
+          test "$status" = 1
+          grep -F 'startup_failed' "$RUNNER_TEMP/worker-guard.log"
+          if docker run --rm karixo-web:ci > "$RUNNER_TEMP/web-guard.log" 2>&1; then exit 1; fi
+          grep -F 'startup_blocked' "$RUNNER_TEMP/web-guard.log"
+          test "$(docker image inspect --format '{{len .Config.ExposedPorts}}' karixo-worker:ci)" = '0'

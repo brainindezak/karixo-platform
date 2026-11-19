@@ -1,3 +1,4 @@
+import { activeMigrationCount } from "./active-migration-count.mjs";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -43,7 +44,7 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     const { rows: [identity] } = await pool.query(`SELECT current_database() AS db, current_user AS role,
       inet_server_addr() IS NULL AS unix, (SELECT count(*)::int FROM users) AS users,
       (SELECT count(*)::int FROM public._karixo_migrations) AS tags`);
-    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: 43 });
+    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: activeMigrationCount });
     const calls: string[] = [];
     let objectStatus = 200;
     const minioOrigin = "https://minio-fixture.invalid";

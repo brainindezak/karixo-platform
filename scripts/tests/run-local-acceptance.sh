@@ -134,6 +134,7 @@ fi
 if [[ "$mode" == active || "$mode" == candidate ]]; then
   if [[ "$mode" == candidate ]]; then
     clean KARIXO_RBAC_TEST_SOCKET="$work/sock" node --import tsx scripts/tests/check-local-rbac.mjs
+    clean KARIXO_RBAC_TEST_SOCKET="$work/sock" node scripts/tests/check-local-gerdoo-grants.mjs
   fi
   base NODE_ENV=test ALLOW_TEST_SEED=true node --import tsx src/tests/run-all.ts
 else

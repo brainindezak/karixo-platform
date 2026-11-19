@@ -6,7 +6,7 @@
 // initialized and captureException calls no-op.
 
 import * as Sentry from "@sentry/nextjs";
-import { restrictiveSentryDataCollection, scrubEvent, shouldDropKivEvent } from "@/core/observability/scrub";
+import { restrictiveSentryDataCollection, minimalSentryEvent } from "@/core/observability/scrub";
 
 if (process.env.SENTRY_DSN) {
   Sentry.init({
@@ -16,8 +16,9 @@ if (process.env.SENTRY_DSN) {
       (process.env.NODE_ENV === "production" ? "production" : "development"),
     // Errors only (per approved P5 scope): tracing stays off until explicitly
     // enabled after staging validation.
+    release: process.env.KARIXO_RELEASE_SHA,
     tracesSampleRate: 0,
     dataCollection: restrictiveSentryDataCollection(),
-    beforeSend: (event) => shouldDropKivEvent(event) ? null : scrubEvent(event),
+    beforeSend: minimalSentryEvent,
   });
 }

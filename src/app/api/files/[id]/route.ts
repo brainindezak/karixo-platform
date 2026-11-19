@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCallerUser } from "../../_lib/slice";
-import { authorizeStoredFile } from "../../_lib/files";
+import { authorizeStoredFile, publicArvanMedia } from "../../_lib/files";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { storageService } from "@/services/storage/storage-service";
@@ -13,6 +13,17 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params;
+  if (!isUuid(id)) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404, headers: PRIVATE_HEADERS });
+  // Apply a separate IP budget only to anonymous access; signed-in access
+  // retains its existing identity-scoped budget.
+  if (!req.headers.has("cookie") && !req.headers.has("authorization") && process.env.ARVAN_S3_ENDPOINT) {
+    const limit = await enforceRateLimit(req, "file:public-media", RATE_LIMITS.fileAccess);
+    if (limit) return limit;
+    const media = await publicArvanMedia(id);
+    const signed = media && await storageService.getSignedUrl(media.objectKey, SIGNED_TTL_SECONDS, media.bucket);
+    if (signed) return NextResponse.redirect(signed, { status: 302, headers: PRIVATE_HEADERS });
+  }
   const auth = await requireCallerUser(req);
   if (!auth.ok) {
     for (const [key, value] of Object.entries(PRIVATE_HEADERS)) auth.res.headers.set(key, value);
@@ -26,11 +37,6 @@ export async function GET(
     auth.callerUser.user.id
   );
   if (limited) return limited;
-
-  const { id } = await params;
-  if (!isUuid(id)) {
-    return NextResponse.json({ error: "NOT_FOUND", message: "فایل یافت نشد" }, { status: 404, headers: PRIVATE_HEADERS });
-  }
 
   const file = await authorizeStoredFile(id, auth.callerUser.user);
   if (!file) {

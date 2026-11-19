@@ -13,11 +13,15 @@ import { FailClosedStorageProvider, MockStorageProvider, SupabaseStorageProvider
 
 import { MINIO_CHAT_PREFIX, MinioChatProvider } from "./minio-chat";
 
+import { ArvanS3Provider, isArvanKey } from "./arvan-s3";
+
 const STORAGE_TIMEOUT_MS = 15000;
 
 function resolveProvider(): StorageProvider {
   const configured = (process.env.STORAGE_PROVIDER || "mock").trim().toLowerCase();
   switch (configured) {
+    case "arvan":
+      return new ArvanS3Provider();
     case "supabase":
       return new SupabaseStorageProvider();
     case "mock":
@@ -29,11 +33,15 @@ function resolveProvider(): StorageProvider {
 }
 
 class StorageService {
+  private arvan: ArvanS3Provider | undefined;
+  private legacy: SupabaseStorageProvider | undefined;
   private minioChat: MinioChatProvider | undefined;
   private provider: StorageProvider | null = null;
 
-  private getProvider(key?: string): StorageProvider {
+  private getProvider(key?: string, read = false): StorageProvider {
+    if (key && isArvanKey(key)) return this.arvan ??= new ArvanS3Provider();
     if (key?.startsWith(MINIO_CHAT_PREFIX)) return this.minioChat ??= new MinioChatProvider();
+    if (read && key && this.activeProviderName === "arvan") return this.legacy ??= new SupabaseStorageProvider();
     if (!this.provider) this.provider = resolveProvider();
     return this.provider;
   }
@@ -80,7 +88,7 @@ class StorageService {
   }
 
   async getSignedUrl(key: string, expiresInSeconds?: number, bucket?: string): Promise<string | null> {
-    const provider = this.getProvider(key);
+    const provider = this.getProvider(key, true);
     if (!provider.getSignedUrl) return null;
     try {
       return await this.withTimeout(() => provider.getSignedUrl!(key, expiresInSeconds, bucket));
@@ -90,7 +98,7 @@ class StorageService {
   }
 
   getPublicUrl(key: string, bucket?: string): string | null {
-    return this.getProvider(key).getPublicUrl?.(key, bucket) ?? null;
+    return this.getProvider(key, true).getPublicUrl?.(key, bucket) ?? null;
   }
 }
 

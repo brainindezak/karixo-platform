@@ -1,3 +1,4 @@
+import { activeMigrationCount } from "./active-migration-count.mjs";
 import assert from "node:assert/strict";
 import { realpathSync, statSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -23,7 +24,7 @@ test("payable writers share the account lock and never partially reverse or rele
     const { rows: [identity] } = await pool.query(`SELECT current_database() AS db, current_user AS role,
       inet_server_addr() IS NULL AS unix, (SELECT count(*)::int FROM users) AS users,
       (SELECT count(*)::int FROM public._karixo_migrations) AS tags`);
-    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: 43 });
+    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: activeMigrationCount });
     await pool.query(`INSERT INTO users (id,phone,role) VALUES
       ('subject','00000000001','specialist'), ('other','00000000002','specialist'), ('mixed','00000000003','specialist'), ('negative','00000000004','specialist')`);
     await pool.query(`INSERT INTO users (id,phone,role) VALUES ('customer','00000000005','client');

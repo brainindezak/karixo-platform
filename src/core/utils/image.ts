@@ -1,3 +1,4 @@
+import { canUploadDirect, uploadDirect } from "./direct-upload";
 // ─── KARIXO IMAGE UTILITIES (client) ───────────────────────────────────────
 // Client-side image processing pipeline: original → validate → compress →
 // convert WebP → optimize quality. Keeps payloads small before they reach
@@ -76,6 +77,7 @@ export async function uploadImage(
   folder: string,
   authHeaders: () => Record<string, string>
 ): Promise<string | null> {
+  if (canUploadDirect(blob, folder)) return uploadDirect(blob, folder, authHeaders);
   const form = new FormData();
   const ext = blob.type === "image/webp" ? "webp" : "jpg";
   form.append("file", new File([blob], `image.${ext}`, { type: blob.type }));

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isOwnedRequestAttachment, storedFileIdFromAccessPath } from "../_lib/files";
 import { eq } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { db } from "@/db";
@@ -153,17 +154,20 @@ export async function POST(req: NextRequest) {
     // Optional attachments (M14.1): URLs produced by the global upload
     // pipeline — the raw files never reach this endpoint. Only safe
     // locations are accepted, max 10 items.
-    const attachments = Array.isArray(body.attachments)
+    const attachments: string[] = Array.isArray(body.attachments)
       ? body.attachments
           .map((a: unknown) => String(a).trim())
           .filter(
             (a: string) =>
-              a.startsWith("/mock-storage/") ||
+              storedFileIdFromAccessPath(a) || a.startsWith("/mock-storage/") ||
               a.startsWith("https://") ||
               a.startsWith("http://")
           )
           .slice(0, 10)
       : [];
+
+    const owned = await Promise.all(attachments.map((path) => !storedFileIdFromAccessPath(path) || isOwnedRequestAttachment(path, auth.callerUser.user.id)));
+    if (owned.some((value) => !value)) return NextResponse.json({ error: "INVALID_ATTACHMENT" }, { status: 400 });
 
     const newRequest = {
       // FORENSIC FIX (audit round 2): `Date.now()` alone could collide for

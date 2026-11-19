@@ -65,3 +65,27 @@ export function localPgConfig(value) {
     database: url.pathname.slice(1), ssl: false, connectionTimeoutMillis: 10_000,
   };
 }
+
+// Runtime and legacy operator tooling share the same verified remote policy.
+// Only the existing offline/isolated loopback fixtures can opt out of TLS.
+export function runtimePgConfig(databaseUrl, env = process.env) {
+  const url = new URL(databaseUrl);
+  const ssl = (env.DATABASE_SSL ?? '').trim().toLowerCase();
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  const localFixture = loopback && (env.NODE_ENV !== 'production' ||
+    ['deploy-preview', 'branch-deploy'].includes(env.CONTEXT) ||
+    (url.username === 'karixo_build' && url.pathname === '/build_only' && url.searchParams.has('host')));
+  if (env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw new Error('VERIFIED_DATABASE_TLS_REQUIRED');
+  if (ssl === 'verify-full' || url.searchParams.get('sslmode') === 'verify-full') return managedPgConfig(databaseUrl);
+  if (localFixture && ['', 'false', '0', 'disable'].includes(ssl)) return localPgConfig(databaseUrl);
+  if (!['', 'true', '1', 'require', 'verify-ca'].includes(ssl)) {
+    throw new Error('VERIFIED_DATABASE_TLS_REQUIRED');
+  }
+  return managedPgConfig(databaseUrl);
+}
+
+export function databasePoolMax(value) {
+  if (value == null || value === '') return 10;
+  if (!/^[1-9][0-9]?$/.test(value) || Number(value) > 64) throw new Error('INVALID_DATABASE_POOL_MAX');
+  return Number(value);
+}

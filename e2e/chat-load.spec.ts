@@ -54,3 +54,57 @@ test("local HTTP chat probe: concurrent paginated history", async ({ request, pl
     await closePool();
   }
 });
+
+test('local HTTPS baseline: 50 independent authenticated sessions', async ({ playwright }) => {
+  test.skip(process.env.KARIXO_CHAT_LOAD_PROBE !== '1' || process.env.KARIXO_E2E_ISOLATED !== '1', 'isolated fixture only');
+  const [identity] = await dbQuery(`SELECT current_user AS role, current_setting('listen_addresses') AS listen, inet_server_addr() IS NULL AS local_socket`);
+  expect(identity).toEqual({ role: 'karixo_qa', listen: '', local_socket: true });
+  const sessions: Awaited<ReturnType<typeof loginViaDevLoginFresh>>[] = [];
+  try {
+    for (let offset = 0; offset < 50; offset += 10) {
+      const batch = await Promise.all(Array.from({length: 10}, (_, i) => loginViaDevLoginFresh(playwright, i % 2 ? TEST_USERS.specialist.phone : TEST_USERS.client.phone)));
+      sessions.push(...batch);
+    }
+    const flow = await seedMarketplaceFlow(sessions[0], sessions[1]);
+    const thread = await sessions[0].get(`/api/chat/conversations?request=${encodeURIComponent(flow.requestId)}`);
+    expect(thread.ok()).toBe(true);
+    const { data: [{ id }] } = await thread.json();
+    const sends = await sessions[0].post('/api/chat/messages', { data: { conversationId: id, content: 'load fixture' } });
+    expect(sends.ok()).toBe(true);
+    const cookies = await Promise.all(sessions.map(c => c.storageState()));
+    const keys = cookies.map(s => s.cookies.find(c => c.name === 'karixo_session')?.value);
+    expect(keys.every(Boolean)).toBe(true);
+    expect(new Set(keys).size).toBe(50);
+    const paths = ['/api/auth/session', '/api/chat/conversations', `/api/chat/messages?conversationId=${encodeURIComponent(id)}`];
+    const times: { path: number; ms: number; status: number }[] = [];
+    let maxObservedConnections = 0;
+    for (let window = 0; window < 3; window++) {
+      const pending = sessions.map(async (ctx, i) => {
+        const path = (i + window) % paths.length;
+        const start = performance.now();
+        try {
+          const response = await ctx.get(paths[path], { timeout: 15_000 });
+          times.push({path, status: response.status(), ms: performance.now() - start});
+          await response.dispose();
+        } catch { times.push({path, status: 0, ms: performance.now() - start}); }
+      });
+      const [sample] = await dbQuery(`SELECT count(*)::int AS connections FROM pg_stat_activity WHERE datname=current_database()`);
+      maxObservedConnections = Math.max(maxObservedConnections, Number(sample.connections));
+      await Promise.all(pending);
+    }
+    const ms = times.map(r => r.ms).sort((a,b)=>a-b);
+    const results = {
+      requests: times.length, sessions: keys.length, distinctActors: 2, errors: times.filter(r => r.status !== 200).length,
+      p95Ms: +ms[Math.ceil(ms.length * .95) - 1].toFixed(1), maxObservedConnections,
+      endpoints: paths.map((path, i) => {
+        const set = times.filter(r => r.path === i).map(r => r.ms).sort((a,b)=>a-b);
+        return { path: path.split('?')[0], p95Ms: +set[Math.ceil(set.length * .95)-1].toFixed(1) };
+      }),
+    };
+    console.log('Isolated 50-session baseline:', JSON.stringify(results));
+    expect(results.errors).toBe(0);
+  } finally {
+    await Promise.all(sessions.map(ctx => ctx.dispose()));
+    await closePool();
+  }
+});

@@ -1,9 +1,10 @@
 import { randomBytes } from "crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { specialistProfiles, storedFiles, verificationDocuments } from "@/db/schema";
+import { specialistProfiles, storedFiles, verificationDocuments, requests, offers } from "@/db/schema";
 import { resolvePermissionsForUser } from "./authorization";
 import { isStaffRole } from "@/core/security/accountStatus";
+import { isArvanKey } from "@/services/storage/arvan-s3";
 import { bucketForFolder, type StorageBucket } from "@/services/storage/storage-provider";
 
 export const PRIVATE_FOLDERS = new Set([
@@ -52,6 +53,21 @@ export async function recordStoredFile(input: {
   return { id: row.id };
 }
 
+export async function publicArvanMedia(id: string) {
+  const [file] = await db.select().from(storedFiles).where(and(eq(storedFiles.id, id), eq(storedFiles.visibility, "public"))).limit(1);
+  if (!file || !isArvanKey(file.objectKey) || !["avatars", "portfolios"].includes(file.bucket) ||
+      bucketForFolder(file.folder) !== file.bucket || isPrivateFolder(file.folder) || !file.contentType.startsWith("image/")) return null;
+  return file;
+}
+
+export async function isOwnedRequestAttachment(path: string, userId: string) {
+  const id = storedFileIdFromAccessPath(path);
+  if (!id) return false;
+  const [file] = await db.select({ key: storedFiles.objectKey }).from(storedFiles).where(and(
+    eq(storedFiles.id, id), eq(storedFiles.ownerUserId, userId), eq(storedFiles.visibility, "private"), eq(storedFiles.bucket, "attachments"))).limit(1);
+  return !!file && isArvanKey(file.key);
+}
+
 export async function authorizeStoredFile(
   fileId: string,
   caller: { id: string; role: string; mustChangePassword?: boolean }
@@ -63,7 +79,18 @@ export async function authorizeStoredFile(
   // registered upload ID is a send handle, not an alternative download URL.
   if (folder === "chat") return null;
   if (file.visibility === "public") return isPrivateFolder(folder) ? null : file;
-  if (file.visibility !== "private" || file.bucket !== "documents") return null;
+  if (file.visibility !== "private") return null;
+  if (file.bucket === "attachments" && isArvanKey(file.objectKey)) {
+    if (file.ownerUserId === caller.id) return file;
+    if (caller.role !== "specialist" || caller.mustChangePassword) return null;
+    const [related] = await db.select({ id: requests.id }).from(requests)
+      .innerJoin(specialistProfiles, eq(specialistProfiles.userId, caller.id))
+      .leftJoin(offers, and(eq(offers.requestId, requests.id), eq(offers.specialistId, specialistProfiles.id)))
+      .where(and(eq(requests.userId, file.ownerUserId), sql`${requests.attachments} @> ${JSON.stringify([accessUrlForFile(file.id)])}::jsonb`,
+        or(sql`${requests.status} IN ('waiting_for_offers', 'offers_received')`, eq(requests.selectedSpecialistId, specialistProfiles.id), sql`${offers.id} IS NOT NULL`))).limit(1);
+    return related ? file : null;
+  }
+  if (file.bucket !== "documents") return null;
   if (file.ownerUserId === caller.id) return file;
   if (!PRIVATE_FOLDERS.has(folder) || !isStaffRole(caller.role) || caller.mustChangePassword) return null;
   const permissions = await resolvePermissionsForUser(caller);

@@ -9,7 +9,7 @@ const tags = JSON.parse(readFileSync(new URL('meta/_journal.json', drizzle), 'ut
 const sources = new Map(tags.map(tag => [tag, { sha256: migrationChecksum(readFileSync(new URL(`${tag}.sql`, drizzle), 'utf8')) }]));
 
 /** Structural, read-only release checks; not evidence of functional provider, grant, or DR acceptance. */
-export async function inspectReleaseState(db, { realtime = false, quota = false } = {}) {
+export async function inspectReleaseState(db, { realtime = false, quota = false, gerdoo = false } = {}) {
   const issues = [];
   const { rows: [schema] } = await db.query(`SELECT current_setting('transaction_read_only') = 'on' AS readonly,
     to_regclass('public._karixo_migrations') IS NOT NULL AS ledger,
@@ -47,5 +47,23 @@ export async function inspectReleaseState(db, { realtime = false, quota = false 
   if (!chat.privacy) issues.push('CHAT_PRIVACY_NOT_READY');
   if (quota && !chat.quota) issues.push('CHAT_QUOTA_NOT_READY');
   if (realtime && chat.published !== 2) issues.push('REALTIME_PUBLICATION_NOT_READY');
+  if (gerdoo) {
+    const { rows: [ops] } = await db.query(`SELECT
+      to_regclass('public.release_jobs') IS NOT NULL AND to_regclass('public.release_job_receipts') IS NOT NULL
+      AND to_regclass('public.direct_upload_intents') IS NOT NULL
+      AND to_regclass('public.release_jobs_run_idx') IS NOT NULL
+      AND coalesce(has_table_privilege(current_user,to_regclass('public.release_worker_heartbeat'),'SELECT'),false)
+      AND NOT coalesce(has_table_privilege(current_user,to_regclass('public.release_worker_heartbeat'),'INSERT, UPDATE, DELETE'),true)
+      AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname=current_user AND NOT (rolsuper OR rolbypassrls OR rolcreaterole))
+      AND coalesce(pg_has_role(current_user,to_regrole('karixo_backend_api'),'USAGE'),false)
+      AND EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='messages' AND policyname='karixo_backend_messages' AND roles=ARRAY['karixo_backend_api']::name[] AND qual='true' AND with_check='true')
+      AND EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='notifications' AND policyname='karixo_backend_notifications' AND roles=ARRAY['karixo_backend_api']::name[] AND qual='true' AND with_check='true')
+      AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('anon','authenticated') AND coalesce(pg_has_role(oid,to_regrole('karixo_backend_api'),'MEMBER'),false))
+      AND NOT has_schema_privilege(current_user,'public','CREATE')
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c INNER JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid
+        WHERE n.nspname='public' AND c.relname IN ('users','sessions','messages','notifications','stored_files','release_jobs','direct_upload_intents')
+          AND pg_has_role(current_user,c.relowner,'MEMBER')) AS ok`);
+    if (!ops?.ok) issues.push('GERDOO_RUNTIME_GRANTS_NOT_READY');
+  }
   return { issues, legacyEntriesUnverified: applied.size - markers.length };
 }

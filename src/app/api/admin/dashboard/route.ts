@@ -195,7 +195,7 @@ export async function GET(req: NextRequest) {
           database: { ok: database.ok, label: database.ok ? "query موفق" : "اتصال ناموفق", latencyMs: database.latencyMs },
           storage: {
             ok: false,
-            label: process.env.STORAGE_PROVIDER === "supabase" && process.env.SUPABASE_URL && (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY)
+            label: (process.env.STORAGE_PROVIDER === "arvan" && process.env.ARVAN_S3_ENDPOINT) || (process.env.STORAGE_PROVIDER === "supabase" && process.env.SUPABASE_URL && (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY))
               ? "تنظیم شده؛ اتصال آزمون نشده"
               : "ذخیره‌سازی پایدار در دسترس نیست",
           },
@@ -208,7 +208,7 @@ export async function GET(req: NextRequest) {
           payment: { ok: false, label: "پرداخت واقعی تا تأیید قرارداد provider غیرفعال است" },
           email: { ok: false, label: "provider ارسال ایمیل پیاده‌سازی نشده است" },
           cache: { ok: false, label: "سرویس cache مستقل پیکربندی نشده است" },
-          queue: { ok: false, label: "صف/worker مستقل در این deployment پیکربندی نشده است" },
+          queue: { ok: false, label: process.env.KARIXO_GERDOO === "true" ? "نتیجهٔ heartbeat در پایش خصوصی وابستگی‌ها بررسی می‌شود" : "صف/worker مستقل در این deployment پیکربندی نشده است" },
         },
       },
     });

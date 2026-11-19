@@ -18,6 +18,11 @@ export async function GET() {
       CROSS JOIN public.scheduled_runs m
       LIMIT 0
     `);
+    const sha = process.env.KARIXO_RELEASE_SHA;
+    if (process.env.KARIXO_GERDOO === "true") {
+      if (!sha || !/^[a-f0-9]{40}$/.test(sha)) throw new Error("invalid_release_version");
+      return Response.json({ ok: true, release: sha }, { headers });
+    }
     return Response.json({ ok: true }, { headers });
   } catch {
     return Response.json({ ok: false }, { status: 503, headers });

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { guardSystemStatus } from "../../_lib/guards";
 import { pool } from "@/db";
 import { isProductionRuntime } from "@/core/dev/devMode";
+import { ArvanS3Provider } from "@/services/storage/arvan-s3";
 import { allowMockPaymentProvider } from "@/services/payment/payment-provider";
 
 type ReadinessState = "healthy" | "configured" | "simulated" | "unconfigured";
@@ -43,6 +44,7 @@ export async function GET(req: NextRequest) {
     process.env.SUPABASE_URL &&
     (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY)
   );
+  const arvanHealthy = storageProvider === "arvan" && await new ArvanS3Provider().ready();
   const realtimeConfigured = Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   );
@@ -65,7 +67,9 @@ export async function GET(req: NextRequest) {
     chat: realtimeConfigured
       ? { ok: true, state: "configured", message: "تنظیمات Supabase Realtime موجود است؛ اتصال زنده اینجا probe نمی‌شود" }
       : { ok: false, state: "unconfigured", message: "تنظیمات Supabase Realtime کامل نیست" },
-    storage: storageConfigured
+    storage: arvanHealthy
+      ? { ok: true, state: "healthy", message: "پاسخ باکت‌های Arvan با HEAD احرازشده بررسی شد؛ ACL و بازیابی جداگانه آزمون می‌شوند" }
+      : storageConfigured
       ? { ok: true, state: "configured", message: "تنظیمات Supabase Storage موجود است؛ اتصال زنده اینجا probe نمی‌شود" }
       : production
         ? { ok: false, state: "unconfigured", message: "ذخیره‌سازی پایدار تنظیم نشده؛ mock در production غیرفعال است" }

@@ -24,6 +24,7 @@
     "migrate:gerdoo": "node scripts/migrate.mjs --gerdoo-apply",
     "check:auth:gerdoo": "node scripts/check-managed-auth.mjs",
     "maintenance": "tsx scripts/run-maintenance.ts",
+    "worker": "node scripts/run-worker.mjs",
     "migrate:kiv": "node node_modules/tsx/dist/cli.mjs scripts/migrate-kiv.ts",
     "sync:workflow": "node --env-file=.env.local scripts/sync-service-workflow.mjs",
     "sync:rbac": "node --import tsx scripts/sync-rbac.mjs",

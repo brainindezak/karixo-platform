@@ -93,8 +93,8 @@ check("approval requires required artifacts", throws(() => statusForHumanDecisio
 check("human decision maps to approved only with explicit evidence", statusForHumanDecision({ decision: "approve", actorId: "staff-1", rationaleCode: "verified", requiredArtifactsPresent: true }) === "approved");
 
 const root = process.cwd();
-const migrationPath = "drizzle/pending/0043_kiv_foundation.sql";
-const rollbackPath = "drizzle/pending/0043_kiv_foundation.down.sql";
+const migrationPath = "drizzle/pending/0050_kiv_foundation.sql";
+const rollbackPath = "drizzle/pending/0050_kiv_foundation.down.sql";
 check("pending forward migration exists", existsSync(join(root, migrationPath)));
 check("safe rollback exists", existsSync(join(root, rollbackPath)));
 const migration = readFileSync(join(root, migrationPath), "utf8");

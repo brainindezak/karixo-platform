@@ -1,3 +1,4 @@
+import { activeMigrationCount } from "./active-migration-count.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import test from "node:test";
@@ -31,7 +32,7 @@ test("balanced shadow capture with transactional rollback, deduplication and DB 
       inet_server_addr() IS NULL AS unix, (SELECT count(*)::int FROM public.users) AS users,
       (SELECT count(*)::int FROM public._karixo_migrations) AS tags,
       to_regnamespace('karixo_finance_shadow') IS NULL AS clean`);
-    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: 43, clean: true });
+    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: activeMigrationCount, clean: true });
     const [user] = await db.insert(schema.users).values([
       { id: "c", phone: "00000000001", role: "client" },
       { id: "s", phone: "00000000002", role: "specialist" },
@@ -87,7 +88,7 @@ test("balanced shadow capture with transactional rollback, deduplication and DB 
       roleClient.release();
     }
     assert.equal(await count("captures"), 0, "no backfill of legacy money");
-    assert.equal((await pool.query("SELECT count(*)::int AS n FROM public._karixo_migrations")).rows[0].n, 43);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM public._karixo_migrations")).rows[0].n, activeMigrationCount);
     process.env.KARIXO_TEST_CAPTURE_JOURNAL = "true";
 
     await seedPayment("bad", { platformFeeAmount: "1499" });

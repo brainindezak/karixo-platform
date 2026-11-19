@@ -66,8 +66,8 @@ Karixo applyIdentityReviewOutcome → وضعیت هویت فعلی
 
 ### مهاجرت پایگاه‌دادهٔ آمادهٔ بازبینی، اما عمداً اجرا/فعال نشده
 
-- `drizzle/pending/0043_kiv_foundation.sql`: جداول افزایشی پرونده، رضایت، artifact، challenge، اجرای engine، transactional outbox، تصمیم انسانی، رخدادهای پرونده و دسترسی. outbox فقط ID و reason code می‌پذیرد و برای worker خصوصی با retry/lease طراحی شده است.
-- `drizzle/pending/0043_kiv_foundation.down.sql`: rollback ایمن؛ اگر داده‌ای ثبت شده باشد عمداً متوقف می‌شود تا audit/evidence ناخواسته حذف نشود.
+- `drizzle/pending/0050_kiv_foundation.sql`: جداول افزایشی پرونده، رضایت، artifact، challenge، اجرای engine، transactional outbox، تصمیم انسانی، رخدادهای پرونده و دسترسی. outbox فقط ID و reason code می‌پذیرد و برای worker خصوصی با retry/lease طراحی شده است.
+- `drizzle/pending/0050_kiv_foundation.down.sql`: rollback ایمن؛ اگر داده‌ای ثبت شده باشد عمداً متوقف می‌شود تا audit/evidence ناخواسته حذف نشود.
 - Migration داخل `_journal.json` ثبت نشده است و باید فقط روی PostgreSQL اختصاصی KIV اعمال شود؛ هرگز روی DB برنامه/`karixo` اجرا نشود. هیچ FK بین DBهای جدا وجود ندارد. migration هنوز اجرا نشده؛ تا اخذ مجوز جداگانه، DB تست مجاز `karixo_arena_test_613ca157_20261025` نیز دست‌نخورده می‌ماند.
 
 ### عمداً پیاده‌سازی/فعال نشده

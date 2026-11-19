@@ -302,6 +302,20 @@
       "when": 1793145600000,
       "tag": "0042_refund_processing_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1794960000000,
+      "tag": "0051_release_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1794960000001,
+      "tag": "0052_direct_upload_intents",
+      "breakpoints": true
     }
   ]
 }

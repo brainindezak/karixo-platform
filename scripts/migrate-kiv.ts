@@ -23,7 +23,7 @@ class KivMigrationConfigurationError extends Error {
 
 const LEDGER_TABLE = "public.kiv_migration_history";
 const LOCK_NAMESPACE = "karixo.kiv.migration";
-const MIGRATION_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "../drizzle/pending/0043_kiv_foundation.sql");
+const MIGRATION_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "../drizzle/pending/0050_kiv_foundation.sql");
 
 interface SchemaInspection {
   present: string[];

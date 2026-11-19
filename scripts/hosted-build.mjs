@@ -27,7 +27,7 @@ export function hostedSettings(env) {
   if (realtime && (!getRealtimeEndpoint(env.NEXT_PUBLIC_SUPABASE_URL) || !env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
       (env.SUPABASE_JWT_SECRET?.trim().length ?? 0) < 16)) throw new Error('MANAGED_REALTIME_CONFIG_INVALID');
   return { context: 'production', config, proof: managedTargetQuery(id, config.database, config.user),
-    realtime, quota: env.CHAT_UPLOAD_QUOTA_ENABLED === 'true' };
+    realtime, gerdoo: env.KARIXO_GERDOO === 'true', quota: env.CHAT_UPLOAD_QUOTA_ENABLED === 'true' };
 }
 
 const toolchain = new Set(['PATH', 'HOME', 'TMPDIR', 'CI', 'LANG', 'LC_ALL', 'TZ', 'NETLIFY', 'CONTEXT',

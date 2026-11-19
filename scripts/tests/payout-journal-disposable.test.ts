@@ -1,3 +1,4 @@
+import { activeMigrationCount } from "./active-migration-count.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import test from "node:test";
@@ -45,7 +46,7 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
       inet_server_addr() IS NULL AS unix, (SELECT count(*)::int FROM users) AS users,
       (SELECT count(*)::int FROM public._karixo_migrations) AS tags,
       to_regnamespace('karixo_finance_shadow') IS NULL AS clean`);
-    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: 43, clean: true });
+    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: activeMigrationCount, clean: true });
     for (const file of ["0044_finance_capture_shadow.sql", "0045_finance_terminal_shadow.sql", "0046_finance_payout_shadow.sql"]) {
       await pool.query(readFileSync(new URL(`../../drizzle/pending/${file}`, import.meta.url), "utf8"));
     }
@@ -197,7 +198,7 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
     assert.equal(unbalanced.length, 0);
     await assert.rejects(pool.query(`UPDATE karixo_finance_shadow.payout_decisions SET actor_id='checker'`), { code: "55000" });
     await assert.rejects(pool.query(`TRUNCATE karixo_finance_shadow.payout_confirmations`), { code: "55000" });
-    assert.equal((await pool.query(`SELECT count(*)::int AS n FROM public._karixo_migrations`)).rows[0].n, 43);
+    assert.equal((await pool.query(`SELECT count(*)::int AS n FROM public._karixo_migrations`)).rows[0].n, activeMigrationCount);
     assert.equal(externalCalls, 0);
   } finally {
     delete process.env.KARIXO_TEST_CAPTURE_JOURNAL;

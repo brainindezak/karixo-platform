@@ -1,3 +1,4 @@
+import { activeMigrationCount } from "./active-migration-count.mjs";
 import assert from "node:assert/strict";
 import { realpathSync, statSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -30,7 +31,7 @@ test("staff decisions cannot fabricate returns, unfreeze financial disputes, or 
     const { rows: [identity] } = await pool.query(`SELECT current_database() AS db, current_user AS role,
       inet_server_addr() IS NULL AS unix, (SELECT count(*)::int FROM users) AS users,
       (SELECT count(*)::int FROM public._karixo_migrations) AS tags`);
-    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: 43 });
+    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: activeMigrationCount });
     const users = ["c", "s", "moderator", "admin", "finance"] as const;
     await db.insert(schema.users).values(users.map<typeof schema.users.$inferInsert>((id, index) => ({ id, phone: `0000000000${index}`,
       role: id === "c" ? "client" : id === "s" ? "specialist" : id === "finance" ? "financial_manager" : id })));

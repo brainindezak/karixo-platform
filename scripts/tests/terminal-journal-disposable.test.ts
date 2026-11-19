@@ -1,3 +1,4 @@
+import { activeMigrationCount } from "./active-migration-count.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import test from "node:test";
@@ -40,7 +41,7 @@ test("mock refund and internal release share a single append-only outcome", { sk
       inet_server_addr() IS NULL AS unix, (SELECT count(*)::int FROM users) AS users,
       (SELECT count(*)::int FROM public._karixo_migrations) AS tags,
       to_regnamespace('karixo_finance_shadow') IS NULL AS clean`);
-    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: 43, clean: true });
+    assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: activeMigrationCount, clean: true });
     for (const file of ["0044_finance_capture_shadow.sql", "0045_finance_terminal_shadow.sql"]) {
       await pool.query(readFileSync(new URL(`../../drizzle/pending/${file}`, import.meta.url), "utf8"));
     }
@@ -362,7 +363,7 @@ test("mock refund and internal release share a single append-only outcome", { sk
       [{ slot: 0, findings: ["active_refund_case", "payable_row_missing"] }]);
     assert.equal((await db.select().from(schema.wallets)).length, 0, "report does not create missing cache");
     const { rows: [tagCount] } = await pool.query("SELECT count(*)::int AS n FROM public._karixo_migrations");
-    assert.equal(tagCount.n, 43);
+    assert.equal(tagCount.n, activeMigrationCount);
   } finally {
     delete process.env.KARIXO_TEST_CAPTURE_JOURNAL;
     paymentGatewayService.setProviderForTesting(null);
