@@ -89,3 +89,4 @@ jobs:
           bash scripts/tests/run-local-acceptance.sh "$B/bin" browser "$PLAYWRIGHT_PROJECT"
         env:
           PLAYWRIGHT_PROJECT: ${{ matrix.browser }}
+          PLAYWRIGHT_NO_VIDEO: '1'

@@ -139,6 +139,9 @@ else
   if [[ "${KARIXO_CHAT_LOAD_PROBE:-}" == 1 ]]; then
     browser_scope=(e2e/chat-load.spec.ts --workers=1)
   fi
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    browser_scope+=(--reporter=list,github)
+  fi
   base CHAT_UPLOAD_QUOTA_ENABLED=true CHAT_PARTICIPANT_STATE=true KARIXO_CHAT_LOAD_PROBE="${KARIXO_CHAT_LOAD_PROBE:-}" KARIXO_E2E_ISOLATED=1 KARIXO_E2E_TOTP_FILE="$work/staff-totp" OTP_HMAC_SECRET="$hmac" \
     PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
     PLAYWRIGHT_NO_VIDEO="${PLAYWRIGHT_NO_VIDEO:-}" PLAYWRIGHT_EXECUTABLE_PATH="${PLAYWRIGHT_EXECUTABLE_PATH:-}" \
