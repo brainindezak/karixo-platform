@@ -2,7 +2,7 @@ import { Pool } from "pg";
 import { readFile } from "node:fs/promises";
 import { generate } from "otplib";
 import type { APIRequestContext } from "@playwright/test";
-import { E2E_BASE_URL, TEST_USERS } from "./dev-login";
+import { E2E_BASE_URL, E2E_LOOPBACK_TLS, TEST_USERS } from "./dev-login";
 
 // ─── KARIXO E2E SEED HELPERS (P4) ───────────────────────────────────────────
 // Idempotent fixtures: every flow creates its OWN unique request (timestamp
@@ -222,7 +222,7 @@ export async function completeAndRequestSettlement(
 /** The real TOTP endpoint establishes step-up for this isolated staff fixture. */
 export async function stepUpAsStaff(admin: APIRequestContext): Promise<void> {
   const file = process.env.KARIXO_E2E_TOTP_FILE;
-  if (!file || !/^\/tmp\/karixo-qa\.[A-Za-z0-9]{8}\/staff-totp$/.test(file) || E2E_BASE_URL !== "http://localhost:3100") {
+  if (!file || !/^\/tmp\/karixo-qa\.[A-Za-z0-9]{8}\/staff-totp$/.test(file) || (E2E_BASE_URL !== "http://localhost:3100" && !E2E_LOOPBACK_TLS)) {
     throw new Error("Use run-local-acceptance.sh to create a disposable staff TOTP fixture");
   }
   const response = await admin.post("/api/auth/stepup/totp/verify", {

@@ -7,9 +7,10 @@ import type { APIRequestContext } from "@playwright/test";
 
 export const E2E_OTP: string = process.env.E2E_OTP || "603770";
 
-// Must match playwright.config.ts (localhost — the Secure session cookie is
-// only sent over HTTP for `localhost`, not loopback IPs, in Playwright 1.62).
+// Must match playwright.config.ts. WebKit uses the isolated HTTPS fixture.
 export const E2E_BASE_URL: string = process.env.E2E_BASE_URL || "http://localhost:3100";
+
+export const E2E_LOOPBACK_TLS = process.env.KARIXO_E2E_ISOLATED === "1" && !!process.env.KARIXO_E2E_TLS_DIR && E2E_BASE_URL === "https://localhost:3443";
 
 export const TEST_USERS = {
   admin: { phone: "09137347258", role: "super_admin", id: "usr_superadmin_dev" },
@@ -71,12 +72,12 @@ export async function loginViaDevLogin(request: APIRequestContext, phone: string
 export async function loginViaDevLoginFresh(
   playwright: {
     request: {
-      newContext(options?: { baseURL?: string }): Promise<APIRequestContext>;
+      newContext(options?: { baseURL?: string; ignoreHTTPSErrors?: boolean }): Promise<APIRequestContext>;
     };
   },
   phone: string
 ): Promise<APIRequestContext> {
-  const fresh = await playwright.request.newContext({ baseURL: E2E_BASE_URL });
+  const fresh = await playwright.request.newContext({ baseURL: E2E_BASE_URL, ignoreHTTPSErrors: E2E_LOOPBACK_TLS });
   return loginViaDevLogin(fresh, phone);
 }
 

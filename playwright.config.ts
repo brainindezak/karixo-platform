@@ -16,12 +16,17 @@ import { defineConfig, devices } from "@playwright/test";
 // dev-only OTP/dev-login paths which are hard-blocked when
 // `isProductionRuntime()` is true (real production always fails closed).
 
-// NOTE: must be `localhost`, not `127.0.0.1` — the session cookie is `Secure`
-// in production-mode `next start`, and Playwright 1.62's API cookie jar only
-// exempts `localhost` (not loopback IPs) from the Secure-over-HTTP rule.
-// Chrome treats http://localhost as a trustworthy origin, so the browser
-// sends the cookie too. Set E2E_BASE_URL to override (e.g. a tunnel host).
-const BASE_URL = process.env.E2E_BASE_URL || "http://localhost:3100";
+// WebKit in particular needs actual HTTPS for Secure cookies and the
+// production CSP. Only the disposable runner may enable the fixture CA exemption.
+const APP_URL = "http://localhost:3100";
+const BASE_URL = process.env.E2E_BASE_URL || APP_URL;
+const loopbackTls = process.env.KARIXO_E2E_ISOLATED === "1" && !!process.env.KARIXO_E2E_TLS_DIR && BASE_URL === "https://localhost:3443";
+const appServer = {
+  command: "npm run start:e2e -- --hostname 127.0.0.1",
+  url: loopbackTls ? APP_URL : BASE_URL,
+  reuseExistingServer: !process.env.CI && process.env.KARIXO_E2E_ISOLATED !== "1",
+  timeout: 120_000,
+};
 
 export default defineConfig({
   testDir: "./e2e",
@@ -39,6 +44,11 @@ export default defineConfig({
 
   use: {
     baseURL: BASE_URL,
+    ignoreHTTPSErrors: loopbackTls,
+    // Browser context TLS exceptions do not cover service-worker script
+    // loading consistently. Standard Chromium and the worker contract test
+    // still cover PWA registration/caching; this HTTPS fixture covers the app.
+    serviceWorkers: loopbackTls ? "block" : "allow",
     trace: "on-first-retry",
     screenshot: "only-on-failure",
     // Sandbox-only: PLAYWRIGHT_NO_VIDEO skips ffmpeg-dependent video capture
@@ -63,11 +73,11 @@ export default defineConfig({
     { name: "webkit", use: { ...devices["Desktop Safari"] } },
   ],
 
-  webServer: {
-    // The app must have been built with the E2E env first (`npm run build:e2e`).
-    command: "npm run start:e2e -- --hostname 127.0.0.1",
+  webServer: loopbackTls ? [appServer, {
+    command: "node scripts/tests/loopback-https.mjs",
     url: BASE_URL,
-    reuseExistingServer: !process.env.CI && process.env.KARIXO_E2E_ISOLATED !== "1",
-    timeout: 120_000,
-  },
+    reuseExistingServer: false,
+    ignoreHTTPSErrors: true,
+    timeout: 30_000,
+  }] : appServer,
 });

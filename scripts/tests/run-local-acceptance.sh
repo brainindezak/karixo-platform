@@ -79,9 +79,17 @@ JS
   exit
 fi
 migrate postgres
+site_url=http://localhost:3100
+tls_dir=
+if [[ "$mode" == browser && ( "$project" == webkit || "${KARIXO_E2E_TLS_PROBE:-}" == 1 ) ]]; then
+  site_url=https://localhost:3443
+  tls_dir=$work
+  clean openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+    -addext subjectAltName=DNS:localhost -keyout "$work/browser-key.pem" -out "$work/browser-cert.pem" > /dev/null 2>&1
+fi
 base() {
   clean DATABASE_URL="$(url postgres)" DATABASE_SSL=false NEXT_TELEMETRY_DISABLED=1 \
-    NEXT_PUBLIC_SITE_URL=http://localhost:3100 NEXT_PUBLIC_API_URL=/api NEXT_PUBLIC_USE_MOCK_API=true \
+    NEXT_PUBLIC_SITE_URL="$site_url" NEXT_PUBLIC_API_URL=/api NEXT_PUBLIC_USE_MOCK_API=true \
     OTP_PROVIDER=mock PAYMENT_GATEWAY=mock STORAGE_PROVIDER=mock BANK_PROVIDER=mock \
     NOTIFICATION_CHANNELS=in_app RATE_LIMIT_BACKEND=postgres "$@"
 }
@@ -131,7 +139,15 @@ if [[ "$mode" == active || "$mode" == candidate ]]; then
 else
   # By default require Playwright to start its own loopback-only server; refuse
   # to attach to a running instance and never inherit E2E_BASE_URL or provider keys.
-  base node --input-type=module -e 'import { createServer } from "node:net"; const s = createServer(); s.on("error", () => { console.error("E2E port 3100 is occupied"); process.exitCode = 1; }); s.listen(3100, "127.0.0.1", () => s.close());'
+  base node --input-type=module - "$site_url" <<'JS'
+import { createServer } from "node:net";
+const ports = process.argv[2].startsWith("https:") ? [3100, 3443] : [3100];
+for (const port of ports) {
+  const s = createServer();
+  await new Promise((resolve, reject) => { s.once("error", reject); s.listen(port, "127.0.0.1", resolve); });
+  await new Promise(resolve => s.close(resolve));
+}
+JS
   hmac=$(clean node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')
   base NODE_ENV=test OTP_HMAC_SECRET="$hmac" node --import tsx scripts/tests/prepare-local-browser-fixtures.ts "$work/sock" "$work/staff-totp"
   base CHAT_UPLOAD_QUOTA_ENABLED=true CHAT_PARTICIPANT_STATE=true npm run build:e2e
@@ -143,6 +159,7 @@ else
     browser_scope+=(--reporter=list,github)
   fi
   base CHAT_UPLOAD_QUOTA_ENABLED=true CHAT_PARTICIPANT_STATE=true KARIXO_CHAT_LOAD_PROBE="${KARIXO_CHAT_LOAD_PROBE:-}" KARIXO_E2E_ISOLATED=1 KARIXO_E2E_TOTP_FILE="$work/staff-totp" OTP_HMAC_SECRET="$hmac" \
+    E2E_BASE_URL="$site_url" KARIXO_E2E_TLS_DIR="$tls_dir" \
     PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
     PLAYWRIGHT_NO_VIDEO="${PLAYWRIGHT_NO_VIDEO:-}" PLAYWRIGHT_EXECUTABLE_PATH="${PLAYWRIGHT_EXECUTABLE_PATH:-}" \
     npm run test:e2e -- --project="$project" "${browser_scope[@]}"
