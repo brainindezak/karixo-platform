@@ -1,0 +1,91 @@
+name: Release candidate
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'arena/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-candidate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: Contracts and offline hosted build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint && npm run typecheck && git diff --check
+      - name: Focused contracts
+        shell: bash
+        run: |
+          mapfile -t tests < <(find scripts/tests -maxdepth 1 -name '*.test.*' ! -name '*-disposable.test.ts' | sort)
+          node --import tsx --test "${tests[@]}"
+      - run: npm audit --omit=dev --audit-level=high
+      - name: Offline hosted build without test auth
+        run: npm run build:hosted
+        env:
+          CONTEXT: deploy-preview
+          NEXT_PUBLIC_SITE_URL: https://fixture.invalid
+
+  database:
+    name: Isolated database and recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - shell: bash
+        run: |
+          B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
+          export LD_LIBRARY_PATH="$B/lib"
+          bash scripts/tests/run-local-hosted-check.sh "$B/bin"
+          bash scripts/tests/run-local-acceptance.sh "$B/bin" disposable
+          bash scripts/tests/run-local-acceptance.sh "$B/bin" candidate
+          bash scripts/tests/run-synthetic-recovery.sh "$B/bin"
+
+  browser:
+    name: Browser (${{ matrix.browser }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps "$PLAYWRIGHT_PROJECT"
+        env:
+          PLAYWRIGHT_PROJECT: ${{ matrix.browser }}
+      - shell: bash
+        run: |
+          B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
+          export LD_LIBRARY_PATH="$B/lib"
+          bash scripts/tests/run-local-acceptance.sh "$B/bin" browser "$PLAYWRIGHT_PROJECT"
+        env:
+          PLAYWRIGHT_PROJECT: ${{ matrix.browser }}
