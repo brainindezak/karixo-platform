@@ -162,7 +162,7 @@ for (const [route, budget] of [
 {
   const MUTATING = /export\s+async\s+function\s+(POST|PUT|PATCH|DELETE)/;
   const GUARD =
-    /requireCallerUser|getCaller|requireCaller|guardAdmin|guardStaff|guardSystem|requireStaffAccess|requirePlatformAdminAccess|requireAdmin|DEV_TOOLS_ENABLED|checkRateLimit|enforceRateLimit|consumeRateLimit/;
+    /requireChatCaller|changeChatBlock|requireCallerUser|getCaller|requireCaller|guardAdmin|guardStaff|guardSystem|requireStaffAccess|requirePlatformAdminAccess|requireAdmin|DEV_TOOLS_ENABLED|checkRateLimit|enforceRateLimit|consumeRateLimit/;
 
   // Logging out deliberately needs no valid session: a user with an expired or
   // malformed cookie must still be able to clear it.

@@ -1,319 +1,156 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, eq, or } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { conversations, messages, specialistProfiles, userBlocks, requests, bookings, chatSecurityLogs } from "@/db/schema";
-import { requireCallerUser } from "../../_lib/slice";
-import { createNotification } from "../../_lib/notify";
-import { logActivity } from "../../_lib/activity";
+import { bookings, chatSecurityLogs, conversations, messages, notifications, requests, userActivityLogs } from "@/db/schema";
+import { chatAttachmentPath, resolveChatFile } from "../../_lib/chat-attachments";
+import { accessUrlForFile } from "../../_lib/files";
+import { enforceRateLimit } from "../../_lib/rate-limit";
+import { CHAT_PRIVATE, chatBlockExists, chatError, chatMembership, chatNotFound, isChatId, lockChatPair, readChatJson, requireChatCaller } from "../../_lib/chat-access";
+import { isUuid } from "@/core/validation/identifiers";
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { detectCircumvention, isConversationBeforeContract } from "@/core/booking/antiCircumvention";
 
-export interface MessageOutput {
-  id: string;
-  senderId: string;
-  content: string;
-  attachmentUrl: string | null;
-  attachmentType: string | null;
-  createdAt: string;
-  isRead: boolean;
+const PAGE_SIZE = 50;
+const CHAT_WRITE = { max: 60, windowMs: 60_000 };
+function serialize(m: typeof messages.$inferSelect) {
+  return {
+    id: m.id, senderId: m.senderId, content: m.content ?? "",
+    attachmentUrl: m.attachmentUrl ? chatAttachmentPath(m.id) : null,
+    attachmentType: m.attachmentType, createdAt: m.createdAt.toISOString(), isRead: m.isRead,
+  };
 }
-
-/** Resolves the conversation's counterpart user id for notifications. */
-async function getCounterpartUserId(conversationId: string, callerUserId: string): Promise<string | null> {
-  const [conv] = await db
-    .select()
-    .from(conversations)
-    .where(eq(conversations.id, conversationId))
-    .limit(1);
-  if (!conv) return null;
-  if (conv.customerId === callerUserId) {
-    const [spec] = await db
-      .select({ userId: specialistProfiles.userId })
-      .from(specialistProfiles)
-      .where(eq(specialistProfiles.id, conv.specialistId ?? ""))
-      .limit(1);
-    return spec?.userId ?? null;
-  }
-  return conv.customerId;
+function json(data: unknown, extra?: object) {
+  return NextResponse.json({ success: true, data, ...extra }, { headers: CHAT_PRIVATE });
 }
+function invalid() { return chatError(400, "VALIDATION_ERROR", "اطلاعات پیام معتبر نیست"); }
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
+  const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
-
-  const url = new URL(req.url);
-  const conversationId = url.searchParams.get("conversationId");
-  if (!conversationId) {
-    return NextResponse.json({ success: true, data: [] });
+  const { searchParams } = new URL(req.url);
+  const conversationId = searchParams.get("conversationId");
+  const before = searchParams.get("before");
+  const q = searchParams.get("q")?.trim() || "";
+  if (!isChatId(conversationId) || (before !== null && !isUuid(before)) || q.length > 100 || q.includes("\0")) return invalid();
+  if (!await chatMembership(conversationId, auth.callerUser.user)) return chatNotFound();
+  const limited = await enforceRateLimit(req, "chat:history", { max: 120, windowMs: 60_000 }, auth.callerUser.user.id);
+  if (limited) return limited;
+  if (before) {
+    const [cursor] = await db.select({ id: messages.id }).from(messages)
+      .where(and(eq(messages.id, before), eq(messages.conversationId, conversationId))).limit(1);
+    if (!cursor) return chatError(400, "INVALID_CURSOR", "صفحهٔ گفتگو را دوباره بارگذاری کنید");
   }
+  // PostgreSQL retains the full timestamp precision; a JS Date cursor would
+  // skip rows within the same millisecond. Search is a literal substring.
+  const rows = await db.select().from(messages).where(and(
+    eq(messages.conversationId, conversationId),
+    before ? sql`(${messages.createdAt}, ${messages.id}) < (select created_at, id from messages where id = ${before} and conversation_id = ${conversationId})` : undefined,
+    q ? sql`strpos(lower(${messages.content}), lower(${q})) > 0` : undefined,
+  )).orderBy(desc(messages.createdAt), desc(messages.id)).limit(PAGE_SIZE + 1);
+  const page = rows.slice(0, PAGE_SIZE);
+  return json(page.map(serialize).reverse(), { nextCursor: rows.length > PAGE_SIZE ? page.at(-1)?.id : null });
+}
 
-  // Membership check: caller must belong to the conversation.
-  const [conv] = await db
-    .select()
-    .from(conversations)
-    .where(eq(conversations.id, conversationId))
-    .limit(1);
-  if (!conv) {
-    return NextResponse.json(
-      { error: "NOT_FOUND", message: "گفتگو یافت نشد" },
-      { status: 404 }
-    );
-  }
-
-  // Resolve the caller's specialist profile id if they are a specialist.
-  let callerProfileId: string | null = null;
-  if (auth.callerUser.user.role === "specialist") {
-    const [profile] = await db
-      .select({ id: specialistProfiles.id })
-      .from(specialistProfiles)
-      .where(eq(specialistProfiles.userId, auth.callerUser.user.id))
-      .limit(1);
-    callerProfileId = profile?.id ?? null;
-  }
-
-  const isCustomer = conv.customerId === auth.callerUser.user.id;
-  const isSpecialist = callerProfileId !== null && conv.specialistId === callerProfileId;
-  if (!isCustomer && !isSpecialist) {
-    return NextResponse.json(
-      { error: "FORBIDDEN", message: "شما عضو این گفتگو نیستید" },
-      { status: 403 }
-    );
-  }
-
-  const rows = await db
-    .select()
-    .from(messages)
-    .where(eq(messages.conversationId, conversationId))
-    .orderBy(asc(messages.createdAt));
-
-  return NextResponse.json({
-    success: true,
-    data: rows.map((m): MessageOutput => ({
-      id: m.id,
-      senderId: m.senderId,
-      content: m.content ?? "",
-      attachmentUrl: m.attachmentUrl,
-      attachmentType: m.attachmentType,
-      createdAt: m.createdAt.toISOString(),
-      isRead: m.isRead,
-    })),
+/** Mark only displayed incoming messages; listing and searching are read-only. */
+export async function PATCH(req: NextRequest) {
+  const auth = await requireChatCaller(req);
+  if (!auth.ok) return auth.res;
+  const user = auth.callerUser.user;
+  const body = await readChatJson(req);
+  if (!body || !isChatId(body.conversationId) || !Array.isArray(body.messageIds) ||
+      body.messageIds.length < 1 || body.messageIds.length > PAGE_SIZE || !body.messageIds.every(isUuid)) return invalid();
+  const { conversationId } = body as { conversationId: string };
+  const ids = [...new Set<string>(body.messageIds.map((id: string) => id.toLowerCase()))];
+  if (!await chatMembership(conversationId, user)) return chatNotFound();
+  const limited = await enforceRateLimit(req, "chat:read", CHAT_WRITE, user.id);
+  if (limited) return limited;
+  const updated = await db.transaction(async (tx) => {
+    const where = and(eq(messages.conversationId, conversationId), ne(messages.senderId, user.id), inArray(messages.id, ids));
+    const now = new Date();
+    const incoming = await tx.update(messages).set({ isRead: true, readAt: now })
+      .where(and(where, eq(messages.isRead, false))).returning({ id: messages.id });
+    if (incoming.length) await tx.update(notifications).set({ isRead: true, readAt: now }).where(and(
+      eq(notifications.userId, user.id), eq(notifications.type, "chat"), eq(notifications.isRead, false),
+      inArray(sql<string>`${notifications.metadata}->>'messageId'`, incoming.map(({ id }) => id)),
+    ));
+    return incoming.length;
   });
+  return json({ updated });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
+  const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
-
+  const user = auth.callerUser.user;
+  const body = await readChatJson(req);
+  if (!body || !isChatId(body.conversationId) || (body.content != null && typeof body.content !== "string") ||
+      (body.clientMessageId != null && !isUuid(body.clientMessageId))) return invalid();
+  if (body.expectedSenderId != null && body.expectedSenderId !== user.id) {
+    return chatError(409, "SESSION_CHANGED", "نشست کاربر تغییر کرده است");
+  }
+  const content = (body.content ?? "").trim() as string;
+  const { conversationId, clientMessageId, attachmentFileId, attachmentUrl: legacyUrl } = body;
+  if (content.length > 2000 || content.includes("\0") || (!content && !attachmentFileId && !legacyUrl)) return invalid();
+  const member = await chatMembership(conversationId, user);
+  if (!member) return chatNotFound();
+  const limited = await enforceRateLimit(req, "chat:send", CHAT_WRITE, user.id);
+  if (limited) return limited;
+  let attachmentUrl: string | null = null;
+  let attachmentType: string | null = null;
+  if (attachmentFileId != null || legacyUrl != null || body.attachmentType != null) {
+    const file = isUuid(attachmentFileId) && legacyUrl == null
+      ? await resolveChatFile(user.id, attachmentFileId)
+      : attachmentFileId == null && typeof legacyUrl === "string" && legacyUrl.length <= 500
+        ? await resolveChatFile(user.id, null, legacyUrl) : null;
+    if (!file || file.visibility !== "private") return chatError(400, "INVALID_ATTACHMENT", "پیوست مجاز نیست");
+    attachmentUrl = accessUrlForFile(file.id);
+    attachmentType = file.contentType;
+  }
   try {
-    const body = await req.json();
-    const conversationId = String(body.conversationId ?? "");
-    const content = String(body.content ?? "").trim();
-
-    if (!conversationId || !content) {
-      return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "شناسه گفتگو و متن پیام الزامی هستند" },
-        { status: 400 }
-      );
-    }
-    if (content.length > 2000) {
-      return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "متن پیام حداکثر ۲۰۰۰ کاراکتر می‌تواند باشد" },
-        { status: 400 }
-      );
-    }
-
-    // Membership check.
-    const [conv] = await db
-      .select()
-      .from(conversations)
-      .where(eq(conversations.id, conversationId))
-      .limit(1);
-    if (!conv) {
-      return NextResponse.json(
-        { error: "NOT_FOUND", message: "گفتگو یافت نشد" },
-        { status: 404 }
-      );
-    }
-
-    let callerProfileId: string | null = null;
-    if (auth.callerUser.user.role === "specialist") {
-      const [profile] = await db
-        .select({ id: specialistProfiles.id })
-        .from(specialistProfiles)
-        .where(eq(specialistProfiles.userId, auth.callerUser.user.id))
-        .limit(1);
-      callerProfileId = profile?.id ?? null;
-    }
-    const isCustomer = conv.customerId === auth.callerUser.user.id;
-    const isSpecialist = callerProfileId !== null && conv.specialistId === callerProfileId;
-    if (!isCustomer && !isSpecialist) {
-      return NextResponse.json(
-        { error: "FORBIDDEN", message: "شما عضو این گفتگو نیستید" },
-        { status: 403 }
-      );
-    }
-
-    // Block enforcement: a block in EITHER direction freezes the channel.
-    const counterpartUserId = await getCounterpartUserId(conv.id, auth.callerUser.user.id);
-    if (counterpartUserId) {
-      const [blocked] = await db
-        .select({ id: userBlocks.id })
-        .from(userBlocks)
-        .where(
-          or(
-            and(
-              eq(userBlocks.blockerId, auth.callerUser.user.id),
-              eq(userBlocks.blockedId, counterpartUserId)
-            ),
-            and(
-              eq(userBlocks.blockerId, counterpartUserId),
-              eq(userBlocks.blockedId, auth.callerUser.user.id)
-            )
-          )
-        )
-        .limit(1);
-      if (blocked) {
-        return NextResponse.json(
-          { error: "CONVERSATION_BLOCKED", message: "این گفتگو مسدود شده است و امکان ارسال پیام وجود ندارد" },
-          { status: 403 }
-        );
-      }
-    }
-
-    // ── Phase 3: Anti Circumvention Protection ─────────────────────────────
-    // Check if conversation is before contract/payment
-    let isBeforeContract = true;
-    try {
-      if (conv.requestId) {
-        const [reqData] = await db.select({ status: requests.status }).from(requests).where(eq(requests.id, conv.requestId)).limit(1);
-        if (reqData) {
-          isBeforeContract = isConversationBeforeContract(reqData.status, undefined);
+    return await db.transaction(async (tx) => {
+      const { counterpart } = member;
+      if (!counterpart || counterpart === user.id) return chatError(409, "CONVERSATION_INACTIVE", "طرف مقابل گفتگو در دسترس نیست");
+      await lockChatPair(tx, user.id, counterpart);
+      const current = await chatMembership(conversationId, user, tx);
+      if (!current || current.counterpart !== counterpart) return chatNotFound();
+      const conv = current.conversation;
+      const conflict = () => chatError(409, "MESSAGE_CONFLICT", "شناسهٔ ارسال قبلاً استفاده شده است");
+      if (clientMessageId) {
+        const [existing] = await tx.select().from(messages).where(eq(messages.id, clientMessageId)).limit(1);
+        if (existing) {
+          return existing.conversationId === conv.id && existing.senderId === user.id &&
+            (existing.content ?? "") === content && existing.attachmentUrl === attachmentUrl
+            ? json(serialize(existing)) : conflict();
         }
       }
-      if (conv.bookingId) {
-        const [bookData] = await db.select({ status: bookings.status }).from(bookings).where(eq(bookings.id, conv.bookingId)).limit(1);
-        if (bookData) {
-          isBeforeContract = isBeforeContract && isConversationBeforeContract(undefined, bookData.status);
-        }
-      }
-    } catch {}
-
-    const circumvention = detectCircumvention(content, isBeforeContract);
-    if (circumvention.detected) {
-      // Log to security logs
-      try {
-        await db.insert(chatSecurityLogs).values({
-          conversationId: conv.id,
-          bookingId: conv.bookingId || null,
-          requestId: conv.requestId || null,
-          senderId: auth.callerUser.user.id,
-          messageContent: content.slice(0, 500),
-          detectedType: circumvention.type,
-          detectedValue: circumvention.value?.slice(0, 200) || null,
-          riskLevel: circumvention.riskLevel,
-          actionTaken: circumvention.shouldBlock ? "block" : "flag",
-          isBeforeContract,
-        } as any);
-      } catch (e) {
-        console.warn("Failed to log chat security", e);
-      }
-
-      // If shouldWarn, include warning in response but still allow message (not too strict)
-      // We will add warning to message metadata via activity log
-      await logActivity({
-        userId: auth.callerUser.user.id,
-        action: "chat_circumvention_flagged",
-        entityType: "conversation",
-        entityId: conv.id,
-        metadata: {
-          detectedType: circumvention.type,
-          detectedValue: circumvention.value,
-          riskLevel: circumvention.riskLevel,
-          isBeforeContract,
-        },
-      });
-    }
-
-    // Optional attachment metadata (URLs from the global upload endpoint).
-    const attachmentUrl = body.attachmentUrl
-      ? String(body.attachmentUrl).trim().slice(0, 500)
-      : null;
-    const attachmentType = body.attachmentType
-      ? String(body.attachmentType).trim().slice(0, 50)
-      : null;
-
-    const now = new Date();
-    const [msg] = await db
-      .insert(messages)
-      .values({
-        conversationId: conv.id,
-        // Sender identity ALWAYS comes from the session — a body senderId is
-        // never trusted.
-        senderId: auth.callerUser.user.id,
-        content,
-        messageType: attachmentUrl ? "attachment" : "text",
-        attachmentUrl,
-        attachmentType,
-        createdAt: now,
-      })
-      .returning();
-
-    // Update the conversation preview.
-    const preview = attachmentUrl
-      ? attachmentType?.startsWith("image/")
-        ? "[تصویر]"
-        : "[فایل]"
-      : content.slice(0, 120);
-    await db
-      .update(conversations)
-      .set({ lastMessagePreview: preview, lastMessageAt: now, updatedAt: now })
-      .where(eq(conversations.id, conv.id));
-
-    // Notify the counterpart + activity log (non-fatal).
-    const counterpart = counterpartUserId;
-    if (counterpart && counterpart !== auth.callerUser.user.id) {
-      await createNotification({
-        userId: counterpart,
-        type: "chat",
-        title: "پیام جدید دارید",
-        body: preview.slice(0, 100),
-        link: "/chat",
-      });
-    }
-    await logActivity({
-      userId: auth.callerUser.user.id,
-      action: "message_sent",
-      entityType: "conversation",
-      entityId: conv.id,
-      metadata: { conversationId: conv.id, attachment: Boolean(attachmentUrl) },
+      if (!conv.isActive || conv.status !== "active") return chatError(409, "CONVERSATION_INACTIVE", "این گفتگو بسته است");
+      if (await chatBlockExists(tx, user.id, counterpart)) return chatError(403, "CONVERSATION_BLOCKED", "این گفتگو مسدود است و امکان ارسال پیام وجود ندارد");
+      const [request] = conv.requestId ? await tx.select({ status: requests.status }).from(requests).where(eq(requests.id, conv.requestId)).limit(1) : [];
+      const [booking] = conv.bookingId ? await tx.select({ status: bookings.status }).from(bookings).where(eq(bookings.id, conv.bookingId)).limit(1) : [];
+      const before = isConversationBeforeContract(request?.status, booking?.status);
+      const check = detectCircumvention(content, before);
+      const now = new Date();
+      const [message] = await tx.insert(messages).values({
+        ...(clientMessageId ? { id: clientMessageId } : {}), conversationId, senderId: user.id,
+        content, messageType: attachmentUrl ? "attachment" : "text", attachmentUrl, attachmentType, createdAt: now,
+      }).onConflictDoNothing({ target: messages.id }).returning();
+      if (!message) return conflict();
+      const preview = attachmentUrl ? (attachmentType?.startsWith("image/") ? "[تصویر]" : "[فایل]") : content.slice(0, 120);
+      await tx.update(conversations).set({ lastMessagePreview: preview, lastMessageAt: now, updatedAt: now }).where(eq(conversations.id, conv.id));
+      // Inbox and message commit together; notifications never export message text.
+      await tx.insert(notifications).values({ userId: counterpart, type: "chat", title: "پیام جدید دارید",
+        link: `/chat?conversation=${encodeURIComponent(conv.id)}`, metadata: { messageId: message.id } });
+      await tx.transaction(async (logging) => {
+        await logging.insert(userActivityLogs).values({ userId: user.id, action: "message_sent",
+          entityType: "conversation", entityId: conversationId, metadata: { attachment: Boolean(attachmentUrl) } });
+        if (check.detected) await logging.insert(chatSecurityLogs).values({ conversationId, requestId: conv.requestId, bookingId: conv.bookingId,
+          senderId: user.id, messageContent: "[redacted]", detectedType: check.type, detectedValue: null,
+          riskLevel: check.riskLevel, actionTaken: "flag", isBeforeContract: before });
+      }).catch((error: unknown) => console.warn("Chat audit metadata unavailable", { code: safeServiceErrorCode(error) }));
+      return json({ ...serialize(message), ...(check.shouldWarn ? { warning: check.messageFa } : {}) });
     });
-
-    const responseData: any = {
-      id: msg.id,
-      senderId: msg.senderId,
-      content: msg.content ?? "",
-      attachmentUrl: msg.attachmentUrl,
-      attachmentType: msg.attachmentType,
-      createdAt: msg.createdAt.toISOString(),
-      isRead: msg.isRead,
-    };
-
-    // If circumvention detected, add warning (but still deliver message)
-    if (typeof circumvention !== "undefined" && circumvention.detected && circumvention.shouldWarn) {
-      responseData.warning = circumvention.messageFa;
-      responseData.circumventionDetected = {
-        type: circumvention.type,
-        riskLevel: circumvention.riskLevel,
-      };
-    }
-
-    return NextResponse.json({
-      success: true,
-      data: responseData,
-    });
-  } catch {
-    return NextResponse.json(
-      { error: "MESSAGE_ERROR", message: "خطا در ارسال پیام" },
-      { status: 400 }
-    );
+  } catch (error) {
+    console.warn("Chat send unavailable", { code: safeServiceErrorCode(error) });
+    return chatError(503, "MESSAGE_ERROR", "ارسال پیام تأیید نشد؛ دوباره تلاش کنید");
   }
 }

@@ -39,6 +39,7 @@ import {
   quoteFromContractSnapshot,
   quoteForOffer,
 } from "@/services/finance/contract-service";
+import { allocateCapture, captureShadowEnabled, postShadowCapture } from "@/services/finance/capture-shadow-journal";
 import { postLedgerEntry, writeFinancialAudit } from "@/services/finance/ledger-service";
 import { fromDbPaymentStatus, transitionPayment } from "@/core/finance/paymentStateMachine";
 
@@ -111,8 +112,10 @@ const PAYABLE_REQUEST_STATUSES = [
   "contact_unlocked",
 ];
 
-export async function buildQuoteForRequest(requestId: string) {
-  const [request] = await db.select().from(requests).where(eq(requests.id, requestId)).limit(1);
+export async function buildQuoteForRequest(requestId: string, scope: { ownerUserId: string } | { staff: true }) {
+  const [request] = await db.select().from(requests).where(and(
+    eq(requests.id, requestId), "ownerUserId" in scope ? eq(requests.userId, scope.ownerUserId) : undefined,
+  )).limit(1);
   if (!request) return null;
   const contract = await getContractByRequest(requestId);
   if (contract) {
@@ -138,7 +141,9 @@ export async function buildQuoteForRequest(requestId: string) {
   }
   if (!request.selectedOfferId) return { request, contract: null, quote: null, paymentPolicy: null, currency: PLATFORM_CURRENCY };
   const [offer] = await db.select().from(offers).where(eq(offers.id, request.selectedOfferId)).limit(1);
-  if (!offer) return { request, contract: null, quote: null, paymentPolicy: null, currency: PLATFORM_CURRENCY };
+  if (!offer || offer.requestId !== request.id || offer.status !== "accepted") {
+    return { request, contract: null, quote: null, paymentPolicy: null, currency: PLATFORM_CURRENCY };
+  }
   const { quote, policy } = await quoteForOffer({
     price: offer.price,
     categoryId: request.categoryId,
@@ -225,18 +230,23 @@ async function persistPayment(
   // instead of creating two live gateway sessions.
   const reservation = await db.transaction(async (tx) => {
     const [lockedRequest] = await tx
-      .select({ id: requests.id })
+      .select({ id: requests.id, owner: requests.userId, selectedOffer: requests.selectedOfferId, status: requests.status })
       .from(requests)
       .where(eq(requests.id, request.id))
       .for("update")
       .limit(1);
     if (!lockedRequest) return { kind: "not_found" as const };
+    if (lockedRequest.owner !== request.userId || lockedRequest.selectedOffer !== offer.id || !PAYABLE_REQUEST_STATUSES.includes(lockedRequest.status)) {
+      return { kind: "request_changed" as const };
+    }
 
     const [existing] = await tx
       .select()
       .from(payments)
+      // No payment-row lock: confirmation locks that row before the request.
+      // This read does not mutate the existing attempt. The request row still
+      // serializes competing reservations.
       .where(and(eq(payments.requestId, request.id), inArray(payments.status, ["created", "payment_pending"])))
-      .for("update")
       .limit(1);
     if (existing) return { kind: "existing" as const, payment: existing };
 
@@ -275,6 +285,9 @@ async function persistPayment(
 
   if (reservation.kind === "not_found") {
     return { ok: false as const, status: 404, error: "NOT_FOUND", message: "درخواست یافت نشد" };
+  }
+  if (reservation.kind === "request_changed") {
+    return { ok: false as const, status: 409, error: "REQUEST_STATE_CONFLICT", message: "وضعیت درخواست تغییر کرده است" };
   }
   if (reservation.kind === "already_paid") {
     return { ok: false as const, status: 409, error: "ALREADY_PAID", message: "برای این قرارداد پرداخت موفقی ثبت شده است" };
@@ -370,8 +383,7 @@ export async function confirmPaymentForRequest(
   callerUser: CallerUser,
   paymentId: string,
   gatewayRef: string,
-  opts?: { paidAmount?: number; currency?: string; skipProviderVerify?: boolean },
-  callbackProvider?: string
+  callback?: { provider?: string; currency?: string }
 ): Promise<
   | {
       ok: true;
@@ -405,6 +417,10 @@ export async function confirmPaymentForRequest(
         };
       }
 
+      if (callback?.provider && payment.provider !== callback.provider) {
+        return { ok: false, status: 409, error: "PROVIDER_MISMATCH", message: "درگاه با تلاش ثبت‌شده مطابقت ندارد" };
+      }
+
       if (payment.status === "paid" || payment.status === "held_in_escrow") {
         return {
           ok: true,
@@ -436,60 +452,58 @@ export async function confirmPaymentForRequest(
       const currency = payment.currency || PLATFORM_CURRENCY;
       try {
         assertCurrency(currency);
-        if (opts?.currency) requireSameCurrency(currency, opts.currency);
+        if (callback?.currency) requireSameCurrency(currency, callback.currency);
       } catch {
         return { ok: false, status: 409, error: "CURRENCY_MISMATCH", message: "واحد پول با قرارداد یکسان نیست" };
       }
 
-      if (!opts?.skipProviderVerify) {
-        const effectiveProvider = callbackProvider ??
-          (payment.provider && payment.provider !== "gateway" ? payment.provider : undefined);
-        const verified = await paymentGatewayService.verifyPayment(
-          { gatewayRef, amount: Number(expectedMinor) },
-          effectiveProvider
-        );
-        if (!verified.success) {
-          // A failed server-to-server query can mean timeout or provider outage,
-          // not that the customer was not charged. Keep the payment retryable;
-          // a later verification or reconciliation can resolve it safely.
-          await writeFinancialAudit({
-            actorId: callerUser.user.id,
-            actorRole: callerUser.user.role,
-            action: "payment_verification_pending",
-            entityType: "payment",
-            entityId: paymentId,
-            amountMinor: expectedMinor,
-            currency,
-            reason: verified.errorCode ?? "VERIFICATION_FAILED",
-            metadata: { gatewayRef, provider: effectiveProvider ?? "configured" },
-          });
-          return {
-            ok: false,
-            status: verified.errorCode === "provider_timeout" || verified.errorCode === "provider_unavailable" ? 503 : 409,
-            error: verified.errorCode ?? "VERIFICATION_FAILED",
-            message: verified.message || "وضعیت پرداخت هنوز از درگاه تایید نشده است؛ بعداً دوباره بررسی کنید",
-          };
-        }
-        if (verified.paidAmount != null) {
-          const paidMinor = toMinorAllowZero(verified.paidAmount);
-          if (paidMinor !== expectedMinor) {
-            return {
-              ok: false,
-              status: 409,
-              error: "AMOUNT_MISMATCH",
-              message: "مبلغ تاییدشده با مبلغ قرارداد یکسان نیست",
-            };
-          }
-        }
-      } else if (opts.paidAmount != null) {
-        if (toMinorAllowZero(opts.paidAmount) !== expectedMinor) {
-          return {
-            ok: false,
-            status: 409,
-            error: "AMOUNT_MISMATCH",
-            message: "مبلغ تاییدشده با مبلغ قرارداد یکسان نیست",
-          };
-        }
+      // Neither a browser return nor a webhook is independent evidence of
+      // the amount. Do not route legacy/unknown attempts via current config.
+      const effectiveProvider = payment.provider;
+      if (!effectiveProvider || !["mock", "zarinpal", "zibal"].includes(effectiveProvider)) {
+        return { ok: false, status: 409, error: "PROVIDER_UNBOUND", message: "درگاه تلاش ثبت‌شده قابل تأیید نیست" };
+      }
+      if (currency !== PLATFORM_CURRENCY) {
+        return { ok: false, status: 409, error: "CURRENCY_MISMATCH", message: "واحد پول درگاه پشتیبانی نمی‌شود" };
+      }
+      const verified = await paymentGatewayService.verifyPayment(
+        { gatewayRef, amount: Number(expectedMinor) },
+        effectiveProvider
+      );
+      if (!verified.success) {
+        // A failed server-to-server query can mean timeout or provider outage,
+        // not that the customer was not charged. Keep the payment retryable;
+        // a later verification or reconciliation can resolve it safely.
+        await writeFinancialAudit({
+          actorId: callerUser.user.id,
+          actorRole: callerUser.user.role,
+          action: "payment_verification_pending",
+          entityType: "payment",
+          entityId: paymentId,
+          amountMinor: expectedMinor,
+          currency,
+          reason: verified.errorCode ?? "VERIFICATION_FAILED",
+          metadata: { gatewayRef, provider: effectiveProvider },
+        });
+        return {
+          ok: false,
+          status: verified.errorCode === "provider_timeout" || verified.errorCode === "provider_unavailable" ? 503 : 409,
+          error: verified.errorCode ?? "VERIFICATION_FAILED",
+          message: verified.message || "وضعیت پرداخت هنوز از درگاه تایید نشده است؛ بعداً دوباره بررسی کنید",
+        };
+      }
+      const paidAmount = verified.paidAmount;
+      if (typeof paidAmount !== "number" || !Number.isSafeInteger(paidAmount) || paidAmount <= 0) {
+        await writeFinancialAudit({
+          actorId: callerUser.user.id, actorRole: callerUser.user.role,
+          action: "payment_verification_pending", entityType: "payment", entityId: paymentId,
+          amountMinor: expectedMinor, currency, reason: "AMOUNT_UNVERIFIED",
+          metadata: { gatewayRef, provider: effectiveProvider },
+        });
+        return { ok: false, status: 409, error: "AMOUNT_UNVERIFIED", message: "مبلغ پرداخت هنوز از درگاه تأیید نشده است" };
+      }
+      if (BigInt(paidAmount) !== expectedMinor) {
+        return { ok: false, status: 409, error: "AMOUNT_MISMATCH", message: "مبلغ تاییدشده با مبلغ قرارداد یکسان نیست" };
       }
 
       const [request] = await tx.select().from(requests).where(eq(requests.id, payment.requestId)).for("update").limit(1);
@@ -574,6 +588,19 @@ export async function confirmPaymentForRequest(
         .where(eq(specialistProfiles.id, request.selectedSpecialistId ?? ""))
         .limit(1);
 
+      if (captureShadowEnabled(payment.provider)) {
+        if (!specialistProfile) throw new Error("SHADOW_CAPTURE_SPECIALIST_MISSING");
+        const allocation = allocateCapture({
+          principal: contractAmountMinor,
+          customerFee: payment.customerFeeAmount,
+          specialistFee: payment.specialistFeeAmount,
+          quotedPlatformFee: payment.platformFeeAmount,
+          quotedSpecialistPayable: payment.settlementAmount,
+          verifiedGross: BigInt(paidAmount),
+        });
+        await postShadowCapture(tx, { paymentId, transactionId: txn.id, specialistUserId: specialistProfile.userId, allocation });
+      }
+
       if (clientProfile && specialistProfile) {
         await tx
           .insert(escrows)
@@ -596,11 +623,9 @@ export async function confirmPaymentForRequest(
       }
 
       if (specialistProfile) {
-        await walletService.creditLocked(
-          specialistProfile.userId,
-          Number(payment.settlementAmount),
-          tx as never
-        );
+        await walletService.recordCapture({ userId: specialistProfile.userId, requestId: request.id,
+          paymentId: payment.id, captureTransactionId: txn.id, amountMinor: toMinor(payment.settlementAmount),
+        }, tx);
       }
 
       const [contract] = payment.contractId

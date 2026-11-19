@@ -15,63 +15,54 @@
 //     escrow, or settlement (settlement stays staff-approved elsewhere).
 
 import { db } from "@/db";
+import type { MaintenanceConnection } from "@/db/maintenance-connection";
 import { bookings, bookingEvents, systemSettings } from "@/db/schema";
-import { eq, and, lte, isNotNull } from "drizzle-orm";
+import { eq, and, lte, asc } from "drizzle-orm";
 
-export async function autoReleaseExpiredConfirmations(): Promise<{ processed: number; bookings: string[] }> {
+export async function autoReleaseExpiredConfirmations(conn: MaintenanceConnection = db): Promise<{ processed: number; bookings: string[] }> {
   // Get safety window hours from system settings
   let safetyHours = 24;
   try {
-    const [setting] = await db.select().from(systemSettings).where(eq(systemSettings.key, "booking.auto_release_hours")).limit(1);
+    const [setting] = await conn.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, "booking.auto_release_hours")).limit(1);
     if (setting) {
       const val = setting.value as any;
       safetyHours = typeof val === "number" ? val : parseInt(val) || 24;
     }
-  } catch {}
-
-  const now = new Date();
-  // Find bookings in waiting_confirmation where autoReleaseAt <= now.
-  // The same predicate is re-applied in the UPDATE below (idempotency guard).
-  const expired = await db.select().from(bookings)
-    .where(and(
-      eq(bookings.status, "waiting_confirmation" as any),
-      lte(bookings.autoReleaseAt, now as any)
-    ));
-
-  const processedIds: string[] = [];
-
-  for (const booking of expired) {
-    // Guarded update: only flips rows that are STILL waiting_confirmation with
-    // an outstanding autoReleaseAt. A concurrent/overlapping run that already
-    // released this booking leaves status = customer_confirmed, so this
-    // UPDATE matches 0 rows and no duplicate event is written.
-    const flipped = await db.update(bookings).set({
-      status: "customer_confirmed" as any,
-      customerConfirmedAt: now,
-      autoReleaseAt: null,
-      updatedAt: now,
-    }).where(and(
-      eq(bookings.id, booking.id),
-      eq(bookings.status, "waiting_confirmation" as any),
-      isNotNull(bookings.autoReleaseAt),
-      lte(bookings.autoReleaseAt, now as any)
-    )).returning({ id: bookings.id });
-
-    if (flipped.length === 0) continue; // lost the race — another run already released it
-
-    await db.insert(bookingEvents).values({
-      bookingId: booking.id,
-      actorId: null,
-      actorRole: "system",
-      fromStatus: "waiting_confirmation" as any,
-      toStatus: "customer_confirmed" as any,
-      action: "auto_release",
-      description: `تایید خودکار پس از Safety Window ${safetyHours} ساعت — مشتری در مهلت اعتراض نکرد`,
-      metadata: { safetyHours, autoReleaseAt: booking.autoReleaseAt },
-    } as any);
-
-    processedIds.push(booking.id);
+  } catch (err) {
+    // An error on a locked session must abort its savepoint before continuing.
+    if (conn !== db) throw err;
   }
 
-  return { processed: processedIds.length, bookings: processedIds };
+  const now = new Date();
+  const due = and(eq(bookings.status, "waiting_confirmation"), lte(bookings.autoReleaseAt, now));
+  return conn.transaction(async (tx) => {
+    const expired = await tx.select({ id: bookings.id, autoReleaseAt: bookings.autoReleaseAt }).from(bookings)
+      .where(due).orderBy(asc(bookings.autoReleaseAt), asc(bookings.id))
+      .limit(100).for("update", { skipLocked: true });
+    const processedIds: string[] = [];
+
+    for (const booking of expired) {
+      const flipped = await tx.update(bookings).set({
+        status: "customer_confirmed",
+        customerConfirmedAt: now,
+        autoReleaseAt: null,
+        updatedAt: now,
+      }).where(and(eq(bookings.id, booking.id), due)).returning({ id: bookings.id });
+      if (flipped.length === 0) continue;
+
+      // Status and audit event commit or roll back together; no money moves here.
+      await tx.insert(bookingEvents).values({
+        bookingId: booking.id,
+        actorId: null,
+        actorRole: "system",
+        fromStatus: "waiting_confirmation",
+        toStatus: "customer_confirmed",
+        action: "auto_release",
+        description: `تایید خودکار پس از Safety Window ${safetyHours} ساعت — مشتری در مهلت اعتراض نکرد`,
+        metadata: { safetyHours, autoReleaseAt: booking.autoReleaseAt },
+      });
+      processedIds.push(booking.id);
+    }
+    return { processed: processedIds.length, bookings: processedIds };
+  });
 }

@@ -31,7 +31,7 @@ test.describe("Landing hero — cinematic fly-through", () => {
     await expect(page.getByRole("link", { name: "ثبت رایگان پروژه" })).toBeVisible();
 
     // Trust stat is present.
-    await expect(page.getByText("متخصص احراز هویت‌شده").first()).toBeVisible();
+    await expect(hero.getByText("فهرست متخصصان فعال و احراز هویت‌شده")).toBeVisible();
   });
 
   test("mounts a WebGL canvas OR a static poster (never blank)", async ({ page }) => {
@@ -70,21 +70,20 @@ test.describe("Landing hero — cinematic fly-through", () => {
       page.getByRole("heading", { name: "هر کاری، متخصص خودش را دارد" })
     ).toBeVisible();
 
-    // Scroll roughly to the middle of the tall (360vh) hero track and let the
-    // scroll-linked state settle — a later beat must replace the first.
-    await page.evaluate(() => window.scrollTo(0, window.innerHeight * 1.6));
-    await page.waitForTimeout(900);
-
-    await expect(
-      page.getByRole("heading", { name: /پرداخت محافظت‌شده|بیش از ۱۰۰۰ متخصص/ })
-    ).toBeVisible();
-
-    // Scroll near the end → the market/closing beat.
-    await page.evaluate(() => window.scrollTo(0, window.innerHeight * 3.0));
-    await page.waitForTimeout(900);
+    const hero = page.getByRole("region", { name: /کاریکسو — بازار آنلاین خدمات ایران/ });
+    // Framer's start-start/end-end offsets span the track minus one viewport.
+    const seek = (progress: number) => hero.evaluate((stage, fraction) => {
+      const track = stage.parentElement!.getBoundingClientRect();
+      window.scrollTo({ top: window.scrollY + track.top + (track.height - window.innerHeight) * fraction, behavior: "instant" });
+    }, progress);
+    await seek(0.37);
+    await expect(hero.getByRole("heading", { name: "متخصصان احراز هویت‌شده" })).toBeVisible();
+    await seek(0.64);
+    await expect(hero.getByRole("heading", { name: "وضعیت مالی معامله قابل پیگیری است" })).toBeVisible();
+    await seek(0.88);
     await expect(
       page.getByRole("heading", {
-        name: /از تاسیسات و ساختمان تا دیجیتال و زیبایی|پرداخت محافظت‌شده/,
+        name: "از تاسیسات و ساختمان تا دیجیتال و زیبایی",
       })
     ).toBeVisible();
   });

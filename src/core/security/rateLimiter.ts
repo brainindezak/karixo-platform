@@ -8,6 +8,7 @@
 // MUST NOT be bypassed in production — the request is denied.
 
 import { sql } from "drizzle-orm";
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 
 interface WindowEntry {
   timestamps: number[];
@@ -171,7 +172,7 @@ export async function consumeRateLimit(
     if (process.env.NODE_ENV === "production") {
       console.error(
         "[rate-limit] durable backend failed — denying request (fail-closed)",
-        err instanceof Error ? err.message : err
+        { backend, code: safeServiceErrorCode(err) }
       );
       return DENY;
     }

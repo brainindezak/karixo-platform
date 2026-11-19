@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireCallerUser } from "../../_lib/slice";
+import { requireChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { storageService } from "@/services/storage/storage-service";
@@ -13,6 +13,35 @@ import {
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+
+const MAX_MULTIPART_SIZE = MAX_FILE_SIZE + 128 * 1024;
+const MAX_ACTIVE_UPLOADS = 4;
+let activeUploads = 0;
+
+class UploadTooLarge extends Error {}
+
+async function readBoundedForm(req: NextRequest): Promise<FormData> {
+  const contentType = req.headers.get("content-type") ?? "";
+  if (!req.body || !/^multipart\/form-data;/i.test(contentType)) throw new Error("invalid_upload");
+  const source = req.body.getReader();
+  let size = 0;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await source.read();
+      if (done) { controller.close(); return; }
+      size += value.byteLength;
+      if (size > MAX_MULTIPART_SIZE) {
+        controller.error(new UploadTooLarge());
+        // Do not wait on an upstream client to finish a rejected request.
+        void source.cancel().catch(() => {});
+        return;
+      }
+      controller.enqueue(value);
+    },
+    cancel: (reason) => source.cancel(reason),
+  });
+  return new Response(body, { headers: { "Content-Type": contentType } }).formData();
+}
 
 function sniffMime(buf: Uint8Array): string | null {
   if (buf.length < 12) return null;
@@ -39,7 +68,7 @@ function extFromMime(mime: string): string {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
+  const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
 
   const rateLimitResponse = await enforceRateLimit(
@@ -50,21 +79,29 @@ export async function POST(req: NextRequest) {
   );
   if (rateLimitResponse) return rateLimitResponse;
 
+  const length = Number(req.headers.get("content-length"));
+  if (length > MAX_MULTIPART_SIZE) {
+    return NextResponse.json({ error: "FILE_TOO_LARGE", message: "حجم درخواست بیش از حد مجاز است" }, { status: 413 });
+  }
+  if (activeUploads >= MAX_ACTIVE_UPLOADS) {
+    return NextResponse.json({ error: "UPLOAD_BUSY", message: "بارگذاری را دوباره امتحان کنید" }, { status: 503, headers: { "Retry-After": "5" } });
+  }
+  activeUploads++;
   try {
-    const formData = await req.formData();
-    const file = formData.get("file") as File | null;
-    const rawFolder = ((formData.get("folder") as string) || "general").trim();
+    const formData = await readBoundedForm(req);
+    const file = formData.get("file");
+    const field = formData.get("folder");
+    const rawFolder = typeof field === "string" ? field.trim().toLowerCase() : "general";
     const folder = /^[a-z0-9_-]{1,40}$/i.test(rawFolder) ? rawFolder : "general";
 
-    if (!file) {
+    if (!(file instanceof File) || formData.getAll("file").length !== 1 || formData.getAll("folder").length > 1 || (field !== null && typeof field !== "string")) {
       return NextResponse.json(
         { error: "NO_FILE", message: "فایلی ارسال نشده است" },
         { status: 400 }
       );
     }
 
-    const isImage = file.type.startsWith("image/");
-    const limit = isImage ? MAX_IMAGE_SIZE : MAX_FILE_SIZE;
+    const limit = MAX_FILE_SIZE;
     if (file.size > limit) {
       return NextResponse.json(
         { error: "FILE_TOO_LARGE", message: `حجم فایل بیش از حد مجاز است (حداکثر ${Math.floor(limit / 1024 / 1024)} مگابایت)` },
@@ -90,6 +127,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (isSafeImage && file.size > MAX_IMAGE_SIZE) {
+      return NextResponse.json({ error: "FILE_TOO_LARGE", message: "حجم تصویر بیش از حد مجاز است" }, { status: 400 });
+    }
+
     const ext = extFromMime(mime);
     const bucket = bucketForFolder(folder);
     const privateObject = isPrivateFolder(folder);
@@ -104,6 +145,12 @@ export async function POST(req: NextRequest) {
     });
 
     if (!result.success) {
+      if (result.errorCode === "provider_timeout") {
+        // An upload may have committed remotely even when the response was
+        // lost. Do not record metadata, retry, or try to delete it blindly.
+        return NextResponse.json({ error: "UPLOAD_OUTCOME_UNCONFIRMED",
+          message: "نتیجهٔ بارگذاری تأیید نشد و فایل به پرونده اضافه نشد" }, { status: 504 });
+      }
       return NextResponse.json(
         { error: "UPLOAD_FAILED", message: "خطا در بارگذاری فایل" },
         { status: 500 }
@@ -137,10 +184,15 @@ export async function POST(req: NextRequest) {
         private: privateObject,
       },
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof UploadTooLarge) {
+      return NextResponse.json({ error: "FILE_TOO_LARGE", message: "حجم درخواست بیش از حد مجاز است" }, { status: 413 });
+    }
     return NextResponse.json(
       { error: "UPLOAD_ERROR", message: "خطا در بارگذاری فایل" },
       { status: 400 }
     );
+  } finally {
+    activeUploads--;
   }
 }

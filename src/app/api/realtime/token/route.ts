@@ -23,6 +23,12 @@ export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
 
+  const expectedUser = req.headers.get("X-Karixo-Expected-User");
+  const headers = { "Cache-Control": "private, no-store" };
+  if (expectedUser !== null && expectedUser !== auth.callerUser.user.id) {
+    return NextResponse.json({ error: "SESSION_CHANGED" }, { status: 409, headers });
+  }
+
   const rateLimit = await enforceRateLimit(
     req,
     "realtimeToken",
@@ -38,12 +44,12 @@ export async function POST(req: NextRequest) {
         error: "REALTIME_NOT_CONFIGURED",
         message: "پیام‌رسانی زنده فعلاً در دسترس نیست؛ از حالت عادی استفاده کنید.",
       },
-      { status: 503 }
+      { status: 503, headers }
     );
   }
 
   return NextResponse.json({
     success: true,
     data: { token: minted.token, expiresAt: minted.expiresAt },
-  });
+  }, { headers });
 }

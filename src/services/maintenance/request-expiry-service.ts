@@ -1,158 +1,56 @@
-// ─── KARIXO REQUEST EXPIRATION SERVICE ────────────────────────────────────
-// Automatically expires marketplace requests that have been inactive for too
-// long. This prevents the marketplace from accumulating stale requests that
-// never receive offers or never progress.
-//
-// Expiration rules:
-//   - "created" requests: expire after 7 days if not published
-//   - "waiting_for_offers" requests: expire after 30 days if no offers
-//   - "offers_received" requests: expire after 30 days if specialist not selected
-//
-// Requests with active offers, payments, or disputes are NEVER expired.
-//
-// This service only CANCELS requests — it does not delete them.
-// The cancel transition is validated through the request state machine.
-
-import { and, eq, lt, sql, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, ne, notExists } from "drizzle-orm";
 import { db } from "@/db";
-import { requests, offers, disputes } from "@/db/schema";
+import type { MaintenanceConnection } from "@/db/maintenance-connection";
+import { requests, offers, payments, disputes } from "@/db/schema";
 
-// ── Expiration thresholds ──────────────────────────────────────────────────
-
-const EXPIRY = {
-  /** Requests in "created" status: expire after 7 days */
-  created: 7 * 24 * 60 * 60 * 1000,
-  /** Requests waiting for offers: expire after 30 days */
-  waitingForOffers: 30 * 24 * 60 * 60 * 1000,
-  /** Requests with offers but no selection: expire after 30 days */
-  offersReceived: 30 * 24 * 60 * 60 * 1000,
-} as const;
-
+const DAY_MS = 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 100;
+const rules = [
+  { status: "created", days: 7, reason: "درخواست پس از ۷ روز بدون انتشار منقضی شد" },
+  { status: "waiting_for_offers", days: 30, reason: "درخواست پس از ۳۰ روز بدون دریافت پیشنهاد فعال منقضی شد" },
+  { status: "offers_received", days: 30, reason: "درخواست پس از ۳۰ روز بدون انتخاب متخصص یا پیشنهاد فعال منقضی شد" },
+] as const;
 
 export interface ExpiryResult {
   expiredCount: number;
-  details: Array<{
-    requestId: string;
-    previousStatus: string;
-    reason: string;
-  }>;
+  details: Array<{ requestId: string; previousStatus: string; reason: string }>;
 }
 
-/**
- * Expires stale marketplace requests.
- * Returns the number of requests expired.
- */
-export async function expireStaleRequests(): Promise<ExpiryResult> {
+/** Cancels stale requests, never deleting them or touching financial history. */
+export async function expireStaleRequests(conn: MaintenanceConnection = db): Promise<ExpiryResult> {
   const now = new Date();
-  const details: Array<{ requestId: string; previousStatus: string; reason: string }> = [];
+  const details: ExpiryResult["details"] = [];
 
-  // ── 1. Expire "created" requests older than 7 days ────────────────────
-  const createdCutoff = new Date(now.getTime() - EXPIRY.created);
-  const staleCreated = await db
-    .select({ id: requests.id, status: requests.status, createdAt: requests.createdAt })
-    .from(requests)
-    .where(
-      and(
-        eq(requests.status, "created"),
-        lt(requests.createdAt, createdCutoff)
-      )
-    )
-    .limit(BATCH_SIZE);
+  for (const { status, days, reason } of rules) {
+    const cutoff = new Date(now.getTime() - days * DAY_MS);
+    const expired = await conn.transaction(async (tx) => {
+      const eligible = and(
+        eq(requests.status, status),
+        lt(requests.createdAt, cutoff),
+        isNull(requests.selectedOfferId),
+        isNull(requests.selectedSpecialistId),
+        notExists(tx.select({ id: offers.id }).from(offers).where(and(
+          eq(offers.requestId, requests.id), inArray(offers.status, ["pending", "accepted"]),
+        ))),
+        // Block expiry on any payment, even when legacy statuses disagree.
+        notExists(tx.select({ id: payments.id }).from(payments).where(eq(payments.requestId, requests.id))),
+        notExists(tx.select({ id: disputes.id }).from(disputes).where(and(
+          eq(disputes.requestId, requests.id), ne(disputes.status, "closed"),
+        ))),
+      );
+      const batch = await tx.select({ id: requests.id }).from(requests).where(eligible)
+        .orderBy(asc(requests.createdAt), asc(requests.id)).limit(BATCH_SIZE)
+        .for("update", { skipLocked: true });
+      if (batch.length === 0) return [];
 
-  for (const r of staleCreated) {
-    await db
-      .update(requests)
-      .set({ status: "cancelled", updatedAt: now })
-      .where(eq(requests.id, r.id));
-    details.push({
-      requestId: r.id,
-      previousStatus: "created",
-      reason: "درخواست پس از ۷ روز بدون انتشار منقضی شد",
+      // Recheck every predicate in a fresh statement after acquiring the locks.
+      // Count only rows we actually transitioned, not rows initially selected.
+      return tx.update(requests).set({ status: "cancelled", updatedAt: now })
+        .where(and(inArray(requests.id, batch.map(({ id }) => id)), eligible))
+        .returning({ id: requests.id });
     });
+    details.push(...expired.map(({ id }) => ({ requestId: id, previousStatus: status, reason })));
   }
 
-  // ── 2. Expire "waiting_for_offers" requests older than 30 days ────────
-  const waitingCutoff = new Date(now.getTime() - EXPIRY.waitingForOffers);
-  const staleWaiting = await db
-    .select({ id: requests.id, status: requests.status, createdAt: requests.createdAt })
-    .from(requests)
-    .where(
-      and(
-        eq(requests.status, "waiting_for_offers"),
-        lt(requests.createdAt, waitingCutoff)
-      )
-    )
-    .limit(BATCH_SIZE);
-
-  for (const r of staleWaiting) {
-    await db
-      .update(requests)
-      .set({ status: "cancelled", updatedAt: now })
-      .where(eq(requests.id, r.id));
-    details.push({
-      requestId: r.id,
-      previousStatus: "waiting_for_offers",
-      reason: "درخواست پس از ۳۰ روز بدون دریافت پیشنهاد منقضی شد",
-    });
-  }
-
-  // ── 3. Expire "offers_received" requests older than 30 days ───────────
-  // Only if there are no accepted offers and no active disputes
-  const offersCutoff = new Date(now.getTime() - EXPIRY.offersReceived);
-  const staleOffers = await db
-    .select({ id: requests.id, status: requests.status, createdAt: requests.createdAt })
-    .from(requests)
-    .where(
-      and(
-        eq(requests.status, "offers_received"),
-        lt(requests.createdAt, offersCutoff)
-      )
-    )
-    .limit(BATCH_SIZE);
-
-  for (const r of staleOffers) {
-    // Check for accepted offers
-    const [acceptedOffer] = await db
-      .select({ id: offers.id })
-      .from(offers)
-      .where(
-        and(
-          eq(offers.requestId, r.id),
-          eq(offers.status, "accepted")
-        )
-      )
-      .limit(1);
-
-    if (acceptedOffer) continue; // Has accepted offer — don't expire
-
-    // Check for active disputes
-    const [activeDispute] = await db
-      .select({ id: disputes.id })
-      .from(disputes)
-      .where(
-        and(
-          eq(disputes.requestId, r.id),
-          inArray(disputes.status, ["opened", "under_review", "waiting_evidence", "decision_pending"])
-        )
-      )
-      .limit(1);
-
-    if (activeDispute) continue; // Has active dispute — don't expire
-
-    await db
-      .update(requests)
-      .set({ status: "cancelled", updatedAt: now })
-      .where(eq(requests.id, r.id));
-    details.push({
-      requestId: r.id,
-      previousStatus: "offers_received",
-      reason: "درخواست پس از ۳۰ روز بدون انتخاب متخصص منقضی شد",
-    });
-  }
-
-  return {
-    expiredCount: details.length,
-    details,
-  };
+  return { expiredCount: details.length, details };
 }

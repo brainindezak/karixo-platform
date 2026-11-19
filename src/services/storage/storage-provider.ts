@@ -42,7 +42,7 @@ const FOLDER_TO_BUCKET: Record<string, StorageBucket> = {
   profile: "avatars",
   portfolio: "portfolios",
   portfolios: "portfolios",
-  chat: "attachments",
+  chat: "documents",
   requests: "attachments",
   request: "attachments",
   attachments: "attachments",
@@ -57,7 +57,7 @@ const FOLDER_TO_BUCKET: Record<string, StorageBucket> = {
 /** Maps a logical folder (key prefix) to its canonical storage bucket. */
 export function bucketForFolder(folder: string): StorageBucket {
   const normalized = (folder || "").trim().toLowerCase();
-  return FOLDER_TO_BUCKET[normalized] ?? DEFAULT_BUCKET;
+  return Object.hasOwn(FOLDER_TO_BUCKET, normalized) ? FOLDER_TO_BUCKET[normalized] : DEFAULT_BUCKET;
 }
 
 /** Derives a bucket from the first path segment of a storage key. */
@@ -175,15 +175,43 @@ const SUPABASE_ERRORS: Record<number, StorageErrorCode> = {
   504: "provider_timeout",
 };
 
+const STORAGE_OPERATION_TIMEOUT_MS = 8_000;
+
+function parseStorageOrigin(value: string): string {
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash && url.pathname === "/"
+      ? url.origin : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Encode each segment; never send credentials/bytes on an ambiguous key. */
+function encodedStorageKey(key: string): string | null {
+  if (!key || key.includes("\\")) return null;
+  for (let i = 0; i < key.length; i++) {
+    const code = key.charCodeAt(i);
+    if (code < 32 || code === 127) return null;
+  }
+  const segments = key.split("/");
+  if (segments.some((segment) => !segment || segment === "." || segment === "..")) return null;
+  try { return segments.map(encodeURIComponent).join("/"); } catch { return null; }
+}
+
 export class SupabaseStorageProvider implements StorageProvider {
   readonly name = "supabase";
 
   private url: string;
   private serviceRoleKey: string;
   private anonKey: string;
+  private timeoutMs: number;
 
-  constructor(opts?: { url?: string; serviceRoleKey?: string; anonKey?: string }) {
-    this.url = (opts?.url || process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
+  constructor(opts?: { url?: string; serviceRoleKey?: string; anonKey?: string; timeoutMs?: number }) {
+    this.url = parseStorageOrigin(opts?.url ?? process.env.SUPABASE_URL ?? "");
+    const timeoutMs = opts?.timeoutMs ?? STORAGE_OPERATION_TIMEOUT_MS;
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 20_000) throw new Error("INVALID_STORAGE_TIMEOUT");
+    this.timeoutMs = timeoutMs;
     this.serviceRoleKey = (opts?.serviceRoleKey || process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
     this.anonKey = (opts?.anonKey || process.env.SUPABASE_ANON_KEY || "").trim();
 
@@ -225,36 +253,46 @@ export class SupabaseStorageProvider implements StorageProvider {
     return SUPABASE_ERRORS[status] ?? "provider_unavailable";
   }
 
-  /** Strips a leading slash and blocks path traversal in the object key. */
-  private cleanKey(key: string): string {
-    return key
-      .replace(/^\/+/, "")
-      .split("/")
-      .filter((seg) => seg && seg !== ".." && seg !== ".")
-      .join("/");
+  private async bucketIsPrivate(bucket: StorageBucket, signal: AbortSignal): Promise<boolean> {
+    const res = await fetch(`${this.url}/storage/v1/bucket/${encodeURIComponent(bucket)}`, {
+      headers: this.headers(), cache: "no-store", redirect: "error", signal,
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return data?.id === bucket && data.public === false;
   }
 
   async upload(input: UploadInput): Promise<UploadResult> {
     const bucket = this.resolveBucket(input.key, input.bucket);
-    const key = this.cleanKey(input.key);
+    const key = encodedStorageKey(input.key);
+    if (!key) return { success: false, key: input.key, bucket, errorCode: "invalid_file" };
 
     if (!this.isConfigured) {
       return { success: false, key: input.key, bucket, errorCode: "provider_unavailable" };
     }
 
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    const privateUpload = bucket === "documents" || input.public === false;
     try {
+      // `public: false` on our input cannot override a public Supabase bucket.
+      // Verify the actual bucket before sending a single private byte.
+      if (privateUpload && !(await this.bucketIsPrivate(bucket, signal))) {
+        return { success: false, key: input.key, bucket, errorCode: "permission_denied" };
+      }
       const res = await fetch(
         `${this.url}/storage/v1/object/${encodeURIComponent(bucket)}/${key}`,
         {
           method: "POST",
+          redirect: "error",
+          cache: "no-store",
+          signal,
           headers: this.headers(input.contentType ?? "application/octet-stream", true),
           body: input.data as BodyInit,
         }
       );
 
       if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        console.error(`[supabase-storage] upload failed (${res.status}): ${body.slice(0, 300)}`);
+        console.error(`[supabase-storage] upload failed (${res.status})`);
         return { success: false, key: input.key, bucket, errorCode: this.mapError(res.status) };
       }
 
@@ -262,55 +300,65 @@ export class SupabaseStorageProvider implements StorageProvider {
         success: true,
         key: input.key,
         bucket,
-        publicUrl: input.public === false ? undefined : this.getPublicUrl(key, bucket) ?? undefined,
+        publicUrl: privateUpload ? undefined : this.getPublicUrl(input.key, bucket) ?? undefined,
         errorCode: "none",
       };
-    } catch (err) {
-      console.error("[supabase-storage] upload network error:", err instanceof Error ? err.message : err);
-      return { success: false, key: input.key, bucket, errorCode: "provider_unavailable" };
+    } catch {
+      console.error("[supabase-storage] upload request failed");
+      return { success: false, key: input.key, bucket, errorCode: signal.aborted ? "provider_timeout" : "provider_unavailable" };
     }
   }
 
   async delete(key: string, bucket?: string): Promise<{ success: boolean; errorCode?: StorageErrorCode }> {
     const b = this.resolveBucket(key, bucket);
-    const k = this.cleanKey(key);
+    const k = encodedStorageKey(key);
 
-    if (!this.isConfigured) {
-      return { success: false, errorCode: "provider_unavailable" };
-    }
-
+    if (!k) return { success: false, errorCode: "invalid_file" };
+    if (!this.isConfigured) return { success: false, errorCode: "provider_unavailable" };
+    const signal = AbortSignal.timeout(this.timeoutMs);
     try {
       const res = await fetch(
         `${this.url}/storage/v1/object/${encodeURIComponent(b)}/${k}`,
-        { method: "DELETE", headers: this.headers() }
+        { method: "DELETE", headers: this.headers(), cache: "no-store", redirect: "error", signal }
       );
       if (!res.ok) {
         return { success: false, errorCode: this.mapError(res.status) };
       }
       return { success: true, errorCode: "none" };
     } catch {
-      return { success: false, errorCode: "provider_unavailable" };
+      return { success: false, errorCode: signal.aborted ? "provider_timeout" : "provider_unavailable" };
     }
   }
 
   async getSignedUrl(key: string, expiresInSeconds = 3600, bucket?: string): Promise<string | null> {
     const b = this.resolveBucket(key, bucket);
-    const k = this.cleanKey(key);
+    const k = encodedStorageKey(key);
 
-    if (!this.isConfigured) return null;
-
+    if (!this.isConfigured || !k || !Number.isSafeInteger(expiresInSeconds) || expiresInSeconds < 1 || expiresInSeconds > 3600) return null;
+    const signal = AbortSignal.timeout(this.timeoutMs);
     try {
+      if (b === "documents" && !(await this.bucketIsPrivate(b, signal))) return null;
       const res = await fetch(
         `${this.url}/storage/v1/object/sign/${encodeURIComponent(b)}/${k}`,
         {
           method: "POST",
+          redirect: "error",
+          cache: "no-store",
+          signal,
           headers: this.headers("application/json"),
           body: JSON.stringify({ expiresIn: expiresInSeconds }),
         }
       );
       if (!res.ok) return null;
       const data = (await res.json().catch(() => null)) as { signedURL?: string; signedUrl?: string } | null;
-      return data?.signedURL ?? data?.signedUrl ?? null;
+      const signed = data?.signedURL ?? data?.signedUrl;
+      if (typeof signed !== "string" || signed.startsWith("//")) return null;
+      const root = new URL(this.url);
+      const expected = new URL(`${this.url}/storage/v1/object/sign/${encodeURIComponent(b)}/${k}`);
+      const url = new URL(signed.startsWith("/object/sign/") ? `${this.url}/storage/v1${signed}` : signed, this.url);
+      if (url.protocol !== "https:" || url.origin !== root.origin || url.username || url.password || url.hash ||
+          url.pathname !== expected.pathname || !url.searchParams.get("token")) return null;
+      return url.href;
     } catch {
       return null;
     }
@@ -319,7 +367,8 @@ export class SupabaseStorageProvider implements StorageProvider {
   getPublicUrl(key: string, bucket?: string): string | null {
     if (!this.isConfigured) return null;
     const b = this.resolveBucket(key, bucket);
-    const k = this.cleanKey(key);
-    return `${this.url}/storage/v1/object/public/${encodeURIComponent(b)}/${k}`;
+    if (b === "documents") return null;
+    const k = encodedStorageKey(key);
+    return k ? `${this.url}/storage/v1/object/public/${encodeURIComponent(b)}/${k}` : null;
   }
 }

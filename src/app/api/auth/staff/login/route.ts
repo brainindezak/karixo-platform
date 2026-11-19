@@ -1,3 +1,4 @@
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { NextRequest, NextResponse } from "next/server";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { createSession, sessionCookieOptions, SESSION_COOKIE, revokeSession } from "../../../_lib/session-manager";
@@ -266,7 +267,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error(
       "[staff/login] error",
-      err instanceof Error ? `${err.name}: ${err.message}` : err
+      { code: safeServiceErrorCode(err) }
     );
     return NextResponse.json(
       { error: "SERVER_ERROR", message: "خطا در ورود به حساب" },

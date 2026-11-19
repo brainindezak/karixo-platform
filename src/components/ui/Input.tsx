@@ -22,7 +22,7 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
         {label && (
           <label htmlFor={labelId} className="mb-1.5 block text-sm font-medium text-text-secondary">
             {label}
-            {props.required && <span className="mr-1 text-danger">*</span>}
+            {props.required && <span aria-hidden="true" className="mr-1 text-danger">*</span>}
           </label>
         )}
         <div className="relative">

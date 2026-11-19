@@ -11,8 +11,7 @@
 //
 // Fallback (fail-open to REST):
 //   * REALTIME_ENABLED !== "true" → connect() is a no-op; components keep
-//     their existing REST fetches (chat mount/switch, 60 s notification
-//     polling). on() returns a no-op unsubscribe.
+//     their existing REST fetches (15 s foreground chat polling and focus/reconnect catch-up). on() returns a no-op unsubscribe.
 //   * Token mint fails (503) or the socket errors → an error is emitted via
 //     onError; REST polling continues.
 //   * The 5-minute JWT is re-minted and re-applied before expiry.
@@ -39,58 +38,85 @@ class RealtimeWs {
   private listeners = new Map<string, Set<MessageHandler>>();
   private errorListeners = new Set<ErrorHandler>();
   private tokenRefreshTimer: ReturnType<typeof setInterval> | null = null;
-  private started = false;
+  private consumers = 0;
+  private generation = 0;
 
-  /** Store the user id and kick off the connection once (idempotent). */
-  connect(userId: string) {
-    this.userId = userId;
-    if (!this.started && typeof window !== "undefined") {
-      this.started = true;
-      void this.init();
+  /** Share a connection only among consumers of the same browser identity. */
+  connect(userId: string): () => void {
+    if (!userId || typeof window === "undefined") return () => {};
+    if (this.userId !== userId) {
+      this.disconnect();
+      this.userId = userId;
+      void this.init(userId, this.generation);
     }
+    this.consumers++;
+    const generation = this.generation;
+    let released = false;
+    return () => {
+      if (released || generation !== this.generation) return;
+      released = true;
+      if (--this.consumers === 0) this.disconnect();
+    };
   }
 
-  private async init() {
+  private async init(userId: string, generation: number) {
     if (!REALTIME_ENABLED || !SUPABASE_URL || !SUPABASE_ANON_KEY) {
       // REST fallback mode — components already fetch; stay silent.
       return;
     }
+    const current = () => generation === this.generation;
+    const requestToken = () => fetch("/api/realtime/token", {
+      method: "POST", headers: { "X-Karixo-Expected-User": userId }, cache: "no-store",
+    });
     try {
-      const tokenRes = await fetch("/api/realtime/token", { method: "POST" });
+      const tokenRes = await requestToken();
+      if (!current()) return;
       if (!tokenRes.ok) {
         this.emitError(new Error(`realtime token unavailable (${tokenRes.status}) — REST fallback`));
         return;
       }
       const body = (await tokenRes.json()) as { data?: { token: string } };
+      if (!current()) return;
       const token = body.data?.token;
       if (!token) {
         this.emitError(new Error("realtime token missing from response — REST fallback"));
         return;
       }
 
-      this.client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      const client = this.client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
         realtime: { params: { eventsPerSecond: 5 } },
       });
-      this.client.realtime.setAuth(token);
+      await client.realtime.setAuth(token);
+      if (!current()) return;
 
-      this.client
+      client
         .channel(REALTIME_CHANNELS.messages)
         .on(
           "postgres_changes",
           { event: "INSERT", schema: "public", table: "messages" },
           (payload) => {
+            if (!current()) return;
             const evt = mapPostgresChange(payload as never);
             if (evt) this.emit(evt.type, evt);
           }
         )
-        .subscribe();
+        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, (payload) => {
+          if (!current()) return;
+          const event = mapPostgresChange(payload as never);
+          if (event) this.emit(event.type, event);
+        })
+        .subscribe((status) => {
+          if (current() && status === "SUBSCRIBED") this.emit("transport:subscribed", undefined);
+        });
 
-      this.client
+      client
         .channel(REALTIME_CHANNELS.notifications)
         .on(
           "postgres_changes",
           { event: "INSERT", schema: "public", table: "notifications" },
           (payload) => {
+            if (!current()) return;
             const evt = mapPostgresChange(payload as never);
             if (evt) this.emit(evt.type, evt);
           }
@@ -101,17 +127,22 @@ class RealtimeWs {
       // requirement: setAuth must be re-applied on refresh).
       this.tokenRefreshTimer = setInterval(async () => {
         try {
-          const res = await fetch("/api/realtime/token", { method: "POST" });
+          const res = await requestToken();
+          if (!current()) return;
+          if (res.status === 401 || res.status === 409) {
+            this.disconnect();
+            return;
+          }
           if (res.ok) {
             const next = (await res.json()) as { data?: { token: string } };
-            if (next.data?.token) this.client?.realtime.setAuth(next.data.token);
+            if (current() && next.data?.token) await client.realtime.setAuth(next.data.token);
           }
         } catch {
           /* keep current token; next tick retries */
         }
       }, TOKEN_REFRESH_MS);
     } catch (err) {
-      this.emitError(err instanceof Error ? err : new Error("realtime init failed — REST fallback"));
+      if (current()) this.emitError(err instanceof Error ? err : new Error("realtime init failed — REST fallback"));
     }
   }
 
@@ -138,19 +169,29 @@ class RealtimeWs {
     /* no-op */
   }
 
-  close() {
+  private disconnect() {
+    this.generation++;
+    this.consumers = 0;
+    this.userId = "";
     if (this.tokenRefreshTimer) {
       clearInterval(this.tokenRefreshTimer);
       this.tokenRefreshTimer = null;
     }
-    void this.client?.removeAllChannels();
+    const client = this.client;
     this.client = null;
-    this.listeners.clear();
-    this.errorListeners.clear();
-    this.started = false;
+    if (client) {
+      client.realtime.disconnect();
+      void client.removeAllChannels().catch(() => {});
+    }
   }
 
-  private emit(type: RealtimeEventType, data: unknown) {
+  close() {
+    this.disconnect();
+    this.listeners.clear();
+    this.errorListeners.clear();
+  }
+
+  private emit(type: RealtimeEventType | "transport:subscribed", data: unknown) {
     this.listeners.get(type)?.forEach((h) => h(data));
   }
 

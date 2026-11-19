@@ -57,6 +57,7 @@ async function main() {
       AND NOT EXISTS (
         SELECT 1 FROM pg_index i
         WHERE i.indrelid = c.conrelid AND i.indkey[0] = a.attnum
+          AND i.indisvalid AND i.indisready AND i.indpred IS NULL
       )
     ORDER BY 1, 2
   `);
@@ -75,7 +76,11 @@ async function main() {
   );
 
   const live = await db.execute<{ indexname: string }>(sql`
-    SELECT indexname FROM pg_indexes WHERE schemaname = 'public'
+    SELECT cls.relname AS indexname
+    FROM pg_index i
+    JOIN pg_class cls ON cls.oid = i.indexrelid
+    JOIN pg_namespace ns ON ns.oid = cls.relnamespace
+    WHERE ns.nspname = 'public' AND i.indisvalid AND i.indisready
   `);
   const liveNames = new Set(live.rows.map((r) => r.indexname));
 
@@ -110,6 +115,7 @@ async function main() {
         ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
       WHERE i.indrelid = ${sql.raw(`'${tbl}'::regclass`)}
         AND a.attname = ${col}
+        AND i.indisvalid AND i.indisready AND i.indpred IS NULL
     `);
     if ((res.rows[0]?.n ?? 0) === 0) uncovered.push(`${tbl}.${col}`);
   }

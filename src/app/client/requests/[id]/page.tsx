@@ -262,7 +262,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                     تماس مستقیم
                   </a>
                   <Link
-                    href={`/chat?with=${request.selectedSpecialistId}`}
+                    href={`/chat?request=${encodeURIComponent(request.id)}`}
                     className="flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-accent-hover"
                   >
                     <MessageSquare size={14} />

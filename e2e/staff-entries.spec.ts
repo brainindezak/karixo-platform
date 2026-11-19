@@ -25,7 +25,9 @@ test.describe("staff login entries", () => {
     await page.goto("/admin/login");
 
     await expect(page.getByLabel("نام کاربری سازمانی")).toBeVisible();
-    await expect(page.getByLabel("رمز عبور", { exact: true })).toBeVisible();
+    const password = page.locator('input[autocomplete="current-password"]');
+    await expect(password).toBeVisible();
+    await expect(password).toHaveAccessibleName("رمز عبور");
 
     // No phone input, no OTP boxes, no passkey button on a staff entry.
     await expect(page.getByPlaceholder("۰۹۱۲۳۴۵۶۷۸۹")).toHaveCount(0);
@@ -37,7 +39,7 @@ test.describe("staff login entries", () => {
     await page.goto("/admin/login");
 
     await page.getByLabel("نام کاربری سازمانی").fill("definitely-not-a-real-user");
-    await page.getByLabel("رمز عبور", { exact: true }).fill("Wrong-Password-123!");
+    await page.locator('input[autocomplete="current-password"]').fill("Wrong-Password-123!");
     await page.getByRole("button", { name: /ورود امن/ }).click();
 
     await expect(

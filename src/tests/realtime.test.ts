@@ -116,10 +116,14 @@ async function main() {
   );
 
   check(
-    "UPDATE/DELETE do not map",
+    "unrelated updates and deletes do not map",
     mapPostgresChange({ table: "messages", eventType: "UPDATE", new: { conversation_id: "c" } }) === null &&
       mapPostgresChange({ table: "messages", eventType: "DELETE", old: { conversation_id: "c" } }) === null
   );
+  check("read updates expose only the conversation invalidation", (() => {
+    const event = mapPostgresChange({ table: "messages", eventType: "UPDATE", new: { conversation_id: "c", is_read: true, content: "fixture" } });
+    return event?.type === "message:read" && event.conversationId === "c" && Object.keys(event.payload).length === 0;
+  })());
   check(
     "unknown tables / malformed payloads do not map",
     mapPostgresChange({ table: "escrows", eventType: "INSERT", new: {} }) === null &&

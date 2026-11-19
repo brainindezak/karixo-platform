@@ -1,12 +1,9 @@
-// ─── KARIXO NOTIFICATION QUERIES (P6) ──────────────────────────────────────
-// TanStack hooks for the notifications page. The Navbar bell keeps using
-// notificationService (polling + P1 realtime) — this layer only powers the
-// notifications page list. Read-state updates are optimistic UI-only and roll
-// back on failure (allowed by the P6 plan: favorites/offers/read-state).
-
+import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "./keys";
 import { apiQueryFn, apiMutate } from "./apiQuery";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
+import { wsService } from "@/core/services/wsService";
 
 export interface Notification {
   id: string;
@@ -18,50 +15,55 @@ export interface Notification {
   createdAt: string;
 }
 
+export const notificationUserKey = (userId: string | null) => [...queryKeys.notifications.all, { userId }] as const;
+const scoped = (userId: string | null) => userId ? { "X-Karixo-Expected-User": userId } : undefined;
+const unavailable = (error: Error | null) => [401, 403, 409].includes((error as (Error & { status?: number }) | null)?.status ?? 0);
+const options = { refetchInterval: 30_000, refetchIntervalInBackground: false, refetchOnWindowFocus: true };
+
+export function useUnreadNotifications(userId: string | null) {
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!userId) return;
+    const invalidate = () => { void client.invalidateQueries({ queryKey: notificationUserKey(userId) }); };
+    const off = wsService.on("notification:new", invalidate);
+    const catchUp = wsService.on("transport:subscribed", invalidate);
+    const release = wsService.connect(userId);
+    return () => { off(); catchUp(); release(); };
+  }, [client, userId]);
+  const query = useQuery({ ...options, enabled: !!userId, queryKey: [...notificationUserKey(userId), "unread"],
+    queryFn: ({ signal }) => apiQueryFn<{ unread: number }>("/api/notifications?unread=1", { signal, headers: scoped(userId) }) });
+  return userId && !unavailable(query.error) ? query.data?.unread ?? 0 : 0;
+}
+
 export function useNotificationsQuery() {
-  return useQuery({
-    queryKey: queryKeys.notifications.all,
-    queryFn: () => apiQueryFn<Notification[]>("/api/notifications"),
-  });
+  const userId = useCurrentUser().user?.id ?? null;
+  const query = useQuery({ ...options, enabled: !!userId, queryKey: notificationUserKey(userId),
+    queryFn: ({ signal }) => apiQueryFn<Notification[]>("/api/notifications", { signal, headers: scoped(userId) }) });
+  return { ...query, data: userId && !unavailable(query.error) ? query.data : undefined };
 }
 
-function applyReadState(list: Notification[], id: string | null): Notification[] {
-  return list.map((n) => (id === null || n.id === id ? { ...n, isRead: true } : n));
-}
-
-/** Mark one notification read — optimistic, rolled back on failure. */
-export function useMarkNotificationReadMutation() {
-  const queryClient = useQueryClient();
+function useNotificationRead(all: boolean) {
+  const userId = useCurrentUser().user?.id ?? null;
+  const client = useQueryClient();
+  const key = notificationUserKey(userId);
   return useMutation({
-    mutationFn: (id: string) =>
-      apiMutate(`/api/notifications/${encodeURIComponent(id)}/read`, { method: "PATCH" }),
-    onMutate: async (id: string) => {
-      await queryClient.cancelQueries({ queryKey: queryKeys.notifications.all });
-      const key = queryKeys.notifications.all;
-      const previous = queryClient.getQueryData<Notification[]>(key) ?? [];
-      queryClient.setQueryData(key, applyReadState(previous, id));
-      return { previous };
+    mutationFn: (id?: string) => {
+      if (!userId || (!all && !id)) throw new Error("نشست در دسترس نیست");
+      return apiMutate(all ? "/api/notifications/read-all" : `/api/notifications/${encodeURIComponent(id!)}/read`, {
+        method: "PATCH", headers: scoped(userId),
+      });
     },
-    onError: (_err, _id, context) => {
-      if (context) queryClient.setQueryData(queryKeys.notifications.all, context.previous);
+    onMutate: async (id) => {
+      if (!userId) return;
+      await client.cancelQueries({ queryKey: key });
+      const previous = client.getQueryData<Notification[]>(key);
+      client.setQueryData<Notification[]>(key, (rows) => rows?.map((row) => all || row.id === id ? { ...row, isRead: true } : row));
+      return previous;
     },
+    onError: (_error, _id, previous) => { if (previous) client.setQueryData(key, previous); },
+    onSettled: () => { void client.invalidateQueries({ queryKey: key }); },
   });
 }
 
-/** Mark all notifications read — optimistic, rolled back on failure. */
-export function useMarkAllNotificationsReadMutation() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: () => apiMutate("/api/notifications/read-all", { method: "PATCH" }),
-    onMutate: async () => {
-      await queryClient.cancelQueries({ queryKey: queryKeys.notifications.all });
-      const key = queryKeys.notifications.all;
-      const previous = queryClient.getQueryData<Notification[]>(key) ?? [];
-      queryClient.setQueryData(key, applyReadState(previous, null));
-      return { previous };
-    },
-    onError: (_err, _vars, context) => {
-      if (context) queryClient.setQueryData(queryKeys.notifications.all, context.previous);
-    },
-  });
-}
+export function useMarkNotificationReadMutation() { return useNotificationRead(false); }
+export function useMarkAllNotificationsReadMutation() { return useNotificationRead(true); }

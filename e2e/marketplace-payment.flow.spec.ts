@@ -4,10 +4,10 @@ import {
   seedMarketplaceFlow,
   completeAndRequestSettlement,
   settleAsStaff,
+  stepUpAsStaff,
   getPayment,
   getEscrowByRequest,
   getLedgerForPayment,
-  getSpecialistLedger,
   getSettlementTransactions,
   closePool,
 } from "./helpers/seed";
@@ -17,7 +17,7 @@ import {
 //   request → offer → accept → mock gateway payment (UI!) → escrow held →
 //   service completion → customer confirmation → staff settlement.
 // Financial assertions run against the real ledger/escrow/payment model:
-// append-only ledger rows, commission math (850000 → 68000 fee → 782000 net),
+// append-only ledger rows, facilities commission (850000 → 8% / 68000 fee → 782000 net),
 // escrow state machine, and the staff-only settlement gate.
 //
 // This spec is the safety net for future financial changes — it never touches
@@ -33,7 +33,8 @@ test.describe("marketplace payment flow", () => {
     const specialist = await loginViaDevLoginFresh(playwright, TEST_USERS.specialist.phone);
 
     // Seed through the real API up to "payment created" (NOT verified yet).
-    const flow = await seedMarketplaceFlow(client, specialist);
+    const flow = await seedMarketplaceFlow(client, specialist, { confirm: false });
+    expect((await getPayment(flow.paymentId))?.status).toBe("created");
 
     // UI: pay through the mock gateway page with the client browser session.
     const cookies = (await client.storageState()).cookies;
@@ -50,15 +51,10 @@ test.describe("marketplace payment flow", () => {
     await page.goto(
       `/payment-gateway?txn=${flow.gatewayRef}&amount=850000&request=${flow.requestId}`
     );
-    await page.getByLabel("شماره کارت ۱۶ رقمی").fill("0000000000000000");
-    await page.getByLabel("ماه").fill("12");
-    await page.getByLabel("سال").fill("28");
-    await page.getByLabel("CVV2").fill("123");
-    await page.getByLabel("رمز پویا (دوم)").fill("123456");
-    await page.getByRole("button", { name: /تایید و پرداخت امن/ }).click();
+    await expect(page.locator("input")).toHaveCount(0);
+    await page.getByRole("button", { name: "بررسی وضعیت پرداخت آزمایشی" }).click();
 
-    // Gateway success state → redirect to the request page with ?payment=success.
-    await expect(page.getByRole("heading", { name: /پرداخت با موفقیت انجام شد/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "پرداخت آزمایشی تایید شد" })).toBeVisible();
     await expect(page).toHaveURL(/\/client\/requests\/.+\?payment=success/, { timeout: 20_000 });
 
     // ── Financial state 1: paid + escrow held + append-only ledger ──
@@ -79,7 +75,9 @@ test.describe("marketplace payment flow", () => {
     expect(Number(succeeded?.amount_minor)).toBe(850000);
     expect(fee?.direction).toBe("credit");
     expect(Number(fee?.amount_minor)).toBe(68000);
-    expect(ledger.length).toBe(2); // append-only: exactly the two expected rows
+    const payable = ledger.find((l) => l.entry_type === "specialist_payable");
+    expect(payable).toMatchObject({ direction: "credit", account: "specialist_payable_pending", amount_minor: "782000" });
+    expect(ledger).toHaveLength(3);
 
     // ── Complete the service and request settlement (API) ──
     await completeAndRequestSettlement(specialist, client, flow.requestId);
@@ -89,27 +87,31 @@ test.describe("marketplace payment flow", () => {
 
     // ── Financial state 2: staff settle → escrow settled + ledger + transaction ──
     const admin = await loginViaDevLogin(request, TEST_USERS.admin.phone);
-    await settleAsStaff(admin, flow.escrowId);
+    await stepUpAsStaff(admin);
+    expect(escrow?.id).toBeTruthy();
+    await settleAsStaff(admin, escrow!.id);
+    await settleAsStaff(admin, escrow!.id); // idempotent retry
 
     const escrowSettled = await getEscrowByRequest(flow.requestId);
     expect(escrowSettled?.status).toBe("settled");
 
-    const specLedger = await getSpecialistLedger(TEST_USERS.specialist.id);
-    const released = specLedger.find((l) => l.entry_type === "settlement_completed");
-    expect(released).toBeTruthy();
-    expect(Number(released?.amount_minor)).toBe(782000);
-
     // The append-only transactions table holds one row per financial event
     // (payment success + settlement) — target the settlement row.
     const txns = await getSettlementTransactions(flow.requestId);
+    expect(txns.filter((t) => t.type === "settlement")).toHaveLength(1);
     const settlementTxn = txns.find((t) => t.type === "settlement");
     expect(settlementTxn).toBeTruthy();
     expect(settlementTxn?.type).toBe("settlement");
     expect(settlementTxn?.status).toBe("settled");
     expect(Number(settlementTxn?.settlement_amount)).toBe(782000);
 
-    // Ledger rows for the payment are unchanged (append-only invariant).
     const ledgerAfter = await getLedgerForPayment(flow.paymentId);
-    expect(ledgerAfter.length).toBe(2);
+    const releases = ledgerAfter.filter((l) => l.entry_type === "settlement_completed");
+    expect(ledgerAfter.filter((l) => l.entry_type !== "settlement_completed")).toEqual(ledger);
+    expect(releases).toHaveLength(2);
+    expect(releases).toEqual(expect.arrayContaining([
+      expect.objectContaining({ account: "specialist_payable_pending", direction: "debit", amount_minor: "782000" }),
+      expect.objectContaining({ account: "specialist_payable_settled", direction: "credit", amount_minor: "782000" }),
+    ]));
   });
 });

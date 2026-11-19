@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -16,7 +15,8 @@ import {
   LifeBuoy,
 } from "lucide-react";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
-import { authHeaders } from "@/components/auth/session";
+import { useChatUnread } from "@/core/hooks/queries/chat";
+import { useUnreadNotifications } from "@/core/hooks/queries/notifications";
 import type { Role } from "@/core/auth/rbac";
 
 interface NavItem {
@@ -91,30 +91,14 @@ function isItemActive(pathname: string, href: string): boolean {
 export function BottomNav() {
   const pathname = usePathname();
   const { user, isAuthenticated, isLoading } = useCurrentUser();
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   const hiddenByRoute = HIDDEN_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 
-  // Fetch unread notification count only for authenticated, visible sessions.
-  useEffect(() => {
-    if (!isAuthenticated || hiddenByRoute) return;
+  const unreadChat = useChatUnread(!hiddenByRoute ? user?.id ?? null : null);
 
-    let active = true;
-    fetch("/api/notifications", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d) => {
-        if (!active || !d?.success) return;
-        const unread = (d.data as Array<{ isRead: boolean }>).filter((n) => !n.isRead).length;
-        setUnreadNotifications(unread);
-      })
-      .catch(() => undefined);
-
-    return () => {
-      active = false;
-    };
-  }, [isAuthenticated, hiddenByRoute, pathname]);
+  const unreadNotifications = useUnreadNotifications(!hiddenByRoute ? user?.id ?? null : null);
 
   // Guests, loading state, and excluded routes render nothing.
   if (isLoading || !isAuthenticated || !user || hiddenByRoute) return null;
@@ -140,12 +124,13 @@ export function BottomNav() {
           <div className="flex items-stretch justify-around px-1 py-1.5">
             {items.map((item) => {
               const active = isItemActive(pathname, item.href);
-              const badge = item.badgeKey === "notifications" ? unreadNotifications : 0;
+              const badge = item.badgeKey === "notifications" ? unreadNotifications : item.badgeKey === "chat" ? unreadChat : 0;
 
               return (
                 <Link
                   key={item.href}
                   href={item.href as never}
+                  aria-label={badge > 0 ? `${item.label} (${badge.toLocaleString("fa-IR")} خوانده نشده)` : item.label}
                   aria-current={active ? "page" : undefined}
                   className={`relative flex flex-1 flex-col items-center justify-center gap-1 rounded-xl py-2
                     transition-colors ${

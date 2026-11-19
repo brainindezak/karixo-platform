@@ -112,7 +112,6 @@ function walkTs(dir: string, out: string[] = []): string[] {
 const RAW_COMPARE_ALLOWLIST: Record<string, string> = {
   // `specialist_bank_cards.verification_status` — a BANK CARD's review state,
   // an entirely different column with a different lifecycle. Not identity.
-  "src/app/api/specialists/me/withdrawals/route.ts": "bank-card status",
   "src/app/specialist/bank-cards/page.tsx": "bank-card status",
   "src/app/specialist/earnings/page.tsx": "bank-card status",
 };
@@ -215,12 +214,7 @@ const RAW_SQL_EQ = /eq\(\s*[\w.]*verificationStatus\s*,\s*["'](approved|verified
  * verification_status` is a bank card's review state — a different column with
  * a different lifecycle, exactly as the two bank-card entries above are.
  */
-const SQL_EQ_ALLOWLIST: Record<string, { reason: string; tablePattern: RegExp }> = {
-  "src/core/specialist/capabilities/context.ts": {
-    reason: "bank-card status (counts approved payout cards)",
-    tablePattern: /BankCards/,
-  },
-};
+const SQL_EQ_ALLOWLIST: Record<string, { reason: string; tablePattern: RegExp }> = {};
 
 function main() {
   console.log("\n🪪 Karixo Identity Vocabulary & Phase-0 Unification Suite");

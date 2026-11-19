@@ -144,7 +144,8 @@ export class ZarinPalProvider implements PaymentProvider {
         return {
           success: true,
           message: `پرداخت با موفقیت تایید شد (کد رهگیری: ${refId})`,
-          paidAmount: input.amount,
+          // Amount was supplied by us, not independently reported. Do not
+          // attribute it to the provider before sandbox contract validation.
           errorCode: "none",
         };
       }

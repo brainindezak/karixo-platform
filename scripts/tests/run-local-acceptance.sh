@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Local integration runner: fresh private PostgreSQL; never uses operator DSNs.
+set -euo pipefail
+umask 077
+if [[ $# -lt 2 || ! -d "$1" || $(id -u) == 0 ]]; then
+  echo 'Usage (non-root): bash scripts/tests/run-local-acceptance.sh <postgres-bin-directory> <active|candidate|browser|disposable> [optional browser project: chromium|firefox|webkit]' >&2
+  exit 2
+fi
+bin=$(realpath -- "$1")
+mode=$2
+shift 2
+case "$mode" in active|candidate|browser|disposable) ;; *) exit 2 ;; esac
+if [[ "$mode" == browser ]]; then
+  [[ $# -le 1 ]] || exit 2
+  project=${1:-chromium}
+  case "$project" in chromium|firefox|webkit) ;; *) exit 2 ;; esac
+else
+  [[ $# == 0 ]] || exit 2
+fi
+# Prevent use of a remote/reusable webServer or PATH that depends on fixture HOME.
+for executable in initdb pg_ctl postgres; do [[ -x "$bin/$executable" ]]; done
+cd -- "$(dirname -- "$0")/../.."
+# Next's browser build/start auto-loads dotenv files independently of the
+# environment. Require a clean worktree for this command; do not rename or read secrets.
+if [[ "$mode" == browser ]]; then
+  for envfile in .env .env.local .env.production .env.production.local; do
+    if [[ -e "$envfile" || -L "$envfile" ]]; then
+      echo 'Use a clean checkout without dotenv files for isolated browser tests.' >&2
+      exit 2
+    fi
+  done
+fi
+if [[ "$mode" == disposable ]]; then
+  work=$(mktemp -d /tmp/karixo-pg.XXXXXXXX)
+  role=karixo_test
+else
+  work=$(mktemp -d /tmp/karixo-qa.XXXXXXXX)
+  role=karixo_qa
+fi
+clean() { env -i PATH="$PATH" HOME="$work/home" LC_ALL=C LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" "$@"; }
+cleanup() {
+  local code=$?
+  if [[ -f "$work/data/postmaster.pid" ]] && ! clean "$bin/pg_ctl" -D "$work/data" -w -t 10 -m fast stop >/dev/null; then
+    echo 'Could not stop the isolated postgres process; workspace retained.' >&2
+    exit 1
+  fi
+  if ((code != 0)); then echo "Local acceptance ($mode) failed (exit $code)" >&2; fi
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir -m 700 "$work/home" "$work/sock"
+clean "$bin/initdb" -D "$work/data" -U "$role" --auth=trust --no-locale --encoding=UTF8 >/dev/null
+clean "$bin/pg_ctl" -D "$work/data" -l "$work/pg.log" -w -t 20 \
+  -o "-c listen_addresses='' -c unix_socket_directories=$work/sock -c unix_socket_permissions=0700" start >/dev/null
+url() { printf 'postgresql://%s@localhost/%s?host=%s/sock' "$role" "$1" "$work"; }
+migrate() {
+  clean DATABASE_URL="$(url "$1")" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -25 "$work/migrate.log" >&2; exit 1; }
+}
+if [[ "$mode" == disposable ]]; then
+  dbs=(karixo_disposable karixo_payable_writes_suite karixo_terminal_shadow_suite karixo_payout_shadow_suite karixo_capture_shadow_suite karixo_chat_payment_suite karixo_dispute_finance_suite karixo_payable_baseline_suite karixo_booking_preview_suite)
+  clean PGHOST="$work/sock" node --input-type=module - "${dbs[@]}" <<'JS'
+import pg from 'pg';
+import { strict as assert } from 'node:assert';
+const db = new pg.Client({user:'karixo_test',database:'postgres'});
+await db.connect();
+try {
+  const {rows: [row]} = await db.query("SELECT current_user AS role, inet_server_addr() IS NULL AS unix, current_setting('listen_addresses') AS listen");
+  assert.deepEqual(row, {role:'karixo_test', unix:true, listen:''});
+  for (const name of process.argv.slice(2)) {
+    assert.match(name, /^karixo_[a-z_]+$/);
+    await db.query(`CREATE DATABASE ${name}`);
+  }
+} finally { await db.end(); }
+JS
+  for database in "${dbs[@]}"; do migrate "$database"; done
+  clean NODE_ENV=test KARIXO_DISPOSABLE_TEST_SOCKET="$work/sock" node --import tsx --test scripts/tests/*-disposable.test.ts
+  exit
+fi
+migrate postgres
+base() {
+  clean DATABASE_URL="$(url postgres)" DATABASE_SSL=false NEXT_TELEMETRY_DISABLED=1 \
+    NEXT_PUBLIC_SITE_URL=http://localhost:3100 NEXT_PUBLIC_API_URL=/api NEXT_PUBLIC_USE_MOCK_API=true \
+    OTP_PROVIDER=mock PAYMENT_GATEWAY=mock STORAGE_PROVIDER=mock BANK_PROVIDER=mock \
+    NOTIFICATION_CHANNELS=in_app RATE_LIMIT_BACKEND=postgres "$@"
+}
+base ALLOW_TEST_SEED=true node --import tsx src/db/seed-db.ts > "$work/seed.log" 2>&1 || { tail -25 "$work/seed.log" >&2; exit 1; }
+if [[ "$mode" == active || "$mode" == candidate ]]; then
+  if [[ "$mode" == candidate ]]; then
+    # Validate reviewed changes only in this disposable clone. Do not insert a
+    # migration tag for a file that is not in the release journal.
+    clean PGHOST="$work/sock" node --input-type=module <<'JS'
+import {readFileSync} from 'node:fs';
+import {strict as assert} from 'node:assert';
+import pg from 'pg';
+const db = new pg.Client({user:'karixo_qa',database:'postgres'});
+await db.connect();
+try {
+  const {rows: [row]} = await db.query("SELECT current_user AS role, inet_server_addr() IS NULL AS unix, current_setting('listen_addresses') AS listen");
+  assert.deepEqual(row, {role:'karixo_qa', unix:true, listen:''});
+  const candidates = ['0043_platform_schema_health', '0047_chat_history_indexes'];
+  for (let pass = 0; pass < 2; pass++) {
+    for (const tag of candidates) {
+      for (const sql of readFileSync(`drizzle/pending/${tag}.sql`, 'utf8').split('--> statement-breakpoint')) await db.query(sql);
+    }
+  }
+  const indexes = await db.query("SELECT indexrelid::regclass::text AS name FROM pg_index WHERE indrelid = 'public.messages'::regclass AND indisvalid AND indisready AND indexrelid::regclass::text IN ('idx_messages_thread_history','idx_messages_thread_unread')");
+  assert.equal(indexes.rowCount, 2);
+} finally { await db.end(); }
+JS
+    base node scripts/sync-rbac.mjs
+  fi
+  base NODE_ENV=test ALLOW_TEST_SEED=true node --import tsx src/tests/run-all.ts
+else
+  # By default require Playwright to start its own loopback-only server; refuse
+  # to attach to a running instance and never inherit E2E_BASE_URL or provider keys.
+  base node --input-type=module -e 'import { createServer } from "node:net"; const s = createServer(); s.on("error", () => { console.error("E2E port 3100 is occupied"); process.exitCode = 1; }); s.listen(3100, "127.0.0.1", () => s.close());'
+  hmac=$(clean node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')
+  base NODE_ENV=test OTP_HMAC_SECRET="$hmac" node --import tsx scripts/tests/prepare-local-browser-fixtures.ts "$work/sock" "$work/staff-totp"
+  base npm run build:e2e
+  base KARIXO_E2E_ISOLATED=1 KARIXO_E2E_TOTP_FILE="$work/staff-totp" OTP_HMAC_SECRET="$hmac" \
+    PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
+    PLAYWRIGHT_NO_VIDEO="${PLAYWRIGHT_NO_VIDEO:-}" PLAYWRIGHT_EXECUTABLE_PATH="${PLAYWRIGHT_EXECUTABLE_PATH:-}" \
+    npm run test:e2e -- --project="$project"
+fi

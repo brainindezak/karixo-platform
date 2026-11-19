@@ -7,6 +7,7 @@ import { storageService } from "@/services/storage/storage-service";
 import { isUuid } from "@/core/validation/identifiers";
 
 const SIGNED_TTL_SECONDS = 60;
+const PRIVATE_HEADERS = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
 
 export async function GET(
   req: NextRequest,
@@ -25,22 +26,22 @@ export async function GET(
 
   const { id } = await params;
   if (!isUuid(id)) {
-    return NextResponse.json({ error: "NOT_FOUND", message: "فایل یافت نشد" }, { status: 404 });
+    return NextResponse.json({ error: "NOT_FOUND", message: "فایل یافت نشد" }, { status: 404, headers: PRIVATE_HEADERS });
   }
 
-  const file = await authorizeStoredFile(id, {
-    id: auth.callerUser.user.id,
-    role: auth.callerUser.user.role,
-  });
+  const file = await authorizeStoredFile(id, auth.callerUser.user);
   if (!file) {
     return NextResponse.json(
       { error: "FORBIDDEN", message: "دسترسی به این فایل مجاز نیست" },
-      { status: 403 }
+      { status: 403, headers: PRIVATE_HEADERS }
     );
   }
 
   const signed = await storageService.getSignedUrl(file.objectKey, SIGNED_TTL_SECONDS, file.bucket);
-  const url = signed ?? `/api/files/${file.id}`;
+  if (!signed || (signed.startsWith("/mock-storage/") && file.folder.toLowerCase() === "chat")) {
+    return NextResponse.json({ error: "FILE_UNAVAILABLE" }, { status: 503, headers: PRIVATE_HEADERS });
+  }
+  const url = signed;
 
   const wantsJson =
     req.nextUrl.searchParams.get("format") === "json" ||
@@ -56,11 +57,11 @@ export async function GET(
         url,
         expiresIn: SIGNED_TTL_SECONDS,
       },
-    });
+    }, { headers: PRIVATE_HEADERS });
   }
 
   if (signed && !signed.startsWith("/mock-storage/")) {
-    return NextResponse.redirect(signed, 302);
+    return NextResponse.redirect(signed, { status: 302, headers: PRIVATE_HEADERS });
   }
 
   return NextResponse.json({
@@ -72,5 +73,5 @@ export async function GET(
       url,
       expiresIn: SIGNED_TTL_SECONDS,
     },
-  });
+  }, { headers: PRIVATE_HEADERS });
 }

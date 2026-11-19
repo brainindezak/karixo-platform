@@ -1,12 +1,15 @@
 {
   "name": "karixo-platform",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/tests/run-all.ts",
+    "test": "node --env-file-if-exists=.env.local --import tsx src/tests/run-all.ts",
     "smoke:specialist": "node --env-file=.env.local scripts/smoke-specialist.mjs",
     "seed": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/db/seed-db.ts",
     "seo:report": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/services/seo/generateOpportunityReport.ts",
@@ -16,6 +19,10 @@
     "test:e2e:report": "playwright show-report",
     "typecheck": "tsc --noEmit",
     "migrate": "node scripts/migrate.mjs",
+    "migrate:gerdoo:check": "node scripts/migrate.mjs --gerdoo-check",
+    "migrate:gerdoo": "node scripts/migrate.mjs --gerdoo-apply",
+    "check:auth:gerdoo": "node scripts/check-managed-auth.mjs",
+    "maintenance": "tsx scripts/run-maintenance.ts",
     "migrate:kiv": "node node_modules/tsx/dist/cli.mjs scripts/migrate-kiv.ts",
     "sync:workflow": "node --env-file=.env.local scripts/sync-service-workflow.mjs",
     "sync:rbac": "node scripts/sync-rbac.mjs",

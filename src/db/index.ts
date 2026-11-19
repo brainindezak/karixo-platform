@@ -1,3 +1,4 @@
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool, type PoolConfig } from "pg";
 
@@ -64,6 +65,8 @@ export const pool =
     // pooler (port 6543, transaction mode) also works best with bounded pools.
     max: 10,
     idleTimeoutMillis: 30_000,
+    // Standalone suites should exit after work completes, not wait on idle DB sockets.
+    allowExitOnIdle: process.env.NODE_ENV === "test",
     connectionTimeoutMillis: 10_000,
     // A query with no timeout holds its connection until the client gives up.
     // With max: 10 that is all it takes to starve the whole application:
@@ -81,13 +84,10 @@ if (process.env.NODE_ENV !== "production") {
   globalForDb.__arenaNextJsPostgresqlPool = pool;
 }
 
-// Fail fast with a clear, actionable error instead of letting the first query
-// surface an opaque connection error deep inside a request handler.
+// Idle clients may emit errors after a disconnect. Keep the process alive and
+// log only a bounded driver code, never an error message or connection details.
 pool.on("error", (err) => {
-  console.error(
-    "[db] PostgreSQL pool error:",
-    err instanceof Error ? `${err.name}: ${err.message}` : err
-  );
+  console.error("[db] PostgreSQL pool error", { code: safeServiceErrorCode(err) });
 });
 
 export const db = drizzle(pool);

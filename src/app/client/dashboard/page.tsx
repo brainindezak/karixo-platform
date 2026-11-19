@@ -40,7 +40,7 @@ export default function ClientDashboard() {
   // requests / chat pages, so navigating between them never refetches.
   const requestsQuery = useRequestsQuery(role);
   const specialistsQuery = useTopSpecialistsQuery();
-  const conversationsQuery = useConversationsQuery();
+  const conversationsQuery = useConversationsQuery(session.user?.id ?? null);
 
   const requests = requestsQuery.data ?? [];
   const specialists = specialistsQuery.data ?? [];

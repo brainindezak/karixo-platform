@@ -1,7 +1,8 @@
 import { randomBytes } from "crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { storedFiles } from "@/db/schema";
+import { specialistProfiles, storedFiles, verificationDocuments } from "@/db/schema";
+import { resolvePermissionsForUser } from "./authorization";
 import { isStaffRole } from "@/core/security/accountStatus";
 import { bucketForFolder, type StorageBucket } from "@/services/storage/storage-provider";
 
@@ -13,7 +14,8 @@ export const PRIVATE_FOLDERS = new Set([
 ]);
 
 export function isPrivateFolder(folder: string): boolean {
-  return PRIVATE_FOLDERS.has(folder.trim().toLowerCase());
+  const normalized = folder.trim().toLowerCase();
+  return normalized === "chat" || PRIVATE_FOLDERS.has(normalized);
 }
 
 export function randomObjectKey(folder: string, ext: string): string {
@@ -52,17 +54,30 @@ export async function recordStoredFile(input: {
 
 export async function authorizeStoredFile(
   fileId: string,
-  caller: { id: string; role: string }
+  caller: { id: string; role: string; mustChangePassword?: boolean }
 ): Promise<typeof storedFiles.$inferSelect | null> {
   const [file] = await db.select().from(storedFiles).where(eq(storedFiles.id, fileId)).limit(1);
   if (!file) return null;
-  if (file.visibility === "public") return file;
+  const folder = file.folder.toLowerCase();
+  if (file.visibility === "public") return isPrivateFolder(folder) ? null : file;
+  if (file.visibility !== "private" || file.bucket !== "documents") return null;
   if (file.ownerUserId === caller.id) return file;
-  if (isStaffRole(caller.role)) return file;
-  return null;
+  if (!PRIVATE_FOLDERS.has(folder) || !isStaffRole(caller.role) || caller.mustChangePassword) return null;
+  const permissions = await resolvePermissionsForUser(caller);
+  if (!permissions.includes("*") && !permissions.includes("admin.specialists.verify")) return null;
+  // Staff may access a submitted document, not unrelated/unsubmitted uploads.
+  const [submission] = await db.select({ id: verificationDocuments.id }).from(verificationDocuments)
+    .innerJoin(specialistProfiles, eq(verificationDocuments.specialistId, specialistProfiles.id))
+    .where(and(eq(verificationDocuments.fileUrl, accessUrlForFile(file.id)), eq(specialistProfiles.userId, file.ownerUserId)))
+    .limit(1);
+  return submission ? file : null;
 }
 
 const FILE_ACCESS_PATH = /^\/api\/files\/([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
+
+export function storedFileIdFromAccessPath(value: unknown): string | null {
+  return typeof value === "string" ? FILE_ACCESS_PATH.exec(value)?.[1] ?? null : null;
+}
 
 /**
  * KYC / verification documents may only reference a private object the
@@ -73,12 +88,12 @@ export async function resolveOwnedPrivateDocumentUrl(
   fileUrl: string,
   ownerUserId: string
 ): Promise<string | null> {
-  const match = FILE_ACCESS_PATH.exec(fileUrl.trim());
-  if (!match) return null;
-  const [file] = await db.select().from(storedFiles).where(eq(storedFiles.id, match[1])).limit(1);
+  const id = storedFileIdFromAccessPath(fileUrl.trim());
+  if (!id) return null;
+  const [file] = await db.select().from(storedFiles).where(eq(storedFiles.id, id)).limit(1);
   if (!file) return null;
   if (file.ownerUserId !== ownerUserId) return null;
-  if (file.visibility !== "private" && !isPrivateFolder(file.folder)) return null;
+  if (file.visibility !== "private" || !PRIVATE_FOLDERS.has(file.folder.toLowerCase()) || file.bucket !== "documents") return null;
   return accessUrlForFile(file.id);
 }
 

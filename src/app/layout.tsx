@@ -200,12 +200,14 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         {/* In-flow at the very top so `position: sticky` works and the banner
             pushes content down instead of covering it. */}
         <PWAInstallPrompt />
-        <Providers>{children}</Providers>
+        <Providers>
+          {children}
+          <BottomNav />
+        </Providers>
         <KarixoAssistantWidget />
         <ToastContainer />
         <CommandPalette />
         <PremiumCursor />
-        <BottomNav />
         <CookieConsent />
       </body>
     </html>

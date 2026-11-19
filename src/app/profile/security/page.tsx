@@ -206,7 +206,6 @@ export default function SecurityPage() {
       }
       const response = await startRegistration({
         optionsJSON: begin.options as Parameters<typeof startRegistration>[0]["optionsJSON"],
-        useAutoRegister: true,
       });
       const fin = await authService.finishWebAuthnRegistration(response, user.phone);
       if (fin.success) {

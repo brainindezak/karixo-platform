@@ -33,3 +33,11 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS "idx_agent_audit_status"
 --> statement-breakpoint
 CREATE INDEX CONCURRENTLY IF NOT EXISTS "idx_agent_audit_created_at"
   ON "agent_audit_logs" ("created_at");
+--> statement-breakpoint
+
+-- The active-rows-only indexes cannot support parent-side FK checks for
+-- archived bookings or expired slot reservations. Keep the partial indexes
+-- for booking logic, but add complete indexes for the two foreign keys.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "idx_bookings_user_id" ON "bookings" ("user_id");
+--> statement-breakpoint
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "idx_slot_reservations_specialist_id" ON "slot_reservations" ("specialist_id");

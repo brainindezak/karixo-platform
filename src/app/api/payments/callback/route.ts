@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
   const callbackPaymentId = req.nextUrl.searchParams.get("paymentId");
   if (
     !payment ||
-    (payment.provider && payment.provider !== provider && payment.provider !== "gateway") ||
+    payment.provider !== provider ||
     (callbackPaymentId && payment.id !== callbackPaymentId)
   ) {
     return NextResponse.json({ error: "PAYMENT_NOT_FOUND" }, { status: 404 });
@@ -62,8 +62,7 @@ export async function GET(req: NextRequest) {
     },
     payment.id,
     parsed.gatewayRef,
-    { paidAmount: parsed.paidAmount, currency: payment.currency },
-    provider
+    { provider, currency: payment.currency }
   );
 
   return NextResponse.redirect(

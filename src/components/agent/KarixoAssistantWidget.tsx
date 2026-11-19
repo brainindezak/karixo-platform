@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Bot,
@@ -37,6 +38,13 @@ const DEFAULT_CHIPS = [
 ];
 
 export function KarixoAssistantWidget() {
+  const path = usePathname();
+  // Full-screen private chat owns its composer and support entry point.
+  if (path === "/chat" || path.startsWith("/chat/")) return null;
+  return <AssistantLauncher />;
+}
+
+function AssistantLauncher() {
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([

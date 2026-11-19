@@ -23,7 +23,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { users, specialistProfiles, provinces, cities } from "@/db/schema";
+import { users, specialistProfiles, specialistServices, provinces, cities } from "@/db/schema";
 import { PROVINCES } from "@/db/geography";
 import { buildSpecialistSeedRows } from "@/db/specialist-seed-data";
 import {
@@ -339,6 +339,10 @@ async function main() {
     check("search API respects the limit param", (apiLimitBody?.data?.results ?? []).length <= 1, apiLimitBody?.data?.results?.length);
 
     // ── 7. Agent matchmaker regression (still DB-backed) ───────────────────
+    // Intent filters by an active service link, not merely text in the bio.
+    const unlinked = await karixoAgent.parseAndSearch(zwj);
+    check("agent does not infer category membership from a bio", !unlinked.specialists.some((s) => s.id === freshId));
+    await db.insert(specialistServices).values({ specialistId: freshId, serviceId: "svc_ac_repair", isActive: true });
     const agentRes = await karixoAgent.parseAndSearch(zwj);
     check(
       "agent parseAndSearch returns DB specialists after registry removal",

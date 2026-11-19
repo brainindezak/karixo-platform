@@ -1,5 +1,5 @@
 // ─── KARIXO AUTH SERVICE ──────────────────────────────────────────────────
-import { apiService } from "./apiService";
+import { apiService, type ApiResponse } from "./apiService";
 import { loggerService } from "./loggerService";
 import type { AuthEntryKey } from "@/core/auth/entries";
 
@@ -32,6 +32,17 @@ export interface AuthState {
 }
 
 type AuthCallback = (state: AuthState) => void;
+
+// apiService preserves the raw JSON body. These security routes explicitly
+// return { success, data }; unwrap only here so flat auth endpoints are unchanged.
+interface SecurityEnvelope<T> {
+  success: boolean;
+  data: T;
+}
+
+function securityPayload<T>(res: ApiResponse<SecurityEnvelope<T>>): T | undefined {
+  return res.success && res.data?.success === true ? res.data.data : undefined;
+}
 
 class AuthService {
   private state: AuthState = {
@@ -188,20 +199,22 @@ class AuthService {
 
   /** How many usable recovery codes remain (never the codes themselves). */
   async getRecoveryCodesStatus(): Promise<{ success: boolean; activeCount?: number; error?: string }> {
-    const res = await apiService.get<{ activeCount: number }>("/auth/recovery/generate");
+    const res = await apiService.get<SecurityEnvelope<{ activeCount: number }>>("/auth/recovery/generate");
+    const data = securityPayload(res);
     return {
       success: res.success,
-      activeCount: res.data?.activeCount,
+      activeCount: data?.activeCount,
       error: res.error,
     };
   }
 
   /** Generates a fresh set of single-use codes — shown ONCE. */
   async generateRecoveryCodes(): Promise<{ success: boolean; codes?: string[]; message?: string }> {
-    const res = await apiService.post<{ codes: string[] }>("/auth/recovery/generate");
+    const res = await apiService.post<SecurityEnvelope<{ codes: string[] }>>("/auth/recovery/generate");
+    const data = securityPayload(res);
     return {
       success: res.success,
-      codes: res.data?.codes,
+      codes: data?.codes,
       message: res.message || res.error,
     };
   }
@@ -212,21 +225,22 @@ class AuthService {
     code: string,
     totp?: string
   ): Promise<{ success: boolean; message: string; user?: User }> {
-    const res = await apiService.post<{ user: User }>("/auth/recovery/verify", {
+    const res = await apiService.post<SecurityEnvelope<{ user: User }>>("/auth/recovery/verify", {
       phone,
       code,
       ...(totp ? { totp } : {}),
     });
-    if (res.success && res.data) {
-      this.state.user = res.data.user;
+    const data = securityPayload(res);
+    if (data?.user) {
+      this.state.user = data.user;
       this.state.isAuthenticated = true;
       this.notify();
-      loggerService.info("User authenticated via recovery code", { userId: res.data.user.id });
+      loggerService.info("User authenticated via recovery code", { userId: data.user.id });
     }
     return {
       success: res.success,
       message: res.message || (res.success ? "ورود موفقیت‌آمیز بود" : res.error || "کد نامعتبر است"),
-      user: res.data?.user,
+      user: data?.user,
     };
   }
 
@@ -234,13 +248,14 @@ class AuthService {
   async enrollTotp(
     label?: string
   ): Promise<{ success: boolean; secret?: string; otpauthUrl?: string; message?: string }> {
-    const res = await apiService.post<{ secret: string; otpauthUrl: string }>("/auth/totp/enroll", {
+    const res = await apiService.post<SecurityEnvelope<{ secret: string; otpauthUrl: string }>>("/auth/totp/enroll", {
       ...(label ? { label } : {}),
     });
+    const data = securityPayload(res);
     return {
       success: res.success,
-      secret: res.data?.secret,
-      otpauthUrl: res.data?.otpauthUrl,
+      secret: data?.secret,
+      otpauthUrl: data?.otpauthUrl,
       message: res.message || res.error,
     };
   }
@@ -253,8 +268,9 @@ class AuthService {
 
   /** Lists the current user's sessions (all devices). */
   async listSessions(): Promise<{ success: boolean; sessions?: SessionDevice[]; error?: string }> {
-    const res = await apiService.get<SessionDevice[]>("/auth/sessions");
-    return { success: res.success, sessions: res.data, error: res.error };
+    const res = await apiService.get<SecurityEnvelope<SessionDevice[]>>("/auth/sessions");
+    const data = securityPayload(res);
+    return { success: res.success, sessions: Array.isArray(data) ? data : undefined, error: res.error };
   }
 
   /** Revokes ANOTHER of the user's sessions (current cannot self-revoke here). */
@@ -269,13 +285,14 @@ class AuthService {
   async beginWebAuthnRegistration(
     name?: string
   ): Promise<{ success: boolean; options?: unknown; rpID?: string; message?: string }> {
-    const res = await apiService.post<{ options: unknown; rpID: string }>("/auth/webauthn/register/options", {
+    const res = await apiService.post<SecurityEnvelope<{ options: unknown; rpID: string }>>("/auth/webauthn/register/options", {
       ...(name ? { name } : {}),
     });
+    const data = securityPayload(res);
     return {
       success: res.success,
-      options: res.data?.options,
-      rpID: res.data?.rpID,
+      options: data?.options,
+      rpID: data?.rpID,
       message: res.message || res.error,
     };
   }
@@ -285,11 +302,12 @@ class AuthService {
     response: unknown,
     name?: string
   ): Promise<{ success: boolean; credentialId?: string; message?: string }> {
-    const res = await apiService.post<{ credentialId: string }>("/auth/webauthn/register/verify", {
+    const res = await apiService.post<SecurityEnvelope<{ credentialId: string }>>("/auth/webauthn/register/verify", {
       response,
       ...(name ? { name } : {}),
     });
-    return { success: res.success, credentialId: res.data?.credentialId, message: res.message || res.error };
+    const data = securityPayload(res);
+    return { success: res.success, credentialId: data?.credentialId, message: res.message || res.error };
   }
 
   /**
@@ -302,16 +320,17 @@ class AuthService {
     next?: string | null,
     entry: AuthEntryKey = "admin"
   ): Promise<{ success: boolean; options?: unknown; rpID?: string; message?: string; loginPath?: string }> {
-    const res = await apiService.post<{ options: unknown; rpID: string }>("/auth/webauthn/login/options", {
+    const res = await apiService.post<SecurityEnvelope<{ options: unknown; rpID: string; loginPath?: string }>>("/auth/webauthn/login/options", {
       entry,
       ...(next ? { next } : {}),
     });
+    const data = securityPayload(res);
     return {
       success: res.success,
-      options: res.data?.options,
-      rpID: res.data?.rpID,
+      options: data?.options,
+      rpID: data?.rpID,
       message: res.message || res.error,
-      loginPath: (res.data as { loginPath?: string } | undefined)?.loginPath,
+      loginPath: data?.loginPath,
     };
   }
 
@@ -321,22 +340,23 @@ class AuthService {
     next?: string | null,
     entry: AuthEntryKey = "admin"
   ): Promise<{ success: boolean; user?: User; redirectPath?: string; message?: string; loginPath?: string }> {
-    const res = await apiService.post<{ user: User; redirectPath: string }>("/auth/webauthn/login/verify", {
+    const res = await apiService.post<SecurityEnvelope<{ user: User; redirectPath: string; loginPath?: string }>>("/auth/webauthn/login/verify", {
       response,
       entry,
       ...(next ? { next } : {}),
     });
-    if (res.success && res.data) {
-      this.state.user = res.data.user;
+    const data = securityPayload(res);
+    if (data?.user) {
+      this.state.user = data.user;
       this.state.isAuthenticated = true;
       this.notify();
-      loggerService.info("User authenticated via passkey", { userId: res.data.user.id });
+      loggerService.info("User authenticated via passkey", { userId: data.user.id });
     }
     return {
       success: res.success,
-      user: res.data?.user,
-      redirectPath: res.data?.redirectPath,
-      loginPath: (res.data as { loginPath?: string } | undefined)?.loginPath,
+      user: data?.user,
+      redirectPath: data?.redirectPath,
+      loginPath: data?.loginPath,
       message: res.message || (res.success ? "ورود با کلید عبور موفقیت‌آمیز بود" : res.error || "ورود با کلید عبور ناموفق بود"),
     };
   }
@@ -345,12 +365,13 @@ class AuthService {
 
   /** Server-side step-up freshness status (UX hint only; writes re-check DB). */
   async getStepUpStatus(): Promise<{ success: boolean; fresh?: boolean; method?: string; expiresAt?: string | null; message?: string }> {
-    const res = await apiService.get<{ fresh: boolean; method: string | null; expiresAt: string | null }>("/auth/stepup/status");
+    const res = await apiService.get<SecurityEnvelope<{ fresh: boolean; method: string | null; expiresAt: string | null }>>("/auth/stepup/status");
+    const data = securityPayload(res);
     return {
       success: res.success,
-      fresh: res.data?.fresh,
-      method: res.data?.method ?? undefined,
-      expiresAt: res.data?.expiresAt,
+      fresh: data?.fresh,
+      method: data?.method ?? undefined,
+      expiresAt: data?.expiresAt,
       message: res.message || res.error,
     };
   }
@@ -363,8 +384,9 @@ class AuthService {
 
   /** Starts a passkey step-up ceremony for admin/super_admin. */
   async beginStepUpWebAuthn(): Promise<{ success: boolean; options?: unknown; rpID?: string; message?: string }> {
-    const res = await apiService.post<{ options: unknown; rpID: string }>("/auth/stepup/webauthn/options", {});
-    return { success: res.success, options: res.data?.options, rpID: res.data?.rpID, message: res.message || res.error };
+    const res = await apiService.post<SecurityEnvelope<{ options: unknown; rpID: string }>>("/auth/stepup/webauthn/options", {});
+    const data = securityPayload(res);
+    return { success: res.success, options: data?.options, rpID: data?.rpID, message: res.message || res.error };
   }
 
   /** Completes a passkey step-up ceremony. */
@@ -375,8 +397,9 @@ class AuthService {
 
   /** Lists the caller's passkeys (metadata only). */
   async listWebAuthnCredentials(): Promise<{ success: boolean; credentials?: WebAuthnCredentialMeta[]; message?: string }> {
-    const res = await apiService.get<{ credentials: WebAuthnCredentialMeta[] }>("/auth/webauthn/credentials");
-    return { success: res.success, credentials: res.data?.credentials, message: res.message || res.error };
+    const res = await apiService.get<SecurityEnvelope<{ credentials: WebAuthnCredentialMeta[] }>>("/auth/webauthn/credentials");
+    const data = securityPayload(res);
+    return { success: res.success, credentials: data?.credentials, message: res.message || res.error };
   }
 
   /** Revokes a passkey (soft delete — audit stays intact). */

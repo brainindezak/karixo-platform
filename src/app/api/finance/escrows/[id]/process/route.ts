@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { escrows, requests, specialistProfiles, users, transactions, disputes } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
@@ -9,6 +9,9 @@ import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
 import { writeFinancialAudit } from "@/services/finance/ledger-service";
 import { toMinorAllowZero } from "@/core/finance/money";
+import { readEscrowCapturedPayable } from "@/services/finance/escrow-capture-binding";
+import { captureShadowEnabled } from "@/services/finance/capture-shadow-journal";
+import { postShadowOutcome } from "@/services/finance/terminal-shadow-journal";
 import { isUuid } from "@/core/validation/identifiers";
 
 // ─── ESCROW SETTLEMENT PROCESSING (STAFF) ──────────────────────────────────
@@ -51,20 +54,7 @@ export async function POST(
       if (!escrow) return { kind: "not_found" as const };
 
       if (action === "approve" && escrow.status === "settled") {
-        const [settledProfile] = await tx
-          .select({ userId: specialistProfiles.userId })
-          .from(specialistProfiles)
-          .where(eq(specialistProfiles.id, escrow.specialistId))
-          .limit(1);
-        if (!settledProfile) return { kind: "specialist_not_found" as const };
-        return {
-          kind: "ok" as const,
-          action,
-          amount: Number(escrow.settlementAmount),
-          specialistUserId: settledProfile.userId,
-          requestId: escrow.requestId,
-          ledgerId: null,
-        };
+        return { kind: "already_settled" as const, releasedAt: escrow.releasedAt };
       }
 
       if (escrow.status !== "release_requested" && escrow.status !== "service_completed") {
@@ -89,24 +79,16 @@ export async function POST(
       const now = new Date();
       const settlementAmount = Number(escrow.settlementAmount);
 
+      // Match the database's one-nonclosed-case constraint, including legacy
+      // verdict statuses that are not payment or release evidence.
+      const [openDispute] = await tx.select({ id: disputes.id }).from(disputes)
+        .where(and(eq(disputes.requestId, escrow.requestId), ne(disputes.status, "closed"))).limit(1);
+      if (openDispute) return { kind: "disputed" as const };
+
       if (action === "approve") {
-        const [openDispute] = await tx
-          .select({ id: disputes.id })
-          .from(disputes)
-          .where(
-            and(
-              eq(disputes.requestId, escrow.requestId),
-              inArray(disputes.status, [
-                "opened",
-                "under_review",
-                "waiting_evidence",
-                "evidence_requested",
-                "decision_pending",
-              ])
-            )
-          )
-          .limit(1);
-        if (openDispute) return { kind: "disputed" as const };
+        // Escrow → available balance (paired with a ledger row).
+        const capture = await readEscrowCapturedPayable(tx, escrow, { allowedPaymentStates: ["paid", "held_in_escrow"] });
+        if (!capture || !(await walletService.release(capture, tx))) return { kind: "payable_unavailable" as const };
 
         await tx
           .update(escrows)
@@ -117,14 +99,6 @@ export async function POST(
           .update(requests)
           .set({ status: "settled", updatedAt: now })
           .where(eq(requests.id, escrow.requestId));
-
-        // Escrow → available balance (paired with a ledger row).
-        const released = await walletService.release(
-          profile.userId,
-          settlementAmount,
-          tx as never
-        );
-        if (!released) return { kind: "wallet_error" as const };
 
         const [ledger] = await tx
           .insert(transactions)
@@ -146,6 +120,10 @@ export async function POST(
             description: "تسویه پروژه طبق سیاست قرارداد",
           })
           .returning();
+
+        if (captureShadowEnabled("mock")) {
+          await postShadowOutcome(tx, escrow.id, { kind: "payable_release", id: ledger.id });
+        }
 
         return {
           kind: "ok" as const,
@@ -195,16 +173,17 @@ export async function POST(
           { error: "DISPUTE_HOLD", message: "تا تعیین تکلیف اختلاف، تسویه متوقف است" },
           { status: 409 }
         );
+      case "payable_unavailable":
+        return NextResponse.json({ error: "PAYABLE_REVIEW_REQUIRED", message: "سهم همین پرداخت برای آزادسازی قابل احراز نیست؛ بررسی مالی لازم است" }, { status: 409 });
       case "state_conflict":
         return NextResponse.json(
           { error: "STATE_CONFLICT", message: "وضعیت پرداخت محافظت‌شده اجازه پردازش را نمی‌دهد" },
           { status: 409 }
         );
-      case "wallet_error":
-        return NextResponse.json(
-          { error: "WALLET_ERROR", message: "خطا در ثبت تسویه" },
-          { status: 500 }
-        );
+      case "already_settled":
+        return NextResponse.json({ success: true, data: {
+          escrowId: id, status: "settled", releasedAt: result.releasedAt?.toISOString() ?? null, ledgerId: null,
+        } });
       case "ok": {
         const [specialist] = await db
           .select({ firstName: users.firstName, lastName: users.lastName })

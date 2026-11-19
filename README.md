@@ -139,3 +139,7 @@ Copy `.env.example` to `.env` and configure:
 - Dynamic sitemap.xml.
 - robots.txt with proper allow/disallow.
 - Service pages: `/services/{category-slug}` for SEO.
+
+## Gerdoo Cloud (SSR)
+
+[راهنمای استقرار Karixo روی گردو](docs/gerdoo-deployment-fa.md) شامل تنظیم GitHub، Build/Start، migration کنترل‌شده، متغیرهای محیطی و مراحل cutover است. پیکربندی Netlify همچنان در [netlify.toml](netlify.toml) نگه داشته می‌شود.

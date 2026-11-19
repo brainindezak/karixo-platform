@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
   }
 
   const [payment] = await db.select().from(payments).where(eq(payments.gatewayRef, parsed.gatewayRef)).limit(1);
-  if (!payment || (requestedProvider && payment.provider && payment.provider !== requestedProvider && payment.provider !== "gateway")) {
+  if (!payment || (requestedProvider && payment.provider !== requestedProvider)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پرداخت متناظر یافت نشد" }, { status: 404 });
   }
 
@@ -112,7 +112,7 @@ export async function POST(req: NextRequest) {
     payment.id,
     parsed.gatewayRef,
     {
-      paidAmount: parsed.paidAmount,
+      provider: requestedProvider,
       currency: PLATFORM_CURRENCY,
     }
   );

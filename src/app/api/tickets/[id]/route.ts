@@ -4,7 +4,7 @@ import { getTicketDetail, addTicketMessage } from "@/services/tickets/ticket-ser
 import { isUuid } from "@/core/validation/identifiers";
 
 // ─── TICKET DETAIL + CUSTOMER REPLIES ──────────────────────────────────────
-// GET  /api/tickets/[id]  → ticket + thread (owner or staff)
+// GET  /api/tickets/[id]  → ticket + public thread (owner only)
 // POST /api/tickets/[id]  → add a customer reply
 //
 // Staff-facing mutations live under `/api/staff/tickets/*` (they need the
@@ -24,6 +24,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
   try {
     const result = await getTicketDetail({
+      customerOnly: true,
       ticketId: id,
       viewer: { id: auth.callerUser.user.id, role: String(auth.callerUser.user.role) },
     });
@@ -74,22 +75,23 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   try {
+    if (typeof body.content !== "string" || (Array.isArray(body.attachments) && body.attachments.length)) {
+      return NextResponse.json({ error: "INVALID_MESSAGE", message: "در این مسیر فقط پاسخ متنی پذیرفته می‌شود" }, { status: 400 });
+    }
     const result = await addTicketMessage({
+      customerOnly: true,
       ticketId: id,
       author: { id: auth.callerUser.user.id, role: String(auth.callerUser.user.role) },
-      content: String(body.content ?? ""),
+      content: body.content,
       // Only the staff route may set `internal`; a customer can never write a
       // note that would be hidden from themselves.
       internal: false,
-      attachments: Array.isArray(body.attachments)
-        ? body.attachments.map((a) => String(a))
-        : [],
     });
 
     if (!result.ok) {
       return NextResponse.json(
         {
-          error: result.status === 404 ? "NOT_FOUND" : result.status === 403 ? "FORBIDDEN" : "INVALID_MESSAGE",
+          error: result.status === 404 ? "NOT_FOUND" : result.status === 403 ? "FORBIDDEN" : result.status === 409 ? "TICKET_CLOSED" : "INVALID_MESSAGE",
           message: result.message,
         },
         { status: result.status }

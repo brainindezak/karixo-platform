@@ -80,7 +80,7 @@ export function TicketCategoryField({ value, onChange, error }: CategoryFieldPro
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex items-center justify-between gap-2">
-                  <span className={`text-xs font-bold ${checked ? "text-accent" : "text-text"}`}>
+                  <span className={`text-xs font-bold text-text`}>
                     {category.label}
                   </span>
                   {checked && <Check size={14} className="shrink-0 text-accent" aria-hidden="true" />}
@@ -143,7 +143,7 @@ export function TicketPriorityField({ value, fallback, maxPriority, onChange }: 
               key={priority.id}
               className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs transition-all ${
                 checked
-                  ? "border-accent bg-accent/10 font-bold text-accent"
+                  ? "border-accent bg-accent/10 font-bold text-text"
                   : "border-border bg-surface text-text-secondary hover:border-border-light hover:text-text"
               }`}
             >

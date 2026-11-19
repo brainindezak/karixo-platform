@@ -1,6 +1,8 @@
 import { Pool } from "pg";
+import { readFile } from "node:fs/promises";
+import { generate } from "otplib";
 import type { APIRequestContext } from "@playwright/test";
-import { TEST_USERS } from "./dev-login";
+import { E2E_BASE_URL, TEST_USERS } from "./dev-login";
 
 // ─── KARIXO E2E SEED HELPERS (P4) ───────────────────────────────────────────
 // Idempotent fixtures: every flow creates its OWN unique request (timestamp
@@ -11,7 +13,7 @@ import { TEST_USERS } from "./dev-login";
 
 const DB_URL =
   process.env.DATABASE_URL || "postgresql://postgres:postgres@127.0.0.1:5432/karixo_test";
-const pool = new Pool({ connectionString: DB_URL, max: 5 });
+let pool: Pool | undefined;
 
 // ─── DB helpers (financial assertions run against the REAL ledger model) ────
 
@@ -19,6 +21,7 @@ export async function dbQuery<T extends Record<string, unknown>>(
   text: string,
   params: unknown[] = []
 ): Promise<T[]> {
+  pool ??= new Pool({ connectionString: DB_URL, max: 5, allowExitOnIdle: true });
   const res = await pool.query<T>(text, params);
   return res.rows;
 }
@@ -68,7 +71,7 @@ export async function getEscrowByRequest(requestId: string): Promise<EscrowDbRow
 
 export async function getLedgerForPayment(paymentId: string): Promise<LedgerDbRow[]> {
   return dbQuery<LedgerDbRow>(
-    `SELECT entry_type, direction, amount_minor, account FROM ledger_entries
+    `SELECT entry_type, direction, amount_minor::text AS amount_minor, account FROM ledger_entries
      WHERE payment_id = $1 ORDER BY id`,
     [paymentId]
   );
@@ -76,7 +79,7 @@ export async function getLedgerForPayment(paymentId: string): Promise<LedgerDbRo
 
 export async function getSpecialistLedger(userId: string): Promise<LedgerDbRow[]> {
   return dbQuery<LedgerDbRow>(
-    `SELECT entry_type, direction, amount_minor, account FROM ledger_entries
+    `SELECT entry_type, direction, amount_minor::text AS amount_minor, account FROM ledger_entries
      WHERE actor_id = $1 ORDER BY id`,
     [userId]
   );
@@ -128,7 +131,8 @@ async function postOk(
  */
 export async function seedMarketplaceFlow(
   client: APIRequestContext,
-  specialist: APIRequestContext
+  specialist: APIRequestContext,
+  { confirm = true }: { confirm?: boolean } = {}
 ): Promise<FlowResult> {
   const stamp = Date.now();
   const title = `تست خودکار کولر گازی ${stamp}`;
@@ -175,17 +179,12 @@ export async function seedMarketplaceFlow(
   const paymentId = transaction.id;
   const gatewayRef = transaction.gatewayRef;
 
-  await postOk(
-    client,
-    "/api/payments/verify",
-    { transactionId: paymentId, gatewayRef },
-    "verify payment (mock)"
-  );
-
+  if (confirm) {
+    await postOk(client, "/api/payments/verify", { transactionId: paymentId, gatewayRef }, "verify payment (mock)");
+  }
   const escrow = await getEscrowByRequest(requestId);
-  if (!escrow) throw new Error(`escrow not found for request ${requestId}`);
-
-  return { requestId, offerId, paymentId, gatewayRef, escrowId: escrow.id };
+  if (confirm && !escrow) throw new Error("escrow not found after payment confirmation");
+  return { requestId, offerId, paymentId, gatewayRef, escrowId: escrow?.id ?? "" };
 }
 
 /** Request workflow: specialist starts+completes, client confirms, specialist requests settlement. */
@@ -220,6 +219,18 @@ export async function completeAndRequestSettlement(
   );
 }
 
+/** The real TOTP endpoint establishes step-up for this isolated staff fixture. */
+export async function stepUpAsStaff(admin: APIRequestContext): Promise<void> {
+  const file = process.env.KARIXO_E2E_TOTP_FILE;
+  if (!file || !/^\/tmp\/karixo-qa\.[A-Za-z0-9]{8}\/staff-totp$/.test(file) || E2E_BASE_URL !== "http://localhost:3100") {
+    throw new Error("Use run-local-acceptance.sh to create a disposable staff TOTP fixture");
+  }
+  const response = await admin.post("/api/auth/stepup/totp/verify", {
+    data: { token: await generate({ secret: await readFile(file, "utf8") }) },
+  });
+  if (!response.ok()) throw new Error(`Staff step-up was denied (${response.status()})`);
+}
+
 /** Staff approves the escrow settlement (the ONLY authorized money-release path). */
 export async function settleAsStaff(admin: APIRequestContext, escrowId: string): Promise<Record<string, unknown>> {
   return postOk(
@@ -242,5 +253,7 @@ export async function seedOpenDispute(requestId: string): Promise<string> {
 }
 
 export async function closePool(): Promise<void> {
-  await pool.end();
+  const previous = pool;
+  pool = undefined;
+  await previous?.end();
 }

@@ -6,7 +6,7 @@
 // tested in src/tests/realtime.test.ts.
 
 /** Event types components subscribe to through wsService. */
-export type RealtimeEventType = "message:new" | "notification:new";
+export type RealtimeEventType = "message:new" | "message:read" | "notification:new";
 
 export interface RealtimeEvent {
   type: RealtimeEventType;
@@ -40,20 +40,21 @@ export interface PostgresChangePayload {
 
 /**
  * Map a raw Postgres Changes payload to a RealtimeEvent, or null when it is
- * not something components listen for (wrong table, non-INSERT, malformed).
- * Only INSERTs are mapped: the app pushes new rows; updates/deletes are
- * always re-read from REST by the components.
+ * not something components listen for. Read updates are invalidation-only.
  */
 export function mapPostgresChange(change: PostgresChangePayload): RealtimeEvent | null {
   const table = change.table;
   if (!table) return null;
   const eventType = change.eventType;
+  const row = change.new ?? {};
+  if (table === "messages" && eventType === "UPDATE" && row.is_read === true && typeof row.conversation_id === "string") {
+    return { type: "message:read", conversationId: row.conversation_id, payload: {} };
+  }
   if (eventType !== "INSERT" && eventType !== "INSERT_COMMIT") return null;
 
   const type = REALTIME_TABLE_EVENT[table];
   if (!type) return null;
 
-  const row = change.new ?? {};
   return {
     type,
     conversationId: typeof row.conversation_id === "string" ? row.conversation_id : undefined,

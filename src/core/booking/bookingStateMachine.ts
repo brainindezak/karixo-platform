@@ -3,6 +3,7 @@
 // Secure Escrow Flow: Specialist cannot directly release payment.
 // Every status transition must be logged via booking_events.
 
+import { isServerOwnedBookingAction } from "./booking-payment-boundary";
 import type { Role, Permission } from "@/core/auth/rbac";
 import { requirePermission } from "@/core/auth/rbac";
 
@@ -115,7 +116,7 @@ export const bookingTransitions: Record<BookingAction, TransitionRule> = {
     to: "customer_confirmed",
     permission: "request.update_own" as Permission,
     allowedRoles: ["client", "admin", "super_admin"],
-    message: "اتمام کار توسط مشتری تایید شد — آماده تسویه",
+    message: "اتمام کار توسط مشتری تایید شد",
   },
   auto_release: {
     from: ["waiting_confirmation"],
@@ -172,7 +173,7 @@ export const bookingTransitions: Record<BookingAction, TransitionRule> = {
     to: "disputed",
     permission: "dispute.create" as Permission,
     allowedRoles: ["client", "specialist", "support_agent", "admin", "super_admin"],
-    message: "اختلاف برای رزرو ثبت شد — پرداخت مسدود شد",
+    message: "اختلاف برای رزرو ثبت شد",
   },
   mark_no_show: {
     from: ["confirmed", "paid", "in_progress", "waiting_confirmation"],
@@ -200,7 +201,7 @@ export function transitionBooking(
   action: BookingAction,
   actorRole: Role
 ): BookingTransitionResult {
-  const rule = bookingTransitions[action];
+  const rule = Object.hasOwn(bookingTransitions, action) ? bookingTransitions[action] : undefined;
   if (!rule) {
     return {
       allowed: false,
@@ -255,7 +256,7 @@ export function transitionBooking(
 
 export function getAllowedBookingActions(status: BookingStatus, role: Role): BookingAction[] {
   return Object.entries(bookingTransitions)
-    .filter(([, rule]) => rule.from.includes(status) && rule.allowedRoles.includes(role))
+    .filter(([action, rule]) => !isServerOwnedBookingAction(action) && rule.from.includes(status) && rule.allowedRoles.includes(role))
     .map(([action]) => action as BookingAction);
 }
 

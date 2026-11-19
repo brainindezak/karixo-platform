@@ -5,6 +5,7 @@
 
 import { and, desc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import { db } from "@/db";
+import type { MaintenanceConnection } from "@/db/maintenance-connection";
 import { otpChallenges } from "@/db/otp-schema";
 import { hmacEquals, hmacOtpCode } from "./otp-crypto";
 
@@ -170,18 +171,18 @@ function calculateBackoff(attemptNumber: number): number {
   return BASE_LOCKOUT_MS * Math.pow(2, exponent - 1);
 }
 
-export async function cleanupExpiredOtpChallenges(limit?: number): Promise<number> {
+export async function cleanupExpiredOtpChallenges(limit?: number, conn: MaintenanceConnection = db): Promise<number> {
   const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
   if (limit && limit > 0) {
     // Bounded, resumable pass (P2): delete at most `limit` expired challenges
     // per tick so the scheduled job stays inside the 30 s window.
-    const rows = await db.select({ id: otpChallenges.id }).from(otpChallenges).where(lt(otpChallenges.createdAt, cutoff)).limit(limit);
+    const rows = await conn.select({ id: otpChallenges.id }).from(otpChallenges).where(lt(otpChallenges.createdAt, cutoff)).limit(limit);
     if (rows.length === 0) return 0;
-    const result = await db.delete(otpChallenges).where(
+    const result = await conn.delete(otpChallenges).where(
       inArray(otpChallenges.id, rows.map((r) => r.id))
     );
     return result.rowCount ?? 0;
   }
-  const result = await db.delete(otpChallenges).where(lt(otpChallenges.createdAt, cutoff));
+  const result = await conn.delete(otpChallenges).where(lt(otpChallenges.createdAt, cutoff));
   return result.rowCount ?? 0;
 }

@@ -144,6 +144,11 @@ class PaymentGatewayService {
     }
   }
 
+  /** Live refund outcome and idempotency contracts have not been verified. */
+  canSubmitRefund(providerName: string): boolean {
+    return providerName === "mock" && allowMockPaymentProvider() && this.getProvider(providerName).name === "mock";
+  }
+
   async refundPayment(input: RefundPaymentInput, providerName?: string): Promise<RefundPaymentResult> {
     try {
       return await this.withTimeout(() => this.getProvider(providerName).refundPayment(input));

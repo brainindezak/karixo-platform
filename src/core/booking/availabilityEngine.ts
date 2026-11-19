@@ -101,18 +101,15 @@ function isPastWithMinAdvance(
   minAdvanceHours: number,
   timezone: string
 ): boolean {
-  // The slot's calendar value lives in the specialist's zone (P8): build the
-  // real instant with fromZonedTime so the comparison is correct regardless of
-  // the server's UTC offset. Invalid/unknown zones fall back to the server's
-  // own interpretation of the wall-clock value (never throws).
-  let slotMs: number;
+  // Never infer the specialist's timezone from the server. Older data with an
+  // invalid zone must not make a slot bookable (date-fns can return Invalid Date
+  // without throwing).
   try {
-    slotMs = fromZonedTime(`${dateStr}T${timeStr}:00`, timezone).getTime();
+    const slotMs = fromZonedTime(`${dateStr}T${timeStr}:00`, timezone).getTime();
+    return !Number.isFinite(slotMs) || (slotMs - Date.now()) / 3_600_000 < minAdvanceHours;
   } catch {
-    slotMs = new Date(`${dateStr}T${timeStr}:00`).getTime();
+    return true;
   }
-  const diffHours = (slotMs - Date.now()) / (1000 * 60 * 60);
-  return diffHours < minAdvanceHours;
 }
 
 export interface GenerateSlotsParams {

@@ -44,40 +44,30 @@ export default defineConfig({
     // Sandbox-only: PLAYWRIGHT_NO_VIDEO skips ffmpeg-dependent video capture
     // when the CDN ffmpeg binary is unavailable. Unset → default behaviour.
     video: process.env.PLAYWRIGHT_NO_VIDEO ? "off" : "retain-on-failure",
-    // Sandbox-only escape hatch: some CI sandboxes block the Playwright CDN
-    // browser download. Setting PLAYWRIGHT_EXECUTABLE_PATH lets the runner
-    // point Playwright at a locally-provided chromium (e.g. @sparticuz/chromium
-    // extracted via `npm i --no-save @sparticuz/chromium`). Unset → default
-    // browser registry behaviour, identical to CI.
-    ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
-      ? {
-          launchOptions: {
-            executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH,
-            args: [
-              "--no-sandbox",
-              "--disable-setuid-sandbox",
-              "--disable-dev-shm-usage",
-              "--disable-gpu",
-              "--no-zygote",
-            ],
-          },
-        }
-      : {}),
   },
 
   // Cross-browser: chromium is the primary gate; firefox/webkit extend the
   // matrix. CI installs all three via `npx playwright install --with-deps`.
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { launchOptions: {
+          executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH,
+          args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-zygote"],
+        } } : {}),
+      },
+    },
     { name: "firefox", use: { ...devices["Desktop Firefox"] } },
     { name: "webkit", use: { ...devices["Desktop Safari"] } },
   ],
 
   webServer: {
     // The app must have been built with the E2E env first (`npm run build:e2e`).
-    command: "npm run start:e2e",
+    command: "npm run start:e2e -- --hostname 127.0.0.1",
     url: BASE_URL,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: !process.env.CI && process.env.KARIXO_E2E_ISOLATED !== "1",
     timeout: 120_000,
   },
 });

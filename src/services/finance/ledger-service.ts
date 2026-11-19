@@ -8,19 +8,26 @@ import { ledgerEntries, wallets, financialAuditLogs } from "@/db/schema";
 import type { LedgerPost } from "@/core/finance/ledgerTypes";
 import {
   PLATFORM_CURRENCY,
-  fromMinor,
   toDecimalString,
   toMinorAllowZero,
   type CurrencyCode,
 } from "@/core/finance/money";
 
-type Conn = typeof db;
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Conn = typeof db | Tx;
 
 export interface PayableSnapshot {
   userId: string;
   availableMinor: bigint;
   pendingMinor: bigint;
   currency: CurrencyCode;
+}
+
+export class PayableLedgerIntegrityError extends Error {
+  constructor(readonly code: "PAYABLE_LEDGER_INVALID" | "PAYABLE_LEDGER_NEGATIVE") {
+    super(code);
+    this.name = "PayableLedgerIntegrityError";
+  }
 }
 
 function newGroupId(): string {
@@ -55,59 +62,40 @@ export async function postLedgerEntry(conn: Conn, post: LedgerPost): Promise<str
   return row.id;
 }
 
-export async function sumAccount(
-  conn: Conn,
-  userId: string,
-  account: string
-): Promise<bigint> {
-  const res = await conn.execute(sql`
-    SELECT COALESCE(SUM(
-      CASE WHEN direction = 'credit' THEN amount_minor ELSE -amount_minor END
-    ), 0)::bigint AS n
-    FROM ledger_entries
-    WHERE actor_id = ${userId}
-      AND account = ${account}
-      AND status = 'posted'
-  `);
-  const n = (res.rows[0] as { n?: string | number | bigint } | undefined)?.n ?? 0;
-  return BigInt(n);
-}
-
 export async function computePayables(conn: Conn, userId: string): Promise<PayableSnapshot> {
-  const availableMinor = await sumAccount(conn, userId, "specialist_payable_settled");
-  const pendingMinor = await sumAccount(conn, userId, "specialist_payable_pending");
-  return {
-    userId,
-    availableMinor: availableMinor < 0n ? 0n : availableMinor,
-    pendingMinor: pendingMinor < 0n ? 0n : pendingMinor,
-    currency: PLATFORM_CURRENCY,
-  };
+  // One statement snapshot for both accounts. Mixed currency, legacy invalid
+  // amounts, and negative balances are review cases, not spendable balances.
+  const { rows: [row] } = await conn.execute(sql`
+    SELECT coalesce(sum(n) FILTER (WHERE account = 'specialist_payable_settled'), 0)::text AS available,
+           coalesce(sum(n) FILTER (WHERE account = 'specialist_payable_pending'), 0)::text AS pending,
+           coalesce(bool_or(currency <> 'TOMAN' OR amount_minor <= 0 OR amount <> amount_minor), false) AS invalid
+    FROM (
+      SELECT account, CASE WHEN direction = 'credit' THEN amount_minor::numeric ELSE -amount_minor::numeric END AS n,
+             currency, amount, amount_minor
+      FROM public.ledger_entries
+      WHERE actor_id = ${userId} AND status = 'posted'
+        AND account IN ('specialist_payable_settled', 'specialist_payable_pending')
+    ) entries
+  `);
+  if (!row || row.invalid !== false || typeof row.available !== "string" || typeof row.pending !== "string") {
+    throw new PayableLedgerIntegrityError("PAYABLE_LEDGER_INVALID");
+  }
+  const availableMinor = BigInt(row.available);
+  const pendingMinor = BigInt(row.pending);
+  if (availableMinor < 0n || pendingMinor < 0n) throw new PayableLedgerIntegrityError("PAYABLE_LEDGER_NEGATIVE");
+  return { userId, availableMinor, pendingMinor, currency: PLATFORM_CURRENCY };
 }
 
-/** Materialize payable cache. SET from ledger sums — never balance += amount. */
-export async function refreshPayableCache(conn: Conn, userId: string): Promise<PayableSnapshot> {
-  const snap = await computePayables(conn, userId);
-  await conn
-    .insert(wallets)
-    .values({
-      id: `wal_${userId}`,
-      userId,
-      availableBalance: toDecimalString(snap.availableMinor === 0n ? 0n : snap.availableMinor),
-      lockedBalance: toDecimalString(snap.pendingMinor === 0n ? 0n : snap.pendingMinor),
-      currency: PLATFORM_CURRENCY,
-      updatedAt: new Date(),
-    })
-    .onConflictDoNothing();
-
-  await conn
-    .update(wallets)
-    .set({
-      availableBalance: fromMinor(snap.availableMinor) + ".00",
-      lockedBalance: fromMinor(snap.pendingMinor) + ".00",
-      currency: PLATFORM_CURRENCY,
-      updatedAt: new Date(),
-    })
-    .where(eq(wallets.userId, userId));
+/** Called under the shared wallet row lock; write the cache once per operation. */
+export async function refreshPayableCache(tx: Tx, userId: string): Promise<PayableSnapshot> {
+  const snap = await computePayables(tx, userId);
+  const [updated] = await tx.update(wallets).set({
+    availableBalance: toDecimalString(snap.availableMinor),
+    lockedBalance: toDecimalString(snap.pendingMinor),
+    currency: PLATFORM_CURRENCY,
+    updatedAt: new Date(),
+  }).where(eq(wallets.userId, userId)).returning({ id: wallets.id });
+  if (!updated) throw new Error("PAYABLE_CACHE_MISSING");
   return snap;
 }
 

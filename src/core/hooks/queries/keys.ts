@@ -24,7 +24,8 @@ export const queryKeys = {
   },
   conversations: {
     all: ["conversations"] as const,
-    messages: (conversationId: string) => ["conversations", conversationId, "messages"] as const,
+    forUser: (userId: string | null) => ["conversations", { userId }, "list"] as const,
+    messages: (conversationId: string, userId: string | null = null) => ["conversations", { userId }, conversationId, "messages"] as const,
   },
   notifications: {
     all: ["notifications"] as const,

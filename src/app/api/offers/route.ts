@@ -167,7 +167,21 @@ export async function POST(req: NextRequest) {
     };
 
     try {
-      const [inserted] = await db.insert(offers).values(newOffer).returning();
+      const inserted = await db.transaction(async (tx) => {
+        // Serialize against request expiry. Do not insert an offer using a
+        // status that was only checked before this transaction.
+        const [current] = await tx.select({ status: requests.status }).from(requests)
+          .where(eq(requests.id, request.id)).for("update");
+        if (!current || !["waiting_for_offers", "offers_received"].includes(current.status)) return null;
+        const [row] = await tx.insert(offers).values(newOffer).returning();
+        return row;
+      });
+      if (!inserted) {
+        return NextResponse.json(
+          { error: "REQUEST_UNAVAILABLE", message: "این درخواست دیگر پیشنهاد نمی‌پذیرد" },
+          { status: 409 },
+        );
+      }
 
       // Notify the request owner that a new offer arrived.
       await createNotification({

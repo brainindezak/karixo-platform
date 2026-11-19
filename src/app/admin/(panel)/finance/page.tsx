@@ -387,10 +387,12 @@ export default function AdminFinancePage() {
                                     ثبت پیگیری انتقال
                                   </Button>
                                 )}
-                                <Button size="sm" variant="danger" className="text-xs font-bold" loading={processingId === `${w.id}:reject`} onClick={() => void runWithdrawalAction(w.id, "reject")}>
-                                  <XCircle size={14} className="ml-1" />
-                                  رد
-                                </Button>
+                                {w.status === "pending" && (
+                                  <Button size="sm" variant="danger" className="text-xs font-bold" loading={processingId === `${w.id}:reject`} onClick={() => void runWithdrawalAction(w.id, "reject")}>
+                                    <XCircle size={14} className="ml-1" />
+                                    رد
+                                  </Button>
+                                )}
                               </div>
                             )}
                           </div>
