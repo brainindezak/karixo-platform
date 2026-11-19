@@ -39,7 +39,7 @@ import { serviceLd } from "@/services/seo/jsonLd";
 import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 import { ALL_CITIES } from "@/db/geography";
 import { db } from "@/db";
-import { specialistServices, specialistProfiles, users, provinces } from "@/db/schema";
+import { specialistServices, specialistProfiles, users, provinces, services } from "@/db/schema";
 import { identityApprovedFilter } from "@/db/identity-status";
 import { and, eq, isNull, sql } from "drizzle-orm";
 
@@ -123,12 +123,14 @@ async function main() {
           n: sql<number>`count(distinct ${specialistProfiles.id})`.mapWith(Number),
         })
         .from(specialistServices)
+        .innerJoin(services, eq(services.id, specialistServices.serviceId))
         .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
         .innerJoin(users, eq(users.id, specialistProfiles.userId))
-        .innerJoin(provinces, eq(provinces.id, specialistProfiles.provinceId))
+        .innerJoin(provinces, and(eq(provinces.id, specialistProfiles.provinceId), eq(provinces.isActive, true)))
         .where(
           and(
             eq(specialistServices.isActive, true),
+            eq(services.isActive, true),
             identityApprovedFilter(),
             eq(specialistProfiles.isAvailable, true),
             eq(users.isActive, true),
@@ -178,11 +180,13 @@ async function main() {
           db
             .select({ s: specialistServices.serviceId, c: specialistProfiles.cityId })
             .from(specialistServices)
+            .innerJoin(services, eq(services.id, specialistServices.serviceId))
             .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
             .innerJoin(users, eq(users.id, specialistProfiles.userId))
             .where(
               and(
                 eq(specialistServices.isActive, true),
+                eq(services.isActive, true),
                 identityApprovedFilter(),
                 eq(specialistProfiles.isAvailable, true),
                 eq(users.isActive, true),

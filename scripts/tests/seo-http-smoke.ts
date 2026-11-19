@@ -148,7 +148,7 @@ async function main() {
       assert.equal(alias.headers.location, `/service/home-cleaning${tail}`);
       cases.add(`/service/home_cleaning${tail}`);
     }
-    for (const path of ["/service/ac-repair", "/service/home-cleaning/fars", "/specialists/seo_public_profile"]) {
+    for (const path of ["/service/ac-repair", "/service/evap-cooler", "/service/home-cleaning/fars", "/specialists/seo_public_profile"]) {
       const { status, body } = await read(path);
       assert.equal(status, 200, path);
       assert(metadata(body, "robots").some((tag) => tag.includes("noindex")), path);

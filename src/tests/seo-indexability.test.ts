@@ -38,10 +38,11 @@ import {
 import { specialistLd, serviceLd, breadcrumbLd } from "@/services/seo/jsonLd";
 import { serviceTitle, serviceLocationTitle, serviceFaq } from "@/services/seo/seoCopy";
 import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
+import { PROVINCE_BY_SLUG } from "@/db/geography";
 import { db } from "@/db";
-import { specialistServices, specialistProfiles, users, provinces } from "@/db/schema";
+import { specialistServices, specialistProfiles, users, provinces, services } from "@/db/schema";
 import { identityApprovedFilter } from "@/db/identity-status";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, inArray, sql } from "drizzle-orm";
 
 let passed = 0;
 let failed = 0;
@@ -191,18 +192,21 @@ async function main() {
           n: sql<number>`count(distinct ${specialistProfiles.id})`.mapWith(Number),
         })
         .from(specialistServices)
+        .innerJoin(services, eq(services.id, specialistServices.serviceId))
         .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
         .innerJoin(users, eq(users.id, specialistProfiles.userId))
-        .innerJoin(provinces, eq(provinces.id, specialistProfiles.provinceId))
+        .innerJoin(provinces, and(eq(provinces.id, specialistProfiles.provinceId), eq(provinces.isActive, true)))
         .where(
           and(
             eq(specialistServices.isActive, true),
+            eq(services.isActive, true),
             identityApprovedFilter(),
             eq(specialistProfiles.isAvailable, true),
             eq(users.isActive, true),
             eq(users.role, "specialist"),
             isNull(users.suspendedAt),
             isNull(users.deletedAt),
+            inArray(provinces.slug, [...PROVINCE_BY_SLUG.keys()]),
             sql`${specialistProfiles.id} not like 'spc_%_dev'`
           )
         )
@@ -242,6 +246,7 @@ async function main() {
       const zeroSupply = await db
         .select({ id: specialistServices.serviceId })
         .from(specialistServices)
+        .innerJoin(services, eq(services.id, specialistServices.serviceId))
         .limit(1);
       void zeroSupply;
       // Pick a taxonomy slug guaranteed to have no supply: iterate until found.
@@ -264,11 +269,13 @@ async function main() {
           svcCount: sql<number>`count(distinct ${specialistServices.serviceId})`.mapWith(Number),
         })
         .from(specialistServices)
+        .innerJoin(services, eq(services.id, specialistServices.serviceId))
         .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
         .innerJoin(users, eq(users.id, specialistProfiles.userId))
         .where(
           and(
             eq(specialistServices.isActive, true),
+            eq(services.isActive, true),
             identityApprovedFilter(),
             eq(specialistProfiles.isAvailable, true),
             eq(users.isActive, true),

@@ -29,12 +29,12 @@ import { cache } from "react";
 import { and, eq, sql, desc } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  services,
   specialistProfiles,
   specialistServices,
   users,
   provinces as provincesTable,
 } from "@/db/schema";
-import { inArray } from "drizzle-orm";
 import {
   ALL_SPECIALTIES,
   SPECIALTY_BY_SLUG,
@@ -63,6 +63,7 @@ export const MIN_CITY_SUPPLY = 1;
 // sitemap, supply counts). Identity is tested through the shared filter so the
 // SEO supply set can never disagree with the marketplace/search supply set.
 const PUBLIC_AND = and(...PUBLIC_SPECIALIST_CONDITIONS);
+const ACTIVE_OFFER = and(eq(specialistServices.isActive, true), eq(services.isActive, true));
 
 
 export interface ServiceLocationSupply {
@@ -159,19 +160,20 @@ async function fetchServiceLocationSupply(
       count: sql<number>`count(distinct ${specialistProfiles.id})`.mapWith(Number),
     })
     .from(specialistServices)
+    .innerJoin(services, eq(services.id, specialistServices.serviceId))
     .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
     .innerJoin(users, eq(users.id, specialistProfiles.userId))
-    .innerJoin(provincesTable, eq(provincesTable.id, specialistProfiles.provinceId))
+    .innerJoin(provincesTable, and(eq(provincesTable.id, specialistProfiles.provinceId), eq(provincesTable.isActive, true)))
     .where(
       and(
         PUBLIC_AND,
         eq(specialistServices.serviceId, serviceId),
-        eq(specialistServices.isActive, true),
+        ACTIVE_OFFER,
       )
     )
     .groupBy(provincesTable.slug, provincesTable.name)
     .orderBy(desc(sql`count(distinct ${specialistProfiles.id})`));
-  return rows.filter((r) => r.count >= MIN_LOCATION_SUPPLY);
+  return rows.filter((r) => r.count >= MIN_LOCATION_SUPPLY && PROVINCE_BY_SLUG.has(r.provinceSlug));
 }
 
 // ── City supply breakdown for one service (cities with real supply) ─────────
@@ -183,7 +185,7 @@ async function fetchServiceCitySupply(
   const conds = [
     PUBLIC_AND,
     eq(specialistServices.serviceId, serviceId),
-    eq(specialistServices.isActive, true),
+    ACTIVE_OFFER,
   ];
   const rows = await db
     .select({
@@ -192,9 +194,10 @@ async function fetchServiceCitySupply(
       count: sql<number>`count(distinct ${specialistProfiles.id})`.mapWith(Number),
     })
     .from(specialistServices)
+    .innerJoin(services, eq(services.id, specialistServices.serviceId))
     .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
     .innerJoin(users, eq(users.id, specialistProfiles.userId))
-    .innerJoin(provincesTable, eq(provincesTable.id, specialistProfiles.provinceId))
+    .innerJoin(provincesTable, and(eq(provincesTable.id, specialistProfiles.provinceId), eq(provincesTable.isActive, true)))
     .where(and(...conds))
     .groupBy(specialistProfiles.cityId, provincesTable.slug);
 
@@ -230,9 +233,10 @@ async function fetchServiceCitySupply(
 async function fetchServiceSupplyCount(serviceId: string) {
   const [row] = await db.select({ count: sql<number>`count(distinct ${specialistProfiles.id})`.mapWith(Number) })
     .from(specialistServices)
+    .innerJoin(services, eq(services.id, specialistServices.serviceId))
     .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
     .innerJoin(users, eq(users.id, specialistProfiles.userId))
-    .where(and(PUBLIC_AND, eq(specialistServices.serviceId, serviceId), eq(specialistServices.isActive, true)));
+    .where(and(PUBLIC_AND, eq(specialistServices.serviceId, serviceId), ACTIVE_OFFER));
   return row?.count ?? 0;
 }
 
@@ -383,13 +387,14 @@ export async function getIndexableServiceMatrix(): Promise<SitemapServiceEntry[]
       count: sql<number>`count(distinct ${specialistProfiles.id})`.mapWith(Number),
     })
     .from(specialistServices)
+    .innerJoin(services, eq(services.id, specialistServices.serviceId))
     .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
     .innerJoin(users, eq(users.id, specialistProfiles.userId))
-    .leftJoin(provincesTable, eq(provincesTable.id, specialistProfiles.provinceId))
+    .leftJoin(provincesTable, and(eq(provincesTable.id, specialistProfiles.provinceId), eq(provincesTable.isActive, true)))
     .where(
       and(
         PUBLIC_AND,
-        eq(specialistServices.isActive, true),
+        ACTIVE_OFFER,
       )
     )
     .groupBy(specialistServices.serviceId, provincesTable.slug, specialistProfiles.cityId);
