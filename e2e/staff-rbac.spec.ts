@@ -62,7 +62,7 @@ test.describe("staff RBAC", () => {
   });
 
   test("staff entries are separate addresses and the public login has no passkey button", async ({ page }) => {
-    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await page.goto("/login", { waitUntil: "commit" });
     await expect(page.getByRole("heading", { name: /ورود به حساب/ })).toBeVisible();
     // Product decision: the passkey ceremony was removed from the public entry.
     await expect(page.getByRole("button", { name: /ورود با کلید عبور/ })).toHaveCount(0);
@@ -73,7 +73,7 @@ test.describe("staff RBAC", () => {
       ["/finance/login", /ورود مدیران مالی/],
       ["/support/desk/login", /ورود تیم پشتیبانی/],
     ] as const) {
-      await page.goto(path, { waitUntil: "domcontentloaded" });
+      await page.goto(path, { waitUntil: "commit" });
       await expect(page.getByRole("heading", { name: heading })).toBeVisible();
       // A guest is never bounced away from a login screen.
       await expect(page).toHaveURL(new RegExp(path.replace(/\//g, "\\/") + "$"));

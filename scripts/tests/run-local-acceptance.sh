@@ -81,7 +81,7 @@ fi
 migrate postgres
 site_url=http://localhost:3100
 tls_dir=
-if [[ "$mode" == browser && ( "$project" == webkit || "${KARIXO_E2E_TLS_PROBE:-}" == 1 ) ]]; then
+if [[ "$mode" == browser && ( "$project" == webkit || "$project" == firefox || "${KARIXO_E2E_TLS_PROBE:-}" == 1 ) ]]; then
   site_url=https://localhost:3443
   tls_dir=$work
   clean openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
@@ -154,6 +154,9 @@ JS
   browser_scope=()
   if [[ "${KARIXO_CHAT_LOAD_PROBE:-}" == 1 ]]; then
     browser_scope=(e2e/chat-load.spec.ts --workers=1)
+  elif [[ "$project" == firefox ]]; then
+    # Keep the engine/Next server from competing for hosted CI resources.
+    browser_scope=(--workers=1)
   fi
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     browser_scope+=(--reporter=list,github)
