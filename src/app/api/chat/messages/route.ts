@@ -1,22 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { bookings, chatSecurityLogs, conversations, messages, notifications, requests, userActivityLogs } from "@/db/schema";
 import { chatAttachmentPath, resolveChatFile } from "../../_lib/chat-attachments";
 import { accessUrlForFile } from "../../_lib/files";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { CHAT_PRIVATE, chatBlockExists, chatError, chatMembership, chatNotFound, isChatId, lockChatPair, readChatJson, requireChatCaller } from "../../_lib/chat-access";
+import { chatParticipantStateEnabled, visibleChatMessage } from "../../_lib/chat-personal";
 import { isUuid } from "@/core/validation/identifiers";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { detectCircumvention, isConversationBeforeContract } from "@/core/booking/antiCircumvention";
 
 const PAGE_SIZE = 50;
 const CHAT_WRITE = { max: 60, windowMs: 60_000 };
-function serialize(m: typeof messages.$inferSelect) {
+const isoUtc = (value: unknown) => sql<string>`to_char(${value} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+const messageColumns = () => ({ ...getTableColumns(messages),
+  sent: isoUtc(messages.createdAt), read: isoUtc(messages.readAt).mapWith((value) => value as string | null),
+  delivered: chatParticipantStateEnabled() ? isoUtc(sql`messages.delivered_at`).mapWith((value) => value as string | null) : sql<null>`null`,
+});
+function serialize(m: typeof messages.$inferSelect & { sent: string; read: string | null; delivered: string | null }) {
   return {
-    id: m.id, senderId: m.senderId, content: m.content ?? "",
+    id: m.id, deliveredAt: m.delivered, senderId: m.senderId, content: m.content ?? "",
     attachmentUrl: m.attachmentUrl ? chatAttachmentPath(m.id) : null,
-    attachmentType: m.attachmentType, createdAt: m.createdAt.toISOString(), isRead: m.isRead,
+    attachmentType: m.attachmentType, createdAt: m.sent, isRead: m.isRead, readAt: m.read,
   };
 }
 function json(data: unknown, extra?: object) {
@@ -42,8 +48,9 @@ export async function GET(req: NextRequest) {
   }
   // PostgreSQL retains the full timestamp precision; a JS Date cursor would
   // skip rows within the same millisecond. Search is a literal substring.
-  const rows = await db.select().from(messages).where(and(
+  const rows = await db.select(messageColumns()).from(messages).where(and(
     eq(messages.conversationId, conversationId),
+    visibleChatMessage(auth.callerUser.user.id),
     before ? sql`(${messages.createdAt}, ${messages.id}) < (select created_at, id from messages where id = ${before} and conversation_id = ${conversationId})` : undefined,
     q ? sql`strpos(lower(${messages.content}), lower(${q})) > 0` : undefined,
   )).orderBy(desc(messages.createdAt), desc(messages.id)).limit(PAGE_SIZE + 1);
@@ -59,14 +66,26 @@ export async function PATCH(req: NextRequest) {
   const body = await readChatJson(req);
   if (!body || !isChatId(body.conversationId) || !Array.isArray(body.messageIds) ||
       body.messageIds.length < 1 || body.messageIds.length > PAGE_SIZE || !body.messageIds.every(isUuid)) return invalid();
+  if (body.action !== undefined && body.action !== "delivered") return invalid();
+  const deliveryOnly = body.action === "delivered";
+  const receiptsEnabled = chatParticipantStateEnabled();
+  if (deliveryOnly && !receiptsEnabled) return chatError(503, "DELIVERY_DISABLED");
   const { conversationId } = body as { conversationId: string };
   const ids = [...new Set<string>(body.messageIds.map((id: string) => id.toLowerCase()))];
-  if (!await chatMembership(conversationId, user)) return chatNotFound();
-  const limited = await enforceRateLimit(req, "chat:read", CHAT_WRITE, user.id);
+  const member = await chatMembership(conversationId, user);
+  if (!member) return chatNotFound();
+  const limited = await enforceRateLimit(req, deliveryOnly ? "chat:deliver" : "chat:read", CHAT_WRITE, user.id);
   if (limited) return limited;
   const updated = await db.transaction(async (tx) => {
-    const where = and(eq(messages.conversationId, conversationId), ne(messages.senderId, user.id), inArray(messages.id, ids));
-    const now = new Date();
+    if (member.counterpart) await lockChatPair(tx, user.id, member.counterpart);
+    if ((await chatMembership(conversationId, user, tx))?.counterpart !== member.counterpart) return null;
+    const where = and(eq(messages.conversationId, conversationId), ne(messages.senderId, user.id), visibleChatMessage(user.id), inArray(messages.id, ids));
+    if (receiptsEnabled) {
+      const delivery = await tx.execute(sql`update messages set delivered_at = greatest(clock_timestamp(), created_at)
+        where ${where} and delivered_at is null`);
+      if (deliveryOnly) return delivery.rowCount ?? 0;
+    }
+    const now = sql`clock_timestamp()`;
     const incoming = await tx.update(messages).set({ isRead: true, readAt: now })
       .where(and(where, eq(messages.isRead, false))).returning({ id: messages.id });
     if (incoming.length) await tx.update(notifications).set({ isRead: true, readAt: now }).where(and(
@@ -75,7 +94,7 @@ export async function PATCH(req: NextRequest) {
     ));
     return incoming.length;
   });
-  return json({ updated });
+  return updated === null ? chatNotFound() : json({ updated });
 }
 
 export async function POST(req: NextRequest) {
@@ -116,11 +135,12 @@ export async function POST(req: NextRequest) {
       const conv = current.conversation;
       const conflict = () => chatError(409, "MESSAGE_CONFLICT", "شناسهٔ ارسال قبلاً استفاده شده است");
       if (clientMessageId) {
-        const [existing] = await tx.select().from(messages).where(eq(messages.id, clientMessageId)).limit(1);
+        const [existing] = await tx.select(messageColumns()).from(messages).where(eq(messages.id, clientMessageId)).limit(1);
         if (existing) {
-          return existing.conversationId === conv.id && existing.senderId === user.id &&
-            (existing.content ?? "") === content && existing.attachmentUrl === attachmentUrl
-            ? json(serialize(existing)) : conflict();
+          if (existing.conversationId !== conv.id || existing.senderId !== user.id ||
+              (existing.content ?? "") !== content || existing.attachmentUrl !== attachmentUrl) return conflict();
+          const [visible] = await tx.select({ id: messages.id }).from(messages).where(and(eq(messages.id, existing.id), visibleChatMessage(user.id)));
+          return visible ? json(serialize(existing)) : chatNotFound();
         }
       }
       if (!conv.isActive || conv.status !== "active") return chatError(409, "CONVERSATION_INACTIVE", "این گفتگو بسته است");
@@ -129,14 +149,13 @@ export async function POST(req: NextRequest) {
       const [booking] = conv.bookingId ? await tx.select({ status: bookings.status }).from(bookings).where(eq(bookings.id, conv.bookingId)).limit(1) : [];
       const before = isConversationBeforeContract(request?.status, booking?.status);
       const check = detectCircumvention(content, before);
-      const now = new Date();
       const [message] = await tx.insert(messages).values({
         ...(clientMessageId ? { id: clientMessageId } : {}), conversationId, senderId: user.id,
-        content, messageType: attachmentUrl ? "attachment" : "text", attachmentUrl, attachmentType, createdAt: now,
-      }).onConflictDoNothing({ target: messages.id }).returning();
+        content, messageType: attachmentUrl ? "attachment" : "text", attachmentUrl, attachmentType, createdAt: sql`greatest(clock_timestamp(), (select max(created_at) + interval '1 microsecond' from messages where conversation_id = ${conversationId}))`,
+      }).onConflictDoNothing({ target: messages.id }).returning(messageColumns());
       if (!message) return conflict();
       const preview = attachmentUrl ? (attachmentType?.startsWith("image/") ? "[تصویر]" : "[فایل]") : content.slice(0, 120);
-      await tx.update(conversations).set({ lastMessagePreview: preview, lastMessageAt: now, updatedAt: now }).where(eq(conversations.id, conv.id));
+      await tx.update(conversations).set({ lastMessagePreview: preview, lastMessageAt: sql`(select created_at from messages where id = ${message.id})`, updatedAt: sql`clock_timestamp()` }).where(eq(conversations.id, conv.id));
       // Inbox and message commit together; notifications never export message text.
       await tx.insert(notifications).values({ userId: counterpart, type: "chat", title: "پیام جدید دارید",
         link: `/chat?conversation=${encodeURIComponent(conv.id)}`, metadata: { messageId: message.id } });

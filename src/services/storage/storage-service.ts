@@ -11,6 +11,8 @@ import type {
 import { isProductionRuntime } from "@/core/dev/devMode";
 import { FailClosedStorageProvider, MockStorageProvider, SupabaseStorageProvider } from "./storage-provider";
 
+import { MINIO_CHAT_PREFIX, MinioChatProvider } from "./minio-chat";
+
 const STORAGE_TIMEOUT_MS = 15000;
 
 function resolveProvider(): StorageProvider {
@@ -27,9 +29,11 @@ function resolveProvider(): StorageProvider {
 }
 
 class StorageService {
+  private minioChat: MinioChatProvider | undefined;
   private provider: StorageProvider | null = null;
 
-  private getProvider(): StorageProvider {
+  private getProvider(key?: string): StorageProvider {
+    if (key?.startsWith(MINIO_CHAT_PREFIX)) return this.minioChat ??= new MinioChatProvider();
     if (!this.provider) this.provider = resolveProvider();
     return this.provider;
   }
@@ -55,7 +59,7 @@ class StorageService {
 
   async upload(input: UploadInput): Promise<UploadResult> {
     try {
-      return await this.withTimeout(() => this.getProvider().upload(input));
+      return await this.withTimeout(() => this.getProvider(input.key).upload(input));
     } catch (err) {
       return {
         success: false,
@@ -69,14 +73,14 @@ class StorageService {
 
   async delete(key: string, bucket?: string): Promise<{ success: boolean; errorCode?: StorageErrorCode }> {
     try {
-      return await this.withTimeout(() => this.getProvider().delete(key, bucket));
+      return await this.withTimeout(() => this.getProvider(key).delete(key, bucket));
     } catch {
       return { success: false, errorCode: "provider_unavailable" };
     }
   }
 
   async getSignedUrl(key: string, expiresInSeconds?: number, bucket?: string): Promise<string | null> {
-    const provider = this.getProvider();
+    const provider = this.getProvider(key);
     if (!provider.getSignedUrl) return null;
     try {
       return await this.withTimeout(() => provider.getSignedUrl!(key, expiresInSeconds, bucket));
@@ -86,7 +90,7 @@ class StorageService {
   }
 
   getPublicUrl(key: string, bucket?: string): string | null {
-    return this.getProvider().getPublicUrl?.(key, bucket) ?? null;
+    return this.getProvider(key).getPublicUrl?.(key, bucket) ?? null;
   }
 }
 

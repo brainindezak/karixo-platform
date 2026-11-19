@@ -2,8 +2,10 @@
 
 import { useState, useEffect, useRef, Suspense } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useChatReadReceipts } from "@/core/hooks/useChatReadReceipts";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useChatPresence } from "@/core/hooks/useChatPresence";
+import { apiMutate } from "@/core/hooks/queries/apiQuery";
+import { useChatDeliveryReceipts, useChatReadReceipts } from "@/core/hooks/useChatReadReceipts";
 import {
   ArrowRight,
   Send,
@@ -33,7 +35,8 @@ import { wsService } from "@/core/services/wsService";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/core/hooks/queries/keys";
 import {
-  useConversationsQuery,
+  useChatInbox,
+  useChatTarget,
   useMessagesQuery,
   useSendMessageMutation,
   type Conversation,
@@ -62,10 +65,15 @@ function ChatSession() {
 function ChatForUser({ user, target }: { user: CurrentUser; target: { conversation: string | null; request: string | null; booking: string | null; profile: string | null } }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   // true while the user is browsing the conversation list (mobile back button);
-  // suppresses the auto-select-first behavior so back keeps showing the list.
+  // suppresses deep-link selection until the route changes.
   const [listPaused, setListPaused] = useState(false);
   const [newMessage, setNewMessage] = useState("");
   const [search, setSearch] = useState("");
+  const [inboxSearch, setInboxSearch] = useState("");
+  const [archived, setArchived] = useState(false);
+  const [presenceRevision, setPresenceRevision] = useState(0);
+  const [personalBusy, setPersonalBusy] = useState(false);
+  const router = useRouter();
   const [inChatSearch, setInChatSearch] = useState("");
   const [uploading, setUploading] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -92,33 +100,58 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
   // appends optimistically and invalidates on success; P1 realtime invalidates
   // the same keys when a new row is pushed (REST remains the source of truth).
   const queryClient = useQueryClient();
-  const conversationsQuery = useConversationsQuery(userId);
+  const conversationsQuery = useChatInbox(userId, inboxSearch, archived);
+  const selector: [string, string] | null = target.conversation ? ["conversation", target.conversation] : target.request ? ["request", target.request]
+    : target.booking ? ["booking", target.booking] : target.profile ? ["with", target.profile] : null;
+  const targetQuery = useChatTarget(userId, selector);
+  const detailQuery = useChatTarget(userId, activeId && activeId !== targetQuery.data?.id ? ["conversation", activeId] : null);
   const messagesQuery = useMessagesQuery(activeId, userId, querySearch);
   const sendMutation = useSendMessageMutation(userId);
 
   const accessDenied = (error: unknown) => [401, 403, 404, 409].includes((error as { status?: number } | null)?.status ?? 0);
-  const conversations = accessDenied(conversationsQuery.error) ? EMPTY_CONVERSATIONS : conversationsQuery.data ?? EMPTY_CONVERSATIONS;
+  const conversations = accessDenied(conversationsQuery.error) ? EMPTY_CONVERSATIONS : conversationsQuery.data ? [...new Map(conversationsQuery.data.pages.flatMap((page) => page.data).map((conv) => [conv.id, conv])).values()] : EMPTY_CONVERSATIONS;
   const messages = accessDenied(messagesQuery.error) ? [] : messagesQuery.data?.pages.slice().reverse().flatMap((page) => page.data) ?? [];
-  const activeConv = conversations.find((c) => c.id === activeId);
-  const direct = target.conversation ? conversations.find((c) => c.id === target.conversation)
-    : target.request ? conversations.find((c) => c.relatedRequestId === target.request)
-    : target.booking ? conversations.find((c) => c.relatedBookingId === target.booking)
-    : target.profile ? conversations.find((c) => c.counterpartProfileId === target.profile) : undefined;
-  const hasTarget = Boolean(target.conversation || target.request || target.booking || target.profile);
+  const direct = accessDenied(targetQuery.error) ? undefined : targetQuery.data;
+  const selected = activeId === direct?.id ? direct : accessDenied(detailQuery.error) ? undefined : detailQuery.data;
+  const activeDenied = accessDenied(detailQuery.error) || (activeId === targetQuery.data?.id && accessDenied(targetQuery.error));
+  const activeConv = activeId && !activeDenied ? selected ?? conversations.find((c) => c.id === activeId) : undefined;
+  const hasTarget = Boolean(selector);
+  const personalEnabled = conversationsQuery.data?.pages[0]?.personalState === true;
+  const presence = useChatPresence(activeId, userId, personalEnabled && Boolean(activeConv?.canSend), presenceRevision);
+  const personalAction = async (action: string, args: Record<string, unknown> = {}) => {
+    if (!activeId || personalBusy) return;
+    setPersonalBusy(true);
+    try {
+      await apiMutate(`/api/chat/conversations/${encodeURIComponent(activeId)}/personal`, {
+        headers: { "X-Karixo-Expected-User": userId }, body: { action, ...args },
+      });
+      if (action === "share-presence") setPresenceRevision((revision) => revision + 1);
+      if (action === "archive") { setArchived(true); }
+      if (action === "restore") { setArchived(false); }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.conversations.forUser(userId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.conversations.messages(activeId, userId) }),
+      ]);
+      showToast("success", "تنظیم گفتگو ذخیره شد");
+    } catch (error) { showToast("error", error instanceof Error ? error.message : "خطا در ذخیره تنظیم گفتگو"); }
+    finally { setPersonalBusy(false); }
+  };
+  useChatDeliveryReceipts(userId, activeId, personalEnabled && Boolean(activeConv) && !inChatSearch.trim() && !querySearch && !messagesQuery.isError, messagesQuery.data);
   useChatReadReceipts(userId, activeId, messageViewport, Boolean(activeConv) && !inChatSearch.trim() && !querySearch && !messagesQuery.isError, messagesQuery.data);
   useEffect(() => {
     const timeout = setTimeout(() => setQuerySearch(inChatSearch.trim()), 250);
     return () => clearTimeout(timeout);
   }, [inChatSearch]);
+  useEffect(() => {
+    const timeout = setTimeout(() => setInboxSearch(search.trim()), 250);
+    return () => clearTimeout(timeout);
+  }, [search]);
   const loading = conversationsQuery.isPending;
   const sending = sendMutation.isPending;
 
-  // Auto-select the first conversation once the list loads (pre-P6
-  // loadConversations() behavior). React's documented "adjust state during
-  // render" pattern: conditional, same-component state — no effect, so the
-  // mobile back button (listPaused) keeps showing the list.
-  if (activeId === null && !listPaused && (direct || (!hasTarget && conversations[0]))) {
-    setActiveId((direct ?? conversations[0]).id);
+  // Activate only an authorized deep link. The inbox itself starts unselected.
+  if (activeId === null && !listPaused && direct) {
+    setActiveId(direct.id);
   }
 
   // P1 realtime: receive new messages pushed by Supabase Postgres Changes.
@@ -135,10 +168,12 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
         });
       }
     });
-    const unsubRead = wsService.on("message:read", (data: unknown) => {
+    const refreshReceipt = (data: unknown) => {
       const evt = data as { conversationId: string };
       if (evt.conversationId === activeIdRef.current) void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.messages(evt.conversationId, userId) });
-    });
+    };
+    const unsubRead = wsService.on("message:read", refreshReceipt);
+    const unsubDelivered = wsService.on("message:delivered", refreshReceipt);
     const catchUp = wsService.on("transport:subscribed", () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.forUser(userId) });
       if (activeIdRef.current) {
@@ -146,7 +181,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
       }
     });
     const disconnect = wsService.connect(userId);
-    return () => { unsub(); unsubRead(); catchUp(); disconnect(); };
+    return () => { unsub(); unsubRead(); unsubDelivered(); catchUp(); disconnect(); };
   }, [userId, queryClient]);
 
   const latestMessage = messages.at(-1)?.id;
@@ -273,9 +308,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
     }
   };
 
-  const filteredConvs = conversations.filter((c) =>
-    c.participantName.includes(search) || c.relatedRequestTitle?.includes(search)
-  );
+  const filteredConvs = conversations;
 
   const formatTime = (iso: string) => {
     const date = new Date(iso);
@@ -326,6 +359,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
               <Search size={15} className="absolute top-1/2 right-3 -translate-y-1/2 text-text-faint" />
               <input
                 value={search}
+                maxLength={100}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="جستجوی مکالمات..."
                 className="w-full rounded-xl border border-border bg-surface py-2 pr-9 pl-3 text-xs text-text outline-none placeholder:text-text-faint focus:border-accent"
@@ -333,6 +367,10 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
             </div>
           </div>
 
+          {personalEnabled && <div className="flex gap-2 px-4 py-2 text-xs">
+            <Button size="sm" variant="outline" aria-pressed={!archived} onClick={() => setArchived(false)}>صندوق گفتگو</Button>
+            <Button size="sm" variant="outline" aria-pressed={archived} onClick={() => setArchived(true)}>آرشیو شخصی</Button>
+          </div>}
           <div className="flex-1 overflow-y-auto">
             {loading ? (
               <div className="p-6 text-center text-xs text-text-muted">در حال بارگذاری گفتگوها...</div>
@@ -351,6 +389,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
                     setNewMessage("");
                     setInChatSearch("");
                     setQuerySearch("");
+                    router.replace(`/chat?conversation=${encodeURIComponent(conv.id)}`, { scroll: false });
                     setActiveId(conv.id);
                   }}
                   className={`flex w-full cursor-pointer items-start gap-3 border-b border-border p-4 text-right transition-all
@@ -385,6 +424,8 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
                 </button>
               ))
             )}
+            {conversationsQuery.hasNextPage && <Button className="m-3" size="sm" variant="outline" loading={conversationsQuery.isFetchingNextPage}
+              onClick={() => void conversationsQuery.fetchNextPage({ cancelRefetch: false })}>گفتگوهای بیشتر</Button>}
           </div>
         </aside>
 
@@ -392,7 +433,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
         <main className={`${activeId ? "flex" : "hidden md:flex"} min-w-0 flex-1 flex-col bg-bg`}>
           {!activeConv ? (
             <div className="flex flex-1 items-center justify-center p-8 text-center text-xs text-text-muted">
-              {hasTarget && !loading && !direct ? "گفتگوی مقصد در دسترس نیست. گفتگو فقط پس از انتخاب متخصص برای سفارش فعال می‌شود." : "یک گفتگو را از فهرست انتخاب کنید"}
+              {hasTarget && targetQuery.isError && !direct ? "گفتگوی مقصد در دسترس نیست. گفتگو فقط پس از انتخاب متخصص برای سفارش فعال می‌شود." : "یک گفتگو را از فهرست انتخاب کنید"}
             </div>
           ) : (
             <>
@@ -419,6 +460,9 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
                     <div className="text-sm font-bold text-text">{activeConv.participantName}</div>
                     <div className="flex items-center gap-1.5 text-[11px] text-text-muted">
                       <span>{activeConv.participantRole === "specialist" ? "متخصص" : "کارفرما"}</span>
+                      {activeConv.closed && <span>• بسته</span>}
+                      {activeConv.archived && <span>• آرشیوشده برای شما</span>}
+                      {presence.info.typing ? <span role="status">• در حال تایپ</span> : presence.info.online ? <span>• آنلاین در این گفتگو</span> : presence.info.lastSeenAt ? <span>• آخرین فعالیت: {formatTime(presence.info.lastSeenAt)}</span> : null}
                       {messagesQuery.fetchStatus === "paused" && <span role="status">• اتصال قطع است</span>}
                     </div>
                   </div>
@@ -470,6 +514,16 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
                             <Flag size={14} />
                             گزارش تخلف به پشتیبانی
                           </button>
+                          {personalEnabled && <div className="space-y-1 border-b border-border p-2">
+                            <Button size="sm" variant="outline" disabled={personalBusy} onClick={() => void personalAction(activeConv.archived ? "restore" : "archive")}>{activeConv.archived ? "بازیابی از آرشیو" : "آرشیو برای من"}</Button>
+                            <Button size="sm" variant="outline" disabled={personalBusy} onClick={() => {
+                              if (window.confirm("پیام‌های فعلی فقط از نمای شما پنهان می‌شوند. ادامه می‌دهید؟")) void personalAction("hide-history");
+                            }}>پنهان‌کردن تاریخچه برای من</Button>
+                            {!activeConv.closed && !activeConv.isBlocked && <Button size="sm" variant="outline" disabled={personalBusy} aria-pressed={presence.info.sharing}
+                              onClick={() => void personalAction("share-presence", { enabled: !presence.info.sharing })}>
+                              {presence.info.sharing ? "توقف اشتراک حضور من" : "اشتراک حضور در این گفتگو"}
+                            </Button>}
+                          </div>}
                           <button
                             onClick={() => {
                               setMenuOpen(false);
@@ -546,7 +600,9 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
                         )}
                         <div className="flex items-center gap-1 justify-start mt-1 opacity-60 text-[10px]">
                           <span>{formatJalaliTime(msg.createdAt)}</span>
-                          {isMine && !msg.id.startsWith("tmp_") && (msg.isRead ? <CheckCheck aria-label="خوانده شد" size={12} /> : <Check aria-label="ارسال شد" size={12} />)}
+                          {personalEnabled && !msg.id.startsWith("tmp_") && <button type="button" disabled={personalBusy}
+                            className="px-2 py-1 underline" onClick={() => void personalAction("hide-message", { messageId: msg.id })}>پنهان برای من</button>}
+                          {isMine && !msg.id.startsWith("tmp_") && (msg.isRead ? <CheckCheck aria-label="خوانده شد" size={12}><title>{msg.readAt ? `خوانده شد ${formatJalaliTime(msg.readAt)}` : "خوانده شد"}</title></CheckCheck> : (msg.deliveredAt ? <CheckCheck className="opacity-60" aria-label="تحویل شد" size={12}><title>{`تحویل شد ${formatJalaliTime(msg.deliveredAt)}`}</title></CheckCheck> : <Check aria-label="ارسال شد" size={12} />))}
                         </div>
                       </div>
                     </div>
@@ -579,7 +635,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
                     type="text"
                     aria-label="نوشتن پیام"
                     value={newMessage}
-                    onChange={(e) => setNewMessage(e.target.value)}
+                    onChange={(e) => { setNewMessage(e.target.value); presence.noteInput(Boolean(e.target.value.trim())); }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                         e.preventDefault();

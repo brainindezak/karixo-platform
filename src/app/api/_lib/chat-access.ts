@@ -16,6 +16,12 @@ export function isChatId(value: unknown): value is string {
 }
 
 export async function requireChatCaller(req: NextRequest) {
+  // Browser cross-origin cookie mutations must not depend on SameSite alone.
+  const origin = req.headers.get("origin");
+  if (!/^(GET|HEAD|OPTIONS)$/i.test(req.method) && (req.headers.get("sec-fetch-site") === "cross-site" ||
+      (origin !== null && origin !== new URL(req.url).origin && origin !== process.env.NEXT_PUBLIC_SITE_URL))) {
+    return { ok: false as const, res: chatError(403, "ORIGIN_FORBIDDEN") };
+  }
   const auth = await requireCallerUser(req);
   if (!auth.ok) auth.res.headers.set("Cache-Control", CHAT_PRIVATE["Cache-Control"]);
   else {

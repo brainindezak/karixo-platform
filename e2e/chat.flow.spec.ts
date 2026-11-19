@@ -77,3 +77,35 @@ test.describe("chat flow", () => {
     await expect(page.getByText(/گفتگوی مقصد در دسترس نیست/)).toBeVisible();
   });
 });
+
+// Uses the same local-only candidate migration as the built-app acceptance runner.
+test("chat deep links and private archive survive browser reload", async ({ request, playwright, page }) => {
+  test.skip(process.env.CHAT_PARTICIPANT_STATE !== "true", "requires isolated chat candidate schema");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const client = await loginViaDevLogin(request, TEST_USERS.client.phone);
+  const specialist = await loginViaDevLoginFresh(playwright, TEST_USERS.specialist.phone);
+  const flow = await seedMarketplaceFlow(client, specialist);
+  const response = await client.get(`/api/chat/conversations?request=${encodeURIComponent(flow.requestId)}`);
+  expect(response.ok()).toBe(true);
+  const { data: [{ id }] } = await response.json();
+  const content = `تاریخچهٔ شخصی ${randomUUID()}`;
+  expect((await specialist.post("/api/chat/messages", { data: { conversationId: id, content } })).ok()).toBe(true);
+  await page.context().addCookies((await client.storageState()).cookies);
+  await page.addInitScript(({ id, role }) => localStorage.setItem("karixo_user", JSON.stringify({ id, role })), TEST_USERS.client);
+  await page.goto(`/chat?conversation=${encodeURIComponent(id)}`);
+  await expect(page.getByText(content, { exact: true }).last()).toBeVisible();
+  await page.getByRole("button", { name: "گزینه‌ها" }).click();
+  await page.getByRole("button", { name: "آرشیو برای من" }).click();
+  await expect(page.getByText(/آرشیوشده برای شما/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/آرشیوشده برای شما/)).toBeVisible();
+  await page.getByRole("button", { name: "گزینه‌ها" }).click();
+  await page.getByRole("button", { name: "بازیابی از آرشیو" }).click();
+  await expect(page.getByText(/آرشیوشده برای شما/)).toHaveCount(0);
+  await page.getByRole("button", { name: "بستن منو" }).click();
+  await page.getByRole("button", { name: "پنهان برای من" }).click();
+  await expect(page.getByText(content, { exact: true })).toHaveCount(0);
+  const peer = await specialist.get(`/api/chat/messages?conversationId=${encodeURIComponent(id)}`);
+  expect((await peer.json()).data.some((row: { content: string }) => row.content === content)).toBe(true);
+  await closePool();
+});

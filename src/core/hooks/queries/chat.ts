@@ -27,6 +27,8 @@ export interface Conversation {
   contactUnlocked: boolean;
   counterpartPhone: string | null;
   isBlocked: boolean;
+  archived: boolean;
+  closed: boolean;
   blockedByMe: boolean;
   canSend: boolean;
   lastMessagePreview: string | null;
@@ -46,6 +48,8 @@ export interface ChatMessage {
   attachmentType?: string | null;
   createdAt: string;
   isRead: boolean;
+  deliveredAt?: string | null;
+  readAt?: string | null;
 }
 
 const isAccessError = (error: Error | null) => [401, 403, 404, 409].includes((error as (Error & { status?: number }) | null)?.status ?? 0);
@@ -57,6 +61,32 @@ export function useConversationsQuery(userId: string | null) {
   return useQuery({
     queryKey: queryKeys.conversations.forUser(userId), enabled: !!userId, ...polling,
     queryFn: ({ signal }) => apiQueryFn<Conversation[]>("/api/chat/conversations", { signal, headers: userHeaders(userId) }),
+  });
+}
+
+type InboxPage = { data: Conversation[]; nextCursor: string | null; personalState: boolean };
+export function useChatInbox(userId: string, search: string, archived: boolean) {
+  return useInfiniteQuery({
+    ...polling, queryKey: [...queryKeys.conversations.forUser(userId), "inbox", search, archived],
+    initialPageParam: null as string | null,
+    getNextPageParam: (last: InboxPage) => last.nextCursor,
+    queryFn: ({ signal, pageParam }) => {
+      const params = new URLSearchParams();
+      if (search) params.set("q", search);
+      if (archived) params.set("archived", "1");
+      if (pageParam) params.set("before", pageParam);
+      return apiQueryEnvelope<Conversation[], InboxPage>(`/api/chat/conversations?${params}`, { signal, headers: userHeaders(userId) });
+    },
+  });
+}
+
+export function useChatTarget(userId: string, selector: [string, string] | null) {
+  return useQuery({ ...polling, enabled: !!selector,
+    queryKey: [...queryKeys.conversations.forUser(userId), "target", selector],
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams(selector ? [selector] : []);
+      return (await apiQueryFn<Conversation[]>(`/api/chat/conversations?${params}`, { signal, headers: userHeaders(userId) }))[0];
+    },
   });
 }
 
@@ -90,6 +120,14 @@ export function useMessagesQuery(conversationId: string | null, userId: string |
       if (pageParam) params.set("before", pageParam);
       return apiQueryEnvelope<ChatMessage[], MessagePage>(`/api/chat/messages?${params}`, { signal, headers: userHeaders(userId) });
     },
+  });
+}
+
+export function useDeliveredMessagesMutation(userId: string) {
+  return useMutation({
+    mutationFn: ({ conversationId, messageIds }: { conversationId: string; messageIds: string[] }) => apiMutate("/api/chat/messages", {
+      method: "PATCH", headers: userHeaders(userId), body: { conversationId, messageIds, action: "delivered" },
+    }),
   });
 }
 

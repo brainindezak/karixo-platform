@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import { useReadMessagesMutation } from "./queries/chat";
+import { useDeliveredMessagesMutation, useReadMessagesMutation } from "./queries/chat";
 
 /** An open tab is not proof of reading; observe only visible incoming bubbles. */
 export function useChatReadReceipts(userId: string, conversationId: string | null,
@@ -34,4 +34,15 @@ export function useChatReadReceipts(userId: string, conversationId: string | nul
       document.removeEventListener("visibilitychange", schedule);
     };
   }, [conversationId, enabled, mutate, renderVersion, viewport]);
+}
+
+/** After REST history reaches the recipient app, acknowledge receipt separately from viewing. */
+export function useChatDeliveryReceipts(userId: string, conversationId: string | null, enabled: boolean,
+  pages: { pages: { data: { id: string; senderId: string; deliveredAt?: string | null; isRead: boolean }[] }[] } | undefined) {
+  const { mutate } = useDeliveredMessagesMutation(userId);
+  useEffect(() => {
+    if (!enabled || !conversationId || !pages) return;
+    const pending = [...new Set(pages.pages.flatMap(({ data }) => data.filter((msg) => msg.senderId !== userId && !msg.deliveredAt && !msg.isRead).map((msg) => msg.id)))];
+    for (let i = 0; i < pending.length; i += 50) mutate({ conversationId, messageIds: pending.slice(i, i + 50) });
+  }, [conversationId, enabled, mutate, pages, userId]);
 }

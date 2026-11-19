@@ -1,3 +1,4 @@
+import { visibleChatMessage } from "./chat-personal";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { conversations, messages, specialistProfiles, storedFiles } from "@/db/schema";
@@ -5,7 +6,7 @@ import { storageService } from "@/services/storage/storage-service";
 import { isUuid } from "@/core/validation/identifiers";
 import { storedFileIdFromAccessPath } from "./files";
 
-const CHAT_OBJECT = /^chat\/[a-f0-9]{32}\.(?:jpg|png|webp|gif|pdf)$/i;
+const CHAT_OBJECT = /^chat\/(?:minio\/v1\/)?[a-f0-9]{32}\.(?:jpg|png|webp|gif|pdf)$/i;
 const LEGACY_KEY = /\/(chat\/[a-f0-9]{32}\.(?:jpg|png|webp|gif|pdf))$/i;
 const CHAT_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"]);
 
@@ -39,7 +40,7 @@ export async function authorizeChatAttachment(messageId: string, caller: { id: s
   }).from(messages)
     .innerJoin(conversations, eq(messages.conversationId, conversations.id))
     .leftJoin(specialistProfiles, eq(conversations.specialistId, specialistProfiles.id))
-    .where(eq(messages.id, messageId)).limit(1);
+    .where(and(eq(messages.id, messageId), visibleChatMessage(caller.id))).limit(1);
   if (!row?.attachmentUrl || (row.customerId !== caller.id && !(caller.role === "specialist" && row.specialistUserId === caller.id))) return null;
   return resolveChatFile(row.senderId, null, row.attachmentUrl);
 }

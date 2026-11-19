@@ -6,7 +6,7 @@
 // tested in src/tests/realtime.test.ts.
 
 /** Event types components subscribe to through wsService. */
-export type RealtimeEventType = "message:new" | "message:read" | "notification:new";
+export type RealtimeEventType = "message:new" | "message:read" | "message:delivered" | "notification:new";
 
 export interface RealtimeEvent {
   type: RealtimeEventType;
@@ -49,6 +49,9 @@ export function mapPostgresChange(change: PostgresChangePayload): RealtimeEvent 
   const row = change.new ?? {};
   if (table === "messages" && eventType === "UPDATE" && row.is_read === true && typeof row.conversation_id === "string") {
     return { type: "message:read", conversationId: row.conversation_id, payload: {} };
+  }
+  if (table === "messages" && eventType === "UPDATE" && typeof row.delivered_at === "string" && typeof row.conversation_id === "string") {
+    return { type: "message:delivered", conversationId: row.conversation_id, payload: {} };
   }
   if (eventType !== "INSERT" && eventType !== "INSERT_COMMIT") return null;
 

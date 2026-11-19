@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
+import { MINIO_CHAT_PREFIX } from "@/services/storage/minio-chat";
 import { storageService } from "@/services/storage/storage-service";
 import {
   accessUrlForFile,
@@ -134,7 +135,8 @@ export async function POST(req: NextRequest) {
     const ext = extFromMime(mime);
     const bucket = bucketForFolder(folder);
     const privateObject = isPrivateFolder(folder);
-    const key = randomObjectKey(folder, ext);
+    const prefix = folder === "chat" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
+    const key = randomObjectKey(prefix, ext);
 
     const result = await storageService.upload({
       key,

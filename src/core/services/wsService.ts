@@ -37,6 +37,7 @@ class RealtimeWs {
   private userId = "";
   private listeners = new Map<string, Set<MessageHandler>>();
   private errorListeners = new Set<ErrorHandler>();
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private tokenRefreshTimer: ReturnType<typeof setInterval> | null = null;
   private consumers = 0;
   private generation = 0;
@@ -59,20 +60,31 @@ class RealtimeWs {
     };
   }
 
-  private async init(userId: string, generation: number) {
+  private async init(userId: string, generation: number, attempt = 0) {
     if (!REALTIME_ENABLED || !SUPABASE_URL || !SUPABASE_ANON_KEY) {
       // REST fallback mode — components already fetch; stay silent.
       return;
     }
     const current = () => generation === this.generation;
+    const retry = () => {
+      if (!current() || this.reconnectTimer !== null) return;
+      const delay = Math.min(60_000, 1000 * 2 ** Math.min(attempt, 6)) + Math.random() * 750;
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
+        if (current()) void this.init(userId, generation, attempt + 1);
+      }, delay);
+    };
     const requestToken = () => fetch("/api/realtime/token", {
-      method: "POST", headers: { "X-Karixo-Expected-User": userId }, cache: "no-store",
+      method: "POST", headers: { "X-Karixo-Expected-User": userId }, cache: "no-store", signal: AbortSignal.timeout(10_000),
     });
     try {
       const tokenRes = await requestToken();
       if (!current()) return;
       if (!tokenRes.ok) {
         this.emitError(new Error(`realtime token unavailable (${tokenRes.status}) — REST fallback`));
+        if (![401, 403, 409, 503].includes(tokenRes.status)) retry();
+        // 503 can mean either temporary service failure or unconfigured token service.
+        if (tokenRes.status === 503 && attempt < 5) retry();
         return;
       }
       const body = (await tokenRes.json()) as { data?: { token: string } };
@@ -142,7 +154,16 @@ class RealtimeWs {
         }
       }, TOKEN_REFRESH_MS);
     } catch (err) {
-      if (current()) this.emitError(err instanceof Error ? err : new Error("realtime init failed — REST fallback"));
+      if (current()) {
+        const partial = this.client;
+        this.client = null;
+        if (partial) {
+          partial.realtime.disconnect();
+          void partial.removeAllChannels().catch(() => {});
+        }
+        this.emitError(err instanceof Error ? err : new Error("realtime init failed — REST fallback"));
+        retry();
+      }
     }
   }
 
@@ -173,6 +194,10 @@ class RealtimeWs {
     this.generation++;
     this.consumers = 0;
     this.userId = "";
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.tokenRefreshTimer) {
       clearInterval(this.tokenRefreshTimer);
       this.tokenRefreshTimer = null;

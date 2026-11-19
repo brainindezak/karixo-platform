@@ -86,11 +86,9 @@ base() {
     NOTIFICATION_CHANNELS=in_app RATE_LIMIT_BACKEND=postgres "$@"
 }
 base ALLOW_TEST_SEED=true node --import tsx src/db/seed-db.ts > "$work/seed.log" 2>&1 || { tail -25 "$work/seed.log" >&2; exit 1; }
-if [[ "$mode" == active || "$mode" == candidate ]]; then
-  if [[ "$mode" == candidate ]]; then
-    # Validate reviewed changes only in this disposable clone. Do not insert a
-    # migration tag for a file that is not in the release journal.
-    clean PGHOST="$work/sock" node --input-type=module <<'JS'
+if [[ "$mode" == candidate || "$mode" == browser ]]; then
+  # This Unix-socket database belongs to this script, never a deployment target.
+  clean PGHOST="$work/sock" node --input-type=module - "$mode" <<'JS'
 import {readFileSync} from 'node:fs';
 import {strict as assert} from 'node:assert';
 import pg from 'pg';
@@ -99,7 +97,8 @@ await db.connect();
 try {
   const {rows: [row]} = await db.query("SELECT current_user AS role, inet_server_addr() IS NULL AS unix, current_setting('listen_addresses') AS listen");
   assert.deepEqual(row, {role:'karixo_qa', unix:true, listen:''});
-  const candidates = ['0043_platform_schema_health', '0047_chat_history_indexes'];
+  const candidates = ['0047_chat_history_indexes', '0048_chat_participant_state'];
+  if (process.argv[2] === 'candidate') candidates.unshift('0043_platform_schema_health');
   for (let pass = 0; pass < 2; pass++) {
     for (const tag of candidates) {
       for (const sql of readFileSync(`drizzle/pending/${tag}.sql`, 'utf8').split('--> statement-breakpoint')) await db.query(sql);
@@ -109,6 +108,9 @@ try {
   assert.equal(indexes.rowCount, 2);
 } finally { await db.end(); }
 JS
+fi
+if [[ "$mode" == active || "$mode" == candidate ]]; then
+  if [[ "$mode" == candidate ]]; then
     base node scripts/sync-rbac.mjs
   fi
   base NODE_ENV=test ALLOW_TEST_SEED=true node --import tsx src/tests/run-all.ts
@@ -118,9 +120,13 @@ else
   base node --input-type=module -e 'import { createServer } from "node:net"; const s = createServer(); s.on("error", () => { console.error("E2E port 3100 is occupied"); process.exitCode = 1; }); s.listen(3100, "127.0.0.1", () => s.close());'
   hmac=$(clean node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')
   base NODE_ENV=test OTP_HMAC_SECRET="$hmac" node --import tsx scripts/tests/prepare-local-browser-fixtures.ts "$work/sock" "$work/staff-totp"
-  base npm run build:e2e
-  base KARIXO_E2E_ISOLATED=1 KARIXO_E2E_TOTP_FILE="$work/staff-totp" OTP_HMAC_SECRET="$hmac" \
+  base CHAT_PARTICIPANT_STATE=true npm run build:e2e
+  browser_scope=()
+  if [[ "${KARIXO_CHAT_LOAD_PROBE:-}" == 1 ]]; then
+    browser_scope=(e2e/chat-load.spec.ts --workers=1)
+  fi
+  base CHAT_PARTICIPANT_STATE=true KARIXO_CHAT_LOAD_PROBE="${KARIXO_CHAT_LOAD_PROBE:-}" KARIXO_E2E_ISOLATED=1 KARIXO_E2E_TOTP_FILE="$work/staff-totp" OTP_HMAC_SECRET="$hmac" \
     PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
     PLAYWRIGHT_NO_VIDEO="${PLAYWRIGHT_NO_VIDEO:-}" PLAYWRIGHT_EXECUTABLE_PATH="${PLAYWRIGHT_EXECUTABLE_PATH:-}" \
-    npm run test:e2e -- --project="$project"
+    npm run test:e2e -- --project="$project" "${browser_scope[@]}"
 fi

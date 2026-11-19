@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
-import { realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import test from "node:test";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
@@ -46,7 +46,22 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.deepEqual(identity, { db: database, role: "karixo_test", unix: true, users: 0, tags: 43 });
     const calls: string[] = [];
     let objectStatus = 200;
-    t.mock.method(globalThis, "fetch", async (value: string, init?: RequestInit) => {
+    const minioOrigin = "https://minio-fixture.invalid";
+    let minioObject: string | null = null;
+    t.mock.method(globalThis, "fetch", async (value: string | Request, init?: RequestInit) => {
+      if (value instanceof Request) {
+        const url = new URL(value.url);
+        assert.equal(url.origin, minioOrigin);
+        if (url.search === "?policy") return new Response("<Code>NoSuchBucketPolicy</Code>", { status: 404 });
+        assert.match(url.pathname, /^\/sealed-chat\/chat\/minio\/v1\/[a-f0-9]{32}\.pdf$/);
+        if (value.method === "PUT") {
+          minioObject = url.pathname;
+          assert.equal((await value.arrayBuffer()).byteLength, 100);
+          return new Response(null, { status: 200 });
+        }
+        assert.equal(value.method, "HEAD");
+        return new Response(null, { status: url.pathname === minioObject ? 200 : 404 });
+      }
       const url = new URL(value);
       assert.equal(url.origin, origin, "no outbound calls outside the fake storage adapter");
       calls.push(url.pathname);
@@ -259,6 +274,145 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal(count, 4);
     assert.equal((await db.select().from(schema.transactions)).length, 1);
     assert.equal((await db.select().from(schema.ledgerEntries)).length, 1, "no duplicate side effect; legacy ledger is not a double-entry acceptance test");
+    for (const tag of ["0047_chat_history_indexes", "0048_chat_participant_state"]) {
+      const statements = readFileSync(`drizzle/pending/${tag}.sql`, "utf8").split("--> statement-breakpoint");
+      for (let pass = 0; pass < 2; pass++) for (const statement of statements) await pool.query(statement);
+    }
+    // Rollback retains personal state and existing records, not a destructive DROP.
+    await pool.query(readFileSync("drizzle/pending/0048_chat_participant_state.down.sql", "utf8"));
+    process.env.CHAT_PARTICIPANT_STATE = "true";
+    const { POST: personal } = await import("../../src/app/api/chat/conversations/[id]/personal/route");
+    const { POST: presence } = await import("../../src/app/api/chat/conversations/[id]/presence/route");
+    const threadParams = { params: Promise.resolve({ id: "thread" }) };
+    const act = (who: string, action: string, args: object = {}) => personal(requestBody("/api/chat/conversations/thread/personal", who, { action, ...args }), threadParams);
+    const ping = (who: string, typing = false) => presence(requestBody("/api/chat/conversations/thread/presence", who, { visible: true, typing }), threadParams);
+    const inboxData = async (who: string, suffix = "") => (await inbox(req(`/api/chat/conversations${suffix}`, who))).json();
+    assert.equal((await act("outsider", "archive")).status, 404);
+    assert.equal((await act("client", "remove-for-all")).status, 403);
+    assert.equal((await act("client", "archive")).status, 200);
+    const inThread = (x: { data: Array<{ id: string }> }) => x.data.some((c) => c.id === "thread");
+    assert.equal(inThread(await inboxData("client")), false);
+    assert.equal(inThread(await inboxData("specialist")), true);
+    assert.equal(inThread(await inboxData("client", "?archived=1")), true);
+    assert.equal((await inbox(req("/api/chat/conversations?conversation=thread", "support"))).status, 404);
+    assert.equal(inThread(await inboxData("client", "?conversation=thread")), true);
+    assert.equal((await act("client", "restore")).status, 200);
+    assert.equal(inThread(await inboxData("client")), true);
+    assert.equal((await act("client", "hide-message", { messageId: message.id })).status, 200);
+    assert.equal((await chatDownload(req(message.attachmentUrl, "client"), { params })).status, 404);
+    assert.equal((await chatDownload(req(message.attachmentUrl, "specialist"), { params })).status, 302);
+    const rls = await pool.connect();
+    try {
+      await rls.query("BEGIN");
+      await rls.query("GRANT SELECT ON messages, conversations, specialist_profiles TO authenticated");
+      await rls.query("SET LOCAL ROLE authenticated");
+      for (const [sub, expected] of [["client", 0], ["specialist", 1], ["support", 0]]) {
+        await rls.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub })]);
+        assert.equal((await rls.query("SELECT id FROM messages WHERE id = $1", [message.id])).rowCount, expected);
+      }
+      await rls.query("RESET ROLE");
+      await rls.query("UPDATE users SET role = 'support_agent' WHERE id = 'specialist'");
+      await rls.query("SET LOCAL ROLE authenticated");
+      await rls.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: "specialist" })]);
+      assert.equal((await rls.query("SELECT id FROM messages WHERE id = $1", [message.id])).rowCount, 0,
+        "a retained specialist profile cannot give a staff role access to a former specialist thread");
+    } finally { await rls.query("ROLLBACK"); rls.release(); }
+    assert.equal((await act("client", "hide-history")).status, 200);
+    assert.equal((await (await history("client")).json()).data.length, 0);
+    assert.equal((await (await history("specialist")).json()).data.length, 50);
+    const newMessage = await send("specialist", { content: "after personal cutoff" });
+    assert.equal(newMessage.status, 200);
+    const { data: acknowledged } = await newMessage.json();
+    const receipt = async () => (await (await history("specialist")).json()).data.find((row: { id: string }) => row.id === acknowledged.id);
+    const ack = (who: string, action?: string) => chatRead(req("/api/chat/messages", who, { method: "PATCH",
+      body: JSON.stringify({ conversationId: "thread", messageIds: [acknowledged.id], action }) }));
+    assert.equal((await (await history("client")).json()).data[0].content, "after personal cutoff");
+    assert.equal((await receipt()).deliveredAt, null, "GET does not acknowledge delivery");
+    assert.equal((await ack("outsider", "delivered")).status, 404);
+    assert.equal((await (await ack("specialist", "delivered")).json()).data.updated, 0);
+    cookies.clientDevice = `karixo_session=${(await createSession({ userId: "client" })).token}`;
+    const acknowledgments = await Promise.all([ack("client", "delivered"), ack("clientDevice", "delivered")]);
+    const updates = await Promise.all(acknowledgments.map(async (response) => (await response.json()).data.updated));
+    assert.deepEqual(updates.sort(), [0, 1]);
+    const firstDelivery = (await receipt()).deliveredAt;
+    assert.match(firstDelivery, /\.\d{6}Z$/);
+    assert.equal((await receipt()).readAt, null);
+    assert.equal((await (await ack("clientDevice")).json()).data.updated, 1);
+    assert.ok((await receipt()).readAt);
+    assert.equal((await receipt()).deliveredAt, firstDelivery);
+    process.env.CHAT_PRIVACY_FILTERS = "true";
+    process.env.CHAT_PARTICIPANT_STATE = "false";
+    assert.equal((await (await history("client")).json()).data.length, 1);
+    assert.equal((await chatDownload(req(message.attachmentUrl, "client"), { params })).status, 404);
+    assert.equal((await act("client", "archive")).status, 503);
+    process.env.CHAT_PARTICIPANT_STATE = "true";
+    assert.equal((await ping("outsider")).status, 404);
+    assert.deepEqual((await (await ping("client")).json()).data, { sharing: false, online: false, typing: false, lastSeenAt: null });
+    assert.equal((await act("client", "share-presence", { enabled: true })).status, 200);
+    assert.equal((await act("specialist", "share-presence", { enabled: true })).status, 200);
+    assert.equal((await (await ping("client", true)).json()).data.online, false, "never show the caller's own lease");
+    assert.equal((await (await ping("specialist", true)).json()).data.typing, true);
+    assert.equal((await (await ping("client")).json()).data.online, true);
+    await pool.query("UPDATE chat_presence_leases SET seen_at = clock_timestamp() - interval '1 minute', typing_at = null");
+    const expired = (await (await ping("client")).json()).data;
+    assert.equal(expired.online, false);
+    assert.equal(expired.typing, false);
+    assert.notEqual(expired.lastSeenAt, null);
+    assert.equal((await act("specialist", "share-presence", { enabled: false })).status, 200);
+    assert.equal((await (await ping("client")).json()).data.lastSeenAt, null);
+    const crossOrigin = await chatSend(req("/api/chat/messages", "client", {
+      method: "POST", headers: { origin: "https://untrusted.invalid", "sec-fetch-site": "cross-site" },
+      body: JSON.stringify({ conversationId: "thread", content: "synthetic" }),
+    }));
+    assert.equal(crossOrigin.status, 403);
+
+    await pool.query(`INSERT INTO conversations(id, customer_id, specialist_id, updated_at)
+      SELECT 'load-thread-' || i, 'client', 'sp', '2020-01-01 00:00:00.123456+00'::timestamptz FROM generate_series(1,65) i`);
+    await pool.query(`INSERT INTO messages (conversation_id,sender_id,content,created_at)
+      SELECT 'thread', 'client', 'synthetic capacity', now() - interval '10 years' FROM generate_series(1,20000)`);
+    const seenThreads = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      const page = await inboxData("client", cursor ? `?before=${encodeURIComponent(cursor)}` : "");
+      assert.ok(page.data.length <= 30);
+      for (const row of page.data) { assert.equal(seenThreads.has(row.id), false); seenThreads.add(row.id); }
+      cursor = page.nextCursor;
+    } while (cursor);
+    assert.equal(seenThreads.size, 67);
+    const samples = await Promise.all(Array.from({ length: 24 }, async () => {
+      const start = performance.now();
+      const result = await history("specialist");
+      assert.equal(result.status, 200);
+      assert.equal((await result.json()).data.length, 50);
+      return performance.now() - start;
+    }));
+    samples.sort((a, b) => a - b);
+    t.diagnostic(`local socket history: 24 concurrent / 20,000 added rows; p95=${samples[22].toFixed(1)}ms (route handlers, not HTTP/WSS)`);
+    const bytes = (await pool.query("SELECT count(*)::int AS total FROM messages WHERE conversation_id = 'thread'")).rows[0].total;
+    assert.equal(bytes, 20068, "archive/hide operations did not remove stored messages");
+    process.env.CHAT_MINIO_ENDPOINT = minioOrigin;
+    process.env.CHAT_MINIO_BUCKET = "sealed-chat";
+    process.env.CHAT_MINIO_ACCESS_KEY = "fixture";
+    process.env.CHAT_MINIO_SECRET_KEY = "fixture";
+    process.env.CHAT_MINIO_UPLOADS = "true";
+    const minioUpload = await uploadFile("client", "chat");
+    assert.equal(minioUpload.status, 200);
+    const { data: minioFile } = await minioUpload.json();
+    assert.equal(minioFile.key, undefined);
+    const { data: minioMessage } = await (await send("client", { attachmentFileId: minioFile.id })).json();
+    assert.ok(minioMessage.attachmentUrl);
+    process.env.CHAT_MINIO_UPLOADS = "false";
+    const downloadParams = { params: Promise.resolve({ id: minioMessage.id }) };
+    assert.equal((await chatDownload(req(minioMessage.attachmentUrl, "support"), downloadParams)).status, 404);
+    const signedMinio = await chatDownload(req(minioMessage.attachmentUrl, "specialist"), downloadParams);
+    assert.equal(signedMinio.status, 302);
+    const signedLocation = new URL(signedMinio.headers.get("location")!);
+    assert.equal(signedLocation.origin, minioOrigin);
+    assert.equal(signedLocation.pathname, minioObject);
+    assert.equal(signedLocation.searchParams.get("X-Amz-Expires"), "60");
+    const oldDownload = await chatDownload(req(message.attachmentUrl, "specialist"), { params });
+    assert.equal(new URL(oldDownload.headers.get("location")!).origin, origin);
+
   } finally {
     paymentGatewayService.setProviderForTesting(null);
     await pool.end();

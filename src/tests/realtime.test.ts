@@ -124,6 +124,10 @@ async function main() {
     const event = mapPostgresChange({ table: "messages", eventType: "UPDATE", new: { conversation_id: "c", is_read: true, content: "fixture" } });
     return event?.type === "message:read" && event.conversationId === "c" && Object.keys(event.payload).length === 0;
   })());
+  check("delivery updates expose only the conversation invalidation", (() => {
+    const event = mapPostgresChange({ table: "messages", eventType: "UPDATE", new: { conversation_id: "c", delivered_at: "2026-11-18T00:00:00Z", content: "fixture" } });
+    return event?.type === "message:delivered" && event.conversationId === "c" && Object.keys(event.payload).length === 0;
+  })());
   check(
     "unknown tables / malformed payloads do not map",
     mapPostgresChange({ table: "escrows", eventType: "INSERT", new: {} }) === null &&
