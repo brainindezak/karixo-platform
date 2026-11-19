@@ -18,6 +18,12 @@
 
 برای پذیرش واقعی از [برنامه انتقال](production-migration-plan-fa.md)، [چک‌لیست امنیت](production-security-checklist-fa.md) و [طرح بازیابی](backup-and-disaster-recovery-fa.md) پیروی شود. تا رفع بلوکرها، مالک نباید برای DNS یا Cutover تأیید بدهد.
 
+### شاهد اجرای کد `ac39bab`
+
+- **محلی:** Lint و TypeScript موفق؛ قراردادها **۶۲/۶۲**؛ بررسی dependency تولید با `npm audit --omit=dev` بدون مورد گزارش‌شده؛ build آفلاین **۲۱۹ صفحه**. Chromium روی HTTPS **۲۹ موفق، ۳ skip** (دو آزمون بار جدا و یک Passkey در fixture HTTPS). PostgreSQL ایزوله **۱۱/۱۱** در integration و **۷۲/۷۲** suite کاندید؛ بازیابی آزمایشی WAL در دو نقطهٔ زمانی و تطبیق بایت فایل و مجوز چت موفق بود.
+- **GitHub Actions:** [اجرای 44530202309 روی SHA کد](https://github.com/brainindezak/karixo-platform/actions/runs/44530202309): build هر سه Docker target و رد شروع بدون تنظیمات، job دیتابیس/بازیابی و Chromium/Firefox در بازبینی اولیه موفق‌اند. وضعیت نهایی هر job، از جمله WebKit، در همان اجرا مشخص است. Docker واقعی در CI ساخته شد، ولی هیچ container با credential در **Gerdoo** اجرا نشد.
+- دسترس‌پذیری هدف **۹۹٫۹٪ ماهانه**، هدف عدم از دست رفتن رویداد و RPO/RTO هنوز SLA تأییدشده نیستند؛ آزمون queue فقط receipt داخلی `release_probe` را اثبات می‌کند. آزمون عملکرد، ارقام محیط محلی است و CPU/RAM/Storage گردو اندازه‌گیری نشده‌اند.
+
 ### اجرای قابل تکرار محلی
 
 ```sh
