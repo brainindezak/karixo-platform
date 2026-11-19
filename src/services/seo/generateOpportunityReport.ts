@@ -1,6 +1,5 @@
 // ─── KARIXO SEO OPPORTUNITY REPORT GENERATOR ────────────────────────────────
-// Run:  node --env-file=.env.local node_modules/tsx/dist/cli.mjs \
-//         src/services/seo/generateOpportunityReport.ts
+// Run: npm run seo:report
 //
 // Builds the opportunity model from REAL GSC data (if present in data/gsc/) or
 // the supply-driven fallback, and writes a human-readable Markdown report to

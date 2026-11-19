@@ -1,24 +1,14 @@
-import type { Metadata } from "next";
+import { pageMetadata } from "@/services/seo/metadata";
+import { publicPages } from "@/services/seo/publicPages";
+import { PageSeo } from "@/components/seo/PageSeo";
 import Link from "next/link";
 import { ShieldCheck, Lock, Eye, Database, UserCheck, Clock, FileText, ArrowLeft } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
-
-export const metadata: Metadata = {
-  title: { absolute: "حریم خصوصی کاریکسو" },
-  description: "سیاست حریم خصوصی کاریکسو — چه داده‌هایی جمع‌آوری می‌شود، چگونه استفاده می‌شود و حقوق شما به‌عنوان کاربر.",
-  alternates: { canonical: `${baseUrl}/privacy` },
-  openGraph: {
-    title: "حریم خصوصی کاریکسو",
-    description: "سیاست حریم خصوصی و حفاظت از داده‌ها در پلتفرم کاریکسو",
-    url: `${baseUrl}/privacy`,
-    type: "website",
-  },
-  robots: { index: true, follow: true },
-};
+const page = publicPages.privacy;
+export const metadata = pageMetadata(page);
 
 const PRIVACY_SECTIONS = [
   {
@@ -164,6 +154,7 @@ export default function PrivacyPage() {
   return (
     <div className="min-h-screen w-full min-w-0 max-w-full w-full min-w-0 max-w-full flex flex-col bg-[#050507] text-white font-sans" dir="rtl">
       <Navbar />
+      <PageSeo page={page} crumbs={[page]} />
 
       {/* Header */}
       <section className="border-b border-zinc-800/80 bg-gradient-to-b from-emerald-950/20 via-[#050507] to-transparent py-14 sm:py-20 text-center relative overflow-hidden">

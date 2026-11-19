@@ -1,3 +1,5 @@
+import { privateCrawlPrefixes, noindexReadPrefixes, privateRobotsHeader } from "./src/services/seo/crawlPolicy";
+import { canonicalOrigin } from "./src/services/seo/site";
 import type { NextConfig } from "next";
 import { getRealtimeEndpoint } from "./src/core/realtime/endpoint";
 import { withSentryConfig } from "@sentry/nextjs/config";
@@ -97,8 +99,25 @@ const nextConfig: NextConfig = {
     minimumCacheTTL: 60 * 60 * 24 * 30,
   },
 
+  async rewrites() {
+    return [{ source: "/sitemap-:shard([1-9][0-9]{0,5}).xml", destination: "/sitemaps/:shard.xml" }];
+  },
+
   async headers() {
     return [
+      {
+        // Other hosts (including Arena, Netlify previews and staging) must
+        // never compete with the real canonical host. Crawlers can read this.
+        source: "/:path*",
+        ...(process.env.CONTEXT === "deploy-preview" || process.env.CONTEXT === "branch-deploy" ? {} : {
+          missing: [{ type: "host" as const, value: new URL(canonicalOrigin(process.env.SEO_CANONICAL_ORIGIN)).hostname.replaceAll(".", "\\.") }],
+        }),
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
+      ...[...privateCrawlPrefixes, ...noindexReadPrefixes].map((path) => ({
+        source: `/${path}/:rest*`,
+        headers: [privateRobotsHeader],
+      })),
       {
         source: "/(.*)",
         headers: securityHeaders,

@@ -6,7 +6,7 @@ import { getRealtimeEndpoint } from '../../src/core/realtime/endpoint.ts';
 
 const configured = {
   CONTEXT: 'production', DATABASE_URL: 'postgresql://runtime:fixture@staging.invalid/karixo', DATABASE_SSL: 'verify-full',
-  KARIXO_MANAGED_TARGET_ID: '8c3497ce-270e-4715-af23-91236095027b', KARIXO_MANAGED_TARGET_ENDPOINT: 'staging.invalid:5432',
+  KARIXO_MANAGED_TARGET_ID: '8c3497ce-270e-4715-af23-91236095027b', KARIXO_MANAGED_TARGET_ENDPOINT: 'staging.invalid:5432', SEO_CANONICAL_ORIGIN: 'https://example.ir',
   AUTH_PASSWORD_PEPPER: 'fixture-only-password-pepper', OTP_HMAC_SECRET: 'fixture-only-otp-secret-is-long-enough',
   NEXT_PUBLIC_SITE_URL: 'https://stage.invalid', WEB_AUTHN_ORIGIN: 'https://stage.invalid', WEB_AUTHN_RP_ID: 'stage.invalid',
 };
@@ -36,6 +36,7 @@ test('preview build never inherits runtime/database/provider inputs or emits a r
     'AUTH_PASSWORD_PEPPER', 'NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY', 'KARIXO_MANAGED_TARGET_ID']) assert.ok(!(key in child), key);
   assert.equal(new URL(child.DATABASE_URL).searchParams.get('host'), '/tmp/empty-build/socket');
   assert.equal(new URL(child.DATABASE_URL).password, '');
+  assert.equal(child.SEO_CANONICAL_ORIGIN, 'https://example.ir');
   assert.equal(child.NEXT_PUBLIC_REALTIME_ENABLED, 'false');
   assert.equal(child.NEXT_PUBLIC_USE_MOCK_API, 'false');
 });
@@ -59,7 +60,7 @@ test('browser CSP gets the exact WSS source only when realtime is enabled', asyn
     process.env.NEXT_PUBLIC_SUPABASE_URL = origin;
     const { default: wrapper } = await import(`../../next.config.ts?fixture=${version}`);
     const config = typeof wrapper === 'function' ? await wrapper('phase-production-build', { defaultConfig: {} }) : wrapper;
-    return (await config.headers())[0].headers.find(({ key }) => key === 'Content-Security-Policy').value;
+    return (await config.headers()).flatMap((rule) => rule.headers).find(({ key }) => key === 'Content-Security-Policy').value;
   }
   const prior = [process.env.NEXT_PUBLIC_REALTIME_ENABLED, process.env.NEXT_PUBLIC_SUPABASE_URL];
   try {
@@ -68,6 +69,27 @@ test('browser CSP gets the exact WSS source only when realtime is enabled', asyn
     assert.doesNotMatch(await header('true', 'https://*.example.net', 'invalid'), /wss:/);
   } finally {
     for (const [i, key] of ['NEXT_PUBLIC_REALTIME_ENABLED', 'NEXT_PUBLIC_SUPABASE_URL'].entries()) {
+      if (prior[i] === undefined) delete process.env[key]; else process.env[key] = prior[i];
+    }
+  }
+});
+
+test('SEO noindex is unconditional in hosted previews and uses an exact canonical host elsewhere', async () => {
+  const { default: wrapper } = await import('../../next.config.ts?fixture=seo');
+  const config = typeof wrapper === 'function' ? await wrapper('phase-production-build', { defaultConfig: {} }) : wrapper;
+  const keys = ['CONTEXT', 'SEO_CANONICAL_ORIGIN'];
+  const prior = keys.map((key) => process.env[key]);
+  try {
+    process.env.SEO_CANONICAL_ORIGIN = 'https://example.ir';
+    const rule = async () => (await config.headers()).find((item) => item.headers.some((header) => header.key === 'X-Robots-Tag' && header.value === 'noindex, nofollow'));
+    process.env.CONTEXT = 'production';
+    assert.deepEqual((await rule()).missing, [{ type: 'host', value: 'example\\.ir' }]);
+    for (const preview of ['deploy-preview', 'branch-deploy']) {
+      process.env.CONTEXT = preview;
+      assert.equal((await rule()).missing, undefined);
+    }
+  } finally {
+    for (const [i, key] of keys.entries()) {
       if (prior[i] === undefined) delete process.env[key]; else process.env[key] = prior[i];
     }
   }

@@ -1,51 +1,10 @@
-import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { pageMetadata } from "@/services/seo/metadata";
+import { publicPages } from "@/services/seo/publicPages";
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
+const page = publicPages.specialists;
+export const metadata = pageMetadata({ ...page, dynamicImage: true });
 
-export const metadata: Metadata = {
-  title: { absolute: "متخصصین احراز هویت شده کاریکسو | جستجوی متخصص در ایران" },
-  description:
-    "متخصص مورد نیاز خود را در کاریکسو پیدا کنید — جستجو بر اساس مهارت، استان، شهر، امتیاز، تجربه، قیمت و وضعیت تایید. وضعیت مالی معامله قابل پیگیری است.",
-  alternates: {
-    canonical: `${baseUrl}/specialists`,
-  },
-  openGraph: {
-    title: "متخصصین کاریکسو — احراز هویت شده",
-    description: "جستجوی متخصص بر اساس مهارت، استان، امتیاز و تجربه در کاریکسو",
-    url: `${baseUrl}/specialists`,
-    type: "website",
-  },
-  robots: {
-    index: true,
-    follow: true,
-  },
-};
-
-const breadcrumbJsonLd = {
-  "@context": "https://schema.org",
-  "@type": "BreadcrumbList",
-  itemListElement: [
-    { "@type": "ListItem", position: 1, name: "خانه", item: baseUrl },
-    { "@type": "ListItem", position: 2, name: "متخصصین", item: `${baseUrl}/specialists` },
-  ],
-};
-
-const collectionJsonLd = {
-  "@context": "https://schema.org",
-  "@type": "CollectionPage",
-  name: "متخصصین کاریکسو",
-  description: "فهرست متخصصان احراز هویت‌شدهٔ در دسترس — فیلتر بر اساس مهارت، شهر، امتیاز، تجربه و قیمت",
-  url: `${baseUrl}/specialists`,
-  isPartOf: { "@type": "WebSite", name: "کاریکسو", url: baseUrl },
-};
-
-export default function SpecialistsLayout({ children }: { children: ReactNode }) {
-  return (
-    <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }} />
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionJsonLd) }} />
-      {children}
-    </>
-  );
+export default function Layout({ children }: { children: ReactNode }) {
+  return <>{children}</>;
 }

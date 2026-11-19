@@ -5,6 +5,7 @@
 // grounded in an actual entity (service name, category, province) or an actual
 // KARIXO mechanism (escrow, verification, qualification) that exists in the DB.
 
+import { getServiceGuide } from "./serviceGuides";
 import type { FlatSpecialty } from "@/db/taxonomy";
 import { getServiceRiskProfile, riskLabelFa } from "@/db/service-risk";
 
@@ -23,37 +24,33 @@ export function serviceAliases(s: FlatSpecialty): string[] {
 
 // ── TITLES ───────────────────────────────────────────────────────────────────
 export function serviceTitle(s: FlatSpecialty): string {
-  return `${s.name} | سفارش آنلاین با پرداخت امن کاریکسو`;
+  return `${s.name} | ثبت درخواست و دریافت پیشنهاد | کاریکسو`;
 }
 export function serviceLocationTitle(s: FlatSpecialty, provinceName: string): string {
-  return `${s.name} در ${provinceName} | متخصص تأیید‌شده کاریکسو`;
+  return `${s.name} در ${provinceName} | پوشش استان و متخصصان | کاریکسو`;
 }
 export function serviceCityTitle(s: FlatSpecialty, cityName: string): string {
   // Natural Persian location phrasing: «سرویس X در شهر Y», not «سرویس X شهر Y».
-  return `${s.name} در ${cityName} | بهترین متخصص تأیید‌شده کاریکسو`;
+  return `${s.name} در ${cityName} | عرضهٔ شهری و ثبت درخواست | کاریکسو`;
 }
 
 // ── META DESCRIPTIONS (≤ ~160 chars, unique, truthful) ───────────────────────
 export function serviceDescription(s: FlatSpecialty, supplyCount: number): string {
-  const supply =
-    supplyCount > 0
-      ? `${faNum(supplyCount)} متخصص تأیید‌شده`
-      : "متخصصان تأیید‌شده";
-  return `سفارش ${s.name} در کاریکسو — دسترسی به ${supply} در ${s.categoryName}، با پرداخت امن (نگه‌داری وجه تا پایان کار)، قرارداد شفاف و امکان انتخاب متخصص بر اساس تجربه و امتیاز.`;
+  if (supplyCount < 1) return `با ${s.name} در کاریکسو آشنا شوید. وضعیت عرضه و جزئیات ثبت درخواست و مقایسهٔ پیشنهادها را بررسی کنید.`;
+  const editorial = getServiceGuide(s.slug);
+  return editorial
+    ? `راهنمای قیمت ${s.name}، جزئیات لازم برای ثبت درخواست و معیارهای مقایسهٔ پیشنهادها؛ همراه با وضعیت عرضهٔ این خدمت در کاریکسو.`
+    : `برای ${s.name} در کاریکسو درخواست ثبت کنید و سوابق متخصصان، زمان اجرا و پیشنهادهای قیمت را کنار هم بررسی کنید.`;
 }
-export function serviceLocationDescription(
-  s: FlatSpecialty,
-  provinceName: string,
-  count: number
-): string {
-  return `${s.name} در ${provinceName}: ${faNum(count)} متخصص تأیید‌شده و فعال کاریکسو آماده ارائه خدمت هستند. ثبت رایگان درخواست، پرداخت امن و پیگیری کامل سفارش تا تحویل.`;
+export function serviceLocationDescription(s: FlatSpecialty, provinceName: string, count: number): string {
+  return count > 0
+    ? `${s.name} در ${provinceName}؛ فهرست ${faNum(count)} متخصص دارای پروفایل عمومی، شهرهای دارای عرضه و مسیر دریافت پیشنهاد را در کاریکسو بررسی کنید.`
+    : `وضعیت عرضهٔ ${s.name} در ${provinceName} را ببینید و گزینه‌های سایر مناطق را در کاریکسو بررسی کنید.`;
 }
-export function serviceCityDescription(
-  s: FlatSpecialty,
-  cityName: string,
-  count: number
-): string {
-  return `${s.name} در ${cityName} با کاریکسو: ${faNum(count)} متخصص تأیید‌شدهٔ محلی آمادهٔ ارائهٔ خدمت در ${cityName} هستند. درخواست رایگان ثبت کنید، پیشنهاد قیمت بگیرید و با پرداخت امن سفارش دهید.`;
+export function serviceCityDescription(s: FlatSpecialty, cityName: string, count: number): string {
+  return count > 0
+    ? `برای ${s.name} در ${cityName}، پروفایل ${faNum(count)} متخصص محلی را مرور کنید و جزئیات کار را برای دریافت پیشنهاد در کاریکسو بنویسید.`
+    : `عرضهٔ ${s.name} در ${cityName} و گزینه‌های مناطق دیگر را در کاریکسو بررسی کنید.`;
 }
 
 // ── ON-PAGE H1 / intro ───────────────────────────────────────────────────────
@@ -69,31 +66,13 @@ export function serviceCityH1(s: FlatSpecialty, cityName: string): string {
 
 /** Lead paragraph — grounded in category + aliases, no filler. */
 export function serviceIntro(s: FlatSpecialty): string {
-  const aliases = serviceAliases(s);
-  const aliasClause =
-    aliases.length > 0 ? ` (${aliases.slice(0, 3).join("، ")})` : "";
-  return `${s.name}${aliasClause} یکی از خدمات دستهٔ «${s.categoryName}» در کاریکسو است. در این صفحه می‌توانید متخصصان تأیید‌شدهٔ این خدمت را ببینید، سفارش خود را ثبت کنید و با پرداخت امن کاریکسو، هزینه تا پایان و تأیید کار نزد پلتفرم نگه‌داری می‌شود.`;
+  return `${s.name} در دستهٔ «${s.categoryName}» قرار دارد. جزئیات کار را مشخص کنید، پروفایل‌ها را بررسی کنید و پیشنهادها را از نظر قیمت، زمان و دامنهٔ کار مقایسه کنید.`;
 }
-export function serviceLocationIntro(
-  s: FlatSpecialty,
-  provinceName: string,
-  count: number
-): string {
-  return `برای دریافت خدمت «${s.name}» در استان ${provinceName}، هم‌اکنون ${faNum(
-    count
-  )} متخصص تأیید‌شدهٔ کاریکسو در این استان فعال هستند. کافیست درخواست خود را رایگان ثبت کنید تا متخصصان پیشنهاد قیمت بدهند؛ پرداخت شما تا پایان کار به‌صورت امن نگه‌داری می‌شود.`;
+export function serviceLocationIntro(s: FlatSpecialty, provinceName: string, count: number): string {
+  return `${serviceLocationDescription(s, provinceName, count)} تعداد پروفایل‌ها به‌معنای تضمین پذیرش سفارش نیست.`;
 }
-export function serviceCityIntro(
-  s: FlatSpecialty,
-  cityName: string,
-  count: number
-): string {
-  const aliases = serviceAliases(s);
-  const aliasClause =
-    aliases.length > 0 ? ` اگر دنبال ${aliases.slice(0, 2).join(" یا ")} در ${cityName} هستید،` : "";
-  return `${s.name} در ${cityName}؟${aliasClause} در کاریکسو ${faNum(
-    count
-  )} متخصص تأیید‌شدهٔ فعال در ${cityName} آمادهٔ ارائهٔ خدمت هستند. درخواست خود را رایگان ثبت کنید تا متخصصان محلی پیشنهاد قیمت بدهند؛ هزینه تا پایان و تأیید کار نزد کاریکسو به‌صورت امن نگه‌داری می‌شود.`;
+export function serviceCityIntro(s: FlatSpecialty, cityName: string, count: number): string {
+  return `${serviceCityDescription(s, cityName, count)} هزینهٔ نهایی به جزئیات درخواست و پیشنهاد متخصص بستگی دارد.`;
 }
 
 // ── "How KARIXO works" — same real 4 steps everywhere (truthful mechanism) ───
@@ -107,12 +86,12 @@ export const HOW_IT_WORKS: { title: string; body: string }[] = [
     body: "متخصصان تأیید‌شده پیشنهاد قیمت و زمان ارسال می‌کنند؛ بر اساس تجربه، امتیاز و نمونه‌کار انتخاب می‌کنید.",
   },
   {
-    title: "۳. پرداخت امن (نگه‌داری وجه)",
-    body: "هزینه نزد کاریکسو نگه‌داری می‌شود و تا تأیید نهایی کار، به متخصص پرداخت نمی‌شود.",
+    title: "۳. بررسی شرایط پرداخت",
+    body: "پیش از تأیید پیشنهاد، مبلغ، کارمزد و شرایط پرداخت و تسویهٔ همان سفارش را بررسی کنید.",
   },
   {
     title: "۴. تحویل و تأیید کار",
-    body: "پس از انجام و تأیید شما، وجه برای متخصص آزاد می‌شود. در صورت اختلاف، فرایند داوری کاریکسو در دسترس است.",
+    body: "نتیجهٔ کار و وضعیت سفارش را بررسی کنید. در صورت اختلاف، از مسیر پشتیبانی همان سفارش پیگیری کنید.",
   },
 ];
 
@@ -121,7 +100,7 @@ export function serviceTrustSignals(s: FlatSpecialty): string[] {
   const risk = getServiceRiskProfile(s.slug);
   const signals = [
     "احراز هویت متخصصان پیش از فعالیت",
-    "پرداخت امن؛ نگه‌داری وجه تا پایان و تأیید کار",
+    "شفافیت مبلغ، کارمزد و وضعیت پرداخت در مسیر سفارش",
     "قرارداد شفاف و پیگیری کامل سفارش",
     "امکان ثبت نظر و امتیاز پس از انجام واقعی کار",
     "فرایند داوری و رسیدگی به اختلاف",
@@ -150,19 +129,19 @@ export function serviceFaq(
   const faq: FaqItem[] = [];
   faq.push({
     q: `چطور در کاریکسو ${s.name} سفارش دهم؟`,
-    a: `درخواست خود را به‌صورت رایگان ثبت کنید؛ متخصصان تأیید‌شدهٔ «${s.name}» پیشنهاد قیمت می‌دهند و شما بهترین گزینه را انتخاب می‌کنید. پرداخت تا پایان کار نزد کاریکسو نگه‌داری می‌شود.`,
+    a: `درخواست خود را به‌صورت رایگان ثبت کنید؛ متخصصان تأیید‌شدهٔ «${s.name}» پیشنهاد قیمت می‌دهند؛ قیمت، زمان و موارد مشمول پیشنهاد را با هم مقایسه کنید.`,
   });
   if (supplyCount > 0) {
     faq.push({
       q: `چند متخصص ${s.name} در کاریکسو فعال هستند؟`,
       a: `هم‌اکنون ${faNum(
         supplyCount
-      )} متخصص تأیید‌شده برای «${s.name}» در کاریکسو فعال‌اند و آمادهٔ ارائهٔ پیشنهاد برای درخواست شما هستند.`,
+      )} متخصص تأیید‌شده برای «${s.name}» در کاریکسو فعال‌اند؛ پذیرش هر درخواست به شرایط و زمان متخصص بستگی دارد.`,
     });
   }
   faq.push({
-    q: `آیا پرداخت برای ${s.name} امن است؟`,
-    a: `بله. هزینه از طریق درگاه امن پرداخت و نزد کاریکسو نگه‌داری می‌شود و تنها پس از تأیید نهایی کار به متخصص پرداخت می‌گردد. در صورت بروز اختلاف، فرایند داوری کاریکسو رسیدگی می‌کند.`,
+    q: `پیش از پرداخت ${s.name} چه چیزهایی را بررسی کنم؟`,
+    a: `مبلغ نهایی، کارمزد، موارد شامل پیشنهاد و وضعیت درگاه را در صفحهٔ همان سفارش بررسی کنید. اگر پرداخت در دسترس نیست، به لینک خارج از سفارش اعتماد نکنید.`,
   });
   if (locationCount > 1) {
     faq.push({
@@ -189,7 +168,7 @@ export function serviceCityFaq(
     },
     {
       q: `هزینهٔ ${s.name} در ${cityName} چقدر است؟`,
-      a: `قیمت نهایی «${s.name}» در ${cityName} به جزئیات کار بستگی دارد و از طریق پیشنهاد متخصصان به شما اعلام می‌شود. کاریکسو قیمت ثابت اعلام نمی‌کند؛ شما بین پیشنهادها انتخاب می‌کنید و پرداخت تا پایان کار امن نگه‌داری می‌شود.`,
+      a: `قیمت نهایی «${s.name}» در ${cityName} به جزئیات کار بستگی دارد و از طریق پیشنهاد متخصصان به شما اعلام می‌شود. کاریکسو قیمت ثابت اعلام نمی‌کند؛ شما بین پیشنهادها انتخاب می‌کنید.`,
     },
     {
       q: `آیا متخصصان ${s.name} در ${cityName} تأیید‌شده‌اند؟`,
@@ -218,7 +197,7 @@ export function serviceLocationFaq(
     },
     {
       q: `آیا هزینهٔ ${s.name} در ${provinceName} از قبل مشخص است؟`,
-      a: `قیمت نهایی پس از بررسی درخواست شما توسط متخصصان، از طریق پیشنهادهای آن‌ها مشخص می‌شود. پرداخت تا پایان کار نزد کاریکسو نگه‌داری می‌شود تا با اطمینان کامل سفارش دهید.`,
+      a: `قیمت نهایی پس از بررسی درخواست شما توسط متخصصان، از طریق پیشنهادهای آن‌ها مشخص می‌شود. دامنهٔ کار و موارد خارج از قیمت را پیش از انتخاب روشن کنید.`,
     },
   ];
 }

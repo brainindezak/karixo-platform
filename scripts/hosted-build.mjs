@@ -31,7 +31,7 @@ export function hostedSettings(env) {
 }
 
 const toolchain = new Set(['PATH', 'HOME', 'TMPDIR', 'CI', 'LANG', 'LC_ALL', 'TZ', 'NETLIFY', 'CONTEXT',
-  'DEPLOY_ID', 'DEPLOY_URL', 'DEPLOY_PRIME_URL', 'URL', 'COMMIT_REF', 'BRANCH', 'BUILD_ID']);
+  'DEPLOY_ID', 'DEPLOY_URL', 'DEPLOY_PRIME_URL', 'URL', 'COMMIT_REF', 'BRANCH', 'BUILD_ID', 'SEO_CANONICAL_ORIGIN']);
 
 export function isolatedBuildEnv(env, work, context) {
   const entries = Object.entries(env).filter(([key]) => toolchain.has(key) || key.startsWith('NEXT_PUBLIC_'));

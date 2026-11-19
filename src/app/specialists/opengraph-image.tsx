@@ -1,21 +1,13 @@
 import { ImageResponse } from "next/og";
 import { OG_FONT_FAMILY, loadOgFonts } from "@/core/og/fonts";
 import { OG_SIZE } from "@/core/og/brandShareImage";
-import { getSitemapSpecialists } from "@/services/search/specialistSearch";
 
 export const runtime = "nodejs";
-export const alt = "متخصصین احراز هویت شده کاریکسو";
+export const alt = "فهرست متخصصان کاریکسو";
 export const size = OG_SIZE;
 export const contentType = "image/png";
 
 export default async function SpecialistsOpenGraphImage() {
-  let count = 0;
-  try {
-    const specialists = await getSitemapSpecialists({ limit: 1000 });
-    count = specialists.length;
-  } catch {
-    // ignore — render a generic card
-  }
   const fonts = await loadOgFonts();
   return new ImageResponse(
     <div
@@ -49,7 +41,7 @@ export default async function SpecialistsOpenGraphImage() {
           display: "flex",
         }}
       >
-        {`${count > 0 ? count.toLocaleString("fa-IR") + " متخصص " : "متخصصان"} احراز هویت شده`}
+        جست‌وجوی متخصص بر اساس مهارت و منطقه
       </div>
       <div
         style={{

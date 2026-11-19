@@ -652,7 +652,7 @@ function main() {
     exploreDetailSrc.includes("buildPublicQualificationSummary") &&
       exploreDetailSrc.includes(".qualified")
   );
-  const specialistPageSrc = readCode("src/app/specialists/[id]/page.tsx");
+  const specialistPageSrc = readCode("src/components/specialist/SpecialistProfileLoader.tsx");
   check(
     "6a the booking widget is fed the server-derived bookable services",
     // After the round-1 server-component refactor the booking widget receives

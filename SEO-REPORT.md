@@ -1,5 +1,7 @@
 # KARIXO Platform — Production SEO Audit & Implementation Report
 
+> Historical audit. Current crawl, profile and sitemap policy: [SEO + GEO implementation](docs/SEO-GEO-FA.md).
+
 **Date:** 2026-09-06
 **Scope:** Entire KARIXO platform (Next.js 16 App Router + Postgres + Drizzle ORM, Persian/RTL marketplace with location-tier service SEO surface)
 **Branch:** `arena/01a07618-karixo-platform`

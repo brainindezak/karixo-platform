@@ -1,4 +1,6 @@
-import type { Metadata } from "next";
+import { pageMetadata } from "@/services/seo/metadata";
+import { publicPages } from "@/services/seo/publicPages";
+import { PageSeo } from "@/components/seo/PageSeo";
 import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
@@ -10,20 +12,8 @@ import {
 } from "@/core/legal/terms";
 import { ShieldCheck, Scale, Lock, FileText, ArrowLeft } from "lucide-react";
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
-
-export const metadata: Metadata = {
-  title: { absolute: "قوانین و مقررات کاریکسو" },
-  description: "قوانین و مقررات استفاده از پلتفرم کاریکسو — نقش مشتری، متخصص و کاریکسو به‌عنوان بازار خدمات، پرداخت محافظت‌شده، کمیسیون، بازگشت وجه و قانون حاکم ایران",
-  alternates: { canonical: `${baseUrl}/terms` },
-  openGraph: {
-    title: "قوانین و مقررات کاریکسو",
-    description: "شرایط و ضوابط استفاده از بازار خدمات کاریکسو — پرداخت امن، مسئولیت‌ها و قانون حاکم",
-    url: `${baseUrl}/terms`,
-    type: "website",
-  },
-  robots: { index: true, follow: true },
-};
+const page = publicPages.terms;
+export const metadata = pageMetadata(page);
 
 const TERMS_SECTIONS = [
   {
@@ -486,6 +476,7 @@ export default function TermsPage() {
   return (
     <div className="min-h-screen flex flex-col bg-[#050507] text-white font-sans" dir="rtl">
       <Navbar />
+      <PageSeo page={page} crumbs={[page]} />
 
       {/* Header */}
       <section className="border-b border-zinc-800/80 bg-gradient-to-b from-blue-950/20 via-[#050507] to-transparent py-14 sm:py-20 text-center relative overflow-hidden">

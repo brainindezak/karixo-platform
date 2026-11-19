@@ -16,7 +16,7 @@ import { publicCapabilitySummary } from "@/core/specialist/deliveryCapabilities"
 import { isIdentityApproved, buildPublicQualificationSummary } from "@/core/trust/qualification";
 import { getServiceRiskProfile } from "@/db/service-risk";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
-import { isDevelopmentOnlySpecialistId } from "@/core/dev/testData";
+import { getRealReviewStats, PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 
 // ─── KARIXO PUBLIC SPECIALIST PROFILE ──────────────────────────────────────
 // Professional marketplace profile for a specialist. Public data only:
@@ -37,15 +37,12 @@ export async function GET(
       lastName: users.lastName,
       avatarUrl: users.avatarUrl,
       bio: specialistProfiles.bio,
-      rating: specialistProfiles.rating,
-      totalReviews: specialistProfiles.totalReviews,
       completedJobs: specialistProfiles.completedJobs,
       experienceYears: specialistProfiles.experienceYears,
       responseTimeMinutes: specialistProfiles.responseTimeMinutes,
       skills: specialistProfiles.skills,
       isAvailable: specialistProfiles.isAvailable,
       verificationStatus: specialistProfiles.verificationStatus,
-      isActive: users.isActive,
       minProjectPrice: specialistProfiles.minProjectPrice,
       hourlyRate: specialistProfiles.hourlyRate,
       workHours: specialistProfiles.workHours,
@@ -53,16 +50,10 @@ export async function GET(
     })
     .from(specialistProfiles)
     .innerJoin(users, eq(specialistProfiles.userId, users.id))
-    .where(eq(specialistProfiles.id, id))
+    .where(and(eq(specialistProfiles.id, id), ...PUBLIC_SPECIALIST_CONDITIONS))
     .limit(1);
 
-  if (
-    !row ||
-    isDevelopmentOnlySpecialistId(id) ||
-    !row.isActive ||
-    !isIdentityApproved(row.verificationStatus) ||
-    !row.isAvailable
-  ) {
+  if (!row) {
     return NextResponse.json(
       { error: "NOT_FOUND", message: "متخصص یافت نشد" },
       { status: 404 }
@@ -118,11 +109,12 @@ export async function GET(
       sql`${verificationDocuments.specialistId} = ${id} and ${verificationDocuments.status} = 'approved' and ${verificationDocuments.documentType} in ('certificate', 'license')`
     );
 
-  const rating = row.rating == null ? null : Number(row.rating);
+  const stats = await getRealReviewStats(id);
+  const rating = stats.count > 0 ? stats.average : null;
   // Persisted score wins; the fallback is the ONE shared formula (never an
   // inline copy — it must agree with what the reviews writer persists).
   const trustScore =
-    row.trustScore ?? computeTrustScore(rating, row.completedJobs, row.totalReviews);
+    row.trustScore ?? computeTrustScore(rating, row.completedJobs, stats.count);
 
   // ── Public-safe per-service qualification summaries ─────────────────────
   // Server-derived badges only: never document URLs, document numbers or
@@ -192,7 +184,7 @@ export async function GET(
       avatarUrl: row.avatarUrl,
       bio: row.bio,
       rating,
-      totalReviews: row.totalReviews,
+      totalReviews: stats.count,
       completedJobs: row.completedJobs,
       experienceYears: row.experienceYears,
       responseTimeMinutes: row.responseTimeMinutes,

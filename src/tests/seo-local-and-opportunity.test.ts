@@ -1,3 +1,4 @@
+import { siteOrigin as baseUrl } from "@/services/seo/site";
 // ─── KARIXO SEO PHASE 2 SUITE — LOCAL (CITY) + OPPORTUNITY MODEL + BRAND ─────
 // Locks in the city-level Local SEO tier, the GSC opportunity model, and the
 // brand-entity contract added in this phase. Same anti-spam / real-supply rules
@@ -38,9 +39,9 @@ import { serviceLd } from "@/services/seo/jsonLd";
 import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 import { ALL_CITIES } from "@/db/geography";
 import { db } from "@/db";
-import { specialistServices, specialistProfiles, users } from "@/db/schema";
+import { specialistServices, specialistProfiles, users, provinces } from "@/db/schema";
 import { identityApprovedFilter } from "@/db/identity-status";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 
 let passed = 0;
 let failed = 0;
@@ -55,7 +56,7 @@ function check(name: string, ok: boolean, extra?: unknown) {
 }
 
 const hasDb = Boolean(process.env.DATABASE_URL);
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
+
 
 async function main() {
   // ── 1. City registry (pure) ───────────────────────────────────────────────
@@ -118,34 +119,38 @@ async function main() {
         .select({
           serviceId: specialistServices.serviceId,
           cityId: specialistProfiles.cityId,
-          provinceId: specialistProfiles.provinceId,
+          provinceSlug: provinces.slug,
           n: sql<number>`count(distinct ${specialistProfiles.id})`.mapWith(Number),
         })
         .from(specialistServices)
         .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
         .innerJoin(users, eq(users.id, specialistProfiles.userId))
+        .innerJoin(provinces, eq(provinces.id, specialistProfiles.provinceId))
         .where(
           and(
             eq(specialistServices.isActive, true),
             identityApprovedFilter(),
             eq(specialistProfiles.isAvailable, true),
             eq(users.isActive, true),
+            eq(users.role, "specialist"),
+            isNull(users.suspendedAt),
+            isNull(users.deletedAt),
             sql`${specialistProfiles.id} not like 'spc_%_dev'`
           )
         )
-        .groupBy(specialistServices.serviceId, specialistProfiles.cityId, specialistProfiles.provinceId)
+        .groupBy(specialistServices.serviceId, specialistProfiles.cityId, provinces.slug)
         .orderBy(sql`count(distinct ${specialistProfiles.id}) desc`)
         .limit(1);
 
-      if (rows.length > 0 && rows[0].cityId && rows[0].provinceId) {
+      if (rows.length > 0 && rows[0].cityId && rows[0].provinceSlug) {
         const svcSlug = rows[0].serviceId.replace(/^svc_/, "").replace(/_/g, "-");
         const seoCity = seoCityForDbCityId(rows[0].cityId);
-        const provinceSlug = rows[0].provinceId;
+        const provinceSlug = rows[0].provinceSlug;
         if (seoCity) {
           const data = await getServiceCitySeoData(svcSlug, provinceSlug, seoCity.slug);
           check("service×city with supply resolves", Boolean(data), `${svcSlug}/${provinceSlug}/${seoCity.slug}`);
           check("service×city with supply is indexable", Boolean(data?.cityIndexable));
-          check("indexable city page has server-rendered specialists", (data?.citySpecialists.length ?? 0) > 0);
+          check("indexable city page has aggregate eligible supply", (data?.citySupplyCount ?? 0) > 0);
 
           // A different city (in the same province) with no supply for this svc.
           const otherCity = seoCitiesInProvince(provinceSlug).find((c) => c.slug !== seoCity.slug);
@@ -181,6 +186,9 @@ async function main() {
                 identityApprovedFilter(),
                 eq(specialistProfiles.isAvailable, true),
                 eq(users.isActive, true),
+                eq(users.role, "specialist"),
+                isNull(users.suspendedAt),
+                isNull(users.deletedAt),
                 sql`${specialistProfiles.cityId} is not null`
               )
             )

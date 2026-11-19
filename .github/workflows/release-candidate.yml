@@ -39,6 +39,11 @@ jobs:
         env:
           CONTEXT: deploy-preview
           NEXT_PUBLIC_SITE_URL: https://fixture.invalid
+      - name: Rendered SEO and GEO contracts (isolated PostgreSQL)
+        shell: bash
+        run: |
+          B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
+          LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-local-seo.sh "$B/bin"
       - name: Reject a Node VM polyfill in browser chunks
         shell: bash
         run: |

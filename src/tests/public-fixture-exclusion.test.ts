@@ -38,7 +38,7 @@ check("the demo request ID is recognized", DEVELOPMENT_ONLY_REQUEST_IDS.every(is
 const search = source("src/services/search/specialistSearch.ts");
 const exploreSpecialists = source("src/app/api/explore/specialists/route.ts");
 const specialists = source("src/app/api/specialists/route.ts");
-const publicProfile = source("src/services/search/specialistProfileData.ts");
+const publicProfile = source("src/app/api/explore/specialists/[id]/route.ts");
 const requestList = source("src/app/api/explore/requests/route.ts");
 const requestDetail = source("src/app/api/explore/requests/[id]/route.ts");
 const requestCategories = source("src/app/api/explore/categories/route.ts");
@@ -46,7 +46,7 @@ const requestCategories = source("src/app/api/explore/categories/route.ts");
 check("shared public specialist predicate has demo exclusions", /DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS/.test(search) && /PUBLIC_SPECIALIST_CONDITIONS/.test(search));
 check("explore specialist API uses shared active/verified/demo predicate", /PUBLIC_SPECIALIST_CONDITIONS/.test(exploreSpecialists));
 check("general specialist API excludes demo IDs", /DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS/.test(specialists));
-check("public profile fetcher gates on active/verified/available and demo IDs", /PUBLIC_SPECIALIST_CONDITIONS/.test(publicProfile) && /isDevelopmentOnlySpecialistId/.test(publicProfile));
+check("public profile fetcher gates on active/verified/available and demo IDs", /PUBLIC_SPECIALIST_CONDITIONS/.test(publicProfile) && /\.where\(and\(eq\(specialistProfiles.id, id\), \.\.\.PUBLIC_SPECIALIST_CONDITIONS/.test(publicProfile));
 check("public request list excludes demo request and user IDs", /DEVELOPMENT_ONLY_REQUEST_IDS/.test(requestList) && /DEVELOPMENT_ONLY_USER_IDS/.test(requestList));
 check("public request detail excludes demo request and user IDs", /DEVELOPMENT_ONLY_REQUEST_IDS/.test(requestDetail) && /DEVELOPMENT_ONLY_USER_IDS/.test(requestDetail));
 check("category counts exclude demo requests", /DEVELOPMENT_ONLY_REQUEST_IDS/.test(requestCategories) && /DEVELOPMENT_ONLY_USER_IDS/.test(requestCategories));
@@ -86,7 +86,7 @@ check("production data audit is transaction-read-only, covers linked financial/a
 check("conversational search uses the public verified/active/demo exclusion", /PUBLIC_SPECIALIST_CONDITIONS/.test(agentCore) && !/رضایت ۹۵٪\+/.test(agentCore) && !/rating: Number\(r\.profile\.rating\) \|\| 4\.8/.test(agentCore));
 check("AI search tool filters public eligibility and has no fabricated rating fallback", /PUBLIC_SPECIALIST_CONDITIONS/.test(realAgent) && !/rating: Number\(r\.profile\.rating\) \|\| 4\.8/.test(realAgent));
 check("AI pricing returns unavailable rather than hand-authored price ranges", !/baseMin|estimatedMinToman|confidence: 0\.88|mean transaction/.test(aiPricing));
-check("public service category page excludes known fixture requests and non-public/demo specialists", /DEVELOPMENT_ONLY_REQUEST_IDS/.test(servicePage) && /DEVELOPMENT_ONLY_USER_IDS/.test(servicePage) && /PUBLIC_SPECIALIST_CONDITIONS/.test(servicePage) && /serviceIdsForCategorySlug/.test(servicePage));
+check("public service category page emits no requests or specialist records", !/from\s+["']@\/db["']/.test(servicePage) && !/relatedRequestRows|relatedSpecialistRows/.test(servicePage));
 check("public profile UI never fills missing review/experience/response data with example figures", !/\?\? 4\.8|\?\? 3\)|\?\? 15\)/.test(specialistProfileUi));
 check("AI support has no hard-coded numeric price ranges or invented scale claims", !/priceEstimateText|۴۰۰,۰۰۰|۷۵۰,۰۰۰|۱,۲۰۰,۰۰۰|بیش از ۱۰۰۰\+/.test(agentCore));
 check("agent confidence is not represented as an uncalibrated percentage", /avgConfidence: null/.test(agentLogsApi) && /confidenceScore: null/.test(agentLogsApi) && !/avgConfidence: 95|avgConfidence: 90|LIVE AUTONOMOUS AGENT/.test(agentAdminUi));

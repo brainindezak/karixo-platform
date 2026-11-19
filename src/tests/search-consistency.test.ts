@@ -34,11 +34,9 @@ import {
 } from "@/services/search/specialistSearch";
 import { buildPersianLikePattern, normalizePersian, matchesQuery } from "@/core/utils/persianSearch";
 import { GET as searchApi } from "@/app/api/search/route";
-import sitemap from "@/app/sitemap";
-import {
-  generateMetadata as specialistMetadata,
-  generateStaticParams,
-} from "@/app/specialists/[id]/layout";
+import { buildSitemapEntries } from "@/services/seo/sitemapEntries";
+import { getIndexableServiceMatrix } from "@/services/seo/serviceSeo";
+import { metadata as profileMetadata } from "@/app/specialists/[id]/layout";
 import { karixoAgent } from "@/core/agent/KarixoAgentCore";
 
 let passed = 0;
@@ -123,7 +121,7 @@ async function main() {
       !existsSync(join(process.cwd(), "src", "db", "specialists.ts"))
     );
     const searchRouteSrc = readFileSync(join(process.cwd(), "src", "app", "api", "search", "route.ts"), "utf8");
-    const sitemapSrc = readFileSync(join(process.cwd(), "src", "app", "sitemap.ts"), "utf8");
+    const sitemapSrc = readFileSync(join(process.cwd(), "src", "app", "sitemap.xml", "route.ts"), "utf8");
     const layoutSrc = readFileSync(
       join(process.cwd(), "src", "app", "specialists", "[id]", "layout.tsx"),
       "utf8"
@@ -210,7 +208,7 @@ async function main() {
 
     // ── 4. Acceptance: NEW approved specialist appears with no code change ─
     const freshName = "آرمین";
-    const freshBio = `متخصص تعمیر ${zwj} با تجربه`;
+    const freshBio = `متخصص تعمیر ${zwj} با تجربهٔ عیب‌یابی و سرویس تجهیزات خانگی`;
     await insertSpecialist({
       id: freshId,
       firstName: freshName,
@@ -247,35 +245,10 @@ async function main() {
     const freshSitemap = await getSitemapSpecialists();
     check("new approved specialist appears in sitemap query", freshSitemap.some((s) => s.id === freshId));
 
-    const sitemapOut = await sitemap();
-    const specUrls = sitemapOut.filter((e: { url: string }) => e.url.includes(`/specialists/${freshId}`));
-    check("new approved specialist appears in generated sitemap", specUrls.length === 1 && typeof specUrls[0].lastModified !== "undefined", specUrls);
-    check(
-      "generated sitemap contains the unverified specialist URL NEVER",
-      sitemapOut.every((e: { url: string }) => !e.url.includes("/specialists/spc_016"))
-    );
-
-    const meta = await specialistMetadata({ params: Promise.resolve({ id: freshId }) });
-    // Title is set as { absolute } so the root template ("%s | کاریکسو") does
-    // NOT double-append the brand — the layout already includes it once.
-    const metaTitle =
-      typeof meta.title === "string"
-        ? meta.title
-        : (meta.title as { absolute?: string } | undefined)?.absolute;
-    check(
-      "profile metadata resolves from DB (absolute title, no brand double-append)",
-      typeof metaTitle === "string" &&
-        metaTitle.includes(freshName) &&
-        (metaTitle.match(/کاریکسو/g) || []).length === 1,
-      meta.title
-    );
-    const missingMeta = await specialistMetadata({ params: Promise.resolve({ id: "spc_does_not_exist" }) });
-    const missingRobots = typeof missingMeta.robots === "object" ? missingMeta.robots : undefined;
-    check("unknown profile yields noindex metadata", missingRobots?.index === false);
-
-    const staticParams = await generateStaticParams();
-    const staticIds = new Set(staticParams.map((p: { id: string }) => p.id));
-    check("generateStaticParams contains only verified+active profiles", staticIds.has(freshId) && !staticIds.has("spc_016"));
+    const sitemapOut = buildSitemapEntries(await getIndexableServiceMatrix());
+    check("generated sitemap never emits user profile URLs", sitemapOut.every((e) => !e.url.includes("/specialists/")));
+    const profileRobots = typeof profileMetadata.robots === "object" ? profileMetadata.robots : undefined;
+    check("public product profiles do not publish names or indexable metadata", profileRobots?.index === false && !JSON.stringify(profileMetadata).includes(freshName));
 
     // ── 5. Hidden specialists never appear in public surfaces ──────────────
     await insertSpecialist({
