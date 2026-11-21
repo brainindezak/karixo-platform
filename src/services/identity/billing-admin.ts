@@ -5,16 +5,20 @@ import { identityTransaction } from "./transactions";
 export async function billingReport(pool:Pool, filter:{user:string|null;operation:string|null;status:string|null;from:string|null;before:string|null}) {
   const {rows:tariffs}=await pool.query("SELECT * FROM identity_tariffs ORDER BY effective_at DESC,id DESC LIMIT 100");
   const {rows:[control]}=await pool.query(`SELECT sales_enabled,execution_enabled,reported_credit,minimum_credit,checked_at,report_ref,last_topup_amount,last_topup_at,
-    worker_seen_at,coalesce(reported_credit<minimum_credit,true) reported_low FROM identity_billing_control WHERE singleton`);
+    worker_seen_at,coalesce(reported_credit-coalesce((SELECT sum(total) FROM identity_invoices WHERE
+      status IN ('CREATING','AWAITING_PAYMENT','VERIFYING','PAYMENT_REVIEW','QUEUED','PROCESSING') OR (status='FINISHED' AND finished_at>=checked_at)),0)<minimum_credit,true) reported_low,
+    coalesce(checked_at>clock_timestamp()-interval '24 hours',false) report_fresh,
+    coalesce(worker_seen_at>clock_timestamp()-interval '2 minutes',false) worker_ready FROM identity_billing_control WHERE singleton`);
   const {rows:orders}=await pool.query(`SELECT i.id,i.user_id,i.case_id,i.status,i.currency,i.total,i.paid_amount,i.track_id,i.bank_reference,i.calculated_at,
     (SELECT jsonb_build_object('quoted',sum(l.unit_amount),'provedSpend',coalesce(sum(l.actual_cost),0),
       'unknownSpendLines',count(*) FILTER (WHERE l.dispatched_at IS NOT NULL AND l.actual_cost IS NULL),
       'unrunAmount',coalesce(sum(l.unit_amount) FILTER (WHERE l.status='CANCELLED' AND l.actual_cost=0),0),
       'refundEligible',coalesce(sum(l.unit_amount) FILTER (WHERE l.refund_status='ELIGIBLE'),0),
       'refundPending',coalesce(sum(l.unit_amount) FILTER (WHERE l.refund_status='REFUND_PENDING'),0),
-      'refunded',sum(l.refunded_amount)) FROM identity_invoice_items l WHERE l.invoice_id=i.id) totals,
+      'refunded',sum(l.refunded_amount),'unallocated',CASE WHEN i.paid_amount IS NOT NULL AND i.status='FINISHED' AND count(*) FILTER (WHERE l.actual_cost IS NULL)=0 THEN
+        i.paid_amount-sum(l.actual_cost::bigint)-sum(l.refunded_amount) END) FROM identity_invoice_items l WHERE l.invoice_id=i.id) totals,
     (SELECT jsonb_agg(jsonb_build_object('id',l.id,'operation',l.operation,'status',l.status,'tariff_version',l.tariff_version,'actual_cost',l.actual_cost,
-      'amount',l.unit_amount,'refund_status',l.refund_status,'refunded_amount',l.refunded_amount,'dispatched_at',l.dispatched_at)) FROM identity_invoice_items l WHERE l.invoice_id=i.id) items
+      'amount',l.unit_amount,'tariff_valid_until',l.tariff_valid_until,'cost_evidence',l.cost_evidence,'refund_status',l.refund_status,'refunded_amount',l.refunded_amount,'dispatched_at',l.dispatched_at)) FROM identity_invoice_items l WHERE l.invoice_id=i.id) items
     FROM identity_invoices i WHERE ($1::text IS NULL OR i.user_id=$1) AND ($2::text IS NULL OR EXISTS
       (SELECT 1 FROM identity_invoice_items l WHERE l.invoice_id=i.id AND l.operation=$2)) AND ($3::text IS NULL OR i.status=$3)
       AND ($4::timestamptz IS NULL OR i.calculated_at >= $4) AND ($5::timestamptz IS NULL OR i.calculated_at < $5)
@@ -64,5 +68,16 @@ export async function approveRefundReview(pool:Pool,actor:string,id:string,refer
     // A review is neither a transfer nor provider confirmation. Do not advance
     // to REFUNDED without a verified merchant evidence contract.
     await billingAudit(c,actor,"IDENTITY_REFUND_APPROVED_FOR_MANUAL_HANDLING",line.invoice_id,{line:id,reference},line.unit_amount);
+  });
+}
+
+export async function recordRefundFollowup(pool:Pool,actor:string,id:string,reference:string) {
+  await identityTransaction(pool,async c=>{
+    const {rows:[line]}=await c.query(`SELECT l.invoice_id FROM identity_invoice_items l JOIN identity_invoices i ON i.id=l.invoice_id
+      WHERE l.id=$1 AND l.refund_status='REFUND_PENDING' AND i.status='FINISHED' AND i.paid_amount=i.total FOR UPDATE OF l`,[id]);
+    if(!line)throw new BillingError("REFUND_NOT_PENDING");
+    if((await c.query(`SELECT 1 FROM financial_audit_logs WHERE entity_type='identity_billing' AND entity_id=$1
+      AND action='IDENTITY_REFUND_FOLLOWUP' AND metadata->>'line'=$2 AND metadata->>'reference'=$3`,[line.invoice_id,id,reference])).rowCount)return;
+    await billingAudit(c,actor,"IDENTITY_REFUND_FOLLOWUP",line.invoice_id,{line:id,reference});
   });
 }

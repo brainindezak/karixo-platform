@@ -23,7 +23,7 @@ const schema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("VIDEO_SUBMIT"), claim: claimSchema, caseId: z.uuid(), phrase: z.string().min(10).max(500), serialNumber: z.string().regex(/^[A-Za-z0-9]{5,64}$/), mime: z.enum(["video/webm", "video/mp4"]), media: z.string().max(apiIrVideoContract.maxEncodedBytes) }),
 ]);
 function availability() {
-  const allowed = (op: Parameters<typeof apiIrGrant>[1]) => !!apiIrGrant(process.env, op);
+  const allowed = (op: Parameters<typeof apiIrGrant>[1]) => process.env.IDENTITY_BILLING_MODE!=="approved-staging" && !!apiIrGrant(process.env, op);
   const usePro = process.env.IDENTITY_IBAN_METHOD === "IbanMatchPro";
   const key=pilotFingerprintKey(process.env);
   const businessReady=process.env.IDENTITY_BUSINESS_WORKER === "staging-only" && !!key && !!changeKey(process.env,key);

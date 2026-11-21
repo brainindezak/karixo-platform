@@ -40,3 +40,23 @@ test("Billing refuses cross-origin writes and is unavailable outside the atteste
   const forged=await callback(new NextRequest(`${base}/callback?trackId=123&success=1&amount=1000`));
   assert.equal(forged.status,404);
 });
+
+
+test("Identity Zibal Request sends exact integer Rial amount, merchant and order to a mocked transport",async()=>{
+  const { ZibalProvider } = await import("@/services/payment/zibal-provider");
+  const gateway=new ZibalProvider({merchantKey:"fixture-only-merchant"});
+  const callback="https://fixture.invalid/api/identity/billing/callback",id=randomUUID();
+  const original=globalThis.fetch;
+  try {
+    globalThis.fetch=async (url,init)=>{
+      assert.equal(url,"https://gateway.zibal.ir/v1/request");
+      const body=JSON.parse(String(init?.body));
+      assert.deepEqual({merchant:body.merchant,orderId:body.orderId,amount:body.amount,callbackUrl:body.callbackUrl},
+        {merchant:"fixture-only-merchant",orderId:id,amount:1700,callbackUrl:callback});
+      return Response.json({result:100,trackId:123456});
+    };
+    assert.equal(await gateway.createIdentityCheckout(id,170,callback),"123456");
+    globalThis.fetch=async()=>Response.json({result:100,trackId:9_007_199_254_740_992});
+    assert.equal(await gateway.createIdentityCheckout(id,170,callback),null);
+  } finally { globalThis.fetch=original; }
+});

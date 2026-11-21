@@ -27,7 +27,7 @@ function encodeBlob(blob: Blob) { return new Promise<string>((resolve,reject) =>
 interface Case { id:string; kind: AssuranceKind; status:IdentityStatus; decision?:string; decision_reason?:string; service_slug?:string }
 interface Progress { cases:Case[]; choices:{ documents:{id:string;document_type:string;status:string}[];cards:{id:string;bank_name:string;masked_pan:string}[] }; availability: { video:boolean; mime:string; license:boolean; medical:boolean; business:boolean; settlement:boolean } }
 interface Change { id:string; kind:"PHONE"|"NATIONAL_CODE"; state:string; decision_reason?:string; ready:boolean }
-interface ChangeProgress { changes:Change[]; canReverify:boolean; unavailable?:boolean }
+interface ChangeProgress { changes:Change[]; canReverify:boolean; canOpen?:boolean; unavailable?:boolean }
 interface Phrase { caseId:string; phrase:string; expiresAt:string }
 export function AssurancePanel({ level, freshOtp, canRequestChange, onChange }: { level:number; freshOtp:boolean; canRequestChange:boolean; onChange:()=>void }) {
   const [state,setState] = useState<Progress>();
@@ -138,12 +138,13 @@ export function AssurancePanel({ level, freshOtp, canRequestChange, onChange }: 
     </section>
     <section className={panel} aria-labelledby="change-title"><h2 id="change-title" className="font-bold">اصلاح اطلاعات هویتی</h2>
       <p>درخواست، سطح قبلی را متوقف می‌کند؛ حتی پس از اعمال اصلاح، تأیید پایه باید دوباره انجام شود.</p>
+      {change?.canOpen===false&&<p>ثبت و استعلام اصلاح اطلاعات در این آزمایش پرداخت فعال نیست. برای پیگیری پروندهٔ قبلی از پشتیبانی کمک بگیرید.</p>}
       {change?.changes.map((r)=><article className="space-y-2 rounded-lg border p-2" key={r.id}><p>{r.kind==="PHONE"?"شماره همراه":"کد ملی"}: {changeFa[r.state]}{r.decision_reason&&` — ${reasonFa[r.decision_reason]}`}</p>
         {r.state==="REVERIFY_REQUIRED" && (change.canReverify && freshOtp ? <form className="space-y-2" onSubmit={(e)=>{e.preventDefault();const f=new FormData(e.currentTarget);changeKey.current??=crypto.randomUUID();void post(changeEndpoint,{action:"reverify",id:r.id,idempotencyKey:changeKey.current,...(f.get("otp")?{otp:f.get("otp")}: {})}).then((x)=>{if(x){changeKey.current=null;onChange();}});}}>
           {r.kind==="PHONE"&&<><button type="button" className={button} disabled={busy} onClick={()=>void post(changeEndpoint,{action:"send",id:r.id})}>ارسال کد به شماره جدید</button><label className="grid gap-1">کد پیامکی شمارهٔ جدید<input aria-label="کد پیامکی شماره جدید" name="otp" inputMode="numeric" pattern="[0-9]{6}" required className={input}/></label></>}
           <button className={button} disabled={busy}>استعلام دوباره و اعمال اصلاح</button></form> : <p>{!freshOtp?errors.FRESH_OTP_REQUIRED:statusFa.PROVIDER_UNAVAILABLE}</p>)}
       </article>)}
-      {canRequestChange && !change?.unavailable && freshOtp && <form className="space-y-3" autoComplete="off" onSubmit={(e)=>{e.preventDefault(); const f=new FormData(e.currentTarget);void post(changeEndpoint,{action:"open",kind:changeKind,reason:f.get("reason"),proposal:claimOf(f),...(changeKind==="PHONE"?{newPhone:f.get("newPhone")}:{})}).then((x)=>{if(x)onChange();});}}>
+      {canRequestChange && change?.canOpen!==false && !change?.unavailable && freshOtp && <form className="space-y-3" autoComplete="off" onSubmit={(e)=>{e.preventDefault(); const f=new FormData(e.currentTarget);void post(changeEndpoint,{action:"open",kind:changeKind,reason:f.get("reason"),proposal:claimOf(f),...(changeKind==="PHONE"?{newPhone:f.get("newPhone")}:{})}).then((x)=>{if(x)onChange();});}}>
         <label className="grid gap-1">نوع تغییر<select className={input} value={changeKind} onChange={(e)=>setChangeKind(e.target.value)}><option value="PHONE">شماره همراه</option><option value="NATIONAL_CODE">کد ملی</option></select></label>
         <label className="grid gap-1">دلیل<select className={input} name="reason"><option value="CORRECTION">اصلاح اشتباه</option><option value="LOST_ACCESS">از دست دادن دسترسی</option><option value="LEGAL_UPDATE">تغییر قانونی</option><option value="OTHER">سایر</option></select></label>
         {changeKind==="PHONE"&&<label className="grid gap-1">شمارهٔ جدید<input aria-label="شمارهٔ جدید" name="newPhone" required maxLength={18} inputMode="tel" className={input}/></label>}

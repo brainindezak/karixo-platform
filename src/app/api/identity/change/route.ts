@@ -22,13 +22,14 @@ function service() {
   const secret = key && changeKey(process.env,key);
   return key && secret ? new IdentityChanges(pool,key,secret,apiIrForStaging()) : null;
 }
-const reverifyEnabled = () => !!(process.env.IDENTITY_CHANGE_ACTIVATION === "owner-approved-staging-only" && apiIrGrant(process.env,"Shahkar") && apiIrGrant(process.env,"PersonInfo"));
+const changeEnabled = () => process.env.IDENTITY_BILLING_MODE!=="approved-staging";
+const reverifyEnabled = () => changeEnabled() && !!(process.env.IDENTITY_CHANGE_ACTIVATION === "owner-approved-staging-only" && apiIrGrant(process.env,"Shahkar") && apiIrGrant(process.env,"PersonInfo"));
 export async function GET(req: NextRequest) {
   try {
     const actor = await identityCaller(req);
     if (!actor) return reject("NOT_FOUND",404);
     const flow = service();
-    return flow ? reply({ changes: await flow.list(actor), canReverify: reverifyEnabled() }) : reply({ changes: [], canReverify: false, unavailable: true });
+    return flow ? reply({ changes: await flow.list(actor), canReverify: reverifyEnabled(), canOpen:changeEnabled() }) : reply({ changes: [], canReverify: false, unavailable: true });
   } catch (e) { return identityError(e); }
 }
 export async function POST(req: NextRequest) {
@@ -40,6 +41,7 @@ export async function POST(req: NextRequest) {
     const parsed = schema.safeParse(await boundedIdentityBody(req));
     if (!parsed.success) return reject("INVALID_INPUT",400);
     const data = parsed.data;
+    if(!changeEnabled())return reject("CHANGE_UNAVAILABLE_IN_BILLING",503);
     const flow = service();
     if (!flow) return reject("IDENTITY_TEMPORARILY_UNAVAILABLE",503);
     if (data.action === "open") {

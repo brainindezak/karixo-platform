@@ -1,13 +1,13 @@
 import { type NextRequest } from "next/server";
 import { z } from "zod";
 import { pool } from "@/db";
-import { pricedOperations } from "@/core/identity/billing";
+import { isZibalTrack, pricedOperations } from "@/core/identity/billing";
 import { requireStaffAccess } from "@/app/api/_lib/authorization";
 import { requireRecentStepUp } from "@/app/api/_lib/step-up";
 import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
 import { isSameOriginKivMutation } from "@/core/kiv/request-security";
 import { BillingError } from "@/services/identity/billing";
-import { approveRefundReview,billingReport,publishTariff,pauseBilling,recordInvoiceCost,setBillingControl } from "@/services/identity/billing-admin";
+import { approveRefundReview,billingReport,publishTariff,pauseBilling,recordInvoiceCost,recordRefundFollowup,setBillingControl } from "@/services/identity/billing-admin";
 import { boundedIdentityBody,reject,reply } from "../../_shared";
 import { billingRuntime } from "../_configuration";
 
@@ -22,6 +22,8 @@ const form=z.discriminatedUnion("action",[
   z.strictObject({action:z.literal("switches"),sales:z.boolean(),execution:z.boolean(),reference:ref}),
   z.strictObject({action:z.literal("cost"),id:z.uuid(),cost:amount,reference:ref}),
   z.strictObject({action:z.literal("verify_payment"),id:z.uuid()}),
+  z.strictObject({action:z.literal("recover_payment"),id:z.uuid(),track:z.string().refine(isZibalTrack),reference:ref}),
+  z.strictObject({action:z.literal("refund_followup"),id:z.uuid(),reference:ref}),
   z.strictObject({action:z.literal("refund_review"),id:z.uuid(),reference:ref}),
 ]);
 async function staff(req:NextRequest,permission:string){
@@ -49,13 +51,16 @@ export async function POST(req:NextRequest){
     const parsed=form.safeParse(await boundedIdentityBody(req,4096));
     if(!parsed.success)return reject("INVALID_INPUT",400);
     const d=parsed.data;
-    const auth=await staff(req,d.action==="refund_review"?"finance.refund.manage":"finance.settlement.manage");if(auth.response)return auth.response;
+    const auth=await staff(req,d.action.startsWith("refund_")?"finance.refund.manage":"finance.settlement.manage");if(auth.response)return auth.response;
     const limited=await enforceRateLimit(req,"identity-billing-admin-write",{max:12,windowMs:60000},auth.actor.id);if(limited)return limited;
     if(d.action!=="cost" && !owner(auth.actor))return reject("FORBIDDEN",403);
-    if(d.action==="verify_payment"){
+    if(d.action==="verify_payment"||d.action==="recover_payment"){
       const config=await billingRuntime();
       if(!config?.gateway)return reject("PAYMENT_UNAVAILABLE",503);
-      await config.service.reconcileStaff(auth.actor.id,d.id,config.gateway);
+      if(d.action==="recover_payment"){
+        if(!config.gateway.identityRecoveryEnabled)return reject("PAYMENT_RECOVERY_UNAVAILABLE",503);
+        await config.service.recoverStaff(auth.actor.id,d.id,d.track,d.reference,config.gateway);
+      }else await config.service.reconcileStaff(auth.actor.id,d.id,config.gateway);
     }else if(d.action==="switches")await pauseBilling(pool,auth.actor.id,d);
     else if(d.action==="tariff"||d.action==="control"){
       if(d.action==="tariff"){
@@ -66,6 +71,7 @@ export async function POST(req:NextRequest){
       if((d.reported===null)!==(d.observedAt===null)||(d.observedAt&&new Date(d.observedAt).getTime()>Date.now()))return reject("INVALID_OBSERVATION",400);
       await setBillingControl(pool,auth.actor.id,d);
     }else if(d.action==="cost")await recordInvoiceCost(pool,auth.actor.id,d.id,d.cost,d.reference);
+    else if(d.action==="refund_followup")await recordRefundFollowup(pool,auth.actor.id,d.id,d.reference);
     else await approveRefundReview(pool,auth.actor.id,d.id,d.reference);
     return reply({ok:true});
   }catch(e){return e instanceof BillingError?reject(e.code,e.status):reject("BILLING_UNAVAILABLE",503);}

@@ -1,6 +1,8 @@
 import { toMinor } from "@/core/finance/money";
 
-export const billingTerms = "identity-checkout-v1";
+export const billingTerms = "identity-checkout-v2";
+export const zibalTrackPattern = /^[1-9]\d{0,15}$/;
+export const isZibalTrack = (value:string) => zibalTrackPattern.test(value) && Number.isSafeInteger(Number(value));
 export const pricedOperations = ["Shahkar","PersonInfo","IbanMatch","IbanMatchPro","IbanInfo","License","MedicalLicense","CompanyInfo","CompanySignatories","CompanyMembers","CompanyNewspapers","VideoVerify","VideoVerifySpeechText"] as const;
 export const basicOperations = ["Shahkar","PersonInfo"] as const;
 export type BasicOperation = typeof basicOperations[number];

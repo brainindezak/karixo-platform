@@ -13,6 +13,7 @@ export async function billingRuntime() {
   try{origin=new URL(env.WEB_AUTHN_ORIGIN??"");}catch{return null;}
   if(origin.protocol!=="https:" || origin.origin!==env.WEB_AUTHN_ORIGIN)return null;
   const merchant=env.ZIBAL_MERCHANT_KEY?.trim();
-  const gateway=env.PAYMENT_GATEWAY==="zibal" && env.IDENTITY_BILLING_ZIBAL_APPROVAL==="owner-verified-staging" && merchant && merchant!=="zibal" && merchant!=="sandbox" ? new ZibalProvider({merchantKey:merchant}) : null;
+  const reportToken=env.IDENTITY_BILLING_ZIBAL_REPORT_TOKEN?.trim();
+  const gateway=env.PAYMENT_GATEWAY==="zibal" && env.IDENTITY_BILLING_ZIBAL_APPROVAL==="owner-verified-staging" && merchant && merchant!=="zibal" && merchant!=="sandbox" ? new ZibalProvider({merchantKey:merchant,identityReportToken:reportToken && /^[A-Za-z0-9._~+/=-]{16,4096}$/.test(reportToken)?reportToken:undefined}) : null;
   return {service:new IdentityBilling(pool,key,secret),origin:origin.origin,gateway};
 }

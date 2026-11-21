@@ -19,7 +19,8 @@ async function main() {
   const secret=key && changeKey(process.env,key);
   if(!target || !config.database || !/^[\w-]*staging[\w-]*$/i.test(config.database) || !matchesManagedEndpoint(config,process.env.KARIXO_MANAGED_TARGET_ENDPOINT) || !key || !secret) throw Error("IDENTITY_WORKER_TARGET_REQUIRED");
   if(mode==="deliver" && !( ["CompanyInfo","CompanyMembers","CompanySignatories","CompanyNewspapers"] as const).every((op)=>apiIrGrant(process.env,op))) throw Error("BUSINESS_PROVIDER_NOT_APPROVED");
-  if(paid && (!apiIrGrant(process.env,"Shahkar") || !apiIrGrant(process.env,"PersonInfo") || !parseGenderCodes(process.env.APIIR_PERSONINFO_GENDER_CODES).length)) throw Error("BASIC_PROVIDER_NOT_APPROVED");
+  const ready=!!(apiIrGrant(process.env,"Shahkar") && apiIrGrant(process.env,"PersonInfo") && parseGenderCodes(process.env.APIIR_PERSONINFO_GENDER_CODES).length &&
+    (process.env.APIIR_STAGING_FIXTURE_HMACS??"").split(",").some(x=>/^[a-f0-9]{64}$/.test(x.trim())));
   const pool=new pg.Pool({...config,max:1,statement_timeout:12000,query_timeout:16000});
   pool.on("error",()=>console.error("[identity-worker] connection lost"));
   try {
@@ -31,7 +32,7 @@ async function main() {
       ELSE false END AS allowed`)).rows[0]?.allowed) throw Error("IDENTITY_BILLING_ROLE_REQUIRED");
     const attest=()=>identityTargetAttested(process.env,(query)=>pool.query(query.text,query.values));
     if(paid){
-      const outcome=await new IdentityBilling(pool,key,secret).workOne(apiIrForStaging(attest,true));
+      const outcome=await new IdentityBilling(pool,key,secret).workOne(apiIrForStaging(attest,true),ready);
       console.log(JSON.stringify({status:outcome?"PROCESSED":"IDLE"}));
       return;
     }

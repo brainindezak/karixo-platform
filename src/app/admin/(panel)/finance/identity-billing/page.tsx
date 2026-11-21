@@ -11,10 +11,10 @@ const toman=(x:number|null)=>x===null?"نامشخص":`${number.format(x)} توم
 const input="rounded-lg border border-slate-500/60 bg-transparent p-2";
 const button=`${input} font-bold disabled:opacity-60`;
 const states=["QUOTED","EXPIRED","CREATING","AWAITING_PAYMENT","VERIFYING","PAYMENT_REVIEW","QUEUED","PROCESSING","FINISHED"];
-type Data={canConfigure:boolean;control:{sales_enabled:boolean;execution_enabled:boolean;reported_credit:number|null;minimum_credit:number;checked_at:string|null;report_ref:string|null;last_topup_amount:number|null;last_topup_at:string|null;reported_low:boolean};
+type Data={canConfigure:boolean;control:{sales_enabled:boolean;execution_enabled:boolean;reported_credit:number|null;minimum_credit:number;checked_at:string|null;report_ref:string|null;last_topup_amount:number|null;last_topup_at:string|null;reported_low:boolean;report_fresh:boolean;worker_ready:boolean};
   orders:{id:string;user_id:string|null;status:string;total:number;paid_amount:number|null;track_id:string|null;bank_reference:string|null;calculated_at:string;
     items:{id:string;operation:string;status:string;tariff_version:number;amount:number;actual_cost:number|null;refund_status:string}[];
-    totals:{provedSpend:number;unknownSpendLines:number;unrunAmount:number;refundEligible:number;refundPending:number;refunded:number}}[];
+    totals:{provedSpend:number;unknownSpendLines:number;unrunAmount:number;refundEligible:number;refundPending:number;refunded:number;unallocated:number|null}}[];
   tariffs:{id:string;operation:string;label:string;version:number;unit_amount:number;source:string;source_ref:string;failed_charge:string;enabled:boolean;valid_until:string}[]};
 const when=(date:string|null)=>date?new Date(date).toLocaleString("fa-IR"):"—";
 function selectOp(optional=false){return <select aria-label="سرویس استعلام" name="operation" className={input}>{optional&&<option value="">همهٔ سرویس‌ها</option>}{pricedOperations.map(op=><option key={op}>{op}</option>)}</select>;}
@@ -40,6 +40,7 @@ export default function BillingFinance(){
     e.preventDefault();const v=new FormData(e.currentTarget),s=(name:string)=>String(v.get(name)??""),n=(name:string)=>s(name)===""?null:Number(s(name));
     const d=action==="tariff"?{operation:s("operation"),amount:n("amount"),label:s("label"),source:s("source"),enabled:v.has("enabled"),failedCharge:s("failedCharge"),reference:s("reference"),validUntil:new Date(s("validUntil")).toISOString()}:
       action==="control"?{sales:v.has("sales"),execution:v.has("execution"),reported:n("reported"),observedAt:s("observedAt")?new Date(s("observedAt")).toISOString():null,minimum:n("minimum"),reference:s("reference"),topup:n("topup"),topupAt:s("topupAt")?new Date(s("topupAt")).toISOString():null}:
+      action==="recover_payment"?{id:s("id"),track:s("track"),reference:s("reference")}:
       action==="switches"?{sales:v.has("sales"),execution:v.has("execution"),reference:s("reference")}:action==="cost"?{id:s("id"),cost:n("cost"),reference:s("reference")}:{id:s("id"),reference:s("reference")};
     void request(query,{action,...d});
   }
@@ -57,6 +58,7 @@ export default function BillingFinance(){
         <section className="space-y-2 rounded-xl border p-4"><h2 className="font-bold">کنترل عملیاتی و آخرین گزارش دستی</h2>
           <p>فروش: {data.control.sales_enabled?"باز":"متوقف"} · اجرا: {data.control.execution_enabled?"باز":"متوقف"}</p>
           <p>اعتبار اعلام‌شده: {toman(data.control.reported_credit)} · آستانه: {toman(data.control.minimum_credit)} · {data.control.reported_low?"کم یا نامشخص":"بالاتر از آستانهٔ گزارش‌شده"}</p>
+          <p>گزارش اعتبار: {data.control.report_fresh?"به‌روز (دستی)":"غایب یا قدیمی"} · کارگر: {data.control.worker_ready?"آمادهٔ دریافت":"آماده نیست"}</p>
           <p>منبع: {data.control.report_ref??"—"} · مشاهده: {when(data.control.checked_at)} · آخرین شارژ دستی: {toman(data.control.last_topup_amount)} ({when(data.control.last_topup_at)})</p>
           {data.canConfigure&&<form key={`${data.control.sales_enabled}:${data.control.execution_enabled}`} className="flex flex-wrap items-end gap-2" onSubmit={e=>mutate(e,"switches")}>
             <label><input aria-label="حالت فروش" type="checkbox" name="sales" defaultChecked={data.control.sales_enabled}/> فروش فعال</label>
@@ -91,10 +93,16 @@ export default function BillingFinance(){
             <p className="break-words">حساب: {o.user_id??"—"} · شناسهٔ زیبال: {o.track_id??"—"} · مرجع بانکی: {o.bank_reference??"—"}</p>
             <p>دریافتی تأییدشده: {toman(o.paid_amount)} · مصرف ثبت‌شده: {toman(o.totals.provedSpend)} · هزینهٔ نامشخص: {o.totals.unknownSpendLines} ردیف · اجرا نشده: {toman(o.totals.unrunAmount)}</p>
             <p>قابل بررسی برای استرداد: {toman(o.totals.refundEligible)} · در انتظار استرداد: {toman(o.totals.refundPending)} · مستردشده: {toman(o.totals.refunded)}</p>
+            {o.totals.unallocated!==null&&<p>اختلاف دریافتی با هزینهٔ ثبت‌شده و استرداد انجام‌شده: {toman(o.totals.unallocated)}</p>}
+            {data.canConfigure&&!o.track_id&&["PAYMENT_REVIEW","CREATING","VERIFYING"].includes(o.status)&&<form className="flex flex-wrap items-end gap-2" onSubmit={e=>mutate(e,"recover_payment")}>
+              <input name="id" type="hidden" value={o.id}/>{field("track","شناسهٔ یافت‌شده در گزارش زیبال")}{field("reference","مرجع پیگیری رسمی (بدون اطلاعات شخصی)")}
+              <button className={button} disabled={busy}>تطبیق گزارش رسمی و Verify</button>
+            </form>}
             {data.canConfigure&&o.track_id&&["PAYMENT_REVIEW","AWAITING_PAYMENT","VERIFYING"].includes(o.status)&&<button type="button" className={button} disabled={busy} onClick={()=>void request(query,{action:"verify_payment",id:o.id})}>تطبیق دوباره با زیبال</button>}
             <ul className="divide-y">{o.items.map(l=><li key={l.id} className="space-y-2 py-2">
               <p>{l.operation} v{l.tariff_version} · {l.status} · تعرفه {toman(l.amount)} · مصرف {toman(l.actual_cost)} · {l.refund_status}</p>
               {o.status==="FINISHED"&&l.actual_cost===null&&<form className="flex flex-wrap items-end gap-2" onSubmit={e=>mutate(e,"cost")}><input name="id" type="hidden" value={l.id}/>{field("cost","هزینه مستند (تومان)","number")}{field("reference","مرجع گزارش مصرف")}<button className={button} disabled={busy}>ثبت تطبیق هزینه</button></form>}
+              {data.canConfigure&&l.refund_status==="REFUND_PENDING"&&<form className="flex flex-wrap items-end gap-2" onSubmit={e=>mutate(e,"refund_followup")}><input name="id" type="hidden" value={l.id}/>{field("reference","مرجع رسمی پیگیری استرداد")}<button className={button} disabled={busy}>ثبت پیگیری، بدون تغییر مبلغ مستردشده</button></form>}
               {data.canConfigure&&l.refund_status==="ELIGIBLE"&&<form className="flex flex-wrap items-end gap-2" onSubmit={e=>mutate(e,"refund_review")}><input name="id" type="hidden" value={l.id}/>{field("reference","مرجع پیگیری استرداد")}<button className={button} disabled={busy}>تأیید برای پیگیری دستی</button></form>}
             </li>)}</ul>
           </details>)}

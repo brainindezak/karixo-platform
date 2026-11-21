@@ -31,6 +31,7 @@ export async function POST(req:NextRequest){
     if(!parsed.success)return reject("INVALID_INPUT",400);
     if(!config.gateway)return reject("PAYMENT_UNAVAILABLE",503);
     const data=parsed.data;
+    if(data.action!=="reconcile" && !config.gateway.identityRecoveryEnabled)return reject("PAYMENT_RECOVERY_UNAVAILABLE",503);
     if(data.action==="quote"){
       const claim=canonicalClaim(data.claim);
       if(!claim)return reject("INVALID_INPUT",400);
