@@ -8,15 +8,17 @@
 
 ## ماتریس قرارداد
 
+شش مسیر بدون egress (`ShahkarLite`, `ShahkarPro`, `PersonData`, `CardMatch`, `CardMobileMatch`, `SmsOTP`) کد قرارداد و آزمون مصنوعی دارند؛ به عنوان fallback یا قابلیت محصول سیم‌کشی نشده‌اند. سایر ۱۳ مسیر از gating تأیید مستقل محیط/حساب/tuple عبور می‌کنند.
+
 همهٔ ردیف‌ها: `POST https://s.api.ir/api/sw1/<endpoint>` با Bearer سرور و JSON. فیلدهای درخواست `string` و الزامی‌اند مگر خلاف آن درج شده باشد. `birthDate` شمسی با نمونهٔ `1370/1/1`، `mobile` شکل `09xxxxxxxxx`، `iban` شامل `IR` و ۲۴ رقم است. کد ملی رشته می‌ماند تا صفرهای ابتدایی از بین نرود. زمان جدول مقدار پیش‌فرض **SDK به ثانیه** است، نه تضمین/سقف Provider. پاسخ‌های ساختاری ممکن است null یا ناقص باشند؛ نمونه‌ها جایگزین validation نیستند.
 
 | endpoint | درخواست | `data` و تفسیر لازم | SDK | مسیر Karixo | دسترسی حساب |
 |---|---|---|---:|---|---|
 | Shahkar | `nationalCode,mobile,isCompany` (boolean اجباری در OpenAPI؛ SDK پیش‌فرض `false`) | boolean؛ `true` فقط همراه HTTP صحیح و `success:true` | 30 | adapter آزمایشی، خاموش؛ `isCompany:false` | Unverified Access |
-| ShahkarLite | `nationalCode,mobile` | boolean؛ تفاوت قیمت/روش استعلام در مستند، نه fallback خودکار | 30 | فقط بررسی قرارداد | Unverified Access |
-| ShahkarPro | `nationalCode,mobile,isCompany` (boolean اجباری؛ SDK پیش‌فرض `false`) | boolean؛ باز هم شرط صریح پاسخ مثبت | 30 | فقط بررسی قرارداد | Unverified Access |
+| ShahkarLite | `nationalCode,mobile` | boolean؛ تفاوت قیمت/روش استعلام در مستند، نه fallback خودکار | 30 | fixture قراردادی تایپ‌شده؛ بدون live | Unverified Access |
+| ShahkarPro | `nationalCode,mobile,isCompany` (boolean اجباری؛ SDK پیش‌فرض `false`) | boolean؛ باز هم شرط صریح پاسخ مثبت | 30 | fixture قراردادی تایپ‌شده؛ بدون live | Unverified Access |
 | PersonInfo | `nationalCode,birthDate` | `nationalCode,firstName,lastName,fatherName` رشته/nullable؛ `alive` boolean/nullable؛ `gender` int32/رشتهٔ عددی/nullable؛ تاریخ تولد در پاسخ تکرار نمی‌شود | 30 | adapter آزمایشی، خاموش؛ مشروط به Trust Level | Unverified Access |
-| PersonData | `nationalCode,birthDate` | موارد بالا + `imageBase64` nullable؛ OpenAPI برای این endpoint کد `1/2` را توضیح می‌دهد؛ برای PersonInfo mapping را تأیید کنید | 60 | فقط بررسی قرارداد؛ مجوز اضافه، بدون دریافت عکس | Unverified Access |
+| PersonData | `nationalCode,birthDate` | موارد بالا + `imageBase64` nullable؛ OpenAPI برای این endpoint کد `1/2` را توضیح می‌دهد؛ برای PersonInfo mapping را تأیید کنید | 60 | fixture قراردادی تایپ‌شده؛ بدون live؛ مجوز اضافه، بدون دریافت عکس | Unverified Access |
 | VideoVerifySpeechText | `{}` | string nullable؛ متن معتبر باید سمت سرور به کیس/جلسه، رضایت و انقضا bind شود | 30 | آداپتور و نشست یک‌بارمصرف؛ مشروط به fixture | Unverified Access |
 | VideoVerify | `nationalCode,birthDate,serialNumber` (حداقل ۵)، `speechText` (حداقل ۱۰)، `videoBase64`؛ اختیاری `matchingThreshold,livenessThreshold,speechThreshold` عدد صحیح/رشتهٔ عددی با پیش‌فرض ۸۰/۸۰/۵۰ | `isPassed,isMatch,isLiveness,isSpeechMatched` boolean + `matchingScore,livenessScore,speechScore`؛ تمام verdictها و score معتبر لازم‌اند | 120 | آداپتور و ضبط موقت؛ خاموش تا تأیید قالب/آستانه و fixture | Unverified Access |
 | License | `trackingCode` | `title,trackingCode,isuuer` (املای قرارداد)، `fullName,fatherName,nationalCode,phone,issueDate,expireDate,province,city,address,postalCode` رشته/nullable؛ بدون پرچم صریح revoked/active؛ تاریخ و دارنده شرط لازم، نه کافی | 30 | آداپتور؛ فقدان شاهد فعال/دامنه → بررسی انسانی | Unverified Access |
@@ -25,12 +27,12 @@
 | CompanyMembers | `nationalID` | `boardMembers[]` با شناسه و سمت و `shareHolders[]` با شناسه و سهم؛ هیچ‌یک به تنهایی حق امضا یا نمایندگی نیست | 30 | آداپتور صف؛ عضویت اختیار نیست | Unverified Access |
 | CompanyNewspapers | `nationalID` | آرایهٔ آگهی/nullable، از جمله `newsID,nationalID,publicationDate,description,letterNumber`؛ ترتیب و تغییرات بعدی باید بررسی شوند | 60 | آداپتور صف؛ تفسیر حقوقی لازم | Unverified Access |
 | CompanySignatories | `nationalID` | `signholders` گروه‌های الزامی، عادی و هر دو؛ `personID`، `allowedTopics`, `signatureFullText`، تاریخ آگهی و سمت‌های مدت‌دار؛ حضور در فهرست ≠ اختیار منفرد/موضوعی | 60 | آداپتور صف؛ حق امضای فعلی را خودکار صادر نمی‌کند | Unverified Access |
-| CardMatch | `nationalCode,birthDate,cardNumber` | boolean؛ کارت جایگزین مالکیت حساب تسویه نیست | 30 | فقط بررسی قرارداد | Unverified Access |
-| CardMobileMatch | `mobile,cardNumber` | boolean؛ تطبیق موبایل با کارت، نه تطبیق کد ملی با شبا | 30 | فقط بررسی قرارداد | Unverified Access |
+| CardMatch | `nationalCode,birthDate,cardNumber` | boolean؛ کارت جایگزین مالکیت حساب تسویه نیست | 30 | fixture قراردادی تایپ‌شده؛ بدون live | Unverified Access |
+| CardMobileMatch | `mobile,cardNumber` | boolean؛ تطبیق موبایل با کارت، نه تطبیق کد ملی با شبا | 30 | fixture قراردادی تایپ‌شده؛ بدون live | Unverified Access |
 | IbanMatch | `nationalCode,birthDate,iban` | boolean تطبیق دارنده؛ checksum باید قبل از آن انجام شود | 30 | آداپتور مقید به مقصد؛ آزمون مصنوعی، live فقط با مجوز مستقل | Unverified Access |
 | IbanMatchPro | `nationalCode,iban` | boolean؛ بدون تاریخ تولد؛ بدون fallback خودکار | 30 | آداپتور قابل انتخاب؛ بدون fallback | Unverified Access |
 | IbanInfo | `iban` | `name,bankName` nullable و `active` boolean؛ نام یا فعال بودن جایگزین تطبیق مالکیت نیست | 30 | آداپتور؛ شاهد فعال بودن، نه مالکیت | Unverified Access |
-| SmsOTP | `code,mobile` و `template` اختیاری (int32 یا رشتهٔ عددی؛ پیش‌فرض ۱) | boolean ارسال؛ کد باید توسط کاریکسو تولید، محدود، مصرف و تأیید شود | 30 | فقط بررسی قرارداد؛ OTP کاریکسو همچنان Melipayamak | Unverified Access |
+| SmsOTP | `code,mobile` و `template` اختیاری (int32 یا رشتهٔ عددی؛ پیش‌فرض ۱) | boolean ارسال؛ کد باید توسط کاریکسو تولید، محدود، مصرف و تأیید شود | 30 | fixture قراردادی تایپ‌شده؛ بدون live؛ OTP کاریکسو همچنان Melipayamak | Unverified Access |
 
 ## سخت‌گیری Transport
 

@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Linux CI Docker only. All DSNs, marker, CA and object names are generated locally.
+set -euo pipefail
+umask 077
+[[ $# == 1 && -d $1 && $(id -u) != 0 && -z ${DATABASE_URL:-}${MIGRATION_DATABASE_URL:-} ]]
+bin=$(realpath "$1")
+work=$(mktemp -d /tmp/karixo-containers.XXXXXXXX)
+name="${work##*/}"
+web="$name-web"; worker="$name-worker"
+clean() { env -i PATH="$PATH" HOME="$work" LC_ALL=C LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" "$@"; }
+finish() {
+  local code=$?
+  if ((code)); then docker logs --tail 25 "$web" 2>/dev/null || true; docker logs --tail 25 "$worker" 2>/dev/null || true; fi
+  docker rm -f "$web" "$worker" >/dev/null 2>&1 || true
+  [[ ! -f "$work/db/postmaster.pid" ]] || clean "$bin/pg_ctl" -D "$work/db" -m fast -w stop >/dev/null
+  rm -rf -- "$work"
+}
+trap finish EXIT
+mkdir -m 700 "$work/sock"
+ports=$(clean node --input-type=module -e 'import {createServer} from "node:net"; const ss=Array.from({length:2},()=>createServer()); await Promise.all(ss.map(s=>new Promise(r=>s.listen(0,"127.0.0.1",r)))); console.log(ss.map(s=>s.address().port).join(" ")); ss.forEach(s=>s.close());')
+read -r pgport webport <<< "$ports"
+secret() { clean node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))'; }
+webpass=$(secret); workerpass=$(secret)
+marker=$(clean node -e 'console.log(require("node:crypto").randomUUID())')
+clean openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=pg.fixture.invalid \
+  -addext subjectAltName=DNS:pg.fixture.invalid -keyout "$work/key.pem" -out "$work/cert.pem" >/dev/null 2>&1
+chmod 644 "$work/cert.pem"
+clean "$bin/initdb" -D "$work/db" -U fixture_owner --auth-local=trust --auth-host=scram-sha-256 --no-locale --encoding=UTF8 >/dev/null
+cat > "$work/db/pg_hba.conf" <<'CONF'
+local all fixture_owner trust
+hostssl postgres fixture_web,fixture_worker 127.0.0.1/32 scram-sha-256
+CONF
+clean "$bin/pg_ctl" -D "$work/db" -l "$work/postgres.log" -w -t 20 \
+  -o "-c listen_addresses=127.0.0.1 -c port=$pgport -c unix_socket_directories=$work/sock -c unix_socket_permissions=0700 -c ssl=on -c ssl_cert_file=$work/cert.pem -c ssl_key_file=$work/key.pem" start >/dev/null
+clean DATABASE_URL="postgresql://fixture_owner@localhost:$pgport/postgres?host=$work/sock&sslmode=disable" PGPORT="$pgport" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -25 "$work/migrate.log"; exit 1; }
+clean FIXTURE_DIR="$work" FIXTURE_PORT="$pgport" FIXTURE_WEB="$webpass" FIXTURE_WORKER="$workerpass" FIXTURE_MARKER="$marker" node --input-type=module <<'JS'
+import pg from 'pg';
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+const {FIXTURE_DIR, FIXTURE_PORT, FIXTURE_WEB, FIXTURE_WORKER, FIXTURE_MARKER}=process.env;
+assert.match(FIXTURE_WEB,/^[0-9a-f]{64}$/); assert.match(FIXTURE_WORKER,/^[0-9a-f]{64}$/);
+const db=new pg.Client({host:FIXTURE_DIR+'/sock',port:Number(FIXTURE_PORT),database:'postgres',user:'fixture_owner'});
+await db.connect();
+try {
+  assert.equal((await db.query('SELECT inet_server_addr() IS NULL AS isolated')).rows[0].isolated,true);
+  await db.query(`CREATE ROLE karixo_worker NOLOGIN; CREATE ROLE fixture_worker LOGIN PASSWORD '${FIXTURE_WORKER}' IN ROLE karixo_worker;
+    CREATE ROLE fixture_web LOGIN PASSWORD '${FIXTURE_WEB}'; CREATE SCHEMA karixo_ops;
+    CREATE TABLE karixo_ops.managed_target(singleton bool,target_id uuid,database_oid oid);
+    GRANT USAGE ON SCHEMA karixo_ops TO fixture_web;
+    GRANT SELECT ON karixo_ops.managed_target, public.users, public.sessions, public.rate_limit_buckets,
+      public.payments, public.scheduled_runs, public.release_worker_heartbeat TO fixture_web;`);
+  await db.query('INSERT INTO karixo_ops.managed_target SELECT true,$1,oid FROM pg_database WHERE datname=current_database()',[FIXTURE_MARKER]);
+  for (const s of readFileSync('drizzle/pending/0043_platform_schema_health.sql','utf8').split('--> statement-breakpoint')) if(s.trim()) await db.query(s);
+  await db.query(readFileSync('deploy/gerdoo/worker-grants.sql','utf8'));
+  await db.query(`INSERT INTO otp_challenges(phone,purpose,code_hash,created_at,expires_at)
+    VALUES ('09000000091','login',repeat('f',64),now()-interval '3 days',now()-interval '2 days')`);
+} finally {await db.end();}
+JS
+cat > "$work/common.env" <<CONF
+DATABASE_SSL=verify-full
+NODE_EXTRA_CA_CERTS=/run/fixture-ca.pem
+KARIXO_MANAGED_TARGET_ID=$marker
+KARIXO_MANAGED_TARGET_ENDPOINT=pg.fixture.invalid:$pgport
+KARIXO_DEPLOYMENT_ENV=staging
+CONF
+cat "$work/common.env" > "$work/web.env"
+cat >> "$work/web.env" <<CONF
+DATABASE_URL=postgresql://fixture_web:$webpass@pg.fixture.invalid:$pgport/postgres
+PORT=$webport
+STORAGE_PROVIDER=s3
+KARIXO_S3_ENDPOINT=https://objects.fixture.invalid
+KARIXO_CLAMD_HOST=clamd.fixture.invalid
+CONF
+cat "$work/common.env" > "$work/worker.env"
+printf 'DATABASE_URL=postgresql://fixture_worker:%s@pg.fixture.invalid:%s/postgres\n' "$workerpass" "$pgport" >> "$work/worker.env"
+options=(--network host --add-host pg.fixture.invalid:127.0.0.1 --mount "type=bind,source=$work/cert.pem,target=/run/fixture-ca.pem,readonly")
+docker run -d --name "$web" "${options[@]}" --env-file "$work/web.env" karixo-web:ci >/dev/null
+docker run -d --name "$worker" "${options[@]}" --env-file "$work/worker.env" karixo-worker:ci >/dev/null
+await() { local i; for i in {1..45}; do if "$@"; then return 0; fi; sleep 1; done; return 1; }
+get() { curl --silent --fail --max-time 2 --noproxy '*' "http://127.0.0.1:$webport$1" > "$work/response" && grep -Fq '"ok":true' "$work/response"; }
+await get /api/live; await get /api/health
+[[ $(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "http://127.0.0.1:$webport/api/health/dependencies") == 404 ]]
+audit() {
+  clean FIXTURE_DIR="$work" FIXTURE_PORT="$pgport" node --input-type=module <<'JS'
+import pg from 'pg';
+const db=new pg.Client({host:process.env.FIXTURE_DIR+'/sock',port:Number(process.env.FIXTURE_PORT),database:'postgres',user:'fixture_owner'});
+await db.connect();
+try {
+  const {rows:[row]}=await db.query(`SELECT (SELECT count(*) FROM release_jobs WHERE status='succeeded')=6 AND
+    (SELECT count(*) FROM scheduled_runs WHERE trigger='gerdoo_worker')=6 AND EXISTS(SELECT 1 FROM release_worker_heartbeat) AND
+    NOT EXISTS(SELECT 1 FROM otp_challenges WHERE phone='09000000091') AS ready`);
+  if(!row.ready) process.exitCode=1;
+} finally { await db.end(); }
+JS
+}
+await audit
+docker restart --time 30 "$worker" >/dev/null
+await audit
+docker stop --time 30 "$worker" "$web" >/dev/null
+test "$(docker inspect -f '{{.State.ExitCode}}' "$worker")" = 0
+docker logs "$worker" 2>&1 | grep -F '"event":"stopped"' >/dev/null
+echo 'Web live/readiness and Worker effects, restart/idempotency and graceful shutdown passed against disposable verified TLS PostgreSQL.'

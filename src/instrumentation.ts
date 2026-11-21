@@ -12,6 +12,8 @@ export async function register() {
     // sentry.server.config.ts lives at the project root (standard Sentry
     // location, alongside next.config.ts).
     await import("../sentry.server.config");
+    const { registerGerdooHttpMetrics } = await import("@/core/observability/http-metrics");
+    registerGerdooHttpMetrics();
   }
   // Edge runtime is intentionally not instrumented in P5 scope.
 }

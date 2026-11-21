@@ -166,6 +166,15 @@ jobs:
           grep -F 'startup_blocked' "$RUNNER_TEMP/web-guard.log"
           test "$(docker image inspect --format '{{len .Config.ExposedPorts}}' karixo-worker:ci)" = '0'
 
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Run Web and real Worker images on isolated verified-TLS PostgreSQL
+        run: |
+          B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
+          LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-gerdoo-container-fixture.sh "$B/bin"
       - name: Native encrypted capture and isolated logical restore
         run: |
           docker run --rm --network none --mount "type=bind,source=$PWD/scripts/tests/run-native-backup-fixture.sh,target=/tmp/restore-fixture.sh,readonly" \
