@@ -17,13 +17,13 @@ export interface ExpiryResult {
 }
 
 /** Cancels stale requests, never deleting them or touching financial history. */
-export async function expireStaleRequests(conn: MaintenanceConnection = db): Promise<ExpiryResult> {
+export async function expireStaleRequests(conn: MaintenanceConnection = db, callerOwnsTransaction = false): Promise<ExpiryResult> {
   const now = new Date();
   const details: ExpiryResult["details"] = [];
 
   for (const { status, days, reason } of rules) {
     const cutoff = new Date(now.getTime() - days * DAY_MS);
-    const expired = await conn.transaction(async (tx) => {
+    const apply = async (tx: MaintenanceConnection) => {
       const eligible = and(
         eq(requests.status, status),
         lt(requests.createdAt, cutoff),
@@ -48,7 +48,8 @@ export async function expireStaleRequests(conn: MaintenanceConnection = db): Pro
       return tx.update(requests).set({ status: "cancelled", updatedAt: now })
         .where(and(inArray(requests.id, batch.map(({ id }) => id)), eligible))
         .returning({ id: requests.id });
-    });
+    };
+    const expired = callerOwnsTransaction ? await apply(conn) : await conn.transaction(apply);
     details.push(...expired.map(({ id }) => ({ requestId: id, previousStatus: status, reason })));
   }
 

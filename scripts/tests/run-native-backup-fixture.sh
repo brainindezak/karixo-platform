@@ -46,3 +46,21 @@ pg_restore --exit-on-error --no-owner --no-acl -h "$work/restore-socket" -d post
 [[ $(psql -XAt -h "$work/restore-socket" -d postgres -c 'SELECT id||status FROM public.users') == fixture-stable-idconfirmed ]]
 [[ $(psql -XAt -h "$work/restore-socket" -d postgres -c 'SELECT tag FROM public._karixo_migrations') == fixture-ledger ]]
 echo 'Native TLS snapshot -> age/ciphertext readback -> isolated pg_restore: fixture and ledger match.'
+# Synthetic local object source and independent archive remote inside the air-gapped container.
+mkdir -p "$work/source-objects/fixture/chat/s3/v1" "$work/unpacked"
+printf '%s\n' 'fixture-object-bytes' > "$work/source-objects/fixture/chat/s3/v1/fixture.pdf"
+cat >> "$work/rclone.conf" <<CONF
+[source-objects]
+type = alias
+remote = $work/source-objects
+CONF
+KARIXO_ALLOW_OBJECT_CAPTURE=YES KARIXO_OBJECT_BACKUP_SOURCE=source-objects:fixture \
+  KARIXO_BACKUP_DESTINATION=independent-backup:fixture/karixo KARIXO_BACKUP_RCLONE_CONFIG="$work/rclone.conf" \
+  KARIXO_BACKUP_AGE_RECIPIENT="$recipient" bash deploy/gerdoo/capture-object-backup.sh
+mapfile -t objects < <(find "$work/remote/fixture/karixo/objects" -name '*.age' -type f)
+[[ ${#objects[@]} == 1 ]]
+age -d -i "$work/decrypt.key" -o "$work/restored-objects.tar" "${objects[0]}"
+tar --no-same-owner --no-same-permissions -xf "$work/restored-objects.tar" -C "$work/unpacked"
+(cd "$work/unpacked" && sha256sum -c SHA256SUMS)
+cmp "$work/source-objects/fixture/chat/s3/v1/fixture.pdf" "$work/unpacked/objects/chat/s3/v1/fixture.pdf"
+echo 'Object capture -> age/ciphertext readback -> isolated extraction: original key and bytes match.'

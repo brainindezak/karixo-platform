@@ -36,3 +36,5 @@ pgstart.mjs
 
 # Generated SEO opportunity report — regenerable, may reflect private GSC data.
 SEO_OPPORTUNITY_REPORT.md
+
+/worker-build/

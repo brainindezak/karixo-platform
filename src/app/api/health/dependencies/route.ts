@@ -14,11 +14,14 @@ export async function GET(req: NextRequest) {
   }
   const release = process.env.KARIXO_RELEASE_SHA;
   const [storage, state] = await Promise.all([
-    isS3WriteProvider(process.env.STORAGE_PROVIDER) && configuredS3Provider().ready(),
-    pool.query(`SELECT EXISTS (SELECT 1 FROM public.release_worker_heartbeat
-          WHERE release_sha=$1 AND seen_at > clock_timestamp() - interval '40 seconds') AS worker`, [release])
-      .then(({ rows }) => rows[0] as { worker: boolean }).catch(() => null),
+    Promise.resolve().then(() => isS3WriteProvider(process.env.STORAGE_PROVIDER) && configuredS3Provider().ready()).catch(() => false),
+    pool.query(`SELECT h.seen_at IS NOT NULL AS worker, h.queue_overdue AS overdue, h.queue_recent_failure AS failed
+      FROM (SELECT 1) AS one LEFT JOIN public.release_worker_heartbeat h
+        ON h.release_sha=$1 AND h.seen_at > clock_timestamp() - interval '40 seconds'`, [release])
+      .then(({ rows }) => rows[0] as { worker: boolean; overdue: boolean|null; failed: boolean|null }).catch(() => null),
   ]);
-  const ok = !!state?.worker && storage;
-  return Response.json({ ok, database: !!state, storage, worker: !!state?.worker, release }, { status: ok ? 200 : 503, headers });
+  const queue = state?.worker ? { overdue: state.overdue, recentFailure: state.failed } : null;
+  const ok = !!state?.worker && storage && !queue?.overdue && !queue?.recentFailure;
+  return Response.json({ ok, database: !!state, storage, worker: !!state?.worker, queue, release,
+    pool: { total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount } }, { status: ok ? 200 : 503, headers });
 }

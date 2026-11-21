@@ -8,20 +8,49 @@ export function enqueueReleaseProbe(tx, key) {
     ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`, [key]);
 }
 
-export async function deliverOne(pool, proof) {
+// Epoch buckets are computed by PostgreSQL so every replica sees the same UTC slot.
+// Resume with the current bucket only; bounded handlers do not need old ticks replayed.
+export async function enqueueMaintenance(pool, proof) {
+  const tx = await pool.connect();
+  let discard = false;
+  try {
+    await tx.query('BEGIN');
+    if (proof && !(await tx.query(proof)).rows[0]?.matched) throw new Error('WORKER_TARGET_NOT_APPROVED');
+    if (!(await tx.query("SELECT pg_try_advisory_xact_lock_shared(hashtext('karixo_managed_migrate')) ok")).rows[0].ok) {
+      await tx.query('COMMIT'); return 0;
+    }
+    const result = await tx.query(`WITH tick AS (SELECT floor(extract(epoch FROM statement_timestamp()))::bigint epoch)
+      INSERT INTO public.release_jobs(kind,dedupe_key)
+        SELECT kind, 'schedule:'||kind||':'||(tick.epoch / period)::text FROM tick CROSS JOIN (VALUES
+          ('auto_release',3600),('otp_challenge_cleanup',3600),('slot_reservation_cleanup',3600),
+          ('request_expiry',86400),('retention_cleanup',86400),('retention_cleanup_heavy',86400)
+        ) AS plans(kind,period) ON CONFLICT (dedupe_key) DO NOTHING`);
+    await tx.query('COMMIT'); return result.rowCount;
+  } catch (error) { discard = true; await tx.query('ROLLBACK').catch(() => {}); throw error; }
+  finally { tx.release(discard); }
+}
+
+export async function deliverOne(pool, proof, maintenance) {
   const tx = await pool.connect();
   let discard = false;
   try {
     await tx.query('BEGIN');
     await tx.query("SET LOCAL statement_timeout = '5s'");
     if (proof && !(await tx.query(proof)).rows[0]?.matched) throw new Error("WORKER_TARGET_NOT_APPROVED");
+    if (!(await tx.query("SELECT pg_try_advisory_xact_lock_shared(hashtext('karixo_managed_migrate')) ok")).rows[0].ok) {
+      await tx.query('COMMIT'); return 'busy';
+    }
     const { rows: [job] } = await tx.query(`SELECT id, kind, attempts FROM public.release_jobs
-      WHERE status='pending' AND run_after <= clock_timestamp() ORDER BY run_after,id LIMIT 1 FOR UPDATE SKIP LOCKED`);
+      WHERE status='pending' AND run_after <= clock_timestamp() AND ($1::boolean OR kind='release_probe')
+      ORDER BY run_after,id LIMIT 1 FOR UPDATE SKIP LOCKED`, [!!maintenance]);
     if (!job) { await tx.query('COMMIT'); return 'idle'; }
+    if (job.kind !== 'release_probe' && !(await tx.query("SELECT pg_try_advisory_xact_lock(hashtext('karixo_managed_maintenance')) ok")).rows[0].ok) {
+      await tx.query('COMMIT'); return 'busy';
+    }
     await tx.query('SAVEPOINT effect');
     let outcome = 'succeeded';
     try {
-      if (job.kind !== 'release_probe') throw new Error('UNKNOWN_JOB');
+      if (job.kind !== 'release_probe') await maintenance(tx, job.kind);
       // DB-only handler. The receipt and completion commit atomically. Never
       // put an external payment or SMS here without provider reconciliation.
       await tx.query(`INSERT INTO public.release_job_receipts(job_id) VALUES ($1) ON CONFLICT (job_id) DO NOTHING`, [job.id]);
@@ -44,10 +73,18 @@ export async function deliverOne(pool, proof) {
   } finally { tx.release(discard); }
 }
 
-export async function writeWorkerHeartbeat(pool, sha) {
+export async function writeWorkerHeartbeat(pool, sha, health = { overdue: false, failed: false }) {
   if (typeof sha !== 'string' || !/^[a-f0-9]{40}$/.test(sha)) throw new Error('INVALID_RELEASE_SHA');
-  await pool.query(`INSERT INTO public.release_worker_heartbeat(singleton,release_sha,seen_at) VALUES (true,$1,clock_timestamp())
-    ON CONFLICT(singleton) DO UPDATE SET release_sha=excluded.release_sha, seen_at=excluded.seen_at`, [sha]);
+  await pool.query(`INSERT INTO public.release_worker_heartbeat(singleton,release_sha,seen_at,queue_overdue,queue_recent_failure) VALUES (true,$1,clock_timestamp(),$2,$3)
+    ON CONFLICT(singleton) DO UPDATE SET release_sha=excluded.release_sha, seen_at=excluded.seen_at,
+      queue_overdue=excluded.queue_overdue, queue_recent_failure=excluded.queue_recent_failure`, [sha, health.overdue, health.failed]);
+}
+
+export async function readQueueHealth(pool) {
+  const { rows: [row] } = await pool.query(`SELECT
+    EXISTS (SELECT 1 FROM public.release_jobs WHERE status='pending' AND run_after<now()-interval '10 minutes') AS overdue,
+    EXISTS (SELECT 1 FROM public.release_jobs WHERE status='dead' AND completed_at>now()-interval '24 hours') AS failed`);
+  return { overdue: row.overdue, failed: row.failed };
 }
 
 // Explicit recovery for an operator; never deletes a receipt or replays success.

@@ -32,7 +32,13 @@ COPY --from=deps /app/package.json ./package.json
 COPY scripts/managed-postgres.mjs scripts/managed-target.mjs scripts/release-jobs.mjs scripts/run-worker.mjs ./scripts/
 USER node
 
+FROM deps AS worker-build
+COPY . .
+RUN npm run build:worker
+
 FROM runtime AS worker
+COPY --from=worker-build /app/worker-build ./worker-build
+STOPSIGNAL SIGTERM
 CMD ["node", "scripts/run-worker.mjs"]
 
 FROM runtime AS web
@@ -48,11 +54,18 @@ ARG NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN
 ENV PORT=8080 NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN=$NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN=$NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN
 COPY deploy/gerdoo/web-start.sh ./deploy/gerdoo/web-start.sh
 EXPOSE 8080
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/api/live',{signal:AbortSignal.timeout(3500)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 CMD ["sh", "deploy/gerdoo/web-start.sh"]
 
 # Job only. Do not attach to public ingress. Inject migration privileges only here.
 FROM deps AS release
-COPY . .
+WORKDIR /app
+COPY scripts ./scripts
+COPY src ./src
+COPY drizzle ./drizzle
+COPY tsconfig.json ./tsconfig.json
+COPY deploy/gerdoo/release.sh ./deploy/gerdoo/release.sh
 USER node
 CMD ["sh", "deploy/gerdoo/release.sh", "plan"]
 
@@ -65,6 +78,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends age rclone open
 COPY --from=runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=production-deps /app/node_modules ./node_modules
 COPY scripts/managed-postgres.mjs scripts/managed-target.mjs scripts/capture-postgres-backup.mjs ./scripts/
-COPY deploy/gerdoo/publish-backup.sh ./deploy/gerdoo/
+COPY deploy/gerdoo/publish-backup.sh deploy/gerdoo/capture-object-backup.sh ./deploy/gerdoo/
 USER postgres
 ENTRYPOINT ["node", "scripts/capture-postgres-backup.mjs"]

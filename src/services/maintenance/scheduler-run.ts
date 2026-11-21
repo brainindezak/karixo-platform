@@ -59,9 +59,9 @@ async function runRetention(limit: number, conn: MaintenanceConnection): Promise
   };
 }
 
-const JOB_RUNNERS: Record<ScheduledJobName, (conn: MaintenanceConnection) => Promise<JobOutcome>> = {
-  auto_release: async (conn) => ({
-    processed: (await autoReleaseExpiredConfirmations(conn)).processed,
+const JOB_RUNNERS: Record<ScheduledJobName, (conn: MaintenanceConnection, callerOwnsTransaction?: boolean) => Promise<JobOutcome>> = {
+  auto_release: async (conn, bound) => ({
+    processed: (await autoReleaseExpiredConfirmations(conn, bound)).processed,
   }),
   otp_challenge_cleanup: async (conn) => ({
     processed: await cleanupExpiredOtpChallenges(OTP_CLEANUP_LIMIT, conn),
@@ -69,8 +69,8 @@ const JOB_RUNNERS: Record<ScheduledJobName, (conn: MaintenanceConnection) => Pro
   slot_reservation_cleanup: async (conn) => ({
     processed: await purgeExpiredSlotReservations(SLOT_RESERVATION_CLEANUP_LIMIT, conn),
   }),
-  request_expiry: async (conn) => ({
-    processed: (await expireStaleRequests(conn)).expiredCount,
+  request_expiry: async (conn, bound) => ({
+    processed: (await expireStaleRequests(conn, bound)).expiredCount,
   }),
   retention_cleanup: (conn) => runRetention(DAILY_CLEANUP_LIMIT, conn),
   retention_cleanup_heavy: (conn) => runRetention(HEAVY_CLEANUP_LIMIT, conn),
@@ -160,6 +160,17 @@ async function executeScheduledJobs(
     jobs,
     failed: jobs.filter((j) => !j.ok).length,
   };
+}
+
+/** Called only on the pinned queue transaction; effects and audit commit with its receipt. */
+export async function runQueuedMaintenance(name: string, conn: MaintenanceConnection) {
+  if (!Object.hasOwn(JOB_RUNNERS, name)) throw Object.assign(new Error("Unknown maintenance job"), { code: "UNKNOWN_JOB" });
+  const job = name as ScheduledJobName;
+  const startedAt = new Date();
+  const result = await JOB_RUNNERS[job](conn, true);
+  if (result.error) throw Object.assign(new Error("Maintenance step failed"), { code: "MAINTENANCE_INCOMPLETE" });
+  await conn.insert(scheduledRuns).values({ jobName: job, trigger: "gerdoo_worker", startedAt,
+    finishedAt: new Date(), success: true, processedCount: result.processed });
 }
 
 /** Hourly tick: auto-release + OTP challenge cleanup + slot lease purge (P8). */

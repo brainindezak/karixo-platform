@@ -74,7 +74,7 @@ test('active tags are unchanged before the additive queue; pending migration pre
   const { entries } = JSON.parse(readFileSync('drizzle/meta/_journal.json','utf8')) as { entries: {idx: number; when: number; tag: string}[] };
   const files = [...readdirSync('drizzle'), ...readdirSync('drizzle/pending')].filter((name) => /(^\d{4}_.+)(?<!\.down)\.sql$/.test(name));
   assert.equal(new Set(files.map(name=>name.slice(0,4))).size, files.length);
-  assert.deepEqual(entries.slice(-2).map(x=>x.tag), ['0051_release_jobs','0052_direct_upload_intents']);
+  assert.deepEqual(entries.slice(-3).map(x=>x.tag), ['0051_release_jobs','0052_direct_upload_intents','0055_worker_maintenance']);
   assert(entries.every((row,index)=>row.idx===index));
   assert.deepEqual(entries.filter((row,index)=>index>0 && row.when<=entries[index-1].when).map(row=>row.tag), ['0028_scheduled_runs']);
 });

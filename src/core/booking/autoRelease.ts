@@ -19,7 +19,7 @@ import type { MaintenanceConnection } from "@/db/maintenance-connection";
 import { bookings, bookingEvents, systemSettings } from "@/db/schema";
 import { eq, and, lte, asc } from "drizzle-orm";
 
-export async function autoReleaseExpiredConfirmations(conn: MaintenanceConnection = db): Promise<{ processed: number; bookings: string[] }> {
+export async function autoReleaseExpiredConfirmations(conn: MaintenanceConnection = db, callerOwnsTransaction = false): Promise<{ processed: number; bookings: string[] }> {
   // Get safety window hours from system settings
   let safetyHours = 24;
   try {
@@ -35,7 +35,7 @@ export async function autoReleaseExpiredConfirmations(conn: MaintenanceConnectio
 
   const now = new Date();
   const due = and(eq(bookings.status, "waiting_confirmation"), lte(bookings.autoReleaseAt, now));
-  return conn.transaction(async (tx) => {
+  const apply = async (tx: MaintenanceConnection) => {
     const expired = await tx.select({ id: bookings.id, autoReleaseAt: bookings.autoReleaseAt }).from(bookings)
       .where(due).orderBy(asc(bookings.autoReleaseAt), asc(bookings.id))
       .limit(100).for("update", { skipLocked: true });
@@ -64,5 +64,6 @@ export async function autoReleaseExpiredConfirmations(conn: MaintenanceConnectio
       processedIds.push(booking.id);
     }
     return { processed: processedIds.length, bookings: processedIds };
-  });
+  };
+  return callerOwnsTransaction ? apply(conn) : conn.transaction(apply);
 }
