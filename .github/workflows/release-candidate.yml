@@ -141,7 +141,6 @@ jobs:
           PLAYWRIGHT_NO_VIDEO: '1'
 
       - name: Isolated browser reviewer MFA and evidence
-        if: matrix.browser == 'chromium'
         shell: bash
         run: |
           npm run build:hosted
@@ -149,6 +148,7 @@ jobs:
           LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-local-identity.sh "$B/bin" --browser
         env:
           CONTEXT: deploy-preview
+          IDENTITY_TEST_BROWSER: ${{ matrix.browser }}
           NEXT_PUBLIC_SITE_URL: https://fixture.invalid
 
   gerdoo-image:

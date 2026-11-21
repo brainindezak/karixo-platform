@@ -14,7 +14,7 @@ const states=["QUOTED","EXPIRED","CREATING","AWAITING_PAYMENT","VERIFYING","PAYM
 type Data={canConfigure:boolean;control:{sales_enabled:boolean;execution_enabled:boolean;reported_credit:number|null;minimum_credit:number;checked_at:string|null;report_ref:string|null;last_topup_amount:number|null;last_topup_at:string|null;reported_low:boolean;report_fresh:boolean;worker_ready:boolean};
   orders:{id:string;user_id:string|null;status:string;total:number;paid_amount:number|null;track_id:string|null;bank_reference:string|null;calculated_at:string;
     items:{id:string;operation:string;status:string;tariff_version:number;amount:number;actual_cost:number|null;refund_status:string}[];
-    totals:{provedSpend:number;unknownSpendLines:number;unrunAmount:number;refundEligible:number;refundPending:number;refunded:number;unallocated:number|null}}[];
+    totals:{provedSpend:number;unknownSpendLines:number;unrunAmount:number;refundEligible:number;refundPending:number;refunded:number;unallocated:number|null;afterRefundReservations:number|null}}[];
   tariffs:{id:string;operation:string;label:string;version:number;unit_amount:number;source:string;source_ref:string;failed_charge:string;enabled:boolean;valid_until:string}[]};
 const when=(date:string|null)=>date?new Date(date).toLocaleString("fa-IR"):"—";
 function selectOp(optional=false){return <select aria-label="سرویس استعلام" name="operation" className={input}>{optional&&<option value="">همهٔ سرویس‌ها</option>}{pricedOperations.map(op=><option key={op}>{op}</option>)}</select>;}
@@ -94,6 +94,7 @@ export default function BillingFinance(){
             <p>دریافتی تأییدشده: {toman(o.paid_amount)} · مصرف ثبت‌شده: {toman(o.totals.provedSpend)} · هزینهٔ نامشخص: {o.totals.unknownSpendLines} ردیف · اجرا نشده: {toman(o.totals.unrunAmount)}</p>
             <p>قابل بررسی برای استرداد: {toman(o.totals.refundEligible)} · در انتظار استرداد: {toman(o.totals.refundPending)} · مستردشده: {toman(o.totals.refunded)}</p>
             {o.totals.unallocated!==null&&<p>اختلاف دریافتی با هزینهٔ ثبت‌شده و استرداد انجام‌شده: {toman(o.totals.unallocated)}</p>}
+            {o.totals.afterRefundReservations!==null&&<p>مانده پس از کسر مبالغ قابل بررسی یا در انتظار استرداد: {toman(o.totals.afterRefundReservations)} (نه سود یا وجه قابل برداشت)</p>}
             {data.canConfigure&&!o.track_id&&["PAYMENT_REVIEW","CREATING","VERIFYING"].includes(o.status)&&<form className="flex flex-wrap items-end gap-2" onSubmit={e=>mutate(e,"recover_payment")}>
               <input name="id" type="hidden" value={o.id}/>{field("track","شناسهٔ یافت‌شده در گزارش زیبال")}{field("reference","مرجع پیگیری رسمی (بدون اطلاعات شخصی)")}
               <button className={button} disabled={busy}>تطبیق گزارش رسمی و Verify</button>

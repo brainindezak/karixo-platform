@@ -1,5 +1,7 @@
 # راهنمای تحویل و راه‌اندازی کاریکسو روی Gerdoo Cloud
 
+**تفکیک پذیرش:** سازوکار پرداخت و KYC در fixture آزموده می‌شود؛ پروژه، DNS/TLS، DB/S3، restore و پذیرش Merchant روی گردو هنوز بر عهدهٔ مالک است. [گزارش](GERDOO-REPOSITORY-AUDIT-FA.md).
+
 این سند معیار **استقرارپذیری نرم‌افزار** است، نه مجوز استقرار واقعی، انتقال داده، استعلام یا تأیید Production. Netlify معیار تحویل نیست؛ برای Gerdoo اجرا و زمان‌بندی مستقل است. [نمونهٔ محیط تک‌نقشی](../deploy/gerdoo/runtime.env.example)، [Compose مرجع](../deploy/gerdoo/compose.yaml) و [.env.example عمومی‌تر](../.env.example) فقط الگو هستند؛ مقادیر واقعی فقط در Secret Store و بین processهای مجاز.
 
 ## ۱. منابعی که مالک در پنل انتخاب می‌کند

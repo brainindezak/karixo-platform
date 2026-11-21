@@ -33,7 +33,7 @@ export function pilotEnvironment(env: Env): boolean {
     env.E2E_ALLOW_TEST_AUTH !== "true" && env.ALLOW_TEST_AUTH !== "true";
 }
 export function pilotUser(env: Readonly<Record<string, string | undefined>>, id: string, role: string): boolean {
-  return pilotEnvironment(env) && (role === "client" || role === "specialist") &&
+  return pilotEnvironment(env) && role === "specialist" &&
     (env.IDENTITY_STAGING_USER_IDS ?? "").split(",").some((user) => user.trim() === id);
 }
 export function pilotFingerprintKey(env: Readonly<Record<string, string | undefined>>): Buffer | null {

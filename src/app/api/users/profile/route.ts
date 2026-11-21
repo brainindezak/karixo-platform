@@ -23,6 +23,8 @@ const MAX_NAME = 100;
 const MAX_EMAIL = 255;
 const MAX_ADDRESS = 500;
 const MAX_AVATAR = 500;
+const profileFields = { address: clientProfiles.address, provinceId: clientProfiles.provinceId, cityId: clientProfiles.cityId };
+const editableFields = ["firstName", "lastName", "email", "avatarUrl", "address", "provinceId", "cityId"] as const;
 
 function isSafeAvatarUrl(url: string): boolean {
   return (
@@ -42,7 +44,7 @@ export async function GET(req: NextRequest) {
     .where(eq(users.id, auth.callerUser.user.id))
     .limit(1);
   const [profile] = await db
-    .select()
+    .select(profileFields)
     .from(clientProfiles)
     .where(eq(clientProfiles.userId, auth.callerUser.user.id))
     .limit(1);
@@ -64,7 +66,6 @@ export async function GET(req: NextRequest) {
       email: user.email ?? null,
       avatarUrl: user.avatarUrl ?? null,
       address: profile?.address ?? null,
-      nationalCode: profile?.nationalCode ?? null,
       provinceId: profile?.provinceId ?? null,
       cityId: profile?.cityId ?? null,
     },
@@ -134,11 +135,10 @@ export async function PATCH(req: NextRequest) {
         .where(eq(users.id, auth.callerUser.user.id));
     }
 
-    // Address + national code + geography live on the (auto-created) client
+    // Address and geography live on the (auto-created) client
     // profile.
     if (
       body.address !== undefined ||
-      body.nationalCode !== undefined ||
       body.provinceId !== undefined ||
       body.cityId !== undefined
     ) {
@@ -148,16 +148,6 @@ export async function PATCH(req: NextRequest) {
       if (body.address !== undefined) {
         profilePatch.address =
           String(body.address ?? "").trim().slice(0, MAX_ADDRESS) || null;
-      }
-      if (body.nationalCode !== undefined) {
-        const nationalCode = String(body.nationalCode ?? "").replace(/\D/g, "").slice(0, 10);
-        if (nationalCode && !/^\d{10}$/.test(nationalCode)) {
-          return NextResponse.json(
-            { error: "VALIDATION_ERROR", message: "کد ملی باید ۱۰ رقم باشد" },
-            { status: 400 }
-          );
-        }
-        profilePatch.nationalCode = nationalCode || null;
       }
       if (body.provinceId !== undefined) {
         profilePatch.provinceId = body.provinceId ? String(body.provinceId).slice(0, 100) : null;
@@ -179,7 +169,7 @@ export async function PATCH(req: NextRequest) {
       action: "profile_updated",
       entityType: "user",
       entityId: auth.callerUser.user.id,
-      metadata: { fields: Object.keys(body) },
+      metadata: { fields: editableFields.filter((key) => Object.hasOwn(body, key)) },
     });
 
     const [freshUser] = await db
@@ -188,7 +178,7 @@ export async function PATCH(req: NextRequest) {
       .where(eq(users.id, auth.callerUser.user.id))
       .limit(1);
     const [freshProfile] = await db
-      .select()
+      .select(profileFields)
       .from(clientProfiles)
       .where(eq(clientProfiles.userId, auth.callerUser.user.id))
       .limit(1);
@@ -203,7 +193,6 @@ export async function PATCH(req: NextRequest) {
         email: freshUser?.email ?? null,
         avatarUrl: freshUser?.avatarUrl ?? null,
         address: freshProfile?.address ?? null,
-        nationalCode: freshProfile?.nationalCode ?? null,
         provinceId: freshProfile?.provinceId ?? null,
         cityId: freshProfile?.cityId ?? null,
       },

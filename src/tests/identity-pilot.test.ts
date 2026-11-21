@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { achievedLevel, authorityDecision, canonicalBirthDate, canonicalClaim, canonicalIban, canonicalName, canonicalNationalCode, companyDecision,
   licenseDecision, personDecision, requiredLevel, result, videoDecision, type IdentitySubject } from "@/core/identity/domain";
-import { apiIrGrant, syntheticApiIr, videoRequest } from "@/services/identity/apiir";
+import { apiIrFixtureFingerprint, apiIrForStaging, apiIrGrant, syntheticApiIr, videoRequest } from "@/services/identity/apiir";
 import { pilotUser } from "@/services/identity/pilot-config";
 import { freshOtp } from "@/services/identity/pilot";
 import { identityFingerprint } from "@/services/identity/otp-proof";
@@ -128,7 +128,34 @@ test("Pilot is deny-by-default, staff excluded and production/test-auth never en
   assert.equal(apiIrGrant({ ...configured, E2E_ALLOW_TEST_AUTH: "true" }, "Shahkar"), null);
   assert.equal(pilotUser(configured, "fixture", "admin"), false);
   assert.equal(pilotUser(configured, "other", "client"), false);
-  assert.equal(pilotUser(configured, "fixture", "client"), true);
+  assert.equal(pilotUser(configured, "fixture", "client"), false);
+  assert.equal(pilotUser(configured, "fixture", "specialist"), true);
+});
+test("Configured legacy Basic lanes never reach API.ir attestation or transport", async (t) => {
+  const key = Buffer.alloc(32, 2);
+  const env = { NODE_ENV: "production", KARIXO_IDENTITY_PILOT: "isolated-staging", CONTEXT: "deploy-preview", OTP_PROVIDER: "melipayamak",
+    APIIR_LIVE_CONFIRMATION: "owner-approved-staging-only", APIIR_STAGING_SERVICES: "Shahkar,PersonInfo", APIIR_TOKEN: "fixture-token-not-live",
+    APIIR_PERSONINFO_GENDER_CODES: "1,2", IDENTITY_HMAC_KEY: key.toString("hex"), KARIXO_GERDOO: "false", NODE_TLS_REJECT_UNAUTHORIZED: "1",
+    NEXT_PUBLIC_USE_MOCK_API: "false", E2E_ALLOW_TEST_AUTH: "false", ALLOW_TEST_AUTH: "false", VERCEL_ENV: "preview", IDENTITY_BILLING_MODE: "off",
+    APIIR_STAGING_FIXTURE_HMACS: [apiIrFixtureFingerprint(key,"Shahkar",subject), apiIrFixtureFingerprint(key,"PersonInfo",subject)].join(",") };
+  const previous = new Map(Object.keys(env).map((name) => [name, process.env[name]]));
+  t.after(() => { for (const [name, value] of previous) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+  Object.assign(process.env, env);
+  let attestations = 0;
+  const boundary = async () => null;
+  const attest = async () => { attestations++; return false; }; // no network, even on regression
+  assert.ok(apiIrGrant(process.env,"Shahkar"));
+  assert.ok(apiIrGrant(process.env,"PersonInfo"));
+  const unpaid = apiIrForStaging(attest);
+  assert.equal((await unpaid.verifyMobileOwnership(subject)).status,"PROVIDER_UNAVAILABLE");
+  assert.equal((await unpaid.fetchIdentityInformation(subject)).status,"PROVIDER_UNAVAILABLE");
+  assert.equal((await apiIrForStaging(attest,true).verifyMobileOwnership(subject,boundary)).status,"PROVIDER_UNAVAILABLE");
+  assert.equal(attestations,0);
+  process.env.IDENTITY_BILLING_MODE="approved-staging";
+  assert.equal((await unpaid.verifyMobileOwnership(subject)).status,"PROVIDER_UNAVAILABLE");
+  assert.equal(attestations,0);
+  assert.equal((await apiIrForStaging(attest,true).verifyMobileOwnership(subject,boundary)).status,"PROVIDER_UNAVAILABLE");
+  assert.equal(attestations,1,"only the paid worker reaches the staging target attestation");
 });
 test("No level bypass without all earlier evidence, current bindings and trusted provenance", () => {
   const live = result("VERIFIED", "TEST", "apiir-live"), otp = result("VERIFIED", "TEST", "karixo-otp");

@@ -53,14 +53,12 @@ function useNotificationRead(all: boolean) {
         method: "PATCH", headers: scoped(userId),
       });
     },
-    onMutate: async (id) => {
+    // Apply acknowledged reads only; rolling back a whole optimistic snapshot
+    // can overwrite another read that succeeded while the first was in flight.
+    onSuccess: (_result, id) => {
       if (!userId) return;
-      await client.cancelQueries({ queryKey: key });
-      const previous = client.getQueryData<Notification[]>(key);
       client.setQueryData<Notification[]>(key, (rows) => rows?.map((row) => all || row.id === id ? { ...row, isRead: true } : row));
-      return previous;
     },
-    onError: (_error, _id, previous) => { if (previous) client.setQueryData(key, previous); },
     onSettled: () => { void client.invalidateQueries({ queryKey: key }); },
   });
 }

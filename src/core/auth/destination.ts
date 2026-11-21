@@ -24,7 +24,7 @@ export const ROLE_HOME: Record<Role, string> = {
 
 /** Role(s) allowed to enter a private path. Pure table used by the server
  *  page guard AND by the redirect resolver when a `next` path is presented. */
-const PATH_ALLOWED_ROLES: Array<{ prefix: string; roles: Role[] }> = [
+const PATH_ALLOWED_ROLES: Array<{ prefix: string; roles: Role[]; exact?: boolean }> = [
   { prefix: "/super-admin", roles: ["super_admin"] },
   { prefix: "/moderator", roles: ["moderator", "admin", "super_admin"] },
   { prefix: "/finance", roles: ["financial_manager", "admin", "super_admin"] },
@@ -38,6 +38,7 @@ const PATH_ALLOWED_ROLES: Array<{ prefix: string; roles: Role[] }> = [
   // Generic authenticated surfaces — any session (incl. staff) may enter.
   { prefix: "/profile", roles: ["client", "specialist", "moderator", "support_agent", "financial_manager", "admin", "super_admin"] },
   { prefix: "/chat", roles: ["client", "specialist", "moderator", "support_agent", "financial_manager", "admin", "super_admin"] },
+  { prefix: "/support", exact: true, roles: ["client", "specialist", "moderator", "support_agent", "financial_manager", "admin", "super_admin"] },
   { prefix: "/notifications", roles: ["client", "specialist", "moderator", "support_agent", "financial_manager", "admin", "super_admin"] },
   { prefix: "/requests", roles: ["client", "specialist", "moderator", "support_agent", "financial_manager", "admin", "super_admin"] },
 ];
@@ -48,7 +49,7 @@ function allowedRolesForPath(path: string): Role[] | null {
   let best: { prefix: string; roles: Role[] } | null = null;
   for (const entry of PATH_ALLOWED_ROLES) {
     const matches =
-      normalized === entry.prefix || normalized.startsWith(`${entry.prefix}/`);
+      normalized === entry.prefix || (!entry.exact && normalized.startsWith(`${entry.prefix}/`));
     if (
       matches &&
       (best === null || entry.prefix.length > best.prefix.length)

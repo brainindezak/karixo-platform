@@ -46,7 +46,7 @@ export class IdentityAssurance {
     const { rows: [row] } = await c.query<{ session_id: string; version: number; phone: string; phone_fingerprint: string; profile_phone: string; issued_at: Date | null; claim_fingerprint: string }>(`SELECT s.id AS session_id, p.version, u.phone, o.phone_fingerprint, p.phone_fingerprint AS profile_phone, CASE WHEN o.live_delivery THEN o.issued_at END AS issued_at,p.claim_fingerprint
       FROM users u JOIN sessions s ON s.user_id=u.id AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
       JOIN identity_profiles p ON p.user_id=u.id LEFT JOIN identity_otp_session_proofs o ON o.session_id=s.id
-      WHERE u.id=$1 AND u.is_active AND u.is_verified AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.role IN ('client','specialist')
+      WHERE u.id=$1 AND u.is_active AND u.is_verified AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.role='specialist'
         AND p.state='VERIFIED' AND p.policy_version=$3 AND p.expires_at>now() FOR UPDATE OF u,p`, [actor.id, actor.tokenHash, IDENTITY_POLICY]);
     const phone = row && canonicalMobile(row.phone);
     if (!row || !phone || row.profile_phone !== identityFingerprint(this.key, "phone", phone)) throw new AssuranceError("BASIC_REQUIRED");
@@ -71,8 +71,8 @@ export class IdentityAssurance {
   async workOneBusiness() {
     if (!this.jobKey) throw new AssuranceError("STATE_CONFLICT");
     const job = await this.tx(async (c) => {
-      const { rows:[row] } = await c.query<Case & { job_ciphertext:Buffer }>(`SELECT * FROM identity_verification_cases WHERE kind='BUSINESS' AND status='PENDING'
-        AND job_ciphertext IS NOT NULL AND job_claimed_at IS NULL AND created_at>now()-interval '2 minutes' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1`);
+      const { rows:[row] } = await c.query<Case & { job_ciphertext:Buffer }>(`SELECT v.* FROM identity_verification_cases v JOIN users u ON u.id=v.user_id AND u.role='specialist' WHERE v.kind='BUSINESS' AND v.status='PENDING'
+        AND v.job_ciphertext IS NOT NULL AND v.job_claimed_at IS NULL AND v.created_at>now()-interval '2 minutes' ORDER BY v.created_at,v.id FOR UPDATE OF v SKIP LOCKED LIMIT 1`);
       if (!row) return null;
       await c.query("UPDATE identity_verification_cases SET job_claimed_at=now(),job_ciphertext=NULL WHERE id=$1",[row.id]);
       await c.query("INSERT INTO identity_audit_logs(user_id,event,case_id) VALUES($1,'BUSINESS_JOB_CLAIMED',$2)",[row.user_id,row.id]);
@@ -124,7 +124,7 @@ export class IdentityAssurance {
       JOIN users u ON u.id=p.user_id JOIN sessions s ON s.id=v.session_id AND s.user_id=u.id
       WHERE v.id=$1 AND v.status='PENDING' AND v.created_at>now()-make_interval(secs=>$2) AND p.version=v.profile_version AND p.state='VERIFIED'
         AND p.expires_at>now() AND p.policy_version=v.policy_version AND p.claim_fingerprint=v.claim_fingerprint
-        AND u.is_active AND u.is_verified AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.role IN ('client','specialist')
+        AND u.is_active AND u.is_verified AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.role='specialist'
         AND s.revoked_at IS NULL AND s.expires_at>now() FOR UPDATE OF u,p,v`, [row.id, lease]);
   }
   private async dispatch(row: Case, step: Step, call: () => Promise<Evidence>): Promise<Evidence> {

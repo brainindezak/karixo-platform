@@ -12,12 +12,12 @@ export type ChangeKind = "PHONE" | "NATIONAL_CODE";
 export type PilotCase = { id: string; status: IdentityStatus; claim_fingerprint: string; profile_version: number; kind: string; scope: string; session_id: string | null; created_at: Date };
 type PilotProfile = { version: number; state: "UNVERIFIED" | "VERIFIED" | "CHANGE_REVIEW"; phone_fingerprint: string | null;
   national_fingerprint: string | null; claim_fingerprint: string | null; policy_version: string | null; expires_at: Date | null; verified_at: Date | null };
-type Account = { session_id: string; phone: string; phone_fingerprint: string | null; issued_at: Date | null };
+type Account = { identity_role_epoch: number; session_id: string; phone: string; phone_fingerprint: string | null; issued_at: Date | null };
 export class PilotError extends Error {
   constructor(readonly code: "ACCOUNT_REQUIRED" | "FRESH_OTP_REQUIRED" | "REQUEST_KEY_REUSED" | "CHANGE_REVIEW" | "BUDGET_LIMIT" | "NO_IDENTITY_TO_CHANGE") { super(code); }
 }
 
-export function freshOtp(account: Omit<Account,"session_id">, now: number, key: Buffer): boolean {
+export function freshOtp(account: Pick<Account,"phone" | "phone_fingerprint" | "issued_at">, now: number, key: Buffer): boolean {
   const proved = account.issued_at?.getTime();
   return proved !== undefined && proved <= now && now - proved < otpProofSeconds * 1000 &&
     account.phone_fingerprint === identityFingerprint(key, "phone", account.phone);
@@ -41,11 +41,11 @@ export class IdentityPilot {
     }
   }
   private async account(c: PoolClient, actor: PilotActor): Promise<Account | null> {
-    const { rows } = await c.query<Account>(`SELECT s.id AS session_id,u.phone,p.phone_fingerprint,CASE WHEN p.live_delivery THEN p.issued_at END AS issued_at
+    const { rows } = await c.query<Account>(`SELECT s.id AS session_id,u.identity_role_epoch,u.phone,p.phone_fingerprint,CASE WHEN p.live_delivery THEN p.issued_at END AS issued_at
       FROM users u JOIN sessions s ON s.user_id=u.id AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
       LEFT JOIN identity_otp_session_proofs p ON p.session_id=s.id
       WHERE u.id=$1 AND u.is_active AND u.is_verified AND u.deleted_at IS NULL AND u.suspended_at IS NULL
-        AND u.role IN ('client','specialist') FOR UPDATE OF u`, [actor.id, actor.tokenHash]);
+        AND u.role='specialist' FOR UPDATE OF u`, [actor.id, actor.tokenHash]);
     return rows[0] ?? null;
   }
   private async profile(c: PoolClient, user: string): Promise<PilotProfile | undefined> {
@@ -85,7 +85,7 @@ export class IdentityPilot {
       ON CONFLICT(case_id,step) DO UPDATE SET source=excluded.source,status=excluded.status,reason=excluded.reason,checked_at=now()`,
     [id, name, evidence.source, evidence.status, evidence.reason]);
   }
-  async verify(actor: PilotActor, claim: IdentityClaim, key: string, requiredVersion?: number): Promise<IdentityStatus> {
+  async verify(actor: PilotActor, claim: IdentityClaim, key: string, requiredVersion?: number, requiredRoleEpoch?: number): Promise<IdentityStatus> {
     const national = identityFingerprint(this.key, "national", claim.nationalCode);
     const reserved = await this.tx(async (c) => {
       const account = await this.account(c, actor);
@@ -97,6 +97,7 @@ export class IdentityPilot {
       const phone = identityFingerprint(this.key, "phone", mobile);
       await c.query("INSERT INTO identity_profiles(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING", [actor.id]);
       const profile = (await this.profile(c, actor.id))!;
+      if (requiredRoleEpoch!==undefined && account.identity_role_epoch!==requiredRoleEpoch) throw new PilotError("ACCOUNT_REQUIRED");
       if (requiredVersion!==undefined && profile.version!==requiredVersion) throw new PilotError("CHANGE_REVIEW");
       await this.expireStale(c, actor.id);
       if (profile.state === "CHANGE_REVIEW" || (profile.national_fingerprint && profile.national_fingerprint !== national) ||
@@ -121,13 +122,13 @@ export class IdentityPilot {
         VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING',$8)`, [id, actor.id, profile.version, key, fingerprint, IDENTITY_POLICY, IDENTITY_CONSENT, account.session_id]);
       await this.audit(c, actor.id, "CONSENT_AND_CASE_OPENED", id);
       await this.step(c, id, "otp", result("VERIFIED", "FRESH_ACCOUNT_OTP", "karixo-otp"));
-      return { id, subject, fingerprint, phone, version: profile.version };
+      return { id, subject, fingerprint, phone, version: profile.version, roleEpoch: account.identity_role_epoch };
     });
     if (!reserved.id) return reserved.status;
-    const { id, subject, fingerprint, phone, version } = reserved;
+    const { id, subject, fingerprint, phone, version, roleEpoch } = reserved;
     const active = async (c: PoolClient): Promise<boolean> => {
       const account = await this.account(c, actor);
-      if (!account || canonicalMobile(account.phone) !== subject.mobile) return false;
+      if (!account || account.identity_role_epoch!==roleEpoch || canonicalMobile(account.phone) !== subject.mobile) return false;
       const profile = await this.profile(c, actor.id);
       return !!profile && profile.version === version && profile.state !== "CHANGE_REVIEW" && !!(await c.query(`SELECT 1 FROM identity_verification_cases
         WHERE id=$1 AND status='PENDING' AND created_at > now()-make_interval(secs => $2)`, [id, attemptSeconds])).rowCount;
@@ -152,7 +153,11 @@ export class IdentityPilot {
     const shahkar = await check("shahkar", () => this.provider.verifyMobileOwnership(subject));
     const person = trustedPass("shahkar", shahkar) ? await check("person", () => this.provider.fetchIdentityInformation(subject)) : undefined;
     return this.tx(async (c): Promise<IdentityStatus> => {
-      if (!await active(c)) return "CANCELLED";
+      if (!await active(c)) {
+        const closed = await c.query("UPDATE identity_verification_cases SET status='CANCELLED',finished_at=now() WHERE id=$1 AND status='PENDING'",[id]);
+        if (closed.rowCount) await this.audit(c,actor.id,"CASE_NO_LONGER_CURRENT",id);
+        return "CANCELLED";
+      }
       const level = achievedLevel({ otp: result("VERIFIED", "FRESH_ACCOUNT_OTP", "karixo-otp"), shahkar, person }, true);
       let status = person?.status ?? shahkar.status;
       if (level === 1) {

@@ -22,9 +22,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ cas
     return await identityTransaction(pool, async(c) => {
       await lockReviewer(c,actor,{type:"document",id:p.data});
       const {rows:[doc]}=await c.query(`SELECT f.object_key,f.folder FROM professional_credentials pc JOIN identity_verification_cases v ON v.id=pc.case_id
+        JOIN users u ON u.id=v.user_id AND u.role='specialist' AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL
         JOIN verification_documents d ON d.id=pc.document_id JOIN specialist_profiles sp ON sp.id=d.specialist_id AND sp.user_id=v.user_id
         JOIN stored_files f ON d.file_url='/api/files/'||f.id::text AND f.owner_user_id=v.user_id AND f.visibility='private' AND f.bucket='documents'
-        WHERE pc.case_id=$1 AND v.user_id<>$2 FOR SHARE OF pc,v,d,sp,f`,[p.data,actor.id]);
+        WHERE pc.case_id=$1 AND v.user_id<>$2 FOR SHARE OF pc,v,d,sp,f,u`,[p.data,actor.id]);
       if(!doc || !PRIVATE_FOLDERS.has(doc.folder.toLowerCase())) return reject("NOT_FOUND",404);
       const signed=await storageService.getSignedUrl(doc.object_key,60,"documents");
       if(!signed || !signed.startsWith("https://")) return reject("FILE_UNAVAILABLE",503);

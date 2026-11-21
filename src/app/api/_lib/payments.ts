@@ -467,7 +467,7 @@ export async function confirmPaymentForRequest(
         return { ok: false, status: 409, error: "CURRENCY_MISMATCH", message: "واحد پول درگاه پشتیبانی نمی‌شود" };
       }
       const verified = await paymentGatewayService.verifyPayment(
-        { gatewayRef, amount: Number(expectedMinor) },
+        { gatewayRef, amount: Number(expectedMinor), attemptId: payment.id },
         effectiveProvider
       );
       if (!verified.success) {

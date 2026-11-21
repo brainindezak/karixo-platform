@@ -1,6 +1,7 @@
 import type { ReviewAction } from "@/core/identity/review-intent";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:net";
 import type { TestContext } from "node:test";
 import type { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -22,7 +23,7 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
   const stageKey=Buffer.alloc(32,18);
   const people=await Promise.all(["video","settlement","corporate","change-nid-v2","change-phone-v2","second-reviewer","profession","out-of-scope"].map(async(id,i)=>{
     const phone=`0900000080${i}`,token=`synthetic-session-value-${randomUUID()}`, tokenHash=hashToken(token);
-    const role=id==="second-reviewer"?"super_admin":["settlement","profession"].includes(id)?"specialist":"client";
+    const role=id==="second-reviewer"?"super_admin":"specialist";
     await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,$2,$3,true)",[id,phone,role]);
     await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$1,$2,now()+interval '1 hour')",[id,tokenHash]);
     return {id,phone,role,token,tokenHash};
@@ -123,6 +124,9 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
     assert.equal(a.caseId,b.caseId); assert.equal(a.status,"PENDING");assert.deepEqual(calls,[]);
     const queued=(await pool.query("SELECT job_ciphertext FROM identity_verification_cases WHERE id=$1",[a.caseId])).rows[0];
     assert.equal(queued.job_ciphertext.includes(Buffer.from(company)),false);
+    await pool.query("UPDATE users SET role='client' WHERE id=$1",[business.id]);
+    try { assert.equal(await p.workOneBusiness(),null); assert.deepEqual(calls,[]); }
+    finally { await pool.query("UPDATE users SET role='specialist' WHERE id=$1",[business.id]); }
     const finished=(await Promise.all([p.workOneBusiness(),p.workOneBusiness()])).filter(Boolean);
     assert.equal(finished.length,1); assert.equal(finished[0]?.status,"MANUAL_REVIEW");
     assert.deepEqual(calls,["CompanyInfo","CompanySignatories","CompanyNewspapers","CompanyMembers"]);
@@ -154,6 +158,64 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
     const again=await prepare(false);
     await assert.rejects(()=>p.submitVideo(video,claim,again,phrase,"Test99",media,"video/webm"),{code:"CLIP_REPLAYED"});
     assert.equal((await p.cancelVideo(video,again)).status,"CANCELLED");
+  });
+  await t.test("Gerdoo document upload admits only specialists and publishes only scanned bytes to the verification bucket",async()=>{
+    const upload=(await import("@/app/api/files/upload/route")).POST;
+    const data=Buffer.from("%PDF-1.7\n% fixture-only\n%%EOF\n");
+    let scannerReply="stream: TestSig FOUND\0", scanned=0,puts=0;
+    const clamd=createServer(socket=>{
+      let bytes=Buffer.alloc(0);
+      socket.on("data",chunk=>{
+        bytes=Buffer.concat([bytes,chunk]);
+        if(bytes.length<10+8+data.length)return;
+        assert.deepEqual(bytes.subarray(14,-4),data);
+        scanned++;
+        socket.end(scannerReply);
+      });
+    });
+    await new Promise<void>(resolve=>clamd.listen(0,"127.0.0.1",resolve));
+    const address=clamd.address();assert.ok(address && typeof address!=="string");
+    const env={STORAGE_PROVIDER:"s3",KARIXO_S3_ENDPOINT:"https://storage.fixture.invalid",KARIXO_S3_REGION:"us-east-1",KARIXO_S3_VERIFICATION_BUCKET:"verification-fixture",KARIXO_S3_VERIFICATION_ACCESS_KEY:"fixture-access",KARIXO_S3_VERIFICATION_SECRET_KEY:"fixture-secret",KARIXO_CLAMD_HOST:"127.0.0.1",KARIXO_CLAMD_PORT:String(address.port)};
+    const saved=new Map(Object.keys(env).map(k=>[k,process.env[k]])), fetchBefore=globalThis.fetch;
+    const send=(token:string)=>{
+      const form=new FormData();form.set("folder","verification");form.set("file",new Blob([data],{type:"application/pdf"}),"fixture.pdf");
+      return upload(new NextRequest("https://example.invalid/api/files/upload",{method:"POST",headers:{origin:"https://example.invalid",cookie:`${SESSION_COOKIE}=${token}`},body:form}));
+    };
+    try {
+      Object.assign(process.env,env);
+      globalThis.fetch=async (input,init)=>{
+        const request=input instanceof Request?input:new Request(input,init);
+        const url=new URL(request.url);assert.equal(url.origin,env.KARIXO_S3_ENDPOINT);
+        assert.match(url.pathname,/^\/verification-fixture\/verification\/s3\/v1\/[a-f0-9]{32}\.pdf$/);
+        assert.equal(request.method,"PUT");assert.equal(request.headers.get("x-amz-acl"),null);
+        assert.match(request.headers.get("content-disposition")??"",/^attachment/);
+        assert.deepEqual(Buffer.from(await request.arrayBuffer()),data);
+        puts++;return new Response(null,{status:200});
+      };
+      await pool.query("UPDATE users SET role='client' WHERE id=$1",[other.id]);
+      try { assert.equal((await send(other.token)).status,403); }
+      finally { await pool.query("UPDATE users SET role='specialist' WHERE id=$1",[other.id]); }
+      assert.equal(scanned,0);assert.equal(puts,0);
+      assert.equal((await send(pro.token)).status,400);
+      scannerReply="stream: scan ERROR\0";
+      assert.equal((await send(pro.token)).status,503);
+      assert.equal(puts,0);
+      assert.equal((await pool.query("SELECT count(*)::int n FROM stored_files WHERE owner_user_id=$1",[pro.id])).rows[0].n,0);
+      scannerReply="stream: OK\0";
+      const response=await send(pro.token);assert.equal(response.status,200);
+      const file=(await response.json()).data;
+      assert.equal(file.private,true);assert.equal(file.key,undefined);assert.equal(puts,1);assert.equal(scanned,3);
+      const route=(await import("@/app/api/files/[id]/route")).GET;
+      for(const [token,status] of [[pro.token,302],[other.token,403],[first.token,403]] as const){
+        const r=await route(new NextRequest(`https://example.invalid${file.url}`,{headers:{cookie:`${SESSION_COOKIE}=${token}`}}),{params:Promise.resolve({id:file.id})});
+        assert.equal(r.status,status);
+        assert.match(r.headers.get("cache-control")??"",/no-store/);
+        if(status!==302)assert.equal(r.headers.get("location"),null);
+      }
+    } finally {
+      globalThis.fetch=fetchBefore;for(const [k,v] of saved)if(v===undefined)delete process.env[k];else process.env[k]=v;
+      await new Promise<void>(resolve=>clamd.close(()=>resolve()));
+    }
   });
   await t.test("Private professional document reuse retains existing security and never overrides provider outcomes",async()=>{
     const file=randomUUID(),doc=randomUUID();
@@ -207,6 +269,10 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
     const config={KARIXO_S3_ENDPOINT:"https://storage.example.invalid",KARIXO_S3_REGION:"us-east-1",KARIXO_S3_VERIFICATION_BUCKET:"verification-fixture",KARIXO_S3_VERIFICATION_ACCESS_KEY:"fixture-only",KARIXO_S3_VERIFICATION_SECRET_KEY:"fixture-only"};
     Object.assign(process.env,config);
     try {
+      await pool.query("UPDATE users SET role='client' WHERE id=$1",[pro.id]);
+      try { const denied=await callDoc();assert.equal(denied.status,404);assert.equal((await denied.json()).url,undefined); }
+      finally { await pool.query("UPDATE users SET role='specialist' WHERE id=$1",[pro.id]); }
+      await grant(first,docIntent);
       const result=await callDoc();
       assert.equal(result.status,200);
       assert.equal(result.headers.get("cache-control"),"private, no-store");

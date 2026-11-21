@@ -8,7 +8,7 @@ import { billingTerms } from "@/core/identity/billing";
 import { result,type IdentityClaim } from "@/core/identity/domain";
 import { IdentityBilling,type InvoiceGateway } from "@/services/identity/billing";
 import { approveRefundReview,billingReport,pauseBilling,publishTariff,recordInvoiceCost,recordRefundFollowup,setBillingControl } from "@/services/identity/billing-admin";
-import { syntheticApiIr,type IdentityProvider } from "@/services/identity/apiir";
+import { apiIrFixtureFingerprint, apiIrForStaging, syntheticApiIr,type IdentityProvider } from "@/services/identity/apiir";
 import { identityFingerprint } from "@/services/identity/otp-proof";
 import { ZibalProvider } from "@/services/payment/zibal-provider";
 
@@ -23,7 +23,7 @@ export async function runBillingFixtures(t:TestContext,pool:Pool,key:Buffer,clai
   await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES ('fixture-owner','09000002808','super_admin',true),('fixture-finance','09000002809','financial_manager',true)");
   async function makeActor(suffix:string,i:number){
     const id=`bill-${suffix}`,tokenHash=`billing-test-session-${suffix}`,phone=`090000028${String(i).padStart(2,"0")}`;
-    await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,$2,'client',true)",[id,phone]);
+    await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,$2,'specialist',true)",[id,phone]);
     await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$1,$2,now()+interval '1 day')",[id,tokenHash]);
     await pool.query("INSERT INTO identity_otp_session_proofs(session_id,phone_fingerprint,issued_at,live_delivery) VALUES($1,$2,now(),true)",[id,identityFingerprint(key,"phone",phone)]);
     return {id,tokenHash};
@@ -96,6 +96,28 @@ export async function runBillingFixtures(t:TestContext,pool:Pool,key:Buffer,clai
     const rid=await quote(revoked);await checkout(revoked,rid);await billing.confirm(String(track),gateway);
     await pool.query("UPDATE sessions SET revoked_at=now() WHERE id=$1",[revoked.id]);
     await billing.workOne(good);assert.equal(calls,3);assert.ok((await read(revoked,rid)).items.every(i=>i.actual_cost===0));
+  });
+  await t.test("Legacy customer invoices retain confirmed funds without provider execution, even while execution is paused",async()=>{
+    await controls(10000);
+    const late=await makeActor("role-change-before-verify",51), queued=await makeActor("role-change-after-verify",52);
+    const lateId=await quote(late);await checkout(late,lateId);const lateTrack=String(track);
+    const queuedId=await quote(queued);await checkout(queued,queuedId);await billing.confirm(String(track),gateway);
+    await pool.query("UPDATE users SET role='client' WHERE id=ANY($1)",[[late.id,queued.id]]);
+    await assert.rejects(()=>quote(late),{code:"ACCOUNT_REQUIRED"});
+    await assert.rejects(()=>checkout(late,lateId),{code:"ACCOUNT_REQUIRED"});
+    const before=calls;
+    await billing.confirm(lateTrack,gateway);
+    await controls(1000,false);
+    await privateJob.workOne(good,false);
+    await privateJob.workOne(good); // restore readiness; execution is still paused
+    await controls(10000);
+    assert.equal(calls,before);
+    for (const [actor,id] of [[late,lateId],[queued,queuedId]] as const) {
+      const row=await read(actor,id);
+      assert.equal(row.status,"FINISHED");assert.equal(row.paid_amount,170);
+      assert.ok(row.items.every(i=>i.status==="CANCELLED"&&i.actual_cost===0&&i.refund_status==="ELIGIBLE"&&i.refunded_amount===0));
+      assert.equal((await pool.query("SELECT payload IS NULL AS purged FROM identity_invoices WHERE id=$1",[id])).rows[0].purged,true);
+    }
   });
   await t.test("Zibal Verify uses exact Rial amount, order, paid status and reference (mock transport only)",async()=>{
     const id=await quote(wrong);await checkout(wrong,id);
@@ -223,10 +245,128 @@ export async function runBillingFixtures(t:TestContext,pool:Pool,key:Buffer,clai
     await assert.rejects(()=>checkout(success,id),{code:"CHECKOUT_WINDOW_SHORT"});
     assert.notEqual(await quote(success),id);
   });
-  await t.test("0058 → 0059 upgrade backfills tariff validity without inventing payment or consent",async()=>{
+  function gate(){let open!:()=>void;const wait=new Promise<void>(resolve=>{open=resolve;});return {wait,open};}
+  async function roleRoundTrip(id:string){
+    await pool.query("UPDATE users SET role='client' WHERE id=$1",[id]);
+    await pool.query("UPDATE users SET role='specialist' WHERE id=$1",[id]);
+  }
+  async function checkNoDispatch(actor:typeof success,id:string) {
+    const row=await read(actor,id);
+    assert.equal(row.status,"FINISHED");assert.equal(row.paid_amount,row.total);
+    assert.ok(row.items.every(i=>i.status==="CANCELLED" && i.actual_cost===0 && i.refund_status==="ELIGIBLE" && i.refunded_amount===0));
+    for(const item of row.items){
+      await assert.rejects(()=>recordInvoiceCost(pool,"fixture-finance",item.id,1,"fixture-no-call"),{code:"COST_ALREADY_RECORDED_OR_INELIGIBLE"});
+      const winners=await Promise.allSettled([approveRefundReview(pool,"fixture-owner",item.id,"fixture-review"),approveRefundReview(pool,"fixture-owner",item.id,"fixture-review")]);
+      assert.equal(winners.filter(r=>r.status==="fulfilled").length,1);
+    }
+    const report=await billingReport(pool,{user:actor.id,operation:null,status:"FINISHED",from:null,before:null});
+    const totals=report.orders.find(o=>o.id===id).totals;
+    assert.deepEqual(totals,{quoted:row.total,provedSpend:0,unknownSpendLines:0,unrunAmount:row.total,refundEligible:0,refundPending:row.total,refunded:0,unallocated:row.total,afterRefundReservations:0});
+    const {rows:[audit]}=await pool.query(`SELECT count(*)::int n,min(amount_minor)::int amount FROM financial_audit_logs
+      WHERE entity_type='identity_billing' AND entity_id=$1 AND action IN ('IDENTITY_PAID_HELD','IDENTITY_PAID_AND_QUEUED')`,[id]);
+    assert.deepEqual(audit,{n:1,amount:row.total});
+  }
+  await t.test("Verify lease replacement ignores stale results; role round trip during Verify cannot queue the charge",async()=>{
+    await controls(10000);await privateJob.workOne(good);
+    const a=await makeActor("verify-fence",53), id=await quote(a);await checkout(a,id);const ztrack=String(track);
+    const entered=gate(), release=gate();
+    let requests=0;
+    const mock:InvoiceGateway={...gateway,async verifyIdentityCheckout(){
+      if(++requests===1){entered.open();await release.wait;return {kind:"confirmed",reference:"99880001"};}
+      return {kind:"confirmed",reference:"99880002"};
+    }};
+    const stale=billing.confirm(ztrack,mock);
+    try {
+      await Promise.race([entered.wait,stale.then(()=>{throw Error("VERIFY_NOT_CLAIMED");})]);
+      await billing.confirm(ztrack,mock);assert.equal(requests,1);
+      await pool.query("UPDATE identity_invoices SET changed_at=now()-interval '31 seconds' WHERE id=$1",[id]);
+      await roleRoundTrip(a.id);
+      await billing.confirm(ztrack,mock);
+    } finally { release.open(); await stale; }
+    await billing.confirm(ztrack,mock);assert.equal(requests,2);
+    assert.equal((await pool.query("SELECT bank_reference FROM identity_invoices WHERE id=$1",[id])).rows[0].bank_reference,"99880002");
+    await checkNoDispatch(a,id);
+  });
+  await t.test("Queued role round trip and pre-0060 invoices close without recreating authority",async()=>{
+    await controls(10000);
+    const a=await makeActor("queue-fence",54),id=await quote(a);await checkout(a,id);await billing.confirm(String(track),gateway);
+    await roleRoundTrip(a.id);
+    const legacyActor=await makeActor("legacy-fence",57);
+    const legacy=(await pool.query(`INSERT INTO identity_invoices(user_id,profile_version,claim_fingerprint,policy_version,terms_version,total,status,expires_at,
+      track_id,bank_reference,paid_amount,paid_at,consented_at) SELECT $2,profile_version,claim_fingerprint,policy_version,terms_version,total,'QUEUED',expires_at,
+      '99880005','99880006',total,now(),now() FROM identity_invoices WHERE id=$1 RETURNING id`,[id,legacyActor.id])).rows[0].id;
+    await pool.query(`INSERT INTO identity_invoice_items(invoice_id,operation,tariff_id,tariff_version,label,unit_amount,failed_charge,tariff_valid_until,status)
+      SELECT $2,operation,tariff_id,tariff_version,label,unit_amount,failed_charge,tariff_valid_until,'QUEUED' FROM identity_invoice_items WHERE invoice_id=$1`,[id,legacy]);
+    await pool.query(`INSERT INTO financial_audit_logs(action,entity_type,entity_id,currency,amount_minor)
+      SELECT 'IDENTITY_PAID_AND_QUEUED','identity_billing',id,'TOMAN',total FROM identity_invoices WHERE id=$1`,[legacy]);
+    const before=calls;
+    await Promise.all([privateJob.workOne(good,false),privateJob.workOne(good,false)]);assert.equal(calls,before);
+    await checkNoDispatch(a,id);await checkNoDispatch(legacyActor,legacy);
+    await privateJob.workOne(good);
+  });
+  await t.test("Role changes after dispatch reservation/attestation and during an in-flight response are fenced",async()=>{
+    await controls(10000);
+    const a=await makeActor("before-egress",55), id=await quote(a);await checkout(a,id);await billing.confirm(String(track),gateway);
+    const phone=(await pool.query("SELECT phone FROM users WHERE id=$1",[a.id])).rows[0].phone;
+    const env={NODE_ENV:"production",IDENTITY_BILLING_MODE:"approved-staging",OTP_PROVIDER:"melipayamak",APIIR_TOKEN:"not-an-apiir-token",APIIR_LIVE_CONFIRMATION:"owner-approved-staging-only",
+      APIIR_PERSONINFO_GENDER_CODES:"1,2",APIIR_STAGING_SERVICES:"Shahkar,PersonInfo",APIIR_STAGING_FIXTURE_HMACS:apiIrFixtureFingerprint(key,"Shahkar",{...claim,mobile:phone})};
+    const saved=new Map(Object.keys(env).map(k=>[k,process.env[k]]));
+    const fetchBefore=globalThis.fetch;
+    let transport=0,attested=0;
+    try {
+      Object.assign(process.env,env);
+      globalThis.fetch=async()=>{transport++;throw Error("NO_OUTBOUND_TRANSPORT");};
+      await privateJob.workOne(apiIrForStaging(async()=>{attested++;await roleRoundTrip(a.id);return true;},true));
+      assert.equal(attested,1);assert.equal(transport,0);
+    } finally { globalThis.fetch=fetchBefore;for(const [k,v] of saved)if(v===undefined)delete process.env[k];else process.env[k]=v; }
+    await checkNoDispatch(a,id);
+    assert.equal((await pool.query("SELECT status FROM identity_verification_cases WHERE idempotency_key=$1",[id])).rows[0].status,"CANCELLED");
+
+    const b=await makeActor("after-egress",56), bid=await quote(b);await checkout(b,bid);await billing.confirm(String(track),gateway);
+    const sent=gate(), response=gate();let sends=0,person=0;
+    const provider:IdentityProvider={...inert,async verifyMobileOwnership(_subject,boundary){
+      assert.ok(boundary);
+      const r=await boundary(async()=>{sends++;sent.open();await response.wait;return new Response("fixture-only");});
+      assert.ok(r);
+      return result("VERIFIED","MOCK_TRANSPORT","apiir-live");
+    },async fetchIdentityInformation(){person++;return result("VERIFIED","MOCK_TRANSPORT","apiir-live");}};
+    const work=privateJob.workOne(provider);
+    try {
+      await Promise.race([sent.wait,work.then(()=>{throw Error("NO_TRANSPORT_START");})]);
+      // Must complete while the response is blocked: user lock is not held over I/O.
+      await roleRoundTrip(b.id);
+    } finally { response.open();await work; }
+    assert.equal(sends,1);assert.equal(person,0);
+    assert.deepEqual((await read(b,bid)).items.map(l=>[l.status,l.actual_cost,l.refund_status]),[["SUCCEEDED",null,"NONE"],["CANCELLED",0,"ELIGIBLE"]]);
+    const {rows:[profile]}=await pool.query("SELECT state FROM identity_profiles WHERE user_id=$1",[b.id]);assert.equal(profile.state,"UNVERIFIED");
+    const report=await billingReport(pool,{user:b.id,operation:null,status:"FINISHED",from:null,before:null});
+    assert.equal(report.orders[0].totals.unknownSpendLines,1);assert.equal(report.orders[0].totals.afterRefundReservations,null);
+  });
+  await t.test("Role round trip after PersonInfo is sent cannot create a verified profile",async()=>{
+    await controls(10000);
+    const a=await makeActor("before-profile-write",58),id=await quote(a);await checkout(a,id);await billing.confirm(String(track),gateway);
+    const sent=gate(), response=gate();let sends=0;
+    const provider:IdentityProvider={...inert,async verifyMobileOwnership(_subject,boundary){
+      assert.ok(await boundary?.(async()=>{sends++;return new Response("fixture-only");}));
+      return result("VERIFIED","MOCK_TRANSPORT","apiir-live");
+    },async fetchIdentityInformation(_subject,boundary){
+      assert.ok(await boundary?.(async()=>{sends++;sent.open();await response.wait;return new Response("fixture-only");}));
+      return result("VERIFIED","MOCK_TRANSPORT","apiir-live");
+    }};
+    const worker=privateJob.workOne(provider);
+    try {
+      await Promise.race([sent.wait,worker.then(()=>{throw Error("SECOND_TRANSPORT_NOT_STARTED");})]);
+      await roleRoundTrip(a.id);
+    } finally {response.open();await worker;}
+    assert.equal(sends,2);
+    assert.equal((await pool.query("SELECT status FROM identity_verification_cases WHERE idempotency_key=$1",[id])).rows[0].status,"CANCELLED");
+    assert.equal((await pool.query("SELECT state FROM identity_profiles WHERE user_id=$1",[a.id])).rows[0].state,"UNVERIFIED");
+    assert.ok((await read(a,id)).items.every(line=>line.actual_cost===null && line.refund_status==="NONE"));
+  });
+  await t.test("0058 → 0060 upgrade preserves amounts without inventing payment, consent or a role snapshot",async()=>{
     const c=await pool.connect();
     try{
-      await c.query("BEGIN; CREATE SCHEMA billing_upgrade_fixture; SET LOCAL search_path=billing_upgrade_fixture, public; CREATE TABLE users(id text PRIMARY KEY); CREATE TABLE sessions(id text PRIMARY KEY)");
+      await c.query("BEGIN; CREATE SCHEMA billing_upgrade_fixture; SET LOCAL search_path=billing_upgrade_fixture, public; CREATE TABLE users(id text PRIMARY KEY,role text DEFAULT 'specialist'); CREATE TABLE sessions(id text PRIMARY KEY)");
       await c.query(readFileSync("drizzle/0058_identity_billing.sql","utf8"));
       await c.query(`WITH t AS (INSERT INTO identity_tariffs(operation,label,unit_amount,version,enabled,source,source_ref,failed_charge,valid_until)
         VALUES ('Shahkar','fixture',100,1,true,'CONTRACT','fixture','UNKNOWN',now()+interval '1 day') RETURNING id),
@@ -235,9 +375,10 @@ export async function runBillingFixtures(t:TestContext,pool:Pool,key:Buffer,clai
         INSERT INTO identity_invoice_items(invoice_id,operation,tariff_id,tariff_version,label,unit_amount,failed_charge)
         SELECT i.id,'Shahkar',t.id,1,'fixture',100,'UNKNOWN' FROM t,i`);
       await c.query(readFileSync("drizzle/0059_identity_billing_audit.sql","utf8"));
-      assert.deepEqual((await c.query(`SELECT i.status,i.total,i.paid_amount,i.consented_at,l.tariff_valid_until=t.valid_until valid
+      await c.query(readFileSync("drizzle/0060_identity_dispatch_fence.sql","utf8"));
+      assert.deepEqual((await c.query(`SELECT i.status,i.total,i.paid_amount,i.consented_at,i.subject_role_epoch,l.tariff_valid_until=t.valid_until valid
         FROM identity_invoice_items l JOIN identity_invoices i ON i.id=l.invoice_id JOIN identity_tariffs t ON t.id=l.tariff_id`)).rows,
-        [{status:"QUOTED",total:100,paid_amount:null,consented_at:null,valid:true}]);
+        [{status:"QUOTED",total:100,paid_amount:null,consented_at:null,subject_role_epoch:null,valid:true}]);
     }finally{await c.query("ROLLBACK");c.release();}
   });
   await t.test("Private identity worker has no tariff write, payment evidence write or general queue permissions",async()=>{

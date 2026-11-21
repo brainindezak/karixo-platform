@@ -1,56 +1,11 @@
-"use client";
-
-import { useState } from "react";
+import Link from "next/link";
 import { Mail, MapPin, MessageSquare, Send, Headset } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { Textarea } from "@/components/ui/Textarea";
-import { showToast, ToastContainer } from "@/components/ui/Toast";
-import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 export default function ContactPage() {
-  const [form, setForm] = useState({ name: "", email: "", message: "" });
-  const [sending, setSending] = useState(false);
-
-  const send = async () => {
-    if (!form.name || !form.message) {
-      showToast("error", "نام و پیام الزامی هستند");
-      return;
-    }
-    setSending(true);
-    playClickTick();
-    try {
-      // Create a support ticket via the real API
-      const res = await fetch("/api/tickets", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          subject: `پیام از صفحه تماس: ${form.name}`,
-          description: `ایمیل/تماس: ${form.email || "ندارد"}\n\n${form.message}`,
-          category: "other",
-          priority: "normal",
-        }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        playSuccessChime();
-        showToast("success", "پیام شما با موفقیت ثبت شد. همکاران ما به‌زودی با شما تماس می‌گیرند.");
-        setForm({ name: "", email: "", message: "" });
-      } else {
-        showToast("error", data.message || "خطا در ارسال پیام");
-      }
-    } catch {
-      showToast("error", "خطا در ارتباط با سرور");
-    } finally {
-      setSending(false);
-    }
-  };
-
   return (
     <div className="min-h-screen flex flex-col bg-[#050507] text-white font-sans">
-      <ToastContainer />
       <Navbar />
 
       <section className="relative border-b border-zinc-800/80 bg-gradient-to-b from-blue-950/20 to-transparent py-16 text-center overflow-hidden">
@@ -98,43 +53,17 @@ export default function ContactPage() {
           </div>
         </div>
 
-        {/* Form */}
-        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4 shadow-xl">
-          <div className="flex items-center gap-2 mb-2">
-            <MessageSquare size={18} className="text-blue-400" />
-            <h2 className="text-base font-bold text-white">ارسال پیام مستقیم به پشتیبانی</h2>
+        <section className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4 shadow-xl" aria-labelledby="contact-ticket">
+          <div className="flex items-center gap-2">
+            <MessageSquare size={18} className="text-blue-400" aria-hidden="true" />
+            <h2 id="contact-ticket" className="text-base font-bold text-white">ثبت و پیگیری تیکت پشتیبانی</h2>
           </div>
-          <Input
-            label="نام و نام خانوادگی"
-            value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-            placeholder="نام شما"
-            required
-            className="bg-zinc-950/60"
-          />
-          <Input
-            label="آدرس ایمیل یا شماره تماس"
-            type="email"
-            dir="ltr"
-            value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
-            placeholder="example@email.com"
-            className="bg-zinc-950/60"
-          />
-          <Textarea
-            label="متن پیام شما"
-            value={form.message}
-            onChange={(e) => setForm({ ...form, message: e.target.value })}
-            rows={5}
-            placeholder="پرسش، پیشنهاد یا گزارش خود را بنویسید..."
-            required
-            className="bg-zinc-950/60"
-          />
-          <Button className="w-full cta-shine bg-blue-600 hover:bg-blue-500 font-bold rounded-2xl py-3.5 shadow-lg shadow-blue-600/25 text-xs" size="lg" onClick={send} loading={sending}>
-            <Send size={15} className="ml-2" />
-            ارسال پیام به تیم کاریکسو
-          </Button>
-        </div>
+          <p className="text-sm leading-relaxed text-zinc-300">برای ارسال پیام و دریافت پاسخ در حساب خود، از مرکز پشتیبانی تیکت ثبت کنید. اگر به حساب دسترسی ندارید، از نشانی ایمیل این صفحه استفاده کنید.</p>
+          <Link href="/support" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-blue-400/60 px-4 text-sm font-bold text-blue-200 hover:bg-blue-950/60 focus-visible:outline-2 focus-visible:outline-blue-300">
+            <Send size={15} aria-hidden="true" />
+            رفتن به مرکز پشتیبانی
+          </Link>
+        </section>
       </main>
 
       <Footer />

@@ -1,5 +1,7 @@
 # چک‌لیست مالک — فقط محیط آزمایشی جداگانه
 
+**دامنه:** فقط متخصص fixture رسمی در allowlist؛ مشتری حتی در صورت درج تصادفی وارد KYC نمی‌شود. قبل از هر اتصال واقعی، Merchant، تعرفه/entitlement API.ir و کنترل توقف فروش/اجرا باید تکمیل شوند. [حکم انتشار](GERDOO-REPOSITORY-AUDIT-FA.md).
+
 **وضعیت: STAGING BLOCKED / Production NO-GO.** این راهنما دستور اجرا در تولید نیست. این تغییر با secret واقعی و endpointهای پولی آزمایش نشده است. تا وقتی API.ir دادهٔ مصنوعی مجاز برای endpointهای فعال‌شونده فراهم نکرده، پنل روشن نشود و هیچ دادهٔ واقعی جایگزین نشود.
 
 1. **دسترسی کتبی:** از داشبورد و پشتیبانی API.ir مجوز Shahkar و PersonInfo را جداگانه تأیید کنید: Trust Level، صلاحیت ارسال دادهٔ آزمون، مستند کدهای gender در PersonInfo، کدهای خطا، نرخ، قیمت/حالت خطا، هزینه و سقف هر تست، SLA و نگهداری payload. Business Level 2 را به تنهایی ملاک قرار ندهید. approval، هزینه، IP خروجی و سقف آزمون را بدون ارسال credential ثبت کنید.
@@ -11,7 +13,7 @@
 |---|---|
 | `KARIXO_IDENTITY_PILOT=isolated-staging` | پیش‌فرض unset؛ `CONTEXT=deploy-preview` یا Gerdoo Staging با کنترل مستقل زیر؛ نه host یا DB تولید. |
 | `IDENTITY_HMAC_KEY` | **Secret**، دقیقاً ۳۲ بایت تصادفی در نمایش ۶۴ رقم هگز، مستقل از auth/OTP/هر کلید دیگر. |
-| `IDENTITY_STAGING_USER_IDS` | فهرست comma-separated شناسه‌های ثابت اکانت‌های تست مشتری/متخصص. هیچ شماره یا کد ملی وارد این فهرست نکنید. |
+| `IDENTITY_STAGING_USER_IDS` | فهرست comma-separated شناسه‌های ثابت اکانت‌های تست متخصص. هیچ شماره یا کد ملی وارد این فهرست نکنید. |
 | `IDENTITY_STAGING_REVIEWER_IDS` | فهرست محدود شناسهٔ staff مجاز در محیط تست؛ RBAC و step-up همچنان الزامی‌اند. |
 | `APIIR_TOKEN` | **Secret**، توکن اختصاصی این محیط. هرگز `NEXT_PUBLIC_*` نباشد؛ خارج از آزمایش revoke شود. |
 | `APIIR_LIVE_CONFIRMATION=owner-approved-staging-only` | **فقط پس از مجوز صریح مالک برای فراخوانی واقعی با fixture رسمی و بودجهٔ اعلام‌شده** تنظیم شود. نبود آن یعنی هیچ تماس live. |
@@ -32,7 +34,7 @@
 | `IDENTITY_VIDEO_MIME` و `IDENTITY_VIDEO_THRESHOLDS` | فقط `video/webm` یا `video/mp4` طبق قرارداد واقعی، و سه عدد صحیح face/liveness/speech در بازهٔ کف مستند تا ۱۰۰؛ حد واقعی codec/بایت/timeout با Provider و host تأیید شود. |
 | `IDENTITY_STAGING_DECISION_IDS` | allowlist تصمیم، مستقل از allowlist خواندن و RBAC؛ دو کارمند متمایز با نشست مستقل و step-up، super_admin برای سخت‌تر کردن policy. |
 | `IDENTITY_CHANGE_ENCRYPTION_KEY` | secret ۳۲ بایت هگز، مستقل از HMAC؛ برای پیشنهاد ساختاریافته و صف شرکت. مالک کلید، retention و ترتیب پاک‌سازی/بازیابی را پیش از روشن کردن تصویب کند. |
-| `IDENTITY_CHANGE_ACTIVATION=owner-approved-staging-only` | فقط برای اصلاح fixture و اثبات مجدد؛ SMS شمارهٔ جدید علاوه بر آن `IDENTITY_CHANGE_SMS_CONFIRMATION=owner-approved-fixtures-only` و `IDENTITY_CHANGE_PHONE_FIXTURE_HMACS` می‌خواهد. |
+| بازاستعلام و SMS تغییر هویت | بسته است؛ هیچ flag قدیمی آن را فعال نمی‌کند. نیازمند طراحی، رضایت، فاکتور و پذیرش مستقل. |
 | `IDENTITY_BUSINESS_WORKER=staging-only` | job خصوصی با `npm run identity:worker -- deliver` و `-- cleanup`؛ DB مستقلِ دارای نام staging، `KARIXO_MANAGED_TARGET_ID`، `KARIXO_MANAGED_TARGET_ENDPOINT` و `DATABASE_SSL=verify-full`، نقش بدون superuser. اجرای هر tick یک job، زمان‌بندی/هشدار backlog و cleanup جدا؛ delivery قبل از مجوز API فعال نشود. |
 | `IDENTITY_IBAN_METHOD=IbanMatchPro` (اختیاری) | بدون آن IbanMatch؛ تغییر روش فقط با scope و entitlement آزموده؛ هر دو همراه IbanInfo. هیچ fallback. |
 | `IDENTITY_ENFORCE_STAGING_SETTLEMENT=true` | فقط DB و دفتر کل مصنوعی بدون امکان برداشت واقعی، پس از گواهی کارت/شبا؛ اثر بر request، approve، complete و مسیر رد/برگشت وجه بسنجید. در Production فعال نکنید. |

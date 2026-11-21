@@ -1,7 +1,7 @@
 import { randomBytes } from "crypto";
 import { and, eq, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { specialistProfiles, storedFiles, verificationDocuments, requests, offers } from "@/db/schema";
+import { specialistProfiles, storedFiles, verificationDocuments, requests, offers, users } from "@/db/schema";
 import { resolvePermissionsForUser } from "./authorization";
 import { isStaffRole } from "@/core/security/accountStatus";
 import { isPrivateS3Key } from "@/services/storage/arvan-s3";
@@ -90,15 +90,17 @@ export async function authorizeStoredFile(
         or(sql`${requests.status} IN ('waiting_for_offers', 'offers_received')`, eq(requests.selectedSpecialistId, specialistProfiles.id), sql`${offers.id} IS NOT NULL`))).limit(1);
     return related ? file : null;
   }
-  if (file.bucket !== "documents") return null;
+  if (file.bucket !== "documents" || !PRIVATE_FOLDERS.has(folder)) return null;
   if (file.ownerUserId === caller.id) return file;
-  if (!PRIVATE_FOLDERS.has(folder) || !isStaffRole(caller.role) || caller.mustChangePassword) return null;
+  if (!isStaffRole(caller.role) || caller.mustChangePassword) return null;
   const permissions = await resolvePermissionsForUser(caller);
   if (!permissions.includes("*") && !permissions.includes("admin.specialists.verify")) return null;
   // Staff may access a submitted document, not unrelated/unsubmitted uploads.
   const [submission] = await db.select({ id: verificationDocuments.id }).from(verificationDocuments)
     .innerJoin(specialistProfiles, eq(verificationDocuments.specialistId, specialistProfiles.id))
-    .where(and(eq(verificationDocuments.fileUrl, accessUrlForFile(file.id)), eq(specialistProfiles.userId, file.ownerUserId)))
+    .innerJoin(users, eq(users.id, specialistProfiles.userId))
+    .where(and(eq(verificationDocuments.fileUrl, accessUrlForFile(file.id)), eq(specialistProfiles.userId, file.ownerUserId),
+      eq(users.role, "specialist"), eq(users.isActive, true), sql`${users.deletedAt} IS NULL`, sql`${users.suspendedAt} IS NULL`))
     .limit(1);
   if (!submission) return null;
   // The optional identity catalog is separate; case evidence uses the scoped

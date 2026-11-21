@@ -1,5 +1,7 @@
 # API.ir — قرارداد عمومی، دسترسی حساب و حالت اجرا
 
+**مرز زندهٔ Basic:** وجود `apiIrGrant` گواه entitlement نیست و مسیر HTTP پایلوت یا بازاستعلام تغییر هویت را باز نمی‌کند. `Shahkar` و `PersonInfo` فقط از Worker فاکتور پرداخت‌شدهٔ متخصص و در حالت billing مصوب خارج می‌شوند. سایر قراردادها مجوز فروش نیستند. [ممیزی](GERDOO-REPOSITORY-AUDIT-FA.md).
+
 ## نتیجهٔ بررسی
 
 - منابع: [OpenAPI JSON 3.1.1 / v1.0.0](https://s.api.ir/openapi/v1.json) (نشانی کوتاه [JSON](https://s.api.ir/json))، [Scalar / مثال‌های رسمی](https://s.api.ir/code)، [SDK رسمی TypeScript در commit `90e0fa4`](https://github.com/api-ir/typescript-sdk/tree/90e0fa4c008b059c31d1529fd9be5a7c903d9349)، [کاتالوگ](https://api.ir)، [پنل](https://p.api.ir) و [صفحهٔ وضعیت](https://status.api.ir/status/api-ir). دسترسی به [Postman معرفی‌شده](https://documenter.getpostman.com/view/40733477/2sAYJ7gJsi) در این بررسی ناموفق بود؛ محتوایش مبنا قرار نگرفت. فایل کامل JSON از shell قابل دریافت نبود؛ ماتریس با قرارداد/Scalar وب و کد `src/services` در SDK تطبیق داده شد.
@@ -40,8 +42,8 @@
 
 | عملیات | فراخوان واقعی در مخزن | وضعیت محلی |
 |---|---|---|
-| Shahkar | `IdentityPilot.verify` و `IdentityChanges` (مرحلهٔ `shahkar`) | Basic و بررسی مجدد اصلاح؛ نتیجهٔ مصنوعی کافی نیست |
-| PersonInfo | همان سرویس‌ها، مرحلهٔ `person` فقط پس از مرحلهٔ قبلی | مجوز Trust و قرارداد کد جنسیت تأیید نشده |
+| Shahkar | `IdentityBilling.workOne` ← `IdentityPilot.verify` (مرحلهٔ `shahkar`) | فقط Worker فاکتور Basic؛ بازاستعلام اصلاح بسته، نتیجهٔ مصنوعی کافی نیست |
+| PersonInfo | همان Worker، مرحلهٔ `person` فقط پس از گام لازمِ قبلی | مجوز Trust و قرارداد کد جنسیت تأیید نشده |
 | ShahkarLite | فقط `syntheticApiIrUnconnectedContracts` | بدون فراخوان محصول؛ fallback نیست |
 | ShahkarPro | فقط `syntheticApiIrUnconnectedContracts` | بدون فراخوان محصول؛ fallback نیست |
 | PersonData | فقط `syntheticApiIrUnconnectedContracts` | بدون فراخوان محصول و ذخیرهٔ عکس |
@@ -59,6 +61,16 @@
 | IbanMatchPro | همان نقطه، انتخاب صریح `IDENTITY_IBAN_METHOD` | قرارداد جدا؛ تأیید حساب نامعلوم |
 | IbanInfo | `IdentityAssurance.run`، `iban_info` پس از تطبیق معتبر | فعال بودن، شاهد مستقل از تطبیق مالکیت |
 | SmsOTP | فقط `syntheticApiIrUnconnectedContracts` | نه OTP واقعی، نه شاهد هویت؛ Melipayamak مستقل |
+
+## بازاعتبارسنجی PR #39
+
+مسیر هر ۱۹ ردیف از نسخهٔ پین‌شدهٔ SDK دوباره خوانده شد. تست مستقل `All 19 API.ir operations` گیت محیط، توکن، allowlist و مرز contract-only را بدون transport واقعی می‌سنجد. وضعیت اجرایی دقیق:
+
+- **فقط فاکتور پرداخت‌شدهٔ Basic با نقش و نسخهٔ جاری و گیت لحظهٔ شروع ارسال:** `Shahkar` و `PersonInfo`. مالک باید تعرفه، هزینهٔ خطا، Trust، mapping و fixture هرکدام را مستقل تأیید کند.
+- **پایلوت gated؛ نه پذیرش و نه مجوز فروش:** `VideoVerifySpeechText`، `VideoVerify`، `License`، `MedicalLicense`، `CompanyInfo`، `CompanyMembers`، `CompanyNewspapers`، `CompanySignatories`، `IbanMatch`، `IbanMatchPro`، `IbanInfo`. این مسیرها جایگزین Basic یا وجه اثبات‌شده نیستند.
+- **فقط قرارداد مصنوعی؛ هیچ مسیر اجرا یا fallback محصول:** `ShahkarLite`، `ShahkarPro`، `PersonData`، `CardMatch`، `CardMobileMatch`، `SmsOTP`.
+
+برای تک‌تک این ۱۹ عملیات، **دسترسی حساب، تعرفه، رفتار کسر هزینه، محدودیت و SLA تأیید نشده‌اند**. آزمون گیت صرفاً رفتار کد را اثبات می‌کند؛ هیچ درخواست آزمایشی به Provider ارسال نشد.
 
 ## سخت‌گیری Transport
 

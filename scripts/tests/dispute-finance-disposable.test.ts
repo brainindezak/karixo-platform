@@ -93,6 +93,32 @@ test("staff decisions cannot fabricate returns, unfreeze financial disputes, or 
     assert.equal((await db.select().from(schema.disputes).where(eq(schema.disputes.id, caseId("paid"))))[0].status, "opened");
     assert.deepEqual(await db.select().from(schema.notifications), []);
 
+    // A specialist's settlement request locks the request before taking the
+    // escrow. While finance waits for that parent, the escrow must be free.
+    const specialistWriter = await pool.connect();
+    let approval: ReturnType<typeof settle> | undefined;
+    try {
+      await specialistWriter.query("BEGIN");
+      await specialistWriter.query("SELECT id FROM requests WHERE id = 'paid' FOR UPDATE");
+      approval = settle(req("finance", { action: "approve" }), { params: Promise.resolve({ id: escrowIds.get("paid")! }) });
+      let waiting = false;
+      for (let i = 0; i < 100; i++) {
+        const { rows } = await pool.query(`SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+          AND wait_event_type='Lock' AND lower(query) LIKE '%from "requests"%for update%'`);
+        if (rows.length) { waiting = true; break; }
+        await delay(10);
+      }
+      assert.ok(waiting, "finance waits for the request lock");
+      const child = await specialistWriter.query("SELECT id FROM escrows WHERE id=$1 FOR UPDATE NOWAIT", [escrowIds.get("paid")]);
+      assert.equal(child.rowCount, 1, "finance cannot hold the escrow while waiting for the request");
+    } finally {
+      await specialistWriter.query("ROLLBACK");
+      specialistWriter.release();
+      if (approval) await approval.catch(() => {});
+    }
+    await error(await approval, 409, "DISPUTE_HOLD");
+    assert.deepEqual(await financial(), before);
+
     // Reservation locks the request before inserting a payment. The close
     // waits for this writer and must inspect the committed new footprint.
     const writer = await pool.connect();

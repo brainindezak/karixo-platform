@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { AppPage } from "@/components/layout/AppPage";
 import { formatRelativeTime } from "@/core/utils/jalali";
 import { showToast } from "@/components/ui/Toast";
@@ -47,7 +48,8 @@ export default function NotificationsPage() {
   // query key).
   const notificationsQuery = useNotificationsQuery();
   const notifications = notificationsQuery.data ?? [];
-  const loading = notificationsQuery.isPending;
+  const { user, isLoading: sessionLoading } = useCurrentUser();
+  const loading = sessionLoading || !!user && notificationsQuery.isPending;
 
   const markAllReadMutation = useMarkAllNotificationsReadMutation();
   const markReadMutation = useMarkNotificationReadMutation();
@@ -56,11 +58,12 @@ export default function NotificationsPage() {
     playClickTick();
     markAllReadMutation.mutate(undefined, {
       onSuccess: () => showToast("success", "تمام اعلان‌ها خوانده شدند"),
+      onError: () => showToast("error", "علامت‌گذاری اعلان‌ها انجام نشد؛ دوباره تلاش کنید"),
     });
   };
 
   const markRead = (id: string) => {
-    markReadMutation.mutate(id);
+    markReadMutation.mutate(id, { onError: () => showToast("error", "علامت‌گذاری اعلان انجام نشد؛ دوباره تلاش کنید") });
   };
 
   const filtered = notifications.filter((n) => {
@@ -80,7 +83,7 @@ export default function NotificationsPage() {
           title="مرکز اعلان‌ها"
           actions={
             unreadCount > 0 ? (
-              <Button variant="ghost" size="sm" onClick={markAllRead}>
+              <Button variant="ghost" size="sm" onClick={markAllRead} loading={markAllReadMutation.isPending}>
                 <CheckCheck size={13} />
                 خواندن همه
                 <Badge variant="danger" size="sm">{unreadCount.toLocaleString("fa-IR")}</Badge>
@@ -97,6 +100,8 @@ export default function NotificationsPage() {
           ].map((tab) => (
             <button
               key={tab.id}
+              type="button"
+              aria-pressed={filter === tab.id}
               onClick={() => {
                 playClickTick();
                 setFilter(tab.id as typeof filter);
@@ -117,6 +122,14 @@ export default function NotificationsPage() {
             {Array.from({ length: 4 }).map((_, i) => (
               <Skeleton key={i} className="h-20 w-full rounded-2xl" />
             ))}
+          </div>
+        ) : !user ? (
+          <EmptyState icon={<Bell size={32} />} title="برای مشاهده اعلان‌ها وارد حساب شوید"
+            action={<Link href="/login?next=/notifications" className="text-accent underline">ورود به حساب</Link>} />
+        ) : notificationsQuery.isError && notificationsQuery.data === undefined ? (
+          <div role="alert" className="surface-card space-y-2 p-4">
+            <p>دریافت اعلان‌ها ممکن نبود.</p>
+            <Button size="sm" onClick={() => void notificationsQuery.refetch()} loading={notificationsQuery.isFetching}>تلاش دوباره</Button>
           </div>
         ) : filtered.length === 0 ? (
           <div className="surface-card">

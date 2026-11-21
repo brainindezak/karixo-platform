@@ -1,4 +1,4 @@
--- Approved, enrolled staging only. Apply manually after 0058 and pending 0053/0054.
+-- Approved, enrolled staging only. Apply manually after 0060 and pending 0053/0054.
 -- Separate NOLOGIN group; grant only to the private identity job login. The job
 -- never gets the Zibal merchant key, tariff writes, or generic Worker rights.
 BEGIN;
@@ -14,7 +14,7 @@ DO $$ BEGIN
 END $$;
 GRANT USAGE ON SCHEMA public,karixo_ops TO karixo_identity_job;
 GRANT SELECT ON karixo_ops.managed_target TO karixo_identity_job;
-GRANT SELECT(id,phone,role,is_active,is_verified,deleted_at,suspended_at) ON users TO karixo_identity_job;
+GRANT SELECT(id,phone,role,identity_role_epoch,is_active,is_verified,deleted_at,suspended_at) ON users TO karixo_identity_job;
 -- PostgreSQL requires UPDATE permission on at least one column for FOR UPDATE.
 GRANT UPDATE(id) ON users TO karixo_identity_job;
 GRANT SELECT(id,user_id,token_hash,revoked_at,expires_at) ON sessions TO karixo_identity_job;

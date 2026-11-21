@@ -21,11 +21,11 @@ if (!socket || !/^\/tmp\/karixo-identity-fixture\.[a-z0-9]+\/sock$/i.test(socket
 const pool = new Pool({ host: socket, user: "identity_test", database: "postgres", max: 6 });
 const claim: IdentityClaim = { nationalCode: "0012345679", birthDate: "1370/1/1", firstName: "علی", lastName: "نوری", fatherName: "حسن" };
 const key = Buffer.alloc(32, 9);
-const actors = ["race", "change-phone", "change-national", "legacy-phone", "staff", "no-proof", "deleted", "synthetic-positive"].map((id, i) => {
+const actors = ["race", "change-phone", "change-national", "legacy-phone", "staff", "no-proof", "deleted", "synthetic-positive", "allowlisted-customer"].map((id, i) => {
   const token = `fixture-session-token-${id}-${randomUUID()}`;
   return { id, token, tokenHash: hashToken(token), phone: `0900000060${i}` };
 });
-const [race, changePhone, changeNational, legacyPhone, staff, noProof, deleted, syntheticPositive] = actors;
+const [race, changePhone, changeNational, legacyPhone, staff, noProof, deleted, syntheticPositive, customer] = actors;
 const up = readFileSync("drizzle/pending/0053_identity_pilot.sql", "utf8");
 const down = readFileSync("drizzle/pending/0053_identity_pilot.down.sql", "utf8");
 const count = async (sql: string, params: string[] = []) => Number((await pool.query(sql, params)).rows[0].n);
@@ -41,7 +41,7 @@ test("Identity pilot on real isolated PostgreSQL after standard app migrations",
   const pilot = new IdentityPilot(pool, key, provider);
   try {
     for (const actor of actors) {
-      await pool.query("INSERT INTO users(id,phone,role,is_verified,phone_verified_at) VALUES($1,$2,$3,true,now())", [actor.id, actor.phone, actor === staff ? "admin" : "client"]);
+      await pool.query("INSERT INTO users(id,phone,role,is_verified,phone_verified_at) VALUES($1,$2,$3,true,now())", [actor.id, actor.phone, actor === staff ? "admin" : actor === customer ? "client" : "specialist"]);
       await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$1,$2,now()+interval '1 day')", [actor.id, actor.tokenHash]);
     }
     const baseline = (await pool.query("SELECT id,phone,role,phone_verified_at FROM users ORDER BY id")).rows;
@@ -53,7 +53,44 @@ test("Identity pilot on real isolated PostgreSQL after standard app migrations",
       assert.equal(await count("SELECT count(*) n FROM sessions"), actors.length);
     });
     Object.assign(process.env, { CONTEXT: "deploy-preview", KARIXO_IDENTITY_PILOT: "isolated-staging", IDENTITY_STAGING_USER_IDS: actors.map((a) => a.id).join(","), IDENTITY_HMAC_KEY: key.toString("hex") });
-    for (const actor of actors.filter((a) => a !== noProof)) await recordPilotOtpProof({ userId: actor.id, token: actor.token, phone: actor.phone, role: actor === staff ? "admin" : "client" });
+    for (const actor of actors.filter((a) => a !== noProof)) await recordPilotOtpProof({ userId: actor.id, token: actor.token, phone: actor.phone, role: actor === staff ? "admin" : actor === customer ? "client" : "specialist" });
+    await t.test("Allowlisted customer can use normal OTP and profile without entering KYC", async () => {
+      const otpRequest = (await import("@/app/api/auth/otp/request/route")).POST;
+      const otpVerify = (await import("@/app/api/auth/otp/verify/route")).POST;
+      const { otpService } = await import("@/services/otp/otp-service");
+      const identity = await import("@/app/api/identity/me/route");
+      const profile = await import("@/app/api/users/profile/route");
+      const body = (path: string, data: object, method = "POST", token?: string) => new NextRequest(`https://example.invalid${path}`, {
+        method, headers: { origin: "https://example.invalid", "Content-Type": "application/json", ...(token ? { cookie: `${SESSION_COOKIE}=${token}` } : {}) }, body: JSON.stringify(data),
+      });
+      let deliveryCode: string | undefined;
+      const original = otpService.sendOTP;
+      otpService.sendOTP = async (phone, code) => { assert.equal(phone, customer.phone); deliveryCode = code; return { success: true, message: "fixture-only" }; };
+      try {
+        assert.equal((await otpRequest(body("/api/auth/otp/request", { phone: customer.phone }))).status, 200);
+      } finally { otpService.sendOTP = original; }
+      assert.ok(deliveryCode, "customer OTP was sent through ordinary delivery, not the pilot lane");
+      const login = await otpVerify(body("/api/auth/otp/verify", { phone: customer.phone, code: deliveryCode }));
+      assert.equal(login.status, 200);
+      assert.ok(login.cookies.get(SESSION_COOKIE)?.value);
+      assert.equal(await count("SELECT count(*) n FROM identity_otp_session_proofs p JOIN sessions s ON s.id=p.session_id WHERE s.user_id=$1", [customer.id]), 0);
+      await assert.rejects(() => pilot.status(customer), { code: "ACCOUNT_REQUIRED" });
+      await assert.rejects(() => pilot.verify(customer, claim, randomUUID()), { code: "ACCOUNT_REQUIRED" });
+      const path = "https://example.invalid/api/identity/me";
+      const token = login.cookies.get(SESSION_COOKIE)!.value;
+      const headers = { cookie: `${SESSION_COOKIE}=${token}` };
+      assert.equal((await identity.GET(new NextRequest(path, { headers }))).status, 404);
+      assert.equal((await identity.POST(body("/api/identity/me", { action: "verify", ...claim }, "POST", token))).status, 404);
+      await pool.query("INSERT INTO client_profiles(id,user_id,national_code) VALUES($1,$1,$2)", [customer.id, "0000000001"]);
+      const read = await profile.GET(new NextRequest("https://example.invalid/api/users/profile", { headers }));
+      assert.equal(read.status, 200);
+      assert.equal(Object.hasOwn((await read.json()).data, "nationalCode"), false);
+      const update = await profile.PATCH(body("/api/users/profile", { address: "Fixture address", nationalCode: "0000000002" }, "PATCH", token));
+      assert.equal(update.status, 200);
+      assert.equal(Object.hasOwn((await update.json()).data, "nationalCode"), false);
+      assert.deepEqual((await pool.query("SELECT address,national_code FROM client_profiles WHERE user_id=$1", [customer.id])).rows[0], { address: "Fixture address", national_code: "0000000001" });
+      assert.equal(dispatched, 0);
+    });
     await t.test("Staff session is refused and legacy OTP timestamp without scoped proof is insufficient", async () => {
       await assert.rejects(() => pilot.status(staff), (e) => e instanceof PilotError && e.code === "ACCOUNT_REQUIRED");
       await assert.rejects(() => pilot.verify(noProof, claim, randomUUID()), (e) => e instanceof PilotError && e.code === "FRESH_OTP_REQUIRED");
@@ -145,6 +182,14 @@ test("Identity pilot on real isolated PostgreSQL after standard app migrations",
       assert.equal(detail.status, 200);
       assert.equal((await detail.json()).steps.length, 2);
       assert.equal(await count("SELECT count(*) n FROM identity_staff_access_logs"), 2);
+      await pool.query("UPDATE users SET role='client' WHERE id=$1", [race.id]);
+      try {
+        assert.deepEqual((await (await call(staff, "?status=MISMATCH")).json()).cases, []);
+        assert.equal(await recordBoundStepUp({...staff,role:"admin"},"totp",reviewIntentHash(intent)),true);
+        const hidden=await handler.POST(new NextRequest("https://example.invalid/api/identity/admin",{method:"POST",headers:{origin:"https://example.invalid",cookie:`${SESSION_COOKIE}=${staff.token}`,"Content-Type":"application/json"},body:JSON.stringify(intent)}));
+        assert.equal(hidden.status,404);
+      } finally { await pool.query("UPDATE users SET role='specialist' WHERE id=$1", [race.id]); }
+
     });
     await t.test("MFA proofs reject legacy rows, revoked and cross-session use, role drift, expiry and TOTP replay",async()=>{
       const { enrollTotp, verifyTotpCode }=await import("@/services/otp/totp");
@@ -202,13 +247,16 @@ test("Identity pilot on real isolated PostgreSQL after standard app migrations",
       await pool.query("UPDATE users SET deleted_at=now() WHERE id=$1", [deleted.id]);
       assert.equal(await count("SELECT count(*) n FROM identity_profiles WHERE user_id=$1", [deleted.id]), 0);
       assert.equal(await count("SELECT count(*) n FROM identity_otp_session_proofs WHERE session_id=$1", [deleted.id]), 0);
+      const baseSessions = () => count("SELECT count(*) n FROM sessions WHERE user_id=ANY($1::text[])", ["{"+actors.map((a)=>a.id).join(",")+"}"]);
+      const sessionsBeforeDown = await baseSessions();
       const beforeDown = (await pool.query("SELECT id,phone,role,deleted_at FROM users ORDER BY id")).rows;
       await pool.query(readFileSync("drizzle/pending/0054_identity_assurance.down.sql", "utf8"));
       assert.equal(await count("SELECT count(*) n FROM identity_verification_cases WHERE status='MISMATCH'"), 1);
       await pool.query(down);
       assert.deepEqual((await pool.query("SELECT id,phone,role,deleted_at FROM users ORDER BY id")).rows, beforeDown);
       assert.equal((await pool.query("SELECT to_regclass('identity_profiles') a")).rows[0].a, null);
-      assert.equal(await count("SELECT count(*) n FROM sessions WHERE user_id=ANY($1::text[])", ["{"+actors.map((a)=>a.id).join(",")+"}"]), actors.length);
+      assert.equal(sessionsBeforeDown, actors.length + 1);
+      assert.equal(await baseSessions(), sessionsBeforeDown);
     });
   } finally {
     await pool.end();

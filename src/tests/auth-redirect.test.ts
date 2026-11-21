@@ -76,6 +76,9 @@ async function main() {
     // ── 1. Pure destination resolver ───────────────────────────────────────
     check("client home", resolvePostAuthDestination({ role: "client" }) === "/client/dashboard");
     check("specialist home", resolvePostAuthDestination({ role: "specialist" }) === "/specialist/dashboard");
+    check("client can resume public support after login", resolvePostAuthDestination({ role: "client", requestedPath: "/support" }) === "/support");
+    check("support return path does not grant access to the desk", !canRoleAccessPath("client", "/support/desk/tickets"));
+    check("public support does not allow arbitrary child redirects", !canRoleAccessPath("client", "/support/unknown"));
     check("support home", resolvePostAuthDestination({ role: "support_agent" }) === "/support/desk");
     check("finance home", resolvePostAuthDestination({ role: "financial_manager" }) === "/finance");
     check("moderator home", resolvePostAuthDestination({ role: "moderator" }) === "/moderator");

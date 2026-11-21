@@ -56,7 +56,7 @@ export async function chatBlockExists(tx: ChatTx, a: string, b: string) {
   return Boolean(row);
 }
 
-export async function readChatJson(req: NextRequest) {
+export async function readChatJson(req: NextRequest, maxBytes = 16_384) {
   if (!req.body) return null;
   const reader = req.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -67,7 +67,7 @@ export async function readChatJson(req: NextRequest) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > 16_384) {
+      if (bytes > maxBytes) {
         void reader.cancel().catch(() => {});
         return null;
       }

@@ -23,7 +23,6 @@ interface ProfileForm {
   provinceId: string;
   citySlug: string;
   address: string;
-  nationalCode: string;
 }
 
 function syncLocalUser(patch: Partial<Record<string, unknown>>) {
@@ -58,7 +57,6 @@ export default function ProfilePage() {
     provinceId: "",
     citySlug: "",
     address: "",
-    nationalCode: "",
   };
   const setForm = setDraft;
   const role = user?.role ?? "client";
@@ -129,7 +127,6 @@ export default function ProfilePage() {
           lastName: form.lastName,
           email: form.email,
           address: form.address,
-          nationalCode: form.nationalCode,
           provinceId: form.provinceId || undefined,
           cityId: form.citySlug || undefined,
         }),
@@ -251,13 +248,6 @@ export default function ProfilePage() {
               type="email"
               dir="ltr"
               icon={<Mail size={16} />}
-            />
-            <Input
-              label="کد ملی (اختیاری)"
-              value={form.nationalCode}
-              onChange={(e) => setForm({ ...form, nationalCode: e.target.value })}
-              maxLength={10}
-              dir="ltr"
             />
             <LocationPicker
               provinceSlug={form.provinceId}
