@@ -342,6 +342,27 @@ export async function runBillingFixtures(t:TestContext,pool:Pool,key:Buffer,clai
     const report=await billingReport(pool,{user:b.id,operation:null,status:"FINISHED",from:null,before:null});
     assert.equal(report.orders[0].totals.unknownSpendLines,1);assert.equal(report.orders[0].totals.afterRefundReservations,null);
   });
+  await t.test("Role round trip after PersonInfo is sent cannot create a verified profile",async()=>{
+    await controls(10000);
+    const a=await makeActor("before-profile-write",58),id=await quote(a);await checkout(a,id);await billing.confirm(String(track),gateway);
+    const sent=gate(), response=gate();let sends=0;
+    const provider:IdentityProvider={...inert,async verifyMobileOwnership(_subject,boundary){
+      assert.ok(await boundary?.(async()=>{sends++;return new Response("fixture-only");}));
+      return result("VERIFIED","MOCK_TRANSPORT","apiir-live");
+    },async fetchIdentityInformation(_subject,boundary){
+      assert.ok(await boundary?.(async()=>{sends++;sent.open();await response.wait;return new Response("fixture-only");}));
+      return result("VERIFIED","MOCK_TRANSPORT","apiir-live");
+    }};
+    const worker=privateJob.workOne(provider);
+    try {
+      await Promise.race([sent.wait,worker.then(()=>{throw Error("SECOND_TRANSPORT_NOT_STARTED");})]);
+      await roleRoundTrip(a.id);
+    } finally {response.open();await worker;}
+    assert.equal(sends,2);
+    assert.equal((await pool.query("SELECT status FROM identity_verification_cases WHERE idempotency_key=$1",[id])).rows[0].status,"CANCELLED");
+    assert.equal((await pool.query("SELECT state FROM identity_profiles WHERE user_id=$1",[a.id])).rows[0].state,"UNVERIFIED");
+    assert.ok((await read(a,id)).items.every(line=>line.actual_cost===null && line.refund_status==="NONE"));
+  });
   await t.test("0058 → 0060 upgrade preserves amounts without inventing payment, consent or a role snapshot",async()=>{
     const c=await pool.connect();
     try{

@@ -17,7 +17,7 @@ export class PilotError extends Error {
   constructor(readonly code: "ACCOUNT_REQUIRED" | "FRESH_OTP_REQUIRED" | "REQUEST_KEY_REUSED" | "CHANGE_REVIEW" | "BUDGET_LIMIT" | "NO_IDENTITY_TO_CHANGE") { super(code); }
 }
 
-export function freshOtp(account: Omit<Account,"session_id">, now: number, key: Buffer): boolean {
+export function freshOtp(account: Pick<Account,"phone" | "phone_fingerprint" | "issued_at">, now: number, key: Buffer): boolean {
   const proved = account.issued_at?.getTime();
   return proved !== undefined && proved <= now && now - proved < otpProofSeconds * 1000 &&
     account.phone_fingerprint === identityFingerprint(key, "phone", account.phone);

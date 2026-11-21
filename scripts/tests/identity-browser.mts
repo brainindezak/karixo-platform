@@ -69,8 +69,11 @@ try {
     try {
       const context = await browser.newContext({ serviceWorkers: "block" });
       await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-      await context.addCookies([{ url: origin, name: SESSION_COOKIE, value: token, httpOnly: true, sameSite: "Lax" }]);
+      await context.addCookies([{ url: origin, name: SESSION_COOKIE, value: customerToken, httpOnly: true, sameSite: "Lax" }]);
       const page = await context.newPage();
+      assert.equal((await page.goto(`${origin}/identity-verification`))?.status(),404);
+      assert.equal((await page.request.get(`${origin}/api/identity/me`)).status(),404);
+      await context.addCookies([{ url: origin, name: SESSION_COOKIE, value: token, httpOnly: true, sameSite: "Lax" }]);
       for (const width of [390, 1280]) {
         await page.setViewportSize({ width, height: 850 });
         const result = await page.goto(`${origin}/identity-verification`);
