@@ -15,9 +15,11 @@ export type ContractFixtureRequest =
   | { kind: "SmsOTP"; mobile: string; code: string; template?: number };
 export type Thresholds = Readonly<{ matchingThreshold: number; livenessThreshold: number; speechThreshold: number }>;
 export type VideoInput = { nationalCode: string; birthDate: string; serialNumber: string; speechText: string; videoBase64: string };
+// Paid Basic opens transport only at a DB-serialized authorization point.
+export type IdentityDispatchBoundary = (send: () => Promise<Response>) => Promise<Response | null>;
 export interface IdentityProvider {
-  verifyMobileOwnership(subject: IdentitySubject): Promise<Evidence>;
-  fetchIdentityInformation(subject: IdentitySubject): Promise<Evidence>;
+  verifyMobileOwnership(subject: IdentitySubject, boundary?: IdentityDispatchBoundary): Promise<Evidence>;
+  fetchIdentityInformation(subject: IdentitySubject, boundary?: IdentityDispatchBoundary): Promise<Evidence>;
   issueVideoPhrase(): Promise<Evidence>;
   verifyVideoIdentity(input?: VideoInput, thresholds?: Thresholds): Promise<Evidence>;
   verifyProfessionalLicense(claim: IdentityClaim, trackingCode: string): Promise<Evidence>;
@@ -78,13 +80,14 @@ async function boundedJson(response: Response): Promise<unknown> {
 }
 
 async function request(token: string, op: Operation, body: object, decode: (v: unknown) => Outcome,
-  transport: typeof fetch, source: "apiir-live" | "synthetic", timeoutMs: number): Promise<Evidence> {
+  transport: (url: string, init: RequestInit) => Promise<Response | null>, source: "apiir-live" | "synthetic", timeoutMs: number): Promise<Evidence> {
   const start = Date.now();
   const meta = (outcome: Outcome, response?: Response): Evidence => ({ ...outcome, source,
     latencyMs: Math.max(0, Date.now() - start), httpStatus: response?.status });
   try {
     const response = await transport(`${root}${op}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+    if (!response) return unavailable();
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => undefined);
       const unavailable = response.status === 401 || response.status === 403 || response.status === 429 || response.status >= 500;
@@ -105,10 +108,10 @@ async function request(token: string, op: Operation, body: object, decode: (v: u
   }
 }
 
-function provider(call: (op: PilotOperation, body: object, decode: (v: unknown) => Outcome) => Promise<Evidence>, genderCodes: readonly number[]): IdentityProvider {
+function provider(call: (op: PilotOperation, body: object, decode: (v: unknown) => Outcome, boundary?: IdentityDispatchBoundary) => Promise<Evidence>, genderCodes: readonly number[]): IdentityProvider {
   return {
-    verifyMobileOwnership: (s) => call("Shahkar", { mobile: s.mobile, nationalCode: s.nationalCode, isCompany: false }, booleanDecision),
-    fetchIdentityInformation: (s) => call("PersonInfo", { birthDate: s.birthDate, nationalCode: s.nationalCode }, (v) => personDecision(s, v, genderCodes)),
+    verifyMobileOwnership: (s, boundary) => call("Shahkar", { mobile: s.mobile, nationalCode: s.nationalCode, isCompany: false }, booleanDecision, boundary),
+    fetchIdentityInformation: (s, boundary) => call("PersonInfo", { birthDate: s.birthDate, nationalCode: s.nationalCode }, (v) => personDecision(s, v, genderCodes), boundary),
     verifySettlementAccount: (s, input, usePro) => {
       const iban = canonicalIban(input);
       return iban ? call(usePro ? "IbanMatchPro" : "IbanMatch", { iban, nationalCode: s.nationalCode, ...(usePro ? {} : { birthDate: s.birthDate }) }, booleanDecision) : Promise.resolve(result("INCOMPLETE", "INVALID_IBAN"));
@@ -145,14 +148,15 @@ export function canDispatchBasicInvoice(subject: IdentitySubject) {
     isApprovedTuple("PersonInfo",{nationalCode:subject.nationalCode,birthDate:subject.birthDate}));
 }
 export function apiIrForStaging(attest = () => identityTargetAttested(process.env), paidBasicWorker = false): IdentityProvider {
-  return provider(async (op, body, decode) => {
+  return provider(async (op, body, decode, boundary) => {
     const basic = op === "Shahkar" || op === "PersonInfo";
     const billed = process.env.IDENTITY_BILLING_MODE === "approved-staging";
     // No legacy pilot or change-request path may execute live Basic outside
     // the paid worker. A billing worker may never execute an advanced query.
-    if (basic ? (!billed || !paidBasicWorker) : (billed || paidBasicWorker)) return unavailable();
+    if (basic ? (!billed || !paidBasicWorker || !boundary) : (billed || paidBasicWorker)) return unavailable();
+    const transport = boundary ? (url: string, init: RequestInit) => boundary(() => fetch(url, init)) : fetch;
     const token = apiIrGrant(process.env, op);
-    return token && isApprovedTuple(op,body) && await attest() ? request(token, op, body, decode, fetch, "apiir-live", op === "VideoVerify" ? 120_000 : ["MedicalLicense", "CompanySignatories", "CompanyNewspapers"].includes(op) ? 60_000 : 30_000) : unavailable();
+    return token && isApprovedTuple(op,body) && await attest() ? request(token, op, body, decode, transport, "apiir-live", op === "VideoVerify" ? 120_000 : ["MedicalLicense", "CompanySignatories", "CompanyNewspapers"].includes(op) ? 60_000 : 30_000) : unavailable();
   }, parseGenderCodes(process.env.APIIR_PERSONINFO_GENDER_CODES));
 }
 

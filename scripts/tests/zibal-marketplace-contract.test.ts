@@ -31,3 +31,25 @@ test("Marketplace Zibal Verify requires HTTP and correlated provider evidence", 
     assert.equal(calls, 9);
   } finally { globalThis.fetch = original; }
 });
+
+// Response bounds, exact transport status, contradictory upstream status and
+// repeated verification of the *same* order without accepting partial evidence.
+test("Zibal Verify replay never upgrades missing, contradictory or unrepresentable proof", async (t) => {
+  const provider = new ZibalProvider({ merchantKey: "fixture-only" });
+  const verify = (amount = 170, track = "12345") => provider.verifyIdentityCheckout(track, "attempt-fixture", amount);
+  const proof = { result: 100, status: 1, orderId: "attempt-fixture", amount: 1700, refNumber: "12345" };
+  const replies = [Response.json(proof), Response.json({ result: 201 }), Response.json({ ...proof, result: 201 }),
+    Response.json(proof,{status:201}), Response.json({result:202,status:1}),
+    Response.json({ ...proof, refNumber: Number.MAX_SAFE_INTEGER+1 }), Response.json({ ...proof, padding: "x".repeat(16_384) }),
+    new Response("{malformed JSON")];
+  const transport = t.mock.method(globalThis,"fetch",async()=>replies.shift()!);
+  assert.deepEqual(await verify(0),{kind:"review"});
+  assert.deepEqual(await verify(Number.MAX_SAFE_INTEGER),{kind:"review"});
+  assert.deepEqual(await verify(170,"9007199254740993"),{kind:"review"});
+  assert.equal(transport.mock.callCount(),0,"unsafe inputs must not contact Verify");
+  assert.deepEqual(await verify(),{kind:"confirmed",reference:"12345",paidAmount:170});
+  assert.notEqual((await verify()).kind,"confirmed");
+  assert.deepEqual(await verify(),{kind:"confirmed",reference:"12345",paidAmount:170});
+  for(let i=0;i<5;i++) assert.notEqual((await verify()).kind,"confirmed");
+  assert.equal(replies.length,0);
+});

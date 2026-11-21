@@ -62,6 +62,16 @@
 | IbanInfo | `IdentityAssurance.run`، `iban_info` پس از تطبیق معتبر | فعال بودن، شاهد مستقل از تطبیق مالکیت |
 | SmsOTP | فقط `syntheticApiIrUnconnectedContracts` | نه OTP واقعی، نه شاهد هویت؛ Melipayamak مستقل |
 
+## بازاعتبارسنجی PR #39
+
+مسیر هر ۱۹ ردیف از نسخهٔ پین‌شدهٔ SDK دوباره خوانده شد. تست مستقل `All 19 API.ir operations` گیت محیط، توکن، allowlist و مرز contract-only را بدون transport واقعی می‌سنجد. وضعیت اجرایی دقیق:
+
+- **فقط فاکتور پرداخت‌شدهٔ Basic با نقش و نسخهٔ جاری و گیت لحظهٔ شروع ارسال:** `Shahkar` و `PersonInfo`. مالک باید تعرفه، هزینهٔ خطا، Trust، mapping و fixture هرکدام را مستقل تأیید کند.
+- **پایلوت gated؛ نه پذیرش و نه مجوز فروش:** `VideoVerifySpeechText`، `VideoVerify`، `License`، `MedicalLicense`، `CompanyInfo`، `CompanyMembers`، `CompanyNewspapers`، `CompanySignatories`، `IbanMatch`، `IbanMatchPro`، `IbanInfo`. این مسیرها جایگزین Basic یا وجه اثبات‌شده نیستند.
+- **فقط قرارداد مصنوعی؛ هیچ مسیر اجرا یا fallback محصول:** `ShahkarLite`، `ShahkarPro`، `PersonData`، `CardMatch`، `CardMobileMatch`، `SmsOTP`.
+
+برای تک‌تک این ۱۹ عملیات، **دسترسی حساب، تعرفه، رفتار کسر هزینه، محدودیت و SLA تأیید نشده‌اند**. آزمون گیت صرفاً رفتار کد را اثبات می‌کند؛ هیچ درخواست آزمایشی به Provider ارسال نشد.
+
 ## سخت‌گیری Transport
 
 SDK رسمی مسیر و نوع‌ها را روشن می‌کند، اما `data` را cast می‌کند، به جای کنترل مستقیم وضعیت HTTP فقط envelope می‌خواند، پیام خام را برمی‌گرداند و گزینهٔ خاموش کردن بررسی SSL دارد. مسیر جدید از SDK به عنوان مرجع استفاده می‌کند نه مرجع اعتبارسنجی؛ host ثابت، بدون redirect، timeout واقعی ۳۰ ثانیه برای عملیات پایه و سایر عملیات کوتاه، ۶۰ ثانیه برای MedicalLicense/CompanyNewspapers/CompanySignatories و ۱۲۰ ثانیه برای VideoVerify و سقف پاسخ ۶۴ KiB دارد. سقف شکل درخواست ویدئو در validator برابر **۵٬۰۰۰٬۰۰۰ بایت Base64** است (محافظه‌کارانه نسبت به «۵ مگابایت» مستند؛ واحد دقیق، codec، مدت، نوع سریال و محدودیت درگاه باید با Provider تأیید شود). هیچ ویدئوی واقعی در این تحویل ارسال نشده است. آستانه‌ها فقط با تنظیم صریح مالک و در کف قرارداد ۸۰/۸۰/۵۰ پذیرفته می‌شوند؛ این اعداد نشان‌دهندهٔ دقت تأییدشده نیستند.

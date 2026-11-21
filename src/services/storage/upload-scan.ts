@@ -12,6 +12,7 @@ export async function scanUpload(data: Uint8Array, env: Record<string, string | 
     const done = (result: "clean" | "infected" | "unavailable") => { clearTimeout(timer); socket.destroy(); resolve(result); };
     const timer = setTimeout(() => done("unavailable"), 5000);
     let reply = "";
+    let frameWritten = false;
     socket.on("error", () => done("unavailable"));
     socket.on("close", () => done("unavailable"));
     socket.on("connect", () => {
@@ -20,11 +21,11 @@ export async function scanUpload(data: Uint8Array, env: Record<string, string | 
       socket.write("zINSTREAM\0");
       socket.write(len);
       socket.write(data);
-      socket.write(Buffer.alloc(4));
+      socket.write(Buffer.alloc(4), (error) => { if (error) done("unavailable"); else frameWritten = true; });
     });
     socket.on("data", (chunk: Buffer) => {
-      if (reply.length + chunk.length > 1024) return done("unavailable");
-      reply += chunk.toString("ascii");
+      if (!frameWritten || reply.length + chunk.length > 1024) return done("unavailable");
+      reply += chunk.toString("latin1");
       if (!reply.endsWith("\0")) return;
       done(reply === "stream: OK\0" ? "clean" : /^stream: [^\0\r\n]+ FOUND\0$/.test(reply) ? "infected" : "unavailable");
     });

@@ -15,7 +15,10 @@ export async function billingReport(pool:Pool, filter:{user:string|null;operatio
       'unrunAmount',coalesce(sum(l.unit_amount) FILTER (WHERE l.status='CANCELLED' AND l.actual_cost=0),0),
       'refundEligible',coalesce(sum(l.unit_amount) FILTER (WHERE l.refund_status='ELIGIBLE'),0),
       'refundPending',coalesce(sum(l.unit_amount) FILTER (WHERE l.refund_status='REFUND_PENDING'),0),
-      'refunded',sum(l.refunded_amount),'unallocated',CASE WHEN i.paid_amount IS NOT NULL AND i.status='FINISHED' AND count(*) FILTER (WHERE l.actual_cost IS NULL)=0 THEN
+      'refunded',sum(l.refunded_amount),'afterRefundReservations',CASE
+        WHEN i.paid_amount IS NOT NULL AND i.status='FINISHED' AND count(*) FILTER (WHERE l.actual_cost IS NULL)=0 THEN
+          i.paid_amount-sum(l.actual_cost::bigint)-sum(l.refunded_amount)-coalesce(sum(l.unit_amount) FILTER (WHERE l.refund_status IN ('ELIGIBLE','REFUND_PENDING')),0) END,
+      'unallocated',CASE WHEN i.paid_amount IS NOT NULL AND i.status='FINISHED' AND count(*) FILTER (WHERE l.actual_cost IS NULL)=0 THEN
         i.paid_amount-sum(l.actual_cost::bigint)-sum(l.refunded_amount) END) FROM identity_invoice_items l WHERE l.invoice_id=i.id) totals,
     (SELECT jsonb_agg(jsonb_build_object('id',l.id,'operation',l.operation,'status',l.status,'tariff_version',l.tariff_version,'actual_cost',l.actual_cost,
       'amount',l.unit_amount,'tariff_valid_until',l.tariff_valid_until,'cost_evidence',l.cost_evidence,'refund_status',l.refund_status,'refunded_amount',l.refunded_amount,'dispatched_at',l.dispatched_at)) FROM identity_invoice_items l WHERE l.invoice_id=i.id) items

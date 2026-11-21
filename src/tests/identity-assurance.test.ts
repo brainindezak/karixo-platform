@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canonicalIban, medicalDecision, licenseDecision, companyNewspapersDecision, videoDecision, ibanInfoDecision } from "@/core/identity/domain";
-import { apiIrFixtureFingerprint, apiIrGrant, configuredVideoThresholds, syntheticApiIr } from "@/services/identity/apiir";
+import { apiIrFixtureFingerprint, apiIrGrant, configuredVideoThresholds, syntheticApiIr, type PilotOperation } from "@/services/identity/apiir";
 import { parseVideoClip } from "@/services/identity/assurance";
 import { openProposal, sealProposal, changeKey } from "@/services/identity/changes";
 import { shouldDropKivEvent } from "@/core/observability/scrub";
@@ -18,6 +18,19 @@ test("Extended provider grants require explicit consent, whitelist, strict TLS a
   assert.equal(apiIrGrant({...env,IDENTITY_VIDEO_MIME:"video/unknown"},"VideoVerifySpeechText"),null);
   assert.equal(apiIrGrant(env,"VideoVerify"),env.APIIR_TOKEN);
   assert.deepEqual(configuredVideoThresholds({...env,IDENTITY_VIDEO_THRESHOLDS:"90,85,55"}),{matchingThreshold:90,livenessThreshold:85,speechThreshold:55});
+});
+test("All 19 API.ir operations distinguish runtime gates from contract-only fixtures",()=>{
+  const connected = ["Shahkar","PersonInfo","VideoVerifySpeechText","VideoVerify","License","MedicalLicense","CompanyInfo","CompanyMembers","CompanyNewspapers","CompanySignatories","IbanMatch","IbanMatchPro","IbanInfo"] as const;
+  const contractOnly = ["ShahkarLite","ShahkarPro","PersonData","CardMatch","CardMobileMatch","SmsOTP"] as const;
+  const configured={...env,APIIR_PERSONINFO_GENDER_CODES:"1,2",APIIR_STAGING_SERVICES:[...connected,...contractOnly].join(",")};
+  for(const op of connected){
+    assert.equal(apiIrGrant(configured,op),configured.APIIR_TOKEN,op);
+    assert.equal(apiIrGrant({...configured,APIIR_STAGING_SERVICES:""},op),null,op);
+    assert.equal(apiIrGrant({...configured,APIIR_TOKEN:undefined},op),null,op);
+    assert.equal(apiIrGrant({...configured,CONTEXT:"production"},op),null,op);
+    if(op!=="Shahkar" && op!=="PersonInfo") assert.equal(apiIrGrant({...configured,IDENTITY_EXTENDED_PROVIDER_CONFIRMATION:""},op),null,op);
+  }
+  for(const op of contractOnly) assert.equal(apiIrGrant(configured,op as unknown as PilotOperation),null,op);
 });
 test("Fixture manifests bind operation and normalized private tuple",()=>{
   const key=Buffer.alloc(32,7);

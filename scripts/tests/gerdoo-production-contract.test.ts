@@ -58,15 +58,30 @@ test('Sentry allowlist strips arbitrary text, secrets and request metadata', () 
 });
 
 test('scan protocol accepts only the clean exact response', async () => {
-  let reply = 'stream: OK\0';
-  const server = createServer((socket) => socket.once('data', () => socket.write(reply)));
+  let reply = Buffer.from('stream: OK\0');
+  const expected = Buffer.concat([Buffer.from('zINSTREAM\0'), Buffer.from([0,0,0,9]), Buffer.from('synthetic'), Buffer.alloc(4)]);
+  const server = createServer((socket) => {
+    let input = Buffer.alloc(0);
+    socket.on('data', chunk => {
+      input = Buffer.concat([input,chunk]);
+      if (input.length < expected.length) return;
+      assert.deepEqual(input,expected);
+      socket.write(reply.subarray(0,4));
+      socket.end(reply.subarray(4));
+    });
+  });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   try {
     const address = server.address(); if (!address || typeof address === 'string') throw new Error();
     const env = { KARIXO_CLAMD_HOST: '127.0.0.1', KARIXO_CLAMD_PORT: String(address.port) };
     assert.equal(await scanUpload(Buffer.from('synthetic'), env), 'clean');
-    reply = 'stream: Example FOUND\0'; assert.equal(await scanUpload(Buffer.from('synthetic'), env), 'infected');
-    reply = 'stream: size limit exceeded ERROR\0'; assert.equal(await scanUpload(Buffer.from('synthetic'), env), 'unavailable');
+    reply = Buffer.from('stream: Example FOUND\0'); assert.equal(await scanUpload(Buffer.from('synthetic'), env), 'infected');
+    reply = Buffer.from('stream: size limit exceeded ERROR\0'); assert.equal(await scanUpload(Buffer.from('synthetic'), env), 'unavailable');
+    reply = Buffer.from('stream: OK\0'); reply[0] |= 0x80;
+    assert.equal(await scanUpload(Buffer.from('synthetic'), env), 'unavailable', 'high-bit bytes must not be decoded as ASCII clean');
+    reply = Buffer.from('stream: OK\0extra');
+    assert.equal(await scanUpload(Buffer.from('synthetic'), env), 'unavailable');
+    assert.equal(await scanUpload(Buffer.from('synthetic'), {}), 'unavailable');
   } finally { await new Promise<void>((r) => server.close(() => r())); }
 });
 
@@ -74,7 +89,7 @@ test('active tags are unchanged before the additive queue; pending migration pre
   const { entries } = JSON.parse(readFileSync('drizzle/meta/_journal.json','utf8')) as { entries: {idx: number; when: number; tag: string}[] };
   const files = [...readdirSync('drizzle'), ...readdirSync('drizzle/pending')].filter((name) => /(^\d{4}_.+)(?<!\.down)\.sql$/.test(name));
   assert.equal(new Set(files.map(name=>name.slice(0,4))).size, files.length);
-  assert.deepEqual(entries.slice(-7).map(x=>x.tag), ['0051_release_jobs','0052_direct_upload_intents','0055_worker_maintenance','0056_bound_step_up','0057_withdrawal_identity_snapshot','0058_identity_billing','0059_identity_billing_audit']);
+  assert.deepEqual(entries.slice(-8).map(x=>x.tag), ['0051_release_jobs','0052_direct_upload_intents','0055_worker_maintenance','0056_bound_step_up','0057_withdrawal_identity_snapshot','0058_identity_billing','0059_identity_billing_audit','0060_identity_dispatch_fence']);
   assert(entries.every((row,index)=>row.idx===index));
   assert.deepEqual(entries.filter((row,index)=>index>0 && row.when<=entries[index-1].when).map(row=>row.tag), ['0028_scheduled_runs']);
 });

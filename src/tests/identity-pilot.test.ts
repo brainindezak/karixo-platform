@@ -142,18 +142,19 @@ test("Configured legacy Basic lanes never reach API.ir attestation or transport"
   t.after(() => { for (const [name, value] of previous) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
   Object.assign(process.env, env);
   let attestations = 0;
+  const boundary = async () => null;
   const attest = async () => { attestations++; return false; }; // no network, even on regression
   assert.ok(apiIrGrant(process.env,"Shahkar"));
   assert.ok(apiIrGrant(process.env,"PersonInfo"));
   const unpaid = apiIrForStaging(attest);
   assert.equal((await unpaid.verifyMobileOwnership(subject)).status,"PROVIDER_UNAVAILABLE");
   assert.equal((await unpaid.fetchIdentityInformation(subject)).status,"PROVIDER_UNAVAILABLE");
-  assert.equal((await apiIrForStaging(attest,true).verifyMobileOwnership(subject)).status,"PROVIDER_UNAVAILABLE");
+  assert.equal((await apiIrForStaging(attest,true).verifyMobileOwnership(subject,boundary)).status,"PROVIDER_UNAVAILABLE");
   assert.equal(attestations,0);
   process.env.IDENTITY_BILLING_MODE="approved-staging";
   assert.equal((await unpaid.verifyMobileOwnership(subject)).status,"PROVIDER_UNAVAILABLE");
   assert.equal(attestations,0);
-  assert.equal((await apiIrForStaging(attest,true).verifyMobileOwnership(subject)).status,"PROVIDER_UNAVAILABLE");
+  assert.equal((await apiIrForStaging(attest,true).verifyMobileOwnership(subject,boundary)).status,"PROVIDER_UNAVAILABLE");
   assert.equal(attestations,1,"only the paid worker reaches the staging target attestation");
 });
 test("No level bypass without all earlier evidence, current bindings and trusted provenance", () => {

@@ -31,6 +31,6 @@ clean DATABASE_URL="$dsn" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 ||
 clean NODE_ENV=test DATABASE_URL="$dsn" node --import tsx --test src/tests/identity-pilot.test.ts src/tests/identity-assurance.test.ts
 clean NODE_ENV=test DATABASE_URL="$dsn" IDENTITY_FIXTURE_SOCKET="$work/sock" node --import tsx --test scripts/tests/identity-pg.ts
 if [[ $# -eq 2 ]]; then
-  clean DATABASE_URL="$dsn" IDENTITY_FIXTURE_SOCKET="$work/sock" IDENTITY_TEST_CHROMIUM="${IDENTITY_TEST_CHROMIUM:-}" \
+  clean DATABASE_URL="$dsn" IDENTITY_FIXTURE_SOCKET="$work/sock" IDENTITY_TEST_BROWSER="${IDENTITY_TEST_BROWSER:-chromium}" IDENTITY_TEST_CHROMIUM="${IDENTITY_TEST_CHROMIUM:-}" \
     PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" node --import tsx scripts/tests/identity-browser.mts
 fi

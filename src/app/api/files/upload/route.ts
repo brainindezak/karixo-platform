@@ -12,6 +12,7 @@ import { storageService } from "@/services/storage/storage-service";
 import {
   accessUrlForFile,
   isPrivateFolder,
+  PRIVATE_FOLDERS,
   randomObjectKey,
   recordStoredFile,
   bucketForFolder,
@@ -81,6 +82,10 @@ export async function POST(req: NextRequest) {
         { error: "NO_FILE", message: "فایلی ارسال نشده است" },
         { status: 400 }
       );
+    }
+
+    if (PRIVATE_FOLDERS.has(folder) && auth.callerUser.user.role !== "specialist") {
+      return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
     }
 
     const limit = MAX_FILE_SIZE;

@@ -6,7 +6,7 @@ import { identityClaimFingerprint, identityFingerprint } from "./otp-proof";
 import { freshOtp, IdentityPilot, type PilotActor } from "./pilot";
 import { identityTransaction } from "./transactions";
 import { openIdentityData, sealIdentityData } from "./sealed";
-import type { IdentityProvider } from "./apiir";
+import type { IdentityDispatchBoundary, IdentityProvider } from "./apiir";
 
 export class BillingError extends Error {
   constructor(readonly code:string,readonly status=409){super(code);}
@@ -17,11 +17,11 @@ export interface InvoiceGateway {
   verifyIdentityCheckout(track:string,id:string,amount:number):Promise<{kind:"confirmed";reference:string}|{kind:"retry"|"review"|"unpaid"}>;
 }
 type Order={id:string; user_id:string|null; session_id:string|null; profile_version:number; claim_fingerprint:string; policy_version:string; status:string;
-  total:number; terms_version:string; track_id:string|null; bank_reference:string|null; expires_at:Date; changed_at:Date; paid_at:Date|null; payload:Buffer|null};
+  total:number; subject_role_epoch:number|null; verify_claim:string|null; terms_version:string; track_id:string|null; bank_reference:string|null; expires_at:Date; changed_at:Date; paid_at:Date|null; payload:Buffer|null};
 type Tariff={id:string;operation:string;version:number;label:string;unit_amount:number;enabled:boolean;valid_until:Date;failed_charge:string};
 type InvoiceView=Pick<Order,"id"|"status"|"total"|"track_id"|"expires_at"|"paid_at"> & {currency:"TOMAN";calculated_at:Date;terms_version:string;case_id:string|null;paid_amount:number|null;execution_paused:boolean;can_reconcile:boolean};
 type LineView={id:string;operation:string;label:string;tariff_version:number;unit_amount:number;quantity:number;status:string;actual_cost:number|null;refund_status:string;refunded_amount:number;tariff_valid_until:Date};
-type Account={id:string; phone:string; session_id:string; phone_fingerprint:string|null; issued_at:Date|null; version:number; state:string;
+type Account={id:string; identity_role_epoch:number; phone:string; session_id:string; phone_fingerprint:string|null; issued_at:Date|null; version:number; state:string;
   saved_claim:string|null; saved_phone:string|null; saved_national:string|null; saved_policy:string|null; expires_at:Date|null};
 
 export async function billingAudit(c:PoolClient,actor:string|null,action:string,id:string|null,metadata:object={},amount:number|null=null) {
@@ -32,7 +32,7 @@ export async function billingAudit(c:PoolClient,actor:string|null,action:string,
 async function account(c:PoolClient,actor:PilotActor):Promise<Account> {
   // Lock user before profile/order, as in the legacy pilot. Do not require an
   // identity profile to exist yet; the pilot owns that model and its creation.
-  const {rows:[user]}=await c.query(`SELECT u.id,u.phone,s.id session_id,p.phone_fingerprint,CASE WHEN p.live_delivery THEN p.issued_at END issued_at
+  const {rows:[user]}=await c.query(`SELECT u.id,u.identity_role_epoch,u.phone,s.id session_id,p.phone_fingerprint,CASE WHEN p.live_delivery THEN p.issued_at END issued_at
     FROM users u JOIN sessions s ON s.user_id=u.id LEFT JOIN identity_otp_session_proofs p ON p.session_id=s.id
     WHERE u.id=$1 AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
       AND u.role='specialist' AND u.is_active AND u.is_verified AND u.deleted_at IS NULL AND u.suspended_at IS NULL FOR UPDATE OF u`,[actor.id,actor.tokenHash]);
@@ -82,8 +82,9 @@ export class IdentityBilling {
   private tx<T>(run:(c:PoolClient)=>Promise<T>){return identityTransaction(this.pool,run);}
 
   async view(user:string,id?:string) {
-    const {rows:[order]}=await this.pool.query<InvoiceView>(`SELECT id,CASE WHEN status='QUOTED' AND (terms_version<>$3 OR expires_at<=clock_timestamp()+interval '90 seconds') THEN 'EXPIRED' ELSE status END status,total,currency,calculated_at,expires_at,terms_version,paid_at,paid_amount,case_id,
-      CASE WHEN status='AWAITING_PAYMENT' AND expires_at>clock_timestamp() THEN track_id END track_id,
+    const {rows:[order]}=await this.pool.query<InvoiceView>(`SELECT id,CASE WHEN status='QUOTED' AND (terms_version<>$3 OR expires_at<=clock_timestamp()+interval '90 seconds'
+      OR NOT EXISTS(SELECT 1 FROM users u WHERE u.id=user_id AND u.role='specialist' AND u.identity_role_epoch=subject_role_epoch)) THEN 'EXPIRED' ELSE status END status,total,currency,calculated_at,expires_at,terms_version,paid_at,paid_amount,case_id,
+      CASE WHEN status='AWAITING_PAYMENT' AND expires_at>clock_timestamp() AND EXISTS(SELECT 1 FROM users u WHERE u.id=user_id AND u.role='specialist' AND u.identity_role_epoch=subject_role_epoch) THEN track_id END track_id,
       status IN ('AWAITING_PAYMENT','VERIFYING','PAYMENT_REVIEW') AND track_id IS NOT NULL can_reconcile,
       status='QUEUED' AND NOT EXISTS (SELECT 1 FROM identity_billing_control WHERE singleton AND execution_enabled
         AND worker_seen_at>clock_timestamp()-interval '2 minutes') execution_paused FROM identity_invoices WHERE user_id=$1 AND ($2::uuid IS NULL OR id=$2)
@@ -107,7 +108,7 @@ export class IdentityBilling {
       if(!plan.length)return null;
       await c.query(`UPDATE identity_invoices SET status='EXPIRED',payload=NULL,changed_at=clock_timestamp()
         WHERE user_id=$1 AND status='QUOTED' AND (expires_at<=clock_timestamp()+interval '90 seconds' OR session_id IS DISTINCT FROM $2 OR profile_version<>$3
-          OR policy_version<>$4 OR terms_version<>$5 OR claim_fingerprint<>$6)`,[a.id,a.session_id,a.version,IDENTITY_POLICY,billingTerms,fingerprint]);
+          OR policy_version<>$4 OR terms_version<>$5 OR claim_fingerprint<>$6 OR subject_role_epoch IS DISTINCT FROM $7)`,[a.id,a.session_id,a.version,IDENTITY_POLICY,billingTerms,fingerprint,a.identity_role_epoch]);
       const prior=(await c.query<Order>(`SELECT * FROM identity_invoices WHERE user_id=$1 AND status NOT IN ('FINISHED','EXPIRED') FOR UPDATE`,[a.id])).rows[0];
       if(prior){
         if(prior.session_id!==a.session_id||prior.claim_fingerprint!==fingerprint||prior.profile_version!==a.version) throw new BillingError("EXISTING_INVOICE");
@@ -126,8 +127,8 @@ export class IdentityBilling {
       await executionSlot(c,a.id);
       const id=randomUUID(), until=new Date(Math.min(Date.now()+5*60_000,a.issued_at!.getTime()+10*60_000,...tariffs.map(t=>t.valid_until.getTime())));
       if(until.getTime()-Date.now()<90_000)throw new BillingError("FRESH_OTP_REQUIRED",403);
-      await c.query(`INSERT INTO identity_invoices(id,user_id,session_id,profile_version,claim_fingerprint,policy_version,terms_version,payload,total,status,expires_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'QUOTED',$10)`,[id,a.id,a.session_id,a.version,fingerprint,IDENTITY_POLICY,billingTerms,sealIdentityData(this.encryption,`invoice:${id}`,claim),total,until]);
+      await c.query(`INSERT INTO identity_invoices(id,user_id,session_id,profile_version,claim_fingerprint,policy_version,terms_version,payload,total,status,expires_at,subject_role_epoch)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'QUOTED',$10,$11)`,[id,a.id,a.session_id,a.version,fingerprint,IDENTITY_POLICY,billingTerms,sealIdentityData(this.encryption,`invoice:${id}`,claim),total,until,a.identity_role_epoch]);
       for(const t of tariffs)await c.query(`INSERT INTO identity_invoice_items(invoice_id,operation,tariff_id,tariff_version,label,unit_amount,failed_charge,tariff_valid_until)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[id,t.operation,t.id,t.version,t.label,t.unit_amount,t.failed_charge,t.valid_until]);
       await billingAudit(c,a.id,"IDENTITY_QUOTE",id,{operations:plan},total);
@@ -141,7 +142,7 @@ export class IdentityBilling {
       const {rows:[row]}=await c.query<Order>(`SELECT * FROM identity_invoices WHERE id=$1 AND user_id=$2 FOR UPDATE`,[id,a.id]);
       if(!row||row.session_id!==a.session_id)throw new BillingError("NOT_FOUND",404);
       if(row.status!=="QUOTED")return null;
-      if(row.expires_at.getTime()<=Date.now()||terms!==billingTerms||row.terms_version!==terms||row.profile_version!==a.version||row.policy_version!==IDENTITY_POLICY||a.state==="CHANGE_REVIEW"||!freshOtp(a,Date.now(),this.key))throw new BillingError("QUOTE_EXPIRED");
+      if(row.expires_at.getTime()<=Date.now()||terms!==billingTerms||row.terms_version!==terms||row.profile_version!==a.version||row.subject_role_epoch!==a.identity_role_epoch||row.policy_version!==IDENTITY_POLICY||a.state==="CHANGE_REVIEW"||!freshOtp(a,Date.now(),this.key))throw new BillingError("QUOTE_EXPIRED");
       const claim=openIdentityData<IdentityClaim>(this.encryption,`invoice:${id}`,row.payload!);
       const mobile=canonicalMobile(a.phone);
       if(!mobile||identityClaimFingerprint(this.key,{...claim,mobile})!==row.claim_fingerprint||!available({...claim,mobile}))throw new BillingError("CAPABILITY_NOT_READY",503);
@@ -174,7 +175,7 @@ export class IdentityBilling {
   async confirm(track:string,gateway:InvoiceGateway,reconcile=false) {
     if(!isZibalTrack(track))return;
     const claimed=await this.tx(async c=>{
-      const {rows:[row]}=await c.query<Order>(`UPDATE identity_invoices SET status='VERIFYING',changed_at=clock_timestamp()
+      const {rows:[row]}=await c.query<Order>(`UPDATE identity_invoices SET status='VERIFYING',verify_claim=gen_random_uuid(),changed_at=clock_timestamp()
         WHERE track_id=$1 AND (status='AWAITING_PAYMENT' OR ($2 AND status='PAYMENT_REVIEW') OR (status='VERIFYING' AND changed_at<clock_timestamp()-interval '30 seconds')) RETURNING *`,[track,reconcile]);
       return row;
     });
@@ -189,8 +190,11 @@ export class IdentityBilling {
       }
     }catch{/* do not act on ambiguity */}
     return this.tx(async c=>{
+      // Serialize checkout/role writes/verification in user -> invoice order.
+      const {rows:[account]}=await c.query<{identity_role_epoch:number}>(`SELECT identity_role_epoch FROM users
+        WHERE id=$1 AND role='specialist' AND is_active AND is_verified AND deleted_at IS NULL AND suspended_at IS NULL FOR UPDATE`,[claimed.user_id]);
       const {rows:[row]}=await c.query<Order>("SELECT * FROM identity_invoices WHERE id=$1 FOR UPDATE",[claimed.id]);
-      if(row.status!=="VERIFYING"||row.changed_at.getTime()!==claimed.changed_at.getTime())return;
+      if(!row || row.status!=="VERIFYING" || !claimed.verify_claim || row.verify_claim!==claimed.verify_claim)return;
       if(proof.kind!=="confirmed"){
         // 202 only says the attempt was unpaid/failed at Verify time. Do
         // not retire the track or create a replacement based on that signal.
@@ -212,7 +216,7 @@ export class IdentityBilling {
       }
       // A legacy checkout or a role change must not prevent recording money
       // already captured by Zibal. It does prevent authorizing a KYC job.
-      const eligible=!!(row.user_id && (await c.query("SELECT 1 FROM users WHERE id=$1 AND role='specialist'",[row.user_id])).rowCount);
+      const eligible=!!account && row.user_id===claimed.user_id && account.identity_role_epoch===row.subject_role_epoch;
       const late=!eligible||row.expires_at.getTime()<=Date.now()||!row.session_id||!row.payload;
       await c.query(`UPDATE identity_invoices SET status=$2,paid_at=clock_timestamp(),paid_amount=total,bank_reference=$3,changed_at=clock_timestamp(),track_id=$5,
         payload=CASE WHEN $4 THEN NULL ELSE payload END,finished_at=CASE WHEN $4 THEN clock_timestamp() END WHERE id=$1`,[row.id,late?"FINISHED":"QUEUED",proof.reference,late,track]);
@@ -243,7 +247,7 @@ export class IdentityBilling {
     if(!gateway.matchIdentityReport)throw new BillingError("REPORT_UNAVAILABLE",503);
     if(!isZibalTrack(candidate))throw new BillingError("TRACK_NOT_RECONCILABLE",400);
     const claimed=await this.tx(async c=>{
-      const {rows:[row]}=await c.query<Order>(`UPDATE identity_invoices SET status='VERIFYING',changed_at=clock_timestamp()
+      const {rows:[row]}=await c.query<Order>(`UPDATE identity_invoices SET status='VERIFYING',verify_claim=gen_random_uuid(),changed_at=clock_timestamp()
         WHERE id=$1 AND track_id IS NULL AND (status='PAYMENT_REVIEW' OR
           (status IN ('CREATING','VERIFYING') AND changed_at<clock_timestamp()-interval '30 seconds')) RETURNING *`,[id]);
       if(!row)throw new BillingError("TRACK_NOT_RECONCILABLE");
@@ -265,9 +269,9 @@ export class IdentityBilling {
       // abandoned quotes/creation attempts; preserve monetary reconciliation.
       await c.query(`UPDATE identity_invoices SET payload=NULL,status=CASE WHEN status='QUOTED' THEN 'EXPIRED' WHEN status IN ('CREATING','AWAITING_PAYMENT') THEN 'PAYMENT_REVIEW' ELSE status END
         WHERE payload IS NOT NULL AND expires_at<clock_timestamp() AND status IN ('QUOTED','CREATING','AWAITING_PAYMENT','VERIFYING','PAYMENT_REVIEW')`);
-      const {rows:[row]}=await c.query<Order & {specialist_subject:boolean}>(`SELECT i.*,EXISTS(SELECT 1 FROM users u WHERE u.id=i.user_id AND u.role='specialist') specialist_subject
+      const {rows:[row]}=await c.query<Order & {specialist_subject:boolean}>(`SELECT i.*,EXISTS(SELECT 1 FROM users u WHERE u.id=i.user_id AND u.role='specialist' AND u.identity_role_epoch=i.subject_role_epoch) specialist_subject
         FROM identity_invoices i WHERE status='QUEUED' AND paid_at IS NOT NULL
-        AND (i.expires_at<=clock_timestamp() OR NOT EXISTS(SELECT 1 FROM users u WHERE u.id=i.user_id AND u.role='specialist') OR ($1 AND EXISTS (SELECT 1 FROM identity_billing_control WHERE singleton AND execution_enabled)))
+        AND (i.expires_at<=clock_timestamp() OR NOT EXISTS(SELECT 1 FROM users u WHERE u.id=i.user_id AND u.role='specialist' AND u.identity_role_epoch=i.subject_role_epoch) OR ($1 AND EXISTS (SELECT 1 FROM identity_billing_control WHERE singleton AND execution_enabled)))
         ORDER BY paid_at,id LIMIT 1 FOR UPDATE OF i SKIP LOCKED`,[ready]);
       if(!row)return null;
       if(!row.specialist_subject||row.expires_at.getTime()<=Date.now()||!row.payload||!row.session_id||!row.user_id){
@@ -278,21 +282,33 @@ export class IdentityBilling {
       return row;
     });
     if(!job)return null;
-    const guarded=async (op:BasicOperation,subject:IdentitySubject,dispatch:()=>Promise<Evidence>):Promise<Evidence>=>{
-      const stamped=await this.tx(async c=>{
+    function startTransport(send:()=>Promise<Response>) {
+      // Keep the user/invoice locks only until fetch is invoked, never while
+      // waiting for an upstream response. Reservation was already committed.
+      const pending=send();
+      void pending.catch(()=>{}); // even if COMMIT fails, leave the cost unknown
+      return {pending};
+    }
+    const current=async (c:PoolClient,subject:IdentitySubject)=>{
         // Check the exact subject as assembled by the existing pilot, not a
         // browser-provided list of lookup operations or flags.
-        if(identityClaimFingerprint(this.key,subject)!==job.claim_fingerprint)return false;
+        if(identityClaimFingerprint(this.key,subject)!==job.claim_fingerprint)return null;
         const {rows:[live]}=await c.query(`SELECT u.phone,p.version,p.state,s.id session_id,o.phone_fingerprint,
           CASE WHEN o.live_delivery THEN o.issued_at END issued_at FROM users u JOIN sessions s ON s.user_id=u.id
           JOIN identity_profiles p ON p.user_id=u.id LEFT JOIN identity_otp_session_proofs o ON o.session_id=s.id
           WHERE u.id=$1 AND s.id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.is_active AND u.is_verified
-          AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.role='specialist' FOR UPDATE OF u,p`,[job.user_id,job.session_id]);
-        if(!live||live.version!==job.profile_version||live.state==="CHANGE_REVIEW"||canonicalMobile(live.phone)!==subject.mobile||!freshOtp(live,Date.now(),this.key))return false;
+          AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.role='specialist' AND u.identity_role_epoch=$3 FOR UPDATE OF u,p`,[job.user_id,job.session_id,job.subject_role_epoch]);
+        if(!live||live.version!==job.profile_version||live.state==="CHANGE_REVIEW"||canonicalMobile(live.phone)!==subject.mobile||!freshOtp(live,Date.now(),this.key))return null;
         const {rows:[row]}=await c.query<Order>("SELECT * FROM identity_invoices WHERE id=$1 FOR UPDATE",[job.id]);
-        if(row.status!=="PROCESSING"||!row.paid_at||row.expires_at.getTime()<=Date.now())return false;
+        if(!row||row.status!=="PROCESSING"||!row.paid_at||row.expires_at.getTime()<=Date.now())return null;
         const {rows:[{execution_enabled}]}=await c.query("SELECT execution_enabled FROM identity_billing_control WHERE singleton FOR SHARE");
-        if(!execution_enabled)return false;
+        if(!execution_enabled)return null;
+        return row;
+    };
+    const guarded=async (op:BasicOperation,subject:IdentitySubject,dispatch:(boundary:IdentityDispatchBoundary)=>Promise<Evidence>):Promise<Evidence>=>{
+      const stamped=await this.tx(async c=>{
+        const row=await current(c,subject);
+        if(!row)return false;
         const {rows:[linked]}=await c.query(`UPDATE identity_invoices i SET case_id=v.id FROM identity_verification_cases v
           WHERE i.id=$1 AND v.idempotency_key=i.id AND v.user_id=i.user_id AND v.status='PENDING' RETURNING v.id`,[row.id]);
         if(!linked)return false;
@@ -303,16 +319,27 @@ export class IdentityBilling {
       });
       if(!stamped)return result("CANCELLED","INVOICE_NOT_CURRENT");
       let e:Evidence;
-      try{e=await dispatch();}catch{e=result("PROVIDER_UNAVAILABLE","OUTCOME_UNKNOWN");}
-      const notSent=e.reason==="CAPABILITY_NOT_ENABLED" && e.source==="unavailable";
+      let opened=false;
+      const boundary:IdentityDispatchBoundary=async send=>{
+        const started=await this.tx(async c=>{
+          const row=await current(c,subject);
+          if(opened||!row||!(await c.query("SELECT 1 FROM identity_invoice_items WHERE invoice_id=$1 AND operation=$2 AND status='PROCESSING'",[row.id,op])).rowCount)return null;
+          opened=true;
+          return startTransport(send);
+        });
+        return started?.pending ?? null;
+      };
+      try{e=await dispatch(boundary);}catch{e=result("PROVIDER_UNAVAILABLE","OUTCOME_UNKNOWN");}
+      const notSent=!opened && e.reason==="CAPABILITY_NOT_ENABLED" && e.source==="unavailable";
       await this.tx(async c=>{
         const {rows:[row]}=await c.query<Order>("SELECT * FROM identity_invoices WHERE id=$1 FOR UPDATE",[job.id]);
         if(row.status!=="PROCESSING")return;
         const status=notSent?"CANCELLED":e.status==="VERIFIED"&&e.source==="apiir-live"?"SUCCEEDED":e.status==="MISMATCH"&&e.source==="apiir-live"?"FAILED":
           e.status==="PROVIDER_UNAVAILABLE"||e.status==="PROVIDER_REJECTED"?e.status:"MANUAL_REVIEW";
         await c.query(`UPDATE identity_invoice_items SET status=$3,completed_at=clock_timestamp(),actual_cost=CASE WHEN $4 THEN 0 END,
+          dispatched_at=CASE WHEN $4 THEN NULL ELSE dispatched_at END,
           refund_status=CASE WHEN $4 AND unit_amount>0 THEN 'ELIGIBLE' ELSE 'NONE' END WHERE invoice_id=$1 AND operation=$2 AND status='PROCESSING'`,[job.id,op,status,notSent]);
-        await billingAudit(c,null,"IDENTITY_LINE_OUTCOME",job.id,{operation:op,status,source:e.source});
+        await billingAudit(c,null,"IDENTITY_LINE_OUTCOME",job.id,{operation:op,status,source:e.source,notSent});
       });
       return e;
     };
@@ -323,9 +350,9 @@ export class IdentityBilling {
       const mobile=canonicalMobile(session?.phone??"");
       if(session&&mobile&&session.version===job.profile_version&&job.policy_version===IDENTITY_POLICY&&identityClaimFingerprint(this.key,{...claim,mobile})===job.claim_fingerprint){
         await new IdentityPilot(this.pool,this.key,{
-          ...provider,verifyMobileOwnership:s=>guarded("Shahkar",s,()=>provider.verifyMobileOwnership(s)),
-          fetchIdentityInformation:s=>guarded("PersonInfo",s,()=>provider.fetchIdentityInformation(s)),
-        }).verify({id:job.user_id!,tokenHash:session.token_hash},claim,job.id,job.profile_version);
+          ...provider,verifyMobileOwnership:s=>guarded("Shahkar",s,authorize=>provider.verifyMobileOwnership(s,authorize)),
+          fetchIdentityInformation:s=>guarded("PersonInfo",s,authorize=>provider.fetchIdentityInformation(s,authorize)),
+        }).verify({id:job.user_id!,tokenHash:session.token_hash},claim,job.id,job.profile_version,job.subject_role_epoch!);
       }
     }catch{/* A timeout/crash never authorizes another potentially billable call. */}
     await this.tx(async c=>{

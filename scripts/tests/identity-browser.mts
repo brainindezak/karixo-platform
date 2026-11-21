@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { setTimeout } from "node:timers/promises";
 import { generate } from "otplib";
-import { chromium } from "@playwright/test";
+import { chromium, firefox, webkit } from "@playwright/test";
 import { Pool } from "pg";
 import { SESSION_COOKIE } from "@/app/api/_lib/session-cookie";
 
@@ -62,7 +62,10 @@ try {
     for (const path of ["/identity-verification","/api/identity/me","/api/identity/assurance","/api/identity/billing","/api/identity/change"]) {
       assert.equal((await fetch(`${origin}${path}`,{headers:customerHeaders})).status,404,path);
     }
-    const browser = await chromium.launch({ executablePath: process.env.IDENTITY_TEST_CHROMIUM || undefined });
+    const name = process.env.IDENTITY_TEST_BROWSER ?? "chromium";
+    assert.ok(name === "chromium" || name === "firefox" || name === "webkit", "unsupported Playwright engine");
+    const engine = { chromium, firefox, webkit }[name];
+    const browser = await engine.launch({ executablePath: name === "chromium" ? process.env.IDENTITY_TEST_CHROMIUM || undefined : undefined });
     try {
       const context = await browser.newContext({ serviceWorkers: "block" });
       await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
@@ -89,7 +92,7 @@ try {
         assert.ok(size.body <= size.viewport + 1, JSON.stringify(size));
         await page.getByRole("button", { name: "به‌روزرسانی وضعیت" }).click();
         await status.waitFor();
-        console.log(`Identity pilot rendered correctly at ${width}px with live providers disabled`);
+        console.log(`${name}: Identity pilot rendered correctly at ${width}px with live providers disabled`);
       }
       assert.equal((await page.goto(`${origin}/identity-verification/review`))?.status(), 404);
       await context.addCookies([{url:origin,name:SESSION_COOKIE,value:staffToken,httpOnly:true,sameSite:"Lax"}]);

@@ -109,12 +109,15 @@ export class ZibalProvider implements PaymentProvider {
   async verifyIdentityCheckout(track: string, id: string, amount: number): Promise<{kind:"confirmed";reference:string;paidAmount:number}|{kind:"retry"|"review"|"unpaid"}> {
     const trackId=Number(track);
     if (!Number.isSafeInteger(trackId) || trackId<=0 || String(trackId)!==track) return {kind:"review"};
+    let expectedRial: bigint;
+    try { expectedRial=toMinor(amount)*TOMAN_TO_RIAL; } catch { return {kind:"review"}; }
+    if (!id || expectedRial>BigInt(Number.MAX_SAFE_INTEGER)) return {kind:"review"};
     const data=await this.identityRequest("verify",{trackId});
-    if (data?.result===202) return {kind:"unpaid"};
+    if (data?.result===202) return {kind:data.status===1||data.status===2 ? "review" : "unpaid"};
     if (!data || (data.result!==100 && data.result!==201)) return {kind:"retry"};
     const reference=typeof data.refNumber==="number" && Number.isSafeInteger(data.refNumber) ? String(data.refNumber) : data.refNumber;
     if (data.status!==1 || data.orderId!==id || typeof data.amount!=="number" || !Number.isSafeInteger(data.amount) ||
-        BigInt(data.amount)!==toMinor(amount)*TOMAN_TO_RIAL || typeof reference!=="string" || !/^[1-9]\d{0,29}$/.test(reference)) return {kind:"review"};
+        BigInt(data.amount)!==expectedRial || typeof reference!=="string" || !/^[1-9]\d{0,29}$/.test(reference)) return {kind:"review"};
     return {kind:"confirmed",reference,paidAmount:Number(BigInt(data.amount)/TOMAN_TO_RIAL)};
   }
 
@@ -145,7 +148,7 @@ export class ZibalProvider implements PaymentProvider {
       if (!reader) return null;
       let size=0,text="";const decoder=new TextDecoder("utf-8",{fatal:true});
       try {
-        if (!response.ok) return null;
+        if (response.status!==200) return null;
         for(;;){const part=await reader.read();if(part.done) break;size+=part.value.byteLength;if(size>16_384)return null;text+=decoder.decode(part.value,{stream:true});}
         const body:unknown=JSON.parse(text+decoder.decode());
         return body && typeof body==="object" && !Array.isArray(body) ? body as Record<string,unknown> : null;
