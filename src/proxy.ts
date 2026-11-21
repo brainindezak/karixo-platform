@@ -50,6 +50,17 @@ export default function proxy(req: NextRequest) {
     return res;
   }
 
+  // Override the default device denial only for the exact, cookie-bearing
+  // Gerdoo Staging capture page. Its server/API independently attest the DB,
+  // authorize the session and require explicit consent before camera use.
+  if (pathname === "/identity-verification" && process.env.KARIXO_GERDOO === "true" &&
+      process.env.KARIXO_DEPLOYMENT_ENV === "staging" && process.env.KARIXO_IDENTITY_PILOT === "isolated-staging" &&
+      process.env.IDENTITY_GERDOO_VIDEO_CAPTURE === "true" && req.cookies.get(SESSION_COOKIE)?.value) {
+    const response = NextResponse.next();
+    response.headers.set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), interest-cohort=(), payment=()");
+    return response;
+  }
+
   // A login screen is public by definition. Checked BEFORE the private-area
   // match, otherwise /admin/login would be bounced by its own /admin prefix
   // into an infinite redirect loop.
@@ -88,6 +99,7 @@ export const config = {
   // API: overwrite untrusted correlation headers; no auth or redirect here.
   matcher: [
     "/api/:path*",
+    "/identity-verification",
     "/admin/:path*",
     "/super-admin/:path*",
     "/moderator/:path*",

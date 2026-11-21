@@ -45,7 +45,9 @@ FROM runtime AS web
 COPY --from=build --chown=node:node /app/.next ./.next
 COPY --from=build /app/public ./public
 COPY --from=build /app/next.config.ts ./next.config.ts
+# Next reloads its source config at start; keep its local imports in the image.
 COPY --from=build /app/src/core/realtime/endpoint.ts ./src/core/realtime/endpoint.ts
+COPY --from=build /app/src/services/seo/crawlPolicy.ts /app/src/services/seo/site.ts ./src/services/seo/
 COPY --from=build /app/tsconfig.json ./tsconfig.json
 ARG NEXT_PUBLIC_SITE_URL
 ARG NEXT_PUBLIC_SENTRY_DSN
