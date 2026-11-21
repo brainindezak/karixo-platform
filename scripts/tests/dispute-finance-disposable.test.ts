@@ -96,7 +96,7 @@ test("staff decisions cannot fabricate returns, unfreeze financial disputes, or 
     // A specialist's settlement request locks the request before taking the
     // escrow. While finance waits for that parent, the escrow must be free.
     const specialistWriter = await pool.connect();
-    let approval: Promise<Response> | undefined;
+    let approval: ReturnType<typeof settle> | undefined;
     try {
       await specialistWriter.query("BEGIN");
       await specialistWriter.query("SELECT id FROM requests WHERE id = 'paid' FOR UPDATE");
