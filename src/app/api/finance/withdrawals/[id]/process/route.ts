@@ -1,3 +1,4 @@
+import { identityPayoutAllowed } from "@/services/identity/payout-gate";
 import { NextRequest, NextResponse } from "next/server";
 import { APPROVED_PAYOUT_BANK_CARD } from "@/core/finance/bank-card-status";
 import { and, eq, ne, sql } from "drizzle-orm";
@@ -102,14 +103,14 @@ export async function POST(
         return { kind: "state_conflict" as const };
       }
 
-      if (action === "approve") {
+      if (action === "approve" || (action === "complete" && process.env.IDENTITY_ENFORCE_STAGING_SETTLEMENT === "true")) {
         const { cardId, iban } = settlement.bankInfo ?? {};
         if (!isUuid(cardId) || typeof iban !== "string") return { kind: "destination_changed" as const };
         const [destination] = await tx.select({ id: specialistBankCards.id }).from(specialistBankCards).where(and(
           eq(specialistBankCards.id, cardId), eq(specialistBankCards.specialistId, profile.id),
           eq(specialistBankCards.iban, iban), eq(specialistBankCards.verificationStatus, APPROVED_PAYOUT_BANK_CARD),
         )).for("share").limit(1);
-        if (!destination) return { kind: "destination_changed" as const };
+        if (!destination || !await identityPayoutAllowed(tx, profile.userId, cardId, iban)) return { kind: "destination_changed" as const };
       }
 
       if (action === "complete" && providerReference !== null) {

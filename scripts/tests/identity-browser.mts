@@ -23,6 +23,7 @@ const token = `${randomUUID()}-${randomUUID()}`;
 const key = "b7".repeat(32);
 try {
   await pool.query(readFileSync("drizzle/pending/0053_identity_pilot.sql", "utf8"));
+  await pool.query(readFileSync("drizzle/pending/0054_identity_assurance.sql", "utf8"));
   await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,'09000000906','client',true)", [user]);
   await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$1,$2,now()+interval '1 hour')", [user, createHash("sha256").update(token).digest("hex")]);
   const proc = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(address.port)], {
@@ -54,6 +55,14 @@ try {
         assert.equal(await page.getByRole("heading", { name: "احراز هویت کاریکسو", exact: true }).count(), 1);
         assert.equal(await page.locator("main[dir=rtl]").count(), 1);
         assert.equal(await page.locator("input[name=nationalCode]").count(), 0);
+        await page.getByRole("heading", {name:"پرونده‌های تخصصی، ویدئو و تسویه"}).waitFor();
+        const sub = await page.request.get(`${origin}/api/identity/assurance`);
+        assert.equal(sub.status(),200);
+        assert.match(sub.headers()["cache-control"], /no-store/);
+        const scoped = await sub.json();
+        assert.deepEqual(scoped.cases,[]);
+        assert.equal(scoped.availability.video,false);
+        assert.equal(scoped.availability.business,false);
         const size = await page.evaluate(() => ({ body: document.documentElement.scrollWidth, viewport: innerWidth }));
         assert.ok(size.body <= size.viewport + 1, JSON.stringify(size));
         await page.getByRole("button", { name: "به‌روزرسانی وضعیت" }).click();

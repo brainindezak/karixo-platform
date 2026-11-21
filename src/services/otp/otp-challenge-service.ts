@@ -69,6 +69,7 @@ export async function invalidateActiveOtpChallenges(input: {
 
 export interface OtpVerifyResult {
   valid: boolean;
+  challengeId?: string;
   reason?: "expired" | "consumed" | "invalid" | "locked" | "max_attempts";
   retryAfterMs?: number;
 }
@@ -161,7 +162,7 @@ export async function verifyOtpChallenge(input: {
       return { valid: false, reason: "consumed" };
     }
 
-    return { valid: true };
+    return { valid: true, challengeId: consumed.id };
   });
 }
 

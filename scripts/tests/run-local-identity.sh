@@ -28,7 +28,7 @@ clean "$bin/pg_ctl" -D "$work/db" -l "$work/pg.log" -w -t 20 \
   -o "-c listen_addresses='' -c unix_socket_directories=$work/sock -c unix_socket_permissions=0700" start > /dev/null
 dsn="postgresql://identity_test@localhost/postgres?host=$work/sock"
 clean DATABASE_URL="$dsn" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -30 "$work/migrate.log" >&2; exit 1; }
-clean NODE_ENV=test node --import tsx --test src/tests/identity-pilot.test.ts
+clean NODE_ENV=test DATABASE_URL="$dsn" node --import tsx --test src/tests/identity-pilot.test.ts src/tests/identity-assurance.test.ts
 clean NODE_ENV=test DATABASE_URL="$dsn" IDENTITY_FIXTURE_SOCKET="$work/sock" node --import tsx --test scripts/tests/identity-pg.ts
 if [[ $# -eq 2 ]]; then
   clean DATABASE_URL="$dsn" IDENTITY_FIXTURE_SOCKET="$work/sock" IDENTITY_TEST_CHROMIUM="${IDENTITY_TEST_CHROMIUM:-}" \

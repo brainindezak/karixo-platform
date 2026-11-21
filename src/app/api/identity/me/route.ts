@@ -68,10 +68,7 @@ export async function POST(req: NextRequest) {
     const key = pilotFingerprintKey(process.env);
     if (!key) return error("IDENTITY_TEMPORARILY_UNAVAILABLE", 503);
     const pilot = new IdentityPilot(pool, key, apiIrForStaging());
-    if (parsed.data.action === "change") {
-      await pilot.requestChange(actor, parsed.data.kind);
-      return response({ status: "MANUAL_REVIEW" }, 202);
-    }
+    if (parsed.data.action === "change") return error("STRUCTURED_CHANGE_REQUIRED", 409);
     if (!callsEnabled()) return error("PROVIDER_UNAVAILABLE", 503);
     const claim = canonicalClaim(parsed.data);
     if (!claim) return error("INVALID_INPUT", 400);

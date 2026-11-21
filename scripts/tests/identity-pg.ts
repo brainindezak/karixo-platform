@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { runAssuranceFixtures } from "./identity-assurance-pg";
 import { test } from "node:test";
 import { IDENTITY_POLICY, type IdentityClaim } from "@/core/identity/domain";
 import { syntheticApiIr } from "@/services/identity/apiir";
@@ -43,6 +45,7 @@ test("Identity pilot on real isolated PostgreSQL after standard app migrations",
     const baseline = (await pool.query("SELECT id,phone,role,phone_verified_at FROM users ORDER BY id")).rows;
     await t.test("0053 is additive; existing users/OTP and sessions are not rewritten", async () => {
       await pool.query(up);
+      await pool.query(readFileSync("drizzle/pending/0054_identity_assurance.sql", "utf8"));
       assert.deepEqual((await pool.query("SELECT id,phone,role,phone_verified_at FROM users ORDER BY id")).rows, baseline);
       assert.equal(await count("SELECT count(*) n FROM identity_profiles"), 0);
       assert.equal(await count("SELECT count(*) n FROM sessions"), actors.length);
@@ -138,15 +141,18 @@ test("Identity pilot on real isolated PostgreSQL after standard app migrations",
       assert.equal((await detail.json()).steps.length, 2);
       assert.equal(await count("SELECT count(*) n FROM identity_staff_access_logs"), 2);
     });
+    await runAssuranceFixtures(t,pool,drizzle(pool),key,claim,staff);
     await t.test("Existing soft delete erases pilot proof/cases by cascade; down preserves app rows", async () => {
       await pool.query("UPDATE users SET deleted_at=now() WHERE id=$1", [deleted.id]);
       assert.equal(await count("SELECT count(*) n FROM identity_profiles WHERE user_id=$1", [deleted.id]), 0);
       assert.equal(await count("SELECT count(*) n FROM identity_otp_session_proofs WHERE session_id=$1", [deleted.id]), 0);
       const beforeDown = (await pool.query("SELECT id,phone,role,deleted_at FROM users ORDER BY id")).rows;
+      await pool.query(readFileSync("drizzle/pending/0054_identity_assurance.down.sql", "utf8"));
+      assert.equal(await count("SELECT count(*) n FROM identity_verification_cases WHERE status='MISMATCH'"), 1);
       await pool.query(down);
       assert.deepEqual((await pool.query("SELECT id,phone,role,deleted_at FROM users ORDER BY id")).rows, beforeDown);
       assert.equal((await pool.query("SELECT to_regclass('identity_profiles') a")).rows[0].a, null);
-      assert.equal(await count("SELECT count(*) n FROM sessions"), actors.length);
+      assert.equal(await count("SELECT count(*) n FROM sessions WHERE user_id=ANY($1::text[])", ["{"+actors.map((a)=>a.id).join(",")+"}"]), actors.length);
     });
   } finally {
     await pool.end();

@@ -3,21 +3,21 @@ import type { Pool, PoolClient } from "pg";
 import { IDENTITY_CONSENT, IDENTITY_POLICY, achievedLevel, canonicalMobile, trustedPass, result,
   type BasicStep, type Evidence, type IdentityClaim, type IdentityStatus } from "@/core/identity/domain";
 import type { IdentityProvider } from "./apiir";
-import { identityFingerprint } from "./otp-proof";
+import { identityClaimFingerprint, identityFingerprint } from "./otp-proof";
 
 const attemptSeconds = 120;
 const otpProofSeconds = 10 * 60;
 export type PilotActor = { id: string; tokenHash: string };
 export type ChangeKind = "PHONE" | "NATIONAL_CODE";
-export type PilotCase = { id: string; status: IdentityStatus; claim_fingerprint: string; profile_version: number; created_at: Date };
+export type PilotCase = { id: string; status: IdentityStatus; claim_fingerprint: string; profile_version: number; kind: string; scope: string; session_id: string | null; created_at: Date };
 type PilotProfile = { version: number; state: "UNVERIFIED" | "VERIFIED" | "CHANGE_REVIEW"; phone_fingerprint: string | null;
   national_fingerprint: string | null; claim_fingerprint: string | null; policy_version: string | null; expires_at: Date | null; verified_at: Date | null };
-type Account = { phone: string; phone_fingerprint: string | null; issued_at: Date | null };
+type Account = { session_id: string; phone: string; phone_fingerprint: string | null; issued_at: Date | null };
 export class PilotError extends Error {
   constructor(readonly code: "ACCOUNT_REQUIRED" | "FRESH_OTP_REQUIRED" | "REQUEST_KEY_REUSED" | "CHANGE_REVIEW" | "BUDGET_LIMIT" | "NO_IDENTITY_TO_CHANGE") { super(code); }
 }
 
-export function freshOtp(account: Account, now: number, key: Buffer): boolean {
+export function freshOtp(account: Omit<Account,"session_id">, now: number, key: Buffer): boolean {
   const proved = account.issued_at?.getTime();
   return proved !== undefined && proved <= now && now - proved < otpProofSeconds * 1000 &&
     account.phone_fingerprint === identityFingerprint(key, "phone", account.phone);
@@ -41,7 +41,7 @@ export class IdentityPilot {
     }
   }
   private async account(c: PoolClient, actor: PilotActor): Promise<Account | null> {
-    const { rows } = await c.query<Account>(`SELECT u.phone,p.phone_fingerprint,p.issued_at
+    const { rows } = await c.query<Account>(`SELECT s.id AS session_id,u.phone,p.phone_fingerprint,CASE WHEN p.live_delivery THEN p.issued_at END AS issued_at
       FROM users u JOIN sessions s ON s.user_id=u.id AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
       LEFT JOIN identity_otp_session_proofs p ON p.session_id=s.id
       WHERE u.id=$1 AND u.is_active AND u.is_verified AND u.deleted_at IS NULL AND u.suspended_at IS NULL
@@ -60,7 +60,7 @@ export class IdentityPilot {
   }
   private async expireStale(c: PoolClient, user: string) {
     const stale = await c.query<{ id: string }>(`UPDATE identity_verification_cases SET status='PROVIDER_UNAVAILABLE',finished_at=now()
-      WHERE user_id=$1 AND status='PENDING' AND created_at <= now()-make_interval(secs => $2) RETURNING id`, [user, attemptSeconds]);
+      WHERE user_id=$1 AND kind='BASIC' AND scope='' AND status='PENDING' AND created_at <= now()-make_interval(secs => $2) RETURNING id`, [user, attemptSeconds]);
     for (const { id } of stale.rows) await this.audit(c, user, "ATTEMPT_OUTCOME_UNKNOWN", id);
   }
   async status(actor: PilotActor) {
@@ -71,11 +71,11 @@ export class IdentityPilot {
       const profile = await this.profile(c, actor.id);
       const valid = this.valid(profile, account.phone, now);
       const latest = (await c.query<PilotCase>(`SELECT id,status,created_at,profile_version FROM identity_verification_cases
-        WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1`, [actor.id])).rows[0];
+        WHERE user_id=$1 AND kind='BASIC' AND scope='' ORDER BY created_at DESC LIMIT 1`, [actor.id])).rows[0];
       const { rows: steps } = latest ? await c.query<{ step: BasicStep; status: IdentityStatus }>(
         "SELECT step,status FROM identity_verification_steps WHERE case_id=$1 ORDER BY checked_at", [latest.id]) : { rows: [] };
       const status = profile?.state === "CHANGE_REVIEW" ? "MANUAL_REVIEW" : valid ? "VERIFIED" : latest?.status === "VERIFIED" ? "EXPIRED" :
-        latest?.status === "PENDING" && now - latest.created_at.getTime() >= attemptSeconds * 1000 ? "PROVIDER_UNAVAILABLE" : latest?.status ?? "INCOMPLETE";
+        latest?.status === "PENDING" && now - latest.created_at.getTime() >= attemptSeconds * 1000 ? "PROVIDER_UNAVAILABLE" : latest?.status ?? "NOT_STARTED";
       return { level: valid ? 1 : 0, status, freshOtp: freshOtp(account, now, this.key), canRequestChange: !!profile?.national_fingerprint && profile.state !== "CHANGE_REVIEW",
         lastCheckedAt: profile?.verified_at ?? latest?.created_at ?? null, expiresAt: valid ? profile?.expires_at : null, steps };
     });
@@ -93,7 +93,7 @@ export class IdentityPilot {
       const mobile = canonicalMobile(account.phone);
       if (!mobile || !freshOtp(account, Date.now(), this.key)) throw new PilotError("FRESH_OTP_REQUIRED");
       const subject = { ...claim, mobile };
-      const fingerprint = identityFingerprint(this.key, "claim", JSON.stringify([mobile, claim.nationalCode, claim.birthDate, claim.firstName, claim.lastName, claim.fatherName]));
+      const fingerprint = identityClaimFingerprint(this.key, subject);
       const phone = identityFingerprint(this.key, "phone", mobile);
       await c.query("INSERT INTO identity_profiles(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING", [actor.id]);
       const profile = (await this.profile(c, actor.id))!;
@@ -102,11 +102,11 @@ export class IdentityPilot {
           (profile.phone_fingerprint && profile.phone_fingerprint !== phone) || (profile.claim_fingerprint && profile.claim_fingerprint !== fingerprint)) throw new PilotError("CHANGE_REVIEW");
       const previous = (await c.query<PilotCase>("SELECT * FROM identity_verification_cases WHERE user_id=$1 AND idempotency_key=$2", [actor.id, key])).rows[0];
       if (previous) {
-        if (previous.claim_fingerprint !== fingerprint) throw new PilotError("REQUEST_KEY_REUSED");
+        if (previous.claim_fingerprint !== fingerprint || previous.kind !== "BASIC" || previous.scope !== "" || previous.profile_version !== profile.version || (previous.session_id && previous.session_id !== account.session_id)) throw new PilotError("REQUEST_KEY_REUSED");
         return { status: previous.status === "VERIFIED" && !this.valid(profile, mobile, Date.now()) ? "EXPIRED" as const : previous.status };
       }
       if (profile.claim_fingerprint === fingerprint && this.valid(profile, mobile, Date.now())) return { status: "VERIFIED" as const };
-      if ((await c.query("SELECT 1 FROM identity_verification_cases WHERE user_id=$1 AND status='PENDING'", [actor.id])).rowCount) return { status: "PENDING" as const };
+      if ((await c.query("SELECT 1 FROM identity_verification_cases WHERE user_id=$1 AND kind='BASIC' AND scope='' AND status='PENDING'", [actor.id])).rowCount) return { status: "PENDING" as const };
       // Serialize reservations globally for a small, fixed pilot spend ceiling.
       await c.query("SELECT pg_advisory_xact_lock(2356123,1)");
       await c.query("DELETE FROM identity_attempt_budget WHERE reserved_at <= now()-interval '48 hours'");
@@ -116,8 +116,8 @@ export class IdentityPilot {
       if (limits.total >= 20 || limits.per_user >= 3) throw new PilotError("BUDGET_LIMIT");
       const id = randomUUID();
       await c.query("INSERT INTO identity_attempt_budget(id) VALUES($1)", [randomUUID()]);
-      await c.query(`INSERT INTO identity_verification_cases(id,user_id,profile_version,idempotency_key,claim_fingerprint,policy_version,consent_version,status)
-        VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING')`, [id, actor.id, profile.version, key, fingerprint, IDENTITY_POLICY, IDENTITY_CONSENT]);
+      await c.query(`INSERT INTO identity_verification_cases(id,user_id,profile_version,idempotency_key,claim_fingerprint,policy_version,consent_version,status,session_id)
+        VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING',$8)`, [id, actor.id, profile.version, key, fingerprint, IDENTITY_POLICY, IDENTITY_CONSENT, account.session_id]);
       await this.audit(c, actor.id, "CONSENT_AND_CASE_OPENED", id);
       await this.step(c, id, "otp", result("VERIFIED", "FRESH_ACCOUNT_OTP", "karixo-otp"));
       return { id, subject, fingerprint, phone, version: profile.version };
@@ -142,7 +142,7 @@ export class IdentityPilot {
       await this.tx(async (c) => {
         // Do not revive a cancelled/deleted case or write a late result.
         if (!await active(c)) return;
-        await this.step(c, id, step, evidence);
+        await this.step(c, id, step, evidence.status === "VERIFIED" && evidence.source === "synthetic" ? result("INCOMPLETE", "SYNTHETIC_NOT_AUTHORITY", "synthetic") : evidence);
         await c.query(`INSERT INTO identity_provider_results(case_id,step,http_status,latency_ms)
           VALUES($1,$2,$3,$4)`, [id, step, evidence.httpStatus ?? null, evidence.latencyMs ?? null]);
       });

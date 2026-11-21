@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { AssurancePanel } from "./assurance-panel";
 import { IDENTITY_CONSENT, type BasicStep, type IdentityStatus } from "@/core/identity/domain";
 
 type Progress = { level: 0 | 1; status: IdentityStatus; freshOtp: boolean; canVerify: boolean; canRequestChange: boolean; lastCheckedAt: string | null; steps: { step: BasicStep; status: IdentityStatus }[] };
 const labels: Record<IdentityStatus, string> = {
+  NOT_STARTED: "آغاز نشده", IN_PROGRESS: "در حال تکمیل",
   VERIFIED: "تأیید شد", MISMATCH: "اطلاعات تطبیق نداشت", PENDING: "در حال بررسی",
   PROVIDER_UNAVAILABLE: "سرویس موقتاً در دسترس نیست یا نتیجهٔ قطعی دریافت نشد", PROVIDER_REJECTED: "استعلام پذیرفته نشد؛ این پیام به معنی عدم تطابق نیست",
   MANUAL_REVIEW: "نیازمند بررسی", EXPIRED: "منقضی‌شده", CANCELLED: "لغوشده", INCOMPLETE: "ناقص",
@@ -29,7 +31,6 @@ export function IdentityPilotForm() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [kind, setKind] = useState("PHONE");
   const key = useRef<string | null>(null);
   const read = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -79,8 +80,8 @@ export function IdentityPilotForm() {
         {progress.lastCheckedAt && <p className="text-sm">آخرین بررسی: <time dateTime={progress.lastCheckedAt}>{new Intl.DateTimeFormat("fa-IR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(progress.lastCheckedAt))}</time></p>}
         <ul className="list-inside list-disc space-y-1 text-sm">
           {Object.entries(steps).map(([step, label]) => <li key={step}>{label}: {labels[progress.steps.find((item) => item.step === step)?.status ?? "INCOMPLETE"]}</li>)}
-          <li>سطح متوسط (ویدئو): در این آزمایش فعال نیست</li>
-          <li>سطح قوی (مجوز و نمایندگی): در این آزمایش فعال نیست</li>
+          <li>سطح متوسط: پروندهٔ جداگانهٔ ویدئو</li>
+          <li>بررسی صلاحیت و نمایندگی: جدا از احراز شخص</li>
         </ul>
       </> : <p>در انتظار دریافت وضعیت</p>}
       <button type="button" className={button} onClick={() => void read()} disabled={busy}>به‌روزرسانی وضعیت</button>
@@ -98,19 +99,7 @@ export function IdentityPilotForm() {
           <button className={button} disabled={busy}>ارسال برای استعلام</button>
         </form>}
     </section>}
-    {progress?.canRequestChange && <section aria-labelledby="change-heading" className={panel}>
-      <h2 id="change-heading" className="text-lg font-bold">درخواست اصلاح اطلاعات هویتی</h2>
-      <p className="text-sm">ارسال درخواست، سطح تأیید آزمایشی را متوقف می‌کند. شماره یا کد ملی تغییر نمی‌کند و در این نسخه امکان تأیید اصلاح وجود ندارد.</p>
-      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void submit({ action: "change", kind }); }}>
-        <label className="flex flex-wrap items-center gap-2">نوع اصلاح
-          <select value={kind} onChange={(e) => setKind(e.target.value)} className="rounded-lg border border-slate-500 bg-transparent p-2">
-            <option value="PHONE">شمارهٔ موبایل</option><option value="NATIONAL_CODE">کد ملی</option>
-          </select>
-        </label>
-        <label className="flex gap-2 text-sm"><input aria-label="پذیرش توقف تأیید آزمایشی" type="checkbox" required /> توقف تأیید آزمایشی را می‌پذیرم.</label>
-        <button className={button} disabled={busy || !progress.freshOtp}>ثبت درخواست اصلاح</button>
-      </form>
-    </section>}
+    {progress && <AssurancePanel level={progress.level} freshOtp={progress.freshOtp} canRequestChange={progress.canRequestChange} onChange={() => void read()} />}
     <p role="status" aria-live="polite" className="min-h-6 text-sm">{busy ? "در حال بررسی…" : message}</p>
   </>;
 }

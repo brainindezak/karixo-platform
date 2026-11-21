@@ -1,3 +1,7 @@
+import { pool } from "@/db";
+import { identityFingerprint } from "@/services/identity/otp-proof";
+import { pilotFingerprintKey, pilotUser } from "@/services/identity/pilot-config";
+import { MelipayamakProvider } from "@/services/otp/melipayamak-provider";
 import { randomInt } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
@@ -88,7 +92,7 @@ export async function POST(req: NextRequest) {
 
     const purpose = (body as { register?: boolean }).register === true ? "register" : "login";
 
-    await createOtpChallenge({
+    const challenge = await createOtpChallenge({
       phone: normalizedPhone,
       code: generatedCode,
       purpose,
@@ -113,7 +117,17 @@ export async function POST(req: NextRequest) {
         .where(eq(users.id, existingUser.id));
     }
 
-    const result = await otpService.sendOTP(normalizedPhone, generatedCode);
+    const pilotLogin = existingUser && pilotUser(process.env,existingUser.id,existingUser.role);
+    const key = pilotLogin && pilotFingerprintKey(process.env);
+    if (pilotLogin && (!key || DEV_TOOLS_ENABLED || process.env.NODE_ENV!=="production" || process.env.OTP_PROVIDER!=="melipayamak" || process.env.NODE_TLS_REJECT_UNAUTHORIZED==="0" || process.env.IDENTITY_STAGING_OTP_CONFIRMATION!=="owner-approved-fixtures-only" || !(process.env.IDENTITY_STAGING_OTP_PHONE_HMACS??"").split(",").some((digest)=>digest.trim()===identityFingerprint(key,"phone",normalizedPhone)))) {
+      await invalidateActiveOtpChallenges({phone:normalizedPhone,purpose});
+      return NextResponse.json(GENERIC_OK);
+    }
+    const result = pilotLogin ? await new MelipayamakProvider().sendOTP(normalizedPhone,generatedCode,true) : await otpService.sendOTP(normalizedPhone, generatedCode);
+    if (result.success && pilotLogin) {
+      await pool.query(`INSERT INTO identity_otp_deliveries(challenge_id)
+        SELECT id FROM otp_challenges WHERE id=$1 AND consumed_at IS NULL AND expires_at>now() ON CONFLICT DO NOTHING`,[challenge.id]);
+    }
     if (!result.success) {
       await invalidateActiveOtpChallenges({ phone: normalizedPhone, purpose });
       return NextResponse.json(

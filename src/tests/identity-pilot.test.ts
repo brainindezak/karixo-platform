@@ -91,7 +91,7 @@ test("Video request refuses oversize", () => {
   assert.equal(videoRequest({ ...basic, videoBase64: "YWJj" })?.livenessThreshold, 80);
 });
 test("Expired and wrong-holder licenses never pass", () => {
-  const license = { trackingCode: "TEST", nationalCode, fullName: "علی نوری", expireDate: "1390/12/1" };
+  const license = { trackingCode: "TEST", nationalCode, fullName: "علی نوری", issueDate: "1389/1/1", isuuer: "fixture", title: "fixture", expireDate: "1390/12/1" };
   assert.equal(licenseDecision(subject, "TEST", license).status, "EXPIRED");
   assert.equal(licenseDecision(subject, "TEST", { ...license, fullName: "رضا نوری" }).reason, "LICENSE_HOLDER_DIFFERS");
   assert.equal(licenseDecision(subject, "TEST", { ...license, expireDate: "1490/1/1" }).status, "MANUAL_REVIEW");

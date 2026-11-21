@@ -1,3 +1,4 @@
+import { identityPayoutAllowed } from "@/services/identity/payout-gate";
 import { NextRequest, NextResponse } from "next/server";
 import { APPROVED_PAYOUT_BANK_CARD } from "@/core/finance/bank-card-status";
 import { and, desc, eq } from "drizzle-orm";
@@ -157,7 +158,7 @@ export async function POST(req: NextRequest) {
           eq(specialistBankCards.id, selectedCardId), eq(specialistBankCards.specialistId, ctx.profile.id),
           eq(specialistBankCards.verificationStatus, APPROVED_PAYOUT_BANK_CARD),
         )).for("share").limit(1);
-        if (!destination) return { kind: "destination_changed" as const };
+        if (!destination || !await identityPayoutAllowed(tx, ctx.user.id, destination.id, destination.iban)) return { kind: "destination_changed" as const };
         if (captureShadowEnabled("mock") && !(await hasShadowPayoutBudget(tx, ctx.user.id, amountMinor))) {
           return { kind: "insufficient" as const };
         }

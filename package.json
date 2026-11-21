@@ -29,7 +29,8 @@
     "sync:workflow": "node --env-file=.env.local scripts/sync-service-workflow.mjs",
     "sync:rbac": "node --import tsx scripts/sync-rbac.mjs",
     "test:staff-auth": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/tests/staff-password-auth.test.ts",
-    "hash-password": "node scripts/hash-password.mjs"
+    "hash-password": "node scripts/hash-password.mjs",
+    "identity:worker": "node --import tsx scripts/run-identity-worker.ts"
   },
   "dependencies": {
     "@fontsource/vazirmatn": "^5.3.0",

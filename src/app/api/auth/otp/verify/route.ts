@@ -376,7 +376,7 @@ export async function POST(req: NextRequest) {
       ip,
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
-    await recordPilotOtpProof({ userId: user.id, role: user.role, phone: cleanedPhone, token });
+    await recordPilotOtpProof({ userId: user.id, role: user.role, phone: cleanedPhone, token, challengeId: challengeResult.challengeId });
 
     await db
       .update(users)

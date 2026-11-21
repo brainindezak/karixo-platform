@@ -14,7 +14,7 @@ export default async function IdentityReviewPage() {
   if (!user || !pilotReviewer(process.env, user.id, user.role)) notFound();
   return <main dir="rtl" className="mx-auto max-w-4xl space-y-4 px-4 py-8">
     <h1 className="text-2xl font-bold">پرونده‌های احراز هویت آزمایشی</h1>
-    <p>صف فقط‌خواندنی؛ این صفحه امکان تأیید، رد، اصلاح یا تغییر سیاست ندارد.</p>
+    <p>پرونده‌ها، تصمیم‌های مستقل و رویدادهای ممیزی را بررسی کنید. هیچ تصمیمی پاسخ سرویس را بازنویسی نمی‌کند.</p>
     <ReviewPanel />
   </main>;
 }

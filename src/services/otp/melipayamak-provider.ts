@@ -126,7 +126,7 @@ export class MelipayamakProvider implements OtpProvider {
     return Boolean(this.username && this.password && this.patternId);
   }
 
-  async sendOTP(phone: string, code: string): Promise<OtpSendResult> {
+  async sendOTP(phone: string, code: string, strictIdentityChange = false): Promise<OtpSendResult> {
     const cleanPhone = toMelipayamakRecipient(phone);
 
     // NOTE: the OTP challenge itself is persisted in PostgreSQL by the auth
@@ -136,7 +136,8 @@ export class MelipayamakProvider implements OtpProvider {
 
     // Local + Netlify deploy-preview/branch without credentials: simulate send.
     // Real production (CONTEXT=production) never pretends to have sent SMS.
-    const allowUnconfiguredMock = !isProductionRuntime();
+    const allowUnconfiguredMock = !strictIdentityChange && !isProductionRuntime();
+    const fallback = (r: OtpSendResult) => strictIdentityChange ? r : this.devFallbackOr(r, cleanPhone, code);
 
     if (allowUnconfiguredMock && !this.isConfigured) {
       console.info(`[melipayamak dev mock] OTP issued for ${maskMobile(cleanPhone)}`);
@@ -159,7 +160,8 @@ export class MelipayamakProvider implements OtpProvider {
     }
 
     try {
-      const res = await fetch(this.endpoint, {
+      const res = await fetch(strictIdentityChange ? MELIPAYAMAK_ENDPOINT : this.endpoint, {
+        ...(strictIdentityChange ? { signal: AbortSignal.timeout(5000), redirect: "error" as const } : {}),
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -176,13 +178,13 @@ export class MelipayamakProvider implements OtpProvider {
 
       // HTTP-level failure — never throw, always normalize.
       if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        console.error(`[melipayamak] send failed: ${res.status} ${text.slice(0, 200)}`);
-        return this.devFallbackOr({
+        void res.body?.cancel().catch(() => undefined);
+        console.error(`[melipayamak] send failed HTTP ${res.status}`);
+        return fallback({
           success: false,
           message: "سرویس پیامک در دسترس نیست",
           errorCode: "provider_unavailable",
-        }, cleanPhone, code);
+        });
       }
 
       const payload = await res.text().catch(() => "");
@@ -190,7 +192,7 @@ export class MelipayamakProvider implements OtpProvider {
       try {
         data = payload ? (JSON.parse(payload) as MelipayamakResponse) : {};
       } catch {
-        console.warn("[melipayamak] response was not JSON:", payload.slice(0, 200));
+        console.warn("[melipayamak] response was not JSON");
       }
 
       const value = String(data.Value ?? data.value ?? payload ?? "").trim();
@@ -207,24 +209,21 @@ export class MelipayamakProvider implements OtpProvider {
       }
 
       const known = MELIPAYAMAK_ERRORS[value];
-      const statusText = String(data.StrRetStatus ?? data.strRetStatus ?? "").trim();
-      console.error(
-        `[melipayamak] send rejected: Value=${value || "(empty)"} RetStatus=${Number.isNaN(retStatus) ? "-" : retStatus} StrRetStatus=${statusText || "-"}`,
-      );
+      console.error("[melipayamak] send rejected", { classified: !!known });
 
-      return this.devFallbackOr({
+      return fallback({
         success: false,
         message: known?.message || "خطا در ارسال پیامک از طریق ملی‌پیامک",
         errorCode: known?.errorCode || "provider_unavailable",
-      }, cleanPhone, code);
-    } catch (err) {
+      });
+    } catch {
       // Network outage / DNS / abort — handled, never crashes the caller.
-      console.error("[melipayamak] network error:", err instanceof Error ? `${err.name}: ${err.message}` : err);
-      return this.devFallbackOr({
+      console.error("[melipayamak] network error");
+      return fallback({
         success: false,
         message: "سرویس پیامک در دسترس نیست",
         errorCode: "provider_unavailable",
-      }, cleanPhone, code);
+      });
     }
   }
 
