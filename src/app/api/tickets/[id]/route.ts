@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireCallerUser } from "../../_lib/slice";
+import { readChatJson, requireChatCaller } from "../../_lib/chat-access";
 import { getTicketDetail, addTicketMessage } from "@/services/tickets/ticket-service";
 import { isUuid } from "@/core/validation/identifiers";
 
@@ -14,7 +14,7 @@ import { isUuid } from "@/core/validation/identifiers";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireCallerUser(req);
+  const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
@@ -48,7 +48,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireCallerUser(req);
+  const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
 
   const { id } = await params;
@@ -56,26 +56,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "NOT_FOUND", message: "تیکت یافت نشد" }, { status: 404 });
   }
 
-  let body: Record<string, unknown> = {};
-  try {
-    const raw = await req.text();
-    if (raw.length > 32 * 1024) {
-      return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "متن پیام بیش از حد طولانی است" },
-        { status: 400 }
-      );
-    }
-    const parsed = raw ? JSON.parse(raw) : {};
-    body = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return NextResponse.json(
-      { error: "VALIDATION_ERROR", message: "پیام معتبر نیست" },
-      { status: 400 }
-    );
-  }
+  const body = await readChatJson(req, 32 * 1024);
+  if (!body) return NextResponse.json({ error: "VALIDATION_ERROR", message: "پیام معتبر نیست یا حجم آن بیش از حد مجاز است" }, { status: 400 });
 
   try {
-    if (typeof body.content !== "string" || (Array.isArray(body.attachments) && body.attachments.length)) {
+    if (typeof body.content !== "string" || body.content.includes("\0") || (Array.isArray(body.attachments) && body.attachments.length)) {
       return NextResponse.json({ error: "INVALID_MESSAGE", message: "در این مسیر فقط پاسخ متنی پذیرفته می‌شود" }, { status: 400 });
     }
     const result = await addTicketMessage({

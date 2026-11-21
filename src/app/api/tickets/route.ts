@@ -1,9 +1,8 @@
-import { requireChatCaller } from "../_lib/chat-access";
+import { readChatJson, requireChatCaller } from "../_lib/chat-access";
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { disputes, requests, specialistProfiles, tickets, transactions, users } from "@/db/schema";
-import { requireCallerUser } from "../_lib/slice";
 import { logActivity } from "../_lib/activity";
 import { ensureTicketSchema } from "@/db/ensure-ticket-schema";
 import { autoAssignTicket } from "@/services/tickets/ticket-routing";
@@ -42,8 +41,8 @@ async function findPaidTransaction(
   return txn?.id ?? null;
 }
 
-/** Whether the caller may file a dispute on this request (owner / selected specialist / staff). */
-async function canFileDispute(
+/** Whether the caller may associate this support ticket with this request (owner / selected specialist / staff). */
+async function canLinkRequest(
   requestId: string,
   caller: { user: { id: string; role: string } }
 ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
@@ -74,13 +73,13 @@ async function canFileDispute(
     }
     return { ok: true };
   }
-  return { ok: false, status: 403, message: "شما مجاز به ثبت اختلاف نیستید" };
+  return { ok: false, status: 403, message: "شما مجاز به پیوند این سفارش نیستید" };
 }
 
 // ─── GET ────────────────────────────────────────────────────────────────────
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
+  const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
 
   const viewer = { id: auth.callerUser.user.id, role: String(auth.callerUser.user.role) };
@@ -115,25 +114,11 @@ export async function POST(req: NextRequest) {
   const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
 
-  await ensureTicketSchema();
-
-  let body: Record<string, unknown> = {};
-  try {
-    const raw = await req.text();
-    if (raw.length > 32 * 1024) {
-      return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "متن تیکت بیش از حد طولانی است" },
-        { status: 400 }
-      );
-    }
-    const parsed = raw ? JSON.parse(raw) : {};
-    body = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return NextResponse.json(
-      { error: "VALIDATION_ERROR", message: "اطلاعات تیکت معتبر نیست" },
-      { status: 400 }
-    );
-  }
+  const body = await readChatJson(req, 32 * 1024);
+  if (!body) return NextResponse.json(
+    { error: "VALIDATION_ERROR", message: "اطلاعات تیکت معتبر نیست یا حجم آن بیش از حد مجاز است" },
+    { status: 400 }
+  );
 
   // Same validator the browser uses → the form can never submit something the
   // API silently rewrites (this is what hid the broken category picker).
@@ -159,9 +144,10 @@ export async function POST(req: NextRequest) {
   const draft = validated.draft;
 
   try {
+    await ensureTicketSchema();
     // ── Dispute promotion: ticket (support desk) + arbitration case (escrow hold) ──
-    if (draft.category === "dispute" && draft.relatedRequestId) {
-      const permission = await canFileDispute(draft.relatedRequestId, auth.callerUser);
+    if (draft.relatedRequestId) {
+      const permission = await canLinkRequest(draft.relatedRequestId, auth.callerUser);
       if (!permission.ok) {
         return NextResponse.json(
           { error: "FORBIDDEN", message: permission.message },
@@ -191,34 +177,20 @@ export async function POST(req: NextRequest) {
 
       let disputeId: string | null = null;
       if (draft.category === "dispute" && draft.relatedRequestId) {
-        // One open case per request — a second filing becomes a ticket only.
-        const [existing] = await tx
-          .select({ id: disputes.id })
-          .from(disputes)
-          .where(
-            and(
-              eq(disputes.requestId, draft.relatedRequestId),
-              ne(disputes.status, "closed")
-            )
-          )
-          .limit(1);
-        if (!existing) {
-          const transactionId = await findPaidTransaction(tx, draft.relatedRequestId);
-          const [dispute] = await tx
-            .insert(disputes)
-            .values({
-              requestId: draft.relatedRequestId,
-              transactionId,
-              filedById: auth.callerUser.user.id,
-              filedByRole: String(auth.callerUser.user.role).slice(0, 20),
-              reason: draft.subject.slice(0, 200),
-              description: draft.description,
-              evidence: [],
-              status: "opened",
-            })
-            .returning({ id: disputes.id });
-          disputeId = dispute.id;
-        }
+        // Let the existing partial unique index arbitrate concurrent filings.
+        // The losing filing still commits its ticket for the support queue.
+        const transactionId = await findPaidTransaction(tx, draft.relatedRequestId);
+        const [dispute] = await tx.insert(disputes).values({
+          requestId: draft.relatedRequestId,
+          transactionId,
+          filedById: auth.callerUser.user.id,
+          filedByRole: String(auth.callerUser.user.role).slice(0, 20),
+          reason: draft.subject.slice(0, 200),
+          description: draft.description,
+          evidence: [],
+          status: "opened",
+        }).onConflictDoNothing({ target: disputes.requestId, where: sql`"status" <> 'closed'` }).returning({ id: disputes.id });
+        disputeId = dispute?.id ?? null;
       }
       return { ticket, disputeId };
     });
@@ -253,7 +225,6 @@ export async function POST(req: NextRequest) {
       entityType: "ticket",
       entityId: created.ticket.id,
       metadata: {
-        subject: draft.subject,
         category: draft.category,
         priority: draft.priority,
         team: draft.team,
@@ -266,7 +237,7 @@ export async function POST(req: NextRequest) {
         action: "dispute_opened",
         entityType: "dispute",
         entityId: created.disputeId,
-        metadata: { subject: draft.subject, requestId: draft.relatedRequestId },
+        metadata: { requestId: draft.relatedRequestId },
       });
     }
 
@@ -275,7 +246,7 @@ export async function POST(req: NextRequest) {
         success: true,
         message:
           draft.category === "dispute"
-            ? "شکایت شما ثبت و پرونده به شورای داوری کاریکسو ارجاع شد"
+            ? created.disputeId ? "شکایت شما ثبت و پرونده به شورای داوری کاریکسو ارجاع شد" : "تیکت شما ثبت شد؛ برای این سفارش پرونده داوری باز وجود دارد"
             : assignment.assigned
               ? "تیکت شما ثبت شد و به کارشناس پشتیبانی ارجاع شد"
               : "تیکت شما ثبت شد و در صف پشتیبانی قرار گرفت",

@@ -12,6 +12,7 @@
 //
 // Requires DATABASE_URL. Run: node --env-file=.env.local npx tsx src/tests/dispute-workflow.test.ts
 
+import { NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -53,20 +54,12 @@ function phoneFromId(id: string): string {
   return `0938${String(h).padStart(7, "0")}`;
 }
 
-function fakeReq(token: string | null, body: unknown = {}): any {
-  // The ticket route reads the raw body (`req.text()`) so it can enforce the
-  // byte cap before parsing; the harness mirrors a real NextRequest.
-  const text = JSON.stringify(body);
-  return {
-    json: async () => body,
-    text: async () => text,
-    headers: { get: () => null },
-    cookies: {
-      get: (name: string) =>
-        name === SESSION_COOKIE && token ? { value: token } : undefined,
-    },
-    nextUrl: { searchParams: new URLSearchParams() },
-  } as any;
+function fixtureRequest(token: string | null, body: unknown): NextRequest {
+  const req = new NextRequest("http://localhost/api/tickets", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (token) req.cookies.set(SESSION_COOKIE, token);
+  return req;
 }
 
 const STAMP = Date.now();
@@ -90,8 +83,8 @@ async function main() {
     ticketsSrc.includes(".insert(disputes)") && ticketsSrc.includes('category === "dispute"')
   );
   check(
-    "tickets route enforces dispute filer authorization (canFileDispute)",
-    /canFileDispute\(/.test(ticketsSrc)
+    "tickets route enforces linked-request membership for any category",
+    /if \(draft\.relatedRequestId\) \{\s*const permission = await canLinkRequest\(/.test(ticketsSrc)
   );
 
   const offersSrc = readFileSync(
@@ -273,7 +266,7 @@ async function main() {
 
     // Owner files a dispute → disputes row must exist (opened).
     const res = await createTicket(
-      fakeReq(clientSession.token, {
+      fixtureRequest(clientSession.token, {
         subject: `ثبت اختلاف رسمی در سفارش: ${requestId}`,
         description: "دلیل: عدم رضایت از کیفیت خدمات ارائه شده در این سفارش",
         category: "dispute",
@@ -296,7 +289,7 @@ async function main() {
 
     // Escrow release must now be BLOCKED while the dispute is open.
     const releaseRes = await requestEscrowRelease(
-      fakeReq(specialistSession.token, { requestId })
+      fixtureRequest(specialistSession.token, { requestId })
     );
     const releaseBody = await releaseRes.json();
     check(
@@ -315,8 +308,8 @@ async function main() {
     );
 
     // Second filing → no duplicate case row.
-    await createTicket(
-      fakeReq(clientSession.token, {
+    const second = await createTicket(
+      fixtureRequest(clientSession.token, {
         subject: `پیگیری پرونده: ${requestId}`,
         description: "دلیل: پیگیری مجدد وضعیت پرونده قبلی در این سفارش",
         category: "dispute",
@@ -324,6 +317,9 @@ async function main() {
         priority: "urgent",
       })
     );
+    const secondBody = await second.json();
+    check("a second filing creates a ticket without claiming a new case", second.status === 201 &&
+      typeof secondBody.data?.id === "string" && secondBody.data.disputeId === null, { status: second.status });
     const [disputeCount] = await db
       .select({ n: db.$count(disputes, eq(disputes.requestId, requestId)) })
       .from(disputes)
@@ -333,7 +329,7 @@ async function main() {
 
     // Outsider (unrelated client) cannot file on someone else's request.
     const outsiderRes = await createTicket(
-      fakeReq(outsiderSession.token, {
+      fixtureRequest(outsiderSession.token, {
         subject: `اختلاف غیرمجاز ${requestId}`,
         description: "تلاش برای ثبت اختلاف روی سفارش شخص دیگر",
         category: "dispute",
@@ -346,6 +342,12 @@ async function main() {
       outsiderRes.status === 403,
       { status: outsiderRes.status }
     );
+
+    const unauthorizedLink = await createTicket(fixtureRequest(outsiderSession.token, {
+      subject: "پیوند غیرمجاز سفارش", description: "پیوند سفارش کاربر دیگر به تیکت پشتیبانی",
+      category: "other", relatedRequestId: requestId,
+    }));
+    check("a non-dispute ticket cannot link another user's request either", unauthorizedLink.status === 403);
 
     // Cleanup (FK order: children first).
     await db.delete(disputes).where(eq(disputes.requestId, requestId));

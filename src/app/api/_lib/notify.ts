@@ -2,7 +2,7 @@
 // Persistence layer for user notifications. All important events create
 // notifications through this service; the API surface reads them back.
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { notifications } from "@/db/schema";
 import type { NotificationType } from "./notify-types";
@@ -78,7 +78,7 @@ export async function markNotificationRead(userId: string, id: string): Promise<
   // mark their own notifications read.
   const [row] = await db
     .update(notifications)
-    .set({ isRead: true, readAt: new Date() })
+    .set({ isRead: true, readAt: sql`coalesce(${notifications.readAt}, now())` })
     .where(and(eq(notifications.id, id), eq(notifications.userId, userId)))
     .returning({ id: notifications.id });
   return !!row;
@@ -88,5 +88,5 @@ export async function markAllNotificationsRead(userId: string): Promise<void> {
   await db
     .update(notifications)
     .set({ isRead: true, readAt: new Date() })
-    .where(eq(notifications.userId, userId));
+    .where(and(eq(notifications.userId, userId), eq(notifications.isRead, false)));
 }

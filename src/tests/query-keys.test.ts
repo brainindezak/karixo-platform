@@ -179,8 +179,11 @@ async function main() {
 
   const notificationsSrc = readFileSync(join(process.cwd(), "src/core/hooks/queries/notifications.ts"), "utf8");
   check(
-    "notifications: read mutations invalidate/cache the notifications key",
-    notificationsSrc.includes("queryKeys.notifications.all") && notificationsSrc.includes("onMutate")
+    "notifications: acknowledged reads update and invalidate the per-user cache",
+    notificationsSrc.includes("queryKeys.notifications.all") &&
+      /onSuccess:[\s\S]*?setQueryData/.test(notificationsSrc) &&
+      /onSettled:[\s\S]*?invalidateQueries/.test(notificationsSrc) &&
+      notificationsSrc.includes("X-Karixo-Expected-User")
   );
 
   const offersSrc = readFileSync(join(process.cwd(), "src/core/hooks/queries/offers.ts"), "utf8");

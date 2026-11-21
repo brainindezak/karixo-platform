@@ -16,6 +16,7 @@
 // Part A is pure (no DB). Part B drives the real route handlers against the
 // database, so it needs DATABASE_URL / .env.local.
 
+import { NextRequest } from "next/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inArray } from "drizzle-orm";
@@ -65,18 +66,15 @@ function phoneFromId(id: string): string {
   return `0937${String(h).padStart(7, "0")}`;
 }
 
-function fakeReq(token: string | null, body: unknown = {}, query: Record<string, string> = {}): any {
-  const text = JSON.stringify(body);
-  return {
-    json: async () => body,
-    text: async () => text,
-    headers: { get: () => null },
-    cookies: {
-      get: (name: string) =>
-        name === SESSION_COOKIE && token ? { value: token } : undefined,
-    },
-    nextUrl: { searchParams: new URLSearchParams(query) },
-  } as any;
+function fixtureRequest(token: string | null, body?: unknown, query: Record<string, string> = {}): NextRequest {
+  const url = new URL("http://localhost/api/tickets");
+  url.search = new URLSearchParams(query).toString();
+  const sendBody = body !== undefined && Object.keys(query).length === 0;
+  const req = new NextRequest(url, sendBody ? {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  } : undefined);
+  if (token) req.cookies.set(SESSION_COOKIE, token);
+  return req;
 }
 
 const src = (...segments: string[]) => readFileSync(join(process.cwd(), "src", ...segments), "utf8");
@@ -398,7 +396,7 @@ async function main() {
 
       // 1) Customer files a ticket.
       const createdRes = await createTicket(
-        fakeReq(clientSession.token, {
+        fixtureRequest(clientSession.token, {
           subject,
           description: "شرح کامل مشکل برای تست موتور تیکت؛ این متن باید معتبر باشد.",
           category: "technical",
@@ -419,12 +417,12 @@ async function main() {
 
       // 2) An invalid draft is refused by the API, not silently repaired.
       const invalidRes = await createTicket(
-        fakeReq(clientSession.token, { subject: "کوتاه", description: "کم", category: "" })
+        fixtureRequest(clientSession.token, { subject: "کوتاه", description: "کم", category: "" })
       );
       check("POST /api/tickets rejects an invalid draft (400)", invalidRes.status === 400);
 
       // 3) The customer list is enriched with the taxonomy labels.
-      const myRes = await listMyTickets(fakeReq(clientSession.token));
+      const myRes = await listMyTickets(fixtureRequest(clientSession.token));
       const myBody = await myRes.json();
       const mine = (myBody?.data ?? []).find((t: any) => t.id === ticketId);
       check(
@@ -438,7 +436,7 @@ async function main() {
       );
 
       // 4) The staff queue sees it and reports the workload.
-      const queueRes = await staffQueue(fakeReq(agentSession.token, {}, { q: String(STAMP) }));
+      const queueRes = await staffQueue(fixtureRequest(agentSession.token, {}, { q: String(STAMP) }));
       const queueBody = await queueRes.json();
       const queueRow = (queueBody?.data?.tickets ?? []).find((t: any) => t.id === ticketId);
       check(
@@ -455,25 +453,25 @@ async function main() {
           "assignee" in (queueRow ?? {})
       );
 
-      const publicStaffDetail = await customerDetail(fakeReq(agentSession.token), {
+      const publicStaffDetail = await customerDetail(fixtureRequest(agentSession.token), {
         params: Promise.resolve({ id: String(ticketId) }),
       });
       check("staff cannot bypass the guarded desk through customer ticket detail", publicStaffDetail.status === 403);
-      const publicStaffReply = await customerReply(fakeReq(agentSession.token, { content: "wrong surface" }), {
+      const publicStaffReply = await customerReply(fixtureRequest(agentSession.token, { content: "wrong surface" }), {
         params: Promise.resolve({ id: String(ticketId) }),
       });
       check("staff cannot reply to another user's ticket through the customer route", publicStaffReply.status === 403);
 
       // 5) A customer cannot enter the staff surface.
-      const forbiddenRes = await staffQueue(fakeReq(outsiderSession.token, {}, { q: String(STAMP) }));
+      const forbiddenRes = await staffQueue(fixtureRequest(outsiderSession.token, {}, { q: String(STAMP) }));
       check("a customer is refused by the staff queue (403)", forbiddenRes.status === 403);
 
       // 6) Manual claim.
-      await staffAction(fakeReq(agentSession.token, { action: "release" }), {
+      await staffAction(fixtureRequest(agentSession.token, { action: "release" }), {
         params: Promise.resolve({ id: String(ticketId) }),
       });
       const claimRes = await staffAction(
-        fakeReq(agentSession.token, { action: "claim" }),
+        fixtureRequest(agentSession.token, { action: "claim" }),
         { params: Promise.resolve({ id: String(ticketId) }) }
       );
       const claimBody = await claimRes.json();
@@ -485,16 +483,16 @@ async function main() {
 
       // 7) Internal notes stay internal.
       const noteRes = await staffMessage(
-        fakeReq(agentSession.token, { content: "یادداشت داخلی: مشتری قبلاً هم تماس گرفته.", internal: true }),
+        fixtureRequest(agentSession.token, { content: "یادداشت داخلی: مشتری قبلاً هم تماس گرفته.", internal: true }),
         { params: Promise.resolve({ id: String(ticketId) }) }
       );
       check("a staff member can write an internal note", noteRes.status === 200);
 
-      const customerView = await customerDetail(fakeReq(clientSession.token), {
+      const customerView = await customerDetail(fixtureRequest(clientSession.token), {
         params: Promise.resolve({ id: String(ticketId) }),
       });
       const customerViewBody = await customerView.json();
-      const staffView = await staffDetail(fakeReq(agentSession.token), {
+      const staffView = await staffDetail(fixtureRequest(agentSession.token), {
         params: Promise.resolve({ id: String(ticketId) }),
       });
       const staffViewBody = await staffView.json();
@@ -545,13 +543,13 @@ async function main() {
       );
 
       // ── Oversight: supervisors only ─────────────────────────────────────
-      const oversightForbidden = await ticketOversight(fakeReq(agentSession.token, {}, { days: "7" }));
+      const oversightForbidden = await ticketOversight(fixtureRequest(agentSession.token, {}, { days: "7" }));
       check("a support agent cannot read the oversight dashboard (403)", oversightForbidden.status === 403);
 
       check(
         "a customer cannot open someone else's ticket (404/403)",
         (
-          await customerDetail(fakeReq(outsiderSession.token), {
+          await customerDetail(fixtureRequest(outsiderSession.token), {
             params: Promise.resolve({ id: String(ticketId) }),
           })
         ).status >= 403
@@ -559,12 +557,12 @@ async function main() {
 
       // 8) A public staff reply stops the first-response clock.
       const replyByStaff = await staffMessage(
-        fakeReq(agentSession.token, { content: "سلام، در حال بررسی موضوع هستیم.", internal: false }),
+        fixtureRequest(agentSession.token, { content: "سلام، در حال بررسی موضوع هستیم.", internal: false }),
         { params: Promise.resolve({ id: String(ticketId) }) }
       );
       check("a staff member can post a public reply", replyByStaff.status === 200);
 
-      const afterReply = await customerDetail(fakeReq(clientSession.token), {
+      const afterReply = await customerDetail(fixtureRequest(clientSession.token), {
         params: Promise.resolve({ id: String(ticketId) }),
       });
       const afterReplyBody = await afterReply.json();
@@ -578,13 +576,13 @@ async function main() {
 
       // 9) Status transitions are enforced by the server.
       const resolveRes = await staffAction(
-        fakeReq(agentSession.token, { action: "status", status: "resolved" }),
+        fixtureRequest(agentSession.token, { action: "status", status: "resolved" }),
         { params: Promise.resolve({ id: String(ticketId) }) }
       );
       check("a staff member can resolve the ticket", resolveRes.status === 200);
 
       const illegalRes = await staffAction(
-        fakeReq(agentSession.token, { action: "status", status: "waiting_user" }),
+        fixtureRequest(agentSession.token, { action: "status", status: "waiting_user" }),
         { params: Promise.resolve({ id: String(ticketId) }) }
       );
       check(
@@ -595,12 +593,12 @@ async function main() {
 
       // 10) A customer reply re-opens the ticket.
       const replyRes = await customerReply(
-        fakeReq(clientSession.token, { content: "مشکل هنوز حل نشده است؛ لطفاً دوباره بررسی کنید." }),
+        fixtureRequest(clientSession.token, { content: "مشکل هنوز حل نشده است؛ لطفاً دوباره بررسی کنید." }),
         { params: Promise.resolve({ id: String(ticketId) }) }
       );
       check("a customer can reply to their ticket", replyRes.status === 200);
 
-      const reopened = await customerDetail(fakeReq(clientSession.token), {
+      const reopened = await customerDetail(fixtureRequest(clientSession.token), {
         params: Promise.resolve({ id: String(ticketId) }),
       });
       const reopenedBody = await reopened.json();
@@ -620,7 +618,7 @@ async function main() {
         role: "super_admin",
       });
       const supervisorSession = await createSession({ userId: supervisorId, ip: "8.8.8.8", userAgent: "test" });
-      const oversightRes = await ticketOversight(fakeReq(supervisorSession.token, {}, { days: "7" }));
+      const oversightRes = await ticketOversight(fixtureRequest(supervisorSession.token, {}, { days: "7" }));
       const oversightBody = await oversightRes.json();
       const oversightData = oversightBody?.data;
 
@@ -653,7 +651,7 @@ async function main() {
 
       // 11) A customer can never run a queue action.
       const customerPatch = await staffAction(
-        fakeReq(outsiderSession.token, { action: "status", status: "closed" }),
+        fixtureRequest(outsiderSession.token, { action: "status", status: "closed" }),
         { params: Promise.resolve({ id: String(ticketId) }) }
       );
       check("a customer cannot run a staff queue action (403)", customerPatch.status === 403);

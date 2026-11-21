@@ -404,13 +404,15 @@ export function validateTicketDraft(
 ): { ok: true; draft: TicketDraft } | { ok: false; errors: Record<string, string> } {
   const errors: Record<string, string> = {};
 
-  const subject = String(input.subject ?? "").trim();
+  const subject = typeof input.subject === "string" ? input.subject.trim() : "";
   if (subject.length < 4) errors.subject = "عنوان باید حداقل ۴ کاراکتر باشد";
   else if (subject.length > 500) errors.subject = "عنوان نباید بیشتر از ۵۰۰ کاراکتر باشد";
+  else if (subject.includes("\0")) errors.subject = "عنوان شامل نویسه نامعتبر است";
 
-  const description = String(input.description ?? "").trim();
+  const description = typeof input.description === "string" ? input.description.trim() : "";
   if (description.length < 10) errors.description = "شرح مشکل باید حداقل ۱۰ کاراکتر باشد";
   else if (description.length > 5000) errors.description = "شرح مشکل نباید بیشتر از ۵۰۰۰ کاراکتر باشد";
+  else if (description.includes("\0")) errors.description = "شرح مشکل شامل نویسه نامعتبر است";
 
   if (!isTicketCategory(input.category)) {
     // This is the exact failure the old form hid: an empty picker used to
@@ -425,9 +427,11 @@ export function validateTicketDraft(
     : category.maxUserPriority;
 
   const rawRequest = input.relatedRequestId;
-  const relatedRequestId =
-    typeof rawRequest === "string" && rawRequest.trim() ? rawRequest.trim().slice(0, 255) : null;
-  if (category.requiresRequest && !relatedRequestId) {
+  const relatedRequestId = (typeof rawRequest === "string" ? rawRequest.trim() : "") || null;
+  if ((rawRequest != null && typeof rawRequest !== "string") ||
+      (relatedRequestId && (relatedRequestId.length > 255 || relatedRequestId.includes("\0")))) {
+    errors.relatedRequestId = "شناسه سفارش معتبر نیست";
+  } else if (category.requiresRequest && !relatedRequestId) {
     errors.relatedRequestId = "برای این دسته‌بندی، شناسه سفارش مرتبط الزامی است";
   }
 

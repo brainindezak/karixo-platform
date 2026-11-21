@@ -59,8 +59,13 @@ interface ChatMsg {
 }
 
 export default function SupportPage() {
-  const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { user, isLoading } = useCurrentUser();
+  // A session change must also discard drafts and the concierge transcript.
+  return <SupportCenter key={user?.id ?? "guest"} userId={user?.id ?? null} sessionLoading={isLoading} />;
+}
+
+function SupportCenter({ userId, sessionLoading }: { userId: string | null; sessionLoading: boolean }) {
+  const [inbox, setInbox] = useState<{ tickets: Ticket[]; failed: boolean } | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({
@@ -72,7 +77,7 @@ export default function SupportPage() {
   });
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const selectedCategory = form.category ? ticketCategory(form.category) : null;
-  const { isAuthenticated, isLoading: sessionLoading } = useCurrentUser();
+  const tickets = inbox?.tickets ?? [];
   const router = useRouter();
 
   // AI Live Concierge State
@@ -91,26 +96,33 @@ export default function SupportPage() {
   const [aiLoading, setAiLoading] = useState(false);
   const aiEndRef = useRef<HTMLDivElement>(null);
 
-  const loadTickets = useCallback(async () => {
+  const loadTickets = useCallback(async (signal?: AbortSignal) => {
+    if (!userId) return;
     try {
-      const res = await fetch("/api/tickets", { cache: "no-store" });
+      const res = await fetch("/api/tickets", { cache: "no-store", signal, headers: { "X-Karixo-Expected-User": userId } });
       const data = await res.json();
-      if (data.success) setTickets(data.data || []);
+      if (!res.ok || !data.success || !Array.isArray(data.data)) throw new Error("TICKETS_UNAVAILABLE");
+      if (!signal?.aborted) setInbox({ tickets: data.data, failed: false });
     } catch {
-      showToast("error", "خطا در دریافت تیکت‌ها");
-    } finally {
-      setLoading(false);
+      if (!signal?.aborted) setInbox({ tickets: [], failed: true });
     }
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    // The async fetch updates state only with its result; cleanup cancels stale reads.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadTickets();
+    void loadTickets(controller.signal);
+    return () => controller.abort();
   }, [loadTickets]);
 
   const handleAiSend = async (customText?: string) => {
     const text = (customText || aiInput).trim();
-    if (!text || aiLoading) return;
+    if (!text || aiLoading || sessionLoading) return;
+    if (!userId) {
+      router.push("/login?next=/support");
+      return;
+    }
 
     playClickTick();
     setAiMessages((prev) => [...prev, { id: `u_${Date.now()}`, sender: "user", text }]);
@@ -120,21 +132,17 @@ export default function SupportPage() {
     try {
       const res = await fetch("/api/agent/support", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Karixo-Expected-User": userId },
         body: JSON.stringify({ message: text }),
       });
       const data = await res.json();
-      if (res.ok && data.success) {
-        setAiMessages((prev) => [
-          ...prev,
-          {
-            id: `a_${Date.now()}`,
-            sender: "agent",
-            text: data.data.reply,
-            actions: data.data.suggestedActions,
-          },
-        ]);
-      }
+      if (!res.ok || !data.success || typeof data.data?.reply !== "string") throw new Error("SUPPORT_UNAVAILABLE");
+      setAiMessages((prev) => [...prev, {
+        id: `a_${Date.now()}`,
+        sender: "agent",
+        text: data.data.reply,
+        actions: data.data.suggestedActions,
+      }]);
     } catch {
       setAiMessages((prev) => [
         ...prev,
@@ -154,7 +162,8 @@ export default function SupportPage() {
   // of filling the form and getting a 401 at the last step.
   const openTicketModal = () => {
     playClickTick();
-    if (!sessionLoading && !isAuthenticated) {
+    if (sessionLoading) return;
+    if (!userId) {
       showToast("error", "برای ثبت تیکت رسمی ابتدا وارد حساب خود شوید");
       router.push("/login?next=/support" as never);
       return;
@@ -163,6 +172,7 @@ export default function SupportPage() {
   };
 
   const create = async () => {
+    if (!userId || creating) return;
     // Validate with the SAME module the API uses. Before this, an empty
     // category was accepted here and silently stored as "other" — which is
     // exactly why the picker looked broken.
@@ -186,7 +196,7 @@ export default function SupportPage() {
     try {
       const res = await fetch("/api/tickets", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Karixo-Expected-User": userId },
         body: JSON.stringify({
           subject: validated.draft.subject,
           description: validated.draft.description,
@@ -238,6 +248,7 @@ export default function SupportPage() {
           <Button
             size="sm"
             onClick={() => openTicketModal()}
+            disabled={sessionLoading}
             className="bg-accent hover:bg-accent-hover text-xs font-bold rounded-xl"
           >
             <Plus size={14} className="ml-1" />
@@ -315,12 +326,13 @@ export default function SupportPage() {
           >
             <input
               type="text"
+              maxLength={4000}
               value={aiInput}
               onChange={(e) => setAiInput(e.target.value)}
               placeholder="سوال یا مشکل خود را مطرح کنید (مثلاً: پکیج روشن نمیشه، چطور ثبت سفارش کنم؟)..."
-              className="flex-1 bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-blue-500 transition-colors"
+              className="min-w-0 flex-1 bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-blue-500 transition-colors"
             aria-label="سوال یا مشکل خود را مطرح کنید (مثلاً: پکیج روشن نمیشه، چطور ثبت سفارش کنم؟)" />
-            <Button type="submit" size="md" disabled={!aiInput.trim() || aiLoading} className="cta-shine bg-accent hover:bg-accent-hover font-bold rounded-2xl px-5">
+            <Button type="submit" size="md" disabled={sessionLoading || !aiInput.trim() || aiLoading} className="cta-shine bg-accent hover:bg-accent-hover font-bold rounded-2xl px-5">
               <Send size={15} className="ml-1" />
               ارسال
             </Button>
@@ -353,13 +365,18 @@ export default function SupportPage() {
             <span>تیکت‌های رسمی ثبت‌شده شما</span>
           </h2>
 
-          {loading ? (
+          {sessionLoading || (userId && !inbox) ? (
             <div className="text-center text-xs text-zinc-500 py-6">در حال بارگذاری تیکت‌ها...</div>
+          ) : inbox?.failed ? (
+            <div role="alert" className="space-y-2 rounded-xl border border-zinc-700 p-4">
+              <p>دریافت تیکت‌ها ممکن نبود.</p>
+              <Button size="sm" onClick={() => void loadTickets()}>تلاش دوباره</Button>
+            </div>
           ) : tickets.length === 0 ? (
             <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-8 text-center">
               <EmptyState
                 icon="🎫"
-                title="تیکت فعالی ندارید"
+                title={userId ? "تیکت فعالی ندارید" : "برای مشاهده یا ثبت تیکت وارد حساب شوید"}
                 description="در صورت نیاز به پیگیری رسمی توسط کارشناسان، تیکت جدید ثبت کنید."
                 action={<Button size="sm" onClick={() => openTicketModal()} className="bg-accent hover:bg-accent-hover text-xs font-bold rounded-xl mt-3">ایجاد تیکت جدید</Button>}
               />
@@ -419,7 +436,7 @@ export default function SupportPage() {
         title="ایجاد تیکت رسمی پشتیبانی"
         size="md"
       >
-        <div className="space-y-4 py-2">
+        <form className="space-y-4 py-2" noValidate onSubmit={(event) => { event.preventDefault(); void create(); }}>
           <Input
             label="موضوع تیکت"
             value={form.subject}
@@ -439,7 +456,7 @@ export default function SupportPage() {
           <TicketCategoryField
             value={form.category}
             onChange={(category) => {
-              setForm({ ...form, category: category.id, priority: "" });
+              setForm({ ...form, category: category.id, priority: "", relatedRequestId: category.requiresRequest ? form.relatedRequestId : "" });
               if (formErrors.category) setFormErrors({ ...formErrors, category: "" });
             }}
             error={formErrors.category}
@@ -496,12 +513,13 @@ export default function SupportPage() {
           <div className="flex gap-2 pt-1">
             <Button
               className="flex-1 bg-accent hover:bg-accent-hover font-bold rounded-xl text-xs"
-              onClick={create}
+              type="submit"
               loading={creating}
             >
               ثبت و ارسال تیکت
             </Button>
             <Button
+              type="button"
               variant="outline"
               className="border-zinc-800 text-xs rounded-xl"
               onClick={() => setModalOpen(false)}
@@ -509,7 +527,7 @@ export default function SupportPage() {
               انصراف
             </Button>
           </div>
-        </div>
+        </form>
       </Modal>
     </div>
   );

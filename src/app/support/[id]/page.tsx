@@ -7,12 +7,13 @@
 // Internal staff notes never reach this page — the API filters them out for a
 // non-staff caller (`GET /api/tickets/[id]`), so nothing here can leak one.
 //
-// A reply to a resolved/closed ticket re-opens it (the server decides the new
+// A reply to a resolved ticket re-opens it (the server decides the new
 // status); the page simply re-reads the ticket afterwards so the header and
 // the composer stay truthful.
 
 import { useCallback, useEffect, useRef, useState, use } from "react";
 import Link from "next/link";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { ArrowRight, Send, Headphones, User as UserIcon, MessageSquare, ShieldCheck, Timer } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -63,28 +64,57 @@ const STAFF_ROLES = ["support_agent", "admin", "super_admin", "moderator", "fina
 
 export default function TicketDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const { user, isLoading } = useCurrentUser();
+  if (isLoading) return <Skeleton className="mx-auto mt-6 h-28 max-w-3xl rounded-3xl" />;
+  if (!user) return (
+    <div className="mx-auto max-w-3xl space-y-4 p-6 text-text">
+      <p>برای مشاهده تیکت وارد حساب شوید.</p>
+      <Link href="/login?next=/support" className="text-accent underline">ورود به حساب</Link>
+    </div>
+  );
+  return <TicketThread key={JSON.stringify([user.id, id])} id={id} userId={user.id} />;
+}
+
+function TicketThread({ id, userId }: { id: string; userId: string }) {
   const [ticket, setTicket] = useState<TicketDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [unavailable, setUnavailable] = useState(false);
   const [reply, setReply] = useState("");
   const [sending, setSending] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await fetch(`/api/tickets/${id}`, { cache: "no-store" });
+      const res = await fetch(`/api/tickets/${encodeURIComponent(id)}`, {
+        cache: "no-store", signal, headers: { "X-Karixo-Expected-User": userId },
+      });
       const data = await res.json();
-      if (res.ok) setTicket(data.data);
-      else showToast("error", data?.message || "تیکت یافت نشد");
+      if (signal?.aborted) return;
+      if (res.status === 404 || res.status === 403) {
+        setTicket(null);
+        setUnavailable(false);
+      } else if (res.ok && data.success && data.data) {
+        setTicket(data.data);
+        setUnavailable(false);
+      } else {
+        throw new Error("TICKET_UNAVAILABLE");
+      }
     } catch {
-      showToast("error", "خطا در دریافت تیکت");
+      if (!signal?.aborted) {
+        setTicket(null);
+        setUnavailable(true);
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [id]);
+  }, [id, userId]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    // The async fetch updates state only with its result; cleanup cancels stale reads.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load();
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   useEffect(() => {
@@ -93,14 +123,14 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
 
   const send = async () => {
     const content = reply.trim();
-    if (!content || !ticket) return;
+    if (!content || !ticket || sending) return;
     setSending(true);
     playClickTick();
 
     try {
-      const res = await fetch(`/api/tickets/${id}`, {
+      const res = await fetch(`/api/tickets/${encodeURIComponent(id)}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Karixo-Expected-User": userId },
         body: JSON.stringify({ content }),
       });
       const data = await res.json();
@@ -134,7 +164,10 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-bg text-text">
         <MessageSquare size={40} className="text-text-muted" aria-hidden="true" />
-        <p className="text-sm text-text-muted">تیکت مورد نظر یافت نشد</p>
+        <p className="text-sm text-text-muted" role={unavailable ? "alert" : undefined}>
+          {unavailable ? "دریافت تیکت ممکن نبود." : "تیکت مورد نظر یافت نشد"}
+        </p>
+        {unavailable && <Button size="sm" onClick={() => { setLoading(true); void load(); }}>تلاش دوباره</Button>}
         <Link href="/support">
           <Button variant="outline" size="sm">
             بازگشت به پشتیبانی
@@ -280,8 +313,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
         {/* Reply */}
         {isClosed ? (
           <div className="surface-card p-5 text-center text-xs text-text-muted">
-            این تیکت بسته شده است. اگر موضوع جدیدی دارید، تیکت تازه ثبت کنید یا همین‌جا پاسخ بدهید تا
-            دوباره باز شود.
+            این تیکت بسته شده است. برای پیگیری، تیکت تازه‌ای ثبت کنید.
           </div>
         ) : null}
 
@@ -297,6 +329,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
                     void send();
                   }
                 }}
+                maxLength={5000}
                 rows={2}
                 placeholder="پاسخ خود را بنویسید..."
                 className="flex-1 resize-none rounded-2xl border border-border bg-bg px-4 py-3 text-xs text-text outline-none transition-all focus:border-accent sm:text-sm"
@@ -304,6 +337,7 @@ export default function TicketDetailPage({ params }: { params: Promise<{ id: str
               />
               <Button
                 onClick={() => void send()}
+                aria-label="ارسال پاسخ"
                 loading={sending}
                 disabled={!reply.trim()}
                 size="lg"

@@ -345,9 +345,11 @@ async function main() {
     join(process.cwd(), "src/app/api/agent/support/route.ts"),
     "utf8"
   );
+  const scopedCaller = readFileSync(join(process.cwd(), "src/app/api/_lib/chat-access.ts"), "utf8");
   check(
-    "agent/support now uses requireCallerUser (was a public AI billable endpoint)",
-    /requireCallerUser\(req\)/.test(agentSupportRoute) &&
+    "agent/support authenticates via the scoped session guard before calling a provider",
+    /requireChatCaller\(req\);\s*if \(!auth\.ok\) return auth\.res/.test(agentSupportRoute) &&
+      /await requireCallerUser\(req\)/.test(scopedCaller) &&
       !/getCaller\(req\)/.test(agentSupportRoute)
   );
 
