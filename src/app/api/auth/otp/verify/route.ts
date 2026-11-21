@@ -4,6 +4,7 @@ import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
 import { db } from "@/db";
 import { users } from "@/db/schema";
+import { recordPilotOtpProof } from "@/services/identity/otp-proof";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
 import { logActivity } from "../../../_lib/activity";
@@ -375,6 +376,7 @@ export async function POST(req: NextRequest) {
       ip,
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
+    await recordPilotOtpProof({ userId: user.id, role: user.role, phone: cleanedPhone, token });
 
     await db
       .update(users)

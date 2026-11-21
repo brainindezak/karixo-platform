@@ -67,13 +67,14 @@ export function scrubValue(value: unknown): unknown {
   return value;
 }
 
-const KIV_API_PATH = /(?:^|\/)api\/specialists\/me\/identity-cases(?:\/|$)/i;
+const KIV_API_PATH = /(?:^|\/)(?:api\/specialists\/me\/identity-cases|api\/identity|identity-verification)(?:[\/#?]|$)/i;
 
 function isKivApiPath(value: unknown): boolean {
   if (typeof value !== "string") return false;
   if (KIV_API_PATH.test(value)) return true;
   try {
-    return KIV_API_PATH.test(new URL(value, "https://karixo.invalid").pathname);
+    const path = new URL(value, "https://karixo.invalid").pathname;
+    return KIV_API_PATH.test(path);
   } catch {
     return false;
   }

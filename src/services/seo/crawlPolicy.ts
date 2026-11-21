@@ -1,7 +1,7 @@
 /** These paths get an HTTP directive even when the response is a redirect,
  * file, or API error. This is not authorization. Keep exact segment matching. */
 export const privateCrawlPrefixes = [
-  "api", "admin", "client", "specialist", "chat", "finance", "moderator", "super-admin",
+  "api", "identity-verification", "admin", "client", "specialist", "chat", "finance", "moderator", "super-admin",
   "support", "notifications", "profile", "requests", "payment-gateway",
 ] as const;
 

@@ -76,6 +76,11 @@ jobs:
         run: |
           B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
           LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-local-acceptance.sh "$B/bin" disposable
+      - name: Identity pilot migration, access and contract tests
+        shell: bash
+        run: |
+          B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
+          LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-local-identity.sh "$B/bin"
       - name: Candidate schema, access and regression suite
         shell: bash
         run: |

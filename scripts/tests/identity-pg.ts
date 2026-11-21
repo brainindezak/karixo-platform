@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import { test } from "node:test";
+import { IDENTITY_POLICY, type IdentityClaim } from "@/core/identity/domain";
+import { syntheticApiIr } from "@/services/identity/apiir";
+import { IdentityPilot, PilotError } from "@/services/identity/pilot";
+import { identityFingerprint, recordPilotOtpProof } from "@/services/identity/otp-proof";
+import { hashToken, SESSION_COOKIE } from "@/app/api/_lib/session-manager";
+import { NextRequest } from "next/server";
+import { recordStepUp } from "@/services/auth/step-up-service";
+
+const socket = process.env.IDENTITY_FIXTURE_SOCKET;
+if (!socket || !/^\/tmp\/karixo-identity-fixture\.[a-z0-9]+\/sock$/i.test(socket) ||
+  process.env.DATABASE_URL !== `postgresql://identity_test@localhost/postgres?host=${socket}` || process.env.NODE_ENV !== "test") throw new Error("ISOLATED_IDENTITY_FIXTURE_REQUIRED");
+const pool = new Pool({ host: socket, user: "identity_test", database: "postgres", max: 6 });
+const claim: IdentityClaim = { nationalCode: "0012345679", birthDate: "1370/1/1", firstName: "علی", lastName: "نوری", fatherName: "حسن" };
+const key = Buffer.alloc(32, 9);
+const actors = ["race", "change-phone", "change-national", "legacy-phone", "staff", "no-proof", "deleted", "synthetic-positive"].map((id, i) => {
+  const token = `fixture-session-token-${id}-${randomUUID()}`;
+  return { id, token, tokenHash: hashToken(token), phone: `0900000060${i}` };
+});
+const [race, changePhone, changeNational, legacyPhone, staff, noProof, deleted, syntheticPositive] = actors;
+const up = readFileSync("drizzle/pending/0053_identity_pilot.sql", "utf8");
+const down = readFileSync("drizzle/pending/0053_identity_pilot.down.sql", "utf8");
+const count = async (sql: string, params: string[] = []) => Number((await pool.query(sql, params)).rows[0].n);
+const seed = async (actor: typeof race, national: string) => pool.query(`INSERT INTO identity_profiles(user_id,version,state,national_fingerprint,phone_fingerprint,claim_fingerprint,policy_version,verified_at,expires_at)
+  VALUES($1,1,'VERIFIED',$2,$3,$4,$5,now(),now()+interval '1 day')`, [actor.id, identityFingerprint(key, "national", national),
+  identityFingerprint(key, "phone", actor.phone), identityFingerprint(key, "claim", "fixture-only"), IDENTITY_POLICY]);
+
+test("Identity pilot on real isolated PostgreSQL after standard app migrations", async (t) => {
+  let started!: () => void, release!: () => void, dispatched = 0;
+  const inFlight = new Promise<void>((resolve) => { started = resolve; });
+  const response = new Promise<void>((resolve) => { release = resolve; });
+  const provider = syntheticApiIr(async () => { dispatched++; started(); await response; return Response.json({ success: true, data: false }); });
+  const pilot = new IdentityPilot(pool, key, provider);
+  try {
+    for (const actor of actors) {
+      await pool.query("INSERT INTO users(id,phone,role,is_verified,phone_verified_at) VALUES($1,$2,$3,true,now())", [actor.id, actor.phone, actor === staff ? "admin" : "client"]);
+      await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$1,$2,now()+interval '1 day')", [actor.id, actor.tokenHash]);
+    }
+    const baseline = (await pool.query("SELECT id,phone,role,phone_verified_at FROM users ORDER BY id")).rows;
+    await t.test("0053 is additive; existing users/OTP and sessions are not rewritten", async () => {
+      await pool.query(up);
+      assert.deepEqual((await pool.query("SELECT id,phone,role,phone_verified_at FROM users ORDER BY id")).rows, baseline);
+      assert.equal(await count("SELECT count(*) n FROM identity_profiles"), 0);
+      assert.equal(await count("SELECT count(*) n FROM sessions"), actors.length);
+    });
+    Object.assign(process.env, { CONTEXT: "deploy-preview", KARIXO_IDENTITY_PILOT: "isolated-staging", IDENTITY_STAGING_USER_IDS: actors.map((a) => a.id).join(","), IDENTITY_HMAC_KEY: key.toString("hex") });
+    for (const actor of actors.filter((a) => a !== noProof)) await recordPilotOtpProof({ userId: actor.id, token: actor.token, phone: actor.phone, role: actor === staff ? "admin" : "client" });
+    await t.test("Staff session is refused and legacy OTP timestamp without scoped proof is insufficient", async () => {
+      await assert.rejects(() => pilot.status(staff), (e) => e instanceof PilotError && e.code === "ACCOUNT_REQUIRED");
+      await assert.rejects(() => pilot.verify(noProof, claim, randomUUID()), (e) => e instanceof PilotError && e.code === "FRESH_OTP_REQUIRED");
+      assert.equal((await pilot.status(race)).freshOtp, true);
+    });
+    await t.test("Concurrent different keys and same-key replay issue at most one request; status resumes on a new service instance", async () => {
+      const idem = randomUUID();
+      const current = pilot.verify(race, claim, idem);
+      try {
+        await Promise.race([inFlight, current.then(() => { throw new Error("No provider dispatch"); })]);
+        assert.equal((await new IdentityPilot(pool, key, provider).status(race)).status, "PENDING");
+        const also = await Promise.all([pilot.verify(race, claim, idem), pilot.verify(race, claim, randomUUID())]);
+        assert.deepEqual(also, ["PENDING", "PENDING"]);
+      } finally { release(); }
+      assert.equal(await current, "MISMATCH");
+      assert.equal(await pilot.verify(race, claim, idem), "MISMATCH");
+      assert.equal(dispatched, 1);
+      const resumed = await new IdentityPilot(pool, key, provider).status(race);
+      assert.equal(resumed.level, 0);
+      assert.equal(resumed.status, "MISMATCH");
+      assert.deepEqual(resumed.steps.map((step) => step.step).sort(), ["otp", "shahkar"]);
+      assert.equal(await count("SELECT count(*) n FROM identity_provider_requests"), 1);
+      assert.equal(await count("SELECT count(*) n FROM identity_provider_results"), 1);
+      await assert.rejects(() => pilot.verify(race, { ...claim, fatherName: "حمید" }, idem), (e) => e instanceof PilotError && e.code === "REQUEST_KEY_REUSED");
+    });
+    await t.test("A positive synthetic result cannot write a Verified profile", async () => {
+      const mock = syntheticApiIr(async () => Response.json({ success: true, data: true }));
+      const p = new IdentityPilot(pool, key, mock);
+      assert.equal(await p.verify(syntheticPositive, claim, randomUUID()), "INCOMPLETE");
+      assert.equal((await p.status(syntheticPositive)).level, 0);
+    });
+    await t.test("Verified national fingerprint has a database unique constraint", async () => {
+      // Direct SQL sets up state-transition fixtures; this is not an adapter or application grant.
+      await seed(changePhone, "fixture-A");
+      await assert.rejects(() => seed(changeNational, "fixture-A"), { code: "23505" });
+      await seed(changeNational, "fixture-B");
+      await seed(legacyPhone, "fixture-C");
+      await seed(deleted, "fixture-D");
+    });
+    for (const [actor, kind] of [[changePhone, "PHONE"], [changeNational, "NATIONAL_CODE"]] as const) {
+      await t.test(`Formal ${kind} request invalidates the pilot level without mutating account fields`, async () => {
+        await pilot.requestChange(actor, kind);
+        assert.equal((await pilot.status(actor)).status, "MANUAL_REVIEW");
+        assert.equal((await pilot.status(actor)).level, 0);
+        assert.equal((await pool.query("SELECT phone FROM users WHERE id=$1", [actor.id])).rows[0].phone, actor.phone);
+        assert.equal((await pool.query("SELECT state,version FROM identity_profiles WHERE user_id=$1", [actor.id])).rows[0].version, 2);
+        await assert.rejects(() => pilot.verify(actor, claim, randomUUID()), (e) => e instanceof PilotError && e.code === "CHANGE_REVIEW");
+      });
+    }
+    await t.test("Out-of-band phone change then reversal cannot restore old proof", async () => {
+      await pool.query("UPDATE users SET phone=$2 WHERE id=$1", [legacyPhone.id, "09000000799"]);
+      await pool.query("UPDATE users SET phone=$2 WHERE id=$1", [legacyPhone.id, legacyPhone.phone]);
+      const after = await pilot.status(legacyPhone);
+      assert.equal(after.level, 0);
+      assert.equal(after.freshOtp, false);
+    });
+    await t.test("Direct HTTP handlers deny strangers, CSRF, field/level injection, and unapproved provider calls", async () => {
+      const handler = await import("@/app/api/identity/me/route");
+      const url = "https://example.invalid/api/identity/me";
+      const cookie = `${SESSION_COOKIE}=${race.token}`;
+      const send = (body: object, origin = "https://example.invalid") => handler.POST(new NextRequest(url, { method: "POST", headers: { cookie, origin, "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+      assert.equal((await handler.GET(new NextRequest(url))).status, 404);
+      const status = await handler.GET(new NextRequest(url, { headers: { cookie } }));
+      assert.equal(status.headers.get("cache-control"), "private, no-store");
+      assert.equal((await status.json()).canVerify, false);
+      assert.equal((await send({ action: "change", kind: "NATIONAL_CODE" }, "https://another.invalid")).status, 403);
+      assert.equal((await send({ action: "change", kind: "NATIONAL_CODE", level: 3 })).status, 400);
+      const attempt = await send({ action: "verify", idempotencyKey: randomUUID(), consent: "identity-basic-purpose-v1", ...claim });
+      assert.equal(attempt.status, 503);
+      assert.equal((await attempt.json()).error, "PROVIDER_UNAVAILABLE");
+    });
+    await t.test("Reviewer queue requires staff permission, pilot enrollment and step-up; safe results are audited", async () => {
+      const handler = await import("@/app/api/identity/admin/route");
+      const call = (actor: typeof race, suffix = "") => handler.GET(new NextRequest(`https://example.invalid/api/identity/admin${suffix}`, { headers: { cookie: `${SESSION_COOKIE}=${actor.token}` } }));
+      Object.assign(process.env, { IDENTITY_STAGING_REVIEWER_IDS: `${staff.id},${race.id}` });
+      assert.equal((await call(race)).status, 403);
+      assert.equal((await (await call(staff)).json()).error, "STEP_UP_REQUIRED");
+      await recordStepUp({ userId: staff.id, method: "totp" });
+      const response = await call(staff, "?status=MISMATCH");
+      assert.equal(response.status, 200);
+      const { cases } = await response.json();
+      assert.equal(cases.length, 1);
+      assert.equal(cases[0].user_id, undefined);
+      assert.equal(cases[0].claim_fingerprint, undefined);
+      const detail = await call(staff, `?case=${cases[0].id}`);
+      assert.equal(detail.status, 200);
+      assert.equal((await detail.json()).steps.length, 2);
+      assert.equal(await count("SELECT count(*) n FROM identity_staff_access_logs"), 2);
+    });
+    await t.test("Existing soft delete erases pilot proof/cases by cascade; down preserves app rows", async () => {
+      await pool.query("UPDATE users SET deleted_at=now() WHERE id=$1", [deleted.id]);
+      assert.equal(await count("SELECT count(*) n FROM identity_profiles WHERE user_id=$1", [deleted.id]), 0);
+      assert.equal(await count("SELECT count(*) n FROM identity_otp_session_proofs WHERE session_id=$1", [deleted.id]), 0);
+      const beforeDown = (await pool.query("SELECT id,phone,role,deleted_at FROM users ORDER BY id")).rows;
+      await pool.query(down);
+      assert.deepEqual((await pool.query("SELECT id,phone,role,deleted_at FROM users ORDER BY id")).rows, beforeDown);
+      assert.equal((await pool.query("SELECT to_regclass('identity_profiles') a")).rows[0].a, null);
+      assert.equal(await count("SELECT count(*) n FROM sessions"), actors.length);
+    });
+  } finally {
+    await pool.end();
+    const db = await import("@/db");
+    await db.pool.end();
+  }
+});
