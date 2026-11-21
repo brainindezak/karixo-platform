@@ -1,11 +1,13 @@
 # Karixo Identity & Trust — معماری و بررسی پیش از تغییر
 
+بخش‌های خط پایه و دور دوم تاریخی‌اند. در [ممیزی فعلی](GERDOO-REPOSITORY-AUDIT-FA.md)، فقط نقش جاری متخصص وارد KYC می‌شود و پروفایل مشترک دیگر کد ملی را نمی‌خواند یا ذخیره نمی‌کند. OTP عادی و سفارش مشتری مستقل‌اند. Basic زنده فقط از Worker فاکتور می‌گذرد.
+
 ## خط پایه (ثبت‌شده پیش از پیاده‌سازی)
 
 | بخش | وضعیت موجود و شکاف |
 |---|---|
 | ثبت‌نام، ورود و OTP | `src/app/api/auth/otp/{request,verify}` ورود و ثبت‌نام عمومی، محدودیت ارسال و تلاش و `users.phoneVerifiedAt` را دارد. OTP اثبات دسترسی همان لحظه به شماره است؛ نه مالکیت قانونی یا شاهکار. نشست و ورود staff جدا هستند. |
-| جدول و مدل | `users`، `client_profiles`، `specialist_profiles`، `verification_documents`، `specialist_service_qualifications`، `verification_events` و کارت/تسویه موجودند. مسیر legacy پروفایل مشتری هنوز فیلد اعلامی `nationalCode` دارد؛ این داده نباید مدرک هویتی تلقی یا به پروندهٔ جدید وارد شود. |
+| جدول و مدل | `users`، `client_profiles`، `specialist_profiles`، `verification_documents`، `specialist_service_qualifications`، `verification_events` و کارت/تسویه موجودند. در خط پایه، مسیر legacy پروفایل مشتری فیلد اعلامی `nationalCode` داشت؛ این داده نباید مدرک هویتی تلقی یا به پروندهٔ جدید وارد شود. |
 | ریسک و مجوز | `service-risk.ts` و `service-requirements.ts` مرجع LOW/MEDIUM/HIGH/CRITICAL و مجوز خدمت‌اند. `verificationPolicy.ts` و `requireCapability` قواعد موجود را سمت سرور اعمال می‌کنند. تأیید مدرک legacy و وضعیت `verification_level` به معنی تأیید API.ir نیستند. |
 | کنترل staff | `requireStaffAccess`، `admin.specialists.verify`، بررسی مجوز تخصص و ورود/Step-up سازمانی موجودند. بازبینی قدیمی مدارک را به ماشین حالت جدید نگاشت خودکار نمی‌کنیم. |
 | فایل، رضایت و بیومتریک | `stored_files` و کنترل دسترسی `api/_lib/files.ts` برای اسناد خصوصی وجود دارند. `core/kiv` و migration معلق 0050 مرز DB خصوصی، رضایت، nonce، artifact/outbox و ضوابط نگهداری KIV را دارند. KIV جایگزین API.ir نیست و مسیر capture بدون پیش‌نیازهای خود فعال نمی‌شود. |

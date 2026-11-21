@@ -42,8 +42,8 @@
 
 | عملیات | فراخوان واقعی در مخزن | وضعیت محلی |
 |---|---|---|
-| Shahkar | `IdentityPilot.verify` و `IdentityChanges` (مرحلهٔ `shahkar`) | Basic و بررسی مجدد اصلاح؛ نتیجهٔ مصنوعی کافی نیست |
-| PersonInfo | همان سرویس‌ها، مرحلهٔ `person` فقط پس از مرحلهٔ قبلی | مجوز Trust و قرارداد کد جنسیت تأیید نشده |
+| Shahkar | `IdentityBilling.workOne` ← `IdentityPilot.verify` (مرحلهٔ `shahkar`) | فقط Worker فاکتور Basic؛ بازاستعلام اصلاح بسته، نتیجهٔ مصنوعی کافی نیست |
+| PersonInfo | همان Worker، مرحلهٔ `person` فقط پس از گام لازمِ قبلی | مجوز Trust و قرارداد کد جنسیت تأیید نشده |
 | ShahkarLite | فقط `syntheticApiIrUnconnectedContracts` | بدون فراخوان محصول؛ fallback نیست |
 | ShahkarPro | فقط `syntheticApiIrUnconnectedContracts` | بدون فراخوان محصول؛ fallback نیست |
 | PersonData | فقط `syntheticApiIrUnconnectedContracts` | بدون فراخوان محصول و ذخیرهٔ عکس |
