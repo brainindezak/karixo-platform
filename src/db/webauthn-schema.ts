@@ -58,6 +58,7 @@ export const webauthnChallenges = pgTable(
     challengeHash: varchar("challenge_hash", { length: 64 }).notNull(),
     /** Null for credential-creation (registration), set for login/step-up. */
     userId: text("user_id"),
+    stepUpBinding: varchar("step_up_binding", { length: 64 }),
     purpose: varchar("purpose", { length: 30 }).notNull().default("register"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     consumedAt: timestamp("consumed_at", { withTimezone: true }),

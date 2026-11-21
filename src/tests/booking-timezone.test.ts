@@ -3,8 +3,7 @@
 //   - min-advance is computed in the SPECIALIST's zone, not the server's
 //     (the exact bug P8 fixes: server-UTC interpretation of a wall-clock slot
 //     value was off by the zone offset — for Asia/Tehran by +03:30).
-//   - a naive (server-local) parse would call a past slot "available" — the
-//     engine must not; and a future-in-zone slot must stay available.
+//   - past slots and invalid IANA zones fail closed, independent of server TZ.
 //   - calendar day-of-week is timezone-invariant and must not depend on the
 //     server's local date (UTC-parse regression guard).
 //   - calendar arithmetic across month boundaries.
@@ -13,6 +12,8 @@
 
 import { generateAvailableSlots, type BookingSettings } from "@/core/booking/availabilityEngine";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+
+const fixedNow = new Date("2026-07-15T12:15:00Z");
 
 let passed = 0;
 let failed = 0;
@@ -52,7 +53,7 @@ async function main() {
   console.log("\n🕐 Karixo Booking Timezone Tests (P8)");
   console.log("==================================================");
 
-  const now = new Date();
+  const now = fixedNow;
 
   // ── 1. minAdvanceHours evaluated in the specialist's zone ───────────────
   // Same wall-clock slot, two zones with a 1.5h offset (Berlin +02:00 summer,
@@ -60,10 +61,7 @@ async function main() {
   // instant there). With target = +6h and minAdvance = 4.6:
   //   Berlin instant ≥ 5.0h away → accepted (zoned math matters!)
   //   Tehran instant ≤ 4.5h away → rejected
-  const base = new Date(now.getTime());
-  base.setSeconds(0, 0);
-  base.setMinutes(0, 0);
-  const target = new Date(base.getTime() + 6 * 3600_000); // top of the hour, +6h
+  const target = new Date("2026-07-15T18:00:00Z");
   const dateStr = formatInTimeZone(target, "Europe/Berlin", "yyyy-MM-dd");
   const startTime = formatInTimeZone(target, "Europe/Berlin", "HH:00");
 
@@ -119,11 +117,7 @@ async function main() {
     zonedSlot
   );
 
-  // Contrast: an INVALID zone falls back to naive server-UTC interpretation,
-  // which (server UTC +03:30 ahead of Tehran) sees the same wall time as a
-  // future instant → available. This documents the pre-P8 behavior and proves
-  // the zoned path above is the one doing the work.
-  const naiveSlots = generateAvailableSlots({
+  const invalidZoneSlots = generateAvailableSlots({
     settings: baseSettings({ timezone: "Invalid/Zone", minAdvanceHours: 1 }),
     rules: [],
     exceptions: [],
@@ -131,14 +125,10 @@ async function main() {
     fromDate: tehranDate,
     toDate: tehranDate,
   });
-  const naiveSlot = slotOn(naiveSlots, tehranDate, tehranStart);
-  const naiveInstant = new Date(`${tehranDate}T${tehranStart}:00`).getTime();
-  const naiveDiffHours = (naiveInstant - now.getTime()) / 3600_000;
-  check(
-    "naive fallback differs from zoned (documents the fixed bug)",
-    !!naiveSlot && naiveSlot.isAvailable && naiveDiffHours > 1,
-    { naiveDiffHours, slot: naiveSlot }
-  );
+  const invalidPast = slotOn(invalidZoneSlots, tehranDate, tehranStart);
+  const invalidFuture = slotOn(invalidZoneSlots, tehranDate, "23:00");
+  check("invalid IANA zone cannot make a past slot available", invalidPast?.isAvailable === false, invalidPast);
+  check("invalid IANA zone cannot make an otherwise future slot available", invalidFuture?.isAvailable === false, invalidFuture);
 
   // ── 3. Day-of-week: timezone-invariant, UTC-parsed (no server-local drift) ──
   // 2027-01-01 is a Friday, 2027-01-02 a Saturday (asserted via Date.UTC, so
@@ -229,10 +219,14 @@ async function main() {
   );
 
   console.log(`\nBooking timezone suite: ${passed} passed, ${failed} failed`);
-  process.exit(failed > 0 ? 1 : 0);
+  process.exitCode = failed > 0 ? 1 : 0;
 }
 
+const originalDateNow = Date.now;
+Date.now = () => fixedNow.getTime();
 main().catch((err) => {
   console.error("❌ booking timezone suite crashed:", err);
-  process.exit(1);
+  process.exitCode = 1;
+}).finally(() => {
+  Date.now = originalDateNow;
 });

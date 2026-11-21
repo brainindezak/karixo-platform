@@ -51,7 +51,9 @@ function main() {
   check("Sentry server and client drop KIV API events before export", (() => {
     const server = readFileSync(join(root, "sentry.server.config.ts"), "utf8");
     const client = readFileSync(join(root, "sentry.client.config.ts"), "utf8");
-    return server.includes("shouldDropKivEvent(event) ? null") && client.includes("shouldDropKivEvent(event) ? null");
+    const scrub = readFileSync(join(root, "src/core/observability/scrub.ts"), "utf8");
+    return server.includes("beforeSend: minimalSentryEvent") && client.includes("beforeSend: minimalSentryEvent") &&
+      scrub.includes("if (shouldDropKivEvent(event)) return null");
   })());
   check("multipart input cannot choose a storage path or add arbitrary metadata", routes.includes("parseKivMultipart(req)") && !routes.includes("req.formData()") && core.includes("OBJECT_KEY = /^[0-9a-f]"));
 

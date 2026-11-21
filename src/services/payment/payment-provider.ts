@@ -10,7 +10,7 @@
 //   - provider transaction id propagation
 //   - normalized errors (business code never sees raw gateway exceptions)
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isProductionRuntime } from "@/core/dev/devMode";
 
 export type PaymentErrorCode =
@@ -219,15 +219,15 @@ export class MockPaymentProvider implements PaymentProvider {
     };
   }
 
-  async refundPayment(_input: RefundPaymentInput): Promise<RefundPaymentResult> {
+  async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentResult> {
     if (!allowMockPaymentProvider()) {
-      return {
-        success: false,
-        message: "در محیط تولید درگاه آزمایشی مجاز نیست",
-        errorCode: "refund_failed",
-      };
+      return { success: false, message: "در محیط تولید درگاه آزمایشی مجاز نیست", errorCode: "refund_failed" };
     }
-    return { success: true, message: "بازگشت وجه انجام شد", errorCode: "none" };
+    if (!input.idempotencyKey || !input.gatewayRef || !Number.isSafeInteger(input.amount) || input.amount <= 0) {
+      return { success: false, message: "اطلاعات استرداد آزمایشی نامعتبر است", errorCode: "invalid_request" };
+    }
+    const synthetic = createHash("sha256").update(JSON.stringify([input.idempotencyKey, input.gatewayRef, input.amount])).digest("hex");
+    return { success: true, message: "استرداد آزمایشی ثبت شد", providerReference: `mock-refund-${synthetic}`, errorCode: "none" };
   }
 
   async parseCallback(payload: GatewayCallbackPayload): Promise<CallbackParsedResult> {

@@ -1,37 +1,11 @@
-# CI pipeline (activation required)
+# CI template — owner activation required
 
-`github-actions-ci.yml` is the project's GitHub Actions pipeline. It lives here
-instead of `.github/workflows/` because the automation account that produced
-this branch does not hold the GitHub `workflows` permission, so any push that
-touched `.github/workflows/` was rejected outright:
+`github-actions-ci.yml` remains a reviewable **inactive** template (not in `.github/workflows/`). The integration that previously prepared this repository did not have permission to create workflows. A repository owner must review the template, activate it and subscribe branch protection to the required checks. It does not deploy or promote any migration.
 
-```
-refusing to allow a GitHub App to create or update workflow
-`.github/workflows/ci.yml` without `workflows` permission
-```
+- **Quality:** typecheck, ESLint, focused offline/script tests, then a production-mode build with an unreachable private Unix socket.
+- **PostgreSQL active:** current migration journal and local seed, without pending DDL or mirror repair. This is the release-facing schema check. Known index/RBAC drift remains red until owners approve the changes; do not change a required active check to candidate.
+- **PostgreSQL candidate:** same starting state in a disposable clone, plus the schema-health candidate (tested twice) and RBAC mirror sync. This validates proposals, not the deployed schema. Financial candidates are not installed in this mode.
+- **PostgreSQL disposable/recovery:** guarded disposable tests, and the synthetic WAL/object recovery drill, respectively.
+- **Browser:** built loopback-only application, mock providers, disposable database and real Chromium. No deployed or persistent test identities.
 
-Keeping the file here means the pipeline definition ships with the branch and is
-reviewable in the PR; it simply is not live until a human enables it.
-
-## Activate
-
-```bash
-mkdir -p .github/workflows
-git mv ci/github-actions-ci.yml .github/workflows/ci.yml
-git commit -m "ci: activate the GitHub Actions pipeline"
-git push
-```
-
-## What it runs
-
-Two jobs on push and pull request:
-
-- **quality** — `npm run typecheck`, `npm run lint`, `npm run build`
-- **test** — boots a `postgres:16` service, applies migrations, runs `npm test`
-  (10 suites, including the API authorization regressions)
-
-Note that `lint` is a real gate: the jsx-a11y rules are set to `error`, so an
-accessibility regression fails the build rather than printing a warning.
-
-This pipeline has never executed on GitHub. Every check in it was instead run
-locally against a live Postgres instance and a production build, all green.
+See [the local acceptance runbook](../docs/local-acceptance-fa.md) for reproduction, current observed results and separately blocked staging checks. Template activation and a successful run in GitHub remain unverified.

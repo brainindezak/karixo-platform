@@ -80,7 +80,7 @@ function GatewayStatusPage() {
         <div className="mt-6 rounded-2xl border border-zinc-800 bg-zinc-950 p-4 text-center">
           <div className="text-xs text-zinc-400">مبلغ ثبت‌شده در سامانه</div>
           <div className="mt-1 text-xl font-black text-emerald-300">{formatToman(Number(params.get("amount") || 0))}</div>
-          <div className="mt-2 break-all text-[10px] text-zinc-500" dir="ltr">شناسه: {txn || "—"}</div>
+          <div className="mt-2 break-all text-[10px] text-zinc-400" dir="ltr">شناسه: {txn || "—"}</div>
         </div>
 
         {!success && (

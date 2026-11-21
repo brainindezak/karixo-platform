@@ -1,3 +1,4 @@
+import { siteOrigin as baseUrl } from "@/services/seo/site";
 // ─── KARIXO SEO INDEXABILITY & DISCOVERY SUITE ──────────────────────────────
 // Locks in the marketplace-driven SEO contract so it cannot silently regress:
 //
@@ -32,16 +33,16 @@ import {
 } from "@/services/seo/serviceSeo";
 import {
   isSpecialistIndexable,
-  getRealReviewStats,
   type SpecialistSearchRow,
 } from "@/services/search/specialistSearch";
 import { specialistLd, serviceLd, breadcrumbLd } from "@/services/seo/jsonLd";
 import { serviceTitle, serviceLocationTitle, serviceFaq } from "@/services/seo/seoCopy";
 import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
+import { PROVINCE_BY_SLUG } from "@/db/geography";
 import { db } from "@/db";
-import { specialistServices, specialistProfiles, users } from "@/db/schema";
+import { specialistServices, specialistProfiles, users, provinces, services } from "@/db/schema";
 import { identityApprovedFilter } from "@/db/identity-status";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, inArray, sql } from "drizzle-orm";
 
 let passed = 0;
 let failed = 0;
@@ -57,7 +58,7 @@ function check(name: string, ok: boolean, extra?: unknown) {
 }
 
 const hasDb = Boolean(process.env.DATABASE_URL);
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
+
 
 function makeSpecialist(overrides: Partial<SpecialistSearchRow> = {}): SpecialistSearchRow {
   return {
@@ -111,7 +112,6 @@ async function main() {
     specialty: sampleSpecialty,
     url: serviceUrl(anySlug),
     description: "desc",
-    providerCount: 3,
   }) as Record<string, unknown>;
   check("serviceLd emits Service without price/rating", svcLd["@type"] === "Service" && !("offers" in svcLd) && !("aggregateRating" in svcLd));
 
@@ -188,34 +188,41 @@ async function main() {
       const supplyRows = await db
         .select({
           serviceId: specialistServices.serviceId,
-          provinceId: specialistProfiles.provinceId,
+          provinceSlug: provinces.slug,
           n: sql<number>`count(distinct ${specialistProfiles.id})`.mapWith(Number),
         })
         .from(specialistServices)
+        .innerJoin(services, eq(services.id, specialistServices.serviceId))
         .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
         .innerJoin(users, eq(users.id, specialistProfiles.userId))
+        .innerJoin(provinces, and(eq(provinces.id, specialistProfiles.provinceId), eq(provinces.isActive, true)))
         .where(
           and(
             eq(specialistServices.isActive, true),
+            eq(services.isActive, true),
             identityApprovedFilter(),
             eq(specialistProfiles.isAvailable, true),
             eq(users.isActive, true),
+            eq(users.role, "specialist"),
+            isNull(users.suspendedAt),
+            isNull(users.deletedAt),
+            inArray(provinces.slug, [...PROVINCE_BY_SLUG.keys()]),
             sql`${specialistProfiles.id} not like 'spc_%_dev'`
           )
         )
-        .groupBy(specialistServices.serviceId, specialistProfiles.provinceId)
+        .groupBy(specialistServices.serviceId, provinces.slug)
         .orderBy(sql`count(distinct ${specialistProfiles.id}) desc`)
         .limit(1);
 
       if (supplyRows.length > 0) {
         const svcId = supplyRows[0].serviceId; // svc_<x>
         const supplySlug = svcId.replace(/^svc_/, "").replace(/_/g, "-");
-        const provinceSlug = supplyRows[0].provinceId ?? "tehran";
+        const provinceSlug = supplyRows[0].provinceSlug ?? "tehran";
 
         const data = await getServiceSeoData(supplySlug);
         check("service with supply resolves", Boolean(data), supplySlug);
         check("service with supply is indexable", Boolean(data?.indexable), supplySlug);
-        check("indexable service has server-rendered specialists", (data?.specialists.length ?? 0) > 0);
+        check("indexable service has aggregate eligible supply", (data?.supplyCount ?? 0) > 0);
 
         const locData = await getServiceLocationSeoData(supplySlug, provinceSlug);
         check("service×province with supply resolves", Boolean(locData), `${supplySlug}/${provinceSlug}`);
@@ -239,6 +246,7 @@ async function main() {
       const zeroSupply = await db
         .select({ id: specialistServices.serviceId })
         .from(specialistServices)
+        .innerJoin(services, eq(services.id, specialistServices.serviceId))
         .limit(1);
       void zeroSupply;
       // Pick a taxonomy slug guaranteed to have no supply: iterate until found.
@@ -261,14 +269,19 @@ async function main() {
           svcCount: sql<number>`count(distinct ${specialistServices.serviceId})`.mapWith(Number),
         })
         .from(specialistServices)
+        .innerJoin(services, eq(services.id, specialistServices.serviceId))
         .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
         .innerJoin(users, eq(users.id, specialistProfiles.userId))
         .where(
           and(
             eq(specialistServices.isActive, true),
+            eq(services.isActive, true),
             identityApprovedFilter(),
             eq(specialistProfiles.isAvailable, true),
             eq(users.isActive, true),
+            eq(users.role, "specialist"),
+            isNull(users.suspendedAt),
+            isNull(users.deletedAt),
             sql`${specialistProfiles.id} not like 'spc_%_dev'`
           )
         );
@@ -281,8 +294,8 @@ async function main() {
         `matrix=${matrix.length} db=${svcCount}`
       );
       check(
-        "every matrix entry has at least one supplied province",
-        matrix.every((m) => m.provinceSlugs.length >= 0)
+        "each indexable city also belongs to a supplied province",
+        matrix.every((m) => m.cities.every((city) => m.provinceSlugs.includes(city.provinceSlug)))
       );
 
       const slugs = await getIndexableServiceSlugs(10);
@@ -290,20 +303,6 @@ async function main() {
       // The bound is the only invariant that always holds.
       check("getIndexableServiceSlugs returns bounded indexable slugs", slugs.length <= 10);
 
-      // getRealReviewStats reads the TABLE, not the counter.
-      if (supplyRows.length > 0) {
-        const data = await getServiceSeoData(
-          supplyRows[0].serviceId.replace(/^svc_/, "").replace(/_/g, "-")
-        );
-        const anySpecId = data?.specialists[0]?.id;
-        if (anySpecId) {
-          const stats = await getRealReviewStats(anySpecId);
-          check(
-            "getRealReviewStats never invents reviews (count≥0, avg≥0)",
-            stats.count >= 0 && stats.average >= 0
-          );
-        }
-      }
     } catch (err) {
       check("DB-backed SEO gate suite (runtime)", false, String(err));
     }

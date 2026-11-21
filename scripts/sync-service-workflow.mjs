@@ -27,11 +27,17 @@
 //
 // Never prints credentials.
 
-import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { runtimePgConfig } from "./managed-postgres.mjs";
+import { readWorkflowProfiles } from "./workflow-profile-source.mjs";
+
+if (process.argv.length > 2) {
+  console.error("[sync-workflow] standalone arguments are unsupported; use the controlled migrator for managed reconciliation");
+  process.exit(2);
+}
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -50,49 +56,23 @@ if (!existsSync(tsxCli)) {
   process.exit(0);
 }
 
-const probe = spawnSync(
-  "node",
-  [
-    // No --env-file: migrate.mjs runs this at deploy time (Netlify) where
-    // .env.local does not exist. The derivation is pure — it reads no env.
-    tsxCli,
-    "-e",
-    `import { SERVICE_WORKFLOW_PROFILES } from './src/db/service-workflow.ts';
-     console.log(JSON.stringify(SERVICE_WORKFLOW_PROFILES.map((p) => ({
-       slug: p.slug,
-       serviceCategory: p.defaultServiceCategory,
-       bookingMode: p.defaultBookingMode,
-       bookingType: p.defaultBookingType,
-       allowedBookingModes: p.allowedBookingModes,
-       supportsDeposit: p.supportsDeposit,
-     }))));`,
-  ],
-  { cwd: root, encoding: "utf8" }
-);
-if (probe.status !== 0) {
-  console.error("[sync-workflow] failed to load the derivation from src/db/service-workflow.ts:");
-  console.error(probe.stderr || probe.stdout);
-  process.exit(1);
-}
-
 let profiles;
 try {
-  profiles = JSON.parse(probe.stdout.trim().split("\n").pop());
-} catch (err) {
-  console.error("[sync-workflow] could not parse the derivation output:", err?.message || err);
-  process.exit(1);
-}
-if (!Array.isArray(profiles) || profiles.length === 0) {
-  console.error("[sync-workflow] derivation is empty — refusing to sync.");
+  profiles = readWorkflowProfiles(root);
+} catch {
+  console.error("[sync-workflow] cannot load the canonical workflow profiles");
   process.exit(1);
 }
 const bySlug = new Map(profiles.map((p) => [p.slug, p]));
 
 // ── 2. Connect ─────────────────────────────────────────────────────────────
-const client = new pg.Client({
-  connectionString: databaseUrl,
-  ssl: /localhost|127\.0\.0\.1/.test(databaseUrl) ? undefined : { rejectUnauthorized: false },
-});
+let client;
+try {
+  client = new pg.Client(runtimePgConfig(databaseUrl));
+} catch {
+  console.error("[sync-workflow] invalid database connection configuration");
+  process.exit(2);
+}
 
 try {
   await client.connect();
@@ -134,7 +114,6 @@ try {
     const allowed = new Set(profile.allowedBookingModes);
     const modeIsValid = allowed.has(row.booking_mode);
     const nextMode = modeIsValid ? row.booking_mode : profile.bookingMode;
-    const nextType = modeIsValid ? row.booking_type : profile.bookingType;
 
     // booking_type must always agree with booking_mode, even when the mode was
     // a valid specialist choice (legacy rows predate the pairing).

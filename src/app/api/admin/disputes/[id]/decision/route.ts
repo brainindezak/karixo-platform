@@ -1,209 +1,74 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import {
-  disputes,
-  escrows,
-  payments,
-  specialistProfiles,
-  requests,
-} from "@/db/schema";
+import { disputes, escrows, ledgerEntries, payments, refunds, requests, transactions } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../../_lib/step-up";
-import { walletService } from "@/services/wallet/wallet-service";
-import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
-import { writeFinancialAudit } from "@/services/finance/ledger-service";
 import { isUuid } from "@/core/validation/identifiers";
 
-// ─── KARIXO ADMIN DISPUTE DECISION (stability pass) ─────────────────────────
-// POST /api/admin/disputes/[id]/decision  { action: "close" | "release" | "refund", note }
-//
-// Real decisions with real financial effects (all inside ONE transaction):
-//   close   → dispute closed (no money movement; escrow stays disputed)
-//   release → dispute closed + escrow → release_requested (normal finance
-//             flow settles it afterwards)
-//   refund  → dispute closed + escrow → refunded + specialist wallet locked
-//             balance reduced + payment → refunded (money returns to client)
-//
-// Staff-only (disputes.manage).
+const nonFinancialStates = new Set(["created", "waiting_for_offers", "offers_received", "specialist_selected", "waiting_payment", "cancelled"]);
+const closableDisputeStates = new Set(["opened", "under_review", "waiting_evidence", "evidence_requested", "decision_pending"]);
 
-export async function POST(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+/** Administrative closure only. A verdict is not evidence of refund or release. */
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const staff = await requireStaffAccess(req, "disputes.manage");
   if (!staff.ok) return staff.res;
   const stepUp = await requireRecentStepUp(req, staff.ctx.user.id);
   if (!stepUp.ok) return stepUp.res;
-  if (!isUuid(id)) {
-    return NextResponse.json({ error: "NOT_FOUND", message: "اختلاف یافت نشد" }, { status: 404 });
+  if (!isUuid(id)) return NextResponse.json({ error: "NOT_FOUND", message: "اختلاف یافت نشد" }, { status: 404 });
+
+  const body = await req.json().catch(() => null);
+  const action = body?.action;
+  if ((action !== "close" && action !== "release" && action !== "refund") || (body.note != null && typeof body.note !== "string")) {
+    return NextResponse.json({ error: "VALIDATION_ERROR", message: "عملیات یا متن تصمیم نامعتبر است" }, { status: 400 });
   }
+  const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : "";
 
   try {
-    const body = await req.json();
-    const action = String(body.action ?? "");
-    const note = body.note ? String(body.note).trim().slice(0, 500) : null;
-
-    if (!["close", "release", "refund"].includes(action)) {
-      return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "عملیات باید close، release یا refund باشد" },
-        { status: 400 }
-      );
-    }
-
-    const result = await db.transaction(async (tx) => {
-      const [dispute] = await tx
-        .select()
-        .from(disputes)
-        .where(eq(disputes.id, id))
-        .for("update")
-        .limit(1);
-      if (!dispute) return { kind: "not_found" as const };
-      if (dispute.status === "closed") return { kind: "already_closed" as const };
-
-      const now = new Date();
-      const resolution =
-        action === "release" ? "release_payment" : action === "refund" ? "refund_client" : "close";
-
-      await tx
-        .update(disputes)
-        .set({
-          status: "closed",
-          decision: note ?? dispute.decision,
-          resolution,
-          decidedBy: staff.ctx.user.id,
-          decidedAt: now,
-          updatedAt: now,
-        })
-        .where(eq(disputes.id, id));
-
-      // Financial side effects (only for release/refund).
-      if (action === "release" || action === "refund") {
-        const [escrow] = await tx
-          .select()
-          .from(escrows)
-          .where(eq(escrows.requestId, dispute.requestId))
-          .for("update")
-          .limit(1);
-        if (!escrow) return { kind: "escrow_missing" as const };
-
-        if (action === "release") {
-          await tx
-            .update(escrows)
-            .set({ status: "release_requested", releaseRequestedAt: now, updatedAt: now })
-            .where(eq(escrows.id, escrow.id));
-          await tx
-            .update(requests)
-            .set({ status: "waiting_settlement", updatedAt: now })
-            .where(eq(requests.id, dispute.requestId));
-        } else {
-          // refund: remove the locked funds from the specialist wallet.
-          const [profile] = await tx
-            .select({ userId: specialistProfiles.userId })
-            .from(specialistProfiles)
-            .where(eq(specialistProfiles.id, escrow.specialistId))
-            .limit(1);
-          if (!profile) return { kind: "specialist_missing" as const };
-
-          const wallet = await walletService.refund(
-            profile.userId,
-            Number(escrow.settlementAmount),
-            tx as never
-          );
-          if (!wallet) return { kind: "wallet_error" as const };
-
-          await tx
-            .update(escrows)
-            .set({ status: "refunded", updatedAt: now })
-            .where(eq(escrows.id, escrow.id));
-          await tx
-            .update(payments)
-            .set({ status: "refunded", updatedAt: now })
-            .where(eq(payments.requestId, dispute.requestId));
-        }
+    const outcome = await db.transaction(async (tx) => {
+      const [linked] = await tx.select({ requestId: disputes.requestId }).from(disputes).where(eq(disputes.id, id)).limit(1);
+      if (!linked) return { kind: "not_found" as const };
+      // Synchronize with marketplace payment reservation and confirmation.
+      // Only lock the request and dispute here, never escrow/payment rows.
+      const [request] = await tx.select({ status: requests.status }).from(requests)
+        .where(eq(requests.id, linked.requestId)).for("update").limit(1);
+      const [dispute] = await tx.select().from(disputes)
+        .where(and(eq(disputes.id, id), eq(disputes.requestId, linked.requestId))).for("update").limit(1);
+      if (!request || !dispute) return { kind: "not_found" as const };
+      if (!closableDisputeStates.has(dispute.status)) return { kind: "state_conflict" as const };
+      if (action !== "close" || !nonFinancialStates.has(request.status) || dispute.transactionId || dispute.resolution || dispute.decidedBy || dispute.decidedAt) {
+        return { kind: "review_required" as const };
       }
 
-      return {
-        kind: "ok" as const,
-        dispute,
-        resolution,
-        customerId: dispute.filedById,
-        requestId: dispute.requestId,
-      };
+      // A generic close could remove an existing dispute hold even without
+      // updating money tables. Legacy, failed, ambiguous and terminal rows
+      // are all footprints, not evidence that funds are safe to unblock.
+      const { rows: [footprint] } = await tx.execute(sql`
+        SELECT EXISTS (SELECT 1 FROM ${payments} WHERE ${payments.requestId} = ${linked.requestId})
+            OR EXISTS (SELECT 1 FROM ${escrows} WHERE ${escrows.requestId} = ${linked.requestId})
+            OR EXISTS (SELECT 1 FROM ${refunds} WHERE ${refunds.requestId} = ${linked.requestId})
+            OR EXISTS (SELECT 1 FROM ${transactions} WHERE ${transactions.requestId} = ${linked.requestId})
+            OR EXISTS (SELECT 1 FROM ${ledgerEntries} WHERE ${ledgerEntries.requestId} = ${linked.requestId}) AS present
+      `);
+      if (footprint?.present !== false) return { kind: "review_required" as const };
+
+      const now = new Date();
+      await tx.update(disputes).set({ status: "closed", resolution: "close", decision: note || dispute.decision,
+        decidedBy: staff.ctx.user.id, decidedAt: now, updatedAt: now }).where(eq(disputes.id, id));
+      return { kind: "closed" as const, requestId: linked.requestId };
     });
 
-    switch (result.kind) {
-      case "not_found":
-        return NextResponse.json(
-          { error: "NOT_FOUND", message: "اختلاف یافت نشد" },
-          { status: 404 }
-        );
-      case "already_closed":
-        return NextResponse.json(
-          { error: "STATE_CONFLICT", message: "این پرونده قبلاً بسته شده است" },
-          { status: 409 }
-        );
-      case "escrow_missing":
-      case "specialist_missing":
-      case "wallet_error":
-        return NextResponse.json(
-          { error: "ESCROW_ERROR", message: "خطا در اعمال تصمیم مالی" },
-          { status: 500 }
-        );
-      case "ok":
-        await logActivity({
-          userId: staff.ctx.user.id,
-          action: `dispute_${result.resolution}`,
-          entityType: "dispute",
-          entityId: id,
-          metadata: { requestId: result.requestId, resolution: result.resolution },
-        });
+    if (outcome.kind === "not_found") return NextResponse.json({ error: "NOT_FOUND", message: "اختلاف یافت نشد" }, { status: 404 });
+    if (outcome.kind === "state_conflict") return NextResponse.json({ error: "STATE_CONFLICT", message: "وضعیت فعلی اجازهٔ بستن اداری پرونده را نمی‌دهد" }, { status: 409 });
+    if (outcome.kind === "review_required") return NextResponse.json({ error: "DISPUTE_FINANCIAL_REVIEW_REQUIRED",
+      message: "این پرونده باید در فرایند مستقل بررسی مالی تعیین تکلیف شود. هیچ پرداخت، بازپرداخت یا آزادسازی ثبت نشد." }, { status: 409 });
 
-        if (result.resolution !== "close") {
-          await writeFinancialAudit({
-            actorId: staff.ctx.user.id,
-            actorRole: staff.ctx.user.role,
-            action: `dispute_${result.resolution}`,
-            entityType: "dispute",
-            entityId: id,
-            metadata: { requestId: result.requestId, resolution: result.resolution },
-          });
-        }
-
-        // Notify the filer (non-fatal).
-        if (result.resolution !== "close") {
-          await createNotification({
-            userId: result.customerId,
-            type: "system",
-            title:
-              result.resolution === "release_payment"
-                ? "نتیجه اختلاف: ثبت تسویه به نفع متخصص"
-                : "نتیجه اختلاف: بازگشت وجه به شما",
-            body:
-              result.resolution === "release_payment"
-                ? "پس از بررسی، وجه پروژه به متخصص آزاد می‌شود"
-                : "پس از بررسی، وجه پروژه به شما بازگردانده شد",
-            link: `/client/requests/${result.requestId}`,
-          });
-        }
-
-        return NextResponse.json({
-          success: true,
-          message:
-            action === "close"
-              ? "پرونده اختلاف بسته شد"
-              : action === "release"
-              ? "تصمیم ثبت شد: وجه به متخصص آزاد می‌شود"
-              : "تصمیم ثبت شد: وجه به مشتری بازگشت داده شد",
-          data: { id, status: "closed", resolution: result.resolution },
-        });
-    }
+    await logActivity({ userId: staff.ctx.user.id, action: "dispute_close", entityType: "dispute", entityId: id,
+      metadata: { requestId: outcome.requestId, resolution: "close" } });
+    return NextResponse.json({ success: true, message: "پرونده بدون اقدام مالی بسته شد", data: { id, status: "closed", resolution: "close" } });
   } catch {
-    return NextResponse.json(
-      { error: "DECISION_ERROR", message: "خطا در ثبت تصمیم" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "DECISION_ERROR", message: "خطا در ثبت تصمیم" }, { status: 500 });
   }
 }

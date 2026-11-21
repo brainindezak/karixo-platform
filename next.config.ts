@@ -1,4 +1,7 @@
+import { privateCrawlPrefixes, noindexReadPrefixes, privateRobotsHeader } from "./src/services/seo/crawlPolicy";
+import { canonicalOrigin } from "./src/services/seo/site";
 import type { NextConfig } from "next";
+import { getRealtimeEndpoint } from "./src/core/realtime/endpoint";
 import { withSentryConfig } from "@sentry/nextjs/config";
 
 const isProduction = process.env.NODE_ENV === "production";
@@ -28,13 +31,28 @@ const isProduction = process.env.NODE_ENV === "production";
 // https://*.ingest.sentry.io — allowlisted in connect-src only (narrow,
 // same pattern as the Insights allowlist; no unsafe-*, nothing else
 // broadened). The DSN endpoint is scrubbed of PII client-side before send.
+const realtimeCspOrigin = process.env.NEXT_PUBLIC_REALTIME_ENABLED === "true"
+  ? getRealtimeEndpoint(process.env.NEXT_PUBLIC_SUPABASE_URL)?.origin : undefined;
+// Include only the exact origin embedded in the approved browser DSN.
+const sentryOrigin = (() => {
+  try {
+    const dsn = new URL(process.env.NEXT_PUBLIC_SENTRY_DSN ?? "");
+    return dsn.protocol === "https:" && !dsn.port && !dsn.password && /^[a-z0-9.-]+$/i.test(dsn.hostname) && /^\/(?:[a-z0-9_-]+\/)*\d+$/.test(dsn.pathname) ? dsn.origin : null;
+  } catch { return null; }
+})();
+const directStorageOrigin = (() => {
+  try {
+    const uri = new URL((process.env.NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN ?? process.env.NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN) ?? "");
+    return uri.protocol === "https:" && !uri.port && /^[a-z0-9.-]+$/i.test(uri.hostname) && uri.href === `${uri.origin}/` ? uri.origin : null;
+  } catch { return null; }
+})();
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com${isProduction ? "" : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self' https://cloudflareinsights.com https://static.cloudflareinsights.com https://*.ingest.sentry.io",
+  `connect-src 'self' https://cloudflareinsights.com https://static.cloudflareinsights.com${directStorageOrigin ? ` ${directStorageOrigin}` : ""}${sentryOrigin ? ` ${sentryOrigin}` : ""}${realtimeCspOrigin ? ` ${realtimeCspOrigin}` : ""}`,
   "frame-src 'self' https://app.netlify.com",
   "media-src 'self'",
   "object-src 'none'",
@@ -81,8 +99,25 @@ const nextConfig: NextConfig = {
     minimumCacheTTL: 60 * 60 * 24 * 30,
   },
 
+  async rewrites() {
+    return [{ source: "/sitemap-:shard([1-9][0-9]{0,5}).xml", destination: "/sitemaps/:shard.xml" }];
+  },
+
   async headers() {
     return [
+      {
+        // Other hosts (including Arena, Netlify previews and staging) must
+        // never compete with the real canonical host. Crawlers can read this.
+        source: "/:path*",
+        ...(process.env.CONTEXT === "deploy-preview" || process.env.CONTEXT === "branch-deploy" ? {} : {
+          missing: [{ type: "host" as const, value: new URL(canonicalOrigin(process.env.SEO_CANONICAL_ORIGIN)).hostname.replaceAll(".", "\\.") }],
+        }),
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
+      ...[...privateCrawlPrefixes, ...noindexReadPrefixes].map((path) => ({
+        source: `/${path}/:rest*`,
+        headers: [privateRobotsHeader],
+      })),
       {
         source: "/(.*)",
         headers: securityHeaders,

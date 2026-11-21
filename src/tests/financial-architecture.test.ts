@@ -319,13 +319,20 @@ const tests: TestCase[] = [
         "src/app/api/finance/escrows/[id]/process/route.ts",
         "src/app/api/finance/withdrawals/[id]/process/route.ts",
         "src/app/api/specialists/me/withdrawals/route.ts",
-        "src/app/api/admin/disputes/[id]/decision/route.ts",
         "src/app/api/admin/finance/adjustments/route.ts",
         "src/app/api/admin/finance/fee-policies/route.ts",
       ];
       return files.every((f) =>
         readFileSync(join(process.cwd(), f), "utf8").includes("writeFinancialAudit")
       );
+    },
+  },
+  {
+    name: "Dispute decisions only record administrative closure; they cannot move money",
+    test: () => {
+      const src = readFileSync(join(process.cwd(), "src/app/api/admin/disputes/[id]/decision/route.ts"), "utf8");
+      return src.includes("DISPUTE_FINANCIAL_REVIEW_REQUIRED") && src.includes('action: "dispute_close"') &&
+        !/walletService|paymentGatewayService|postLedgerEntry|\.update\((payments|escrows|refunds)\)/.test(src);
     },
   },
   {

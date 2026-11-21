@@ -455,6 +455,15 @@ async function main() {
           "assignee" in (queueRow ?? {})
       );
 
+      const publicStaffDetail = await customerDetail(fakeReq(agentSession.token), {
+        params: Promise.resolve({ id: String(ticketId) }),
+      });
+      check("staff cannot bypass the guarded desk through customer ticket detail", publicStaffDetail.status === 403);
+      const publicStaffReply = await customerReply(fakeReq(agentSession.token, { content: "wrong surface" }), {
+        params: Promise.resolve({ id: String(ticketId) }),
+      });
+      check("staff cannot reply to another user's ticket through the customer route", publicStaffReply.status === 403);
+
       // 5) A customer cannot enter the staff surface.
       const forbiddenRes = await staffQueue(fakeReq(outsiderSession.token, {}, { q: String(STAMP) }));
       check("a customer is refused by the staff queue (403)", forbiddenRes.status === 403);

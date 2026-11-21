@@ -18,7 +18,7 @@ function syncOnlyResponse(): NextResponse {
     {
       error: "READ_ONLY",
       message:
-        "نقش‌ها و مجوزهای سیستمی از طریق کد مدیریت می‌شوند — تغییر را در src/core/auth/rbac.ts اعمال و scripts/sync-rbac.mjs را اجرا کنید",
+        "نقش‌ها و مجوزهای سیستمی از طریق کد مدیریت می‌شوند — ماتریس src/core/auth/rbac.ts را بازبینی کنید و برای مقصد تأییدشده ابتدا npm run sync:rbac -- --check --managed را اجرا کنید",
     },
     { status: 403 }
   );

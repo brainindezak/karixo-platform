@@ -1,7 +1,7 @@
 // ─── KARIXO SEO SURFACE TESTS ───────────────────────────────────────────────
 // Locks in the GLOBAL, NON-DB-DEPENDENT parts of the SEO surface so they
 // cannot silently regress:
-//   • robots.txt disallow list — every private/duplicate route is blocked,
+//   • robots.txt disallow list — private routes are blocked; public noindex routes stay crawlable,
 //     and no two entries conflict;
 //   • sitemap.ts structure — static + dynamic entries are well-formed and
 //     the site URL is absolute;
@@ -22,6 +22,16 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
+import robots from "@/app/robots";
+import { canonicalOrigin, serializeJsonLd, siteOrigin } from "@/services/seo/site";
+import { pageMetadata, webPageLd } from "@/services/seo/metadata";
+import { publicPages } from "@/services/seo/publicPages";
+import { guideFor, guideSlugs } from "@/services/seo/articles";
+import { GET as llms } from "@/app/llms.txt/route";
+import { discoveryXml, sitemapShard, sitemapShardSize, sitemapXml } from "@/services/seo/sitemapXml";
+import { buildSitemapEntries } from "@/services/seo/sitemapEntries";
+import { serviceGuides } from "@/services/seo/serviceGuides";
+import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 
 let passed = 0;
 let failed = 0;
@@ -48,83 +58,44 @@ function exists(rel: string): boolean {
 
 // ─── 1. ROBOTS.TXT ─────────────────────────────────────────────────────────
 {
-  const src = read("src/app/robots.ts");
-  // Every private/duplicate route must be present.
-  const mustDisallow = [
-    "/admin/",
-    "/api/",
-    "/client/",
-    "/specialist/",
-    "/chat/",
-    "/login/",
-    "/register/",
-    "/payment-gateway/",
-    "/finance/",
-    "/moderator/",
-    "/super-admin/",
-    "/support/",
-    "/notifications/",
-    "/profile/",
-    "/requests/",
-    "/search/",
-  ];
-  for (const p of mustDisallow) {
-    check(`robots.ts disallows ${p}`, src.includes(`"${p}"`));
+  const { rules, sitemap } = robots();
+  const rule = Array.isArray(rules) ? rules[0] : rules;
+  const entries = Array.isArray(rule.disallow) ? rule.disallow : [rule.disallow ?? ""];
+  for (const path of ["api", "admin", "client", "specialist", "chat", "payment-gateway", "finance",
+    "moderator", "super-admin", "support/desk", "notifications", "profile", "requests"]) {
+    check(`robots blocks bare /${path} and descendants`, entries.includes(`/${path}$`) && entries.includes(`/${path}/`));
   }
-  // No duplicate entries.
-  const disallowMatches = src.match(/disallow:\s*\[\s*([\s\S]*?)\]/);
-  const list = disallowMatches ? disallowMatches[1] : "";
-  const entries = Array.from(list.matchAll(/"([^"]+)"/g)).map((m) => m[1]);
-  const seen = new Set<string>();
-  let dup: string | null = null;
-  for (const e of entries) {
-    if (seen.has(e)) {
-      dup = e;
-      break;
-    }
-    seen.add(e);
+  for (const p of ["/login", "/register", "/search", "/specialists", "/specialists/compare", "/guides", "/support"]) {
+    check(`robots permits crawling ${p}`, !entries.some((e) => e.endsWith("$") ? p === e.slice(0, -1) : p.startsWith(e)));
   }
-  check("robots.ts disallow list has no duplicates", dup === null, dup);
-  // Sitemap declared.
-  check("robots.ts declares sitemap URL", src.includes("sitemap.xml"));
-  // Sitemap URL is absolute. The `sitemap: \`${baseUrl}/sitemap.xml\`` form
-  // contains a `${baseUrl}` interpolation, so test the presence of the
-  // template-literal entry plus a known absolute-prefix guard.
-  check(
-    "robots.ts sitemap URL is absolute (https://)",
-    /sitemap:\s*`\$\{baseUrl\}\/sitemap\.xml`/.test(src)
-  );
+  check("robots disallow list has no duplicates", new Set(entries).size === entries.length);
+  check("robots links the canonical sitemap", sitemap === `${siteOrigin}/sitemap.xml`);
 }
 
-// ─── 2. SITEMAP.TS ─────────────────────────────────────────────────────────
+// ─── 2. SITEMAP AND CANONICAL CONTRACTS ────────────────────────────────────
 {
-  const src = read("src/app/sitemap.ts");
-  // Static pages present.
-  for (const path of ["/explore", "/services", "/specialists", "/about", "/faq"]) {
-    check(`sitemap.ts includes ${path}`, src.includes(`\`\${baseUrl}${path}\``));
+  const src = read("src/services/seo/sitemapData.ts");
+  const matrix = [{ slug: "home-cleaning", provinceSlugs: ["tehran"], cities: [{ provinceSlug: "tehran", citySlug: "tehran" }] }];
+  const entries = buildSitemapEntries(matrix);
+  for (const path of [...Object.values(publicPages).map((p) => p.path), "/guides/home-cleaning",
+    "/service/home-cleaning", "/service/home-cleaning/tehran", "/service/home-cleaning/tehran/tehran"]) {
+    check(`sitemap includes exactly one canonical ${path}`, entries.filter((e) => e.url === `${siteOrigin}${path}`).length === 1);
   }
-  // Service×location/city pages are gated by the indexability matrix.
-  check(
-    "sitemap.ts gates service×province pages through getIndexableServiceMatrix",
-    src.includes("getIndexableServiceMatrix")
-  );
-  check(
-    "sitemap.ts gates service×city pages through the matrix",
-    src.includes("serviceCityPages")
-  );
-  check(
-    "sitemap.ts gates specialist pages through getSitemapSpecialists",
-    src.includes("getSitemapSpecialists")
-  );
-  // Fails closed on DB error.
-  check(
-    "sitemap.ts fails closed on service-matrix error",
-    /getIndexableServiceMatrix[\s\S]{0,2000}catch[\s\S]{0,500}servicePages = \[\]/.test(src)
-  );
-  check(
-    "sitemap.ts fails closed on specialist-sitemap error",
-    /getSitemapSpecialists\(\)[\s\S]{0,1500}catch[\s\S]{0,500}specialistPages = \[\]/.test(src)
-  );
+  check("sitemap never emits unsupported geography or user profiles", !entries.some((e) => /\/specialists\/|home-cleaning\/fars/.test(e.url)));
+  check("empty supply yields no market-specific URLs but retains guides", buildSitemapEntries([]).every((e) => !/\/(service|specialists)\//.test(e.url)));
+  check("sitemap reads live updated supply with hourly caching", src.includes("revalidate: 3600") && src.includes("readSupply().catch(() => [])"));
+  const large = Array.from({ length: sitemapShardSize + 1 }, (_, i) => ({ url: `${siteOrigin}/large/${i}` }));
+  check("small discovery returns urlset; large discovery lists separate root shards", discoveryXml(entries).includes("<urlset") && discoveryXml(large).includes(`${siteOrigin}/sitemap-2.xml`));
+  check("sitemap shards do not truncate entries or accept out-of-range and ambiguous inputs", sitemapShard(large, "1.xml")?.length === sitemapShardSize && sitemapShard(large, "2.xml")?.length === 1 && !sitemapShard(large, "3.xml") && !sitemapShard(large, "01.xml"));
+  check("sitemap XML escapes delimiters and dates only editorial pages", sitemapXml([{ url: `${siteOrigin}/a?x=y&c=z` }]).includes("&amp;") && entries.every((e) => !e.lastModified || e.url.includes("/guides/")));
+  check("canonical accepts a normalized HTTPS origin", canonicalOrigin("https://Example.ir/") === "https://example.ir");
+  for (const bad of [undefined, "http://karixo.ir", "https://a.ir/path", "https://a.ir:8443", "https://a.ir/?q=1", "https://x@y.ir", "https://a.ir/#fragment"]) {
+    check(`invalid canonical override falls back: ${bad}`, canonicalOrigin(bad) === "https://karixo.ir");
+  }
+  const bio = "</ScRiPt><script>متن</script>";
+  const serialized = serializeJsonLd({ bio });
+  check("JSON-LD escapes HTML raw-text delimiters without changing data", !serialized.includes("<") && JSON.parse(serialized).bio === bio);
+  check("all curated service guides target real taxonomy pages", Object.keys(serviceGuides).length === 6 && Object.keys(serviceGuides).every((slug) => SPECIALTY_BY_SLUG.has(slug)));
 }
 
 // ─── 3. NOT-FOUND METADATA ─────────────────────────────────────────────────
@@ -185,63 +156,18 @@ function exists(rel: string): boolean {
   }
 }
 
-// ─── 5. PUBLIC CANONICAL URLs ARE ABSOLUTE ─────────────────────────────────
-// Some routes carry their metadata on a `page.tsx`, others on a `layout.tsx`
-// (used because the page itself is a client component). We check both.
+// Static metadata: shared registry has unique titles/descriptions and URL/schema parity.
 {
-  const publicPages: { rel: string; checkLayout?: boolean }[] = [
-    { rel: "src/app/page.tsx" },
-    { rel: "src/app/about/page.tsx" },
-    { rel: "src/app/contact/page.tsx", checkLayout: true },
-    { rel: "src/app/faq/page.tsx", checkLayout: true },
-    { rel: "src/app/terms/page.tsx" },
-    { rel: "src/app/privacy/page.tsx" },
-    { rel: "src/app/services/[slug]/page.tsx" },
-    { rel: "src/app/service/[slug]/page.tsx" },
-    { rel: "src/app/service/[slug]/[province]/page.tsx" },
-    { rel: "src/app/service/[slug]/[province]/[city]/page.tsx" },
-  ];
-  const canonicalRe = /canonical:\s*(?:`\$\{[^`}]+\}[^`]*`|`\${baseUrl}`|url\b|serviceUrl\b|serviceLocationUrl\b|serviceCityUrl\b)/;
-  for (const { rel, checkLayout } of publicPages) {
-    if (!exists(rel)) {
-      check(`${rel} exists`, false, "missing");
-      continue;
-    }
-    const src = read(rel);
-    const layoutRel = rel.replace(/\/page\.tsx$/, "/layout.tsx");
-    const layoutSrc = (checkLayout && exists(layoutRel)) ? read(layoutRel) : "";
-    const fromPage = canonicalRe.test(src);
-    const fromLayout = Boolean(checkLayout) && canonicalRe.test(layoutSrc);
-    const ok = fromPage || fromLayout;
-    check(`${rel} declares an absolute canonical URL`, ok);
+  const pages = Object.values(publicPages);
+  check("route registry paths, titles, descriptions are distinct", ["path", "title", "description"].every((key) => new Set(pages.map((p) => p[key as "path"])).size === pages.length));
+  for (const page of pages) {
+    const metadata = pageMetadata(page);
+    const expected = `${siteOrigin}${page.path}`;
+    const schema = webPageLd(page, page.path !== "/");
+    check(`${page.path} canonical, social metadata and WebPage agree`, metadata.alternates?.canonical === expected && metadata.openGraph?.url === expected && !!metadata.twitter && schema.url === expected && schema.inLanguage === "fa-IR");
+    check(`${page.path} has no fake translation`, !metadata.alternates?.languages);
   }
-}
-
-// ─── 6. PUBLIC OPENGRAPH METADATA IS PRESENT ───────────────────────────────
-{
-  const ogPages = [
-    "src/app/page.tsx",
-    "src/app/services/[slug]/page.tsx",
-    "src/app/service/[slug]/page.tsx",
-    "src/app/service/[slug]/[province]/page.tsx",
-    "src/app/service/[slug]/[province]/[city]/page.tsx",
-  ];
-  for (const rel of ogPages) {
-    if (!exists(rel)) continue;
-    const src = read(rel);
-    check(
-      `${rel} has openGraph metadata`,
-      /openGraph:\s*\{/.test(src) || /openGraph\s*:/.test(src)
-    );
-  }
-}
-
-// ─── 7. HOMEPAGE JSON-LD ───────────────────────────────────────────────────
-{
-  const src = read("src/app/page.tsx");
-  check("home page emits BreadcrumbList JSON-LD", src.includes("BreadcrumbList"));
-  check("home page emits ItemList JSON-LD", src.includes("ItemList"));
-  check("home page ItemList links to /services/{slug}", src.includes("/services/"));
+  check("home publishes WebPage, not a single-item breadcrumb", read("src/app/page.tsx").includes("PageSeo") && !read("src/app/page.tsx").includes("BreadcrumbList"));
 }
 
 // ─── 8. SERVICE-TIER PAGES EMIT JSON-LD ────────────────────────────────────
@@ -259,7 +185,7 @@ function exists(rel: string): boolean {
     // helper import + the @type reference must.
     check(
       `${rel} emits BreadcrumbList JSON-LD`,
-      /BreadcrumbList/.test(src) || /breadcrumbLd/.test(src)
+      src.includes("<PageSeo") && src.includes("crumbs={crumbs}")
     );
     check(`${rel} emits Service JSON-LD`, /"@type":\s*"Service"|serviceLd\(/.test(src));
   }
@@ -280,24 +206,9 @@ function exists(rel: string): boolean {
     /inLanguage[\s\S]{0,80}fa-IR/.test(src) || /"fa-IR"/.test(src)
   );
   check("root layout emits Organization JSON-LD", src.includes("Organization"));
-  check("root layout emits WebSite JSON-LD with SearchAction", /SearchAction/.test(src));
-  check(
-    "root layout WebSite SearchAction points at /explore",
-    /SearchAction[\s\S]{0,400}\/explore/.test(src)
-  );
-  check(
-    "root layout has a skip-to-main-content link",
-    /href="#main-content"/.test(src)
-  );
-  // Round 2 additions.
-  check(
-    "root layout declares an hreflang x-default",
-    /alternates[\s\S]{0,500}["']x-default["']/.test(src)
-  );
-  check(
-    "root layout declares an hreflang fa-IR",
-    /alternates[\s\S]{0,500}["']fa-IR["']/.test(src)
-  );
+  check("root layout emits WebSite without obsolete SearchAction", src.includes('"WebSite"') && !src.includes("SearchAction"));
+  check("root layout has a skip-to-main-content link", /href="#main-content"/.test(src));
+  check("root layout does not force every child to use the homepage canonical or hreflang", !/\balternates:/.test(src));
   check(
     "root layout sets a Twitter site handle",
     /twitter[\s\S]{0,400}site:\s*["']@/.test(src)
@@ -308,41 +219,12 @@ function exists(rel: string): boolean {
   );
 }
 
-// ─── 10. SPECIALIST PROFILE LAYOUT EMITS JSON-LD ───────────────────────────
+// Profiles remain product pages but never expose person data via SEO metadata.
 {
   const src = read("src/app/specialists/[id]/layout.tsx");
-  check(
-    "specialist profile layout emits BreadcrumbList",
-    /BreadcrumbList/.test(src) || /breadcrumbLd/.test(src)
-  );
-  // The gate must keep non-indexable profiles out of the indexability path.
-  check(
-    "specialist profile layout gates indexability on isSpecialistIndexable",
-    src.includes("isSpecialistIndexable")
-  );
-  // Rating must only be emitted when real reviews exist.
-  check(
-    "specialist profile layout only emits rating when reviewCount > 0",
-    /includeRating:\s*reviewStats\.count\s*>\s*0/.test(src) ||
-      /includeRating:\s*true/.test(src) ||
-      /reviewCount:\s*reviewStats\.count/.test(src)
-  );
-  // Round 2: Review + Bookable Service JSON-LD must be emitted on the
-  // profile page so crawlers can render rich results and the specialist's
-  // service footprint is fully linked from the profile.
-  check(
-    "specialist profile layout emits Review JSON-LD (only when real reviews exist)",
-    /reviewListLd\(/.test(src)
-  );
-  check(
-    "specialist profile layout emits Bookable Services ItemList JSON-LD",
-    /bookableServiceListLd\(/.test(src)
-  );
-  // Review must be sourced from the public-safe fetcher (not invented).
-  check(
-    "specialist profile layout sources reviews from getPublicSpecialistProfile",
-    /getPublicSpecialistProfile\(id\)/.test(src)
-  );
+  check("profile layout noindexes without social or personal schema", /index:\s*false/.test(src) && !/JsonLd|getSpecialist|Review|aggregateRating/.test(src) && src.includes("openGraph: null"));
+  check("profile image no longer embeds personal fields", !exists("src/app/specialists/[id]/opengraph-image.tsx"));
+  check("service and category pages use aggregate data only", !/ServiceSpecialistCard|fullName|avatarUrl/.test(read("src/components/seo/ServiceSeoPage.tsx")) && !/from \"@\/db\/schema\"/.test(read("src/app/services/[slug]/page.tsx")));
 }
 
 // ─── 11. PUBLIC PROFILE PAGE IS A SERVER COMPONENT ─────────────────────────
@@ -354,13 +236,13 @@ function exists(rel: string): boolean {
     !/^"use client"/m.test(src)
   );
   check(
-    "specialist profile page uses server-side getPublicSpecialistProfile",
-    src.includes("getPublicSpecialistProfile")
+    "specialist profile shell checks eligibility without serializing public profile fields",
+    src.includes("hasPublicSpecialistProfile") && !src.includes("getPublicSpecialistProfile")
   );
   // And it must hand off interactive parts to a client island, not the page.
   check(
     "specialist profile page delegates interactivity to a client island",
-    /SpecialistProfileInteractive/.test(src)
+    /SpecialistProfileLoader/.test(src)
   );
 }
 
@@ -370,7 +252,6 @@ function exists(rel: string): boolean {
     "src/app/service/[slug]/opengraph-image.tsx",
     "src/app/service/[slug]/[province]/opengraph-image.tsx",
     "src/app/service/[slug]/[province]/[city]/opengraph-image.tsx",
-    "src/app/specialists/[id]/opengraph-image.tsx",
     "src/app/services/opengraph-image.tsx",
     "src/app/explore/opengraph-image.tsx",
     "src/app/specialists/opengraph-image.tsx",
@@ -444,35 +325,12 @@ function exists(rel: string): boolean {
   // ItemList JSON-LD.
   check(
     "serviceSeo PUBLIC_AND includes shared development-only exclusions",
-    /const PUBLIC_AND = and\([\s\S]{0,500}DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS/.test(serviceSeo)
+    /const PUBLIC_AND = and\(\.\.\.PUBLIC_SPECIALIST_CONDITIONS\)/.test(serviceSeo)
   );
   check(
     "serviceSeo public service queries use the shared eligibility predicate",
     (serviceSeo.match(/PUBLIC_AND/g) ?? []).length >= 5
   );
-}
-
-// ─── 15. STATIC PAGE TITLES DO NOT DOUBLE THE BRAND ────────────────────────
-// (round-2 fix: contact/faq/terms/privacy were rendering
-// «X | کاریکسو | کاریکسو» because the root template collided with the
-// hard-coded brand suffix)
-{
-  const titleFiles = [
-    { rel: "src/app/contact/layout.tsx", needle: "تماس با" },
-    { rel: "src/app/faq/layout.tsx", needle: "سوالات متداول" },
-    { rel: "src/app/terms/page.tsx", needle: "قوانین" },
-    { rel: "src/app/privacy/page.tsx", needle: "حریم خصوصی" },
-  ];
-  for (const { rel, needle } of titleFiles) {
-    if (!exists(rel)) continue;
-    const src = read(rel);
-    // The page must use the `{ absolute: "..." }` form so the root template
-    // does not get applied on top of a hard-coded brand suffix.
-    const usesAbsolute = /title:\s*\{\s*absolute:/.test(src);
-    check(`${rel} title uses { absolute: ... } form (no double brand)`, usesAbsolute);
-    // And it must still mention the brand (otherwise SEO loses the entity).
-    check(`${rel} title contains the ${needle} keyword`, src.includes(needle));
-  }
 }
 
 // ─── 16. EXPLORE & SPECIALISTS DIRECTORY PAGES ARE SERVER-RENDERED ─────────
@@ -539,16 +397,16 @@ function exists(rel: string): boolean {
   }
 }
 
-// ─── 19. HOMEPAGE ITEMLIST COVERS THE FULL TAXONOMY ────────────────────────
-// (round-2 fix: home page declared «لیست ۲۵ دسته‌بندی» but only listed 10)
+// Articles are original, dated, mapped to real service slugs and fail closed.
 {
-  const home = read("src/app/page.tsx");
-  const itemListMatch = home.match(/itemListElement:\s*([A-Za-z_]+)\.map/);
-  const arrayName = itemListMatch ? itemListMatch[1] : null;
-  check(
-    "home page ItemList is built from the full CATEGORIES list (not sliced)",
-    arrayName === "CATEGORIES"
-  );
+  check("editorial slugs only refer to actual service taxonomy", guideSlugs.length === 6 && guideSlugs.every((slug) => SPECIALTY_BY_SLUG.has(slug)));
+  check("unknown and prototype article names are not resolved", guideFor("constructor") === null && guideFor("__proto__") === null);
+  check("editorial dates are valid calendar dates and publication does not follow revision", guideSlugs.every((slug) => {
+    const { publishedAt, updatedAt } = guideFor(slug)!.dates;
+    const valid = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+    return valid(updatedAt) && (!publishedAt || (valid(publishedAt) && publishedAt <= updatedAt));
+  }));
+  check("llms.txt is public UTF-8 text", llms().headers.get("content-type") === "text/plain; charset=utf-8");
 }
 
 console.log(

@@ -37,7 +37,7 @@ export default function AdminServicesPage() {
             <h1 className="font-bold text-sm text-white">مدیریت ۲۵ دسته‌بندی و صدها تخصص فعال</h1>
           </div>
           <div className="flex items-center gap-2">
-            <Badge variant="info" size="sm">۲۵ دسته جامع فعال</Badge>
+            <Link href="/admin/seo" className="text-xs text-blue-300 hover:underline">فهرست سئو و محتوای عمومی</Link>
           </div>
         </div>
       </header>

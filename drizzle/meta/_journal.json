@@ -302,6 +302,55 @@
       "when": 1793145600000,
       "tag": "0042_refund_processing_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1794960000000,
+      "tag": "0051_release_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1794960000001,
+      "tag": "0052_direct_upload_intents",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1794960000002,
+      "tag": "0055_worker_maintenance",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1794960000003,
+      "tag": "0056_bound_step_up",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1794960000004,
+      "tag": "0057_withdrawal_identity_snapshot",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1794960000005,
+      "tag": "0058_identity_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1794960000006,
+      "tag": "0059_identity_billing_audit",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,250 @@
+import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
+import { NextRequest } from "next/server";
+import { handleBillingCallback } from "@/app/api/identity/billing/callback/_handler";
+import { Pool } from "pg";
+import { readFileSync } from "node:fs";
+import { billingTerms } from "@/core/identity/billing";
+import { result,type IdentityClaim } from "@/core/identity/domain";
+import { IdentityBilling,type InvoiceGateway } from "@/services/identity/billing";
+import { approveRefundReview,billingReport,pauseBilling,publishTariff,recordInvoiceCost,recordRefundFollowup,setBillingControl } from "@/services/identity/billing-admin";
+import { syntheticApiIr,type IdentityProvider } from "@/services/identity/apiir";
+import { identityFingerprint } from "@/services/identity/otp-proof";
+import { ZibalProvider } from "@/services/payment/zibal-provider";
+
+export async function runBillingFixtures(t:TestContext,pool:Pool,key:Buffer,claim:IdentityClaim) {
+  const encryption=Buffer.alloc(32,2),billing=new IdentityBilling(pool,key,encryption);
+  // Fixture-only privilege test. Real enrollment still needs an owner-provisioned marker.
+  await pool.query("CREATE SCHEMA IF NOT EXISTS karixo_ops; CREATE TABLE IF NOT EXISTS karixo_ops.managed_target (fixture bool); CREATE ROLE karixo_identity_job NOLOGIN");
+  await pool.query(readFileSync("deploy/gerdoo/identity-billing-grants.sql","utf8"));
+  const restricted=new Pool({host:pool.options.host,user:pool.options.user,database:pool.options.database,options:"-c role=karixo_identity_job",max:2});
+  const privateJob=new IdentityBilling(restricted,key,encryption);
+  try {
+  await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES ('fixture-owner','09000002808','super_admin',true),('fixture-finance','09000002809','financial_manager',true)");
+  async function makeActor(suffix:string,i:number){
+    const id=`bill-${suffix}`,tokenHash=`billing-test-session-${suffix}`,phone=`090000028${String(i).padStart(2,"0")}`;
+    await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,$2,'client',true)",[id,phone]);
+    await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$1,$2,now()+interval '1 day')",[id,tokenHash]);
+    await pool.query("INSERT INTO identity_otp_session_proofs(session_id,phone_fingerprint,issued_at,live_delivery) VALUES($1,$2,now(),true)",[id,identityFingerprint(key,"phone",phone)]);
+    return {id,tokenHash};
+  }
+  const [success,partial,expired,wrong,revoked,ambiguous]=await Promise.all(["success","partial","expired","wrong","revoked","ambiguous"].map(makeActor));
+  const expiry=new Date(Date.now()+3_600_000).toISOString();
+  const tariff=(operation:string,amount:number)=>publishTariff(pool,"fixture-owner",{operation,amount,label:operation,enabled:true,source:"CONTRACT",reference:"fixture-contract",failedCharge:"UNKNOWN",validUntil:expiry});
+  const controls=(reported:number,execution=true)=>setBillingControl(pool,"fixture-owner",{sales:true,execution,reported,minimum:20,reference:"fixture-report",topup:reported||null,topupAt:reported?new Date().toISOString():null});
+  let calls=0,created=0,verified=0,track=400,ref=800;
+  const gateway:InvoiceGateway={async createIdentityCheckout(){created++;return String(++track);},async verifyIdentityCheckout(){verified++;return {kind:"confirmed",reference:String(++ref)};}};
+  // Explicit trust-bound test double. Nothing contacts API.ir and this is not
+  // evidence about the provider. The synthetic adapter remains non-promoting.
+  const inert=syntheticApiIr(async()=>{throw Error("UNEXPECTED_TRANSPORT");});
+  const good:IdentityProvider={...inert,async verifyMobileOwnership(){calls++;return result("VERIFIED","FIXTURE_ONLY","apiir-live");},
+    async fetchIdentityInformation(){calls++;return result("VERIFIED","FIXTURE_ONLY","apiir-live");}};
+  const quote=async(actor:typeof success)=>{const id=await billing.quote(actor,claim,()=>true);assert.ok(id);return id;};
+  const checkout=(actor:typeof success,id:string,g:InvoiceGateway=gateway)=>billing.checkout(actor,id,billingTerms,g,"https://staging.invalid/callback",()=>true);
+  const read=async(actor:typeof success,id:string)=>{const row=await billing.view(actor.id,id);assert.ok(row);return row;};
+  let first:string;
+  await t.test("Missing grants or tariffs and low credit block sales; no prepayment dispatch",async()=>{
+    await controls(1000);assert.equal(await billing.workOne(good),null);
+    await assert.rejects(()=>billing.quote(success,claim,()=>false),{code:"CAPABILITY_NOT_READY"});
+    await assert.rejects(()=>quote(success),{code:"TARIFF_UNCONFIRMED"});
+    await tariff("Shahkar",100);await tariff("PersonInfo",50);
+    await controls(50);await assert.rejects(()=>quote(success),{code:"CREDIT_LOW"});await controls(1000);
+    const both=await Promise.all([quote(success),quote(success)]);assert.equal(both[0],both[1]);first=both[0];
+    assert.equal((await read(success,first)).total,150);
+    assert.equal(await billing.workOne(good),null);assert.equal(calls,0);
+  });
+  await t.test("One immutable checkout; later tariffs and duplicate callbacks cannot change amount or dispatch twice; IDOR",async()=>{
+    await tariff("Shahkar",120);
+    assert.equal(await billing.view(partial.id,first),null);
+    await assert.rejects(()=>checkout(partial,first),{code:"NOT_FOUND"});
+    await assert.rejects(()=>billing.reconcileOwned(partial.id,first,gateway),{code:"NOT_FOUND"});
+    const g:InvoiceGateway={...gateway,createIdentityCheckout(id,amount,url){assert.equal(amount,150);return gateway.createIdentityCheckout(id,amount,url);}};
+    await Promise.all([checkout(success,first,g),checkout(success,first,g)]);assert.equal(created,1);
+    await Promise.all([billing.confirm("401",gateway),billing.confirm("401",gateway)]);assert.equal(verified,1);
+    assert.equal((await read(success,first)).status,"QUEUED");
+    await controls(1000,false);assert.equal(await billing.workOne(good),null);assert.equal(calls,0);await controls(1000);
+    await Promise.all([privateJob.workOne(good),privateJob.workOne(good)]);assert.equal(calls,2);
+    const row=await read(success,first);assert.equal(row.status,"FINISHED");assert.ok(row.case_id);assert.equal(row.paid_amount,150);
+    assert.deepEqual(row.items.map(i=>[i.unit_amount,i.status,i.actual_cost]),[[100,"SUCCEEDED",null],[50,"SUCCEEDED",null]]);
+    assert.equal(await billing.quote(success,claim,()=>false),null);
+  });
+  await t.test("Provider outage leaves unknown cost and skips the dependent item; reconciliation and refund review are deduplicated",async()=>{
+    const id=await quote(partial);assert.equal((await read(partial,id)).total,170);await checkout(partial,id);await billing.confirm(String(track),gateway);
+    const outage={...good,async verifyMobileOwnership(){calls++;throw Error("FIXTURE_TIMEOUT");}};
+    await billing.workOne(outage);await billing.workOne(outage);assert.equal(calls,3);
+    const row=await read(partial,id);
+    assert.deepEqual(row.items.map(i=>[i.status,i.actual_cost,i.refund_status]),[["PROVIDER_UNAVAILABLE",null,"NONE"],["CANCELLED",0,"ELIGIBLE"]]);
+    await assert.rejects(()=>quote(partial),{code:"PREVIOUS_COST_UNRESOLVED"});
+    await recordInvoiceCost(pool,"fixture-finance",row.items[0].id,120,"fixture-cost");
+    await assert.rejects(()=>recordInvoiceCost(pool,"fixture-finance",row.items[0].id,0,"fixture-cost"),{code:"COST_ALREADY_RECORDED_OR_INELIGIBLE"});
+    await approveRefundReview(pool,"fixture-owner",row.items[1].id,"fixture-refund");
+    await assert.rejects(()=>approveRefundReview(pool,"fixture-owner",row.items[1].id,"fixture-refund"),{code:"REFUND_ALREADY_REVIEWED_OR_INELIGIBLE"});
+    const updated=await read(partial,id);assert.equal(updated.items[1].refund_status,"REFUND_PENDING");
+    assert.equal(updated.items[1].refunded_amount,0);
+    await Promise.all([recordRefundFollowup(pool,"fixture-owner",row.items[1].id,"fixture-ticket"),recordRefundFollowup(pool,"fixture-owner",row.items[1].id,"fixture-ticket")]);
+    assert.equal((await pool.query("SELECT count(*)::int n FROM financial_audit_logs WHERE entity_id=$1 AND action='IDENTITY_REFUND_FOLLOWUP'",[id])).rows[0].n,1);
+    assert.equal((await read(partial,id)).items[1].refund_status,"REFUND_PENDING");
+    assert.equal(updated.items.reduce((n,i)=>n+(i.actual_cost??0),0)+updated.items[1].unit_amount,updated.paid_amount);
+    const report=await billingReport(pool,{user:partial.id,operation:"PersonInfo",status:"FINISHED",from:null,before:null});
+    assert.equal(report.orders.length,1);assert.equal(report.orders[0].totals.unallocated,50);assert.equal(report.control.provenance,"UNVERIFIED_MANUAL");
+  });
+  await t.test("Expired and revoked checkout never dispatch; late verified money is recorded, not silently dropped",async()=>{
+    const id=await quote(expired);await checkout(expired,id);
+    await pool.query("UPDATE identity_invoices SET expires_at=now()-interval '1 second' WHERE id=$1",[id]);
+    await billing.confirm(String(track),gateway);const late=await read(expired,id);assert.equal(late.status,"FINISHED");assert.equal(late.paid_amount,170);
+    assert.ok(late.items.every(i=>i.status==="CANCELLED"&&i.refund_status==="ELIGIBLE"));
+    const rid=await quote(revoked);await checkout(revoked,rid);await billing.confirm(String(track),gateway);
+    await pool.query("UPDATE sessions SET revoked_at=now() WHERE id=$1",[revoked.id]);
+    await billing.workOne(good);assert.equal(calls,3);assert.ok((await read(revoked,rid)).items.every(i=>i.actual_cost===0));
+  });
+  await t.test("Zibal Verify uses exact Rial amount, order, paid status and reference (mock transport only)",async()=>{
+    const id=await quote(wrong);await checkout(wrong,id);
+    const original=globalThis.fetch;
+    let amount=170, status=1, returned=id, reference:unknown="9987";
+    globalThis.fetch=async(url,init)=>{
+      assert.equal(url,"https://gateway.zibal.ir/v1/verify");assert.deepEqual(JSON.parse(String(init?.body)),{trackId:track,merchant:"fixture-merchant"});
+      return Response.json({result:100,status,orderId:returned,amount,refNumber:reference});
+    };
+    try{
+      const zibal=new ZibalProvider({merchantKey:"fixture-merchant"});
+      await billing.confirm(String(track),zibal);assert.equal((await read(wrong,id)).status,"PAYMENT_REVIEW");
+      assert.equal((await read(wrong,id)).paid_amount,null);
+      amount=1700;status=2;assert.deepEqual(await zibal.verifyIdentityCheckout(String(track),id,170),{kind:"review"});
+      status=1;returned="wrong-id";assert.deepEqual(await zibal.verifyIdentityCheckout(String(track),id,170),{kind:"review"});
+      returned=id;reference=null;assert.deepEqual(await zibal.verifyIdentityCheckout(String(track),id,170),{kind:"review"});
+      reference="9987";await billing.reconcileStaff("fixture-owner",id,zibal);assert.equal((await read(wrong,id)).status,"QUEUED");
+      await pool.query("UPDATE identity_invoices SET expires_at=now()-interval '1 second' WHERE id=$1",[id]);await billing.workOne(good);
+    }finally{globalThis.fetch=original;}
+  });
+  await t.test("Abandoned dispatch is frozen for review, and audit preserves consent and money evidence",async()=>{
+    await controls(1000);
+    const id=await quote(ambiguous);await checkout(ambiguous,id);await billing.confirm(String(track),gateway);
+    await pool.query("UPDATE identity_invoices SET status='PROCESSING',payload=NULL,changed_at=now()-interval '11 minutes' WHERE id=$1",[id]);
+    await pool.query("UPDATE identity_invoice_items SET status='PROCESSING',dispatched_at=now() WHERE invoice_id=$1 AND operation='Shahkar'",[id]);
+    await billing.workOne(good);await billing.workOne(good);assert.equal(calls,3);
+    assert.deepEqual((await read(ambiguous,id)).items.map(i=>[i.status,i.actual_cost]),[["MANUAL_REVIEW",null],["CANCELLED",0]]);
+    const events=(await pool.query("SELECT action FROM financial_audit_logs WHERE entity_id=$1 ORDER BY created_at",[id])).rows.map(i=>i.action);
+    assert.deepEqual(events,["IDENTITY_QUOTE","IDENTITY_CHECKOUT_RESERVED","IDENTITY_GATEWAY_CREATED","IDENTITY_PAID_AND_QUEUED","IDENTITY_DISPATCH_UNKNOWN"]);
+    assert.equal((await pool.query("SELECT consented_at IS NOT NULL consent, payload IS NULL purged FROM identity_invoices WHERE id=$1",[id])).rows[0].consent,true);
+  });
+  await t.test("Partial Zibal callback: missing track returns to owner dashboard; stored track can be reconciled, no browser fields prove payment",async()=>{
+    await controls(10_000);
+    const a=await makeActor("incomplete-callback",10), id=await quote(a);await checkout(a,id);
+    const origin="https://staging.invalid";
+    const browserReturn=(query:string)=>handleBillingCallback(new NextRequest(`${origin}/api/identity/billing/callback?${query}`),origin,t=>billing.confirm(t,gateway),async()=>null);
+    const callsBefore=verified;
+    const response=await browserReturn(`orderId=${id}&success=1&amount=1`);
+    assert.equal(response.status,303);assert.equal(response.headers.get("location"),`${origin}/identity-verification`);
+    assert.equal(verified,callsBefore);assert.equal((await read(a,id)).paid_amount,null);
+    await browserReturn(`trackId=${track}&trackId=${track}`);assert.equal(verified,callsBefore);
+    await browserReturn(`trackId=${track}`);assert.equal(verified,callsBefore+1);
+    await browserReturn(`trackId=${track}&success=1`);assert.equal(verified,callsBefore+1);
+    assert.equal((await read(a,id)).status,"QUEUED");
+    await pool.query("UPDATE identity_invoices SET expires_at=now()-interval '1 second' WHERE id=$1",[id]);await billing.workOne(good);
+  });
+  await t.test("Unpaid Verify never queues; transport failure hides the link and explicit same-invoice Verify can reconcile",async()=>{
+    const a=await makeActor("unpaid",11),id=await quote(a), before=calls;await checkout(a,id);
+    const original=globalThis.fetch, zibal=new ZibalProvider({merchantKey:"fixture-merchant"});
+    try{
+      globalThis.fetch=async()=>Response.json({result:202,status:3});
+      await billing.confirm(String(track),zibal);assert.equal((await read(a,id)).status,"AWAITING_PAYMENT");
+      assert.equal(await billing.workOne(good),null);assert.equal(calls,before);
+      globalThis.fetch=async()=>{throw Error("MOCK_CONNECTION_RESET");};
+      await billing.confirm(String(track),zibal);const unknown=await read(a,id);
+      assert.equal(unknown.status,"PAYMENT_REVIEW");assert.equal(unknown.paymentUrl,null);assert.equal(unknown.paid_amount,null);
+      const creates=created;await checkout(a,id);assert.equal(created,creates);
+      globalThis.fetch=async()=>Response.json({result:201,status:1,orderId:id,amount:1700,refNumber:"67119"});
+      await billing.reconcileOwned(a.id,id,zibal);assert.equal((await read(a,id)).paid_amount,170);
+      await pool.query("UPDATE identity_invoices SET expires_at=now()-interval '1 second' WHERE id=$1",[id]);await billing.workOne(good);
+    } finally { globalThis.fetch=original; }
+  });
+  await t.test("Missing track stays unknown; owner recovery requires the official scoped report before Verify (both mocked)",async()=>{
+    const a=await makeActor("missing-track",12),id=await quote(a);let attempts=0;
+    const broken:InvoiceGateway={...gateway,async createIdentityCheckout(){attempts++;throw Error("MOCK_TIMEOUT");}};
+    await checkout(a,id,broken);await checkout(a,id,broken);
+    assert.equal(attempts,1);assert.equal(await quote(a),id);
+    assert.equal((await read(a,id)).status,"PAYMENT_REVIEW");
+    await billing.reconcileOwned(a.id,id,gateway);assert.equal((await read(a,id)).paid_amount,null);
+    assert.equal(await billing.workOne(good),null);
+    const candidate="98999",original=globalThis.fetch, zibal=new ZibalProvider({merchantKey:"fixture-merchant",identityReportToken:"fixture-read-only-token"});
+    let reportMatch=false, completeVerify=false, sentVerify=0;
+    globalThis.fetch=async (url,init)=>{
+      const body=JSON.parse(String(init?.body));
+      if(url==="https://api.zibal.ir/v1/gateway/report/transaction"){
+        assert.equal(new Headers(init?.headers).get("authorization"),"Bearer fixture-read-only-token");
+        assert.deepEqual(body,{merchantId:"fixture-merchant",orderId:id,trackId:Number(candidate),amount:1700,page:1,size:2,verbose:false});
+        return Response.json({result:1,total:1,data:[{orderId:reportMatch?id:partial.id,trackId:Number(candidate),status:2,amount:1700}]});
+      }
+      assert.equal(url,"https://gateway.zibal.ir/v1/verify");sentVerify++;
+      return Response.json(completeVerify?{result:201,status:1,orderId:id,amount:1700,refNumber:"987678"}:{result:201});
+    };
+    const recovery=()=>billing.recoverStaff("fixture-owner",id,candidate,"fixture-report-ref",zibal);
+    try {
+      await assert.rejects(recovery,{code:"PAYMENT_STILL_UNKNOWN"});assert.equal(sentVerify,0);
+      reportMatch=true;
+      await assert.rejects(recovery,{code:"PAYMENT_STILL_UNKNOWN"});assert.equal(sentVerify,1);
+      assert.deepEqual((await pool.query("SELECT track_id,paid_amount FROM identity_invoices WHERE id=$1",[id])).rows[0],{track_id:null,paid_amount:null});
+      completeVerify=true;await recovery();await assert.rejects(recovery,{code:"TRACK_NOT_RECONCILABLE"});
+      assert.equal(sentVerify,2);assert.equal((await read(a,id)).paid_amount,170);
+      await pool.query("UPDATE identity_invoices SET expires_at=now()-interval '1 second' WHERE id=$1",[id]);await billing.workOne(good);
+    } finally { globalThis.fetch=original; }
+  });
+  await t.test("Only new sales stop when sales is paused; unavailable worker drops readiness; synthetic success never grants assurance",async()=>{
+    const a=await makeActor("synthetic",13),b=await makeActor("readiness",14),id=await quote(a);
+    await checkout(a,id);await billing.confirm(String(track),gateway);
+    await pauseBilling(pool,"fixture-owner",{sales:false,execution:true,reference:"fixture-pause"});
+    await assert.rejects(()=>quote(b),{code:"SALES_PAUSED"});
+    await billing.workOne(good,false);assert.equal((await read(a,id)).execution_paused,true);
+    await pauseBilling(pool,"fixture-owner",{sales:true,execution:true,reference:"fixture-unpause"});
+    await assert.rejects(()=>quote(b),{code:"SALES_PAUSED"});
+    let mockCalls=0;
+    const synthetic=syntheticApiIr(async()=>{mockCalls++;return Response.json({success:true,data:true});});
+    await privateJob.workOne(synthetic);
+    const done=await read(a,id);assert.equal(done.status,"FINISHED");assert.ok(done.case_id);
+    assert.equal(mockCalls,1);assert.equal(done.items[0].status,"MANUAL_REVIEW");
+    assert.equal((await pool.query("SELECT state FROM identity_profiles WHERE user_id=$1",[a.id])).rows[0].state,"UNVERIFIED");
+    const stamp=(await pool.query("SELECT metadata FROM financial_audit_logs WHERE entity_id=$1 AND action='IDENTITY_LINE_DISPATCH_RESERVED'",[id])).rows[0].metadata;
+    assert.equal(stamp.caseId,done.case_id);assert.equal(stamp.line,done.items[0].id);
+  });
+  await t.test("Snapshot immutability and tariff expiry; valid reuse ends on expiry and changed claim must go through review",async()=>{
+    const row=await read(success,first);
+    assert.equal(row.items[0].tariff_valid_until.toISOString(),expiry);
+    await assert.rejects(()=>pool.query("UPDATE identity_tariffs SET valid_until=valid_until+interval '1 day' WHERE operation='Shahkar'"),{code:"23514"});
+    await assert.rejects(()=>pool.query("UPDATE identity_invoice_items SET unit_amount=1 WHERE id=$1",[row.items[0].id]),{code:"23514"});
+    await assert.rejects(()=>pool.query("UPDATE identity_invoices SET terms_version='forged' WHERE id=$1",[first]),{code:"23514"});
+    await assert.rejects(()=>billing.quote(success,{...claim,fatherName:"تغییر"},()=>true),{code:"CHANGE_REVIEW"});
+    for(const item of row.items)await recordInvoiceCost(pool,"fixture-finance",item.id,item.unit_amount,"fixture-settled");
+    await pool.query("UPDATE identity_profiles SET verified_at=now()-interval '2 days',expires_at=now()-interval '1 day' WHERE user_id=$1",[success.id]);
+    await publishTariff(pool,"fixture-owner",{operation:"Shahkar",amount:200,label:"آزمایش",enabled:false,source:"CONTRACT",reference:"fixture-disabled",failedCharge:"UNKNOWN",validUntil:expiry});
+    await assert.rejects(()=>quote(success),{code:"TARIFF_UNCONFIRMED"});
+    await tariff("Shahkar",120);
+    const id=await quote(success);assert.notEqual(id,first);
+    await pool.query("UPDATE identity_invoices SET expires_at=now()+interval '10 seconds' WHERE id=$1",[id]);
+    await assert.rejects(()=>checkout(success,id),{code:"CHECKOUT_WINDOW_SHORT"});
+    assert.notEqual(await quote(success),id);
+  });
+  await t.test("0058 → 0059 upgrade backfills tariff validity without inventing payment or consent",async()=>{
+    const c=await pool.connect();
+    try{
+      await c.query("BEGIN; CREATE SCHEMA billing_upgrade_fixture; SET LOCAL search_path=billing_upgrade_fixture, public; CREATE TABLE users(id text PRIMARY KEY); CREATE TABLE sessions(id text PRIMARY KEY)");
+      await c.query(readFileSync("drizzle/0058_identity_billing.sql","utf8"));
+      await c.query(`WITH t AS (INSERT INTO identity_tariffs(operation,label,unit_amount,version,enabled,source,source_ref,failed_charge,valid_until)
+        VALUES ('Shahkar','fixture',100,1,true,'CONTRACT','fixture','UNKNOWN',now()+interval '1 day') RETURNING id),
+        i AS (INSERT INTO identity_invoices(profile_version,claim_fingerprint,policy_version,terms_version,total,status,expires_at)
+          VALUES(1,repeat('a',64),'v1','identity-checkout-v1',100,'QUOTED',now()+interval '1 minute') RETURNING id)
+        INSERT INTO identity_invoice_items(invoice_id,operation,tariff_id,tariff_version,label,unit_amount,failed_charge)
+        SELECT i.id,'Shahkar',t.id,1,'fixture',100,'UNKNOWN' FROM t,i`);
+      await c.query(readFileSync("drizzle/0059_identity_billing_audit.sql","utf8"));
+      assert.deepEqual((await c.query(`SELECT i.status,i.total,i.paid_amount,i.consented_at,l.tariff_valid_until=t.valid_until valid
+        FROM identity_invoice_items l JOIN identity_invoices i ON i.id=l.invoice_id JOIN identity_tariffs t ON t.id=l.tariff_id`)).rows,
+        [{status:"QUOTED",total:100,paid_amount:null,consented_at:null,valid:true}]);
+    }finally{await c.query("ROLLBACK");c.release();}
+  });
+  await t.test("Private identity worker has no tariff write, payment evidence write or general queue permissions",async()=>{
+    await assert.rejects(()=>restricted.query("UPDATE identity_tariffs SET unit_amount=1"),{code:"42501"});
+    await assert.rejects(()=>restricted.query("UPDATE identity_invoices SET paid_amount=total"),{code:"42501"});
+    await assert.rejects(()=>restricted.query("SELECT * FROM release_jobs"),{code:"42501"});
+    await assert.rejects(()=>restricted.query("DELETE FROM financial_audit_logs"),{code:"42501"});
+  });
+  } finally { await restricted.end(); }
+}

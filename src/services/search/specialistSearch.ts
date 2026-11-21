@@ -13,7 +13,7 @@
 //
 // All queries are parameterized (Drizzle); read-only; no auth surface.
 
-import { and, desc, eq, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, isNull, notInArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { specialistProfiles, users, provinces, cities, reviews } from "@/db/schema";
 import { identityApprovedFilter } from "@/db/identity-status";
@@ -78,6 +78,9 @@ export const DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS: SQL[] = [
 /** Verified + active + non-demo predicate shared by public specialist queries. */
 export const PUBLIC_SPECIALIST_CONDITIONS: SQL[] = [
   eq(users.isActive, true),
+  isNull(users.deletedAt),
+  isNull(users.suspendedAt),
+  eq(users.role, "specialist"),
   identityApprovedFilter(),
   eq(specialistProfiles.isAvailable, true),
   ...DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS,
@@ -196,11 +199,9 @@ export async function searchSpecialistsDb(opts: {
 }
 
 /**
- * Sitemap specialist list: verified + active only, bounded (sitemap size cap).
- * Development and curated demo IDs are excluded by the shared SQL predicate.
- *
- * Ordered newest-first for stable builds; `updatedAt`/`createdAt` are exposed
- * for `lastModified`.
+ * Bounded newest-first candidate set for discovery metadata. The shared SQL
+ * predicate excludes non-public and demo rows; the profile-quality gate then
+ * removes thin profiles before emitting public sitemap URLs.
  */
 export async function getSitemapSpecialists(opts?: {
   limit?: number;
@@ -217,9 +218,17 @@ export async function getSitemapSpecialists(opts?: {
         ...PUBLIC_SPECIALIST_CONDITIONS
       )
     )
-    .orderBy(desc(specialistProfiles.updatedAt), desc(specialistProfiles.createdAt))
+    .orderBy(desc(specialistProfiles.updatedAt), desc(specialistProfiles.createdAt), specialistProfiles.id)
     .limit(limit);
-  return rows.map(toRow);
+  return rows.map(toRow).filter(isSpecialistIndexable);
+}
+
+/** Lightweight gate for the non-indexable profile shell. No personal fields. */
+export async function hasPublicSpecialistProfile(id: string): Promise<boolean> {
+  const rows = await db.select({ id: specialistProfiles.id }).from(specialistProfiles)
+    .innerJoin(users, eq(users.id, specialistProfiles.userId))
+    .where(and(eq(specialistProfiles.id, id), ...PUBLIC_SPECIALIST_CONDITIONS)).limit(1);
+  return rows.length > 0;
 }
 
 /**
@@ -255,8 +264,8 @@ export async function getSpecialistByIdDb(id: string): Promise<SpecialistSearchR
  * indexable regardless of their other fields, so a misconfigured seed can
  * never leak "متخصص تاییدشده - تست" into the public search index.
  *
- * NOTE: `getSpecialistByIdDb` deliberately still returns ANY row (so a 404 vs a
- * real-but-noindex page can be distinguished); indexability is decided here.
+ * Public but incomplete profiles can still be opened; only profiles meeting
+ * this separate quality threshold enter search and the sitemap.
  */
 export function isSpecialistIndexable(s: SpecialistSearchRow | null): boolean {
   if (!s) return false;

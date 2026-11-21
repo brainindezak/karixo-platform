@@ -1,10 +1,8 @@
 // ─── KARIXO COMPREHENSIVE TEST SUITE RUNNER ─────────────────────────────────
 // Executes all core test suites in sequence and prints an executive report.
 
-import { spawnSync } from "child_process";
-import { join } from "path";
-
-const tsxCli = join(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs");
+import { spawnSync } from "node:child_process";
+import { readdirSync } from "node:fs";
 
 const suites = [
   { name: "1. Autonomous AI Agent Core", file: "src/tests/agent-core.test.ts" },
@@ -81,6 +79,13 @@ const suites = [
   { name: "76. Public Fixture Exclusion (production seed guard / no fabricated user-facing data)", file: "src/tests/public-fixture-exclusion.test.ts" },
 ];
 
+// Include standalone suites even if a contributor forgot to add a report label.
+const enrolled = new Set(suites.map((suite) => suite.file));
+for (const name of readdirSync("src/tests").filter((name) => name.endsWith(".test.ts")).sort()) {
+  const file = `src/tests/${name}`;
+  if (!enrolled.has(file)) suites.push({ name, file });
+}
+
 console.log("\n=======================================================");
 console.log("🚀 KARIXO PLATFORM COMPREHENSIVE TEST SUITE");
 console.log("=======================================================");
@@ -90,16 +95,18 @@ let totalPassedSuites = 0;
 
 for (const suite of suites) {
   console.log(`\n⏳ Running: ${suite.name}...`);
-  const result = spawnSync("node", ["--env-file=.env.local", tsxCli, suite.file], {
+  const result = spawnSync(process.execPath, ["--import", "tsx", suite.file], {
     stdio: "inherit",
     env: process.env,
+    timeout: 120_000,
+    killSignal: "SIGKILL",
   });
 
   if (result.status === 0) {
     totalPassedSuites++;
   } else {
     allPassed = false;
-    console.error(`❌ Suite failed: ${suite.name}`);
+    console.error(`❌ Suite failed: ${suite.name}${result.error ? ` (${result.error.message})` : ""}`);
   }
 }
 

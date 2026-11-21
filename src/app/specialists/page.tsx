@@ -7,6 +7,8 @@
 // island. The client island overlays the search/list UI on top of the static
 // server-rendered shell — the H1 is only ever present once in the DOM.
 
+import { PageSeo } from "@/components/seo/PageSeo";
+import { publicPages } from "@/services/seo/publicPages";
 import { Suspense } from "react";
 import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
@@ -18,6 +20,7 @@ export default function SpecialistsPage() {
   return (
     <div className="min-h-screen flex flex-col bg-bg">
       <Navbar />
+      <PageSeo page={publicPages.specialists} crumbs={[publicPages.specialists]} />
 
       <section className="border-b border-border bg-gradient-to-b from-accent/10 to-transparent">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
@@ -45,7 +48,7 @@ export default function SpecialistsPage() {
               {CATEGORIES.map((c) => (
                 <li key={c.slug}>
                   <Link
-                    href={`/specialists?category=${c.slug}`}
+                    href={`/services/${c.slug}`}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs bg-surface border border-border text-text-secondary hover:border-accent hover:text-accent transition-colors"
                   >
                     {c.icon && <span aria-hidden="true">{c.icon}</span>}

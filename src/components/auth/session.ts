@@ -15,3 +15,13 @@ export function getStoredToken(): string | null {
 export function authHeaders(): Record<string, string> {
   return {};
 }
+
+/** Only a positive server acknowledgment permits the UI to report logout. */
+export async function confirmBrowserLogout(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/auth/logout", {
+      method: "POST", cache: "no-store", redirect: "error", keepalive: true, signal: AbortSignal.timeout(8_000),
+    });
+    return response.ok && (await response.json()).success === true;
+  } catch { return false; }
+}

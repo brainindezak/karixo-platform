@@ -515,7 +515,7 @@ export async function POST(req: NextRequest) {
         specialistId: specialistId,
         participantIds: [auth.callerUser.user.id, specialistProfile.userId],
         status: "active",
-        lastMessagePreview: `رزرو جدید: ${bookingDate} ${startTime} — خدمت ${serviceId} — ریسک ${riskAssessment.overallRiskLevel}`,
+        lastMessagePreview: "گفتگوی رزرو",
       } as any).onConflictDoNothing();
       });
     } catch (e) {

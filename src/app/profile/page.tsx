@@ -154,9 +154,8 @@ export default function ProfilePage() {
     }
   };
 
-  const logout = () => {
-    session.logout();
-    router.push("/");
+  const logout = async () => {
+    if (await session.logout()) router.replace("/");
   };
 
   const roleLabels: Record<string, string> = {

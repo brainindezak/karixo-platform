@@ -128,6 +128,9 @@ async function main() {
   // set production env BEFORE the dynamic import. Even though the module
   // bundle is compiled in this non-production test runner, the runtime env is
   // what the server sees at boot in a real production deploy.
+  // Initialize the isolated Unix-socket fixture before emulating production
+  // auth semantics. The separate TLS tests assert prod rejects local plaintext.
+  await import("@/db");
   await withEnvAsync(
     {
       NODE_ENV: "production",

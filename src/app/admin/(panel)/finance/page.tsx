@@ -185,6 +185,7 @@ export default function AdminFinancePage() {
 
   return (
     <StaffPage title="عملیات مالی بازار (مشاهده و بررسی)" maxWidth="full">
+      <Link href="/admin/finance/identity-billing" className="mb-4 inline-block rounded-lg border px-3 py-2 text-sm font-bold">صورتحساب استعلام هویت (محیط آزمایش)</Link>
       <div className="space-y-6">
         {loading ? (
           <div className="space-y-4">
@@ -387,10 +388,12 @@ export default function AdminFinancePage() {
                                     ثبت پیگیری انتقال
                                   </Button>
                                 )}
-                                <Button size="sm" variant="danger" className="text-xs font-bold" loading={processingId === `${w.id}:reject`} onClick={() => void runWithdrawalAction(w.id, "reject")}>
-                                  <XCircle size={14} className="ml-1" />
-                                  رد
-                                </Button>
+                                {w.status === "pending" && (
+                                  <Button size="sm" variant="danger" className="text-xs font-bold" loading={processingId === `${w.id}:reject`} onClick={() => void runWithdrawalAction(w.id, "reject")}>
+                                    <XCircle size={14} className="ml-1" />
+                                    رد
+                                  </Button>
+                                )}
                               </div>
                             )}
                           </div>

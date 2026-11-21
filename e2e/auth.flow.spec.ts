@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { TEST_USERS, E2E_OTP } from "./helpers/dev-login";
+import { TEST_USERS, E2E_OTP, loginViaDevLogin } from "./helpers/dev-login";
 
 // ─── AUTH FLOW (P4) ────────────────────────────────────────────────────────
 // The OTP login journey is the single most incident-prone flow in this app
@@ -7,10 +7,8 @@ import { TEST_USERS, E2E_OTP } from "./helpers/dev-login";
 // This spec drives the REAL login UI: phone → OTP request → code entry
 // (wrong code rejected, correct code accepted) → role-based landing.
 //
-// Only chromium runs this spec: the OTP endpoints are rate-limited (3
-// requests / 2 min per phone) and the flow is browser-agnostic — running it
-// once keeps the matrix deterministic. It must NOT run in real production
-// (the dev OTP path 403s there by design — that is the fail-closed gate).
+// The release matrix runs each engine on its own disposable database. Keep
+// non-isolated local runs on Chromium so those runs don't share OTP limits.
 
 test.describe("auth flow", () => {
   // OTP challenges are single-active per phone (a new request consumes the
@@ -19,7 +17,7 @@ test.describe("auth flow", () => {
   // Run them serially so request→verify completes before the next test.
   test.describe.configure({ mode: "serial" });
 
-  test.skip(({ browserName }) => browserName !== "chromium", "OTP flow runs once (chromium) to respect OTP rate limits");
+  test.skip(({ browserName }) => browserName !== "chromium" && process.env.KARIXO_E2E_ISOLATED !== "1", "cross-engine OTP requires separate fixture databases");
 
   test("guest is redirected to login, then logs in via OTP and lands on the client dashboard", async ({ page }) => {
     // 1. Guest → protected client page → /login?next=...
@@ -84,4 +82,30 @@ test.describe("auth flow", () => {
     await expect(page).toHaveTitle(/پنل مشتری|کاریکسو/);
     await expect(page.locator("body")).not.toContainText("مرکز فرماندهی مدیریت");
   });
+});
+
+// Browser networking is disabled only for the first attempt; the second goes through the
+// real built route and a fresh session database row.
+test("logout stays on the account after a failed revocation and succeeds on retry", async ({ page, request }) => {
+  const client = await loginViaDevLogin(request, TEST_USERS.client.phone);
+  await page.context().addCookies((await client.storageState()).cookies);
+  await page.goto("/");
+  await page.evaluate(({ id, role }) => {
+    localStorage.setItem("karixo_user", JSON.stringify({ id, role }));
+    window.dispatchEvent(new Event("karixo:auth-change"));
+  }, TEST_USERS.client);
+  await page.goto("/profile");
+  await expect(page).toHaveURL(/\/profile$/);
+  const profileLogout = page.getByRole("button", { name: "خروج از حساب", exact: true }).last();
+  await page.context().setOffline(true);
+  try {
+    await profileLogout.click();
+    await expect(page.getByText("خروج از حساب تأیید نشد؛ دوباره تلاش کنید", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/profile$/);
+  } finally { await page.context().setOffline(false); }
+  expect((await page.request.get("/api/auth/session")).status()).toBe(200);
+  await profileLogout.click();
+  await expect(page).toHaveURL(/\/$/);
+  expect((await page.request.get("/api/auth/session")).status()).toBe(401);
+  expect((await client.get("/api/auth/session")).status(), "the original token is also revoked in the database").toBe(401);
 });

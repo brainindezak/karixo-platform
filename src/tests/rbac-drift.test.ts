@@ -4,7 +4,7 @@
 // Run `scripts/sync-rbac.mjs` to reconcile; drift fails the build (CI).
 //
 // Scope of equality (deliberate):
-//   - EVERY matrix role exists in `roles` (as a system role).
+//   - EVERY matrix role exists in `roles` (as an active system role).
 //   - For SYSTEM roles, the DB role_permissions links equal the matrix list
 //     exactly. Custom roles and route-level permission keys that predate the
 //     mirror are preserved by the sync script and are not part of this check.
@@ -57,7 +57,7 @@ async function main() {
 
   // ── 2. Every matrix role exists in roles, as a system role ──────────────
   const dbRoles = await db
-    .select({ key: roles.key, id: roles.id, isSystem: roles.isSystem })
+    .select({ key: roles.key, id: roles.id, isSystem: roles.isSystem, isActive: roles.isActive })
     .from(roles)
     .where(inArray(roles.key, matrixRoles));
   const dbRoleByKey = new Map(dbRoles.map((r) => [r.key, r]));
@@ -67,9 +67,9 @@ async function main() {
     missingRoles.length === 0,
     missingRoles
   );
-  const nonSystemMatrixRoles = dbRoles.filter((r) => !r.isSystem).map((r) => r.key);
+  const nonSystemMatrixRoles = dbRoles.filter((r) => !r.isSystem || !r.isActive).map((r) => r.key);
   check(
-    "matrix roles are marked isSystem (only DB-side custom roles may be non-system)",
+    "matrix roles are active and marked isSystem (only DB-side custom roles may be non-system)",
     nonSystemMatrixRoles.length === 0,
     nonSystemMatrixRoles
   );
@@ -85,6 +85,7 @@ async function main() {
     linksByRole.get(l.roleId)!.add(l.permissionKey);
   }
 
+  const managedKeys = new Set<string>(matrixPermKeys);
   const drifted: Array<{ role: string; missing: string[]; extra: string[] }> = [];
   for (const role of matrixRoles) {
     const dbRole = dbRoleByKey.get(role);
@@ -92,13 +93,13 @@ async function main() {
     const expected = new Set<string>(matrix[role as keyof typeof matrix] ?? []);
     const actual = linksByRole.get(dbRole.id) ?? new Set();
     const missing = [...expected].filter((k) => !actual.has(k as string));
-    const extra = [...actual].filter((k) => !expected.has(k as string));
+    const extra = [...actual].filter((k) => managedKeys.has(k as string) && !expected.has(k as string));
     if (missing.length > 0 || extra.length > 0) {
       drifted.push({ role, missing, extra });
     }
   }
   check(
-    "system-role permission links equal the matrix (drift → run scripts/sync-rbac.mjs)",
+    "system-role matrix links equal the matrix (drift → run scripts/sync-rbac.mjs)",
     drifted.length === 0,
     drifted
   );

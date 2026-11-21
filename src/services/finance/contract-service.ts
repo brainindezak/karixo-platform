@@ -9,6 +9,7 @@ import {
   PLATFORM_CURRENCY,
   toDecimalString,
   toMinor,
+  toMinorAllowZero,
   fromMinor,
 } from "@/core/finance/money";
 import { DEFAULT_FEE_POLICY, quoteFees, resolveFeePolicy, type FeeQuote, type FeePolicy } from "@/core/finance/feeEngine";
@@ -54,8 +55,8 @@ async function resolveStoredFeePolicy(
     customerFeeValue: Number(row.customerFeeValue),
     specialistFeeType: row.specialistFeeType === "fixed" ? "fixed" : "percentage",
     specialistFeeValue: Number(row.specialistFeeValue),
-    minFeeMinor: toMinor(Number(row.minFee)),
-    maxFeeMinor: row.maxFee == null ? null : toMinor(Number(row.maxFee)),
+    minFeeMinor: toMinorAllowZero(row.minFee),
+    maxFeeMinor: row.maxFee == null ? null : toMinorAllowZero(row.maxFee),
     currency: (row.currency as "TOMAN" | "IRR") || PLATFORM_CURRENCY,
     categoryId: row.categoryId ?? undefined,
     serviceId: row.serviceId ?? undefined,
@@ -109,7 +110,7 @@ export async function quoteForOffer(input: {
   categoryId?: string | null;
   serviceId?: string | null;
 }): Promise<{ quote: FeeQuote; policy: PaymentPolicy }> {
-  const amountMinor = toMinor(typeof input.price === "number" ? input.price : Number(input.price));
+  const amountMinor = toMinor(input.price);
   const feePolicy = await resolveStoredFeePolicy(input.categoryId, input.serviceId, amountMinor);
   const quote = quoteFees(amountMinor, feePolicy);
   const policy = await resolveStoredPaymentPolicy(input.categoryId, input.serviceId);
@@ -204,12 +205,12 @@ export function quoteFromContractSnapshot(row: typeof serviceContracts.$inferSel
     currency: (row.currency as "TOMAN" | "IRR") || PLATFORM_CURRENCY,
     feePolicyId: row.feePolicyId ?? "fee_policy_default_v1",
     feePolicyVersion: row.feePolicyVersion,
-    contractAmountMinor: toMinor(Number(row.totalAmount)),
-    customerFeeMinor: BigInt(Math.trunc(Number(row.customerFee))),
-    specialistFeeMinor: BigInt(Math.trunc(Number(row.specialistFee))),
-    platformFeeMinor: BigInt(Math.trunc(Number(row.platformFee))),
-    customerPayableMinor: toMinor(Number(row.customerPayable)),
-    specialistNetMinor: toMinor(Number(row.specialistNet)),
+    contractAmountMinor: toMinor(row.totalAmount),
+    customerFeeMinor: toMinorAllowZero(row.customerFee),
+    specialistFeeMinor: toMinorAllowZero(row.specialistFee),
+    platformFeeMinor: toMinorAllowZero(row.platformFee),
+    customerPayableMinor: toMinor(row.customerPayable),
+    specialistNetMinor: toMinorAllowZero(row.specialistNet),
     appliedRule: (row.paymentTerms as { appliedRule?: string } | null)?.appliedRule ?? "snapshot",
     rateLabel: (row.paymentTerms as { rateLabel?: string } | null)?.rateLabel ?? "",
   };

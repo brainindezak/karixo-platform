@@ -12,7 +12,7 @@
 //   - multi-device supported (one session row per login)
 
 import { createHash, randomBytes } from "crypto";
-import { and, eq, gt, isNull, lt } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { sessions, users } from "@/db/schema";
 import { isAccountUsable } from "@/core/security/accountStatus";
@@ -23,6 +23,7 @@ import type { NextRequest } from "next/server";
 // so existing importers keep working unchanged.
 import { SESSION_COOKIE } from "./session-cookie";
 export { SESSION_COOKIE };
+const LAST_USED_INTERVAL_MS = 60_000;
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 export interface SessionUser {
@@ -66,19 +67,21 @@ export async function createSession(input: {
   ip?: string;
   userAgent?: string;
 }): Promise<{ token: string; expiresAt: Date }> {
-  const token = generateSessionToken();
-  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+  const fresh = newSession(input);
+  await db.insert(sessions).values(fresh.values);
+  return { token: fresh.token, expiresAt: fresh.values.expiresAt };
+}
 
-  await db.insert(sessions).values({
-    id: `sess_${Date.now()}_${randomBytes(4).toString("hex")}`,
+function newSession(input: { userId: string; ip?: string; userAgent?: string }) {
+  const token = generateSessionToken();
+  return { token, values: {
+    id: `sess_${Date.now()}_${randomBytes(16).toString("hex")}`,
     userId: input.userId,
     tokenHash: hashToken(token),
-    expiresAt,
+    expiresAt: new Date(Date.now() + SESSION_TTL_MS),
     ipAddress: input.ip ?? null,
     userAgent: input.userAgent ?? null,
-  });
-
-  return { token, expiresAt };
+  } };
 }
 
 /**
@@ -86,47 +89,34 @@ export async function createSession(input: {
  * not revoked and not expired, refreshes last_used_at, and resolves the
  * user's DB role.
  */
-export async function validateSession(
-  token: string
-): Promise<SessionUser | null> {
+export async function validateSessionAccount(token: string): Promise<typeof users.$inferSelect | null> {
   if (!token || token.length < 32) return null;
 
-  const tokenHash = hashToken(token);
-  const [session] = await db
-    .select({ id: sessions.id, userId: sessions.userId, expiresAt: sessions.expiresAt })
-    .from(sessions)
-    .where(
-      and(
-        eq(sessions.tokenHash, tokenHash),
-        isNull(sessions.revokedAt),
-        gt(sessions.expiresAt, new Date())
-      )
-    )
-    .limit(1);
+  const now = new Date();
+  const [user] = await db.select({
+    sessionId: sessions.id,
+    lastUsedAt: sessions.lastUsedAt,
+    account: users,
+  }).from(sessions).innerJoin(users, eq(sessions.userId, users.id)).where(and(
+    eq(sessions.tokenHash, hashToken(token)),
+    isNull(sessions.revokedAt),
+    gt(sessions.expiresAt, now),
+  )).limit(1);
+  if (!user || !isAccountUsable(user.account)) return null;
 
-  if (!session) return null;
+  // Last-used is display metadata, not proof of auth freshness. Bound the
+  // write rate even when concurrent requests hit multiple app instances.
+  const cutoff = new Date(now.getTime() - LAST_USED_INTERVAL_MS);
+  if (user.lastUsedAt < cutoff) await db.update(sessions).set({ lastUsedAt: now }).where(and(
+    eq(sessions.id, user.sessionId), isNull(sessions.revokedAt), gt(sessions.expiresAt, now), lt(sessions.lastUsedAt, cutoff),
+  )).catch(() => undefined);
 
-  const [user] = await db
-    .select({
-      id: users.id,
-      role: users.role,
-      isActive: users.isActive,
-      deletedAt: users.deletedAt,
-      suspendedAt: users.suspendedAt,
-    })
-    .from(users)
-    .where(eq(users.id, session.userId))
-    .limit(1);
+  return user.account;
+}
 
-  if (!user || !isAccountUsable(user)) return null;
-
-  await db
-    .update(sessions)
-    .set({ lastUsedAt: new Date() })
-    .where(eq(sessions.id, session.id))
-    .catch(() => undefined);
-
-  return { id: user.id, role: user.role };
+export async function validateSession(token: string): Promise<SessionUser | null> {
+  const account = await validateSessionAccount(token);
+  return account ? { id: account.id, role: account.role } : null;
 }
 
 /** Revokes a session (logout / forced logout). */
@@ -151,11 +141,21 @@ export async function revokeAllUserSessions(userId: string): Promise<void> {
 export async function rotateSession(
   oldToken: string
 ): Promise<{ token: string; expiresAt: Date } | null> {
-  const session = await validateSession(oldToken);
-  if (!session) return null;
-
-  await revokeSession(oldToken);
-  return createSession({ userId: session.id });
+  if (!oldToken || oldToken.length < 32) return null;
+  return db.transaction(async (tx) => {
+    // Only the request that consumes a still-valid source token can create a
+    // successor. An insertion failure rolls back consumption of the old token.
+    const now = new Date();
+    const [old] = await tx.update(sessions).set({ revokedAt: now }).where(and(
+      eq(sessions.tokenHash, hashToken(oldToken)), isNull(sessions.revokedAt), gt(sessions.expiresAt, now),
+      sql`exists (select 1 from ${users} where ${users.id} = ${sessions.userId}
+        and ${users.isActive} and ${users.suspendedAt} is null and ${users.deletedAt} is null)`,
+    )).returning({ userId: sessions.userId });
+    if (!old) return null;
+    const fresh = newSession(old);
+    await tx.insert(sessions).values(fresh.values);
+    return { token: fresh.token, expiresAt: fresh.values.expiresAt };
+  });
 }
 
 /** Removes expired sessions (cleanup strategy — call periodically). */

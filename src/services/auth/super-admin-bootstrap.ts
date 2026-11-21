@@ -24,6 +24,7 @@
 //
 // ⚠️  Node runtime only (`node:crypto` via the password module).
 
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -60,9 +61,9 @@ export async function ensureSuperAdminFromEnv(): Promise<BootstrapOutcome> {
     inFlight = runBootstrap().catch((err) => {
       // Allow a retry on the next request instead of caching a failure.
       inFlight = null;
-      const message = err instanceof Error ? err.message : String(err);
-      console.error("[super-admin-bootstrap] failed:", message);
-      return { status: "failed" as const, message };
+      const code = safeServiceErrorCode(err);
+      console.error("[super-admin-bootstrap] failed", { code });
+      return { status: "failed" as const, message: code };
     });
   }
   return inFlight;
@@ -218,12 +219,12 @@ async function runBootstrap(): Promise<BootstrapOutcome> {
     } catch (err) {
       console.warn(
         "[super-admin-bootstrap] profile row not synchronised:",
-        err instanceof Error ? err.message : err
+        { code: safeServiceErrorCode(err) }
       );
     }
 
     console.log(
-      `[super-admin-bootstrap] ${status} super admin "${config.username}" (credential: ${config.credentialSource})`
+      `[super-admin-bootstrap] ${status} super admin (credential: ${config.credentialSource})`
     );
 
     return { status, userId };

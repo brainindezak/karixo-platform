@@ -1,14 +1,16 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useEffect } from "react";
 import { authHeaders } from "@/components/auth/session";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CardSkeleton } from "@/components/ui/Skeleton";
+import { showToast } from "@/components/ui/Toast";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { AppPage } from "@/components/layout/AppPage";
-import { Calendar, CreditCard } from "lucide-react";
+import { Calendar } from "lucide-react";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
 
@@ -27,7 +29,7 @@ interface Booking {
 const statusMap: Record<string, { label: string; variant: "default" | "success" | "warning" | "danger" | "info" }> = {
   pending: { label: "در انتظار تایید متخصص", variant: "warning" },
   confirmed: { label: "تایید شده", variant: "info" },
-  payment_pending: { label: "در انتظار پرداخت", variant: "warning" },
+  payment_pending: { label: "نیازمند بررسی پرداخت", variant: "warning" },
   paid: { label: "پرداخت ثبت‌شده", variant: "success" },
   in_progress: { label: "در حال انجام کار", variant: "info" },
   completed: { label: "تکمیل شده", variant: "success" },
@@ -61,8 +63,12 @@ export default function ClientBookingsPage() {
       const json = await res.json();
       if (json.success) {
         setBookings((prev) => prev.map((b) => (b.id === id ? { ...b, status: json.data.status } : b)));
+      } else {
+        showToast("error", json.message || "لغو رزرو انجام نشد");
       }
-    } catch {}
+    } catch {
+      showToast("error", "ارتباط برقرار نشد؛ وضعیت رزرو را دوباره بررسی کنید");
+    }
   };
 
   return (
@@ -94,15 +100,13 @@ export default function ClientBookingsPage() {
                     </div>
                     <Badge variant={meta.variant} size="sm">{meta.label}</Badge>
                   </div>
-                  <div className="mt-4 flex gap-2 border-t border-border pt-3">
-                    {(b.status === "pending" || b.status === "confirmed" || b.status === "payment_pending") && (
+                  <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+                    <Link href={`/chat?booking=${encodeURIComponent(b.id)}`} className="rounded-xl border border-border px-3 py-2 text-xs font-medium text-accent">گفتگو درباره رزرو</Link>
+                    {(b.status === "pending" || b.status === "confirmed") && (
                       <Button size="sm" variant="outline" onClick={() => handleCancel(b.id)}>لغو رزرو</Button>
                     )}
                     {b.status === "payment_pending" && (
-                      <Button size="sm">
-                        <CreditCard size={13} />
-                        پرداخت محافظت‌شده
-                      </Button>
+                      <p className="text-sm text-text-secondary">پرداخت آنلاین این رزرو فعال نیست. برای بررسی وضعیت با پشتیبانی تماس بگیرید.</p>
                     )}
                   </div>
                 </div>

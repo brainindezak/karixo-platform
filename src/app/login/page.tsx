@@ -15,7 +15,7 @@ import {
   LoginPageBackground,
 } from "@/components/auth/LoginHeroPanel";
 
-import { sanitizeRedirectUrl } from "@/core/security/securityHelpers";
+import { sanitizeRedirectUrl } from "@/core/security/redirect-url";
 
 function LoginForm() {
   const router = useRouter();

@@ -149,8 +149,16 @@ async function main() {
     (await closed.parseCallback({})).errorCode === "signature_invalid"
   );
 
-  await withEnv({ NODE_ENV: "development", NEXT_PUBLIC_USE_MOCK_API: undefined }, () => {
+  await withEnv({ NODE_ENV: "development", NEXT_PUBLIC_USE_MOCK_API: undefined }, async () => {
     check("allowMockPaymentProvider is true in development", allowMockPaymentProvider() === true);
+    const mock = new MockPaymentProvider();
+    const input = { gatewayRef: "GW_capture", amount: 100000, idempotencyKey: "fixture-attempt" };
+    const first = await mock.refundPayment(input);
+    const repeat = await mock.refundPayment(input);
+    const other = await mock.refundPayment({ ...input, idempotencyKey: "fixture-other" });
+    check("Mock refund reference is synthetic, stable on a repeat, and distinct per attempt",
+      first.success && /^mock-refund-[a-f0-9]{64}$/.test(first.providerReference ?? "") &&
+      repeat.providerReference === first.providerReference && other.providerReference !== first.providerReference);
   });
 
   const allowSrc = readFileSync(join(process.cwd(), "src/services/payment/payment-provider.ts"), "utf8");
@@ -176,8 +184,8 @@ async function main() {
     create.includes("paymentGatewayService.createPayment") && !/body\.amount/.test(create)
   );
   check(
-    "payment confirm always calls verifyPayment unless skipProviderVerify",
-    create.includes("paymentGatewayService.verifyPayment") && create.includes("skipProviderVerify")
+    "payment confirm has no skip-provider-verification bypass",
+    create.includes("paymentGatewayService.verifyPayment") && !create.includes("skipProviderVerify") && create.includes("AMOUNT_UNVERIFIED")
   );
 
   console.log("==================================================");

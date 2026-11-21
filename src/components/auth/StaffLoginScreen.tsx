@@ -24,7 +24,7 @@
 //
 // This file only renders the form and shows the server's answer.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, ShieldCheck, User } from "lucide-react";
@@ -34,7 +34,7 @@ import { showToast } from "@/components/ui/Toast";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
 import { LoginHeroPanel, LoginPageBackground } from "@/components/auth/LoginHeroPanel";
 import { broadcastAuthChange } from "@/core/hooks/useCurrentUser";
-import { sanitizeRedirectUrl } from "@/core/security/securityHelpers";
+import { sanitizeRedirectUrl } from "@/core/security/redirect-url";
 import {
   AUTH_ENTRIES,
   AUTH_ENTRY_LIST,
@@ -77,6 +77,12 @@ export interface StaffLoginScreenProps {
   initialUsername?: string | null;
 }
 
+// SSR markup must not accept credential entry or native form submission
+// until React has attached the client submit handler.
+const subscribeToHydration = () => () => {};
+const clientIsReady = () => true;
+const serverIsReady = () => false;
+
 function StaffLoginForm({
   entry,
   next: nextRaw,
@@ -87,6 +93,7 @@ function StaffLoginForm({
   username?: string | null;
 }) {
   const router = useRouter();
+  const hydrated = useSyncExternalStore(subscribeToHydration, clientIsReady, serverIsReady);
   const nextUrl = sanitizeRedirectUrl(nextRaw ?? null);
   // Optional pre-fill only: a username is not a credential and is re-verified
   // by the server; it just saves retyping when an account is on the wrong entry.
@@ -119,7 +126,7 @@ function StaffLoginForm({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (loading) return;
+    if (!hydrated || loading) return;
 
     const trimmedUsername = username.trim();
     let invalid = false;
@@ -291,7 +298,7 @@ function StaffLoginForm({
             </p>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <form method="post" onSubmit={handleSubmit} className="space-y-4" noValidate>
             <Input
               label="نام کاربری سازمانی"
               placeholder="username"
@@ -309,7 +316,7 @@ function StaffLoginForm({
               autoCorrect="off"
               spellCheck={false}
               required
-              disabled={loading}
+              disabled={!hydrated || loading}
               error={usernameError}
             />
 
@@ -339,7 +346,7 @@ function StaffLoginForm({
                 dir="ltr"
                 autoComplete="current-password"
                 required
-                disabled={loading}
+                disabled={!hydrated || loading}
                 error={passwordError}
               />
             </div>
@@ -359,7 +366,7 @@ function StaffLoginForm({
                 autoComplete="one-time-code"
                 dir="ltr"
                 required
-                disabled={loading}
+                disabled={!hydrated || loading}
                 error={totpError}
                 hint="کد ۶ رقمی برنامه Authenticator روی دستگاه شما"
               />
@@ -371,7 +378,7 @@ function StaffLoginForm({
               </p>
             )}
 
-            <Button type="submit" className="w-full" size="lg" loading={loading}>
+            <Button type="submit" className="w-full" size="lg" loading={loading} disabled={!hydrated}>
               {totpRequired ? "تأیید و ورود" : "ورود امن"}
               <ArrowLeft size={18} className="mr-1" />
             </Button>

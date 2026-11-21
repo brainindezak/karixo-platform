@@ -1,3 +1,4 @@
+import { getServiceGuide } from "@/services/seo/serviceGuides";
 // ─── SERVICE / SERVICE×LOCATION SEO PAGE BODY (server component) ─────────────
 // Fully server-rendered: every meaningful element (H1, intro, specialists,
 // variants, locations, related services, FAQ, CTA, internal links) is in the
@@ -16,7 +17,7 @@ import {
 } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
-import { ServiceSpecialistCard } from "@/components/seo/ServiceSpecialistCard";
+import { siteOrigin as baseUrl } from "@/services/seo/site";
 import type {
   ServiceSeoData,
   ServiceLocationSeoData,
@@ -38,8 +39,6 @@ import {
   faNum,
   type FaqItem,
 } from "@/services/seo/seoCopy";
-
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 function SectionTitle({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -105,31 +104,16 @@ function TrustSignals({ signals }: { signals: string[] }) {
   );
 }
 
-function SpecialistGrid({
-  title,
-  specialists,
-  emptyNote,
-}: {
-  title: string;
-  specialists: ServiceSeoData["specialists"];
-  emptyNote?: string;
-}) {
-  return (
-    <section className="space-y-4" aria-labelledby="specialists-heading">
-      <SectionTitle icon={<Users size={20} />}>{title}</SectionTitle>
-      {specialists.length > 0 ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {specialists.map((s) => (
-            <ServiceSpecialistCard key={s.id} s={s} />
-          ))}
-        </div>
-      ) : (
-        <p className="rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-6 text-sm text-zinc-400">
-          {emptyNote ?? "به‌زودی متخصصان این خدمت در دسترس قرار می‌گیرند."}
-        </p>
-      )}
-    </section>
-  );
+// Publish aggregates, never listing names, bios, profile IDs, or review content
+// in indexable HTML, metadata, or JSON-LD. The interactive directory handles results.
+function Availability({ title, count, href }: { title: string; count: number; href: string }) {
+  return <section className="space-y-4">
+    <SectionTitle icon={<Users size={20} />}>{title}</SectionTitle>
+    <p className="text-sm leading-relaxed text-zinc-300">{count > 0
+      ? `${faNum(count)} متخصص واجد شرایط در این محدوده برای این خدمت ثبت شده‌اند. امکان انجام کار را پیش از انتخاب بررسی کنید.`
+      : "در این محدوده فعلاً متخصص واجد شرایط برای این خدمت در فهرست عمومی ثبت نشده است."}</p>
+    <Link href={href} className="text-blue-300 hover:underline">جست‌وجو در فهرست متخصصان</Link>
+  </section>;
 }
 
 function RelatedServices({ related }: { related: ServiceSeoData["relatedServices"] }) {
@@ -247,6 +231,25 @@ function Cta({ label, href }: { label: string; href: string }) {
 }
 
 // ── SERVICE PAGE ─────────────────────────────────────────────────────────────
+function ServiceBuyingGuide({ slug, name }: { slug: string; name: string }) {
+  const guide = getServiceGuide(slug);
+  if (!guide) return null;
+  return (
+    <section className="space-y-4" aria-labelledby="service-buying-guide">
+      <h2 id="service-buying-guide" className="text-xl font-bold">راهنمای قیمت و ثبت درخواست {name}</h2>
+      <dl className="grid gap-4 sm:grid-cols-3">
+        {[["چه چیزهایی روی قیمت اثر دارند؟", guide.cost], ["در درخواست چه بنویسیم؟", guide.prepare], ["چطور پیشنهادها را مقایسه کنیم؟", guide.compare]].map(([title, text]) => (
+          <div key={title} className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4">
+            <dt className="mb-2 font-semibold">{title}</dt>
+            <dd className="text-sm leading-relaxed text-zinc-300">{text}</dd>
+          </div>
+        ))}
+      </dl>
+      <Link href={`/guides/${slug}`} className="inline-block text-blue-300 hover:underline">راهنمای مقایسه قیمت خدمات</Link>
+    </section>
+  );
+}
+
 export function ServiceSeoPageBody({ data }: { data: ServiceSeoData }) {
   const { specialty } = data;
   const aliases = serviceAliases(specialty);
@@ -302,11 +305,9 @@ export function ServiceSeoPageBody({ data }: { data: ServiceSeoData }) {
       </header>
 
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-12 px-4 py-12 sm:px-6">
-        <SpecialistGrid
-          title={`متخصصان ${specialty.name} در کاریکسو`}
-          specialists={data.specialists}
-          emptyNote={`هنوز متخصص تأیید‌شده‌ای برای «${specialty.name}» ثبت نشده است؛ با ثبت درخواست، اولین پیشنهادها را دریافت کنید.`}
-        />
+        <Availability title={`عرضهٔ ${specialty.name} در کاریکسو`} count={data.supplyCount}
+          href={`/specialists?specialty=${specialty.slug}`} />
+        <ServiceBuyingGuide slug={specialty.slug} name={specialty.name} />
         <TrustSignals signals={serviceTrustSignals(specialty)} />
         <HowItWorks />
         <CitiesBlock
@@ -382,10 +383,8 @@ export function ServiceLocationSeoPageBody({ data }: { data: ServiceLocationSeoD
       </header>
 
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-12 px-4 py-12 sm:px-6">
-        <SpecialistGrid
-          title={`متخصصان ${specialty.name} در ${province.name}`}
-          specialists={data.locationSpecialists}
-        />
+        <Availability title={`عرضهٔ ${specialty.name} در ${province.name}`} count={count}
+          href={`/specialists?specialty=${specialty.slug}&province=${province.slug}`} />
         <TrustSignals signals={serviceTrustSignals(specialty)} />
         <HowItWorks />
         <CitiesBlock
@@ -476,10 +475,8 @@ export function ServiceCitySeoPageBody({ data }: { data: ServiceCitySeoData }) {
       </header>
 
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-12 px-4 py-12 sm:px-6">
-        <SpecialistGrid
-          title={`متخصصان ${specialty.name} در ${city.name}`}
-          specialists={data.citySpecialists}
-        />
+        <Availability title={`عرضهٔ ${specialty.name} در ${city.name}`} count={count}
+          href={`/specialists?specialty=${specialty.slug}&province=${province.slug}`} />
         <TrustSignals signals={serviceTrustSignals(specialty)} />
         <HowItWorks />
         <CitiesBlock

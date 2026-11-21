@@ -7,12 +7,12 @@
 ### Platform
 
 - فایل‌های Platform در `drizzle/*.sql` و ترتیبشان در `drizzle/meta/_journal.json` ثبت می‌شوند.
-- `scripts/migrate.mjs` فقط journal اصلی را می‌خواند و روی `DATABASE_URL` اجرا می‌شود؛ فرمان build در `netlify.toml` همین runner را فراخوانی می‌کند.
+- `scripts/migrate.mjs` فقط journal اصلی را می‌خواند؛ حالت پیش‌فرض محلی است و مقصد مدیریت‌شده مسیر صریح خودش را دارد. `netlify.toml` از [مسیر ساخت بدون مهاجرت](release-handoff-fa.md) استفاده می‌کند.
 - migration پیشنهادی `drizzle/pending/0043_platform_schema_health.sql` عمداً بیرون journal مانده است. پس از بررسی و تأیید مسئول پروژه باید جداگانه به مسیر/journal رسمی منتقل شود؛ در وضعیت فعلی deploy runner آن را نمی‌بیند.
 
 ### KIV
 
-- `drizzle/pending/0043_kiv_foundation.sql` فقط برای دیتابیس PostgreSQL مجزای KIV است؛ نه دیتابیس Platform. فایل در journal Platform نیست و نباید با `scripts/migrate.mjs` اجرا شود.
+- `drizzle/pending/0050_kiv_foundation.sql` فقط برای دیتابیس PostgreSQL مجزای KIV است؛ نه دیتابیس Platform. فایل در journal Platform نیست و نباید با `scripts/migrate.mjs` اجرا شود.
 - اجرای مدیریت‌شدهٔ یک‌باره با `npm run migrate:kiv` انجام می‌شود؛ فقط روی Node.js خودمیزبان، با `KIV_APP_SELF_HOSTED=true`, `KIV_DATABASE_SELF_HOSTED=true`, `KIV_DATABASE_URL` خصوصی، `DATABASE_URL` مجزای برنامه و `KIV_RATE_LIMIT_HMAC_SECRET` معتبر. TLS لازم است، جز PostgreSQL محلی که صریحاً `KIV_DATABASE_SSL=disable` دارد.
 - بررسی فقط‌خواندنی وضعیت: `npm run migrate:kiv -- --status`. وضعیت‌خوانی URL یا credential را چاپ نمی‌کند.
 - اجرای apply در `NODE_ENV=production` بدون `KIV_MIGRATION_ALLOW_PRODUCTION=YES` رد می‌شود. این متغیر را فقط پس از تأیید مستقل release تنظیم کنید؛ در این مأموریت تنظیم نشده است.
@@ -32,7 +32,7 @@
 1. اجرای مجدد runner را متوقف کنید؛ خروجی `--status` و `public.kiv_migration_history` را بررسی کنید.
 2. از DB جداگانه backup بگیرید و objectهای موجود را با SQL migration و وضعیت PostgreSQL تطبیق دهید.
 3. فقط پس از تعیین اینکه DDL کاملاً rollback شده یا کاملاً commit شده، وضعیت ledger را با review دو نفره reconcile کنید. اجرای blind `DELETE` یا تغییر status ممنوع است.
-4. rollback دستی فقط با `drizzle/pending/0043_kiv_foundation.down.sql` و پس از export/retention review مجاز است؛ SQL rollback وقتی هر یک از جدول‌های KIV داده داشته باشد عمداً exception می‌دهد.
+4. rollback دستی فقط با `drizzle/pending/0050_kiv_foundation.down.sql` و پس از export/retention review مجاز است؛ SQL rollback وقتی هر یک از جدول‌های KIV داده داشته باشد عمداً exception می‌دهد.
 5. down migration ledger را پاک نمی‌کند. پس از rollback، runner schema ناقص را تشخیص داده و apply نمی‌کند؛ reconcile ledger باید دستی و ثبت‌شده باشد.
 
 ## ترتیب و scope

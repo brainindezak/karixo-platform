@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireCallerUser } from "../../../_lib/slice";
+import { CHAT_PRIVATE, requireChatCaller } from "../../../_lib/chat-access";
 import { markNotificationRead } from "../../../_lib/notify";
 import { isUuid } from "@/core/validation/identifiers";
 
@@ -8,7 +8,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const auth = await requireCallerUser(req);
+  const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "اعلان یافت نشد" }, { status: 404 });
@@ -22,5 +22,5 @@ export async function PATCH(
     );
   }
 
-  return NextResponse.json({ success: true, data: { id, isRead: true } });
+  return NextResponse.json({ success: true, data: { id, isRead: true } }, { headers: CHAT_PRIVATE });
 }

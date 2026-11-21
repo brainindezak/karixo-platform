@@ -94,7 +94,7 @@ export default function ContactPage() {
 
           <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-3xl p-5 text-xs text-zinc-400 leading-relaxed">
             <span className="text-white font-bold block mb-1">ساعات کاری و پاسخگویی:</span>
-            شنبه تا پنجشنبه: ۹:۰۰ الی ۱۸:۰۰ — پشتیبانی آنلاین ۲۴ ساعته
+            زمان پاسخ به نوع و مسیر پیگیری درخواست بستگی دارد.
           </div>
         </div>
 

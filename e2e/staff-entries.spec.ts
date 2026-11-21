@@ -9,12 +9,9 @@ import { test, expect } from "@playwright/test";
 //   • the public entry never offers a passkey;
 //   • a failed login is indistinguishable from an unknown username.
 //
-// Chromium only: these are server-driven redirects and form fields, not
-// browser-specific rendering.
+// Every engine exercises the rendered form and real API; no mock response.
 
 test.describe("staff login entries", () => {
-  test.skip(({ browserName }) => browserName !== "chromium", "entry separation is browser-agnostic");
-
   test("guest opening the admin area lands on the ADMIN entry", async ({ page }) => {
     await page.goto("/admin/dashboard");
     await expect(page).toHaveURL(/\/admin\/login\?next=/);
@@ -25,7 +22,9 @@ test.describe("staff login entries", () => {
     await page.goto("/admin/login");
 
     await expect(page.getByLabel("نام کاربری سازمانی")).toBeVisible();
-    await expect(page.getByLabel("رمز عبور", { exact: true })).toBeVisible();
+    const password = page.locator('input[autocomplete="current-password"]');
+    await expect(password).toBeVisible();
+    await expect(password).toHaveAccessibleName("رمز عبور");
 
     // No phone input, no OTP boxes, no passkey button on a staff entry.
     await expect(page.getByPlaceholder("۰۹۱۲۳۴۵۶۷۸۹")).toHaveCount(0);
@@ -36,13 +35,21 @@ test.describe("staff login entries", () => {
   test("a wrong credential returns the same generic answer (no account oracle)", async ({ page }) => {
     await page.goto("/admin/login");
 
-    await page.getByLabel("نام کاربری سازمانی").fill("definitely-not-a-real-user");
-    await page.getByLabel("رمز عبور", { exact: true }).fill("Wrong-Password-123!");
-    await page.getByRole("button", { name: /ورود امن/ }).click();
-
-    await expect(
-      page.getByText("نام کاربری یا رمز عبور نادرست است", { exact: false }).first()
-    ).toBeVisible();
+    const username = page.getByLabel("نام کاربری سازمانی");
+    const password = page.locator('input[autocomplete="current-password"]');
+    const submit = page.getByRole("button", { name: /ورود امن/ });
+    // Disabled until React is hydrated; a fast engine can otherwise submit
+    // the raw SSR form before client-side credential handling is installed.
+    await expect(username).toBeEnabled();
+    await username.fill("definitely-not-a-real-user");
+    await password.fill("Wrong-Password-123!");
+    const [response] = await Promise.all([
+      page.waitForResponse((res) => new URL(res.url()).pathname === "/api/auth/staff/login" && res.request().method() === "POST"),
+      submit.click(),
+    ]);
+    expect(response.status()).toBe(401);
+    expect(await response.json()).toMatchObject({ error: "INVALID_CREDENTIALS" });
+    await expect(page.locator('form p[role="alert"]')).toContainText("نام کاربری یا رمز عبور نادرست است");
     // Still on the entry — no session, no redirect into the panel.
     await expect(page).toHaveURL(/\/admin\/login/);
   });

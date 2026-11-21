@@ -1,5 +1,6 @@
+import { requireChatCaller } from "../_lib/chat-access";
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { disputes, requests, specialistProfiles, tickets, transactions, users } from "@/db/schema";
 import { requireCallerUser } from "../_lib/slice";
@@ -7,7 +8,7 @@ import { logActivity } from "../_lib/activity";
 import { ensureTicketSchema } from "@/db/ensure-ticket-schema";
 import { autoAssignTicket } from "@/services/tickets/ticket-routing";
 import { recordTicketEvent } from "@/services/tickets/ticket-events";
-import { isStaffViewer, listTickets, loadTicketStats } from "@/services/tickets/ticket-service";
+import { listTickets, loadTicketStats } from "@/services/tickets/ticket-service";
 import { slaDueAt, validateTicketDraft } from "@/core/tickets/taxonomy";
 
 // ─── KARIXO TICKETS API ─────────────────────────────────────────────────────
@@ -21,19 +22,6 @@ import { slaDueAt, validateTicketDraft } from "@/core/tickets/taxonomy";
 export const dynamic = "force-dynamic";
 
 const STAFF_ROLES = ["moderator", "support_agent", "financial_manager", "admin", "super_admin"];
-
-/**
- * A dispute ticket promotes into the arbitration `disputes` table so the
- * escrow safety valve actually engages (release/settlement are blocked while
- * an open dispute exists) and the admin decision workflow has a case to act on.
- */
-const OPEN_DISPUTE_STATUSES = [
-  "opened",
-  "under_review",
-  "waiting_evidence",
-  "evidence_requested",
-  "decision_pending",
-] as const;
 
 /** Resolve the paid payment transaction for a request (nullable). */
 async function findPaidTransaction(
@@ -96,27 +84,10 @@ export async function GET(req: NextRequest) {
   if (!auth.ok) return auth.res;
 
   const viewer = { id: auth.callerUser.user.id, role: String(auth.callerUser.user.role) };
-  const staff = isStaffViewer(viewer.role);
-  const params = req.nextUrl.searchParams;
-
   try {
-    // Staff asking for the workspace view get filters; the plain customer call
-    // stays a simple "my tickets, newest first".
     const [rows, stats] = await Promise.all([
-      listTickets({
-        viewer,
-        filters: staff
-          ? {
-              assignment: "all",
-              includeClosed: params.get("includeClosed") === "1",
-              limit: 200,
-            }
-          : {
-              includeClosed: true,
-              limit: 200,
-            },
-      }),
-      loadTicketStats({ viewer }),
+      listTickets({ viewer, customerOnly: true, filters: { includeClosed: true, limit: 200 } }),
+      loadTicketStats({ viewer, customerOnly: true }),
     ]);
 
     return NextResponse.json(
@@ -125,7 +96,7 @@ export async function GET(req: NextRequest) {
         data: rows,
         stats,
         // Kept for callers that only ever needed the flat list.
-        meta: { count: rows.length, staff },
+        meta: { count: rows.length, staff: false },
       },
       { headers: { "Cache-Control": "no-store" } }
     );
@@ -141,7 +112,7 @@ export async function GET(req: NextRequest) {
 // ─── POST ───────────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
+  const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
 
   await ensureTicketSchema();
@@ -227,7 +198,7 @@ export async function POST(req: NextRequest) {
           .where(
             and(
               eq(disputes.requestId, draft.relatedRequestId),
-              inArray(disputes.status, OPEN_DISPUTE_STATUSES)
+              ne(disputes.status, "closed")
             )
           )
           .limit(1);

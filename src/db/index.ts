@@ -1,5 +1,7 @@
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool, type PoolConfig } from "pg";
+import { Pool } from "pg";
+import { runtimePgConfig, databasePoolMax } from "../../scripts/managed-postgres.mjs";
 
 const rawDatabaseUrl = process.env.DATABASE_URL;
 
@@ -10,46 +12,7 @@ if (!rawDatabaseUrl) {
   );
 }
 
-const databaseUrl: string = rawDatabaseUrl;
-
-/**
- * Resolves the SSL config for the PostgreSQL connection.
- *
- * Supabase (and most managed hosts) REQUIRE TLS for remote connections. If a
- * Supabase connection string is used as-is, the `pg` driver would otherwise
- * connect without SSL and every query would fail with a `no pg_hba.conf entry
- * … SSL off` error — the classic "registration silently never persists"
- * failure mode. This resolves TLS the same way scripts/migrate.mjs already
- * does, so local dev (no SSL) and Supabase (SSL) both work out of the box.
- *
- * Precedence:
- *   1. DATABASE_SSL env override (true/false/require/verify-full).
- *   2. `?sslmode=` in DATABASE_URL (deferred to pg's native handling).
- *   3. Remote host ⇒ SSL (rejectUnauthorized:false, matching migrate.mjs).
- *      Local host ⇒ no SSL.
- */
-function resolveSsl(): PoolConfig["ssl"] {
-  const explicit = (process.env.DATABASE_SSL || "").trim().toLowerCase();
-  if (explicit === "false" || explicit === "0" || explicit === "disable") return undefined;
-  if (explicit === "true" || explicit === "1" || explicit === "require") {
-    return { rejectUnauthorized: false };
-  }
-  if (explicit === "verify-full" || explicit === "verify-ca") {
-    return { rejectUnauthorized: true };
-  }
-
-  try {
-    const url = new URL(databaseUrl);
-    // If the caller already set sslmode explicitly, don't override it.
-    if (url.searchParams.has("sslmode")) return undefined;
-    const host = url.hostname;
-    const isLocal = ["localhost", "127.0.0.1", "::1", "0.0.0.0", "postgres", "db", "database"].includes(host);
-    if (!isLocal) return { rejectUnauthorized: false };
-  } catch {
-    // Unparseable URL — leave SSL to pg's defaults rather than guessing.
-  }
-  return undefined;
-}
+const connection = runtimePgConfig(rawDatabaseUrl);
 
 const globalForDb = globalThis as typeof globalThis & {
   __arenaNextJsPostgresqlPool?: Pool;
@@ -58,12 +21,13 @@ const globalForDb = globalThis as typeof globalThis & {
 export const pool =
   globalForDb.__arenaNextJsPostgresqlPool ??
   new Pool({
-    connectionString: databaseUrl,
-    ssl: resolveSsl(),
+    ...connection,
     // Keep the pool from exhausting on serverless cold starts; Supabase's
     // pooler (port 6543, transaction mode) also works best with bounded pools.
-    max: 10,
+    max: databasePoolMax(process.env.DATABASE_POOL_MAX),
     idleTimeoutMillis: 30_000,
+    // Standalone suites should exit after work completes, not wait on idle DB sockets.
+    allowExitOnIdle: process.env.NODE_ENV === "test",
     connectionTimeoutMillis: 10_000,
     // A query with no timeout holds its connection until the client gives up.
     // With max: 10 that is all it takes to starve the whole application:
@@ -81,13 +45,10 @@ if (process.env.NODE_ENV !== "production") {
   globalForDb.__arenaNextJsPostgresqlPool = pool;
 }
 
-// Fail fast with a clear, actionable error instead of letting the first query
-// surface an opaque connection error deep inside a request handler.
+// Idle clients may emit errors after a disconnect. Keep the process alive and
+// log only a bounded driver code, never an error message or connection details.
 pool.on("error", (err) => {
-  console.error(
-    "[db] PostgreSQL pool error:",
-    err instanceof Error ? `${err.name}: ${err.message}` : err
-  );
+  console.error("[db] PostgreSQL pool error", { code: safeServiceErrorCode(err) });
 });
 
 export const db = drizzle(pool);

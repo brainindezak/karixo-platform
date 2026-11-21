@@ -1,8 +1,11 @@
+import { pool } from "@/db";
+import { identityTransaction } from "@/services/identity/transactions";
+import { stepUpAccountLimit, stepUpBinding } from "../../_intent";
 import { NextRequest, NextResponse } from "next/server";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { requireCallerUser } from "@/app/api/_lib/slice";
-import { verifyTotpCode, isTotpEnrolled } from "@/services/otp/totp";
-import { recordStepUp } from "@/services/auth/step-up-service";
+import { claimTotpStepUp, isTotpEnrolled } from "@/services/otp/totp";
+import { recordBoundStepUp } from "@/services/auth/step-up-service";
 import { logActivity } from "@/app/api/_lib/activity";
 
 // ─── STEP-UP TOTP VERIFY (Phase 7) ─────────────────────────────────────────
@@ -14,6 +17,8 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return auth.res;
 
   const user = auth.callerUser.user;
+  const accountLimit = await stepUpAccountLimit(req,"totp-verify",auth.callerUser.user.id,8);
+  if (accountLimit) return accountLimit;
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
 
   const limit = await consumeRateLimit(
@@ -32,7 +37,9 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json().catch(() => ({}));
+    const body = (await req.json().catch(() => ({}))) ?? {};
+    const bound = stepUpBinding(req,user,body);
+    if (bound.response) return bound.response;
     const token = typeof body.token === "string" ? body.token.trim() : "";
     if (!token) {
       return NextResponse.json(
@@ -51,7 +58,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const ok = await verifyTotpCode(user.id, token);
+    const ok = await identityTransaction(pool, async (c) => {
+      if (!(await claimTotpStepUp(c,user.id,token))) return false;
+      return recordBoundStepUp(bound.actor,"totp",bound.intent,c);
+    });
     if (!ok) {
       return NextResponse.json(
         { error: "INVALID_TOTP", message: "کد امنیتی نامعتبر است" },
@@ -59,12 +69,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await recordStepUp({
-      userId: user.id,
-      method: "totp",
-      ip,
-      userAgent: req.headers.get("user-agent") ?? undefined,
-    });
     await logActivity({
       userId: user.id,
       action: "step_up_totp",

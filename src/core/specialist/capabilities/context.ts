@@ -19,6 +19,7 @@
 // Server-only: imports `@/db` and Drizzle. Never import this from a client
 // component — call the API route instead.
 
+import { APPROVED_PAYOUT_BANK_CARD } from "@/core/finance/bank-card-status";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
@@ -169,7 +170,7 @@ export async function buildCapabilityContext(
       .where(
         and(
           eq(specialistBankCards.specialistId, specialistId),
-          eq(specialistBankCards.verificationStatus, "approved")
+          eq(specialistBankCards.verificationStatus, APPROVED_PAYOUT_BANK_CARD)
         )
       )
       .then((r) => r[0]),

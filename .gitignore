@@ -2,8 +2,8 @@ node_modules/
 .next/
 .netlify/
 .env
-.env.local
-.env.production
+.env.*
+!.env.example
 uploads/
 dist/
 build/
@@ -36,3 +36,5 @@ pgstart.mjs
 
 # Generated SEO opportunity report — regenerable, may reflect private GSC data.
 SEO_OPPORTUNITY_REPORT.md
+
+/worker-build/

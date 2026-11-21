@@ -90,6 +90,11 @@ export function Footer() {
                 </Link>
               </li>
               <li>
+                <Link href="/guides" className="text-text-secondary transition-colors hover:text-accent">
+                  راهنمای قیمت خدمات
+                </Link>
+              </li>
+              <li>
                 <Link href="/faq" className="text-text-secondary transition-colors hover:text-accent">
                   سوالات متداول
                 </Link>

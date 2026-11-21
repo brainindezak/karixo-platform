@@ -15,7 +15,12 @@ export const authStepUps = pgTable(
   {
     id: text("id").primaryKey(),
     userId: text("user_id").notNull(),
-    /** "webauthn" | "totp" | "recovery" — what produced this assurance. */
+    /** Null only on grants issued before session binding was introduced. */
+    sessionId: text("session_id"),
+    roleAtVerification: text("role_at_verification"),
+    intentHash: varchar("intent_hash", { length: 64 }),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    /** Factor that produced this assurance. */
     method: varchar("method", { length: 20 }).notNull(),
     /** Assurance level granted: "webauthn" | "totp" | "recovery". */
     assurance: varchar("assurance", { length: 20 }).notNull(),

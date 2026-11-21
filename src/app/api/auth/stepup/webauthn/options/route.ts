@@ -1,3 +1,5 @@
+import { passkeyStepUpBinding } from "@/services/auth/step-up-service";
+import { stepUpAccountLimit, stepUpBinding } from "../../_intent";
 import { NextRequest, NextResponse } from "next/server";
 import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
@@ -26,6 +28,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const accountLimit = await stepUpAccountLimit(req,"webauthn-options",auth.callerUser.user.id,12);
+  if (accountLimit) return accountLimit;
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
   const limit = await consumeRateLimit(
     `stepup-webauthn-options:${auth.callerUser.user.id}:${ip}`,
@@ -44,6 +48,9 @@ export async function POST(req: NextRequest) {
 
   try {
     const user = auth.callerUser.user;
+    const body = await req.json().catch(() => ({}));
+    const bound = stepUpBinding(req,user,body ?? {});
+    if (bound.response) return bound.response;
     const creds = await listWebAuthnCredentials(user.id);
     if (creds.length === 0) {
       return NextResponse.json(
@@ -53,7 +60,7 @@ export async function POST(req: NextRequest) {
     }
 
     const rp = rpConfigForRequest(req);
-    const challenge = await createWebAuthnChallenge({ userId: user.id, purpose: "stepup" });
+    const challenge = await createWebAuthnChallenge({ userId: user.id, purpose: "stepup", stepUpBinding: passkeyStepUpBinding(bound.actor.tokenHash,user.role,bound.intent) });
     const options = await generateAuthenticationOptions({
       rpID: rp.rpID,
       challenge: webAuthnChallengeBytes(challenge),

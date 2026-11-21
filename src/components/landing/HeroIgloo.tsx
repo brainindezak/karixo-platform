@@ -7,9 +7,8 @@
 // cross-fade in sync with the flight. Text/CTAs are real HTML (crisp, a11y,
 // SEO). Falls back to a static poster for SSR / reduced-motion / no-WebGL.
 
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import {
   motion,
   useReducedMotion,
@@ -27,10 +26,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { hasWebGL } from "./heroCinematic/webgl";
-import { scrollBus, progressBus, clamp01 } from "./heroIgloo/scrollBus";
-
-type IglooSceneProps = { initialQuality: number; onReady?: () => void };
+import type { HeroRenderer } from "./heroIgloo/iglooRenderer";
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
@@ -110,137 +106,139 @@ function Poster() {
                 "radial-gradient(circle, rgba(37,99,235,0.30) 0%, rgba(37,99,235,0.13) 38%, transparent 72%)",
             }}
           />
-          <Image
-            src="/brand/logo/karixo-logo.webp"
-            alt="کاریکسو"
-            width={380}
-            height={380}
-            priority
-            className="relative h-full w-full object-contain drop-shadow-[0_10px_60px_rgba(37,99,235,0.45)]"
-          />
+          <picture>
+            <source media="(min-width: 1024px)" srcSet="/landing/hero-poster-logo.webp" />
+            {/* The desktop poster is pre-sized; below lg use the CSS gradient only. */}
+            <img
+              src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+              alt="کاریکسو" width={380} height={380} decoding="async"
+              className="relative h-full w-full object-contain drop-shadow-[0_10px_60px_rgba(37,99,235,0.45)]"
+            />
+          </picture>
         </div>
       </div>
     </>
   );
 }
 
-/** Start conservatively from actual device signals, then let the FPS governor tune. */
+/** Initial tier is stable for one visit to the canvas. Adjust pixels, not geometry. */
 function initialGpuQuality(): number {
   const nav = navigator as Navigator & {
-    hardwareConcurrency?: number;
     deviceMemory?: number;
-    connection?: { saveData?: boolean };
+    connection?: { saveData?: boolean; effectiveType?: string };
   };
-  if (nav.connection?.saveData) return 0;
-  if (
-    (nav.hardwareConcurrency ?? 4) <= 2 ||
-    (nav.deviceMemory ?? 4) <= 2
-  ) {
-    return 0.4;
-  }
-  if (
-    window.innerWidth < 640 ||
-    (nav.hardwareConcurrency ?? 4) <= 4 ||
-    (nav.deviceMemory ?? 4) <= 4
-  ) {
-    return 0.7;
-  }
+  if (nav.connection?.saveData || /^(slow-)?2g$/.test(nav.connection?.effectiveType ?? "") ||
+      typeof WebGL2RenderingContext === "undefined") return 0;
+  if ((nav.hardwareConcurrency || 4) <= 2 || (nav.deviceMemory ?? 4) <= 2) return 0.35;
+  if (window.innerWidth < 640 || (nav.hardwareConcurrency || 4) <= 4 || (nav.deviceMemory ?? 8) <= 4) return 0.65;
   return 1;
 }
 
 export function HeroIgloo() {
-  const reduce = useReducedMotion();
   const rootRef = useRef<HTMLDivElement>(null);
-  const [inView, setInView] = useState(true);
-  const [sceneReady, setSceneReady] = useState(false);
+  const sceneHost = useRef<HTMLDivElement>(null);
+  const renderer = useRef<HeroRenderer | null>(null);
+  const progress = useRef(0);
+  const activeRef = useRef(0);
   const [active, setActive] = useState(0);
-  const [Scene, setScene] = useState<ComponentType<IglooSceneProps> | null>(null);
-  const [gpuQuality, setGpuQuality] = useState(1);
+  const [sceneReady, setSceneReady] = useState(false);
+  const reduce = useReducedMotion();
 
   useEffect(() => {
-    // A route remount can happen after the user previously scrolled through the
-    // page; start this new hero at its opening camera beat, not stale progress.
-    scrollBus.current = 0;
-    progressBus.current = 0;
-  }, []);
-
-  // Capability probing can create a GPU context and is deliberately postponed
-  // until idle, so it cannot compete with the text, search, or first paint.
-  useEffect(() => {
-    if (reduce) return;
-
-    let cancelled = false;
-    let idleId: number | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const idleWindow = window;
-    const detect = async () => {
-      if (cancelled) return;
-      const quality = initialGpuQuality();
-      if (quality === 0 || !hasWebGL()) return;
-      try {
-        // The renderer/model/Three.js graph is a true async chunk. Unlike
-        // next/dynamic at module scope, this does not preload it with the page.
-        const sceneModule = await import("./heroIgloo/IglooScene");
-        if (cancelled) return;
-        setGpuQuality(quality);
-        setScene(() => sceneModule.default);
-      } catch {
-        // Keep the SSR poster if the chunk is unavailable or the device refuses it.
+    const track = rootRef.current;
+    const host = sceneHost.current;
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (!track || !host || typeof IntersectionObserver === "undefined" || !initialGpuQuality()) return;
+    let canvas: HTMLCanvasElement | undefined;
+    let visible = false;
+    let closed = false;
+    let failed = false;
+    let loading = false;
+    let scheduled: number | undefined;
+    let idle = false;
+    const clear = () => {
+      if (scheduled !== undefined) {
+        if (idle) window.cancelIdleCallback(scheduled);
+        else window.clearTimeout(scheduled);
+        scheduled = undefined;
       }
     };
-
-    if (typeof idleWindow.requestIdleCallback === "function") {
-      idleId = idleWindow.requestIdleCallback(detect, { timeout: 1200 });
-    } else {
-      timer = setTimeout(detect, 300);
-    }
-
-    return () => {
-      cancelled = true;
-      if (idleId !== null) idleWindow.cancelIdleCallback?.(idleId);
-      if (timer) clearTimeout(timer);
+    const release = () => {
+      clear();
+      renderer.current?.dispose();
+      renderer.current = null;
+      canvas?.remove();
+      canvas = undefined;
+      setSceneReady(false);
     };
-  }, [reduce]);
-
-  const use3D = Scene !== null && !reduce;
-
-  // Scroll progress across the whole tall section → the R3F scroll bus.
-  const { scrollYProgress } = useScroll({
-    target: rootRef,
-    offset: ["start start", "end end"],
-  });
-
-  useMotionValueEvent(scrollYProgress, "change", (p) => {
-    scrollBus.current = clamp01(p);
-    // Pick the active narrative beat.
-    let idx = 0;
-    for (let i = 0; i < BEATS.length; i++) {
-      if (p >= BEATS[i].range[0]) idx = i;
+    const eligible = () => visible && !closed && !failed && !media.matches && document.visibilityState !== "hidden";
+    async function start() {
+      scheduled = undefined;
+      if (!eligible()) return;
+      loading = true;
+      try {
+        const { mountIgloo } = await import("./heroIgloo/iglooRenderer");
+        if (!eligible()) return;
+        // A canvas cannot be reused after its WebGL context is explicitly lost.
+        canvas = document.createElement("canvas");
+        canvas.className = "block h-full w-full";
+        host!.append(canvas);
+        renderer.current = mountIgloo(canvas, {
+          quality: initialGpuQuality(), initialProgress: progress.current,
+          onReady: () => { if (eligible()) setSceneReady(true); },
+          onFailure: () => { failed = true; release(); },
+        });
+      } catch { failed = true; release(); }
+      finally { loading = false; }
     }
-    setActive((prev) => (prev === idx ? prev : idx));
-  });
-
-  // Unmount the canvas when the section is fully off-screen (free the GPU).
-  useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const io = new IntersectionObserver(
-      ([entry]) => {
-        setInView(entry.isIntersecting);
-        if (!entry.isIntersecting) setSceneReady(false);
-      },
-      { rootMargin: "300px" }
-    );
-    io.observe(el);
-    return () => io.disconnect();
+    function queue() {
+      if (document.readyState !== "complete" || !eligible() || renderer.current || loading || scheduled !== undefined) return;
+      idle = typeof window.requestIdleCallback === "function";
+      scheduled = idle ? window.requestIdleCallback(() => void start(), { timeout: 1500 }) : window.setTimeout(() => void start(), 180);
+    }
+    const visibility = () => {
+      if (document.visibilityState === "hidden") clear();
+      else queue();
+    };
+    const motion = () => { if (media.matches) release(); else queue(); };
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting && entry.intersectionRatio > 0;
+      if (visible) queue();
+      else release();
+    });
+    observer.observe(track);
+    window.addEventListener("load", queue);
+    document.addEventListener("visibilitychange", visibility);
+    media.addEventListener("change", motion);
+    return () => {
+      closed = true;
+      clear();
+      observer.disconnect();
+      window.removeEventListener("load", queue);
+      document.removeEventListener("visibilitychange", visibility);
+      media.removeEventListener("change", motion);
+      renderer.current?.dispose();
+      renderer.current = null;
+      canvas?.remove();
+    };
   }, []);
 
-  const showCanvas = use3D && inView;
-  const beat = BEATS[active];
+  // Motion values move the camera without React commits; only narrative
+  // boundary crossings change the React state.
+  const { scrollYProgress } = useScroll({ target: rootRef, offset: ["start start", "end end"] });
+  useMotionValueEvent(scrollYProgress, "change", (p) => {
+    if (!Number.isFinite(p)) return;
+    progress.current = p;
+    renderer.current?.seek(p);
+    const idx = p >= BEATS[3].range[0] ? 3 : p >= BEATS[2].range[0] ? 2 : p >= BEATS[1].range[0] ? 1 : 0;
+    if (idx !== activeRef.current) { activeRef.current = idx; setActive(idx); }
+  });
+
+  const beat = BEATS[reduce ? 0 : active];
 
   return (
     // Tall scroll track — 360vh gives the fly-through room to breathe.
-    <div ref={rootRef} className="relative w-full" style={{ height: "360vh" }}>
+    <div ref={rootRef} className="relative h-[360vh] w-full motion-reduce:h-auto">
       {/* Pinned cinematic stage */}
       <section
         aria-label="کاریکسو — بازار آنلاین خدمات ایران"
@@ -248,21 +246,13 @@ export function HeroIgloo() {
       >
         {/* Background: 3D canvas or poster */}
         <div className="absolute inset-0 z-0">
-          {showCanvas ? (
-            <div
-              className={`absolute inset-0 transition-opacity duration-[1200ms] ${
-                sceneReady ? "opacity-100" : "opacity-0"
-              }`}
-            >
-              {Scene ? (
-                <Scene
-                  initialQuality={gpuQuality}
-                  onReady={() => setSceneReady(true)}
-                />
-              ) : null}
-            </div>
-          ) : null}
-          {(!showCanvas || !sceneReady) && <Poster />}
+          <Poster />
+          <div
+            ref={sceneHost}
+            aria-hidden="true"
+            data-hero-renderer={sceneReady ? "ready" : "poster"}
+            className={`pointer-events-none absolute inset-0 block h-full w-full transition-opacity duration-700 ${sceneReady ? "opacity-100" : "opacity-0"}`}
+          />
         </div>
 
         {/* Cinematic vignette + legibility gradient */}
@@ -282,7 +272,7 @@ export function HeroIgloo() {
             <motion.div
               key={beat.id}
               variants={heading}
-              initial="hidden"
+              initial={beat.id === "intro" || reduce ? false : "hidden"}
               animate="show"
               exit="exit"
             >
@@ -338,7 +328,7 @@ export function HeroIgloo() {
         </div>
 
         {/* Progress rail + scroll hint */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex flex-col items-center gap-3">
+        <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex flex-col items-center gap-3 motion-reduce:hidden">
           <div className="flex items-center gap-1.5">
             {BEATS.map((b, i) => (
               <span

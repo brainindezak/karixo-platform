@@ -158,8 +158,11 @@ async function main() {
   // migration halfway through.
   const migrateSrc = readFileSync(join(process.cwd(), "scripts", "migrate.mjs"), "utf8");
   check(
-    "the migration runner uses its own client, so long DDL is not capped",
-    /new pg\.Client\(/.test(migrateSrc) && !/statement_timeout/.test(migrateSrc),
+    "migration uses an independent client; the statement timeout is local to the read-only precheck",
+    /new pg\.Client\(/.test(migrateSrc) &&
+      /if \(planOnly\) \{[\s\S]{0,240}BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY[\s\S]{0,190}SET LOCAL statement_timeout/.test(migrateSrc) &&
+      (migrateSrc.match(/statement_timeout/g) ?? []).length === 1 &&
+      /ROLLBACK[\s\S]{0,750}await applyMigrations\(\)/.test(migrateSrc),
     "scripts/migrate.mjs"
   );
 

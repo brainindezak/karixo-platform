@@ -1,3 +1,4 @@
+import { siteOrigin as baseUrl, serializeJsonLd } from "@/services/seo/site";
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { PremiumCursor } from "@/components/ui/PremiumCursor";
@@ -10,8 +11,6 @@ import { CookieConsent } from "@/components/ui/CookieConsent";
 import { CATEGORIES } from "@/db/taxonomy";
 import { Providers } from "./providers";
 import "./globals.css";
-
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://karixo.ir";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -27,19 +26,9 @@ export const metadata: Metadata = {
     template: "%s | کاریکسو",
   },
   description:
-    "کاریکسو - پلتفرم حرفه‌ای ارتباط مشتریان و متخصصین در سراسر ایران. خدمات تاسیسات، نظافت، ساختمان، دیجیتال، خودرو و صدها خدمت دیگر با پرداخت محافظت‌شده و متخصصین احراز هویت شده.",
+    "کاریکسو بازار آنلاین خدمات است؛ دسته‌های خدمات را مرور کنید و برای کار مورد نیاز خود درخواست ثبت کنید.",
   applicationName: "کاریکسو",
   referrer: "origin-when-cross-origin",
-  keywords: [
-    "کاریکسو",
-    "بازار خدمات",
-    "متخصص",
-    "خدمات منزل",
-    "تاسیسات",
-    "نظافت",
-    "تعمیرات",
-    "Karixo",
-  ],
   authors: [{ name: "Karixo", url: baseUrl }],
   creator: "Karixo",
   publisher: "Karixo",
@@ -47,17 +36,6 @@ export const metadata: Metadata = {
     email: false,
     address: false,
     telephone: false,
-  },
-  alternates: {
-    canonical: "/",
-    // KARIXO is fa-IR only today. Declare the canonical and an explicit
-    // x-default so search engines don't infer a multilingual site from
-    // the URL structure. Add a `languages: { "en-IR": ... }` entry here
-    // when the English landing page ships.
-    languages: {
-      "x-default": baseUrl,
-      "fa-IR": baseUrl,
-    },
   },
   icons: {
     icon: [
@@ -75,7 +53,6 @@ export const metadata: Metadata = {
       "پلتفرم حرفه‌ای ارتباط مشتریان و متخصصین. خدمات مورد نیاز خود را با قرارداد شفاف و پرداخت قابل پیگیری دریافت کنید.",
     type: "website",
     locale: "fa_IR",
-    url: baseUrl,
     siteName: "کاریکسو",
     images: [
       {
@@ -124,7 +101,7 @@ const brandKnowsAbout = CATEGORIES.map((c) => c.name);
 const brandSameAs = (process.env.NEXT_PUBLIC_BRAND_SAMEAS ?? "")
   .split(",")
   .map((s) => s.trim())
-  .filter(Boolean);
+  .filter((s) => { try { const u = new URL(s); return u.protocol === "https:" && !u.username && !u.password; } catch { return false; } });
 
 // Organization + WebSite JSON-LD — real, verifiable, no fake data. Enriched for
 // entity/brand SEO so «کاریکسو / KARIXO» is understood as a named entity.
@@ -134,13 +111,11 @@ const organizationJsonLd = {
   "@id": `${baseUrl}/#organization`,
   name: "کاریکسو",
   alternateName: ["Karixo", "کاریکسو", "karixo.ir"],
-  legalName: "کاریکسو",
   slogan: "بازار آنلاین خدمات در ایران",
   url: baseUrl,
   logo: `${baseUrl}/brand/logo/icon-512x512.png`,
   image: `${baseUrl}/brand/logo/icon-512x512.png`,
-  description: "بازار آنلاین خدمات — ارتباط امن مشتریان و متخصصین در ایران",
-  foundingDate: "2024",
+  description: "بازار آنلاین فارسی برای ارتباط متقاضیان خدمات و متخصصان در ایران",
   areaServed: { "@type": "Country", name: "Iran" },
   knowsAbout: brandKnowsAbout,
   knowsLanguage: ["fa", "fa-IR"],
@@ -163,16 +138,7 @@ const websiteJsonLd = {
   url: baseUrl,
   description: "بازار آنلاین خدمات در ایران — تاسیسات، نظافت، ساختمان، دیجیتال، خودرو",
   inLanguage: "fa-IR",
-  isFamilyFriendly: true,
   publisher: { "@id": `${baseUrl}/#organization` },
-  potentialAction: {
-    "@type": "SearchAction",
-    target: {
-      "@type": "EntryPoint",
-      urlTemplate: `${baseUrl}/explore?q={search_term_string}`,
-    },
-    "query-input": "required name=search_term_string",
-  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -183,11 +149,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <meta name="theme-color" content="#09090b" />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(organizationJsonLd) }}
         />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(websiteJsonLd) }}
         />
       </head>
       <body className="min-h-screen bg-bg text-text antialiased font-sans">
@@ -200,12 +166,14 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         {/* In-flow at the very top so `position: sticky` works and the banner
             pushes content down instead of covering it. */}
         <PWAInstallPrompt />
-        <Providers>{children}</Providers>
+        <Providers>
+          {children}
+          <BottomNav />
+        </Providers>
         <KarixoAssistantWidget />
         <ToastContainer />
         <CommandPalette />
         <PremiumCursor />
-        <BottomNav />
         <CookieConsent />
       </body>
     </html>

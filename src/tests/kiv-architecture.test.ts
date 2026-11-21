@@ -54,6 +54,15 @@ check("missing acceptance is refused", !isCompleteKivConsent(false, KIV_REQUIRED
 check("KIV mutating route accepts exact same-origin browser requests", isSameOriginKivMutation(new NextRequest("https://karixo.test/api", { headers: { origin: "https://karixo.test", "sec-fetch-site": "same-origin" } })));
 check("KIV mutating route rejects missing Origin", !isSameOriginKivMutation(new NextRequest("https://karixo.test/api")));
 check("KIV mutating route rejects cross-origin requests", !isSameOriginKivMutation(new NextRequest("https://karixo.test/api", { headers: { origin: "https://evil.test", "sec-fetch-site": "cross-site" } })));
+const savedWebOrigin = process.env.WEB_AUTHN_ORIGIN;
+try {
+  process.env.WEB_AUTHN_ORIGIN = "https://fixture.invalid";
+  check("behind ingress, configured browser origin wins over the internal listener", isSameOriginKivMutation(new NextRequest("http://internal.test:8080/api", {headers:{origin:"https://fixture.invalid","sec-fetch-site":"same-origin"}})));
+  check("a forged forwarded host cannot enable another origin", !isSameOriginKivMutation(new NextRequest("http://internal.test:8080/api", {headers:{origin:"https://another.invalid","x-forwarded-host":"another.invalid"}})));
+} finally {
+  if (savedWebOrigin === undefined) delete process.env.WEB_AUTHN_ORIGIN;
+  else process.env.WEB_AUTHN_ORIGIN = savedWebOrigin;
+}
 check("Persian and Arabic national-code digits normalize without losing zeroes", normalizeIranianNationalCode("٠١۲۳۴۵۶۷۸۹") === "0123456789");
 check("national-code checksum catches malformed values", hasValidIranianNationalCodeChecksum("1234567891") && !hasValidIranianNationalCodeChecksum("1234567890"));
 check("repeated national-code digits are not accepted as valid", !hasValidIranianNationalCodeChecksum("1111111111"));
@@ -93,8 +102,8 @@ check("approval requires required artifacts", throws(() => statusForHumanDecisio
 check("human decision maps to approved only with explicit evidence", statusForHumanDecision({ decision: "approve", actorId: "staff-1", rationaleCode: "verified", requiredArtifactsPresent: true }) === "approved");
 
 const root = process.cwd();
-const migrationPath = "drizzle/pending/0043_kiv_foundation.sql";
-const rollbackPath = "drizzle/pending/0043_kiv_foundation.down.sql";
+const migrationPath = "drizzle/pending/0050_kiv_foundation.sql";
+const rollbackPath = "drizzle/pending/0050_kiv_foundation.down.sql";
 check("pending forward migration exists", existsSync(join(root, migrationPath)));
 check("safe rollback exists", existsSync(join(root, rollbackPath)));
 const migration = readFileSync(join(root, migrationPath), "utf8");

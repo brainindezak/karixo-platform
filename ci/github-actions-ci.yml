@@ -1,18 +1,14 @@
 name: CI
 
-# Quality gate that runs BEFORE Netlify deploys.
-#
-# Context: the Aug 2026 production deploy failed at `next build` because a
-# TypeScript error (SmsIrProvider missing the `name` member) reached main with
-# no pre-merge check. Netlify was effectively the CI server, so every type
-# error became a failed deploy. This workflow moves typecheck / lint / build /
-# tests to pull-request time.
-
+# Reviewable template. Not active until a repository owner explicitly installs it.
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -23,88 +19,73 @@ env:
 
 jobs:
   quality:
-    name: Typecheck, lint & build
+    name: Typecheck, lint, focused suites and build
     runs-on: ubuntu-latest
     timeout-minutes: 20
-
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      # Fails on exactly the class of error that broke the Netlify deploy.
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Lint
-        run: npm run lint
-
-      # A build without DATABASE_URL must still succeed: page-data collection
-      # imports the db module, so a placeholder URL is supplied. Nothing
-      # connects at build time.
-      - name: Build
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - name: Focused checks (no DB)
+        shell: bash
+        run: node --import tsx --test scripts/tests/{auth-security-contract,capture-journal,local-load-smoke,managed-migration-state,managed-postgres,managed-target-auth,payment-preview,payout-evidence,private-storage-contract,refund-evidence,restore-artifacts,workflow-profile-source}.test.*
+      - name: Build with non-routable local fixture
         run: npm run build
         env:
-          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+          DATABASE_URL: postgresql://ci@localhost/ci?host=/tmp/karixo-ci-unavailable
           DATABASE_SSL: "false"
 
-  test:
-    name: Test suite (PostgreSQL)
+  postgres:
+    name: PostgreSQL acceptance (${{ matrix.mode }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
-
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: karixo_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [active, candidate, disposable, recovery]
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      # The suite is run through `node --env-file=.env.local`, so the runner
-      # needs that file to exist.
-      - name: Write test environment
+      - run: npm ci
+      - name: Install PostgreSQL tools if absent
         run: |
-          cat > .env.local <<'EOF'
-          DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/karixo_test
-          DATABASE_SSL=false
-          NEXT_PUBLIC_SITE_URL=http://localhost:3000
-          NEXT_PUBLIC_API_URL=/api
-          NEXT_PUBLIC_USE_MOCK_API=true
-          OTP_PROVIDER=mock
-          PAYMENT_GATEWAY=mock
-          STORAGE_PROVIDER=mock
-          BANK_PROVIDER=mock
-          NOTIFICATION_CHANNELS=in_app
-          ALLOW_TEST_SEED=true
-          EOF
+          if ! command -v pg_config || ! test -x "$(pg_config --bindir)/postgres"; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql
+          fi
+      - name: Run independently isolated suite
+        env:
+          CHECK_MODE: ${{ matrix.mode }}
+        run: |
+          case "$CHECK_MODE" in
+            recovery) bash scripts/tests/run-synthetic-recovery.sh "$(pg_config --bindir)" ;;
+            *) bash scripts/tests/run-local-acceptance.sh "$(pg_config --bindir)" "$CHECK_MODE" ;;
+          esac
 
-      - name: Apply migrations
-        run: node --env-file=.env.local scripts/migrate.mjs
-
-      - name: Run test suite
-        run: npm test
+  browser:
+    name: Built application (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install PostgreSQL tools if absent
+        run: |
+          if ! command -v pg_config || ! test -x "$(pg_config --bindir)/postgres"; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql
+          fi
+      - run: npx playwright install --with-deps chromium
+      - run: bash scripts/tests/run-local-acceptance.sh "$(pg_config --bindir)" browser chromium

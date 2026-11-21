@@ -197,9 +197,14 @@ async function main() {
     "src/app/api/specialists/me/escrow-release/route.ts",
     "src/app/api/specialists/me/withdrawals/route.ts",
   ];
+  const payableService = read("src/services/wallet/wallet-service.ts");
+  const walletLockImplemented = /lockPayableAccount[\s\S]*?lockExistingPayableAccount\(tx, userId\)/.test(payableService) &&
+    /function lockExistingPayableAccount[\s\S]*?\.from\(wallets\)[\s\S]*?\.for\("update"\)/.test(payableService);
   const unlocked = moneyRoutes.filter((f) => {
     const src = read(f);
-    return !(/db\.transaction\(/.test(src) && /\.for\("update"\)/.test(src));
+    const usesSharedLock = f === "src/app/api/specialists/me/withdrawals/route.ts" && walletLockImplemented &&
+      /await lockPayableAccount\(tx, ctx\.user\.id\)/.test(src);
+    return !(/db\.transaction\(/.test(src) && (/\.for\("update"\)/.test(src) || usesSharedLock));
   });
   check(
     "every money-moving path runs in a transaction with SELECT ... FOR UPDATE",

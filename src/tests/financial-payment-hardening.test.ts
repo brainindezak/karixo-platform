@@ -101,7 +101,7 @@ const tests: Array<{ name: string; test: () => Promise<boolean> | boolean }> = [
     name: "Withdrawal completion requires transfer evidence and a different approver",
     test: () => {
       const route = source("src/app/api/finance/withdrawals/[id]/process/route.ts");
-      return route.includes("providerReference.length < 4") && route.includes("settlement.approvedBy === staff.ctx.user.id") && route.includes('"processing"');
+      return route.includes("providerReference === null") && route.includes("!settlement.approvedBy") && route.includes("settlement.approvedBy === staff.ctx.user.id") && route.includes('"processing"');
     },
   },
   {
@@ -119,7 +119,12 @@ const tests: Array<{ name: string; test: () => Promise<boolean> | boolean }> = [
     name: "Refund completion calls the provider before internal completion and binds a stable refund key",
     test: () => {
       const route = source("src/app/api/refunds/[id]/process/route.ts");
-      return route.includes("paymentGatewayService.refundPayment") && route.includes("idempotencyKey: claim.refund.id") && route.includes('status: "processing"') && route.includes('if (refund.status !== "processing")') && route.includes("PARTIAL_REFUND_UNSUPPORTED") && route.includes('"refund_processing"');
+      const claim = route.indexOf('status: "processing"');
+      const provider = route.indexOf("paymentGatewayService.refundPayment");
+      const finalize = route.indexOf('status: "completed",');
+      return claim >= 0 && provider > claim && finalize > provider && route.includes("idempotencyKey: claim.refund.id") &&
+        route.includes('refund.status !== "processing" || !claimed || refund.paymentId !== claimed.paymentId') &&
+        route.includes("PARTIAL_REFUND_UNSUPPORTED") && route.includes('"refund_processing"');
     },
   },
 ];

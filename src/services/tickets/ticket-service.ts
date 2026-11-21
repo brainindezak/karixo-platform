@@ -16,7 +16,7 @@
 //
 // Node runtime only (imports the DB).
 
-import { and, asc, desc, eq, gte, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { tickets, ticketMessages, users } from "@/db/schema";
 import { ensureTicketSchema } from "@/db/ensure-ticket-schema";
@@ -153,10 +153,11 @@ export interface ListTicketFilters {
 export async function listTickets(input: {
   viewer: { id: string; role: string };
   filters?: ListTicketFilters;
+  customerOnly?: boolean;
 }): Promise<TicketListRow[]> {
   await ensureTicketSchema();
   const { viewer, filters = {} } = input;
-  const staff = isStaffViewer(viewer.role);
+  const staff = !input.customerOnly && isStaffViewer(viewer.role);
 
   const conditions: SQL[] = [];
 
@@ -307,6 +308,7 @@ function toListRow(input: {
 // ─── Stats ──────────────────────────────────────────────────────────────────
 
 export async function loadTicketStats(input: {
+  customerOnly?: boolean;
   viewer: { id: string; role: string };
 }): Promise<TicketStats> {
   await ensureTicketSchema();
@@ -341,7 +343,7 @@ export async function loadTicketStats(input: {
       ROUND(AVG(EXTRACT(EPOCH FROM (t.first_response_at - t.created_at)) / 60.0))::int
                                                                                  AS "avgFirstResponseMinutes"
     FROM tickets t
-    WHERE ${isStaffViewer(input.viewer.role) ? sql`true` : sql`t.user_id = ${input.viewer.id}`}
+    WHERE ${!input.customerOnly && isStaffViewer(input.viewer.role) ? sql`true` : sql`t.user_id = ${input.viewer.id}`}
   `);
 
   const row = (result.rows[0] ?? {}) as Record<string, unknown>;
@@ -373,6 +375,7 @@ export async function loadTicketStats(input: {
 // ─── Detail ─────────────────────────────────────────────────────────────────
 
 export async function getTicketDetail(input: {
+  customerOnly?: boolean;
   ticketId: string;
   viewer: { id: string; role: string };
 }): Promise<{ ok: true; ticket: TicketDetail } | { ok: false; status: number; message: string }> {
@@ -386,7 +389,7 @@ export async function getTicketDetail(input: {
 
   if (!row) return { ok: false, status: 404, message: "تیکت یافت نشد" };
 
-  const staff = isStaffViewer(input.viewer.role);
+  const staff = !input.customerOnly && isStaffViewer(input.viewer.role);
   if (!staff && row.ticket.userId !== input.viewer.id) {
     return { ok: false, status: 403, message: "دسترسی به این تیکت مجاز نیست" };
   }
@@ -405,7 +408,7 @@ export async function getTicketDetail(input: {
     .from(ticketMessages)
     .leftJoin(users, eq(ticketMessages.senderId, users.id))
     .where(messageCondition)
-    .orderBy(asc(ticketMessages.createdAt))
+    .orderBy(desc(ticketMessages.createdAt), desc(ticketMessages.id))
     .limit(500);
 
   const [requester] = await db
@@ -473,7 +476,7 @@ export async function getTicketDetail(input: {
         : null,
       canReply: staff ? true : row.ticket.status !== "closed",
       transitionOptions: staff ? [...ticketStatus(row.ticket.status).next] : [],
-      messages: messageRows.map((m) => ({
+      messages: messageRows.reverse().map((m) => ({
         id: m.message.id,
         senderId: m.message.senderId,
         senderName: displayName(m.senderFirst, m.senderLast),
@@ -501,6 +504,7 @@ export type AddMessageResult =
  * once per write, inside one transaction.
  */
 export async function addTicketMessage(input: {
+  customerOnly?: boolean;
   ticketId: string;
   author: { id: string; role: string };
   content: string;
@@ -516,7 +520,7 @@ export async function addTicketMessage(input: {
   const [ticket] = await db.select().from(tickets).where(eq(tickets.id, input.ticketId)).limit(1);
   if (!ticket) return { ok: false, status: 404, message: "تیکت یافت نشد" };
 
-  const staff = isStaffViewer(input.author.role);
+  const staff = !input.customerOnly && isStaffViewer(input.author.role);
   if (!staff && ticket.userId !== input.author.id) {
     return { ok: false, status: 403, message: "دسترسی به این تیکت مجاز نیست" };
   }

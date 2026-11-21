@@ -1,30 +1,6 @@
 import { timingSafeEqual } from "crypto";
 
-/**
- * Validates and sanitizes a relative redirect URL to prevent Open Redirect attacks.
- * Rejects external URLs, protocol-relative URLs (//), javascript: or data: URIs.
- */
-export function sanitizeRedirectUrl(url: string | null | undefined): string | null {
-  if (!url || typeof url !== "string") return null;
-  const trimmed = url.trim();
-
-  // Must start with a single slash, not // or /\
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
-    return null;
-  }
-
-  // Reject anything containing protocol schemes like javascript:, data:, vbscript:, http:, etc.
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(trimmed)) {
-    return null;
-  }
-
-  // Reject CRLF characters which could lead to HTTP Response Splitting
-  if (/[\r\n\0]/g.test(trimmed)) {
-    return null;
-  }
-
-  return trimmed;
-}
+export { sanitizeRedirectUrl } from "./redirect-url";
 
 /**
  * Timing-safe string comparison to protect against timing attacks on tokens / hashes.

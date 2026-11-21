@@ -1,11 +1,5 @@
-// ─── KARIXO HERO (igloo-style) — scroll bridge + camera journey ─────────────
-// A module-level scroll bus lets the DOM scroll value reach the R3F render loop
-// WITHOUT triggering React re-renders on every scroll tick: the DOM writes
-// `scrollBus.current` from a framer-motion event, the scene reads it inside
-// useFrame and eases toward it. This is what makes the fly-through buttery.
-
+// Camera path for the on-demand scroll renderer.
 import * as THREE from "three";
-import { clamp01 } from "./scrollBus";
 
 /** Deterministic PRNG (mulberry32) — pure, seedable, no Math.random. */
 export function makeRng(seed: number) {
@@ -58,6 +52,6 @@ export function buildCameraJourney() {
 
 /** Ease the raw scroll a touch so beats breathe (smoothstep). */
 export function easeJourney(p: number): number {
-  const x = clamp01(p);
+  const x = Math.max(0, Math.min(1, p));
   return x * x * (3 - 2 * x);
 }

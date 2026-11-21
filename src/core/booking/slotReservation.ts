@@ -16,6 +16,7 @@
 
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
+import type { MaintenanceConnection } from "@/db/maintenance-connection";
 import { slotReservations } from "@/db/schema";
 
 export const SLOT_RESERVATION_TTL_MS = 10 * 60 * 1000; // 10 minutes, renewable
@@ -195,11 +196,11 @@ export async function getActiveReservationsForSpecialist(
  * and the batch CTE keeps each pass within a few hundred rows) — safe to run
  * from the scheduled cleanup job.
  */
-export async function purgeExpiredSlotReservations(limit = 500): Promise<number> {
+export async function purgeExpiredSlotReservations(limit = 500, conn: MaintenanceConnection = db): Promise<number> {
   const now = new Date();
   const terminalCutoff = new Date(now.getTime() - SLOT_RESERVATION_TTL_MS).toISOString();
   // Expired active leases + non-active terminal rows older than the TTL.
-  const result = await db.execute(sql`
+  const result = await conn.execute(sql`
     WITH batch AS (
       SELECT id FROM slot_reservations
       WHERE (status = 'active' AND expires_at < now())

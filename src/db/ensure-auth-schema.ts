@@ -25,6 +25,7 @@
 
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 
 let ensured: Promise<void> | null = null;
 
@@ -335,13 +336,16 @@ async function applyAuthSchema(): Promise<void> {
  * fails. Never throws.
  */
 export async function ensureAuthSchema(): Promise<void> {
+  // Gerdoo release is an independently checked catalog. The runtime role
+  // must not be able to repair or lock the schema on an auth request.
+  if (process.env.KARIXO_GERDOO === "true") return;
   if (!ensured) {
     ensured = applyAuthSchema().catch((err) => {
       // Allow a retry on the next request instead of caching the failure.
       ensured = null;
       console.error(
         "[auth-schema] self-heal failed:",
-        err instanceof Error ? err.message : err
+        { code: safeServiceErrorCode(err) }
       );
     });
   }

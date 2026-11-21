@@ -43,8 +43,8 @@ export function CookieConsent() {
   if (!visible) return null;
 
   return (
-    <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 sm:max-w-md z-40 animate-fade-in">
-      <div className="bg-zinc-900/95 backdrop-blur-xl border border-zinc-800 rounded-2xl p-5 shadow-2xl">
+    <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 sm:max-w-md z-40">
+      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 shadow-2xl">
         <div className="flex items-start gap-3 mb-3">
           <div className="w-9 h-9 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
             <Cookie size={18} className="text-blue-400" />
@@ -84,7 +84,7 @@ export function CookieConsent() {
           </button>
           <button
             onClick={handleAccept}
-            className="flex-1 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs text-white font-bold transition-colors"
+            className="flex-1 py-2 px-3 rounded-xl bg-blue-700 hover:bg-blue-600 text-xs text-white font-bold transition-colors"
           >
             پذیرش همه
           </button>

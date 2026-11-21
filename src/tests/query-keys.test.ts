@@ -83,6 +83,10 @@ check(
     JSON.stringify(queryKeys.payments.all) === '["payments"]'
 );
 
+check("chat list and thread cache keys differ across accounts",
+  JSON.stringify(queryKeys.conversations.forUser("a")) !== JSON.stringify(queryKeys.conversations.forUser("b")) &&
+  JSON.stringify(queryKeys.conversations.messages("thread", "a")) !== JSON.stringify(queryKeys.conversations.messages("thread", "b")));
+
 // ── 2. apiQueryFn / apiMutate normalization (real fetch mocked) ────────────
 async function withMockFetch(payload: unknown, ok = true) {
   const real = globalThis.fetch;
@@ -170,7 +174,7 @@ async function main() {
   const chatSrc = readFileSync(join(process.cwd(), "src/core/hooks/queries/chat.ts"), "utf8");
   check(
     "chat: send mutation invalidates conversations.all + messages key",
-    chatSrc.includes("queryKeys.conversations.all") && chatSrc.includes("queryKeys.conversations.messages")
+    chatSrc.includes("queryKeys.conversations.forUser") && chatSrc.includes("queryKeys.conversations.messages")
   );
 
   const notificationsSrc = readFileSync(join(process.cwd(), "src/core/hooks/queries/notifications.ts"), "utf8");
@@ -200,7 +204,7 @@ async function main() {
       providerSrc.includes("refetchOnWindowFocus: false")
   );
   const layoutSrc = readFileSync(join(process.cwd(), "src/app/layout.tsx"), "utf8");
-  check("root layout wraps the Providers", layoutSrc.includes("<Providers>{children}</Providers>"));
+  check("root provider wraps the page and the navigation badges", /<Providers>\s*\{children\}\s*<BottomNav\s*\/>\s*<\/Providers>/.test(layoutSrc));
 
   // ── 6. Every hook maps its endpoint to the shared key factory (source
   //       contract: no page should build ad-hoc keys). ─────────────────────

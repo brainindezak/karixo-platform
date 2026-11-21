@@ -13,6 +13,7 @@ export interface BankAccountInput {
 
 export interface BankVerificationResult {
   verified: boolean;
+  unavailable?: true;
   message: string;
   bankName?: string;
   cardPrefix?: string;
@@ -70,7 +71,7 @@ export class FailClosedBankProvider implements BankProvider {
   readonly name = "fail_closed";
 
   async verifyAccount(): Promise<BankVerificationResult> {
-    return { verified: false, message: "تایید واقعی حساب بانکی در این محیط پیکربندی نشده است" };
+    return { verified: false, unavailable: true, message: "تایید واقعی حساب بانکی در این محیط پیکربندی نشده است" };
   }
 }
 
@@ -105,7 +106,7 @@ export class MockBankProvider implements BankProvider {
 
     return {
       verified: true,
-      message: "حساب بانکی و شماره شبا با موفقیت تایید و فعال شد",
+      message: "در محیط آزمایشی فقط قالب کارت و شماره شبا بررسی شد",
       bankName: detectedBank || input.bankName.trim() || "بانک معتبر عضو شتاب",
     };
   }

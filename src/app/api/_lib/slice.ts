@@ -22,10 +22,11 @@ import {
   services,
   payments,
 } from "@/db/schema";
-import { getCaller, type Caller } from "./session";
+import type { Caller } from "./session";
+import { getSessionToken, validateSessionAccount } from "./session-manager";
 import { isContactUnlocked } from "@/core/finance/contactUnlock";
 import { getContractByRequest } from "@/services/finance/contract-service";
-import { isAccountUsable, isStaffRole } from "@/core/security/accountStatus";
+import { isStaffRole } from "@/core/security/accountStatus";
 
 // Second join onto users for the request owner (customer) display name.
 const clientUsers = alias(users, "client_users");
@@ -44,28 +45,11 @@ export interface CallerUser {
 export async function requireCallerUser(
   req: NextRequest
 ): Promise<{ ok: true; callerUser: CallerUser } | { ok: false; res: NextResponse }> {
-  const caller = await getCaller(req);
-  if (!caller) {
-    return {
-      ok: false,
-      res: NextResponse.json(
-        { error: "UNAUTHORIZED", message: "لطفا وارد شوید" },
-        { status: 401 }
-      ),
-    };
-  }
-
-  const [user] = await db.select().from(users).where(eq(users.id, caller.id)).limit(1);
-  if (!user || !isAccountUsable(user)) {
-    return {
-      ok: false,
-      res: NextResponse.json(
-        { error: "UNAUTHORIZED", message: "کاربر در پایگاه داده یافت نشد" },
-        { status: 401 }
-      ),
-    };
-  }
-
+  const token = getSessionToken(req);
+  const user = token ? await validateSessionAccount(token) : null;
+  if (!user) return { ok: false, res: NextResponse.json(
+    { error: "UNAUTHORIZED", message: "لطفا وارد شوید" }, { status: 401 },
+  ) };
   return { ok: true, callerUser: { caller: { id: user.id, role: user.role }, user } };
 }
 

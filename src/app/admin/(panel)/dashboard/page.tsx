@@ -103,9 +103,8 @@ export default function AdminDashboard() {
   const router = useRouter();
   const session = useCurrentUser();
 
-  const handleLogout = () => {
-    session.logout();
-    router.push("/");
+  const handleLogout = async () => {
+    if (await session.logout()) router.replace("/");
   };
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState(false);

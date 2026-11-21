@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 // ─── KARIXO STAFF TOTP (P10) ───────────────────────────────────────────────
 // Optional second factor for staff roles (moderator / support_agent /
 // financial_manager / admin / super_admin), implemented with otplib
@@ -181,4 +182,20 @@ export async function verifyTotpWithSecret(secret: string, token: string): Promi
 /** Test-only: decrypt a stored payload (never call from production paths). */
 export function decryptTotpSecretForTest(payload: string): string {
   return decryptSecret(payload);
+}
+
+/** Consumes one authenticator time step for step-up, globally across sessions/intents. */
+export async function claimTotpStepUp(c: PoolClient, userId: string, token: string) {
+  if (!/^\d{6}$/.test(token)) return false;
+  const {rows:[row]} = await c.query<{secret_encrypted:string;last_step_up_counter:string|null}>(`SELECT secret_encrypted,last_step_up_counter
+    FROM totp_secrets WHERE user_id=$1 AND enabled_at IS NOT NULL FOR UPDATE`,[userId]);
+  if (!row) return false;
+  let timeStep: number;
+  try {
+    const result = await verify({ token, secret: decryptSecret(row.secret_encrypted), epochTolerance:TOTP_WINDOW*TOTP_PERIOD_SECONDS });
+    if (!result.valid || !("timeStep" in result) || (row.last_step_up_counter!==null && result.timeStep<=Number(row.last_step_up_counter))) return false;
+    timeStep=result.timeStep;
+  } catch { return false; }
+  await c.query("UPDATE totp_secrets SET last_step_up_counter=$2,last_verified_at=clock_timestamp() WHERE user_id=$1",[userId,timeStep]);
+  return true;
 }

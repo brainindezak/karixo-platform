@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
@@ -21,9 +21,8 @@ import {
 import { Button } from "@/components/ui/Button";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { CapabilityNavLinks } from "@/components/specialist/capability/CapabilityNavLinks";
-import { authHeaders } from "@/components/auth/session";
-import { notificationService } from "@/core/services/notificationService";
-import { wsService } from "@/core/services/wsService";
+import { useChatUnread } from "@/core/hooks/queries/chat";
+import { useUnreadNotifications } from "@/core/hooks/queries/notifications";
 import { soundEngine } from "@/core/sound/soundEngine";
 
 interface NavbarUser {
@@ -49,54 +48,14 @@ function roleLabel(role?: string): string {
 export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [muted, setMuted] = useState(false);
 
   const router = useRouter();
   const pathname = usePathname();
   const session = useCurrentUser();
+  const unreadChat = useChatUnread(session.user?.id ?? null);
 
-  useEffect(() => {
-    if (session.isAuthenticated && session.user?.id) {
-      notificationService.fetchNotifications();
-      notificationService.startPolling(60000);
-      // P1 realtime: new notifications arrive instantly; polling stays as the
-      // REST fallback. fetchNotifications() re-reads the badge + list.
-      const unsub = wsService.on("notification:new", () => notificationService.fetchNotifications());
-      wsService.connect(session.user.id);
-      return () => {
-        unsub();
-        notificationService.stopPolling();
-      };
-    }
-
-    return () => {
-      notificationService.stopPolling();
-    };
-  }, [session.isAuthenticated, session.user?.id]);
-
-  useEffect(() => {
-    if (!session.isAuthenticated) return;
-
-    let active = true;
-
-    fetch("/api/notifications", {
-      headers: authHeaders(),
-    })
-      .then((r) => r.json())
-      .then((d) => {
-        if (!active || !d?.success) return;
-
-        const unread = (d.data as Array<{ isRead: boolean }>).filter((n) => !n.isRead).length;
-
-        setUnreadNotifications(unread);
-      })
-      .catch(() => undefined);
-
-    return () => {
-      active = false;
-    };
-  }, [session.isAuthenticated]);
+  const unreadNotifications = useUnreadNotifications(session.user?.id ?? null);
 
   const user: NavbarUser | null =
     userOverride ??
@@ -109,14 +68,13 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
         }
       : null);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (onLogout) {
       onLogout();
       return;
     }
 
-    session.logout();
-    router.push("/");
+    if (await session.logout()) router.replace("/");
   };
 
   const navLinks = [
@@ -211,10 +169,11 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
 
                 <Link
                   href="/chat"
-                  aria-label="پیام‌ها"
-                  className="rounded-xl p-2 text-text-muted transition-colors hover:bg-surface-hover hover:text-text"
+                  aria-label={unreadChat ? `پیام‌ها (${unreadChat.toLocaleString("fa-IR")} خوانده نشده)` : "پیام‌ها"}
+                  className="relative rounded-xl p-2 text-text-muted transition-colors hover:bg-surface-hover hover:text-text"
                 >
                   <MessageSquare size={18} aria-hidden="true" />
+                  {unreadChat > 0 && <span aria-hidden="true" className="absolute top-1 right-1 rounded-full bg-danger-strong px-1 text-[9px] font-bold text-white">{unreadChat > 9 ? "۹+" : unreadChat.toLocaleString("fa-IR")}</span>}
                 </Link>
 
                 <div className="relative">

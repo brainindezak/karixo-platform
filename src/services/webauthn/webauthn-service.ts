@@ -100,6 +100,7 @@ export interface ChallengeRecord {
 export async function createWebAuthnChallenge(input: {
   userId?: string | null;
   purpose: "register" | "login" | "stepup";
+  stepUpBinding?: string;
 }): Promise<string> {
   await ensureAuthSchema();
   const challenge = randomBytes(32).toString("base64url");
@@ -108,6 +109,7 @@ export async function createWebAuthnChallenge(input: {
     challengeHash: hashWebAuthnChallenge(challenge),
     userId: input.userId ?? null,
     purpose: input.purpose,
+    stepUpBinding: input.stepUpBinding ?? null,
     expiresAt: new Date(Date.now() + WEB_AUTHN_CHALLENGE_TTL_MS),
   });
   return challenge;
@@ -122,6 +124,7 @@ export async function createWebAuthnChallenge(input: {
 export async function consumeWebAuthnChallenge(input: {
   challenge: string;
   purpose: "register" | "login" | "stepup";
+  stepUpBinding?: string;
   userId?: string | null;
 }): Promise<ChallengeRecord | null> {
   await ensureAuthSchema();
@@ -142,6 +145,7 @@ export async function consumeWebAuthnChallenge(input: {
 
   if (!row) return null;
   if (input.userId && row.userId !== input.userId) return null;
+  if (input.purpose === "stepup" && (!input.stepUpBinding || row.stepUpBinding !== input.stepUpBinding)) return null;
 
   // Atomic single-use claim. If another request claimed it first, fail.
   const claimed = await db
@@ -150,6 +154,7 @@ export async function consumeWebAuthnChallenge(input: {
     .where(
       and(
         eq(webauthnChallenges.id, row.id),
+        gt(webauthnChallenges.expiresAt, new Date()),
         isNull(webauthnChallenges.consumedAt)
       )
     )

@@ -1,19 +1,35 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCallerUser } from "../../_lib/slice";
-import { authorizeStoredFile } from "../../_lib/files";
+import { authorizeStoredFile, publicS3Media } from "../../_lib/files";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { storageService } from "@/services/storage/storage-service";
 import { isUuid } from "@/core/validation/identifiers";
 
 const SIGNED_TTL_SECONDS = 60;
+const PRIVATE_HEADERS = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params;
+  if (!isUuid(id)) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404, headers: PRIVATE_HEADERS });
   const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  if (!auth.ok) {
+    // Other preferences and stale session cookies are often present even for
+    // public image requests. Only intentionally public avatars/portfolios
+    // qualify; never fall back to an unauthenticated general file lookup.
+    if (process.env.KARIXO_S3_ENDPOINT || process.env.ARVAN_S3_ENDPOINT) {
+      const limit = await enforceRateLimit(req, "file:public-media", RATE_LIMITS.fileAccess);
+      if (limit) return limit;
+      const media = await publicS3Media(id);
+      const signed = media && await storageService.getSignedUrl(media.objectKey, SIGNED_TTL_SECONDS, media.bucket);
+      if (signed) return NextResponse.redirect(signed, { status: 302, headers: PRIVATE_HEADERS });
+    }
+    for (const [key, value] of Object.entries(PRIVATE_HEADERS)) auth.res.headers.set(key, value);
+    return auth.res;
+  }
 
   const limited = await enforceRateLimit(
     req,
@@ -23,24 +39,19 @@ export async function GET(
   );
   if (limited) return limited;
 
-  const { id } = await params;
-  if (!isUuid(id)) {
-    return NextResponse.json({ error: "NOT_FOUND", message: "فایل یافت نشد" }, { status: 404 });
-  }
-
-  const file = await authorizeStoredFile(id, {
-    id: auth.callerUser.user.id,
-    role: auth.callerUser.user.role,
-  });
+  const file = await authorizeStoredFile(id, auth.callerUser.user);
   if (!file) {
     return NextResponse.json(
       { error: "FORBIDDEN", message: "دسترسی به این فایل مجاز نیست" },
-      { status: 403 }
+      { status: 403, headers: PRIVATE_HEADERS }
     );
   }
 
   const signed = await storageService.getSignedUrl(file.objectKey, SIGNED_TTL_SECONDS, file.bucket);
-  const url = signed ?? `/api/files/${file.id}`;
+  if (!signed || (signed.startsWith("/mock-storage/") && file.folder.toLowerCase() === "chat")) {
+    return NextResponse.json({ error: "FILE_UNAVAILABLE" }, { status: 503, headers: PRIVATE_HEADERS });
+  }
+  const url = signed;
 
   const wantsJson =
     req.nextUrl.searchParams.get("format") === "json" ||
@@ -56,11 +67,11 @@ export async function GET(
         url,
         expiresIn: SIGNED_TTL_SECONDS,
       },
-    });
+    }, { headers: PRIVATE_HEADERS });
   }
 
   if (signed && !signed.startsWith("/mock-storage/")) {
-    return NextResponse.redirect(signed, 302);
+    return NextResponse.redirect(signed, { status: 302, headers: PRIVATE_HEADERS });
   }
 
   return NextResponse.json({
@@ -72,5 +83,5 @@ export async function GET(
       url,
       expiresIn: SIGNED_TTL_SECONDS,
     },
-  });
+  }, { headers: PRIVATE_HEADERS });
 }

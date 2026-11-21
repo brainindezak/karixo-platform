@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import { advanceHeroCamera, heroPixelRatio } from "@/components/landing/heroIgloo/renderPolicy";
 import { buildConstellation } from "@/components/landing/heroCinematic/scene";
 
 let passed = 0;
@@ -21,8 +22,7 @@ function check(name: string, condition: boolean, detail?: unknown) {
 
 const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
 const hero = read("src/components/landing/HeroIgloo.tsx");
-const scene = read("src/components/landing/heroIgloo/IglooScene.tsx");
-const webgl = read("src/components/landing/heroCinematic/webgl.ts");
+const scene = read("src/components/landing/heroIgloo/iglooRenderer.ts");
 const smoothScroll = read("src/components/landing/SmoothScrollProvider.tsx");
 const cursor = read("src/components/ui/PremiumCursor.tsx");
 const landingCursor = read("src/components/landing/InteractiveCursor.tsx");
@@ -37,33 +37,27 @@ console.log("\n⚡ Performance contracts");
 console.log("=".repeat(58));
 
 check(
-  "the hero defers WebGL capability detection until browser idle",
-  /requestIdleCallback/.test(hero) && /timeout:\s*1200/.test(hero)
+  "the hero waits for load, viewport visibility and browser idle",
+  /requestIdleCallback/.test(hero) && /document.readyState !== "complete"/.test(hero) && /IntersectionObserver/.test(hero)
 );
 check(
-  "the Three.js scene is a true async chunk, not a preloaded next/dynamic import",
-  /await import\("\.\/heroIgloo\/IglooScene"\)/.test(hero) &&
-    !/import\s+dynamic\s+from/.test(hero) &&
-    !/from\s+["']\.\/heroCinematic\/scene["']|from\s+["']\.\/heroIgloo\/journey["']/.test(hero)
+  "Three.js is a true async chunk and the renderer has no R3F runtime",
+  /await import\("\.\/heroIgloo\/iglooRenderer"\)/.test(hero) &&
+    !/import\s+dynamic\s+from|from\s+["']three["']/.test(hero) && !/@react-three\/fiber/.test(scene)
 );
 check(
-  "the WebGL probe releases its temporary context",
-  /WEBGL_lose_context/.test(webgl) && /loseContext\(\)/.test(webgl)
+  "only the real WebGL context is opened and it is explicitly released",
+  /getContext\("webgl2"/.test(scene) && !/hasWebGL/.test(hero) && /loseContext\(\)/.test(scene)
 );
 check(
-  "the scene starts with a device-budgeted quality and DPR",
-  /initialGpuQuality/.test(hero) && /initialQuality/.test(scene) && /window\.devicePixelRatio/.test(scene) && /quality === 0 \|\| !hasWebGL/.test(hero)
+  "canvas keeps a hard bound even at 4K, without exceeding the device DPR",
+  heroPixelRatio(3840, 2160, 3, 1) ** 2 * 3840 * 2160 <= 2_100_001 && heroPixelRatio(390, 800, 3, 0.35) < 1.25
 );
-check(
-  "dust animation changes a uniform instead of rewriting the position buffer",
-  /uniforms\.uTime\.value/.test(scene) &&
-    !/getAttribute\("position"\)[\s\S]{0,180}\.setY\(/.test(scene) &&
-    !/p\.needsUpdate\s*=\s*true/.test(scene)
-);
-check(
-  "the FPS governor can downshift without exceeding the device's ceiling",
-  /fps < 48/.test(scene) && /fps > 57/.test(scene) && /maxQuality/.test(scene)
-);
+let camera = 0;
+for (let i = 0; i < 70; i++) camera = advanceHeroCamera(camera, 1, 16);
+check("camera reaches exact rest and stops scheduling", camera === 1 && /if \(current !== goal\) schedule/.test(scene));
+check("adaptive quality reduces pixels without rebuilding or re-uploading geometry",
+  /resolutionScale \* 0.85/.test(scene) && /uTime.value = current/.test(scene) && !/needsUpdate\s*=/.test(scene));
 check(
   "Lenis runs RAF only while it is smoothing a scroll and has no permanent loop",
   /lenis\.on\("virtual-scroll",\s*scheduleFrame\)/.test(smoothScroll) &&

@@ -1,26 +1,37 @@
 {
   "name": "karixo-platform",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:hosted": "node --import tsx scripts/hosted-build.mjs",
     "start": "next start",
     "lint": "eslint .",
-    "test": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/tests/run-all.ts",
+    "test": "node --env-file-if-exists=.env.local --import tsx src/tests/run-all.ts",
     "smoke:specialist": "node --env-file=.env.local scripts/smoke-specialist.mjs",
     "seed": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/db/seed-db.ts",
-    "seo:report": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/services/seo/generateOpportunityReport.ts",
+    "seo:report": "node --env-file-if-exists=.env.local --import tsx src/services/seo/generateOpportunityReport.ts",
     "build:e2e": "CONTEXT=deploy-preview E2E_ALLOW_TEST_AUTH=true NEXT_PUBLIC_USE_MOCK_API=true next build",
     "start:e2e": "CONTEXT=deploy-preview E2E_ALLOW_TEST_AUTH=true NEXT_PUBLIC_USE_MOCK_API=true next start -p 3100",
     "test:e2e": "playwright test",
     "test:e2e:report": "playwright show-report",
     "typecheck": "tsc --noEmit",
     "migrate": "node scripts/migrate.mjs",
+    "migrate:gerdoo:check": "node scripts/migrate.mjs --gerdoo-check",
+    "migrate:gerdoo": "node scripts/migrate.mjs --gerdoo-apply",
+    "check:auth:gerdoo": "node scripts/check-managed-auth.mjs",
+    "maintenance": "tsx scripts/run-maintenance.ts",
+    "worker": "node scripts/run-worker.mjs",
     "migrate:kiv": "node node_modules/tsx/dist/cli.mjs scripts/migrate-kiv.ts",
     "sync:workflow": "node --env-file=.env.local scripts/sync-service-workflow.mjs",
-    "sync:rbac": "node scripts/sync-rbac.mjs",
+    "sync:rbac": "node --import tsx scripts/sync-rbac.mjs",
     "test:staff-auth": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/tests/staff-password-auth.test.ts",
-    "hash-password": "node scripts/hash-password.mjs"
+    "hash-password": "node scripts/hash-password.mjs",
+    "identity:worker": "node --import tsx scripts/run-identity-worker.ts",
+    "build:worker": "esbuild scripts/gerdoo-maintenance-handler.ts --bundle --platform=node --packages=external --target=node22 --format=cjs --outfile=worker-build/maintenance.cjs"
   },
   "dependencies": {
     "@fontsource/vazirmatn": "^5.3.0",
@@ -36,6 +47,7 @@
     "@supabase/supabase-js": "^2.112.4",
     "@tanstack/react-query": "^5.102.8",
     "@types/bcryptjs": "^2.4.6",
+    "aws4fetch": "1.0.20",
     "bcryptjs": "^3.0.3",
     "busboy": "1.6.0",
     "date-fns": "^4.4.0",
@@ -71,6 +83,7 @@
     "@types/three": "^0.170.0",
     "drizzle-kit": "^0.31.10",
     "embedded-postgres": "^18.4.0-beta.17",
+    "esbuild": "0.25.12",
     "eslint": "9.39.4",
     "eslint-config-next": "16.2.6",
     "eslint-plugin-jsx-a11y": "^6.10.2",
@@ -78,6 +91,7 @@
     "postcss": "^8.5.26",
     "tailwindcss": "4.1.17",
     "tsx": "^4.19.2",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "ws": "8.23.0"
   }
 }

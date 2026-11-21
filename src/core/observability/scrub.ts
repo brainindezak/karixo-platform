@@ -67,13 +67,14 @@ export function scrubValue(value: unknown): unknown {
   return value;
 }
 
-const KIV_API_PATH = /(?:^|\/)api\/specialists\/me\/identity-cases(?:\/|$)/i;
+const KIV_API_PATH = /(?:^|\/)(?:api\/specialists\/me\/identity-cases|api\/identity|identity-verification)(?:[\/#?]|$)/i;
 
 function isKivApiPath(value: unknown): boolean {
   if (typeof value !== "string") return false;
   if (KIV_API_PATH.test(value)) return true;
   try {
-    return KIV_API_PATH.test(new URL(value, "https://karixo.invalid").pathname);
+    const path = new URL(value, "https://karixo.invalid").pathname;
+    return KIV_API_PATH.test(path);
   } catch {
     return false;
   }
@@ -156,4 +157,36 @@ export function scrubEvent<T extends object>(event: T): T {
   // Sweep the whole event one last time for anything we missed (breadcrumbs,
   // custom tags, module metadata) — preserves structure, removes PII.
   return scrubValue(e) as unknown as T;
+}
+
+/** Export an allowlisted error envelope. Regex masking cannot sanitize unknown
+ * payloads, exception messages, signed URLs, frames with locals, or chat text. */
+export function minimalSentryEvent<T extends object>(event: T): T | null {
+  if (shouldDropKivEvent(event)) return null;
+  const input = event as Record<string, unknown>;
+  const trace = (input.contexts as { trace?: { trace_id?: unknown; span_id?: unknown } } | undefined)?.trace;
+  const traceId = trace?.trace_id;
+  const spanId = trace?.span_id;
+  const exceptions = (input.exception as { values?: { type?: unknown; stacktrace?: { frames?: Record<string, unknown>[] } }[] } | undefined)?.values;
+  const allowTypes = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'AbortError', 'TimeoutError']);
+  const values = (Array.isArray(exceptions) ? exceptions : []).slice(-4).map(({ type, stacktrace }) => ({
+    type: typeof type === 'string' && allowTypes.has(type) ? type : 'Error',
+    value: 'Details withheld',
+    stacktrace: { frames: (Array.isArray(stacktrace?.frames) ? stacktrace.frames : []).slice(-25).map((frame) => ({
+      ...(typeof frame.filename === 'string' && /^(?:app:\/\/\/)?(?:\.next\/)?(?:static|server)\/(?:chunks\/)?[a-z0-9_./\[\]-]{1,200}\.js$/i.test(frame.filename) && !frame.filename.includes('..') ? { filename: frame.filename } : {}),
+      ...(Number.isSafeInteger(frame.lineno) && Number(frame.lineno) > 0 ? { lineno: frame.lineno } : {}),
+      ...(Number.isSafeInteger(frame.colno) && Number(frame.colno) > 0 ? { colno: frame.colno } : {}),
+    })) },
+  }));
+  const release = input.release;
+  const environment = input.environment;
+  const id = input.event_id;
+  return {
+    platform: 'javascript', level: 'error',
+    ...(typeof id === 'string' && /^[a-f0-9]{32}$/.test(id) ? { event_id: id } : {}),
+    ...(typeof release === 'string' && /^[a-f0-9]{40}$/.test(release) ? { release } : {}),
+    ...(environment === 'production' || environment === 'staging' || environment === 'development' ? { environment } : {}),
+    ...(typeof traceId === 'string' && /^[a-f0-9]{32}$/.test(traceId) && typeof spanId === 'string' && /^[a-f0-9]{16}$/.test(spanId) ? { contexts: { trace: { trace_id: traceId, span_id: spanId } } } : {}),
+    ...(values.length ? { exception: { values } } : { message: 'Application error' }),
+  } as T;
 }

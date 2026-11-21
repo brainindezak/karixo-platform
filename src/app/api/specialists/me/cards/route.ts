@@ -129,6 +129,12 @@ export async function POST(req: NextRequest) {
       holderName: cardHolderName,
     });
 
+    // An outage or missing provider is not a real mismatch. Do not persist a
+    // rejected/default card or force a duplicate on the user's next attempt.
+    if (verification.unavailable) return NextResponse.json(
+      { error: "BANK_VERIFICATION_UNAVAILABLE", message: "سرویس تأیید حساب بانکی در دسترس نیست" },
+      { status: 503, headers: { "Cache-Control": "private, no-store" } },
+    );
     const panHash = await sha256Hex(cardNumber);
     const [existing] = await db
       .select({ id: specialistBankCards.id })

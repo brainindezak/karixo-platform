@@ -1,14 +1,18 @@
+import { requiresPayoutIdentity, withdrawalIdentityGate } from "@/services/identity/payout-gate";
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { APPROVED_PAYOUT_BANK_CARD } from "@/core/finance/bank-card-status";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { settlements, transactions, specialistProfiles, users } from "@/db/schema";
+import { settlements, transactions, specialistProfiles, specialistBankCards, users } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../../_lib/step-up";
 import { walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
 import { writeFinancialAudit } from "@/services/finance/ledger-service";
-import { toMinorAllowZero } from "@/core/finance/money";
+import { PLATFORM_CURRENCY, toMinor, toMinorAllowZero } from "@/core/finance/money";
+import { captureShadowEnabled } from "@/services/finance/capture-shadow-journal";
+import { parseManualTransferReference, postShadowPayoutAction } from "@/services/finance/payout-shadow-journal";
 import { isUuid } from "@/core/validation/identifiers";
 
 // ─── WITHDRAWAL PROCESSING (STAFF) ─────────────────────────────────────────
@@ -36,15 +40,15 @@ export async function POST(
   try {
     const body = await req.json();
     const action = String(body.action ?? "");
-    const providerReference = String(body.providerReference ?? "").trim().slice(0, 255);
+    const providerReference = parseManualTransferReference(body.providerReference);
 
-    if (!["approve", "reject", "complete"].includes(action)) {
+    if (action !== "approve" && action !== "reject" && action !== "complete") {
       return NextResponse.json(
         { error: "VALIDATION_ERROR", message: "عملیات باید approve، reject یا complete باشد" },
         { status: 400 }
       );
     }
-    if (action === "complete" && providerReference.length < 4) {
+    if (action === "complete" && providerReference === null) {
       return NextResponse.json(
         { error: "TRANSFER_REFERENCE_REQUIRED", message: "شماره پیگیری انتقال بانکی الزامی است" },
         { status: 400 }
@@ -66,10 +70,16 @@ export async function POST(
       if (action === "complete" && settlement.status !== "processing") {
         return { kind: "state_conflict" as const };
       }
-      if (action === "reject" && !["pending", "processing"].includes(settlement.status)) {
+      // Once approved, money may have left the bank out of band. Do not
+      // re-credit it through the ordinary rejection path.
+      if (action === "reject" && settlement.status !== "pending") {
         return { kind: "state_conflict" as const };
       }
-      if (action === "complete" && settlement.approvedBy === staff.ctx.user.id) {
+      if (settlement.providerReference !== null || settlement.processedAt !== null ||
+          (settlement.status === "pending" && settlement.approvedBy !== null)) {
+        return { kind: "state_conflict" as const };
+      }
+      if (action === "complete" && (!settlement.approvedBy || settlement.approvedBy === staff.ctx.user.id)) {
         return { kind: "same_approver" as const };
       }
 
@@ -80,10 +90,44 @@ export async function POST(
         .limit(1);
       if (!profile) return { kind: "not_found" as const };
 
+      const [linked] = await tx.select().from(transactions).where(and(
+        eq(transactions.id, settlement.transactionId), eq(transactions.userId, profile.userId),
+        eq(transactions.type, "settlement"), eq(transactions.method, "manual_settlement"),
+      )).for("update").limit(1);
+      const amountMinor = toMinor(settlement.amount);
+      if (!linked || linked.requestId !== null || linked.paymentId !== null || linked.gatewayRef !== null || linked.settledAt !== null ||
+          linked.status !== (settlement.status === "pending" ? "created" : "payment_pending") ||
+          settlement.currency !== PLATFORM_CURRENCY || (settlement.amountMinor !== null && BigInt(settlement.amountMinor) !== amountMinor) ||
+          toMinor(linked.amount) !== amountMinor || toMinor(linked.settlementAmount) !== amountMinor ||
+          toMinorAllowZero(linked.commissionAmount) !== 0n || toMinorAllowZero(settlement.platformFeeAmount) !== 0n) {
+        return { kind: "state_conflict" as const };
+      }
+
+      if (action === "approve" || (action === "complete" && (requiresPayoutIdentity() || settlement.identityPayoutSnapshot !== null))) {
+        const { cardId, iban } = settlement.bankInfo ?? {};
+        if (!isUuid(cardId) || typeof iban !== "string") return { kind: "destination_changed" as const };
+        const [destination] = await tx.select({ id: specialistBankCards.id }).from(specialistBankCards).where(and(
+          eq(specialistBankCards.id, cardId), eq(specialistBankCards.specialistId, profile.id),
+          eq(specialistBankCards.iban, iban), eq(specialistBankCards.verificationStatus, APPROVED_PAYOUT_BANK_CARD),
+        )).for("share").limit(1);
+        if (!destination) return { kind: "destination_changed" as const };
+        if (!(await withdrawalIdentityGate(tx,profile.userId,cardId,iban,settlement.identityPayoutSnapshot)).allowed) return { kind: "destination_changed" as const };
+      }
+
+      if (action === "complete" && providerReference !== null) {
+        // Same normalized reference across this route is serialized even on
+        // legacy databases. Not a substitute for bank/merchant-scoped uniqueness.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${providerReference}, 61420991))`);
+        const [duplicate] = await tx.select({ id: settlements.id }).from(settlements).where(and(
+          eq(settlements.providerReference, providerReference), ne(settlements.id, id),
+        )).limit(1);
+        if (duplicate) return { kind: "duplicate_reference" as const };
+      }
+
       // Return the payable before changing settlement/transaction state; because
       // all operations share this transaction, a later failure rolls both back.
       if (action === "reject") {
-        await walletService.credit(profile.userId, Number(settlement.amount), tx as never);
+        await walletService.credit(profile.userId, Number(settlement.amount), tx);
       }
 
       const now = new Date();
@@ -117,7 +161,8 @@ export async function POST(
         .where(eq(transactions.id, settlement.transactionId))
         .returning();
 
-      return { kind: "ok" as const, settlement, profile, ledger };
+      if (captureShadowEnabled("mock")) await postShadowPayoutAction(tx, id, staff.ctx.user.id, action);
+      return { kind: "ok" as const, settlement, profile, ledger, processedAt: action === "approve" ? null : now };
     });
 
     switch (result.kind) {
@@ -131,6 +176,10 @@ export async function POST(
           { error: "STATE_CONFLICT", message: "وضعیت فعلی اجازه این عملیات را نمی‌دهد" },
           { status: 409 }
         );
+      case "destination_changed":
+        return NextResponse.json({ error: "DESTINATION_CHANGED", message: "حساب مقصد با درخواست ثبت‌شده مطابقت ندارد یا تأیید نشده است" }, { status: 409 });
+      case "duplicate_reference":
+        return NextResponse.json({ error: "TRANSFER_REFERENCE_CONFLICT", message: "شماره پیگیری قبلاً ثبت شده است" }, { status: 409 });
       case "same_approver":
         return NextResponse.json(
           { error: "DUAL_CONTROL_REQUIRED", message: "تکمیل انتقال باید توسط کاربر دیگری غیر از تاییدکننده انجام شود" },
@@ -153,7 +202,7 @@ export async function POST(
               : "درخواست برداشت رد شد",
           body:
             action === "complete"
-              ? `انتقال ${amount.toLocaleString("fa-IR")} تومان با شماره پیگیری ${providerReference} ثبت شد؛ واریز بانکی باید جداگانه مغایرت‌گیری شود.`
+              ? `انتقال ${amount.toLocaleString("fa-IR")} تومان برای بررسی با صورت‌حساب ثبت شد؛ واریز بانکی باید جداگانه مغایرت‌گیری شود.`
               : action === "approve"
               ? "درخواست برداشت تایید شد و در انتظار انجام انتقال بانکی است. این تایید به‌معنای واریز وجه نیست."
               : `مبلغ ${amount.toLocaleString("fa-IR")} تومان به مبالغ تسویه‌شده بازگشت`,
@@ -194,7 +243,7 @@ export async function POST(
             id: result.settlement.id,
             status: action === "approve" ? "processing" : action === "complete" ? "completed" : "failed",
             providerReference: action === "complete" ? providerReference : null,
-            processedAt: result.settlement.processedAt?.toISOString() ?? null,
+            processedAt: result.processedAt?.toISOString() ?? null,
           },
         });
       }

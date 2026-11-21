@@ -18,6 +18,10 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  // Network passthrough — no caching, no offline claims.
+  // Keep the PWA navigation handler. Mutations and API/asset requests go
+  // straight through the browser, without a second fetch or worker lifetime
+  // dependency (notably for logout and its Set-Cookie response).
+  if (event.request.mode !== "navigate" || event.request.method !== "GET" ||
+      new URL(event.request.url).origin !== self.location.origin) return;
   event.respondWith(fetch(event.request));
 });

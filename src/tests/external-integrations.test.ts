@@ -96,15 +96,15 @@ const tests: TestCase[] = [
     name: "ZarinPal Provider: Formats valid v4 JSON payment request and StartPay URL",
     test: async () => {
       const zarinpal = new ZarinPalProvider({ merchantId: "00000000-0000-0000-0000-000000000000", sandbox: true });
-      const callback = await zarinpal.parseCallback({ Authority: "A000000000000000000000000001", Status: "OK" });
-      return callback.gatewayRef === "A000000000000000000000000001" && callback.success === true;
+      const callback = await zarinpal.parseCallback({ Authority: `A${"0".repeat(34)}1`, Status: "OK" });
+      return callback.gatewayRef === `A${"0".repeat(34)}1` && callback.success === true;
     },
   },
   {
     name: "ZarinPal Provider: Flags rejected or cancelled transaction callback",
     test: async () => {
       const zarinpal = new ZarinPalProvider({ merchantId: "00000000-0000-0000-0000-000000000000", sandbox: true });
-      const callback = await zarinpal.parseCallback({ Authority: "A000000000000000000000000002", Status: "NOK" });
+      const callback = await zarinpal.parseCallback({ Authority: `A${"0".repeat(34)}2`, Status: "NOK" });
       return callback.success === false && callback.errorCode === "verification_failed";
     },
   },

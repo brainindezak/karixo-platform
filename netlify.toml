@@ -1,8 +1,6 @@
 [build]
-  # Migrations run BEFORE the build so code never ships against a stale
-  # schema (Aug 2026 incident: users.accepted_terms missing in production
-  # broke /api/auth/otp/request with HTTP 500 before the SMS provider was reached).
-  command = "node scripts/migrate.mjs && npm run build"
+  # Hosted builds never run DDL. Production requires a verified read-only gate.
+  command = "npm run build:hosted"
   publish = ".next"
 
 [[plugins]]

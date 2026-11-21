@@ -16,6 +16,15 @@ import type {
   CallbackParsedResult,
 } from "./payment-provider";
 
+// Internal Karixo amounts are whole Toman. Send IRR explicitly on create;
+// verify takes IRR too (no currency field). Avoid an implicit 10x mismatch.
+function rialAmount(toman: number): number | null {
+  const rial = toman * 10;
+  return Number.isSafeInteger(toman) && toman > 0 && Number.isSafeInteger(rial) ? rial : null;
+}
+const validAuthority = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9]{36}$/.test(value);
+const requestOptions = () => ({ redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8_000) } as const);
+
 export interface ZarinPalConfig {
   merchantId: string;
   sandbox?: boolean;
@@ -50,32 +59,32 @@ export class ZarinPalProvider implements PaymentProvider {
   }
 
   async createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult> {
-    if (!this.merchantId) {
+    const amount = rialAmount(input.amount);
+    if (!this.merchantId || amount === null) {
       return {
         success: false,
         gatewayRef: "",
         redirectUrl: "",
-        message: "مرچنت آی‌دی زرین‌پال تنظیم نشده است",
+        message: "پیکربندی یا مبلغ درخواست پرداخت نامعتبر است",
         errorCode: "invalid_request",
       };
     }
 
     try {
-      // Amount in ZarinPal v4 is in Tomans (or Rials depending on merchant setting; we send Toman)
       const res = await fetch(`${this.baseUrl}/request.json`, {
-        method: "POST",
+        ...requestOptions(), method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
         },
         body: JSON.stringify({
           merchant_id: this.merchantId,
-          amount: input.amount,
+          amount,
+          currency: "IRR",
           callback_url: input.callbackUrl || `${this.callbackUrl}${this.callbackUrl.includes("?") ? "&" : "?"}requestId=${encodeURIComponent(input.requestId)}`,
           description: input.description || `پرداخت امن پروژه کاریکسو - شناسه: ${input.requestId}`,
           metadata: {
-            requestId: input.requestId,
-            platform: "Karixo",
+            order_id: input.requestId,
           },
         }),
       });
@@ -84,7 +93,7 @@ export class ZarinPalProvider implements PaymentProvider {
       const code = json.data?.code;
       const authority = json.data?.authority;
 
-      if (code === 100 && authority) {
+      if (res.ok && code === 100 && validAuthority(authority)) {
         return {
           success: true,
           gatewayRef: authority,
@@ -98,10 +107,10 @@ export class ZarinPalProvider implements PaymentProvider {
         success: false,
         gatewayRef: "",
         redirectUrl: "",
-        message: json.errors?.message || `خطای درگاه زرین‌پال (کد: ${code})`,
+        message: "درخواست پرداخت در زرین‌پال تأیید نشد",
         errorCode: "provider_unavailable",
       };
-    } catch (err) {
+    } catch {
       return {
         success: false,
         gatewayRef: "",
@@ -113,46 +122,47 @@ export class ZarinPalProvider implements PaymentProvider {
   }
 
   async verifyPayment(input: VerifyPaymentInput): Promise<VerifyPaymentResult> {
-    if (!this.merchantId) {
+    const amount = rialAmount(input.amount);
+    if (!this.merchantId || amount === null || !validAuthority(input.gatewayRef)) {
       return {
         success: false,
-        message: "مرچنت آی‌دی زرین‌پال یافت نشد",
+        message: "اطلاعات درخواست تأیید پرداخت نامعتبر است",
         errorCode: "invalid_request",
       };
     }
 
     try {
       const res = await fetch(`${this.baseUrl}/verify.json`, {
-        method: "POST",
+        ...requestOptions(), method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
         },
         body: JSON.stringify({
           merchant_id: this.merchantId,
-          amount: input.amount,
+          amount,
           authority: input.gatewayRef,
         }),
       });
 
       const json = await res.json();
       const code = json.data?.code;
-      const refId = json.data?.ref_id;
 
       // 100 = success first time, 101 = verified previously
-      if (code === 100 || code === 101) {
+      if (res.ok && (code === 100 || code === 101)) {
         return {
           success: true,
-          message: `پرداخت با موفقیت تایید شد (کد رهگیری: ${refId})`,
-          paidAmount: input.amount,
+          message: "درخواست تأیید پرداخت پذیرفته شد",
+          // Amount was supplied by us, not independently reported. Do not
+          // attribute it to the provider before sandbox contract validation.
           errorCode: "none",
         };
       }
 
       return {
         success: false,
-        message: json.errors?.message || `تایید پرداخت ناموفق بود (کد: ${code})`,
-        errorCode: "verification_failed",
+        message: "تأیید پرداخت در زرین‌پال ناموفق بود",
+        errorCode: !res.ok && (res.status === 429 || res.status >= 500) ? "provider_unavailable" : "verification_failed",
       };
     } catch {
       return {
@@ -175,7 +185,7 @@ export class ZarinPalProvider implements PaymentProvider {
   async parseCallback(payload: GatewayCallbackPayload): Promise<CallbackParsedResult> {
     const authority = String(payload.Authority || payload.authority || payload.gatewayRef || "");
     const status = String(payload.Status || payload.status || "");
-    const isOk = status.toUpperCase() === "OK" || status === "success";
+    const isOk = validAuthority(authority) && (status.toUpperCase() === "OK" || status === "success");
 
     return {
       gatewayRef: authority,

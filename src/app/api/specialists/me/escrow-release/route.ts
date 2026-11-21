@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { escrows, requests, disputes } from "@/db/schema";
 import { requireCallerUser } from "../../../_lib/slice";
@@ -90,13 +90,7 @@ export async function POST(req: NextRequest) {
         .where(
           and(
             eq(disputes.requestId, requestId),
-            inArray(disputes.status, [
-              "opened",
-              "under_review",
-              "waiting_evidence",
-              "evidence_requested",
-              "decision_pending",
-            ])
+            ne(disputes.status, "closed")
           )
         )
         .limit(1);

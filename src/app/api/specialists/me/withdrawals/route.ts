@@ -1,14 +1,19 @@
+import { withdrawalIdentityGate } from "@/services/identity/payout-gate";
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { APPROVED_PAYOUT_BANK_CARD } from "@/core/finance/bank-card-status";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { settlements, transactions, specialistBankCards, wallets } from "@/db/schema";
+import { settlements, transactions, specialistBankCards } from "@/db/schema";
 import { requireCallerUser } from "../../../_lib/slice";
 import { getSpecialistContext } from "../../../_lib/specialist";
 import { logActivity } from "../../../_lib/activity";
 import { writeFinancialAudit } from "@/services/finance/ledger-service";
-import { PLATFORM_CURRENCY, toMinorAllowZero } from "@/core/finance/money";
-import { walletService } from "@/services/wallet/wallet-service";
+import { PLATFORM_CURRENCY, toMinorAllowZero, toDecimalString } from "@/core/finance/money";
+import { lockPayableAccount, walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../_lib/notify";
+import { captureShadowEnabled } from "@/services/finance/capture-shadow-journal";
+import { hasShadowPayoutBudget, postShadowPayoutReservation } from "@/services/finance/payout-shadow-journal";
+import { isUuid } from "@/core/validation/identifiers";
 import { requireCapability } from "../../../_lib/capability";
 
 // ─── SPECIALIST WITHDRAWAL API ──────────────────────────────────────────────
@@ -90,10 +95,11 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const amount = Number(body.amount);
-    const cardId = body.cardId ? String(body.cardId) : null;
+    const amount = typeof body.amount === "number" || (typeof body.amount === "string" && /^[0-9]+$/.test(body.amount))
+      ? Number(body.amount) : NaN;
+    const cardId = body.cardId ?? null;
 
-    if (!Number.isFinite(amount) || amount < MIN_WITHDRAWAL || amount > MAX_WITHDRAWAL) {
+    if (!Number.isSafeInteger(amount) || amount < MIN_WITHDRAWAL || amount > MAX_WITHDRAWAL || (cardId !== null && !isUuid(cardId))) {
       return NextResponse.json(
         { error: "VALIDATION_ERROR", message: "مبلغ برداشت باید بین ۵۰,۰۰۰ تا ۱,۰۰۰,۰۰۰,۰۰۰ تومان باشد" },
         { status: 400 }
@@ -131,40 +137,34 @@ export async function POST(req: NextRequest) {
         { status: 409 }
       );
     }
-    if (card.verificationStatus !== "approved") {
+    if (card.verificationStatus !== APPROVED_PAYOUT_BANK_CARD) {
       return NextResponse.json(
         { error: "CARD_NOT_VERIFIED", message: "کارت مقصد هنوز تایید نشده است" },
         { status: 409 }
       );
     }
 
+    const amountMinor = BigInt(amount);
+    const amountText = toDecimalString(amountMinor);
+    const selectedCardId = card.id;
     // Atomic: debit the available balance + create the settlement record +
     // create the ledger row. Insufficient balance → nothing is written.
     try {
       const result = await db.transaction(async (tx) => {
-        // Serialize concurrent payout requests per specialist. The available
-        // balance is derived from SUM(ledger), so without a row lock two
-        // parallel requests could both pass the balance check and overspend
-        // (ledger would end up negative). Locking the payable-cache row makes
-        // the read-then-write atomic.
-        await tx
-          .insert(wallets)
-          .values({
-            id: `wal_${ctx.user.id}`,
-            userId: ctx.user.id,
-            availableBalance: "0",
-            lockedBalance: "0",
-            currency: PLATFORM_CURRENCY,
-          })
-          .onConflictDoNothing();
-        await tx
-          .select()
-          .from(wallets)
-          .where(eq(wallets.userId, ctx.user.id))
-          .for("update")
-          .limit(1);
+        // The shadow budget and legacy debit must see the same serialized state.
+        await lockPayableAccount(tx, ctx.user.id);
 
-        const snapshot = await walletService.debit(ctx.user.id, amount, tx as never);
+        const [destination] = await tx.select().from(specialistBankCards).where(and(
+          eq(specialistBankCards.id, selectedCardId), eq(specialistBankCards.specialistId, ctx.profile.id),
+          eq(specialistBankCards.verificationStatus, APPROVED_PAYOUT_BANK_CARD),
+        )).for("share").limit(1);
+        if (!destination) return { kind: "destination_changed" as const };
+        const gate = await withdrawalIdentityGate(tx,ctx.user.id,destination.id,destination.iban);
+        if (!gate.allowed) return { kind: "identity_payout_unavailable" as const };
+        if (captureShadowEnabled("mock") && !(await hasShadowPayoutBudget(tx, ctx.user.id, amountMinor))) {
+          return { kind: "insufficient" as const };
+        }
+        const snapshot = await walletService.debit(ctx.user.id, amount, tx);
         if (!snapshot) {
           return { kind: "insufficient" as const };
         }
@@ -173,9 +173,9 @@ export async function POST(req: NextRequest) {
           .insert(transactions)
           .values({
             userId: ctx.user.id,
-            amount: amount.toFixed(2),
+            amount: amountText,
             commissionAmount: "0",
-            settlementAmount: amount.toFixed(2),
+            settlementAmount: amountText,
             type: "settlement",
             method: "manual_settlement",
             status: "created",
@@ -188,21 +188,31 @@ export async function POST(req: NextRequest) {
           .values({
             specialistId: ctx.profile.id,
             transactionId: ledger.id,
-            amount: amount.toFixed(2),
+            amount: amountText,
             status: "pending",
+            currency: PLATFORM_CURRENCY,
+            amountMinor: amount,
+            identityPayoutSnapshot: gate.snapshot,
             bankInfo: {
-              bankName: card.bankName,
-              cardHolderName: card.cardHolderName,
-              maskedPan: card.maskedPan,
-              iban: card.iban,
-              cardId: card.id,
+              bankName: destination.bankName,
+              cardHolderName: destination.cardHolderName,
+              maskedPan: destination.maskedPan,
+              iban: destination.iban,
+              cardId: destination.id,
             },
           })
           .returning();
 
+        if (captureShadowEnabled("mock")) await postShadowPayoutReservation(tx, settlement.id, destination.iban);
         return { kind: "ok" as const, settlement, amount };
       });
 
+      if (result.kind === "identity_payout_unavailable") {
+        return NextResponse.json({error:"PAYOUT_IDENTITY_REQUIRED",message:"برداشت تا تأیید هویت و مالکیت حساب مقصد در دسترس نیست"},{status:409});
+      }
+      if (result.kind === "destination_changed") {
+        return NextResponse.json({ error: "DESTINATION_CHANGED", message: "حساب مقصد دیگر تاییدشده نیست" }, { status: 409 });
+      }
       if (result.kind === "insufficient") {
         return NextResponse.json(
           { error: "INSUFFICIENT_BALANCE", message: "مبلغ قابل واریز به شبا کافی نیست" },

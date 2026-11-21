@@ -1,7 +1,13 @@
+import { isS3WriteProvider } from "@/services/storage/arvan-s3";
+import { sniffMime, extFromMime, validateFileFormat } from "@/services/storage/file-signature";
 import { NextRequest, NextResponse } from "next/server";
-import { requireCallerUser } from "../../_lib/slice";
+import { registerReservedChatUpload, releaseRejectedChatUpload, reserveChatUpload } from "../../_lib/chat-upload-quota";
+import { requireChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
+import { scanUpload } from "@/services/storage/upload-scan";
+import { MINIO_CHAT_PREFIX } from "@/services/storage/minio-chat";
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { storageService } from "@/services/storage/storage-service";
 import {
   accessUrlForFile,
@@ -14,32 +20,37 @@ import {
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 
-function sniffMime(buf: Uint8Array): string | null {
-  if (buf.length < 12) return null;
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
-  if (
-    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
-    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
-  ) return "image/webp";
-  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return "image/gif";
-  if (buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46) return "application/pdf";
-  return null;
-}
+const MAX_MULTIPART_SIZE = MAX_FILE_SIZE + 128 * 1024;
+const MAX_ACTIVE_UPLOADS = 4;
+let activeUploads = 0;
 
-function extFromMime(mime: string): string {
-  const map: Record<string, string> = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-    "image/gif": "gif",
-    "application/pdf": "pdf",
-  };
-  return map[mime] ?? "bin";
+class UploadTooLarge extends Error {}
+
+async function readBoundedForm(req: NextRequest): Promise<FormData> {
+  const contentType = req.headers.get("content-type") ?? "";
+  if (!req.body || !/^multipart\/form-data;/i.test(contentType)) throw new Error("invalid_upload");
+  const source = req.body.getReader();
+  let size = 0;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await source.read();
+      if (done) { controller.close(); return; }
+      size += value.byteLength;
+      if (size > MAX_MULTIPART_SIZE) {
+        controller.error(new UploadTooLarge());
+        // Do not wait on an upstream client to finish a rejected request.
+        void source.cancel().catch(() => {});
+        return;
+      }
+      controller.enqueue(value);
+    },
+    cancel: (reason) => source.cancel(reason),
+  });
+  return new Response(body, { headers: { "Content-Type": contentType } }).formData();
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
+  const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
 
   const rateLimitResponse = await enforceRateLimit(
@@ -50,21 +61,29 @@ export async function POST(req: NextRequest) {
   );
   if (rateLimitResponse) return rateLimitResponse;
 
+  const length = Number(req.headers.get("content-length"));
+  if (length > MAX_MULTIPART_SIZE) {
+    return NextResponse.json({ error: "FILE_TOO_LARGE", message: "حجم درخواست بیش از حد مجاز است" }, { status: 413 });
+  }
+  if (activeUploads >= MAX_ACTIVE_UPLOADS) {
+    return NextResponse.json({ error: "UPLOAD_BUSY", message: "بارگذاری را دوباره امتحان کنید" }, { status: 503, headers: { "Retry-After": "5" } });
+  }
+  activeUploads++;
   try {
-    const formData = await req.formData();
-    const file = formData.get("file") as File | null;
-    const rawFolder = ((formData.get("folder") as string) || "general").trim();
+    const formData = await readBoundedForm(req);
+    const file = formData.get("file");
+    const field = formData.get("folder");
+    const rawFolder = typeof field === "string" ? field.trim().toLowerCase() : "general";
     const folder = /^[a-z0-9_-]{1,40}$/i.test(rawFolder) ? rawFolder : "general";
 
-    if (!file) {
+    if (!(file instanceof File) || formData.getAll("file").length !== 1 || formData.getAll("folder").length > 1 || (field !== null && typeof field !== "string")) {
       return NextResponse.json(
         { error: "NO_FILE", message: "فایلی ارسال نشده است" },
         { status: 400 }
       );
     }
 
-    const isImage = file.type.startsWith("image/");
-    const limit = isImage ? MAX_IMAGE_SIZE : MAX_FILE_SIZE;
+    const limit = MAX_FILE_SIZE;
     if (file.size > limit) {
       return NextResponse.json(
         { error: "FILE_TOO_LARGE", message: `حجم فایل بیش از حد مجاز است (حداکثر ${Math.floor(limit / 1024 / 1024)} مگابایت)` },
@@ -90,10 +109,36 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (isSafeImage && file.size > MAX_IMAGE_SIZE) {
+      return NextResponse.json({ error: "FILE_TOO_LARGE", message: "حجم تصویر بیش از حد مجاز است" }, { status: 400 });
+    }
+
     const ext = extFromMime(mime);
     const bucket = bucketForFolder(folder);
-    const privateObject = isPrivateFolder(folder);
-    const key = randomObjectKey(folder, ext);
+    const provider = storageService.activeProviderName;
+    const signedS3 = isS3WriteProvider(provider);
+    if (signedS3) {
+      if ((bucket === "avatars" || bucket === "portfolios") && !isSafeImage) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
+      if (!await validateFileFormat(buf, mime)) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
+      const scan = await scanUpload(buf);
+      if (scan !== "clean") return NextResponse.json({ error: scan === "infected" ? "INVALID_FILE" : "UPLOAD_SCAN_UNAVAILABLE" }, { status: scan === "infected" ? 400 : 503 });
+    }
+    const privateObject = isPrivateFolder(folder) || (signedS3 && bucket === "attachments");
+    const prefix = signedS3 ? `${folder}/${provider}/v1` : folder === "chat" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
+    const key = randomObjectKey(prefix, ext);
+
+    const reservation = folder === "chat" && process.env.CHAT_UPLOAD_QUOTA_ENABLED === "true"
+      ? { userId: auth.callerUser.user.id, key, byteSize: file.size } : null;
+    if (reservation) {
+      try {
+        if (!(await reserveChatUpload(reservation))) {
+          return NextResponse.json({ error: "CHAT_UPLOAD_QUOTA_EXCEEDED", message: "سهمیهٔ پیوست‌های گفتگو پر شده است" }, { status: 413 });
+        }
+      } catch (error) {
+        console.warn("Chat upload admission unavailable", { code: safeServiceErrorCode(error) });
+        return NextResponse.json({ error: "UPLOAD_UNAVAILABLE", message: "بارگذاری فعلاً در دسترس نیست" }, { status: 503 });
+      }
+    }
 
     const result = await storageService.upload({
       key,
@@ -104,21 +149,36 @@ export async function POST(req: NextRequest) {
     });
 
     if (!result.success) {
+      if (reservation && (result.errorCode === "permission_denied" || result.errorCode === "invalid_file" || result.errorCode === "not_found")) {
+        await releaseRejectedChatUpload(reservation).catch((error) => {
+          console.warn("Chat upload release unconfirmed", { code: safeServiceErrorCode(error) });
+        });
+      }
+      if (result.errorCode === "provider_timeout" || (reservation && (!result.errorCode || result.errorCode === "unknown"))) {
+        // An upload may have committed remotely even when the response was
+        // lost. Do not record metadata, retry, or try to delete it blindly.
+        return NextResponse.json({ error: "UPLOAD_OUTCOME_UNCONFIRMED",
+          message: "نتیجهٔ بارگذاری تأیید نشد و فایل به پرونده اضافه نشد" }, { status: 504 });
+      }
       return NextResponse.json(
         { error: "UPLOAD_FAILED", message: "خطا در بارگذاری فایل" },
         { status: 500 }
       );
     }
 
-    const recorded = await recordStoredFile({
-      ownerUserId: auth.callerUser.user.id,
-      bucket,
-      objectKey: key,
-      folder,
-      contentType: mime,
-      byteSize: file.size,
-      visibility: privateObject ? "private" : "public",
-    });
+    let recorded: { id: string };
+    try {
+      recorded = reservation ? await registerReservedChatUpload(reservation, mime) : await recordStoredFile({
+        ownerUserId: auth.callerUser.user.id, bucket, objectKey: key, folder,
+        contentType: mime, byteSize: file.size, visibility: privateObject ? "private" : "public",
+      });
+    } catch (error) {
+      // A database connection may have dropped after commit. Do not delete
+      // the object, retry the INSERT, or tell clients the input was invalid.
+      console.warn("Stored file registration unconfirmed", { code: safeServiceErrorCode(error) });
+      return NextResponse.json({ error: "UPLOAD_OUTCOME_UNCONFIRMED",
+        message: "ثبت فایل تأیید نشد؛ فایل را در گفتگو یا پرونده بررسی کنید" }, { status: 503 });
+    }
 
     const url = privateObject
       ? accessUrlForFile(recorded.id)
@@ -137,10 +197,15 @@ export async function POST(req: NextRequest) {
         private: privateObject,
       },
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof UploadTooLarge) {
+      return NextResponse.json({ error: "FILE_TOO_LARGE", message: "حجم درخواست بیش از حد مجاز است" }, { status: 413 });
+    }
     return NextResponse.json(
       { error: "UPLOAD_ERROR", message: "خطا در بارگذاری فایل" },
       { status: 400 }
     );
+  } finally {
+    activeUploads--;
   }
 }

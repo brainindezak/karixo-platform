@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireCallerUser } from "../../_lib/slice";
+import { requireChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { mintRealtimeToken } from "@/core/realtime/supabaseJwt";
@@ -20,7 +20,8 @@ import { mintRealtimeToken } from "@/core/realtime/supabaseJwt";
 //     realtime.
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
+  const headers = { "Cache-Control": "private, no-store" };
+  const auth = await requireChatCaller(req);
   if (!auth.ok) return auth.res;
 
   const rateLimit = await enforceRateLimit(
@@ -38,12 +39,12 @@ export async function POST(req: NextRequest) {
         error: "REALTIME_NOT_CONFIGURED",
         message: "پیام‌رسانی زنده فعلاً در دسترس نیست؛ از حالت عادی استفاده کنید.",
       },
-      { status: 503 }
+      { status: 503, headers }
     );
   }
 
   return NextResponse.json({
     success: true,
     data: { token: minted.token, expiresAt: minted.expiresAt },
-  });
+  }, { headers });
 }

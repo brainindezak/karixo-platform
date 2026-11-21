@@ -19,7 +19,7 @@
 //     keeps working without a user_roles row.
 
 import { NextRequest, NextResponse } from "next/server";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { roles, permissions, rolePermissions, userRoles } from "@/db/schema";
 import { requireCallerUser, type CallerUser } from "./slice";
@@ -112,7 +112,7 @@ export async function resolvePermissionsForUser(
         .from(rolePermissions)
         .innerJoin(roles, eq(rolePermissions.roleId, roles.id))
         .innerJoin(permissions, eq(rolePermissions.permissionId, permissions.id))
-        .where(inArray(rolePermissions.roleId, roleIds));
+        .where(and(inArray(rolePermissions.roleId, roleIds), eq(roles.isActive, true)));
       permRows.forEach((p) => granted.add(p.key));
     }
   } catch {

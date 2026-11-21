@@ -5,6 +5,8 @@
 // Subscribes via useSyncExternalStore — no effect-based synchronization, no
 // duplicated localStorage parsing, hydration-safe by construction.
 
+import { confirmBrowserLogout } from "@/components/auth/session";
+import { showToast } from "@/components/ui/Toast";
 import { useCallback, useSyncExternalStore } from "react";
 import {
   broadcastAuthChange,
@@ -24,7 +26,7 @@ export interface CurrentUserState {
   isAuthenticated: boolean;
   /** True until the first client-side read completes (prevents hydration flicker). */
   isLoading: boolean;
-  logout: () => void;
+  logout: () => Promise<boolean>;
 }
 
 const TOKEN_KEY = "karixo_token";
@@ -37,14 +39,18 @@ export function useCurrentUser(): CurrentUserState {
     getSessionServerSnapshot
   );
 
-  const logout = useCallback(() => {
-    if (typeof window === "undefined") return;
-    // Revoke the server-side session (cookie) and clear the local identity.
-    fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
-    window.localStorage.removeItem(TOKEN_KEY);
-    window.localStorage.removeItem(STORAGE_KEY);
-    // Notify the shared store (same-tab subscribers update immediately).
+  const logout = useCallback(async () => {
+    if (typeof window === "undefined") return false;
+    if (!await confirmBrowserLogout()) {
+      showToast("error", "خروج از حساب تأیید نشد؛ دوباره تلاش کنید");
+      return false;
+    }
+    try {
+      window.localStorage.removeItem(TOKEN_KEY);
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch { /* a disabled UI cache cannot prevent server logout */ }
     broadcastAuthChange();
+    return true;
   }, []);
 
   return {

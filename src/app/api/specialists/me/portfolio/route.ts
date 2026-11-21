@@ -1,3 +1,4 @@
+import { storedFileIdFromAccessPath } from "../../../_lib/files";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -58,7 +59,7 @@ export async function POST(req: NextRequest) {
       rawImageUrl &&
       (rawImageUrl.startsWith("https://") ||
         rawImageUrl.startsWith("http://") ||
-        rawImageUrl.startsWith("/mock-storage/"))
+        !!storedFileIdFromAccessPath(rawImageUrl) || rawImageUrl.startsWith("/mock-storage/"))
         ? rawImageUrl
         : null;
     if (body.imageUrl && !imageUrl) {

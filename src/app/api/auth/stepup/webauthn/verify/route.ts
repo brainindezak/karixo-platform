@@ -1,3 +1,4 @@
+import { stepUpAccountLimit, stepUpBinding } from "../../_intent";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAuthenticationResponse } from "@simplewebauthn/server";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
@@ -12,7 +13,7 @@ import {
   toSimpleWebAuthnCredential,
   updateWebAuthnCredentialCounter,
 } from "@/services/webauthn/webauthn-service";
-import { recordStepUp } from "@/services/auth/step-up-service";
+import { recordBoundStepUp, passkeyStepUpBinding } from "@/services/auth/step-up-service";
 import { logActivity } from "@/app/api/_lib/activity";
 
 // ─── STEP-UP PASSKEY VERIFY (Phase 7) ──────────────────────────────────────
@@ -32,6 +33,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const accountLimit = await stepUpAccountLimit(req,"webauthn-verify",auth.callerUser.user.id,8);
+  if (accountLimit) return accountLimit;
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
   const limit = await consumeRateLimit(
     `stepup-webauthn-verify:${user.id}:${ip}`,
@@ -49,7 +52,9 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json().catch(() => ({}));
+    const body = (await req.json().catch(() => ({}))) ?? {};
+    const bound = stepUpBinding(req,user,body);
+    if (bound.response) return bound.response;
     const response = body.response;
     if (!response || typeof response.id !== "string" || !isWebAuthnBase64UrlId(response.id) || typeof response.response !== "object") {
       return NextResponse.json(
@@ -74,6 +79,7 @@ export async function POST(req: NextRequest) {
           challenge,
           purpose: "stepup",
           userId: user.id,
+          stepUpBinding: passkeyStepUpBinding(bound.actor.tokenHash,user.role,bound.intent),
         }),
       expectedOrigin: rp.origin,
       expectedRPID: rp.rpID,
@@ -105,12 +111,7 @@ export async function POST(req: NextRequest) {
     }
 
     await updateWebAuthnCredentialCounter(credentialRow.id, newCounter);
-    await recordStepUp({
-      userId: user.id,
-      method: "webauthn",
-      ip,
-      userAgent: req.headers.get("user-agent") ?? undefined,
-    });
+    if (!(await recordBoundStepUp(bound.actor,"webauthn",bound.intent))) return NextResponse.json({error:"SESSION_CHANGED"},{status:403});
     await logActivity({
       userId: user.id,
       action: "step_up_webauthn",

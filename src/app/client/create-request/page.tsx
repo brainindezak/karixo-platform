@@ -16,6 +16,7 @@ import { AppPage } from "@/components/layout/AppPage";
 import { showToast } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { CATEGORIES, ALL_SPECIALTIES, getSubcategoriesByCategory, getSubcategorySpecialties } from "@/db/taxonomy";
+import { canUploadDirect, uploadDirect } from "@/core/utils/direct-upload";
 import { processImage, uploadImage } from "@/core/utils/image";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
@@ -35,6 +36,8 @@ function CreateRequestForm() {
       if (file.type.startsWith("image/")) {
         const processed = await processImage(file, { maxDimension: 1280, quality: 0.82 });
         url = await uploadImage(processed.blob, "requests", authHeaders);
+      } else if (canUploadDirect(file, "requests")) {
+        url = await uploadDirect(file, "requests", authHeaders);
       } else {
         const formData = new FormData();
         formData.append("file", file);

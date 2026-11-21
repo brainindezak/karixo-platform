@@ -151,6 +151,11 @@ export const bookingStatusEnum = pgEnum("booking_status", [
   "expired",
   "disputed",
   "no_show",
+  // Already installed by drizzle/0015_booking_hardening.sql.
+  "waiting_confirmation",
+  "customer_confirmed",
+  "waiting_settlement",
+  "settled",
 ]);
 
 export const bookingTypeEnum = pgEnum("booking_type", [
@@ -1007,6 +1012,7 @@ export const settlements = pgTable("settlements", {
   status: settlementStatusEnum("status").notNull().default("pending"),
   processedAt: timestamp("processed_at", { withTimezone: true }),
   bankInfo: jsonb("bank_info").$type<Record<string, any>>().default({}),
+  identityPayoutSnapshot: jsonb("identity_payout_snapshot").$type<{profileVersion:number;accountCaseId:string;destinationVersion:number}>(),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -1364,6 +1370,7 @@ export const specialistBankCards = pgTable(
     verificationStatus: verificationStatusEnum("verification_status")
       .notNull()
       .default("pending"),
+    destinationRevision: integer("destination_revision").notNull().default(1),
     isDefault: boolean("is_default").notNull().default(false),
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -1973,6 +1980,7 @@ export const slotReservations = pgTable(
       .where(sql`${table.status} = 'active'`),
     index("idx_slot_reservations_expires").on(table.expiresAt),
     index("idx_slot_reservations_reserved_by").on(table.reservedBy),
+    index("idx_slot_reservations_specialist_id").on(table.specialistId),
   ]
 );
 
@@ -2081,6 +2089,7 @@ export const bookings = pgTable("bookings", {
     index("idx_bookings_transaction_id").on(table.transactionId),
   index("idx_bookings_specialist_id").on(table.specialistId),
   index("idx_bookings_client_id").on(table.clientId),
+  index("idx_bookings_user_id").on(table.userId),
   index("idx_bookings_service_id").on(table.serviceId),
   index("idx_bookings_date").on(table.bookingDate),
   index("idx_bookings_status").on(table.status),

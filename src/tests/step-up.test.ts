@@ -1,16 +1,16 @@
 // ─── KARIXO SENSITIVE-ACTION STEP-UP SUITE (PHASE 7) ───────────────────────
 // Verifies server-enforced freshness/assurance — never a client timestamp:
 //   * migration 0035 auth_step_ups exists
-//   * recordStepUp + getFreshStepUp + isStepUpFresh lifecycle
+//   * recordBoundStepUp + freshSessionStepUp lifecycle
 //   * the guard denies a sensitive write without a fresh record (403)
 //   * TOTP step-up creates a server record, status reflects it
 //   * after step-up, a sensitive route passes the guard and reaches its own
 //     validation (proving the enforcement is in the request path, not UI)
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { generate } from "otplib";
 import { db } from "@/db";
-import { users } from "@/db/schema";
+import { sessions, users } from "@/db/schema";
 import { authStepUps } from "@/db/stepup-schema";
 import { totpSecrets } from "@/db/otp-schema";
 import { TEST_USERS } from "../../e2e/helpers/dev-login";
@@ -19,11 +19,8 @@ import { POST as totpStepUp } from "@/app/api/auth/stepup/totp/verify/route";
 import { GET as stepUpStatus } from "@/app/api/auth/stepup/status/route";
 import { POST as createSystemUser } from "@/app/api/admin/system-users/route";
 import { enrollTotp, verifyTotpCode } from "@/services/otp/totp";
-import {
-  recordStepUp,
-  getFreshStepUp,
-  isStepUpFresh,
-} from "@/services/auth/step-up-service";
+import { recordBoundStepUp, freshSessionStepUp } from "@/services/auth/step-up-service";
+import { createSession, hashToken } from "@/app/api/_lib/session-manager";
 import { requireRecentStepUp } from "@/app/api/_lib/step-up";
 
 let passed = 0;
@@ -43,7 +40,7 @@ function fakeReq(body: unknown, headers: Record<string, string> = {}, token?: st
   return {
     json: async () => body,
     headers: {
-      get: (name: string) => headers[name.toLowerCase()] ?? null,
+      get: (name: string) => headers[name.toLowerCase()] ?? (name === "origin" ? "http://localhost" : null),
     },
     cookies: {
       get: (name: string) =>
@@ -79,12 +76,6 @@ async function main() {
       WHERE table_schema='public' AND table_name='auth_step_ups'`);
     check("migration 0035 applied: auth_step_ups table exists", tbl.rows.length === 1);
 
-    // ── 2. Service lifecycle ───────────────────────────────────────────────
-    const row = await recordStepUp({ userId: adminId, method: "totp", ip, userAgent: "test" });
-    check("recordStepUp creates a server record", !!row?.id && row.method === "totp");
-    check("getFreshStepUp returns the fresh record", (await getFreshStepUp(adminId))?.id === row.id);
-    check("isStepUpFresh is true after record", await isStepUpFresh(adminId));
-
     // ── 3. Guard denies before any fresh record for another user ────────────
     const [client] = await db.select({ id: users.id }).from(users).where(eq(users.phone, TEST_USERS.client.phone)).limit(1);
     const denied = await requireRecentStepUp(fakeReq({}, {}, undefined), client?.id ?? "missing");
@@ -94,7 +85,11 @@ async function main() {
     const adminToken = await loginCookie(TEST_USERS.admin.phone);
     check("admin dev-login cookie available", !!adminToken);
 
-    // Admin gets a second fresh record (overwrites the previous latest).
+    const actor={id:adminId,tokenHash:hashToken(adminToken!),role:TEST_USERS.admin.role};
+    const { token:secondToken }=await createSession({userId:adminId});
+    check("a verified server record can be created for the actual session",await recordBoundStepUp(actor,"totp"));
+    check("same-session service reads its fresh record",(await freshSessionStepUp(adminId,actor.tokenHash))?.method==="totp");
+    check("separate session cannot borrow freshness",await freshSessionStepUp(adminId,hashToken(secondToken))===null);
     const beforeStatus = await stepUpStatus(fakeReq({}, {}, adminToken));
     const beforeBody = await beforeStatus.json().catch(() => ({}));
     check("step-up status returns server truth", beforeStatus.status === 200, beforeStatus.status);
@@ -149,15 +144,18 @@ async function main() {
     );
 
     // ── 8. Expiry honesty ──────────────────────────────────────────────────
+    await db.delete(authStepUps).where(eq(authStepUps.userId,adminId));
     const expId = `stp_exp_${stamp}`;
     await db.insert(authStepUps).values({
       id: expId,
-      userId: freshlessId,
+      userId: adminId,
+      sessionId: (await db.select({id:sessions.id}).from(sessions).where(and(eq(sessions.userId,adminId),eq(sessions.tokenHash,actor.tokenHash))))[0].id,
+      roleAtVerification: TEST_USERS.admin.role,
       method: "totp",
       assurance: "totp",
       expiresAt: new Date(Date.now() - 1000),
     });
-    check("expired step-up is NOT considered fresh", !(await isStepUpFresh(freshlessId)));
+    check("expired step-up is NOT considered fresh", !(await freshSessionStepUp(adminId,actor.tokenHash)));
 
     console.log(`\nStep-up suite: ${passed} passed, ${failed} failed`);
   } catch (err) {

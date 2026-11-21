@@ -2,7 +2,7 @@
 
 import { useState, useEffect, use } from "react";
 import Link from "next/link";
-import { ArrowRight, AlertTriangle, FileText, DollarSign, CheckCircle, XCircle, ShieldCheck, RotateCcw } from "lucide-react";
+import { ArrowRight, AlertTriangle, FileText, DollarSign, XCircle, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Textarea } from "@/components/ui/Textarea";
@@ -50,7 +50,7 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
   const [dispute, setDispute] = useState<DisputeDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [decision, setDecision] = useState("");
-  const [confirm, setConfirm] = useState<"release" | "refund" | "close" | null>(null);
+  const [confirm, setConfirm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const load = () => {
@@ -71,23 +71,19 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
 
   const handleDecision = async () => {
     if (!confirm) return;
-    if (!decision.trim() && confirm !== "close") {
-      showToast("error", "متن تصمیم داوری را وارد کنید");
-      return;
-    }
     setSubmitting(true);
     playClickTick();
     try {
       const res = await fetch(`/api/admin/disputes/${id}/decision`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ action: confirm, note: decision.trim() }),
+        body: JSON.stringify({ action: "close", note: decision.trim() }),
       });
       const data = await res.json();
       if (res.ok) {
         playSuccessChime();
         showToast("success", data.message || "رای داوری با موفقیت ثبت شد");
-        setConfirm(null);
+        setConfirm(false);
         setDecision("");
         load();
       } else {
@@ -220,14 +216,17 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
             <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 text-xs text-zinc-300">
               <span className="font-bold text-white">نتیجه نهایی داوری: </span>
               {dispute.resolution === "release_payment"
-                ? "تسویه به نفع متخصص طبق رای داوری ثبت شد."
+                ? "رأی قبلی: آزادسازی به نفع متخصص. برای احراز انجام تسویه، سوابق مالی را جداگانه بررسی کنید."
                 : dispute.resolution === "refund_client"
-                ? "وجه به کارفرما استرداد داده شد."
-                : "پرونده بدون جابجایی وجه مختومه شد."}
+                ? "رأی قبلی: استرداد به کارفرما. ثبت رأی به‌تنهایی انجام استرداد را ثابت نمی‌کند."
+                : dispute.resolution === "close"
+                ? "نتیجهٔ پرونده: بستن اداری؛ این نتیجه اقدامی مالی را تأیید نمی‌کند."
+                : "مدرکی برای نتیجهٔ مالی از این وضعیت قابل استنباط نیست."}
               {dispute.decision && <p className="text-xs text-zinc-400 mt-2">{dispute.decision}</p>}
             </div>
           ) : (
             <>
+              <p className="mb-3 text-xs text-zinc-400">فقط پرونده‌های بدون سابقهٔ مالی از این صفحه بسته می‌شوند. پروندهٔ مالی نیازمند بررسی جداگانه است.</p>
               <Textarea
                 value={decision}
                 onChange={(e) => setDecision(e.target.value)}
@@ -236,15 +235,7 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
                 className="bg-zinc-950"
               />
               <div className="flex flex-col sm:flex-row gap-2 mt-4">
-                <Button variant="success" className="text-xs font-bold rounded-xl" onClick={() => setConfirm("release")}>
-                  <CheckCircle size={14} className="ml-1" />
-                  ثبت تسویه به نفع متخصص
-                </Button>
-                <Button variant="danger" className="text-xs font-bold rounded-xl" onClick={() => setConfirm("refund")}>
-                  <RotateCcw size={14} className="ml-1" />
-                  استرداد کامل وجه به مشتری
-                </Button>
-                <Button variant="outline" className="text-xs border-zinc-800 rounded-xl" onClick={() => setConfirm("close")}>
+                <Button variant="outline" className="text-xs border-zinc-800 rounded-xl" onClick={() => setConfirm(true)}>
                   <XCircle size={14} className="ml-1" />
                   بستن پرونده بدون جابجایی وجه
                 </Button>
@@ -255,26 +246,14 @@ export default function AdminDisputeDetailPage({ params }: { params: Promise<{ i
       </main>
 
       <ConfirmDialog
-        open={confirm !== null}
-        onClose={() => setConfirm(null)}
+        open={confirm}
+        onClose={() => setConfirm(false)}
         onConfirm={handleDecision}
         loading={submitting}
-        title={
-          confirm === "release"
-            ? "ثبت تسویه به نفع متخصص"
-            : confirm === "refund"
-            ? "استرداد وجه به مشتری"
-            : "مختومه کردن پرونده اختلاف"
-        }
-        description={
-          confirm === "release"
-            ? "تسویه معامله به نفع متخصص طبق سیاست قرارداد ثبت خواهد شد."
-            : confirm === "refund"
-            ? "بازپرداخت به مشتری طبق سیاست قرارداد بررسی و ثبت خواهد شد."
-            : "پرونده بدون تغییر مالی بسته می‌شود."
-        }
-        confirmText="ثبت رای نهایی"
-        variant={confirm === "refund" ? "danger" : "warning"}
+        title="بستن اداری پرونده اختلاف"
+        description="این اقدام فقط برای پروندهٔ بدون سابقهٔ مالی است و هیچ بازپرداخت یا تسویه‌ای ثبت نمی‌کند."
+        confirmText="بستن پرونده"
+        variant="warning"
       />
     </div>
   );

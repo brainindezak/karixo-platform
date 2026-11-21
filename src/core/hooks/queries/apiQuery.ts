@@ -20,10 +20,14 @@ export interface ApiEnvelope<T = unknown> {
   message?: string;
 }
 
-export async function apiQueryFn<T>(path: string): Promise<T> {
+export async function apiQueryFn<T>(path: string, options?: { signal?: AbortSignal; headers?: Record<string, string> }): Promise<T> {
+  return (await apiQueryEnvelope<T>(path, options)).data as T;
+}
+
+export async function apiQueryEnvelope<T, Envelope = ApiEnvelope<T>>(path: string, options?: { signal?: AbortSignal; headers?: Record<string, string> }): Promise<Envelope> {
   let res: Response;
   try {
-    res = await fetch(path, { headers: authHeaders() });
+    res = await fetch(path, { signal: options?.signal, headers: { ...authHeaders(), ...options?.headers } });
   } catch {
     throw new Error("NETWORK_ERROR: خطا در ارتباط با سرور. اتصال اینترنت خود را بررسی کنید.");
   }
@@ -38,20 +42,20 @@ export async function apiQueryFn<T>(path: string): Promise<T> {
     err.code = body?.error;
     throw err;
   }
-  return body.data as T;
+  return body as Envelope;
 }
 
 /** POST/PATCH/DELETE mutation body helper — returns the parsed envelope. */
 export async function apiMutate<T = unknown>(
   path: string,
-  options: { method?: "POST" | "PATCH" | "PUT" | "DELETE"; body?: unknown } = {}
+  options: { method?: "POST" | "PATCH" | "PUT" | "DELETE"; body?: unknown; headers?: Record<string, string> } = {}
 ): Promise<ApiEnvelope<T>> {
   const { method = "POST", body } = options;
   let res: Response;
   try {
     res = await fetch(path, {
       method,
-      headers: { "Content-Type": "application/json", ...authHeaders() },
+      headers: { "Content-Type": "application/json", ...authHeaders(), ...options.headers },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {

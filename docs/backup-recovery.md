@@ -1,5 +1,8 @@
 # Karixo Backup & Recovery Strategy
 
+> **تصمیم جاری:** [تحویل نهایی Production](FINAL-PRODUCTION-HANDOFF-FA.md) مرجع انتخاب سرویس و دروازه انتشار است. نام Arvan/Liara در دستورهای تاریخی، انتخاب پیش‌فرض یا تأیید خرید نیست؛ ابتدا Gerdoo برای S3 ارزیابی و مقصد بکاپ مستقل جداگانه احراز شود.
+
+
 ## Objectives
 
 - **RPO:** حداکثر از دست رفتن داده قابل قبول: ۱۵ دقیقه
@@ -57,3 +60,13 @@ All exports must be permission-protected and logged in `audit_logs`.
 - Monthly restore drill to staging database
 - Quarterly full disaster recovery exercise
 - Automated backup verification with checksum validation
+
+## بررسی آفلاین سلامت artifact قبل از مانور
+
+`node scripts/verify-restore-artifacts.mjs <restore-directory> <manifest.json> <approved-manifest-sha256>` محتوای **فهرست‌شده** را روی یک دایرکتوری جدا، ثابت و بدون نویسندهٔ هم‌زمان می‌خواند. manifest نسخهٔ ۱ با آرایهٔ `files` و ورودی‌های `kind` (`database` یا `object`)، `path` نسبی، `bytes` و `sha256` است؛ هر دو نوع لازم‌اند. نام‌های فایل در artifact باید نسبی، ساده و بدون symlink باشند. SHA-256 خود manifest باید **پیش از مانور و از محل مورد اعتماد جداگانه** تأیید شود؛ hash ساختن از همان نسخهٔ تازه‌رسیده اصالت یا پوشش را ثابت نمی‌کند. نام‌های واقعی، dumps و manifest حساس را در Git یا چت قرار ندهید.
+
+کد خروج `0` یعنی همهٔ موارد فهرست‌شده برابرند؛ `1` یعنی حداقل یک فایل ناموجود/ناخوانا/ناسازگار است و مانور باید متوقف شود؛ `2` یعنی ورودی یا pin نامعتبر/غیرقابل‌خواندن است. هیچ نام فایل یا اندازه‌ای در گزارش نیست. ابزار چیزی restore نمی‌کند، با DB یا object store تماس نمی‌گیرد و `fullCoverageVerified`، `functionalRestoreVerified` و `pitrVerified` را همواره `false` گزارش می‌کند. به‌تنهایی آزمون MinIO، معنای دادهٔ dump یا مانور PITR نیست. برای دامنهٔ حیاتی، هدف سخت‌گیرانهٔ [طرح DR](../KARIXO_BACKUP_DR_PLAN.md) و تأیید مالک مقدم است؛ هدف عمومی ۱۵ دقیقه در ابتدای این سند شاهد RPO حاصل‌شده نیست.
+
+## مانور مشترک دیتابیس و فایل
+
+[مانور محلی قابل تکرار](synthetic-recovery-drill-fa.md) صحت فایل‌های فهرست‌شده را با بازپخش WAL واقعی PostgreSQL تا دو نقطهٔ پیش و پس از حذف یک پیوست ساختگی، سپس آزمون handler چت روی هر clone تکمیل می‌کند. این شاهد محدود به کلاستر مصنوعی و مخزن فایل شبیه‌سازی‌شده است؛ برای staging به نسخهٔ واقعی اشیا، ذخیرهٔ مستقل WAL، مجوز و سنجش زمان نیاز است.

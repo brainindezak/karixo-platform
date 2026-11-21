@@ -15,7 +15,7 @@ import {
   type OnboardingFacts,
 } from "@/core/specialist/onboardingState";
 import { isIdentityApproved, IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
-import { sanitizeRedirectUrl } from "@/core/security/securityHelpers";
+import { sanitizeRedirectUrl } from "@/core/security/redirect-url";
 import { resolvePostAuthDestination } from "@/core/auth/destination";
 import type { Role } from "@/core/auth/rbac";
 

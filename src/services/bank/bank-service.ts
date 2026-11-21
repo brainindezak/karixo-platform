@@ -32,12 +32,14 @@ class BankService {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<BankVerificationResult>((resolve) => {
       timer = setTimeout(
-        () => resolve({ verified: false, message: "سرویس تایید بانک در دسترس نیست" }),
+        () => resolve({ verified: false, unavailable: true, message: "سرویس تایید بانک در دسترس نیست" }),
         BANK_TIMEOUT_MS
       );
     });
     try {
       return await Promise.race([this.getProvider().verifyAccount(input), timeout]);
+    } catch {
+      return { verified: false, unavailable: true, message: "سرویس تایید بانک در دسترس نیست" };
     } finally {
       if (timer) clearTimeout(timer);
     }

@@ -5,7 +5,7 @@
 // sends only non-KIV events to the Sentry ingest endpoint allowed by CSP.
 
 import * as Sentry from "@sentry/nextjs";
-import { restrictiveSentryDataCollection, scrubEvent, shouldDropKivEvent } from "@/core/observability/scrub";
+import { restrictiveSentryDataCollection, minimalSentryEvent } from "@/core/observability/scrub";
 
 if (process.env.NEXT_PUBLIC_SENTRY_DSN || process.env.SENTRY_DSN) {
   Sentry.init({
@@ -14,9 +14,10 @@ if (process.env.NEXT_PUBLIC_SENTRY_DSN || process.env.SENTRY_DSN) {
       process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT ||
       process.env.SENTRY_ENVIRONMENT ||
       (process.env.NODE_ENV === "production" ? "production" : "development"),
+    release: process.env.NEXT_PUBLIC_KARIXO_RELEASE_SHA,
     tracesSampleRate: 0,
     dataCollection: restrictiveSentryDataCollection(),
-    beforeSend: (event) => shouldDropKivEvent(event) ? null : scrubEvent(event),
+    beforeSend: minimalSentryEvent,
     // No session replay (would need replay SDK + replay-session CSP sources).
     replaysSessionSampleRate: 0,
     replaysOnErrorSampleRate: 0,

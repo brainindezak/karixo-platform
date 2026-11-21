@@ -287,7 +287,8 @@ test.describe("P7 accessibility gate", () => {
     await page.goto(
       `/payment-gateway?txn=${transaction.gatewayRef}&amount=850000&request=${requestId}`
     );
-    await expect(page.getByLabel("شماره کارت ۱۶ رقمی")).toBeVisible();
+    await expect(page.getByRole("button", { name: "بررسی وضعیت پرداخت آزمایشی" })).toBeVisible();
+    await expect(page.locator("input")).toHaveCount(0);
 
     await expectNoCriticalSerious(page, "checkout page");
   });

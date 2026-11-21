@@ -8,6 +8,9 @@ import { Button } from "@/components/ui/Button";
 // remains discoverable from any link that pointed here.
 export const metadata: Metadata = {
   title: { absolute: "صفحه یافت نشد | کاریکسو" },
+  alternates: { canonical: null },
+  openGraph: null,
+  twitter: null,
   robots: {
     index: false,
     follow: true,

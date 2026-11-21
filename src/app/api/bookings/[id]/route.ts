@@ -5,7 +5,7 @@ import { eq, and, sql } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../_lib/slice";
 import { requireCapability } from "../../_lib/capability";
 import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMachine";
-import { calculateRefundAmount } from "@/core/booking/cancellationPolicy";
+import { bookingPaymentBoundary } from "@/core/booking/booking-payment-boundary";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -72,23 +72,29 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی غیرمجاز" }, { status: 403 });
   }
 
-  const body = await req.json().catch(() => ({}));
-  const { action, reason, location, qrCode } = body as { action: BookingAction; reason?: string; location?: { lat: number; lng: number }; qrCode?: string };
+  const body = await req.json().catch(() => null);
+  const { action, reason, location, qrCode } = (body ?? {}) as { action: BookingAction; reason?: string; location?: { lat: number; lng: number }; qrCode?: string };
 
-  if (!action) {
+  if (typeof action !== "string" || !action) {
     return NextResponse.json({ error: "VALIDATION", message: "action الزامی است" }, { status: 400 });
   }
+
+  if ((reason != null && typeof reason !== "string") || (qrCode != null && typeof qrCode !== "string") ||
+      (location != null && (!Number.isFinite(location.lat) || !Number.isFinite(location.lng) ||
+        Math.abs(location.lat) > 90 || Math.abs(location.lng) > 180))) {
+    return NextResponse.json({ error: "VALIDATION", message: "اطلاعات عملیات نامعتبر است" }, { status: 400 });
+  }
+
+  const moneyBoundary = bookingPaymentBoundary(action, booking);
+  if (moneyBoundary) return NextResponse.json({
+    error: moneyBoundary, message: "این عملیات به مسیر مالی جداگانه و بررسی پرداخت نیاز دارد",
+  }, { status: 409 });
 
   const role = auth.callerUser.user.role as any;
 
   // Security: Prevent fake completion without service start
   if (action === "complete_service" && booking.status !== "in_progress") {
     return NextResponse.json({ error: "INVALID_STATE", message: "برای تکمیل، ابتدا باید خدمت آغاز شده باشد (Proof of Service)" }, { status: 400 });
-  }
-
-  // Security: Specialist cannot directly settle
-  if (action === "settle" && role === "specialist") {
-    return NextResponse.json({ error: "FORBIDDEN", message: "متخصص نمی‌تواند مستقیماً تسویه کند — نیاز به تایید مشتری یا Safety Window" }, { status: 403 });
   }
 
   const result = transitionBooking(booking.status as any, action, role);
@@ -102,7 +108,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     updatedAt: new Date(),
   };
 
-  if (result.nextStatus === "confirmed") updates.confirmedAt = new Date();
+  if (action === "approve") updates.confirmedAt = new Date();
   if (result.nextStatus === "completed") updates.completedAt = new Date();
 
   // Phase 2: Secure Escrow — when specialist marks completed, go to waiting_confirmation with deadline
@@ -130,12 +136,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (result.nextStatus === "cancelled") {
     updates.cancelledAt = new Date();
     updates.cancellationReason = reason || null;
-
-    // Phase 6: Cancellation policy — calculate refund if paid
-    if (booking.isPaid && booking.price) {
-      const refundCalc = calculateRefundAmount(Number(booking.price), booking.bookingDate as any, booking.startTime);
-      updates.cancellationReason = `${reason || ""} | Refund: ${refundCalc.refundAmount} (fee ${refundCalc.feePercentage}%) - ${refundCalc.policy.description}`.trim();
-    }
   }
 
   // Phase 3: Proof of Service — check_in
@@ -143,7 +143,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     updates.checkInAt = new Date();
     if (location) updates.checkInLocation = location;
     if (qrCode) updates.qrCode = qrCode;
-    // check_in does not change status (stays confirmed), but we log event
+    // check_in does not change status, but we log the event
     updates.status = booking.status; // keep same
   }
 
@@ -161,7 +161,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const [updated] = await tx
     .update(bookings)
     .set(updates)
-    .where(and(eq(bookings.id, id), eq(bookings.status, booking.status as any)))
+    .where(and(eq(bookings.id, id), eq(bookings.status, booking.status as any),
+      eq(bookings.isPaid, booking.isPaid), eq(bookings.depositPaid, booking.depositPaid),
+      eq(bookings.isDepositRequired, booking.isDepositRequired),
+      sql`${bookings.paymentId} IS NOT DISTINCT FROM ${booking.paymentId}`,
+      sql`${bookings.transactionId} IS NOT DISTINCT FROM ${booking.transactionId}::uuid`,
+      sql`${bookings.escrowId} IS NOT DISTINCT FROM ${booking.escrowId}::uuid`,
+      sql`${bookings.requestId} IS NOT DISTINCT FROM ${booking.requestId}`,
+      sql`${bookings.offerId} IS NOT DISTINCT FROM ${booking.offerId}`,
+      eq(bookings.depositAmount, booking.depositAmount),
+    ))
     .returning();
   if (!updated) return { conflict: true as const };
 
@@ -171,7 +180,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     actorId: auth.callerUser.user.id,
     actorRole: role,
     fromStatus: booking.status as any,
-    toStatus: result.nextStatus as any,
+    toStatus: updated.status,
     action,
     description: result.message,
     metadata: {
