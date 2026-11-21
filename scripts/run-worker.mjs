@@ -22,7 +22,11 @@ async function run() {
     const identity = managedTargetQuery(target, config.database, config.user);
     const { rows: [proof] } = await pool.query(identity);
     if (!proof?.matched) throw new Error('WORKER_TARGET_NOT_APPROVED');
-    const { rows: [role] } = await pool.query('SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb) AS safe FROM pg_roles WHERE rolname=current_user');
+    const { rows: [role] } = await pool.query(`SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)
+      AND coalesce(pg_has_role(current_user,to_regrole('karixo_worker'),'USAGE'),false)
+      AND NOT has_schema_privilege(current_user,'public','CREATE')
+      AND NOT has_table_privilege(current_user,'public.payments','INSERT, UPDATE, DELETE, TRUNCATE') AS safe
+      FROM pg_roles WHERE rolname=current_user`);
     if (!role?.safe) throw new Error('WORKER_ROLE_NOT_APPROVED');
     const [command, key, ...extra] = process.argv.slice(2);
     if (command) {

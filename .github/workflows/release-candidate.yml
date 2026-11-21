@@ -75,7 +75,12 @@ jobs:
         shell: bash
         run: |
           B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
-          LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-local-acceptance.sh "$B/bin" disposable
+          set -o pipefail
+          if ! LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-local-acceptance.sh "$B/bin" disposable | tee "$RUNNER_TEMP/disposable.tap"; then
+            # Report names, not data, to retain evidence even when job logs aren't accessible.
+            sed -n 's/^[[:space:]]*not ok /::error title=Disposable test failed::/p' "$RUNNER_TEMP/disposable.tap"
+            exit 1
+          fi
       - name: Identity pilot migration, access and contract tests
         shell: bash
         run: |

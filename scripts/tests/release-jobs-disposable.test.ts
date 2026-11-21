@@ -89,6 +89,8 @@ test('Gerdoo maintenance uses least-privilege role and commits the real jobs wit
     assert.equal((await admin.query("SELECT count(*)::int n FROM otp_challenges WHERE phone='09000000032'")).rows[0].n,1);
     await assert.rejects(pool.query('UPDATE public.payments SET status=status'),{code:'42501'});
     await assert.rejects(pool.query('DELETE FROM public.release_jobs'),{code:'42501'});
+    await assert.rejects(pool.query('SELECT phone,code_hash FROM public.otp_challenges'),{code:'42501'});
+    await assert.rejects(pool.query('SELECT token_hash FROM public.sessions'),{code:'42501'});
     const health=await readQueueHealth(pool); assert.deepEqual(health,{overdue:false,failed:false});
     await writeWorkerHeartbeat(pool,'a'.repeat(40),health);
     assert.equal((await admin.query('SELECT count(*)::int n FROM release_worker_heartbeat')).rows[0].n,1);

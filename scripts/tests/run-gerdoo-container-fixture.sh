@@ -70,6 +70,8 @@ PORT=$webport
 STORAGE_PROVIDER=s3
 KARIXO_S3_ENDPOINT=https://objects.fixture.invalid
 KARIXO_CLAMD_HOST=clamd.fixture.invalid
+KARIXO_API_LOGGING=true
+KARIXO_API_LOG_SAMPLE_BPS=10000
 CONF
 cat "$work/common.env" > "$work/worker.env"
 printf 'DATABASE_URL=postgresql://fixture_worker:%s@pg.fixture.invalid:%s/postgres\n' "$workerpass" "$pgport" >> "$work/worker.env"
@@ -88,14 +90,19 @@ await db.connect();
 try {
   const {rows:[row]}=await db.query(`SELECT (SELECT count(*) FROM release_jobs WHERE status='succeeded')=6 AND
     (SELECT count(*) FROM scheduled_runs WHERE trigger='gerdoo_worker')=6 AND EXISTS(SELECT 1 FROM release_worker_heartbeat) AND
-    NOT EXISTS(SELECT 1 FROM otp_challenges WHERE phone='09000000091') AS ready`);
+    NOT EXISTS(SELECT 1 FROM otp_challenges WHERE phone='09000000091') AS ready,
+    (SELECT extract(epoch FROM seen_at)::text FROM release_worker_heartbeat) AS beat`);
   if(!row.ready) process.exitCode=1;
+  else console.log(row.beat);
 } finally { await db.end(); }
 JS
 }
-await audit
+await audit >/dev/null
+old_beat=$(audit)
 docker restart --time 30 "$worker" >/dev/null
-await audit
+new_beat() { local current; current=$(audit) && [[ $current != "$old_beat" ]]; }
+await new_beat
+docker logs "$web" 2>&1 | grep -F '"event":"api_completed","route":"health"' >/dev/null
 docker stop --time 30 "$worker" "$web" >/dev/null
 test "$(docker inspect -f '{{.State.ExitCode}}' "$worker")" = 0
 docker logs "$worker" 2>&1 | grep -F '"event":"stopped"' >/dev/null
