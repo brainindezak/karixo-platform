@@ -14,7 +14,11 @@ test.afterAll(closePool);
 
 test("mobile contact hands off to support and guests are sent to login", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/contact");
+  // The official, third-party seal is not a dependency of the support flow.
+  // Keep this isolated test offline even if the mobile browser loads the seal.
+  await page.route("https://trustseal.enamad.ir/logo.aspx?**", (route) => route.abort());
+  const contact = await page.goto("/contact", { waitUntil: "domcontentloaded", timeout: 20_000 });
+  expect(contact?.status()).toBe(200);
   await expect(page.getByRole("link", { name: "support@karixo.ir" })).toHaveAttribute("href", "mailto:support@karixo.ir");
   await page.getByRole("link", { name: "رفتن به مرکز پشتیبانی" }).click();
   await page.getByRole("button", { name: "تیکت جدید", exact: true }).click();
