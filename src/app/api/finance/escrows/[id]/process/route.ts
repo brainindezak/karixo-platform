@@ -45,12 +45,18 @@ export async function POST(
     }
 
     const result = await db.transaction(async (tx) => {
-      const [escrow] = await tx
-        .select()
-        .from(escrows)
-        .where(eq(escrows.id, id))
-        .for("update")
-        .limit(1);
+      // Resolve the parent without locking the escrow, then lock request →
+      // escrow, the same order used when a specialist requests settlement.
+      const [locator] = await tx.select({ requestId: escrows.requestId }).from(escrows)
+        .where(eq(escrows.id, id)).limit(1);
+      if (!locator) return { kind: "not_found" as const };
+
+      const [request] = await tx.select({ id: requests.id }).from(requests)
+        .where(eq(requests.id, locator.requestId)).for("update").limit(1);
+      if (!request) return { kind: "request_not_found" as const };
+
+      const [escrow] = await tx.select().from(escrows)
+        .where(and(eq(escrows.id, id), eq(escrows.requestId, request.id))).for("update").limit(1);
       if (!escrow) return { kind: "not_found" as const };
 
       if (action === "approve" && escrow.status === "settled") {
@@ -60,14 +66,6 @@ export async function POST(
       if (escrow.status !== "release_requested" && escrow.status !== "service_completed") {
         return { kind: "state_conflict" as const };
       }
-
-      const [request] = await tx
-        .select()
-        .from(requests)
-        .where(eq(requests.id, escrow.requestId))
-        .for("update")
-        .limit(1);
-      if (!request) return { kind: "request_not_found" as const };
 
       const [profile] = await tx
         .select({ id: specialistProfiles.id, userId: specialistProfiles.userId })
