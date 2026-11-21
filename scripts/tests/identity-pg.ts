@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
+import { runBillingFixtures } from "./identity-billing-pg";
 import { runAssuranceFixtures } from "./identity-assurance-pg";
 import { test } from "node:test";
 import { IDENTITY_POLICY, type IdentityClaim } from "@/core/identity/domain";
@@ -196,6 +197,7 @@ test("Identity pilot on real isolated PostgreSQL after standard app migrations",
       }
     });
     await runAssuranceFixtures(t,pool,drizzle(pool),key,claim,staff);
+    await runBillingFixtures(t,pool,key,claim);
     await t.test("Existing soft delete erases pilot proof/cases by cascade; down preserves app rows", async () => {
       await pool.query("UPDATE users SET deleted_at=now() WHERE id=$1", [deleted.id]);
       assert.equal(await count("SELECT count(*) n FROM identity_profiles WHERE user_id=$1", [deleted.id]), 0);

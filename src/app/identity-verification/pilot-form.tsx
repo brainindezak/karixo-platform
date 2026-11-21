@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { IdentityBillingPanel } from "./billing-panel";
 import { AssurancePanel } from "./assurance-panel";
 import { IDENTITY_CONSENT, type BasicStep, type IdentityStatus } from "@/core/identity/domain";
 
-type Progress = { level: 0 | 1; status: IdentityStatus; freshOtp: boolean; canVerify: boolean; canRequestChange: boolean; lastCheckedAt: string | null; steps: { step: BasicStep; status: IdentityStatus }[] };
+type Progress = { level: 0 | 1; status: IdentityStatus; freshOtp: boolean; billing?: boolean; canVerify: boolean; canRequestChange: boolean; lastCheckedAt: string | null; steps: { step: BasicStep; status: IdentityStatus }[] };
 const labels: Record<IdentityStatus, string> = {
   NOT_STARTED: "آغاز نشده", IN_PROGRESS: "در حال تکمیل",
   VERIFIED: "تأیید شد", MISMATCH: "اطلاعات تطبیق نداشت", PENDING: "در حال بررسی",
@@ -86,7 +87,8 @@ export function IdentityPilotForm() {
       </> : <p>در انتظار دریافت وضعیت</p>}
       <button type="button" className={button} onClick={() => void read()} disabled={busy}>به‌روزرسانی وضعیت</button>
     </section>
-    {progress && progress.level === 0 && progress.status !== "MANUAL_REVIEW" && progress.status !== "PENDING" && <section aria-labelledby="basic-heading" className={panel}>
+    {progress?.billing && <IdentityBillingPanel canQuote={progress.freshOtp && progress.level===0 && progress.status!=="MANUAL_REVIEW"} onUpdate={()=>void read()} />}
+    {progress && !progress.billing && progress.level === 0 && progress.status !== "MANUAL_REVIEW" && progress.status !== "PENDING" && <section aria-labelledby="basic-heading" className={panel}>
       <h2 id="basic-heading" className="text-lg font-bold">تکمیل سطح پایه</h2>
       {!progress.canVerify ? <p>دسترسی آزمایشی به سرویس استعلام هنوز فعال نیست.</p> : !progress.freshOtp ? <p>{errors.FRESH_OTP_REQUIRED}</p> :
         <form className="grid gap-3 sm:grid-cols-2" autoComplete="off" onSubmit={verify} onChange={() => { key.current = null; }}>

@@ -4,6 +4,8 @@
 // StartPay: https://gateway.zibal.ir/start/{trackId}
 // Verify:  https://gateway.zibal.ir/v1/verify
 
+import { TOMAN_TO_RIAL, toMinor } from "@/core/finance/money";
+
 import type {
   PaymentProvider,
   CreatePaymentInput,
@@ -115,6 +117,42 @@ export class ZibalProvider implements PaymentProvider {
         errorCode: "provider_unavailable",
       };
     }
+  }
+
+  // Closed checkout contract used by identity invoices only. These methods
+  // do not change the marketplace request/Verify or generic browser callback.
+  async createIdentityCheckout(id: string, amount: number, callbackUrl: string): Promise<string|null> {
+    const data = await this.identityRequest("request", { amount: Number(toMinor(amount)*TOMAN_TO_RIAL), orderId:id, callbackUrl,
+      description:"هزینه استعلام پرونده کاریکسو" });
+    return data?.result===100 && typeof data.trackId==="number" && Number.isSafeInteger(data.trackId) && data.trackId>0 ? String(data.trackId) : null;
+  }
+
+  async verifyIdentityCheckout(track: string, id: string, amount: number): Promise<{kind:"confirmed";reference:string}|{kind:"retry"|"review"}> {
+    const trackId=Number(track);
+    if (!Number.isSafeInteger(trackId) || trackId<=0 || String(trackId)!==track) return {kind:"review"};
+    const data=await this.identityRequest("verify",{trackId});
+    if (!data || (data.result!==100 && data.result!==201)) return {kind:"retry"};
+    const reference=typeof data.refNumber==="number" && Number.isSafeInteger(data.refNumber) ? String(data.refNumber) : data.refNumber;
+    if (data.status!==1 || data.orderId!==id || typeof data.amount!=="number" || !Number.isSafeInteger(data.amount) ||
+        BigInt(data.amount)!==toMinor(amount)*TOMAN_TO_RIAL || typeof reference!=="string" || !/^[1-9]\d{0,29}$/.test(reference)) return {kind:"review"};
+    return {kind:"confirmed",reference};
+  }
+
+  private async identityRequest(endpoint:"request"|"verify", data:object): Promise<Record<string,unknown>|null> {
+    if (!this.merchantKey) return null;
+    try {
+      const response=await fetch(`https://gateway.zibal.ir/v1/${endpoint}`,{method:"POST",redirect:"error",cache:"no-store",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify({merchant:this.merchantKey,...data}),signal:AbortSignal.timeout(8000)});
+      const reader=response.body?.getReader();
+      if (!reader) return null;
+      let size=0,text="";const decoder=new TextDecoder("utf-8",{fatal:true});
+      try {
+        if (!response.ok) return null;
+        for(;;){const part=await reader.read();if(part.done) break;size+=part.value.byteLength;if(size>16_384)return null;text+=decoder.decode(part.value,{stream:true});}
+        const body:unknown=JSON.parse(text+decoder.decode());
+        return body && typeof body==="object" && !Array.isArray(body) ? body as Record<string,unknown> : null;
+      } finally {void reader.cancel().catch(()=>undefined);}
+    } catch {return null;}
   }
 
   async refundPayment(_input: RefundPaymentInput): Promise<RefundPaymentResult> {

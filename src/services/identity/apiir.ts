@@ -43,16 +43,20 @@ export function videoRequest(input: VideoInput, thresholds: Thresholds = videoTh
 }
 export { videoDecision };
 
-export function apiIrGrant(env: Readonly<Record<string, string | undefined>>, op: PilotOperation): string | null {
-  if (contractOnly.some((excluded)=>excluded===op as Operation)) return null;
+function approvedApiIrConfig(env: Readonly<Record<string, string | undefined>>, op: PilotOperation): boolean {
+  if (contractOnly.some((excluded)=>excluded===op as Operation)) return false;
   if (env.NODE_ENV !== "production" || !pilotEnvironment(env) || env.APIIR_LIVE_CONFIRMATION !== "owner-approved-staging-only" ||
-      env.NODE_TLS_REJECT_UNAUTHORIZED === "0" || env.OTP_PROVIDER !== "melipayamak") return null;
-  if (op !== "Shahkar" && op !== "PersonInfo" && env.IDENTITY_EXTENDED_PROVIDER_CONFIRMATION !== "owner-approved-fixtures-only") return null;
-  if ((op === "VideoVerify" || op === "VideoVerifySpeechText") && (!configuredVideoThresholds(env) || !["video/webm", "video/mp4"].includes(env.IDENTITY_VIDEO_MIME ?? ""))) return null;
-  if (op === "PersonInfo" && parseGenderCodes(env.APIIR_PERSONINFO_GENDER_CODES).length === 0) return null;
-  if (!env.APIIR_STAGING_SERVICES?.split(",").map((value) => value.trim()).includes(op)) return null;
-  const token = env.APIIR_TOKEN;
-  return token && /^[A-Za-z0-9._~+/=-]{16,4096}$/.test(token) ? token : null;
+      env.NODE_TLS_REJECT_UNAUTHORIZED === "0" || env.OTP_PROVIDER !== "melipayamak") return false;
+  if (op !== "Shahkar" && op !== "PersonInfo" && env.IDENTITY_EXTENDED_PROVIDER_CONFIRMATION !== "owner-approved-fixtures-only") return false;
+  if ((op === "VideoVerify" || op === "VideoVerifySpeechText") && (!configuredVideoThresholds(env) || !["video/webm", "video/mp4"].includes(env.IDENTITY_VIDEO_MIME ?? ""))) return false;
+  if (op === "PersonInfo" && parseGenderCodes(env.APIIR_PERSONINFO_GENDER_CODES).length === 0) return false;
+  if (!env.APIIR_STAGING_SERVICES?.split(",").map((value) => value.trim()).includes(op)) return false;
+  return true;
+}
+
+export function apiIrGrant(env: Readonly<Record<string, string | undefined>>, op: PilotOperation): string | null {
+  const token=env.APIIR_TOKEN;
+  return approvedApiIrConfig(env,op) && token && /^[A-Za-z0-9._~+/=-]{16,4096}$/.test(token) ? token : null;
 }
 
 async function boundedJson(response: Response): Promise<unknown> {
@@ -135,8 +139,14 @@ function isApprovedTuple(op: PilotOperation, body: object): boolean {
   const digest=apiIrFixtureFingerprint(key,op,body as Record<string,unknown>);
   return (process.env.APIIR_STAGING_FIXTURE_HMACS??"").split(",").some((entry)=>entry.trim()===digest);
 }
-export function apiIrForStaging(attest = () => identityTargetAttested(process.env)): IdentityProvider {
+export function canDispatchBasicInvoice(subject: IdentitySubject) {
+  return !!(approvedApiIrConfig(process.env,"Shahkar") && approvedApiIrConfig(process.env,"PersonInfo") &&
+    isApprovedTuple("Shahkar",{mobile:subject.mobile,nationalCode:subject.nationalCode,isCompany:false}) &&
+    isApprovedTuple("PersonInfo",{nationalCode:subject.nationalCode,birthDate:subject.birthDate}));
+}
+export function apiIrForStaging(attest = () => identityTargetAttested(process.env), paidBasicWorker = false): IdentityProvider {
   return provider(async (op, body, decode) => {
+    if (process.env.IDENTITY_BILLING_MODE === "approved-staging" && (!paidBasicWorker || (op!=="Shahkar" && op!=="PersonInfo"))) return unavailable();
     const token = apiIrGrant(process.env, op);
     return token && isApprovedTuple(op,body) && await attest() ? request(token, op, body, decode, fetch, "apiir-live", op === "VideoVerify" ? 120_000 : ["MedicalLicense", "CompanySignatories", "CompanyNewspapers"].includes(op) ? 60_000 : 30_000) : unavailable();
   }, parseGenderCodes(process.env.APIIR_PERSONINFO_GENDER_CODES));

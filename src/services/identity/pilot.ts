@@ -85,7 +85,7 @@ export class IdentityPilot {
       ON CONFLICT(case_id,step) DO UPDATE SET source=excluded.source,status=excluded.status,reason=excluded.reason,checked_at=now()`,
     [id, name, evidence.source, evidence.status, evidence.reason]);
   }
-  async verify(actor: PilotActor, claim: IdentityClaim, key: string): Promise<IdentityStatus> {
+  async verify(actor: PilotActor, claim: IdentityClaim, key: string, requiredVersion?: number): Promise<IdentityStatus> {
     const national = identityFingerprint(this.key, "national", claim.nationalCode);
     const reserved = await this.tx(async (c) => {
       const account = await this.account(c, actor);
@@ -97,6 +97,7 @@ export class IdentityPilot {
       const phone = identityFingerprint(this.key, "phone", mobile);
       await c.query("INSERT INTO identity_profiles(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING", [actor.id]);
       const profile = (await this.profile(c, actor.id))!;
+      if (requiredVersion!==undefined && profile.version!==requiredVersion) throw new PilotError("CHANGE_REVIEW");
       await this.expireStale(c, actor.id);
       if (profile.state === "CHANGE_REVIEW" || (profile.national_fingerprint && profile.national_fingerprint !== national) ||
           (profile.phone_fingerprint && profile.phone_fingerprint !== phone) || (profile.claim_fingerprint && profile.claim_fingerprint !== fingerprint)) throw new PilotError("CHANGE_REVIEW");

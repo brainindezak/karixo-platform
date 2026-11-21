@@ -337,6 +337,13 @@
       "when": 1794960000004,
       "tag": "0057_withdrawal_identity_snapshot",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1794960000005,
+      "tag": "0058_identity_billing",
+      "breakpoints": true
     }
   ]
 }

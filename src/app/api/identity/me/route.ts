@@ -46,14 +46,14 @@ async function input(req: NextRequest): Promise<unknown> {
   } catch { return null; }
   finally { void reader.cancel().catch(() => undefined); }
 }
-const callsEnabled = () => !!(apiIrGrant(process.env, "Shahkar") && apiIrGrant(process.env, "PersonInfo"));
+const callsEnabled = () => process.env.IDENTITY_BILLING_MODE!=="approved-staging" && !!(apiIrGrant(process.env, "Shahkar") && apiIrGrant(process.env, "PersonInfo"));
 export async function GET(req: NextRequest) {
   try {
     const actor = await caller(req);
     if (!actor) return error("NOT_FOUND", 404);
     const key = pilotFingerprintKey(process.env);
     if (!key) return error("IDENTITY_TEMPORARILY_UNAVAILABLE", 503);
-    return response({ ...await new IdentityPilot(pool, key, apiIrForStaging()).status(actor), canVerify: callsEnabled() });
+    return response({ ...await new IdentityPilot(pool, key, apiIrForStaging()).status(actor), canVerify: callsEnabled(), billing:process.env.IDENTITY_BILLING_MODE==="approved-staging" });
   } catch (e) { return failure(e); }
 }
 export async function POST(req: NextRequest) {
