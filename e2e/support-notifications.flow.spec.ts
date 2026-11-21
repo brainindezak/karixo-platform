@@ -41,7 +41,9 @@ test("customer creates and replies to a ticket; only support sees an internal no
   await composer.getByRole("button", { name: "ثبت و ارسال تیکت" }).click();
   await expect(composer.getByText("عنوان باید حداقل ۴ کاراکتر باشد")).toBeVisible();
   await composer.getByLabel("موضوع تیکت").fill(subject);
-  await composer.getByRole("radio", { name: /هر موضوعی که در دسته‌های بالا/ }).check();
+  // Click the visible card (its native radio is intentionally screen-reader-only).
+  await composer.getByText("هر موضوعی که در دسته‌های بالا جای نمی‌گیرد", { exact: true }).click();
+  await expect(composer.getByRole("radio", { name: /هر موضوعی که در دسته‌های بالا/ })).toBeChecked();
   await composer.getByLabel("شرح کامل مشکل یا درخواست").fill("شرح آزمایشی برای پیگیری درخواست پشتیبانی.");
   const created = page.waitForResponse((res) => res.url().endsWith("/api/tickets") && res.request().method() === "POST");
   await composer.getByRole("button", { name: "ثبت و ارسال تیکت" }).click();
