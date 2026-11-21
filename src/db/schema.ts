@@ -1012,6 +1012,7 @@ export const settlements = pgTable("settlements", {
   status: settlementStatusEnum("status").notNull().default("pending"),
   processedAt: timestamp("processed_at", { withTimezone: true }),
   bankInfo: jsonb("bank_info").$type<Record<string, any>>().default({}),
+  identityPayoutSnapshot: jsonb("identity_payout_snapshot").$type<{profileVersion:number;accountCaseId:string;destinationVersion:number}>(),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -1369,6 +1370,7 @@ export const specialistBankCards = pgTable(
     verificationStatus: verificationStatusEnum("verification_status")
       .notNull()
       .default("pending"),
+    destinationRevision: integer("destination_revision").notNull().default(1),
     isDefault: boolean("is_default").notNull().default(false),
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })

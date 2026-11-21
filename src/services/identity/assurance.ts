@@ -23,7 +23,7 @@ export type ScopeInput =
   | { kind: "BUSINESS"; company: string; purpose: Purpose }
   | { kind: "SETTLEMENT"; cardId: string; owner: "PERSON" | "BUSINESS" };
 export class AssuranceError extends Error {
-  constructor(readonly code: "BASIC_REQUIRED" | "NOT_FOUND" | "SCOPE_INVALID" | "CLIP_REPLAYED" | "STATE_CONFLICT" | "CONSENT_REQUIRED") { super(code); }
+  constructor(readonly code: "BASIC_REQUIRED" | "NOT_FOUND" | "SCOPE_INVALID" | "CLIP_REPLAYED" | "STATE_CONFLICT" | "STEP_UP_REQUIRED" | "CONSENT_REQUIRED") { super(code); }
 }
 const accepted = (e: Evidence) => e.source === "apiir-live" && e.status === "VERIFIED" && e.httpStatus === 200;
 const safe = (e: Evidence): Evidence => e.source === "synthetic" && e.status === "VERIFIED" ? { ...e, phrase: undefined, status: "INCOMPLETE", reason: "SYNTHETIC_NOT_AUTHORITY" } : e;
@@ -164,10 +164,10 @@ export class IdentityAssurance {
       } else if (input.kind === "BUSINESS") {
         scope = identityFingerprint(this.key, "scope", `${input.company}:${input.purpose}`);
       } else {
-        const card = (await c.query<{ iban: string }>(`SELECT b.iban FROM specialist_bank_cards b JOIN specialist_profiles p ON p.id=b.specialist_id WHERE b.id=$1 AND p.user_id=$2 FOR SHARE OF b`, [input.cardId, actor.id])).rows[0];
+        const card = (await c.query<{ iban: string; destination_revision:number }>(`SELECT b.iban,b.destination_revision FROM specialist_bank_cards b JOIN specialist_profiles p ON p.id=b.specialist_id WHERE b.id=$1 AND p.user_id=$2 FOR SHARE OF b`, [input.cardId, actor.id])).rows[0];
         iban = card && canonicalIban(card.iban);
         if (!iban) throw new AssuranceError("NOT_FOUND");
-        scope = identityFingerprint(this.key, "scope", `${input.cardId}:${iban}:${input.owner}`);
+        scope = identityFingerprint(this.key, "scope", `${input.cardId.toLowerCase()}:${iban}:${input.owner}:${card.destination_revision}`);
       }
       const { row, created } = await this.reserve(c, actor, ctx, input.kind, scope, idem, ASSURANCE_CONSENT);
       if (created) {

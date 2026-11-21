@@ -3,6 +3,8 @@
 name: karixo
 services:
   web:
+    # Finish the same-SHA release plan/apply/verify (including 0056 and 0057) before
+    # switching ingress; this service never applies schema changes.
     image: ${KARIXO_WEB_IMAGE:?Set digest-pinned Web image}
     init: true
     restart: unless-stopped

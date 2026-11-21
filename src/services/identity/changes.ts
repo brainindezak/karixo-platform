@@ -68,7 +68,7 @@ export class IdentityChanges {
   }
   async review(actor: ReviewActor, id: string, decision: "RECOMMEND_CHANGE" | "CONFIRM_CHANGE" | "REJECT" | "SUSPEND", reason: ReviewReason) {
     return this.tx(async (c) => {
-      await lockReviewer(c, actor);
+      await lockReviewer(c, actor, {type:"change",id,action:decision,reason});
       const { rows: [p] } = await c.query<{ version: number; state: string; uid: string }>(`SELECT p.version,p.state,p.user_id uid FROM identity_profiles p JOIN users u ON u.id=p.user_id JOIN identity_change_requests r ON r.user_id=p.user_id WHERE r.id=$1 AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL FOR UPDATE OF u,p`, [id]);
       if (!p) throw new AssuranceError("NOT_FOUND");
       const { rows: [r] } = await c.query<Change>("SELECT * FROM identity_change_requests WHERE id=$1 FOR UPDATE", [id]);

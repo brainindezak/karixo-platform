@@ -8,7 +8,6 @@ import { PilotError } from "@/services/identity/pilot";
 import { AssuranceError } from "@/services/identity/assurance";
 
 export const claimSchema = z.strictObject({ nationalCode: z.string().max(20), birthDate: z.string().max(20), firstName: z.string().max(100), lastName: z.string().max(100), fatherName: z.string().max(100) });
-export const reviewReason = z.enum(["SCOPE", "EVIDENCE", "OWNERSHIP", "SECURITY", "IDENTITY", "INCOMPLETE", "OTHER"]);
 export function reply(data: object, status = 200) { return NextResponse.json(data, { status, headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" } }); }
 export const reject = (error: string, status: number) => reply({ error }, status);
 export async function identityCaller(req: NextRequest) {
@@ -18,19 +17,19 @@ export async function identityCaller(req: NextRequest) {
   if (!user || !token || !pilotUser(process.env, user.id, user.role)) return null;
   return { id: user.id, tokenHash: hashToken(token) };
 }
-export async function identityStaff(req: NextRequest, decision = false) {
+export async function identityStaff(req: NextRequest, mode: "read"|"decision"|"scoped-read" = "read") {
   if (!pilotEnvironment(process.env) || !(await identityTargetAttested(process.env))) return { response: reject("NOT_FOUND", 404) };
   const auth = await requireStaffAccess(req, "admin.specialists.verify");
   if (!auth.ok) return { response: reject("REVIEW_NOT_ALLOWED", auth.res.status) };
   const { id, role } = auth.ctx.user;
-  if (!pilotReviewer(process.env, id, role) || (decision && !(process.env.IDENTITY_STAGING_DECISION_IDS ?? "").split(",").map((x) => x.trim()).includes(id))) return { response: reject("REVIEW_NOT_ALLOWED", 403) };
-  if (!(await requireRecentStepUp(req, id)).ok) return { response: reject("STEP_UP_REQUIRED", 403) };
+  if (!pilotReviewer(process.env, id, role) || (mode === "decision" && !(process.env.IDENTITY_STAGING_DECISION_IDS ?? "").split(",").map((x) => x.trim()).includes(id))) return { response: reject("REVIEW_NOT_ALLOWED", 403) };
+  if (mode === "read" && !(await requireRecentStepUp(req, id)).ok) return { response: reject("STEP_UP_REQUIRED", 403) };
   const token = getSessionToken(req);
   if (!token) return { response: reject("REVIEW_NOT_ALLOWED", 403) };
   return { id, role, tokenHash: hashToken(token) };
 }
 export function identityError(e: unknown) {
-  if (e instanceof AssuranceError || e instanceof PilotError) return reject(e.code, e.code === "NOT_FOUND" ? 404 : e.code === "BUDGET_LIMIT" ? 429 : ["ACCOUNT_REQUIRED", "FRESH_OTP_REQUIRED", "BASIC_REQUIRED"].includes(e.code) ? 403 : e.code === "SCOPE_INVALID" ? 400 : 409);
+  if (e instanceof AssuranceError || e instanceof PilotError) return reject(e.code, e.code === "NOT_FOUND" ? 404 : e.code === "BUDGET_LIMIT" ? 429 : ["ACCOUNT_REQUIRED", "FRESH_OTP_REQUIRED", "BASIC_REQUIRED", "STEP_UP_REQUIRED"].includes(e.code) ? 403 : e.code === "SCOPE_INVALID" ? 400 : 409);
   return reject("IDENTITY_TEMPORARILY_UNAVAILABLE", 503);
 }
 export async function boundedIdentityBody(req: NextRequest, limit = 8192): Promise<unknown> {

@@ -1,3 +1,4 @@
+import { generate } from "otplib";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -11,7 +12,7 @@ import { IdentityPilot, PilotError } from "@/services/identity/pilot";
 import { identityFingerprint, recordPilotOtpProof } from "@/services/identity/otp-proof";
 import { hashToken, SESSION_COOKIE } from "@/app/api/_lib/session-manager";
 import { NextRequest } from "next/server";
-import { recordStepUp } from "@/services/auth/step-up-service";
+import { freshSessionStepUp, passkeyStepUpBinding, recordBoundStepUp, reviewIntentHash } from "@/services/auth/step-up-service";
 
 const socket = process.env.IDENTITY_FIXTURE_SOCKET;
 if (!socket || !/^\/tmp\/karixo-identity-fixture\.[a-z0-9]+\/sock$/i.test(socket) ||
@@ -129,17 +130,70 @@ test("Identity pilot on real isolated PostgreSQL after standard app migrations",
       Object.assign(process.env, { IDENTITY_STAGING_REVIEWER_IDS: `${staff.id},${race.id}` });
       assert.equal((await call(race)).status, 403);
       assert.equal((await (await call(staff)).json()).error, "STEP_UP_REQUIRED");
-      await recordStepUp({ userId: staff.id, method: "totp" });
+      assert.equal(await recordBoundStepUp({...staff,role:"admin"},"totp"),true);
       const response = await call(staff, "?status=MISMATCH");
       assert.equal(response.status, 200);
       const { cases } = await response.json();
       assert.equal(cases.length, 1);
       assert.equal(cases[0].user_id, undefined);
       assert.equal(cases[0].claim_fingerprint, undefined);
-      const detail = await call(staff, `?case=${cases[0].id}`);
+      assert.equal((await call(staff, `?case=${cases[0].id}`)).status,400);
+      const intent={type:"case-read",id:cases[0].id} as const;
+      assert.equal(await recordBoundStepUp({...staff,role:"admin"},"totp",reviewIntentHash(intent)),true);
+      const detail = await handler.POST(new NextRequest("https://example.invalid/api/identity/admin",{method:"POST",headers:{origin:"https://example.invalid",cookie:`${SESSION_COOKIE}=${staff.token}`,"Content-Type":"application/json"},body:JSON.stringify(intent)}));
       assert.equal(detail.status, 200);
       assert.equal((await detail.json()).steps.length, 2);
       assert.equal(await count("SELECT count(*) n FROM identity_staff_access_logs"), 2);
+    });
+    await t.test("MFA proofs reject legacy rows, revoked and cross-session use, role drift, expiry and TOTP replay",async()=>{
+      const { enrollTotp, verifyTotpCode }=await import("@/services/otp/totp");
+      const totp=await import("@/app/api/auth/stepup/totp/verify/route");
+      const status=await import("@/app/api/auth/stepup/status/route");
+      const verifier=await import("@/services/webauthn/webauthn-service");
+      process.env.OTP_HMAC_SECRET="isolated-identity-step-up-fixture-key-not-live";
+      const actor={id:staff.id,role:"admin",tokenHash:staff.tokenHash};
+      const tokenB=randomUUID(),hashB=hashToken(tokenB);
+      await pool.query("DELETE FROM auth_step_ups WHERE user_id=$1",[actor.id]);
+      await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES('staff-b',$1,$2,now()+interval '1 hour')",[staff.id,hashB]);
+      await pool.query("INSERT INTO auth_step_ups(id,user_id,method,assurance,expires_at) VALUES('legacy-unbound',$1,'totp','totp',now()+interval '1 hour')",[actor.id]);
+      const cookie=(token:string)=>`${SESSION_COOKIE}=${token}`;
+      const fresh=async (token:string)=>(await (await status.GET(new NextRequest("https://example.invalid/api/auth/stepup/status",{headers:{cookie:cookie(token)}}))).json()).data?.fresh;
+      const verify=(session:string,body:object,origin="https://example.invalid")=>totp.POST(new NextRequest("https://example.invalid/api/auth/stepup/totp/verify",{method:"POST",headers:{cookie:cookie(session),origin,"Content-Type":"application/json"},body:JSON.stringify(body)}));
+      try {
+        assert.equal(await fresh(staff.token),false);
+        const {secret}=await enrollTotp(staff.id,"fixture");
+        const code=await generate({secret});
+        assert.equal(await verifyTotpCode(staff.id,code),true);
+        assert.equal((await verify(staff.token,{token:code},"https://other.invalid")).status,403);
+        assert.equal((await verify(staff.token,{token:code})).status,200);
+        assert.equal(await fresh(staff.token),true);
+        assert.equal(await fresh(tokenB),false);
+        assert.equal((await verify(tokenB,{token:code,intent:{type:"case-read",id:randomUUID()}})).status,400);
+        await pool.query("UPDATE users SET role='moderator' WHERE id=$1",[staff.id]);
+        assert.equal(await freshSessionStepUp(staff.id,staff.tokenHash),null);
+        assert.equal(await recordBoundStepUp(actor,"totp"),false);
+        await pool.query("UPDATE users SET role='admin' WHERE id=$1",[staff.id]);
+        await pool.query("UPDATE auth_step_ups SET expires_at=now()-interval '1 sec' WHERE session_id=$1",[staff.id]);
+        assert.equal(await fresh(staff.token),false);
+        assert.equal(await recordBoundStepUp({...actor,tokenHash:hashB},"totp"),true);
+        await pool.query("UPDATE sessions SET revoked_at=now() WHERE id='staff-b'");
+        assert.equal(await freshSessionStepUp(staff.id,hashB),null);
+        assert.equal(await recordBoundStepUp({...actor,tokenHash:hashB},"totp"),false);
+        const target={type:"case-read",id:randomUUID()} as const;
+        const targetHash=reviewIntentHash(target), binding=passkeyStepUpBinding(staff.tokenHash,actor.role,targetHash);
+        const challenge=await verifier.createWebAuthnChallenge({purpose:"stepup",userId:staff.id,stepUpBinding:binding});
+        const claim=(stepUpBinding:string)=>verifier.consumeWebAuthnChallenge({challenge,purpose:"stepup",userId:staff.id,stepUpBinding});
+        assert.equal(await claim(passkeyStepUpBinding(hashB,actor.role,targetHash)),null);
+        assert.equal(await claim(passkeyStepUpBinding(staff.tokenHash,"moderator",targetHash)),null);
+        assert.equal(await claim(passkeyStepUpBinding(staff.tokenHash,actor.role,null)),null);
+        const claims=await Promise.all([claim(binding),claim(binding)]);
+        assert.equal(claims.filter(Boolean).length,1);
+      } finally {
+        await pool.query("UPDATE users SET role='admin' WHERE id=$1",[staff.id]);
+        await pool.query("DELETE FROM sessions WHERE id='staff-b'");
+        await pool.query("DELETE FROM auth_step_ups WHERE user_id=$1",[actor.id]);
+        await pool.query("DELETE FROM totp_secrets WHERE user_id=$1",[actor.id]);
+      }
     });
     await runAssuranceFixtures(t,pool,drizzle(pool),key,claim,staff);
     await t.test("Existing soft delete erases pilot proof/cases by cascade; down preserves app rows", async () => {

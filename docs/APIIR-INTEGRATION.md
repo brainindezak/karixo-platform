@@ -34,9 +34,35 @@
 | IbanInfo | `iban` | `name,bankName` nullable و `active` boolean؛ نام یا فعال بودن جایگزین تطبیق مالکیت نیست | 30 | آداپتور؛ شاهد فعال بودن، نه مالکیت | Unverified Access |
 | SmsOTP | `code,mobile` و `template` اختیاری (int32 یا رشتهٔ عددی؛ پیش‌فرض ۱) | boolean ارسال؛ کد باید توسط کاریکسو تولید، محدود، مصرف و تأیید شود | 30 | fixture قراردادی تایپ‌شده؛ بدون live؛ OTP کاریکسو همچنان Melipayamak | Unverified Access |
 
+## ردگیری فراخوان محصول
+
+وجود تابع در SDK یا adapter به معنای فعال بودن مسیر محصول نیست. نگاشت زیر در کد بازبینی شده؛ تمام مسیرهای متصل فقط در staging ثبت‌شده، پس از کنترل مجوز و tuple رسمی قابل فراخوان‌اند.
+
+| عملیات | فراخوان واقعی در مخزن | وضعیت محلی |
+|---|---|---|
+| Shahkar | `IdentityPilot.verify` و `IdentityChanges` (مرحلهٔ `shahkar`) | Basic و بررسی مجدد اصلاح؛ نتیجهٔ مصنوعی کافی نیست |
+| PersonInfo | همان سرویس‌ها، مرحلهٔ `person` فقط پس از مرحلهٔ قبلی | مجوز Trust و قرارداد کد جنسیت تأیید نشده |
+| ShahkarLite | فقط `syntheticApiIrUnconnectedContracts` | بدون فراخوان محصول؛ fallback نیست |
+| ShahkarPro | فقط `syntheticApiIrUnconnectedContracts` | بدون فراخوان محصول؛ fallback نیست |
+| PersonData | فقط `syntheticApiIrUnconnectedContracts` | بدون فراخوان محصول و ذخیرهٔ عکس |
+| VideoVerifySpeechText | `IdentityAssurance.openVideo`، مرحلهٔ `phrase` | نشست و رضایت جدا؛ آزمون دستگاه واقعی انجام نشده |
+| VideoVerify | `IdentityAssurance.submitVideo`، مرحلهٔ `video` | شاهد liveness/face/speech؛ هیچ ارسال واقعی در آزمون |
+| License | `IdentityAssurance.run`، credential `LICENSE` | برای فعال بودن مجوز و دامنه کافی نیست |
+| MedicalLicense | `IdentityAssurance.run`، credential `MEDICAL` | نام/عضویت به‌تنهایی دلیل صلاحیت نیست |
+| CompanyInfo | `IdentityAssurance.workOneBusiness` (مسیر worker آزمایشی، مرحلهٔ `company`) | وضعیت شرکت، نه حق امضا |
+| CompanySignatories | همان صف، `authority` | نیازمند تفسیر آگهی، مدت و امضای مشترک |
+| CompanyNewspapers | همان صف، `notices` | آگهی خام اجازهٔ اقدام یا برداشت نمی‌دهد |
+| CompanyMembers | همان صف، `members` | شاهد عضویت، بدون صدور اختیار |
+| CardMatch | فقط `syntheticApiIrUnconnectedContracts` | بدون فراخوان محصول و بدون صدور مالکیت شبا |
+| CardMobileMatch | فقط `syntheticApiIrUnconnectedContracts` | بدون فراخوان محصول |
+| IbanMatch | `IdentityAssurance.run`، شخص حقیقی، مرحلهٔ `iban` | انتخاب صریح مسیر پایه، بدون fallback |
+| IbanMatchPro | همان نقطه، انتخاب صریح `IDENTITY_IBAN_METHOD` | قرارداد جدا؛ تأیید حساب نامعلوم |
+| IbanInfo | `IdentityAssurance.run`، `iban_info` پس از تطبیق معتبر | فعال بودن، شاهد مستقل از تطبیق مالکیت |
+| SmsOTP | فقط `syntheticApiIrUnconnectedContracts` | نه OTP واقعی، نه شاهد هویت؛ Melipayamak مستقل |
+
 ## سخت‌گیری Transport
 
-SDK رسمی مسیر و نوع‌ها را روشن می‌کند، اما `data` را cast می‌کند، به جای کنترل مستقیم وضعیت HTTP فقط envelope می‌خواند، پیام خام را برمی‌گرداند و گزینهٔ خاموش کردن بررسی SSL دارد. مسیر جدید از SDK به عنوان مرجع استفاده می‌کند نه مرجع اعتبارسنجی؛ host ثابت، بدون redirect، timeout واقعی ۳۰ ثانیه برای هر فراخوانی فعلی و سقف پاسخ ۶۴ KiB دارد. سقف شکل درخواست ویدئو در validator برابر **۵٬۰۰۰٬۰۰۰ بایت Base64** است (محافظه‌کارانه نسبت به «۵ مگابایت» مستند؛ واحد دقیق، codec، مدت، نوع سریال و محدودیت درگاه باید با Provider تأیید شود). هیچ ویدئوی واقعی در این تحویل ارسال نشده است. آستانه‌ها فقط با تنظیم صریح مالک و در کف قرارداد ۸۰/۸۰/۵۰ پذیرفته می‌شوند؛ این اعداد نشان‌دهندهٔ دقت تأییدشده نیستند.
+SDK رسمی مسیر و نوع‌ها را روشن می‌کند، اما `data` را cast می‌کند، به جای کنترل مستقیم وضعیت HTTP فقط envelope می‌خواند، پیام خام را برمی‌گرداند و گزینهٔ خاموش کردن بررسی SSL دارد. مسیر جدید از SDK به عنوان مرجع استفاده می‌کند نه مرجع اعتبارسنجی؛ host ثابت، بدون redirect، timeout واقعی ۳۰ ثانیه برای عملیات پایه و سایر عملیات کوتاه، ۶۰ ثانیه برای MedicalLicense/CompanyNewspapers/CompanySignatories و ۱۲۰ ثانیه برای VideoVerify و سقف پاسخ ۶۴ KiB دارد. سقف شکل درخواست ویدئو در validator برابر **۵٬۰۰۰٬۰۰۰ بایت Base64** است (محافظه‌کارانه نسبت به «۵ مگابایت» مستند؛ واحد دقیق، codec، مدت، نوع سریال و محدودیت درگاه باید با Provider تأیید شود). هیچ ویدئوی واقعی در این تحویل ارسال نشده است. آستانه‌ها فقط با تنظیم صریح مالک و در کف قرارداد ۸۰/۸۰/۵۰ پذیرفته می‌شوند؛ این اعداد نشان‌دهندهٔ دقت تأییدشده نیستند.
 
 - HTTP دقیقاً ۲۰۰ + `success` بولی + `data` معتبر شرط است. `success:false` حتی همراه `data:true` → `PROVIDER_REJECTED`. `data:false` فقط با envelope موفق در عمل تطبیقی → `MISMATCH`. فیلد ناقص یا پاسخ غیرقابل‌تفسیر → `INCOMPLETE`.
 - `401/403/429/5xx`، قطع ارتباط یا timeout → `PROVIDER_UNAVAILABLE`، نه عدم تطابق. سایر HTTP غیر ۲۰۰ → `PROVIDER_REJECTED`، نه رد هویت. کد عددی و متن خام به دلیل نامشخص بودن mapping و امکان echo کردن ورودی، ذخیره/نمایش نمی‌شوند. هیچ retry خودکار، fallback پولی یا فرض idempotency سمت Provider وجود ندارد.

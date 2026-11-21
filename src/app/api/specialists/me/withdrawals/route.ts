@@ -1,4 +1,4 @@
-import { identityPayoutAllowed } from "@/services/identity/payout-gate";
+import { withdrawalIdentityGate } from "@/services/identity/payout-gate";
 import { NextRequest, NextResponse } from "next/server";
 import { APPROVED_PAYOUT_BANK_CARD } from "@/core/finance/bank-card-status";
 import { and, desc, eq } from "drizzle-orm";
@@ -158,7 +158,9 @@ export async function POST(req: NextRequest) {
           eq(specialistBankCards.id, selectedCardId), eq(specialistBankCards.specialistId, ctx.profile.id),
           eq(specialistBankCards.verificationStatus, APPROVED_PAYOUT_BANK_CARD),
         )).for("share").limit(1);
-        if (!destination || !await identityPayoutAllowed(tx, ctx.user.id, destination.id, destination.iban)) return { kind: "destination_changed" as const };
+        if (!destination) return { kind: "destination_changed" as const };
+        const gate = await withdrawalIdentityGate(tx,ctx.user.id,destination.id,destination.iban);
+        if (!gate.allowed) return { kind: "identity_payout_unavailable" as const };
         if (captureShadowEnabled("mock") && !(await hasShadowPayoutBudget(tx, ctx.user.id, amountMinor))) {
           return { kind: "insufficient" as const };
         }
@@ -190,6 +192,7 @@ export async function POST(req: NextRequest) {
             status: "pending",
             currency: PLATFORM_CURRENCY,
             amountMinor: amount,
+            identityPayoutSnapshot: gate.snapshot,
             bankInfo: {
               bankName: destination.bankName,
               cardHolderName: destination.cardHolderName,
@@ -204,6 +207,9 @@ export async function POST(req: NextRequest) {
         return { kind: "ok" as const, settlement, amount };
       });
 
+      if (result.kind === "identity_payout_unavailable") {
+        return NextResponse.json({error:"PAYOUT_IDENTITY_REQUIRED",message:"برداشت تا تأیید هویت و مالکیت حساب مقصد در دسترس نیست"},{status:409});
+      }
       if (result.kind === "destination_changed") {
         return NextResponse.json({ error: "DESTINATION_CHANGED", message: "حساب مقصد دیگر تاییدشده نیست" }, { status: 409 });
       }

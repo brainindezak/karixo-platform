@@ -100,7 +100,17 @@ export async function authorizeStoredFile(
     .innerJoin(specialistProfiles, eq(verificationDocuments.specialistId, specialistProfiles.id))
     .where(and(eq(verificationDocuments.fileUrl, accessUrlForFile(file.id)), eq(specialistProfiles.userId, file.ownerUserId)))
     .limit(1);
-  return submission ? file : null;
+  if (!submission) return null;
+  // The optional identity catalog is separate; case evidence uses the scoped
+  // review endpoint, never the general staff document-download permission.
+  const catalog = await db.execute(sql`SELECT to_regclass('public.professional_credentials') IS NOT NULL AS present`);
+  if (catalog.rows[0]?.present === true) {
+    const linked = await db.execute(sql`SELECT 1 FROM public.professional_credentials pc
+      JOIN verification_documents d ON d.id=pc.document_id
+      WHERE d.file_url=${accessUrlForFile(file.id)} LIMIT 1`);
+    if (linked.rows.length) return null;
+  }
+  return file;
 }
 
 const FILE_ACCESS_PATH = /^\/api\/files\/([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;

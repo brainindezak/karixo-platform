@@ -22,8 +22,8 @@ test("mock refund and internal release share a single append-only outcome", { sk
   const { db, pool } = await import("../../src/db");
   const schema = await import("../../src/db/schema");
   const { confirmPaymentForRequest } = await import("../../src/app/api/_lib/payments");
-  const { createSession } = await import("../../src/app/api/_lib/session-manager");
-  const { recordStepUp } = await import("../../src/services/auth/step-up-service");
+  const { hashToken, createSession } = await import("../../src/app/api/_lib/session-manager");
+  const { recordBoundStepUp } = await import("../../src/services/auth/step-up-service");
   const { POST: refundRoute } = await import("../../src/app/api/refunds/[id]/process/route");
   const { POST: releaseRoute } = await import("../../src/app/api/finance/escrows/[id]/process/route");
   const { MockPaymentProvider } = await import("../../src/services/payment/payment-provider");
@@ -54,7 +54,8 @@ test("mock refund and internal release share a single append-only outcome", { sk
     await db.insert(schema.clientProfiles).values({ id: "cp", userId: "c" });
     await db.insert(schema.specialistProfiles).values({ id: "sp", userId: "s" });
     await db.insert(schema.categories).values({ id: "cat", name: "Synthetic", slug: "synthetic" });
-    const cookie = `karixo_session=${(await createSession({ userId: "staff" })).token}`;
+    const {token} = await createSession({ userId: "staff" });
+    const cookie = `karixo_session=${token}`;
     const staffRequest = (action: string) => new NextRequest("https://test.invalid", {
       method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ action }),
     });
@@ -105,7 +106,7 @@ test("mock refund and internal release share a single append-only outcome", { sk
     const denied = await release(released.escrow.id);
     assert.equal(denied.status, 403);
     assert.equal((await denied.json()).error, "STEP_UP_REQUIRED");
-    await recordStepUp({ userId: "staff", method: "totp" });
+    assert.equal(await recordBoundStepUp({id:"staff",tokenHash:hashToken(token),role:"financial_manager"},"totp"),true);
     const firstResult = await Promise.all([release(released.escrow.id), release(released.escrow.id)]);
     assert.deepEqual(firstResult.map((r) => r.status), [200, 200]);
     const { rows: [releaseEvidence] } = await pool.query(`SELECT release_transaction_id FROM karixo_finance_shadow.capture_outcomes WHERE payment_id='release'`);

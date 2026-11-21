@@ -9,7 +9,8 @@
 
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { getFreshStepUp } from "@/services/auth/step-up-service";
+import { getSessionToken, hashToken } from "./session-manager";
+import { freshSessionStepUp } from "@/services/auth/step-up-service";
 import type { StepUpMethod } from "@/services/auth/step-up-service";
 
 export interface StepUpGuardResult {
@@ -22,10 +23,11 @@ export interface StepUpGuardResult {
 const ACCEPTED_METHODS: StepUpMethod[] = ["webauthn", "totp"];
 
 export async function requireRecentStepUp(
-  _req: NextRequest,
+  req: NextRequest,
   userId: string
 ): Promise<StepUpGuardResult> {
-  const fresh = await getFreshStepUp(userId);
+  const token = getSessionToken(req);
+  const fresh = token ? await freshSessionStepUp(userId,hashToken(token)) : null;
   if (!fresh || !ACCEPTED_METHODS.includes(fresh.method)) {
     return {
       ok: false,

@@ -31,8 +31,8 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
   const { POST: processWithdrawal } = await import("../../src/app/api/finance/withdrawals/[id]/process/route");
   const { POST: releaseEscrow } = await import("../../src/app/api/finance/escrows/[id]/process/route");
   const { confirmPaymentForRequest } = await import("../../src/app/api/_lib/payments");
-  const { createSession } = await import("../../src/app/api/_lib/session-manager");
-  const { recordStepUp } = await import("../../src/services/auth/step-up-service");
+  const { hashToken, createSession } = await import("../../src/app/api/_lib/session-manager");
+  const { recordBoundStepUp } = await import("../../src/services/auth/step-up-service");
   const { walletService } = await import("../../src/services/wallet/wallet-service");
   const { paymentGatewayService } = await import("../../src/services/payment/payment-service");
   const { MockPaymentProvider } = await import("../../src/services/payment/payment-provider");
@@ -74,7 +74,7 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
         "Content-Type": "application/json", cookie: `karixo_session=${tokens.get(user)}`,
       } });
     }
-    await recordStepUp({ userId: "maker", method: "totp" });
+    assert.equal(await recordBoundStepUp({id:"maker",tokenHash:hashToken(tokens.get("maker")!),role:"financial_manager"},"totp"),true);
     assert.equal((await releaseEscrow(request("maker", { action: "approve" }), { params: Promise.resolve({ id: escrow.id }) }))?.status, 200);
     const withdraw = (amount: number, cardId = card.id) => requestWithdrawal(request("s", { amount, cardId }));
     const decide = async (user: "maker" | "checker", id: string, action: string, providerReference?: unknown) => {
@@ -85,6 +85,14 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
 
     assert.equal((await withdraw(50000.01)).status, 400);
     assert.equal((await withdraw(50000, "bad-id")).status, 400);
+    process.env.KARIXO_GERDOO="true";
+    try {
+      const blocked=await withdraw(50000);
+      assert.equal(blocked.status,409);
+      assert.equal((await blocked.json()).error,"PAYOUT_IDENTITY_REQUIRED");
+      assert.equal((await walletService.getBalance("s")).availableBalance,200000);
+      assert.deepEqual(await db.select().from(schema.settlements),[]);
+    } finally {delete process.env.KARIXO_GERDOO;}
     await pool.query(`CREATE FUNCTION karixo_finance_shadow.fail_reservation_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'synthetic reservation failure'; END; $$;
       CREATE TRIGGER fail_reservation_fixture BEFORE INSERT ON karixo_finance_shadow.payout_reservations
@@ -102,6 +110,12 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
     const state = async (id: string) => (await db.select().from(schema.settlements).where(eq(schema.settlements.id, id)))[0].status;
     assert.equal((await walletService.getBalance("s")).availableBalance, 40000);
 
+    process.env.KARIXO_GERDOO="true";
+    try {
+      assert.equal((await decide("maker",main,"approve")).status,409,"old request cannot be approved on Gerdoo");
+      assert.equal(await state(main),"pending");
+    } finally {delete process.env.KARIXO_GERDOO;}
+
     // A changed destination must not be approved even if approved when requested.
     await db.update(schema.specialistBankCards).set({ verificationStatus: "rejected" }).where(eq(schema.specialistBankCards.id, card.id));
     assert.equal((await decide("maker", main, "approve")).status, 409);
@@ -117,7 +131,7 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
       VALUES ($1, 'maker', 'maker', 'same-user', now())`, [main]), { code: "23514" });
     assert.equal((await decide("maker", main, "reject")).status, 409);
     assert.equal((await walletService.getBalance("s")).availableBalance, 40000);
-    await recordStepUp({ userId: "checker", method: "totp" });
+    assert.equal(await recordBoundStepUp({id:"checker",tokenHash:hashToken(tokens.get("checker")!),role:"financial_manager"},"totp"),true);
     await db.update(schema.settlements).set({ approvedBy: null }).where(eq(schema.settlements.id, main));
     assert.equal((await decide("checker", main, "complete", "synthetic-ref")).status, 403);
     await db.update(schema.settlements).set({ approvedBy: "maker" }).where(eq(schema.settlements.id, main));

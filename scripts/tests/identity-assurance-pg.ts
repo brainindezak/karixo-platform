@@ -1,3 +1,4 @@
+import type { ReviewAction } from "@/core/identity/review-intent";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { TestContext } from "node:test";
@@ -6,14 +7,14 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import type { SQL } from "drizzle-orm";
 import { IDENTITY_POLICY, canonicalIban, type IdentityClaim, videoThresholds } from "@/core/identity/domain";
 import { SESSION_COOKIE, hashToken } from "@/app/api/_lib/session-manager";
-import { recordStepUp } from "@/services/auth/step-up-service";
+import { recordBoundStepUp, reviewIntentHash } from "@/services/auth/step-up-service";
 import { createOtpChallenge, verifyOtpChallenge } from "@/services/otp/otp-challenge-service";
 import { IdentityAssurance, VIDEO_CONSENT } from "@/services/identity/assurance";
 import { IdentityChanges } from "@/services/identity/changes";
 import { decideAssurance, setStricterPolicy } from "@/services/identity/review";
 import { syntheticApiIr } from "@/services/identity/apiir";
 import { consumeAcceptedChangeSms, identityClaimFingerprint, identityFingerprint, recordAcceptedIdentitySms, recordPilotOtpProof } from "@/services/identity/otp-proof";
-import { identityPayoutAllowed } from "@/services/identity/payout-gate";
+import { withdrawalIdentityGate } from "@/services/identity/payout-gate";
 import { SERVICE_RISK_PROFILES } from "@/db/service-risk";
 import { NextRequest } from "next/server";
 
@@ -29,7 +30,15 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
   const [video,settler,business,national,phone,reviewer,pro,other]=people;
   const first={...staff,role:"admin"};
   Object.assign(process.env,{IDENTITY_STAGING_USER_IDS:people.map((p)=>p.id).join(","),IDENTITY_STAGING_REVIEWER_IDS:[staff.id,reviewer.id].join(","),IDENTITY_STAGING_DECISION_IDS:[staff.id,reviewer.id].join(","),IDENTITY_CHANGE_ENCRYPTION_KEY:stageKey.toString("hex"),OTP_HMAC_SECRET:"fixture-hmac-otp-never-used-live"});
-  await recordStepUp({userId:reviewer.id,method:"totp"});
+  const grant=async (actor: typeof first, intent: ReviewAction)=>assert.equal(await recordBoundStepUp(actor,"totp",reviewIntentHash(intent)),true);
+  const decide=async (actor:typeof first, id:string, action:Extract<ReviewAction,{type:"case"}>["action"], reason:Parameters<typeof decideAssurance>[4])=>{
+    await grant(actor,{type:"case",id,action,reason});
+    return decideAssurance(pool,actor,id,action,reason);
+  };
+  const change=async (p:IdentityChanges,actor:typeof first,id:string,action:Extract<ReviewAction,{type:"change"}>["action"],reason:Parameters<IdentityChanges["review"]>[3])=>{
+    await grant(actor,{type:"change",id,action,reason});
+    return p.review(actor,id,action,reason);
+  };
   for (const p of people.filter((x)=>x!==reviewer)) {
     await recordPilotOtpProof({userId:p.id,role:p.role,phone:p.phone,token:p.token});
     await pool.query(`INSERT INTO identity_profiles(user_id,state,national_fingerprint,phone_fingerprint,claim_fingerprint,policy_version,verified_at,expires_at)
@@ -41,6 +50,7 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
   const iban=makeIban("009"), otherIban=makeIban("021");
   for (const [id,bank] of [[card,iban],[card2,otherIban]]) await pool.query(`INSERT INTO specialist_bank_cards(id,specialist_id,bank_name,card_holder_name,masked_pan,pan_hash,iban,verification_status)
     VALUES($1,'identity-settler','FIXTURE','FIXTURE','0000',$2,$3,'approved')`,[id,id,bank]);
+  const identityPayoutAllowed=async (...args:Parameters<typeof withdrawalIdentityGate>)=>(await withdrawalIdentityGate(...args)).allowed;
   const fixture=(data:unknown)=>syntheticApiIr(async()=>Response.json({success:true,data}));
   await t.test("Scoped settlement: no mock grant, illegal owner/manual, wrong holder and card IDOR",async()=>{
     const p=new IdentityAssurance(pool,key,fixture(true));
@@ -61,7 +71,28 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
     await pool.query("INSERT INTO identity_verification_steps(case_id,step,source,status,reason) VALUES($1,'iban_info','apiir-live','VERIFIED','SQL_TEST_FIXTURE')",[result.caseId]);
     await pool.query("INSERT INTO identity_provider_requests(case_id,step) VALUES($1,'iban_info')",[result.caseId]);
     await pool.query("INSERT INTO identity_provider_results(case_id,step,http_status) VALUES($1,'iban_info',200)",[result.caseId]);
-    assert.equal(await identityPayoutAllowed(db,settler.id,card,iban),true);
+    const requestGate=await withdrawalIdentityGate(db,settler.id,card,iban);
+    assert.equal(requestGate.allowed,true);
+    assert.ok(requestGate.allowed && requestGate.snapshot);
+    const snapshot=requestGate.snapshot;
+    assert.equal(await identityPayoutAllowed(db,settler.id,card,iban,snapshot),true);
+    assert.equal(await identityPayoutAllowed(db,settler.id,card,iban,null),false,"old withdrawal cannot borrow new evidence");
+    assert.equal(await identityPayoutAllowed(db,settler.id,card,iban,{...snapshot,profileVersion:snapshot.profileVersion-1}),false);
+    assert.equal(await identityPayoutAllowed(db,settler.id,card,iban,{...snapshot,accountCaseId:randomUUID()}),false);
+    const revised=await pool.connect();
+    try {
+      await revised.query("BEGIN");
+      await revised.query("UPDATE specialist_bank_cards SET verification_status='rejected' WHERE id=$1",[card]);
+      await revised.query("UPDATE specialist_bank_cards SET verification_status='approved' WHERE id=$1",[card]);
+      assert.equal(await identityPayoutAllowed(drizzle(revised),settler.id,card,iban,snapshot),false,"a reverted account change does not restore an old withdrawal");
+      assert.equal(await identityPayoutAllowed(drizzle(revised),settler.id,card,iban),false,"a new request needs newly proven ownership, not just approved card status");
+    } finally {await revised.query("ROLLBACK");revised.release();}
+    delete process.env.IDENTITY_ENFORCE_STAGING_SETTLEMENT;
+    assert.equal(await identityPayoutAllowed(db,settler.id,card,iban,snapshot),false,"disabling pilot cannot bypass a captured proof");
+    process.env.KARIXO_GERDOO="true";
+    assert.equal(await identityPayoutAllowed(db,settler.id,card,iban),false,"Gerdoo does not downgrade to legacy proof");
+    delete process.env.KARIXO_GERDOO;
+    process.env.IDENTITY_ENFORCE_STAGING_SETTLEMENT="true";
     const connection=await pool.connect();
     try {
       await connection.query("BEGIN");
@@ -70,7 +101,7 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
     } finally { await connection.query("ROLLBACK");connection.release(); }
     assert.equal(await identityPayoutAllowed(db,settler.id,card2,otherIban),false,"new card needs its own proof");
     assert.equal(await identityPayoutAllowed(db,settler.id,card,otherIban),false,"routing snapshot changes do not inherit");
-    await decideAssurance(pool,first,result.caseId,"SUSPEND","SECURITY");
+    await decide(first,result.caseId,"SUSPEND","SECURITY");
     assert.equal(await identityPayoutAllowed(db,settler.id,card,iban),false);
     await pool.query("UPDATE identity_profiles SET version=version+1 WHERE user_id=$1",[settler.id]);
     assert.equal(await identityPayoutAllowed(db,settler.id,card,iban),false);
@@ -127,7 +158,7 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
   await t.test("Private professional document reuse retains existing security and never overrides provider outcomes",async()=>{
     const file=randomUUID(),doc=randomUUID();
     const slug=SERVICE_RISK_PROFILES.find((r)=>r.risk==="LOW"&&r.allowExperiential&&!r.requiresLicense)!.slug;
-    await pool.query(`INSERT INTO stored_files(id,owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility) VALUES($1,$2,'documents',$3,'documents','application/pdf',20,'private')`,[file,pro.id,`documents/${file}.pdf`]);
+    await pool.query(`INSERT INTO stored_files(id,owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility) VALUES($1,$2,'documents',$3,'documents','application/pdf',20,'private')`,[file,pro.id,`documents/s3/v1/${file.replaceAll("-","")}.pdf`]);
     await pool.query(`INSERT INTO verification_documents(id,specialist_id,document_type,file_url,status) VALUES($1,'identity-professional','certificate',$2,'approved')`,[doc,`/api/files/${file}`]);
     const p=new IdentityAssurance(pool,key,fixture(true));
     const form={kind:"PROFESSIONAL",service:slug,credential:"DOCUMENT",documentId:doc} as const;
@@ -135,14 +166,62 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
     const r=await p.run(pro,claim,randomUUID(),form,false);
     assert.equal(r.status,"MANUAL_REVIEW");
     const fileHandler=await import("@/app/api/identity/admin/document/[caseId]/route");
-    const request=new NextRequest(`https://example.invalid/api/identity/admin/document/${r.caseId}`,{headers:{cookie:`${SESSION_COOKIE}=${settler.token}`}});
-    assert.equal((await fileHandler.GET(request,{params:Promise.resolve({caseId:r.caseId})})).status,403);
-    assert.equal((await decideAssurance(pool,first,r.caseId,"ACCEPT_DOCUMENT","EVIDENCE")).status,"MANUAL_REVIEW");
-    await assert.rejects(()=>decideAssurance(pool,first,r.caseId,"ACCEPT_DOCUMENT","EVIDENCE"),{code:"STATE_CONFLICT"});
+    const request=new NextRequest(`https://example.invalid/api/identity/admin/document/${r.caseId}`,{method:"POST",headers:{origin:"https://example.invalid",cookie:`${SESSION_COOKIE}=${settler.token}`}});
+    assert.equal((await fileHandler.POST(request,{params:Promise.resolve({caseId:r.caseId})})).status,403);
+    const decision={type:"case",id:r.caseId,action:"ACCEPT_DOCUMENT",reason:"EVIDENCE"} as const;
+    const docIntent={type:"document",id:r.caseId} as const;
+    const asReviewer=(path:string,body:object,origin="https://example.invalid",token=first.token)=>new NextRequest(`https://example.invalid${path}`,{method:"POST",headers:{origin,cookie:`${SESSION_COOKIE}=${token}`,"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const callDoc=(origin?:string)=>fileHandler.POST(asReviewer(`/api/identity/admin/document/${r.caseId}`,{},origin),{params:Promise.resolve({caseId:r.caseId})});
+    const admin=await import("@/app/api/identity/admin/route");
+    const callDecision=(body:object,token=first.token)=>admin.POST(asReviewer("/api/identity/admin",body,undefined,token));
+    const siblingToken=randomUUID();
+    await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES('review-sibling',$1,$2,now()+interval '1 hour')",[first.id,hashToken(siblingToken)]);
+    const fileRoute=await import("@/app/api/files/[id]/route");
+    const originalDownload=await fileRoute.GET(new NextRequest(`https://example.invalid/api/files/${file}`,{headers:{cookie:`${SESSION_COOKIE}=${first.token}`}}),{params:Promise.resolve({id:file})});
+    assert.equal(originalDownload.status,403);
+    try{
+      const { enrollTotp, verifyTotpCode }=await import("@/services/otp/totp");
+      const { generate }=await import("otplib");
+      const totp=await import("@/app/api/auth/stepup/totp/verify/route");
+      const {secret}=await enrollTotp(first.id,"identity fixture");
+      const token=await generate({secret});
+      assert.equal(await verifyTotpCode(first.id,token),true);
+      assert.equal((await totp.POST(asReviewer("/api/auth/stepup/totp/verify",{token,intent:decision}))).status,200);
+      assert.equal((await callDecision(decision,siblingToken)).status,403);
+      assert.equal((await callDecision({...decision,id:randomUUID()})).status,403);
+      assert.equal((await callDecision({...decision,action:"REJECT"})).status,403);
+      assert.equal((await callDecision({...decision,reason:"OTHER"})).status,403);
+      assert.equal((await callDecision({type:"case-read",id:r.caseId})).status,403);
+      assert.equal((await callDoc()).status,403);
+      const decisions=await Promise.all([callDecision(decision),callDecision(decision)]);
+      assert.deepEqual(decisions.map(x=>x.status).sort(),[200,403]);
+      assert.equal((await decisions.find(x=>x.ok)!.json()).status,"MANUAL_REVIEW");
+      assert.equal((await callDecision(decision)).status,403);
+    } finally {
+      await pool.query("DELETE FROM totp_secrets WHERE user_id=$1",[first.id]);
+      await pool.query("DELETE FROM sessions WHERE id='review-sibling'");
+    }
+    await grant(first,docIntent);
+    assert.equal((await callDoc("https://another.invalid")).status,403);
+    // Only a URL is generated using fixture configuration; no request is sent to S3.
+    const config={KARIXO_S3_ENDPOINT:"https://storage.example.invalid",KARIXO_S3_REGION:"us-east-1",KARIXO_S3_VERIFICATION_BUCKET:"verification-fixture",KARIXO_S3_VERIFICATION_ACCESS_KEY:"fixture-only",KARIXO_S3_VERIFICATION_SECRET_KEY:"fixture-only"};
+    Object.assign(process.env,config);
+    try {
+      const result=await callDoc();
+      assert.equal(result.status,200);
+      assert.equal(result.headers.get("cache-control"),"private, no-store");
+      const url=new URL((await result.json()).url);
+      assert.equal(url.origin,"https://storage.example.invalid");
+      assert.equal(url.searchParams.get("X-Amz-Expires"),"60");
+      assert.equal((await callDoc()).status,403);
+      assert.equal((await pool.query("SELECT count(*) n FROM identity_staff_access_logs WHERE action='DOCUMENT_READ' AND case_id=$1",[r.caseId])).rows[0].n,"1");
+    } finally {for(const slot of Object.keys(config)) delete process.env[slot];}
+    await assert.rejects(()=>decide(first,r.caseId,"ACCEPT_DOCUMENT","EVIDENCE"),{code:"STATE_CONFLICT"});
     await assert.rejects(()=>setStricterPolicy(pool,first,slug,"SAFETY"),{code:"SCOPE_INVALID"});
+    await grant(reviewer,{type:"policy",slug,reason:"SAFETY"});
     await setStricterPolicy(pool,reviewer,slug,"SAFETY");
     const stricter=await p.run(pro,claim,randomUUID(),form,false);
-    await assert.rejects(()=>decideAssurance(pool,first,stricter.caseId,"ACCEPT_DOCUMENT","EVIDENCE"),{code:"STATE_CONFLICT"});
+    await assert.rejects(()=>decide(first,stricter.caseId,"ACCEPT_DOCUMENT","EVIDENCE"),{code:"STATE_CONFLICT"});
   });
   await t.test("Formal change needs separate reviewers and new proof; wrong/synthetic OTP or provider cannot apply",async()=>{
     // National change compares the old verified fingerprint; proposed code is
@@ -151,18 +230,18 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
     const opened=await p.request(national,"NATIONAL_CODE","LEGAL_UPDATE",claim);
     assert.equal((await pool.query("SELECT state FROM identity_profiles WHERE user_id=$1",[national.id])).rows[0].state,"CHANGE_REVIEW");
     await assert.rejects(()=>p.reverify(national,opened.id,randomUUID()),{code:"STATE_CONFLICT"});
-    await p.review(first,opened.id,"RECOMMEND_CHANGE","IDENTITY");
-    await assert.rejects(()=>p.review(first,opened.id,"CONFIRM_CHANGE","IDENTITY"),{code:"STATE_CONFLICT"});
-    await p.review(reviewer,opened.id,"CONFIRM_CHANGE","IDENTITY");
+    await change(p,first,opened.id,"RECOMMEND_CHANGE","IDENTITY");
+    await assert.rejects(()=>change(p,first,opened.id,"CONFIRM_CHANGE","IDENTITY"),{code:"STATE_CONFLICT"});
+    await change(p,reviewer,opened.id,"CONFIRM_CHANGE","IDENTITY");
     await assert.rejects(()=>p.reverify(other,opened.id,randomUUID()),{code:"NOT_FOUND"});
     const idem=randomUUID();
     assert.equal((await p.reverify(national,opened.id,idem)).status,"INCOMPLETE");
     assert.equal((await p.reverify(national,opened.id,idem)).status,"INCOMPLETE");
     assert.equal((await p.list(national))[0].state,"REVERIFY_REQUIRED");
-    await p.review(first,opened.id,"REJECT","EVIDENCE");
+    await change(p,first,opened.id,"REJECT","EVIDENCE");
     assert.equal((await pool.query("SELECT state FROM identity_profiles WHERE user_id=$1",[national.id])).rows[0].state,"UNVERIFIED");
     const next=await p.request(phone,"PHONE","CORRECTION",claim,"09000000899");
-    await p.review(first,next.id,"RECOMMEND_CHANGE","IDENTITY"); await p.review(reviewer,next.id,"CONFIRM_CHANGE","IDENTITY");
+    await change(p,first,next.id,"RECOMMEND_CHANGE","IDENTITY"); await change(p,reviewer,next.id,"CONFIRM_CHANGE","IDENTITY");
     await assert.rejects(()=>p.sendPhoneOtp(phone,next.id),{code:"SCOPE_INVALID"});
     assert.equal((await p.reverify(phone,next.id,randomUUID(),"654321")).status,"INCOMPLETE");
     assert.equal((await pool.query("SELECT phone FROM users WHERE id=$1",[phone.id])).rows[0].phone,phone.phone);
@@ -200,6 +279,7 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
     assert.equal(await consumeAcceptedChangeSms(pool,change.id,candidate,purpose),false);
   });
   await t.test("Performance sample for Basic vs scoped status and paged auditor handler",async()=>{
+    assert.equal(await recordBoundStepUp(reviewer,"totp"),true);
     const admin=await import("@/app/api/identity/admin/route");
     const basic=await import("@/app/api/identity/me/route");
     const assurance=await import("@/app/api/identity/assurance/route");

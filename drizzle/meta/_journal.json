@@ -323,6 +323,20 @@
       "when": 1794960000002,
       "tag": "0055_worker_maintenance",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1794960000003,
+      "tag": "0056_bound_step_up",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1794960000004,
+      "tag": "0057_withdrawal_identity_snapshot",
+      "breakpoints": true
     }
   ]
 }

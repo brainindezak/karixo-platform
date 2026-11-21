@@ -23,8 +23,8 @@ test("staff decisions cannot fabricate returns, unfreeze financial disputes, or 
   const schema = await import("../../src/db/schema");
   const { POST: decide } = await import("../../src/app/api/admin/disputes/[id]/decision/route");
   const { POST: settle } = await import("../../src/app/api/finance/escrows/[id]/process/route");
-  const { createSession } = await import("../../src/app/api/_lib/session-manager");
-  const { recordStepUp } = await import("../../src/services/auth/step-up-service");
+  const { hashToken, createSession } = await import("../../src/app/api/_lib/session-manager");
+  const { recordBoundStepUp } = await import("../../src/services/auth/step-up-service");
   let externalCalls = 0;
   t.mock.method(globalThis, "fetch", async () => { externalCalls++; throw new Error("unexpected network access"); });
   try {
@@ -73,7 +73,7 @@ test("staff decisions cannot fabricate returns, unfreeze financial disputes, or 
     }
     await error(await action("paid", { action: "refund" }, "c"), 403);
     await error(await action("paid", { action: "refund" }), 403);
-    for (const userId of ["admin", "moderator", "finance"]) await recordStepUp({ userId, method: "totp" });
+    for (const userId of ["admin", "moderator", "finance"]) assert.equal(await recordBoundStepUp({id:userId,tokenHash:hashToken(cookies.get(userId)!.slice("karixo_session=".length)),role:userId==="finance"?"financial_manager":userId},"totp"),true);
     await error(await action("paid", null), 400, "VALIDATION_ERROR");
     await error(await action("paid", { action: ["refund"] }), 400, "VALIDATION_ERROR");
     const financial = async () => Promise.all([schema.payments, schema.escrows, schema.wallets, schema.ledgerEntries, schema.refunds, schema.transactions].map((table) => db.select().from(table)));

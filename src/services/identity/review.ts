@@ -1,3 +1,5 @@
+import type { ReviewAction } from "@/core/identity/review-intent";
+import { consumeReviewStepUp } from "@/services/auth/step-up-service";
 import type { Pool, PoolClient } from "pg";
 import { getServiceRiskProfile } from "@/db/service-risk";
 import { IDENTITY_POLICY, type IdentityStatus } from "@/core/identity/domain";
@@ -6,15 +8,12 @@ import { identityTransaction } from "./transactions";
 import type { PilotActor } from "./pilot";
 
 export type ReviewActor = PilotActor & { role: string };
-export async function lockReviewer(c: PoolClient, actor: ReviewActor) {
-  const valid = await c.query(`SELECT 1 FROM users u JOIN sessions s ON s.user_id=u.id JOIN auth_step_ups a ON a.user_id=u.id
-    WHERE u.id=$1 AND u.role=$3 AND u.role IN ('admin','super_admin','moderator') AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND NOT u.must_change_password
-      AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>now() AND a.expires_at>now() AND a.method IN ('webauthn','totp') FOR SHARE OF u,s`, [actor.id, actor.tokenHash, actor.role]);
-  if (!valid.rowCount) throw new AssuranceError("STATE_CONFLICT");
+export async function lockReviewer(c: PoolClient, actor: ReviewActor, action: ReviewAction) {
+  if (!(await consumeReviewStepUp(c, actor, action))) throw new AssuranceError("STEP_UP_REQUIRED");
 }
 export async function decideAssurance(pool: Pool, actor: ReviewActor, id: string, decision: "ACCEPT_DOCUMENT" | "REJECT" | "REFER" | "SUSPEND", reason: ReviewReason) {
   return identityTransaction(pool, async (c) => {
-    await lockReviewer(c, actor);
+    await lockReviewer(c, actor, {type:"case",id,action:decision,reason});
     const { rows: [row] } = await c.query<{ user_id: string; kind: string; status: IdentityStatus; current: boolean }>(`SELECT v.user_id,v.kind,v.status,
       (p.state='VERIFIED' AND p.version=v.profile_version AND p.expires_at>now() AND v.policy_version=$2 AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL) AS current
       FROM identity_verification_cases v JOIN identity_profiles p ON p.user_id=v.user_id JOIN users u ON u.id=p.user_id
@@ -44,7 +43,7 @@ export async function decideAssurance(pool: Pool, actor: ReviewActor, id: string
 export async function setStricterPolicy(pool: Pool, actor: ReviewActor, slug: string, reason: "REGULATORY" | "FRAUD_RISK" | "SAFETY") {
   if (actor.role !== "super_admin" || !getServiceRiskProfile(slug)) throw new AssuranceError("SCOPE_INVALID");
   return identityTransaction(pool, async (c) => {
-    await lockReviewer(c, actor);
+    await lockReviewer(c, actor, {type:"policy",slug,reason});
     // Only takes away acceptance, never loosens the canonical taxonomy. No
     // unreviewed delete or arbitrary editing of legal/risk requirements.
     await c.query(`INSERT INTO verification_policy_rules(service_slug,require_manual,reason,author_id) VALUES($1,true,$2,$3) ON CONFLICT (service_slug) DO NOTHING`, [slug, reason, actor.id]);
