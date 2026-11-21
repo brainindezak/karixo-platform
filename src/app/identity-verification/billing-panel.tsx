@@ -40,7 +40,7 @@ export function IdentityBillingPanel({canQuote,onUpdate}:{canQuote:boolean;onUpd
   const expired=!!invoice&&Date.parse(invoice.expires_at)<=now;
   return <section aria-labelledby="identity-bill-heading" className="space-y-4 rounded-2xl border border-teal-500/40 p-5">
     <h2 id="identity-bill-heading" className="text-xl font-bold">هزینه انجام احراز هویت و استعلام‌ها</h2>
-    <p className="text-sm leading-7">برای تکمیل پرونده، فقط استعلام‌های لازم همین مرحله محاسبه می‌شوند. مبلغ نمایش‌داده‌شده مجموع تعرفهٔ استعلام‌هاست. کاریکسو هیچ هزینهٔ مستقل یا کارمزد جداگانه‌ای دریافت نمی‌کند.</p>
+    <p className="text-sm leading-7">برای تکمیل پرونده، فقط استعلام‌های لازم همین مرحله محاسبه می‌شوند. در سطح پایه، تطبیق مشخصات فقط پس از تأیید مالکیت شماره اجرا می‌شود. مبلغ نمایش‌داده‌شده مجموع تعرفهٔ استعلام‌هاست. کاریکسو هیچ هزینهٔ مستقل یا کارمزد جداگانه‌ای دریافت نمی‌کند.</p>
     <p className="text-sm leading-7">پس از تأیید پرداخت، استعلام‌ها به‌ترتیب اجرا و نتیجه ثبت می‌شود. پرداخت، تضمین تأیید هویت نیست. کد ملی و تاریخ تولد همراه با شمارهٔ حساب به API.ir فرستاده می‌شوند؛ نام‌ها برای تطبیق در کاریکسو استفاده می‌شوند. هزینهٔ استعلام اجرا‌نشده یا بدون کسر اعتبار، پس از بررسی برای استرداد تعیین تکلیف می‌شود؛ نتیجهٔ نامشخص نیازمند تطبیق است.</p>
     {!loaded&&!message&&<p role="status">در حال دریافت صورتحساب…</p>}
     {loaded&&canQuote&&(!active||(invoice?.status==="QUOTED"&&expired))&&<form onSubmit={quote} autoComplete="off" className="grid gap-3 sm:grid-cols-2">

@@ -1,20 +1,15 @@
 import { type NextRequest } from "next/server";
 import { z } from "zod";
 import { canonicalClaim } from "@/core/identity/domain";
-import { billingTerms } from "@/core/identity/billing";
 import { canDispatchBasicInvoice } from "@/services/identity/apiir";
 import { BillingError } from "@/services/identity/billing";
 import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
 import { isSameOriginKivMutation } from "@/core/kiv/request-security";
-import { boundedIdentityBody, claimSchema, identityCaller, reject, reply } from "../_shared";
+import { boundedIdentityBody, identityCaller, reject, reply } from "../_shared";
 import { billingRuntime } from "./_configuration";
+import { billingInput } from "./_input";
 
 export const dynamic="force-dynamic";
-const input=z.discriminatedUnion("action",[
-  z.strictObject({action:z.literal("quote"),claim:claimSchema}),
-  z.strictObject({action:z.literal("checkout"),id:z.uuid(),terms:z.literal(billingTerms)}),
-  z.strictObject({action:z.literal("reconcile"),id:z.uuid()}),
-]);
 export async function GET(req:NextRequest){
   try{
     const actor=await identityCaller(req), config=actor&&await billingRuntime();
@@ -32,7 +27,7 @@ export async function POST(req:NextRequest){
     if(!actor||!config)return reject("NOT_FOUND",404);
     const limited=await enforceRateLimit(req,"identity-billing",{max:12,windowMs:60000},actor.id);
     if(limited)return limited;
-    const parsed=input.safeParse(await boundedIdentityBody(req,4096));
+    const parsed=billingInput.safeParse(await boundedIdentityBody(req,4096));
     if(!parsed.success)return reject("INVALID_INPUT",400);
     if(!config.gateway)return reject("PAYMENT_UNAVAILABLE",503);
     const data=parsed.data;
