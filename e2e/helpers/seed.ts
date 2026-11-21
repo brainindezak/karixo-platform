@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { setTimeout } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { generate } from "otplib";
 import type { APIRequestContext } from "@playwright/test";
@@ -225,10 +226,23 @@ export async function stepUpAsStaff(admin: APIRequestContext): Promise<void> {
   if (!file || !/^\/tmp\/karixo-qa\.[A-Za-z0-9]{8}\/staff-totp$/.test(file) || (E2E_BASE_URL !== "http://localhost:3100" && !E2E_LOOPBACK_TLS)) {
     throw new Error("Use run-local-acceptance.sh to create a disposable staff TOTP fixture");
   }
-  const response = await admin.post("/api/auth/stepup/totp/verify", {
-    data: { token: await generate({ secret: await readFile(file, "utf8") }) },
-  });
-  if (!response.ok()) throw new Error(`Staff step-up was denied (${response.status()})`);
+  const secret=await readFile(file,"utf8");
+  for (let attempt=0; attempt<2; attempt++) {
+    const timeStep=Math.floor(Date.now()/30_000);
+    const response = await admin.post("/api/auth/stepup/totp/verify", {
+      headers:{origin:new URL(E2E_BASE_URL).origin},
+      data:{token:await generate({secret})},
+    });
+    if (response.ok()) return;
+    // Separate Playwright contexts use the same fixture account. The real
+    // endpoint never accepts the same authenticator code twice; wait for the
+    // next period if another spec won this one.
+    if (attempt===0 && response.status()===400 && (await response.json()).error==="INVALID_TOTP") {
+      await setTimeout(Math.max(0,(timeStep+1)*30_000+100-Date.now()));
+      continue;
+    }
+    throw new Error(`Staff step-up was denied (${response.status()})`);
+  }
 }
 
 /** Staff approves the escrow settlement (the ONLY authorized money-release path). */

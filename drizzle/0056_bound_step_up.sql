@@ -9,7 +9,7 @@ ALTER TABLE public.auth_step_ups
     OR (session_id IS NOT NULL AND role_at_verification IS NOT NULL AND (intent_hash IS NOT NULL OR consumed_at IS NULL))
   );
 --> statement-breakpoint
-CREATE INDEX idx_auth_step_ups_session_scope ON public.auth_step_ups(session_id,intent_hash,expires_at) WHERE consumed_at IS NULL;
+CREATE INDEX idx_auth_step_ups_session_scope ON public.auth_step_ups(session_id,intent_hash,expires_at);
 --> statement-breakpoint
 ALTER TABLE public.webauthn_challenges ADD COLUMN step_up_binding varchar(64);
 --> statement-breakpoint

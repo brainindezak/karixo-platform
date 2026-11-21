@@ -43,7 +43,7 @@ try {
   assert.equal(await verifyTotpCode(staff,await generate({secret})),true);
   const proc = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(address.port)], {
     stdio: "inherit", env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: "production", CONTEXT: "deploy-preview", NEXT_TELEMETRY_DISABLED: "1",
-      DATABASE_URL: dsn, DATABASE_SSL: "false", OTP_HMAC_SECRET:otpKey, IDENTITY_STAGING_REVIEWER_IDS:staff, KARIXO_IDENTITY_PILOT: "isolated-staging", IDENTITY_STAGING_USER_IDS: user, IDENTITY_HMAC_KEY: key },
+      DATABASE_URL: dsn, DATABASE_SSL: "false", WEB_AUTHN_ORIGIN:origin, OTP_HMAC_SECRET:otpKey, IDENTITY_STAGING_REVIEWER_IDS:staff, KARIXO_IDENTITY_PILOT: "isolated-staging", IDENTITY_STAGING_USER_IDS: user, IDENTITY_HMAC_KEY: key },
   });
   try {
     let ready = false;
@@ -95,7 +95,17 @@ try {
       assert.equal(await page.getByRole("heading",{name:"جزئیات پرونده"}).count(),0);
       await page.getByRole("button",{name:"احراز مجدد برای مشاهدهٔ جزئیات"}).click();
       await page.getByRole("textbox",{name:"کد امنیتی تازه"}).fill(await generate({secret}));
+      const failed: string[]=[];
+      page.on("requestfailed",r=>{if(new URL(r.url()).pathname.startsWith("/api/")) failed.push(`${new URL(r.url()).pathname}: ${r.failure()?.errorText??"unknown"}`);});
+      const verified=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/auth/stepup/totp/verify",{timeout:10_000});
+      const read=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/identity/admin" && r.request().method()==="POST",{timeout:10_000});
+      void read.catch(()=>undefined);
       await page.getByRole("button",{name:"تأیید با کد و انجام عملیات"}).click();
+      const mfaResponse=await verified.catch(async ()=>{throw new Error(`Browser did not receive MFA response: ${JSON.stringify({failed,alerts:await page.getByRole("alert").allTextContents()})}`);});
+      const requestHeaders=await mfaResponse.request().allHeaders();
+      assert.equal(mfaResponse.status(),200,`Browser MFA origin=${requestHeaders.origin??"missing"}, site=${requestHeaders["sec-fetch-site"]??"missing"}, expected=${origin}`);
+      const readResponse=await read;
+      assert.equal(readResponse.status(),200,`Browser detail: ${readResponse.status()}`);
       await page.getByRole("heading",{name:"جزئیات پرونده"}).waitFor();
       assert.equal((await pool.query("SELECT count(*) n FROM identity_staff_access_logs WHERE actor_id=$1 AND case_id=$2 AND action='CASE_READ'",[staff,caseId])).rows[0].n,"1");
       console.log("Staff browser: cancel, fresh TOTP, scoped case detail and audit verified");

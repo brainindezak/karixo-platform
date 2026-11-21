@@ -85,7 +85,7 @@ async function main() {
     const adminToken = await loginCookie(TEST_USERS.admin.phone);
     check("admin dev-login cookie available", !!adminToken);
 
-    const actor={id:adminId,tokenHash:hashToken(adminToken!),role:"admin"};
+    const actor={id:adminId,tokenHash:hashToken(adminToken!),role:TEST_USERS.admin.role};
     const { token:secondToken }=await createSession({userId:adminId});
     check("a verified server record can be created for the actual session",await recordBoundStepUp(actor,"totp"));
     check("same-session service reads its fresh record",(await freshSessionStepUp(adminId,actor.tokenHash))?.method==="totp");
@@ -150,7 +150,7 @@ async function main() {
       id: expId,
       userId: adminId,
       sessionId: (await db.select({id:sessions.id}).from(sessions).where(and(eq(sessions.userId,adminId),eq(sessions.tokenHash,actor.tokenHash))))[0].id,
-      roleAtVerification: "admin",
+      roleAtVerification: TEST_USERS.admin.role,
       method: "totp",
       assurance: "totp",
       expiresAt: new Date(Date.now() - 1000),
