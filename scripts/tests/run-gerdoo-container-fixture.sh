@@ -4,13 +4,16 @@ set -euo pipefail
 umask 077
 [[ $# == 1 && -d $1 && $(id -u) != 0 && -z ${DATABASE_URL:-}${MIGRATION_DATABASE_URL:-} ]]
 bin=$(realpath "$1")
+phase=setup
 work=$(mktemp -d /tmp/karixo-containers.XXXXXXXX)
 name="${work##*/}"
 web="$name-web"; worker="$name-worker"
 clean() { env -i PATH="$PATH" HOME="$work" LC_ALL=C LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" "$@"; }
 finish() {
   local code=$?
-  if ((code)); then docker logs --tail 25 "$web" 2>/dev/null || true; docker logs --tail 25 "$worker" 2>/dev/null || true; fi
+  if ((code)); then
+    printf '::error title=Gerdoo isolated runtime fixture::failure in %s (exit %s)\n' "$phase" "$code"
+    docker logs --tail 25 "$web" 2>/dev/null || true; docker logs --tail 25 "$worker" 2>/dev/null || true; fi
   docker rm -f "$web" "$worker" >/dev/null 2>&1 || true
   [[ ! -f "$work/db/postmaster.pid" ]] || clean "$bin/pg_ctl" -D "$work/db" -m fast -w stop >/dev/null
   rm -rf -- "$work"
@@ -30,9 +33,12 @@ cat > "$work/db/pg_hba.conf" <<'CONF'
 local all fixture_owner trust
 hostssl postgres fixture_web,fixture_worker 127.0.0.1/32 scram-sha-256
 CONF
+phase=postgres_start
 clean "$bin/pg_ctl" -D "$work/db" -l "$work/postgres.log" -w -t 20 \
   -o "-c listen_addresses=127.0.0.1 -c port=$pgport -c unix_socket_directories=$work/sock -c unix_socket_permissions=0700 -c ssl=on -c ssl_cert_file=$work/cert.pem -c ssl_key_file=$work/key.pem" start >/dev/null
+phase=postgres_migrations
 clean DATABASE_URL="postgresql://fixture_owner@localhost:$pgport/postgres?host=$work/sock&sslmode=disable" PGPORT="$pgport" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -25 "$work/migrate.log"; exit 1; }
+phase=postgres_fixture_grants
 clean FIXTURE_DIR="$work" FIXTURE_PORT="$pgport" FIXTURE_WEB="$webpass" FIXTURE_WORKER="$workerpass" FIXTURE_MARKER="$marker" node --input-type=module <<'JS'
 import pg from 'pg';
 import {readFileSync} from 'node:fs';
@@ -76,11 +82,16 @@ CONF
 cat "$work/common.env" > "$work/worker.env"
 printf 'DATABASE_URL=postgresql://fixture_worker:%s@pg.fixture.invalid:%s/postgres\n' "$workerpass" "$pgport" >> "$work/worker.env"
 options=(--network host --add-host pg.fixture.invalid:127.0.0.1 --mount "type=bind,source=$work/cert.pem,target=/run/fixture-ca.pem,readonly")
+phase=start_images
 docker run -d --name "$web" "${options[@]}" --env-file "$work/web.env" karixo-web:ci >/dev/null
 docker run -d --name "$worker" "${options[@]}" --env-file "$work/worker.env" karixo-worker:ci >/dev/null
 await() { local i; for i in {1..45}; do if "$@"; then return 0; fi; sleep 1; done; return 1; }
 get() { curl --silent --fail --max-time 2 --noproxy '*' "http://127.0.0.1:$webport$1" > "$work/response" && grep -Fq '"ok":true' "$work/response"; }
-await get /api/live; await get /api/health
+phase=web_liveness
+await get /api/live
+phase=web_readiness
+await get /api/health
+phase=web_private_health
 [[ $(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "http://127.0.0.1:$webport/api/health/dependencies") == 404 ]]
 audit() {
   clean FIXTURE_DIR="$work" FIXTURE_PORT="$pgport" node --input-type=module <<'JS'
@@ -97,12 +108,16 @@ try {
 } finally { await db.end(); }
 JS
 }
+phase=worker_effects
 await audit >/dev/null
 old_beat=$(audit)
+phase=worker_restart
 docker restart --time 30 "$worker" >/dev/null
 new_beat() { local current; current=$(audit) && [[ $current != "$old_beat" ]]; }
 await new_beat
+phase=web_metrics
 docker logs "$web" 2>&1 | grep -F '"event":"api_completed","route":"health"' >/dev/null
+phase=graceful_stop
 docker stop --time 30 "$worker" "$web" >/dev/null
 test "$(docker inspect -f '{{.State.ExitCode}}' "$worker")" = 0
 docker logs "$worker" 2>&1 | grep -F '"event":"stopped"' >/dev/null
