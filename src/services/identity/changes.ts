@@ -6,7 +6,7 @@ import { MelipayamakProvider } from "@/services/otp/melipayamak-provider";
 import type { IdentityProvider } from "./apiir";
 import { AssuranceError, type ReviewReason } from "./assurance";
 import { freshOtp, PilotError, type ChangeKind, type PilotActor } from "./pilot";
-import { identityClaimFingerprint, identityFingerprint } from "./otp-proof";
+import { consumeAcceptedChangeSms, identityClaimFingerprint, identityFingerprint, recordAcceptedIdentitySms } from "./otp-proof";
 import { lockReviewer, type ReviewActor } from "./review";
 import { identityTransaction } from "./transactions";
 
@@ -108,10 +108,11 @@ export class IdentityChanges {
       return { phone: proposal.mobile, purpose: this.purpose(id,u.session_id) };
     });
     const code = String(randomInt(100000,1000000));
-    await createOtpChallenge({ phone, code, purpose });
+    const challenge = await createOtpChallenge({ phone, code, purpose });
     const sent = await new MelipayamakProvider().sendOTP(phone,code,true);
-    if (!sent.success) await invalidateActiveOtpChallenges({ phone,purpose });
-    return { status: sent.success ? "IN_PROGRESS" : "PROVIDER_UNAVAILABLE" };
+    const accepted = sent.success && await recordAcceptedIdentitySms(this.pool,challenge.id);
+    if (!accepted) await invalidateActiveOtpChallenges({ phone,purpose });
+    return { status: accepted ? "IN_PROGRESS" : "PROVIDER_UNAVAILABLE" };
   }
   async reverify(actor: PilotActor, id: string, idem: string, otp?: string) {
     const reserve = await this.tx(async (c) => {
@@ -163,7 +164,12 @@ export class IdentityChanges {
       await c.query("INSERT INTO identity_audit_logs(user_id,case_id,change_id,event) VALUES($1,$2,$3,$4)",[actor.id,caseId,id,`CHANGE_PROOF_${status}`]);
       return { caseId,status,level: 0 };
     });
-    if (r.kind === "PHONE" && (!otp || r.otp_session_id !== reserve.session_id || !r.otp_reserved_at || !(await verifyOtpChallenge({phone:proposal.mobile,code:otp,purpose:this.purpose(id,reserve.session_id)})).valid)) return complete("INCOMPLETE");
+    if (r.kind === "PHONE") {
+      if (!otp || r.otp_session_id !== reserve.session_id || !r.otp_reserved_at) return complete("INCOMPLETE");
+      const purpose = this.purpose(id,reserve.session_id);
+      const proof = await verifyOtpChallenge({phone:proposal.mobile,code:otp,purpose});
+      if (!proof.valid || !proof.challengeId || !(await consumeAcceptedChangeSms(this.pool,proof.challengeId,proposal.mobile,purpose))) return complete("INCOMPLETE");
+    }
     for (const step of ["shahkar","person"] as const) {
       const live = await this.tx(async (c) => {
         const current = await this.approved(c,actor,id);

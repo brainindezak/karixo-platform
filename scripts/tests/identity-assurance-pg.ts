@@ -12,7 +12,7 @@ import { IdentityAssurance, VIDEO_CONSENT } from "@/services/identity/assurance"
 import { IdentityChanges } from "@/services/identity/changes";
 import { decideAssurance, setStricterPolicy } from "@/services/identity/review";
 import { syntheticApiIr } from "@/services/identity/apiir";
-import { identityClaimFingerprint, identityFingerprint, recordPilotOtpProof } from "@/services/identity/otp-proof";
+import { consumeAcceptedChangeSms, identityClaimFingerprint, identityFingerprint, recordAcceptedIdentitySms, recordPilotOtpProof } from "@/services/identity/otp-proof";
 import { identityPayoutAllowed } from "@/services/identity/payout-gate";
 import { SERVICE_RISK_PROFILES } from "@/db/service-risk";
 import { NextRequest } from "next/server";
@@ -190,6 +190,14 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
     await recordPilotOtpProof({userId:uid,role:other.role,phone:candidate,token:other.token,challengeId:second.challengeId});
     assert.equal((await pool.query("SELECT live_delivery FROM identity_otp_session_proofs WHERE session_id=$1",[uid])).rows[0].live_delivery,true);
     assert.equal((await pool.query("SELECT 1 FROM identity_otp_deliveries WHERE challenge_id=$1",[accepted.id])).rowCount,0);
+    const purpose="ic-fixture-only";
+    const change=await createOtpChallenge({phone:candidate,purpose,code:"123456"});
+    assert.equal(await consumeAcceptedChangeSms(pool,change.id,candidate,purpose),false);
+    assert.equal(await recordAcceptedIdentitySms(pool,change.id),true);
+    assert.equal((await verifyOtpChallenge({phone:candidate,purpose,code:"123456"})).valid,true);
+    assert.equal(await consumeAcceptedChangeSms(pool,change.id,candidate,"ic-foreign-fixture"),false);
+    assert.equal(await consumeAcceptedChangeSms(pool,change.id,candidate,purpose),true);
+    assert.equal(await consumeAcceptedChangeSms(pool,change.id,candidate,purpose),false);
   });
   await t.test("Performance sample for Basic vs scoped status and paged auditor handler",async()=>{
     const admin=await import("@/app/api/identity/admin/route");

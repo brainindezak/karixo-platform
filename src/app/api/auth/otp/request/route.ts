@@ -1,5 +1,4 @@
-import { pool } from "@/db";
-import { identityFingerprint } from "@/services/identity/otp-proof";
+import { identityFingerprint, recordAcceptedIdentitySms } from "@/services/identity/otp-proof";
 import { pilotFingerprintKey, pilotUser } from "@/services/identity/pilot-config";
 import { MelipayamakProvider } from "@/services/otp/melipayamak-provider";
 import { randomInt } from "crypto";
@@ -9,7 +8,7 @@ import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { otpService } from "@/services/otp/otp-service";
 import { createOtpChallenge, invalidateActiveOtpChallenges } from "@/services/otp/otp-challenge-service";
 import { normalizeIranianMobile } from "@/services/otp/otp-phone";
-import { db } from "@/db";
+import { db, pool } from "@/db";
 import { users } from "@/db/schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { isAccountUsable } from "@/core/security/accountStatus";
@@ -125,8 +124,7 @@ export async function POST(req: NextRequest) {
     }
     const result = pilotLogin ? await new MelipayamakProvider().sendOTP(normalizedPhone,generatedCode,true) : await otpService.sendOTP(normalizedPhone, generatedCode);
     if (result.success && pilotLogin) {
-      await pool.query(`INSERT INTO identity_otp_deliveries(challenge_id)
-        SELECT id FROM otp_challenges WHERE id=$1 AND consumed_at IS NULL AND expires_at>now() ON CONFLICT DO NOTHING`,[challenge.id]);
+      await recordAcceptedIdentitySms(pool,challenge.id);
     }
     if (!result.success) {
       await invalidateActiveOtpChallenges({ phone: normalizedPhone, purpose });

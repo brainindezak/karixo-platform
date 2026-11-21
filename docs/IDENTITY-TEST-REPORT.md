@@ -1,6 +1,6 @@
 # گزارش تحویل احراز هویت و اعتماد کاریکسو
 
-**تصمیم: STAGING BLOCKED — Production NO-GO.** پیاده‌سازی و اثبات مصنوعی پیش رفته؛ پذیرش Staging مالک، استعلام مجاز واقعی، استقرار و تراکنش واقعی انجام نشده‌اند. شاخه `arena/7b86d029-karixo-platform` و [PR #37](https://github.com/brainindezak/karixo-platform/pull/37). `425c804dbbc590dbbe52f30d8e3aca61e1bc60ad` نسخهٔ قبلی Basic است، نه مبنای شمارش آزمون‌های دور دوم.
+**تصمیم: STAGING BLOCKED — Production NO-GO.** پیاده‌سازی و اثبات مصنوعی پیش رفته؛ پذیرش Staging مالک، استعلام مجاز واقعی، استقرار و تراکنش واقعی انجام نشده‌اند. شاخه `arena/7b86d029-karixo-platform` و [PR #37](https://github.com/brainindezak/karixo-platform/pull/37). `425c804dbbc590dbbe52f30d8e3aca61e1bc60ad` نسخهٔ قبلی Basic است، نه مبنای شمارش آزمون‌های دور دوم. `b5e94c8` پیاده‌سازی scoped را اضافه کرد؛ commit بعد آن منشأ SMS شمارهٔ جدید را نیز به قبول ارسال و مصرف یک‌باره مقید می‌کند.
 
 | ماژول | ساخته/آزموده | باز یا مسدود |
 |---|---|---|
@@ -16,7 +16,7 @@
 
 - واحد/قرارداد آفلاین: **۳۳/۳۳**. PostgreSQL مستقل روی Unix socket: **۱۹/۱۹ زیرآزمون** (TAP **۲۰/۲۰** با والد)، شامل مرزبندی نشست، OTP، مقایسهٔ مسیر پرداخت با fixture مثبت SQL و mock بدون grant، worker، مدرک، کنترل‌ دونفره، و بالا/پایین `0053` و `0054`. fixture SQL نتیجهٔ واقعی Provider نیست. رد مرورگر مهمان/کاربر عادی، RTL و پاسخ scoped با Provider خاموش در Chromium **۳۹۰ و ۱۲۸۰** گذشت. تست device/مرحلهٔ پذیرفته‌شدهٔ بیومتریک نیست.
 - build آفلاین در mode deploy-preview، TypeScript، ESLint و `git diff --check` موفق. رگرسیون عمومی candidate **۷۴/۷۴**، بدون داده یا وجه واقعی. WebKit شاخهٔ نسخهٔ قبلی روی Cookie Consent در axe شکست داشت (`44901177874`، contrast ۲٫۲ در برابر ۴٫۵؛ `e2e/a11y.spec.ts:45,70`). اصلاح کنتراست بدون کاهش assertion در دور دوم است؛ نتیجهٔ تاریخی از نتیجهٔ CI این commit جداست.
-- هر handler در نمونهٔ ۲۰ درخواست ترتیبی PG محلی پس از build: Basic p50/p95 **۵٫۰۳/۷٫۷۱ ms**، scoped **۳٫۴۸/۷٫۴۹**، صف **۴٫۹۶/۷٫۰۸**. این مقایسهٔ مسیرها در یک محیط است؛ نه قبل‌و‌بعد با dataset یکسان، نه SLA یا برآورد p95 زیر بار. برآورد RTT و هزینهٔ Provider، بار همزمان، هشدار، و پایش رهاشدگی job برای Staging لازم است.
+- هر handler در نمونهٔ ۲۰ درخواست ترتیبی PG محلی پس از build: Basic p50/p95 **۵٫۰۳/۷٫۷۱ ms**، scoped **۳٫۴۸/۷٫۴۹**، صف **۴٫۹۶/۷٫۰۸**. در نمونهٔ مستقل بعد از سخت‌گیری SMS، p95 به‌ترتیب ۵٫۶۵، ۹٫۲۶ و ۱۲٫۵۳ ms بود. این مقایسهٔ مسیرها در یک محیط است؛ نه قبل‌و‌بعد با dataset یکسان، نه SLA یا برآورد p95 زیر بار. برآورد RTT و هزینهٔ Provider، بار همزمان، هشدار، و پایش رهاشدگی job برای Staging لازم است.
 - CI نسخهٔ قبلی: Chromium، Firefox، قرارداد/build، Gerdoo و DB/recovery سبز؛ WebKit و چهار check از [Netlify Preview](https://app.netlify.com/projects/karixosite/deploys/6b01860e82a0e124af434943) قرمز؛ ریشهٔ Netlify تأیید نشده است. برای نتیجهٔ commit جاری، Checks همان [PR](https://github.com/brainindezak/karixo-platform/pull/37/checks) ملاک است نه حال نسخهٔ قبلی.
 - migrationهای pending بخشی از journal خودکار نیستند. برگشت scoped شاهد/صف را حذف می‌کند؛ rollback اعمال تغییر شماره/هویت در حساب را معکوس نمی‌کند. فقط DB موقت migration شد. بازیابی کلید/backup در میزبان مالک هنوز اثبات نشده است.
 

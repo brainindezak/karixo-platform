@@ -26,7 +26,7 @@ export async function recordPilotOtpProof(input: { userId: string; role: string;
        , verified_delivery AS (
         DELETE FROM identity_otp_deliveries d USING otp_challenges c WHERE d.challenge_id=c.id AND c.id=$5::uuid
           AND c.phone=$2 AND c.purpose IN ('login','register') AND c.consumed_at>now()-interval '2 minutes' AND c.attempts>0
-          AND d.accepted_at<=c.consumed_at RETURNING d.challenge_id)
+          AND date_trunc('milliseconds',d.accepted_at)<=c.consumed_at RETURNING d.challenge_id)
       INSERT INTO identity_otp_session_proofs(session_id,phone_fingerprint,live_delivery)
       SELECT s.id,$4,true FROM sessions s INNER JOIN owner u ON s.user_id=u.id
       WHERE s.token_hash=$3 AND s.revoked_at IS NULL AND s.expires_at>now()
@@ -35,4 +35,21 @@ export async function recordPilotOtpProof(input: { userId: string; role: string;
   } catch {
     // An unavailable pilot must not break the existing login flow or log SQL/PII.
   }
+}
+
+/** Only call after the strict gateway acknowledges a successful SMS request. */
+export async function recordAcceptedIdentitySms(pool: Pick<import("pg").Pool,"query">, challengeId: string) {
+  // Lock the challenge against verification/invalidation. The verifier persists
+  // JavaScript millisecond timestamps, so the compare also uses ms precision.
+  const result = await pool.query(`WITH challenge AS MATERIALIZED (
+    SELECT id FROM otp_challenges WHERE id=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE)
+    INSERT INTO identity_otp_deliveries(challenge_id,accepted_at)
+    SELECT id,clock_timestamp() FROM challenge ON CONFLICT DO NOTHING`,[challengeId]);
+  return result.rowCount === 1;
+}
+
+export async function consumeAcceptedChangeSms(pool: Pick<import("pg").Pool,"query">, challengeId: string, phone:string, purpose:string) {
+  const result = await pool.query(`DELETE FROM identity_otp_deliveries d USING otp_challenges c WHERE d.challenge_id=c.id AND c.id=$1
+    AND c.phone=$2 AND c.purpose=$3 AND c.consumed_at>now()-interval '2 minutes' AND c.attempts>0 AND date_trunc('milliseconds',d.accepted_at)<=c.consumed_at`,[challengeId,phone,purpose]);
+  return result.rowCount === 1;
 }
