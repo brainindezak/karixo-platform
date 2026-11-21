@@ -1,5 +1,7 @@
 # API.ir — قرارداد عمومی، دسترسی حساب و حالت اجرا
 
+**مرز زندهٔ Basic:** وجود `apiIrGrant` گواه entitlement نیست و مسیر HTTP پایلوت یا بازاستعلام تغییر هویت را باز نمی‌کند. `Shahkar` و `PersonInfo` فقط از Worker فاکتور پرداخت‌شدهٔ متخصص و در حالت billing مصوب خارج می‌شوند. سایر قراردادها مجوز فروش نیستند. [ممیزی](GERDOO-REPOSITORY-AUDIT-FA.md).
+
 ## نتیجهٔ بررسی
 
 - منابع: [OpenAPI JSON 3.1.1 / v1.0.0](https://s.api.ir/openapi/v1.json) (نشانی کوتاه [JSON](https://s.api.ir/json))، [Scalar / مثال‌های رسمی](https://s.api.ir/code)، [SDK رسمی TypeScript در commit `90e0fa4`](https://github.com/api-ir/typescript-sdk/tree/90e0fa4c008b059c31d1529fd9be5a7c903d9349)، [کاتالوگ](https://api.ir)، [پنل](https://p.api.ir) و [صفحهٔ وضعیت](https://status.api.ir/status/api-ir). دسترسی به [Postman معرفی‌شده](https://documenter.getpostman.com/view/40733477/2sAYJ7gJsi) در این بررسی ناموفق بود؛ محتوایش مبنا قرار نگرفت. فایل کامل JSON از shell قابل دریافت نبود؛ ماتریس با قرارداد/Scalar وب و کد `src/services` در SDK تطبیق داده شد.

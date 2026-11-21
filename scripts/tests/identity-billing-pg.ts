@@ -23,7 +23,7 @@ export async function runBillingFixtures(t:TestContext,pool:Pool,key:Buffer,clai
   await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES ('fixture-owner','09000002808','super_admin',true),('fixture-finance','09000002809','financial_manager',true)");
   async function makeActor(suffix:string,i:number){
     const id=`bill-${suffix}`,tokenHash=`billing-test-session-${suffix}`,phone=`090000028${String(i).padStart(2,"0")}`;
-    await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,$2,'client',true)",[id,phone]);
+    await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,$2,'specialist',true)",[id,phone]);
     await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$1,$2,now()+interval '1 day')",[id,tokenHash]);
     await pool.query("INSERT INTO identity_otp_session_proofs(session_id,phone_fingerprint,issued_at,live_delivery) VALUES($1,$2,now(),true)",[id,identityFingerprint(key,"phone",phone)]);
     return {id,tokenHash};
@@ -96,6 +96,28 @@ export async function runBillingFixtures(t:TestContext,pool:Pool,key:Buffer,clai
     const rid=await quote(revoked);await checkout(revoked,rid);await billing.confirm(String(track),gateway);
     await pool.query("UPDATE sessions SET revoked_at=now() WHERE id=$1",[revoked.id]);
     await billing.workOne(good);assert.equal(calls,3);assert.ok((await read(revoked,rid)).items.every(i=>i.actual_cost===0));
+  });
+  await t.test("Legacy customer invoices retain confirmed funds without provider execution, even while execution is paused",async()=>{
+    await controls(10000);
+    const late=await makeActor("role-change-before-verify",51), queued=await makeActor("role-change-after-verify",52);
+    const lateId=await quote(late);await checkout(late,lateId);const lateTrack=String(track);
+    const queuedId=await quote(queued);await checkout(queued,queuedId);await billing.confirm(String(track),gateway);
+    await pool.query("UPDATE users SET role='client' WHERE id=ANY($1)",[[late.id,queued.id]]);
+    await assert.rejects(()=>quote(late),{code:"ACCOUNT_REQUIRED"});
+    await assert.rejects(()=>checkout(late,lateId),{code:"ACCOUNT_REQUIRED"});
+    const before=calls;
+    await billing.confirm(lateTrack,gateway);
+    await controls(1000,false);
+    await privateJob.workOne(good,false);
+    await privateJob.workOne(good); // restore readiness; execution is still paused
+    await controls(10000);
+    assert.equal(calls,before);
+    for (const [actor,id] of [[late,lateId],[queued,queuedId]] as const) {
+      const row=await read(actor,id);
+      assert.equal(row.status,"FINISHED");assert.equal(row.paid_amount,170);
+      assert.ok(row.items.every(i=>i.status==="CANCELLED"&&i.actual_cost===0&&i.refund_status==="ELIGIBLE"&&i.refunded_amount===0));
+      assert.equal((await pool.query("SELECT payload IS NULL AS purged FROM identity_invoices WHERE id=$1",[id])).rows[0].purged,true);
+    }
   });
   await t.test("Zibal Verify uses exact Rial amount, order, paid status and reference (mock transport only)",async()=>{
     const id=await quote(wrong);await checkout(wrong,id);

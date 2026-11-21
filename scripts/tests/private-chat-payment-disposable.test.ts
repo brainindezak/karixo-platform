@@ -327,6 +327,7 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
       count++;
       assert.equal(input.amount, 10_500);
       assert.equal(input.gatewayRef, "fixture-ref");
+      assert.equal(input.attemptId, "payment");
       return { success: true, message: "synthetic", paidAmount: observed };
     };
     paymentGatewayService.setProviderForTesting(stub);

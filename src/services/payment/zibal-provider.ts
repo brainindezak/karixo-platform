@@ -85,52 +85,28 @@ export class ZibalProvider implements PaymentProvider {
   }
 
   async verifyPayment(input: VerifyPaymentInput): Promise<VerifyPaymentResult> {
+    // Marketplace creation already sends the persisted attempt id as orderId.
+    // Share the strict provider-evidence parser with specialist billing.
+    if (!input.attemptId) return {success:false,message:"شناسه سفارش ثبت‌شده برای تطبیق زیبال لازم است",errorCode:"verification_failed"};
     try {
-      const res = await fetch("https://gateway.zibal.ir/v1/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          merchant: this.merchantKey,
-          trackId: input.gatewayRef,
-        }),
-      });
-
-      const json = await res.json();
-      // 100 = success, 201 = already verified
-      if (json.result === 100 || json.result === 201) {
-        return {
-          success: true,
-          message: `پرداخت با موفقیت در زیبال تایید شد (شماره ارجاع: ${json.refNumber})`,
-          // Do not echo the requested amount as if it came from the provider.
-          // The trackId is verified server-to-server; any reported amount must
-          // be parsed only after its unit is confirmed against provider docs.
-          errorCode: "none",
-        };
-      }
-
-      return {
-        success: false,
-        message: json.message || "تایید پرداخت در زیبال ناموفق بود",
-        errorCode: "verification_failed",
-      };
+      const proof=await this.verifyIdentityCheckout(input.gatewayRef,input.attemptId,input.amount);
+      if (proof.kind==="confirmed") return {success:true,paidAmount:proof.paidAmount,message:"پرداخت در زیبال تأیید شد",errorCode:"none"};
+      return {success:false,message:"پرداخت هنوز با سند کامل زیبال تأیید نشده است",
+        errorCode:proof.kind==="retry"?"provider_unavailable":"verification_failed"};
     } catch {
-      return {
-        success: false,
-        message: "ارتباط با زیبال قطع شد؛ وضعیت پرداخت نامشخص است",
-        errorCode: "provider_unavailable",
-      };
+      return {success:false,message:"سند پرداخت زیبال قابل تأیید نیست",errorCode:"verification_failed"};
     }
   }
 
-  // Closed checkout contract used by identity invoices only. These methods
-  // do not change the marketplace request/Verify or generic browser callback.
+  // The identity request path stays separate; Verify shares the same proof
+  // contract for both marketplace and specialist billing.
   async createIdentityCheckout(id: string, amount: number, callbackUrl: string): Promise<string|null> {
     const data = await this.identityRequest("request", { amount: Number(toMinor(amount)*TOMAN_TO_RIAL), orderId:id, callbackUrl,
       description:"هزینه استعلام پرونده کاریکسو" });
     return data?.result===100 && typeof data.trackId==="number" && Number.isSafeInteger(data.trackId) && data.trackId>0 ? String(data.trackId) : null;
   }
 
-  async verifyIdentityCheckout(track: string, id: string, amount: number): Promise<{kind:"confirmed";reference:string}|{kind:"retry"|"review"|"unpaid"}> {
+  async verifyIdentityCheckout(track: string, id: string, amount: number): Promise<{kind:"confirmed";reference:string;paidAmount:number}|{kind:"retry"|"review"|"unpaid"}> {
     const trackId=Number(track);
     if (!Number.isSafeInteger(trackId) || trackId<=0 || String(trackId)!==track) return {kind:"review"};
     const data=await this.identityRequest("verify",{trackId});
@@ -139,7 +115,7 @@ export class ZibalProvider implements PaymentProvider {
     const reference=typeof data.refNumber==="number" && Number.isSafeInteger(data.refNumber) ? String(data.refNumber) : data.refNumber;
     if (data.status!==1 || data.orderId!==id || typeof data.amount!=="number" || !Number.isSafeInteger(data.amount) ||
         BigInt(data.amount)!==toMinor(amount)*TOMAN_TO_RIAL || typeof reference!=="string" || !/^[1-9]\d{0,29}$/.test(reference)) return {kind:"review"};
-    return {kind:"confirmed",reference};
+    return {kind:"confirmed",reference,paidAmount:Number(BigInt(data.amount)/TOMAN_TO_RIAL)};
   }
 
   get identityRecoveryEnabled() { return !!this.identityReportToken; }

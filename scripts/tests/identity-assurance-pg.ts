@@ -22,7 +22,7 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
   const stageKey=Buffer.alloc(32,18);
   const people=await Promise.all(["video","settlement","corporate","change-nid-v2","change-phone-v2","second-reviewer","profession","out-of-scope"].map(async(id,i)=>{
     const phone=`0900000080${i}`,token=`synthetic-session-value-${randomUUID()}`, tokenHash=hashToken(token);
-    const role=id==="second-reviewer"?"super_admin":["settlement","profession"].includes(id)?"specialist":"client";
+    const role=id==="second-reviewer"?"super_admin":"specialist";
     await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,$2,$3,true)",[id,phone,role]);
     await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$1,$2,now()+interval '1 hour')",[id,tokenHash]);
     return {id,phone,role,token,tokenHash};
@@ -123,6 +123,9 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
     assert.equal(a.caseId,b.caseId); assert.equal(a.status,"PENDING");assert.deepEqual(calls,[]);
     const queued=(await pool.query("SELECT job_ciphertext FROM identity_verification_cases WHERE id=$1",[a.caseId])).rows[0];
     assert.equal(queued.job_ciphertext.includes(Buffer.from(company)),false);
+    await pool.query("UPDATE users SET role='client' WHERE id=$1",[business.id]);
+    try { assert.equal(await p.workOneBusiness(),null); assert.deepEqual(calls,[]); }
+    finally { await pool.query("UPDATE users SET role='specialist' WHERE id=$1",[business.id]); }
     const finished=(await Promise.all([p.workOneBusiness(),p.workOneBusiness()])).filter(Boolean);
     assert.equal(finished.length,1); assert.equal(finished[0]?.status,"MANUAL_REVIEW");
     assert.deepEqual(calls,["CompanyInfo","CompanySignatories","CompanyNewspapers","CompanyMembers"]);

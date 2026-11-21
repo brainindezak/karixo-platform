@@ -4,7 +4,7 @@ import { pool } from "@/db";
 import { canonicalClaim } from "@/core/identity/domain";
 import { isSameOriginKivMutation } from "@/core/kiv/request-security";
 import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
-import { apiIrForStaging, apiIrGrant } from "@/services/identity/apiir";
+import { apiIrForStaging } from "@/services/identity/apiir";
 import { IdentityChanges, changeKey } from "@/services/identity/changes";
 import { pilotFingerprintKey } from "@/services/identity/pilot-config";
 import { boundedIdentityBody, claimSchema, identityCaller, identityError, reject, reply } from "../_shared";
@@ -23,13 +23,12 @@ function service() {
   return key && secret ? new IdentityChanges(pool,key,secret,apiIrForStaging()) : null;
 }
 const changeEnabled = () => process.env.IDENTITY_BILLING_MODE!=="approved-staging";
-const reverifyEnabled = () => changeEnabled() && !!(process.env.IDENTITY_CHANGE_ACTIVATION === "owner-approved-staging-only" && apiIrGrant(process.env,"Shahkar") && apiIrGrant(process.env,"PersonInfo"));
 export async function GET(req: NextRequest) {
   try {
     const actor = await identityCaller(req);
     if (!actor) return reject("NOT_FOUND",404);
     const flow = service();
-    return flow ? reply({ changes: await flow.list(actor), canReverify: reverifyEnabled(), canOpen:changeEnabled() }) : reply({ changes: [], canReverify: false, unavailable: true });
+    return flow ? reply({ changes: await flow.list(actor), canReverify: false, canOpen:changeEnabled() }) : reply({ changes: [], canReverify: false, unavailable: true });
   } catch (e) { return identityError(e); }
 }
 export async function POST(req: NextRequest) {
@@ -49,11 +48,8 @@ export async function POST(req: NextRequest) {
       if (!claim || (data.kind === "PHONE") !== !!data.newPhone) return reject("INVALID_INPUT",400);
       return reply(await flow.request(actor,data.kind,data.reason,claim,data.newPhone),201);
     }
-    if (!reverifyEnabled()) return reject("PROVIDER_UNAVAILABLE",503);
-    if (data.action === "send") {
-      if (await enforceRateLimit(req,"identity-change-sms",{ max: 3,windowMs: 86400_000 },actor.id)) return reject("BUDGET_LIMIT",429);
-      return reply(await flow.sendPhoneOtp(actor,data.id));
-    }
-    return reply(await flow.reverify(actor,data.id,data.idempotencyKey,data.otp));
+    // Reverification would call Basic without a paid invoice. Keep it closed
+    // until a dedicated change-invoice workflow exists.
+    return reject("PROVIDER_UNAVAILABLE",503);
   } catch (e) { return identityError(e); }
 }

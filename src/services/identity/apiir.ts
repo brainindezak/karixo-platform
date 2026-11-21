@@ -146,7 +146,11 @@ export function canDispatchBasicInvoice(subject: IdentitySubject) {
 }
 export function apiIrForStaging(attest = () => identityTargetAttested(process.env), paidBasicWorker = false): IdentityProvider {
   return provider(async (op, body, decode) => {
-    if (process.env.IDENTITY_BILLING_MODE === "approved-staging" && (!paidBasicWorker || (op!=="Shahkar" && op!=="PersonInfo"))) return unavailable();
+    const basic = op === "Shahkar" || op === "PersonInfo";
+    const billed = process.env.IDENTITY_BILLING_MODE === "approved-staging";
+    // No legacy pilot or change-request path may execute live Basic outside
+    // the paid worker. A billing worker may never execute an advanced query.
+    if (basic ? (!billed || !paidBasicWorker) : (billed || paidBasicWorker)) return unavailable();
     const token = apiIrGrant(process.env, op);
     return token && isApprovedTuple(op,body) && await attest() ? request(token, op, body, decode, fetch, "apiir-live", op === "VideoVerify" ? 120_000 : ["MedicalLicense", "CompanySignatories", "CompanyNewspapers"].includes(op) ? 60_000 : 30_000) : unavailable();
   }, parseGenderCodes(process.env.APIIR_PERSONINFO_GENDER_CODES));

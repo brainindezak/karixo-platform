@@ -20,6 +20,7 @@ assert.ok(address && typeof address !== "string");
 await new Promise<void>((resolve) => free.close(() => resolve()));
 const origin = `http://127.0.0.1:${address.port}`;
 const user = "identity-browser-fixture";
+const customer = "identity-browser-customer", customerToken = `${randomUUID()}-${randomUUID()}`;
 const token = `${randomUUID()}-${randomUUID()}`;
 const key = "b7".repeat(32);
 const staff = "identity-browser-staff-fixture", staffToken = `${randomUUID()}-${randomUUID()}`;
@@ -28,10 +29,12 @@ const otpKey = "identity-browser-disposable-hmac-only-not-live";
 try {
   await pool.query(readFileSync("drizzle/pending/0053_identity_pilot.sql", "utf8"));
   await pool.query(readFileSync("drizzle/pending/0054_identity_assurance.sql", "utf8"));
-  await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,'09000000906','client',true)", [user]);
+  await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,'09000000906','specialist',true)", [user]);
   await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$1,$2,now()+interval '1 hour')", [user, createHash("sha256").update(token).digest("hex")]);
   await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,'09000000907','admin',true)",[staff]);
   await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$1,$2,now()+interval '1 hour')",[staff,createHash("sha256").update(staffToken).digest("hex")]);
+  await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,'09000000908','client',true)",[customer]);
+  await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$1,$2,now()+interval '1 hour')",[customer,createHash("sha256").update(customerToken).digest("hex")]);
   await pool.query("INSERT INTO identity_profiles(user_id) VALUES($1)",[user]);
   await pool.query(`INSERT INTO identity_verification_cases(id,user_id,profile_version,idempotency_key,claim_fingerprint,policy_version,consent_version,status,finished_at)
     VALUES($1,$2,1,$1,$3,'fixture','fixture','MISMATCH',now())`,[caseId,user,"a".repeat(64)]);
@@ -43,7 +46,7 @@ try {
   assert.equal(await verifyTotpCode(staff,await generate({secret})),true);
   const proc = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(address.port)], {
     stdio: "inherit", env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: "production", CONTEXT: "deploy-preview", NEXT_TELEMETRY_DISABLED: "1",
-      DATABASE_URL: dsn, DATABASE_SSL: "false", WEB_AUTHN_ORIGIN:origin, OTP_HMAC_SECRET:otpKey, IDENTITY_STAGING_REVIEWER_IDS:staff, KARIXO_IDENTITY_PILOT: "isolated-staging", IDENTITY_STAGING_USER_IDS: user, IDENTITY_HMAC_KEY: key },
+      DATABASE_URL: dsn, DATABASE_SSL: "false", WEB_AUTHN_ORIGIN:origin, OTP_HMAC_SECRET:otpKey, IDENTITY_STAGING_REVIEWER_IDS:staff, KARIXO_IDENTITY_PILOT: "isolated-staging", IDENTITY_STAGING_USER_IDS: `${user},${customer}`, IDENTITY_HMAC_KEY: key },
   });
   try {
     let ready = false;
@@ -55,6 +58,10 @@ try {
     const withoutSession = await fetch(`${origin}/identity-verification`);
     assert.equal(withoutSession.status, 404);
     assert.match(withoutSession.headers.get("x-robots-tag") ?? "", /noindex/);
+    const customerHeaders={cookie:`${SESSION_COOKIE}=${customerToken}`};
+    for (const path of ["/identity-verification","/api/identity/me","/api/identity/assurance","/api/identity/billing","/api/identity/change"]) {
+      assert.equal((await fetch(`${origin}${path}`,{headers:customerHeaders})).status,404,path);
+    }
     const browser = await chromium.launch({ executablePath: process.env.IDENTITY_TEST_CHROMIUM || undefined });
     try {
       const context = await browser.newContext({ serviceWorkers: "block" });

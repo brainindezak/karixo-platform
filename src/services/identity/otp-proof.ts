@@ -22,7 +22,7 @@ export async function recordPilotOtpProof(input: { userId: string; role: string;
     const { pool } = await import("@/db");
     const hash = createHash("sha256").update(input.token).digest("hex");
     await pool.query(`WITH owner AS MATERIALIZED (SELECT id FROM users WHERE id=$1 AND phone=$2 AND is_active
-        AND is_verified AND role IN ('client','specialist') AND deleted_at IS NULL AND suspended_at IS NULL FOR UPDATE)
+        AND is_verified AND role='specialist' AND deleted_at IS NULL AND suspended_at IS NULL FOR UPDATE)
        , verified_delivery AS (
         DELETE FROM identity_otp_deliveries d USING otp_challenges c WHERE d.challenge_id=c.id AND c.id=$5::uuid
           AND c.phone=$2 AND c.purpose IN ('login','register') AND c.consumed_at>now()-interval '2 minutes' AND c.attempts>0

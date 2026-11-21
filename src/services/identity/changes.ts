@@ -35,7 +35,7 @@ export class IdentityChanges {
     const { rows: [u] } = await c.query<User>(`SELECT s.id session_id,u.phone,o.phone_fingerprint,CASE WHEN o.live_delivery THEN o.issued_at END AS issued_at,p.version,p.state,p.national_fingerprint,p.claim_fingerprint,p.phone_fingerprint profile_phone,
       (p.state='VERIFIED' AND p.policy_version=$3 AND p.expires_at>now()) current
       FROM users u JOIN identity_profiles p ON p.user_id=u.id JOIN sessions s ON s.user_id=u.id LEFT JOIN identity_otp_session_proofs o ON o.session_id=s.id
-      WHERE u.id=$1 AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.is_verified AND u.role IN ('client','specialist')
+      WHERE u.id=$1 AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>now() AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.is_verified AND u.role='specialist'
       FOR UPDATE OF u,p`, [actor.id, actor.tokenHash, IDENTITY_POLICY]);
     if (!u) throw new AssuranceError("NOT_FOUND");
     if (otp && !freshOtp(u, Date.now(), this.key)) throw new PilotError("FRESH_OTP_REQUIRED");
@@ -69,7 +69,7 @@ export class IdentityChanges {
   async review(actor: ReviewActor, id: string, decision: "RECOMMEND_CHANGE" | "CONFIRM_CHANGE" | "REJECT" | "SUSPEND", reason: ReviewReason) {
     return this.tx(async (c) => {
       await lockReviewer(c, actor, {type:"change",id,action:decision,reason});
-      const { rows: [p] } = await c.query<{ version: number; state: string; uid: string }>(`SELECT p.version,p.state,p.user_id uid FROM identity_profiles p JOIN users u ON u.id=p.user_id JOIN identity_change_requests r ON r.user_id=p.user_id WHERE r.id=$1 AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL FOR UPDATE OF u,p`, [id]);
+      const { rows: [p] } = await c.query<{ version: number; state: string; uid: string }>(`SELECT p.version,p.state,p.user_id uid FROM identity_profiles p JOIN users u ON u.id=p.user_id JOIN identity_change_requests r ON r.user_id=p.user_id WHERE r.id=$1 AND u.role='specialist' AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL FOR UPDATE OF u,p`, [id]);
       if (!p) throw new AssuranceError("NOT_FOUND");
       const { rows: [r] } = await c.query<Change>("SELECT * FROM identity_change_requests WHERE id=$1 FOR UPDATE", [id]);
       if (!r || p.uid === actor.id || p.state !== "CHANGE_REVIEW" || p.version !== r.previous_version + 1 || !["REQUESTED", "RECOMMENDED", "SUSPENDED", "REVERIFY_REQUIRED"].includes(r.state)) throw new AssuranceError("STATE_CONFLICT");

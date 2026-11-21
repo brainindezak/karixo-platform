@@ -35,7 +35,7 @@ async function account(c:PoolClient,actor:PilotActor):Promise<Account> {
   const {rows:[user]}=await c.query(`SELECT u.id,u.phone,s.id session_id,p.phone_fingerprint,CASE WHEN p.live_delivery THEN p.issued_at END issued_at
     FROM users u JOIN sessions s ON s.user_id=u.id LEFT JOIN identity_otp_session_proofs p ON p.session_id=s.id
     WHERE u.id=$1 AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
-      AND u.role IN ('client','specialist') AND u.is_active AND u.is_verified AND u.deleted_at IS NULL AND u.suspended_at IS NULL FOR UPDATE OF u`,[actor.id,actor.tokenHash]);
+      AND u.role='specialist' AND u.is_active AND u.is_verified AND u.deleted_at IS NULL AND u.suspended_at IS NULL FOR UPDATE OF u`,[actor.id,actor.tokenHash]);
   if(!user) throw new BillingError("ACCOUNT_REQUIRED",403);
   const {rows:[profile]}=await c.query(`SELECT version,state,claim_fingerprint saved_claim,phone_fingerprint saved_phone,national_fingerprint saved_national,
     policy_version saved_policy,expires_at FROM identity_profiles WHERE user_id=$1 FOR UPDATE`,[actor.id]);
@@ -210,7 +210,10 @@ export class IdentityBilling {
         await billingAudit(c,null,"IDENTITY_VERIFY_REFERENCE_CONFLICT",row.id);
         return;
       }
-      const late=row.expires_at.getTime()<=Date.now()||!row.session_id||!row.user_id||!row.payload;
+      // A legacy checkout or a role change must not prevent recording money
+      // already captured by Zibal. It does prevent authorizing a KYC job.
+      const eligible=!!(row.user_id && (await c.query("SELECT 1 FROM users WHERE id=$1 AND role='specialist'",[row.user_id])).rowCount);
+      const late=!eligible||row.expires_at.getTime()<=Date.now()||!row.session_id||!row.payload;
       await c.query(`UPDATE identity_invoices SET status=$2,paid_at=clock_timestamp(),paid_amount=total,bank_reference=$3,changed_at=clock_timestamp(),track_id=$5,
         payload=CASE WHEN $4 THEN NULL ELSE payload END,finished_at=CASE WHEN $4 THEN clock_timestamp() END WHERE id=$1`,[row.id,late?"FINISHED":"QUEUED",proof.reference,late,track]);
       if(late)await closeLines(c,row.id,false);
@@ -262,11 +265,12 @@ export class IdentityBilling {
       // abandoned quotes/creation attempts; preserve monetary reconciliation.
       await c.query(`UPDATE identity_invoices SET payload=NULL,status=CASE WHEN status='QUOTED' THEN 'EXPIRED' WHEN status IN ('CREATING','AWAITING_PAYMENT') THEN 'PAYMENT_REVIEW' ELSE status END
         WHERE payload IS NOT NULL AND expires_at<clock_timestamp() AND status IN ('QUOTED','CREATING','AWAITING_PAYMENT','VERIFYING','PAYMENT_REVIEW')`);
-      const {rows:[row]}=await c.query<Order>(`SELECT i.* FROM identity_invoices i WHERE status='QUEUED' AND paid_at IS NOT NULL
-        AND (i.expires_at<=clock_timestamp() OR ($1 AND EXISTS (SELECT 1 FROM identity_billing_control WHERE singleton AND execution_enabled)))
+      const {rows:[row]}=await c.query<Order & {specialist_subject:boolean}>(`SELECT i.*,EXISTS(SELECT 1 FROM users u WHERE u.id=i.user_id AND u.role='specialist') specialist_subject
+        FROM identity_invoices i WHERE status='QUEUED' AND paid_at IS NOT NULL
+        AND (i.expires_at<=clock_timestamp() OR NOT EXISTS(SELECT 1 FROM users u WHERE u.id=i.user_id AND u.role='specialist') OR ($1 AND EXISTS (SELECT 1 FROM identity_billing_control WHERE singleton AND execution_enabled)))
         ORDER BY paid_at,id LIMIT 1 FOR UPDATE OF i SKIP LOCKED`,[ready]);
       if(!row)return null;
-      if(row.expires_at.getTime()<=Date.now()||!row.payload||!row.session_id||!row.user_id){
+      if(!row.specialist_subject||row.expires_at.getTime()<=Date.now()||!row.payload||!row.session_id||!row.user_id){
         await closeLines(c,row.id,false);await this.finish(c,row.id,"IDENTITY_ORDER_NOT_EXECUTED");return null;
       }
       await c.query("UPDATE identity_invoices SET status='PROCESSING',payload=NULL,changed_at=clock_timestamp() WHERE id=$1",[row.id]);
@@ -283,7 +287,7 @@ export class IdentityBilling {
           CASE WHEN o.live_delivery THEN o.issued_at END issued_at FROM users u JOIN sessions s ON s.user_id=u.id
           JOIN identity_profiles p ON p.user_id=u.id LEFT JOIN identity_otp_session_proofs o ON o.session_id=s.id
           WHERE u.id=$1 AND s.id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.is_active AND u.is_verified
-          AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.role IN ('client','specialist') FOR UPDATE OF u,p`,[job.user_id,job.session_id]);
+          AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.role='specialist' FOR UPDATE OF u,p`,[job.user_id,job.session_id]);
         if(!live||live.version!==job.profile_version||live.state==="CHANGE_REVIEW"||canonicalMobile(live.phone)!==subject.mobile||!freshOtp(live,Date.now(),this.key))return false;
         const {rows:[row]}=await c.query<Order>("SELECT * FROM identity_invoices WHERE id=$1 FOR UPDATE",[job.id]);
         if(row.status!=="PROCESSING"||!row.paid_at||row.expires_at.getTime()<=Date.now())return false;
@@ -314,7 +318,7 @@ export class IdentityBilling {
     };
     try {
       const {rows:[session]}=await this.pool.query(`SELECT s.token_hash,u.phone,coalesce(p.version,1) version FROM sessions s JOIN users u ON u.id=s.user_id
-        LEFT JOIN identity_profiles p ON p.user_id=u.id WHERE s.id=$1 AND u.id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()`,[job.session_id,job.user_id]);
+        LEFT JOIN identity_profiles p ON p.user_id=u.id WHERE s.id=$1 AND u.id=$2 AND u.role='specialist' AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()`,[job.session_id,job.user_id]);
       const claim=openIdentityData<IdentityClaim>(this.encryption,`invoice:${job.id}`,job.payload!);
       const mobile=canonicalMobile(session?.phone??"");
       if(session&&mobile&&session.version===job.profile_version&&job.policy_version===IDENTITY_POLICY&&identityClaimFingerprint(this.key,{...claim,mobile})===job.claim_fingerprint){

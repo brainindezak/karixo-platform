@@ -39,7 +39,7 @@ export async function withdrawalIdentityGate(tx: Database, userId: string, cardI
   // a separate statement after taking the locks, so a review committed while
   // waiting for the lock is visible under READ COMMITTED.
   const {rows:[profile]} = await tx.execute(sql`SELECT u.phone,p.phone_fingerprint,p.version FROM identity_profiles p
-    JOIN users u ON u.id=p.user_id WHERE p.user_id=${userId} AND u.is_active AND u.is_verified
+    JOIN users u ON u.id=p.user_id WHERE p.user_id=${userId} AND u.role='specialist' AND u.is_active AND u.is_verified
     AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND p.state='VERIFIED' AND p.policy_version=${IDENTITY_POLICY}
     AND p.expires_at>clock_timestamp() FOR SHARE OF u,p`);
   const phone = typeof profile?.phone === "string" ? canonicalMobile(profile.phone) : null;

@@ -45,7 +45,7 @@ export class IdentityPilot {
       FROM users u JOIN sessions s ON s.user_id=u.id AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
       LEFT JOIN identity_otp_session_proofs p ON p.session_id=s.id
       WHERE u.id=$1 AND u.is_active AND u.is_verified AND u.deleted_at IS NULL AND u.suspended_at IS NULL
-        AND u.role IN ('client','specialist') FOR UPDATE OF u`, [actor.id, actor.tokenHash]);
+        AND u.role='specialist' FOR UPDATE OF u`, [actor.id, actor.tokenHash]);
     return rows[0] ?? null;
   }
   private async profile(c: PoolClient, user: string): Promise<PilotProfile | undefined> {

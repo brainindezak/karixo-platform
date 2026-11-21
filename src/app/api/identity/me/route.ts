@@ -1,18 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { pool } from "@/db";
-import { IDENTITY_CONSENT, canonicalClaim } from "@/core/identity/domain";
+import { IDENTITY_CONSENT } from "@/core/identity/domain";
 import { isSameOriginKivMutation } from "@/core/kiv/request-security";
 import { getSessionToken, hashToken, validateSessionAccount } from "@/app/api/_lib/session-manager";
 import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
-import { apiIrForStaging, apiIrGrant } from "@/services/identity/apiir";
+import { apiIrForStaging } from "@/services/identity/apiir";
 import { IdentityPilot, PilotError } from "@/services/identity/pilot";
 import { identityTargetAttested, pilotEnvironment, pilotFingerprintKey, pilotUser } from "@/services/identity/pilot-config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// Two sequential upstream calls have hard timeouts of 30 seconds each.
-export const maxDuration = 90;
 const response = (data: object, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" } });
 const form = z.discriminatedUnion("action", [z.strictObject({ action: z.literal("verify"), idempotencyKey: z.uuid(), consent: z.literal(IDENTITY_CONSENT),
   nationalCode: z.string().max(20), birthDate: z.string().max(20), firstName: z.string().max(100), lastName: z.string().max(100), fatherName: z.string().max(100) }),
@@ -46,14 +44,13 @@ async function input(req: NextRequest): Promise<unknown> {
   } catch { return null; }
   finally { void reader.cancel().catch(() => undefined); }
 }
-const callsEnabled = () => process.env.IDENTITY_BILLING_MODE!=="approved-staging" && !!(apiIrGrant(process.env, "Shahkar") && apiIrGrant(process.env, "PersonInfo"));
 export async function GET(req: NextRequest) {
   try {
     const actor = await caller(req);
     if (!actor) return error("NOT_FOUND", 404);
     const key = pilotFingerprintKey(process.env);
     if (!key) return error("IDENTITY_TEMPORARILY_UNAVAILABLE", 503);
-    return response({ ...await new IdentityPilot(pool, key, apiIrForStaging()).status(actor), canVerify: callsEnabled(), billing:process.env.IDENTITY_BILLING_MODE==="approved-staging" });
+    return response({ ...await new IdentityPilot(pool, key, apiIrForStaging()).status(actor), canVerify: false, billing:process.env.IDENTITY_BILLING_MODE==="approved-staging" });
   } catch (e) { return failure(e); }
 }
 export async function POST(req: NextRequest) {
@@ -65,14 +62,8 @@ export async function POST(req: NextRequest) {
     if (limited) return error("BUDGET_LIMIT", 429);
     const parsed = form.safeParse(await input(req));
     if (!parsed.success) return error("INVALID_INPUT", 400);
-    const key = pilotFingerprintKey(process.env);
-    if (!key) return error("IDENTITY_TEMPORARILY_UNAVAILABLE", 503);
-    const pilot = new IdentityPilot(pool, key, apiIrForStaging());
     if (parsed.data.action === "change") return error("STRUCTURED_CHANGE_REQUIRED", 409);
-    if (!callsEnabled()) return error("PROVIDER_UNAVAILABLE", 503);
-    const claim = canonicalClaim(parsed.data);
-    if (!claim) return error("INVALID_INPUT", 400);
-    const status = await pilot.verify(actor, claim, parsed.data.idempotencyKey);
-    return response({ status }, status === "PENDING" ? 202 : 200);
+    // Live Basic inquiries can only be dispatched by the paid worker.
+    return error("PROVIDER_UNAVAILABLE", 503);
   } catch (e) { return failure(e); }
 }

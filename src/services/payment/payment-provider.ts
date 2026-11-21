@@ -50,6 +50,8 @@ export interface CreatePaymentResult {
 export interface VerifyPaymentInput {
   gatewayRef: string;
   amount: number;
+  /** Persisted payment attempt identifier sent to providers with an order ID. */
+  attemptId?: string;
 }
 
 export interface VerifyPaymentResult {

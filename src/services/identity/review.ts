@@ -17,7 +17,7 @@ export async function decideAssurance(pool: Pool, actor: ReviewActor, id: string
     const { rows: [row] } = await c.query<{ user_id: string; kind: string; status: IdentityStatus; current: boolean }>(`SELECT v.user_id,v.kind,v.status,
       (p.state='VERIFIED' AND p.version=v.profile_version AND p.expires_at>now() AND v.policy_version=$2 AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL) AS current
       FROM identity_verification_cases v JOIN identity_profiles p ON p.user_id=v.user_id JOIN users u ON u.id=p.user_id
-      WHERE v.id=$1 FOR UPDATE OF u,p,v`, [id, IDENTITY_POLICY]);
+      WHERE v.id=$1 AND u.role='specialist' FOR UPDATE OF u,p,v`, [id, IDENTITY_POLICY]);
     if (!row) throw new AssuranceError("NOT_FOUND");
     if (!row.current || row.user_id === actor.id || row.kind === "BASIC" || !["MANUAL_REVIEW", "MISMATCH", "PROVIDER_UNAVAILABLE", "PROVIDER_REJECTED", "INCOMPLETE", "VERIFIED"].includes(row.status)) throw new AssuranceError("STATE_CONFLICT");
     if (decision === "ACCEPT_DOCUMENT") {
