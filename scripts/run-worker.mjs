@@ -20,7 +20,7 @@ async function run() {
   pool.on('error', (error) => log('idle_connection_lost', { code: safePgCode(error) }));
   try {
     const identity = managedTargetQuery(target, config.database, config.user);
-    const { rows: [proof] } = await pool.query(identity);
+    const { rows: [proof] } = await pool.query(identity.text,identity.values);
     if (!proof?.matched) throw new Error('WORKER_TARGET_NOT_APPROVED');
     const { rows: [role] } = await pool.query(`SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)
       AND coalesce(pg_has_role(current_user,to_regrole('karixo_worker'),'USAGE'),false)

@@ -8,6 +8,8 @@ export function enqueueReleaseProbe(tx, key) {
     ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`, [key]);
 }
 
+// Use text/values for repeated attestation: pg may mutate QueryConfig callbacks
+// in a pool built with query_timeout. Never reuse that config as a driver argument.
 // Epoch buckets are computed by PostgreSQL so every replica sees the same UTC slot.
 // Resume with the current bucket only; bounded handlers do not need old ticks replayed.
 export async function enqueueMaintenance(pool, proof) {
@@ -15,7 +17,7 @@ export async function enqueueMaintenance(pool, proof) {
   let discard = false;
   try {
     await tx.query('BEGIN');
-    if (proof && !(await tx.query(proof)).rows[0]?.matched) throw new Error('WORKER_TARGET_NOT_APPROVED');
+    if (proof && !(await tx.query(proof.text,proof.values)).rows[0]?.matched) throw new Error('WORKER_TARGET_NOT_APPROVED');
     if (!(await tx.query("SELECT pg_try_advisory_xact_lock_shared(hashtext('karixo_managed_migrate')) ok")).rows[0].ok) {
       await tx.query('COMMIT'); return 0;
     }
@@ -36,7 +38,7 @@ export async function deliverOne(pool, proof, maintenance) {
   try {
     await tx.query('BEGIN');
     await tx.query("SET LOCAL statement_timeout = '5s'");
-    if (proof && !(await tx.query(proof)).rows[0]?.matched) throw new Error("WORKER_TARGET_NOT_APPROVED");
+    if (proof && !(await tx.query(proof.text,proof.values)).rows[0]?.matched) throw new Error("WORKER_TARGET_NOT_APPROVED");
     if (!(await tx.query("SELECT pg_try_advisory_xact_lock_shared(hashtext('karixo_managed_migrate')) ok")).rows[0].ok) {
       await tx.query('COMMIT'); return 'busy';
     }

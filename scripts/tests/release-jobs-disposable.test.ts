@@ -54,7 +54,7 @@ test('Gerdoo maintenance uses least-privilege role and commits the real jobs wit
   assert.equal(process.env.DATABASE_URL,undefined);
   process.env.DATABASE_URL=`postgresql://karixo_test@localhost/karixo_gerdoo_worker_suite?host=${socket}`;
   const { runMaintenanceEffect } = await import('../gerdoo-maintenance-handler').finally(()=>{delete process.env.DATABASE_URL;});
-  const pool=new pg.Pool({...config,user:'gerdoo_worker_fixture',max:2});
+  const pool=new pg.Pool({...config,user:'gerdoo_worker_fixture',max:2,query_timeout:7000,statement_timeout:6000});
   try {
     const {rows:[bound]}=await admin.query("SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses')='' isolated");
     assert.equal(bound.isolated,true);
@@ -64,6 +64,7 @@ test('Gerdoo maintenance uses least-privilege role and commits the real jobs wit
     for (const statement of readFileSync('drizzle/pending/0043_platform_schema_health.sql','utf8').split('--> statement-breakpoint')) { if (statement.trim()) await admin.query(statement); }
     await admin.query(readFileSync('deploy/gerdoo/worker-grants.sql','utf8'));
     const proof=managedTargetQuery(target,config.database,'gerdoo_worker_fixture');
+    assert.equal((await pool.query(proof.text,proof.values)).rows[0].matched,true);
     await assert.rejects(()=>enqueueMaintenance(pool,managedTargetQuery(target,config.database,'unexpected_role')));
     await admin.query(`INSERT INTO otp_challenges(phone,purpose,code_hash,created_at,expires_at) VALUES
       ('09000000031','login',repeat('a',64),now()-interval '3 days',now()-interval '2 days'),
