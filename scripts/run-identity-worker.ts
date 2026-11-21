@@ -3,7 +3,7 @@ import { managedPgConfig, safePgCode } from "./managed-postgres.mjs";
 import { managedTargetQuery, matchesManagedEndpoint, parseManagedTargetId } from "./managed-target.mjs";
 import { apiIrForStaging, apiIrGrant } from "../src/services/identity/apiir";
 import { IdentityAssurance } from "../src/services/identity/assurance";
-import { pilotEnvironment,pilotFingerprintKey } from "../src/services/identity/pilot-config";
+import { identityTargetAttested,pilotEnvironment,pilotFingerprintKey } from "../src/services/identity/pilot-config";
 import { changeKey } from "../src/services/identity/sealed";
 
 // Private scheduler invocation, not an HTTP endpoint. Target enrollment and TLS
@@ -23,7 +23,7 @@ async function main() {
     const proof=await pool.query(managedTargetQuery(target,config.database,config.user));
     const privilege=await pool.query("SELECT rolsuper FROM pg_roles WHERE rolname=current_user");
     if(proof.rows[0]?.matched!==true || privilege.rows[0]?.rolsuper!==false) throw Error("IDENTITY_WORKER_TARGET_REFUSED");
-    const identity=new IdentityAssurance(pool,key,apiIrForStaging(),secret);
+    const identity=new IdentityAssurance(pool,key,apiIrForStaging(()=>identityTargetAttested(process.env,(query)=>pool.query(query))),secret);
     if(mode==="cleanup") console.log(JSON.stringify(await identity.cleanupAbandoned()));
     else { const output=await identity.workOneBusiness(); console.log(JSON.stringify(output??{status:"IDLE"})); }
   } finally { await pool.end(); }

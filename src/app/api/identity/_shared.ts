@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getSessionToken, hashToken, validateSessionAccount } from "@/app/api/_lib/session-manager";
 import { requireStaffAccess } from "@/app/api/_lib/authorization";
 import { requireRecentStepUp } from "@/app/api/_lib/step-up";
-import { pilotEnvironment, pilotReviewer, pilotUser } from "@/services/identity/pilot-config";
+import { identityTargetAttested, pilotEnvironment, pilotReviewer, pilotUser } from "@/services/identity/pilot-config";
 import { PilotError } from "@/services/identity/pilot";
 import { AssuranceError } from "@/services/identity/assurance";
 
@@ -12,14 +12,14 @@ export const reviewReason = z.enum(["SCOPE", "EVIDENCE", "OWNERSHIP", "SECURITY"
 export function reply(data: object, status = 200) { return NextResponse.json(data, { status, headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" } }); }
 export const reject = (error: string, status: number) => reply({ error }, status);
 export async function identityCaller(req: NextRequest) {
-  if (!pilotEnvironment(process.env)) return null;
+  if (!pilotEnvironment(process.env) || !(await identityTargetAttested(process.env))) return null;
   const token = getSessionToken(req);
   const user = token ? await validateSessionAccount(token) : null;
   if (!user || !token || !pilotUser(process.env, user.id, user.role)) return null;
   return { id: user.id, tokenHash: hashToken(token) };
 }
 export async function identityStaff(req: NextRequest, decision = false) {
-  if (!pilotEnvironment(process.env)) return { response: reject("NOT_FOUND", 404) };
+  if (!pilotEnvironment(process.env) || !(await identityTargetAttested(process.env))) return { response: reject("NOT_FOUND", 404) };
   const auth = await requireStaffAccess(req, "admin.specialists.verify");
   if (!auth.ok) return { response: reject("REVIEW_NOT_ALLOWED", auth.res.status) };
   const { id, role } = auth.ctx.user;

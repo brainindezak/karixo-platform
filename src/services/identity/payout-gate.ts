@@ -1,13 +1,19 @@
 import { sql, type SQL } from "drizzle-orm";
 import { IDENTITY_POLICY, canonicalIban, canonicalMobile } from "@/core/identity/domain";
 import { identityFingerprint } from "./otp-proof";
-import { pilotEnvironment, pilotFingerprintKey } from "./pilot-config";
+import { gerdooIdentityTarget, pilotEnvironment, pilotFingerprintKey } from "./pilot-config";
 
 /** Extra barrier only for an explicitly enrolled isolated Staging acceptance run. */
 export async function identityPayoutAllowed(tx: { execute(query: SQL): Promise<{ rows: Record<string, unknown>[] }> }, userId: string, cardId: string, rawIban: string) {
   if (process.env.IDENTITY_ENFORCE_STAGING_SETTLEMENT !== "true") return true;
   const key = pilotFingerprintKey(process.env), iban = canonicalIban(rawIban);
   if (!pilotEnvironment(process.env) || !key || !iban) return false;
+  if (process.env.KARIXO_GERDOO === "true") {
+    const proof = gerdooIdentityTarget(process.env);
+    if (!proof) return false;
+    const query = sql.fromList(proof.text.split(/(\$[123])/).map((chunk)=>/^\$[123]$/.test(chunk) ? sql.param(proof.values[Number(chunk[1])-1]) : sql.raw(chunk)));
+    if ((await tx.execute(query)).rows[0]?.matched !== true) return false;
+  }
   const fingerprint = identityFingerprint(key, "iban", iban);
   // Lock profile in the caller's existing money transaction: no TOCTOU gap
   // between checking ownership and locking/transitioning the payment ledger.

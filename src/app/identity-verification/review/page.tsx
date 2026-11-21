@@ -2,13 +2,13 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { SESSION_COOKIE, validateSessionAccount } from "@/app/api/_lib/session-manager";
-import { pilotEnvironment, pilotReviewer } from "@/services/identity/pilot-config";
+import { identityTargetAttested,pilotEnvironment, pilotReviewer } from "@/services/identity/pilot-config";
 import { ReviewPanel } from "./review-panel";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "بررسی پرونده‌های آزمایشی", robots: { index: false, follow: false }, referrer: "no-referrer" };
 export default async function IdentityReviewPage() {
-  if (!pilotEnvironment(process.env)) notFound();
+  if (!pilotEnvironment(process.env) || !(await identityTargetAttested(process.env))) notFound();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   const user = token ? await validateSessionAccount(token) : null;
   if (!user || !pilotReviewer(process.env, user.id, user.role)) notFound();

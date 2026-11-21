@@ -7,7 +7,7 @@ import { getSessionToken, hashToken, validateSessionAccount } from "@/app/api/_l
 import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
 import { apiIrForStaging, apiIrGrant } from "@/services/identity/apiir";
 import { IdentityPilot, PilotError } from "@/services/identity/pilot";
-import { pilotEnvironment, pilotFingerprintKey, pilotUser } from "@/services/identity/pilot-config";
+import { identityTargetAttested, pilotEnvironment, pilotFingerprintKey, pilotUser } from "@/services/identity/pilot-config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,7 +19,7 @@ const form = z.discriminatedUnion("action", [z.strictObject({ action: z.literal(
   z.strictObject({ action: z.literal("change"), kind: z.enum(["PHONE", "NATIONAL_CODE"]) })]);
 const error = (code: string, status: number) => response({ error: code }, status);
 async function caller(req: NextRequest) {
-  if (!pilotEnvironment(process.env)) return null;
+  if (!pilotEnvironment(process.env) || !(await identityTargetAttested(process.env))) return null;
   const token = getSessionToken(req);
   const user = token ? await validateSessionAccount(token) : null;
   if (!user || !token || !pilotUser(process.env, user.id, user.role)) return null;

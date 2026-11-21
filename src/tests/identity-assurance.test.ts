@@ -93,3 +93,48 @@ test("Sensitive proposal AEAD binds version/case, rejects tampering and key reus
   assert.equal(changeKey({IDENTITY_CHANGE_ENCRYPTION_KEY:key.toString("hex")},key),null);
   assert.equal(shouldDropKivEvent({transaction:"POST /api/identity/change"}),true);
 });
+
+test("Gerdoo identity requires an independently pinned staging target, verified TLS and target proof", async()=>{
+  const {pilotEnvironment,identityTargetAttested}=await import("@/services/identity/pilot-config");
+  const target="10000000-0000-4000-8000-000000000001";
+  const candidate={...env,KARIXO_GERDOO:"true",KARIXO_DEPLOYMENT_ENV:"staging",CONTEXT:"production",DATABASE_SSL:"verify-full",
+    DATABASE_URL:"postgresql://fixture@db.fixture.invalid/karixo_staging",KARIXO_MANAGED_TARGET_ENDPOINT:"db.fixture.invalid:5432",KARIXO_MANAGED_TARGET_ID:target,IDENTITY_GERDOO_TARGET_ID:target};
+  assert.equal(pilotEnvironment(candidate),true);
+  assert.equal(pilotEnvironment({...candidate,KARIXO_DEPLOYMENT_ENV:"production"}),false);
+  assert.equal(pilotEnvironment({...candidate,DATABASE_URL:candidate.DATABASE_URL.replace("karixo_staging","karixo_production")}),false);
+  assert.equal(pilotEnvironment({...candidate,IDENTITY_GERDOO_TARGET_ID:""}),false);
+  assert.equal(pilotEnvironment({...candidate,KARIXO_MANAGED_TARGET_ENDPOINT:"different.invalid:5432"}),false);
+  assert.equal(pilotEnvironment({...candidate,DATABASE_SSL:"false"}),false);
+  assert.equal(await identityTargetAttested(candidate,async()=>({rows:[{matched:false}]})),false);
+  assert.equal(await identityTargetAttested(candidate,async(proof)=>{assert.deepEqual(proof.values,[target,"karixo_staging","fixture"]);return {rows:[{matched:true}]};}),true);
+});
+
+test("Unconnected API.ir contracts have exact synthetic bodies and cannot issue an OTP proof",async()=>{
+  const { syntheticApiIrUnconnectedContracts }=await import("@/services/identity/apiir");
+  const cardNumber="0000000000000001";
+  const expected=[
+    ["ShahkarLite",{mobile:person.mobile,nationalCode:person.nationalCode}],
+    ["ShahkarPro",{mobile:person.mobile,nationalCode:person.nationalCode,isCompany:false}],
+    ["PersonData",{nationalCode:person.nationalCode,birthDate:person.birthDate}],
+    ["CardMatch",{nationalCode:person.nationalCode,birthDate:person.birthDate,cardNumber}],
+    ["CardMobileMatch",{mobile:person.mobile,cardNumber}],
+    ["SmsOTP",{mobile:person.mobile,code:"411022",template:1}],
+  ];
+  let n=0;
+  const adapter=syntheticApiIrUnconnectedContracts(async(url,opts)=>{
+    const [name,body]=expected[n++];
+    assert.equal(url,`https://s.api.ir/api/sw1/${name}`);
+    assert.deepEqual(JSON.parse(String(opts?.body)),body);
+    return Response.json({success:true,data:name==="PersonData"?{...person,alive:true,gender:1,imageBase64:"synthetic-photo-bytes"}:true});
+  });
+  const res=await Promise.all([
+    adapter({kind:"ShahkarLite",...person}),adapter({kind:"ShahkarPro",...person}),adapter({kind:"PersonData",claim:person}),
+    adapter({kind:"CardMatch",...person,cardNumber}),adapter({kind:"CardMobileMatch",...person,cardNumber}),
+    adapter({kind:"SmsOTP",mobile:person.mobile,code:"411022"}),
+  ]);
+  assert.equal(n,6); assert(res.every((r)=>r.source==="synthetic"));
+  assert.equal(res[2].status,"VERIFIED"); assert(!JSON.stringify(res[2]).includes("synthetic-photo"));
+  assert.equal(res[5].status,"IN_PROGRESS");
+  assert.equal((await adapter({kind:"SmsOTP",mobile:person.mobile,code:"411022",template:5})).status,"INCOMPLETE");
+  assert.equal(n,6);
+});

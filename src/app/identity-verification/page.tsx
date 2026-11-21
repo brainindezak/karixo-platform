@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cookies } from "next/headers";
 import { SESSION_COOKIE, validateSessionAccount } from "@/app/api/_lib/session-manager";
-import { pilotEnvironment, pilotUser } from "@/services/identity/pilot-config";
+import { identityTargetAttested,pilotEnvironment, pilotUser } from "@/services/identity/pilot-config";
 import { IdentityPilotForm } from "./pilot-form";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 };
 
 export default async function IdentityPilotPage() {
-  if (!pilotEnvironment(process.env)) notFound();
+  if (!pilotEnvironment(process.env) || !(await identityTargetAttested(process.env))) notFound();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   const user = token ? await validateSessionAccount(token) : null;
   if (!user || !pilotUser(process.env, user.id, user.role)) notFound();

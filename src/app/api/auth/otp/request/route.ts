@@ -1,5 +1,5 @@
 import { identityFingerprint, recordAcceptedIdentitySms } from "@/services/identity/otp-proof";
-import { pilotFingerprintKey, pilotUser } from "@/services/identity/pilot-config";
+import { identityTargetAttested, pilotFingerprintKey, pilotUser } from "@/services/identity/pilot-config";
 import { MelipayamakProvider } from "@/services/otp/melipayamak-provider";
 import { randomInt } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
@@ -118,7 +118,7 @@ export async function POST(req: NextRequest) {
 
     const pilotLogin = existingUser && pilotUser(process.env,existingUser.id,existingUser.role);
     const key = pilotLogin && pilotFingerprintKey(process.env);
-    if (pilotLogin && (!key || DEV_TOOLS_ENABLED || process.env.NODE_ENV!=="production" || process.env.OTP_PROVIDER!=="melipayamak" || process.env.NODE_TLS_REJECT_UNAUTHORIZED==="0" || process.env.IDENTITY_STAGING_OTP_CONFIRMATION!=="owner-approved-fixtures-only" || !(process.env.IDENTITY_STAGING_OTP_PHONE_HMACS??"").split(",").some((digest)=>digest.trim()===identityFingerprint(key,"phone",normalizedPhone)))) {
+    if (pilotLogin && (!key || DEV_TOOLS_ENABLED || process.env.NODE_ENV!=="production" || process.env.OTP_PROVIDER!=="melipayamak" || process.env.NODE_TLS_REJECT_UNAUTHORIZED==="0" || process.env.IDENTITY_STAGING_OTP_CONFIRMATION!=="owner-approved-fixtures-only" || !(process.env.IDENTITY_STAGING_OTP_PHONE_HMACS??"").split(",").some((digest)=>digest.trim()===identityFingerprint(key,"phone",normalizedPhone)) || !(await identityTargetAttested(process.env)))) {
       await invalidateActiveOtpChallenges({phone:normalizedPhone,purpose});
       return NextResponse.json(GENERIC_OK);
     }

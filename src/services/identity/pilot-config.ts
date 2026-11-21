@@ -1,6 +1,35 @@
-export function pilotEnvironment(env: Readonly<Record<string, string | undefined>>): boolean {
-  return env.KARIXO_IDENTITY_PILOT === "isolated-staging" && env.CONTEXT === "deploy-preview" &&
-    env.KARIXO_GERDOO !== "true" && env.VERCEL_ENV !== "production" && env.NEXT_PUBLIC_USE_MOCK_API !== "true" &&
+import { managedPgConfig } from "../../../scripts/managed-postgres.mjs";
+import { managedTargetQuery, matchesManagedEndpoint, parseManagedTargetId } from "../../../scripts/managed-target.mjs";
+
+type Env = Readonly<Record<string, string | undefined>>;
+/** Gerdoo output is enabled only against an independently pinned staging DB. */
+export function gerdooIdentityTarget(env: Env) {
+  if (env.KARIXO_GERDOO !== "true" || env.KARIXO_DEPLOYMENT_ENV !== "staging" || env.CONTEXT !== "production" ||
+      env.NODE_ENV !== "production" || env.DATABASE_SSL !== "verify-full" || env.NODE_TLS_REJECT_UNAUTHORIZED === "0" ||
+      env.MIGRATION_DATABASE_URL || env.NETLIFY || env.VERCEL) return null;
+  const id = parseManagedTargetId(env.IDENTITY_GERDOO_TARGET_ID);
+  if (!id || id !== parseManagedTargetId(env.KARIXO_MANAGED_TARGET_ID)) return null;
+  try {
+    const db = managedPgConfig(env.DATABASE_URL ?? "");
+    if (!/(?:^|[_-])staging(?:[_-]|$)/i.test(db.database || "") || !matchesManagedEndpoint(db,env.KARIXO_MANAGED_TARGET_ENDPOINT)) return null;
+    return managedTargetQuery(id,db.database,db.user);
+  } catch { return null; }
+}
+
+export async function identityTargetAttested(env: Env, query?: (proof: ReturnType<typeof managedTargetQuery>) => Promise<{rows: {matched?: boolean}[]}>) {
+  if (env.KARIXO_GERDOO !== "true") return true;
+  const proof = gerdooIdentityTarget(env);
+  if (!proof) return false;
+  try {
+    if (query) return (await query(proof)).rows[0]?.matched === true;
+    const { pool } = await import("@/db");
+    return (await pool.query(proof)).rows[0]?.matched === true;
+  } catch { return false; }
+}
+
+export function pilotEnvironment(env: Env): boolean {
+  const runtime = env.KARIXO_GERDOO === "true" ? !!gerdooIdentityTarget(env) : env.CONTEXT === "deploy-preview" && env.VERCEL_ENV !== "production";
+  return env.KARIXO_IDENTITY_PILOT === "isolated-staging" && runtime && env.NEXT_PUBLIC_USE_MOCK_API !== "true" &&
     env.E2E_ALLOW_TEST_AUTH !== "true" && env.ALLOW_TEST_AUTH !== "true";
 }
 export function pilotUser(env: Readonly<Record<string, string | undefined>>, id: string, role: string): boolean {

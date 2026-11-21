@@ -16,6 +16,7 @@ const changeConsent = "identity-change-reproof-v1";
 const windowSeconds = 120;
 type User = { session_id: string; phone: string; phone_fingerprint: string | null; profile_phone: string; issued_at: Date | null; version: number; state: string; national_fingerprint: string; claim_fingerprint: string; current: boolean };
 type Change = { id: string; user_id: string; kind: ChangeKind; state: ChangeState; previous_version: number; proposed_ciphertext: Buffer | null; proposed_fingerprint: string | null; recommended_by: string | null; confirmed_by: string | null; otp_session_id: string | null; otp_reserved_at: Date | null; review_epoch: number; created_at: Date };
+import { identityTargetAttested } from "./pilot-config";
 import { sealIdentityData,openIdentityData } from "./sealed";
 export { changeKey } from "./sealed";
 export function sealProposal(key: Buffer,id: string,version: number,value: IdentitySubject) { return sealIdentityData(key,`change:${id}:${version}`,value); }
@@ -107,6 +108,7 @@ export class IdentityChanges {
       await c.query("UPDATE identity_change_requests SET otp_reserved_at=now(),otp_session_id=$2 WHERE id=$1", [r.id,u.session_id]);
       return { phone: proposal.mobile, purpose: this.purpose(id,u.session_id) };
     });
+    if (!(await identityTargetAttested(process.env))) return { status: "PROVIDER_UNAVAILABLE" };
     const code = String(randomInt(100000,1000000));
     const challenge = await createOtpChallenge({ phone, code, purpose });
     const sent = await new MelipayamakProvider().sendOTP(phone,code,true);

@@ -1,9 +1,18 @@
-import { booleanDecision, personDecision, result, record, videoDecision, videoThresholds, canonicalIban, canonicalBirthDate, canonicalNationalCode, type Evidence, type IdentitySubject, type IdentityClaim, type Outcome, licenseDecision, medicalDecision, companyDecision, authorityDecision, companyMembersDecision, companyNewspapersDecision, ibanInfoDecision, videoScores } from "@/core/identity/domain";
+import { booleanDecision, personDecision, result, record, videoDecision, videoThresholds, canonicalIban, canonicalMobile, canonicalBirthDate, canonicalNationalCode, type Evidence, type IdentitySubject, type IdentityClaim, type Outcome, licenseDecision, medicalDecision, companyDecision, authorityDecision, companyMembersDecision, companyNewspapersDecision, ibanInfoDecision, videoScores } from "@/core/identity/domain";
 
 import { identityFingerprint } from "./otp-proof";
-import { pilotEnvironment,pilotFingerprintKey } from "./pilot-config";
+import { identityTargetAttested,pilotEnvironment,pilotFingerprintKey } from "./pilot-config";
 
 export type PilotOperation = "Shahkar" | "PersonInfo" | "IbanMatch" | "IbanMatchPro" | "IbanInfo" | "License" | "MedicalLicense" | "CompanyInfo" | "CompanySignatories" | "CompanyMembers" | "CompanyNewspapers" | "VideoVerify" | "VideoVerifySpeechText";
+const contractOnly = ["ShahkarLite", "ShahkarPro", "PersonData", "CardMatch", "CardMobileMatch", "SmsOTP"] as const;
+export type ContractOnlyOperation = typeof contractOnly[number];
+type Operation = PilotOperation | ContractOnlyOperation;
+export type ContractFixtureRequest =
+  | { kind: "ShahkarLite" | "ShahkarPro"; nationalCode: string; mobile: string; isCompany?: boolean }
+  | { kind: "PersonData"; claim: IdentityClaim }
+  | { kind: "CardMatch"; nationalCode: string; birthDate: string; cardNumber: string }
+  | { kind: "CardMobileMatch"; mobile: string; cardNumber: string }
+  | { kind: "SmsOTP"; mobile: string; code: string; template?: number };
 export type Thresholds = Readonly<{ matchingThreshold: number; livenessThreshold: number; speechThreshold: number }>;
 export type VideoInput = { nationalCode: string; birthDate: string; serialNumber: string; speechText: string; videoBase64: string };
 export interface IdentityProvider {
@@ -35,6 +44,7 @@ export function videoRequest(input: VideoInput, thresholds: Thresholds = videoTh
 export { videoDecision };
 
 export function apiIrGrant(env: Readonly<Record<string, string | undefined>>, op: PilotOperation): string | null {
+  if (contractOnly.some((excluded)=>excluded===op as Operation)) return null;
   if (env.NODE_ENV !== "production" || !pilotEnvironment(env) || env.APIIR_LIVE_CONFIRMATION !== "owner-approved-staging-only" ||
       env.NODE_TLS_REJECT_UNAUTHORIZED === "0" || env.OTP_PROVIDER !== "melipayamak") return null;
   if (op !== "Shahkar" && op !== "PersonInfo" && env.IDENTITY_EXTENDED_PROVIDER_CONFIRMATION !== "owner-approved-fixtures-only") return null;
@@ -63,7 +73,7 @@ async function boundedJson(response: Response): Promise<unknown> {
   } finally { void reader.cancel().catch(() => undefined); }
 }
 
-async function request(token: string, op: PilotOperation, body: object, decode: (v: unknown) => Outcome,
+async function request(token: string, op: Operation, body: object, decode: (v: unknown) => Outcome,
   transport: typeof fetch, source: "apiir-live" | "synthetic", timeoutMs: number): Promise<Evidence> {
   const start = Date.now();
   const meta = (outcome: Outcome, response?: Response): Evidence => ({ ...outcome, source,
@@ -125,10 +135,10 @@ function isApprovedTuple(op: PilotOperation, body: object): boolean {
   const digest=apiIrFixtureFingerprint(key,op,body as Record<string,unknown>);
   return (process.env.APIIR_STAGING_FIXTURE_HMACS??"").split(",").some((entry)=>entry.trim()===digest);
 }
-export function apiIrForStaging(): IdentityProvider {
-  return provider((op, body, decode) => {
+export function apiIrForStaging(attest = () => identityTargetAttested(process.env)): IdentityProvider {
+  return provider(async (op, body, decode) => {
     const token = apiIrGrant(process.env, op);
-    return token && isApprovedTuple(op,body) ? request(token, op, body, decode, fetch, "apiir-live", op === "VideoVerify" ? 120_000 : ["MedicalLicense", "CompanySignatories", "CompanyNewspapers"].includes(op) ? 60_000 : 30_000) : unavailable();
+    return token && isApprovedTuple(op,body) && await attest() ? request(token, op, body, decode, fetch, "apiir-live", op === "VideoVerify" ? 120_000 : ["MedicalLicense", "CompanySignatories", "CompanyNewspapers"].includes(op) ? 60_000 : 30_000) : unavailable();
   }, parseGenderCodes(process.env.APIIR_PERSONINFO_GENDER_CODES));
 }
 
@@ -147,4 +157,41 @@ export function parseGenderCodes(value: string | undefined): number[] {
 export function syntheticApiIr(transport: typeof fetch, timeoutMs = 100): IdentityProvider {
   if (process.env.NODE_ENV !== "test") throw new Error("SYNTHETIC_IDENTITY_REFUSED");
   return provider((op, body, decode) => request("synthetic-only-token", op, body, decode, transport, "synthetic", timeoutMs), [1, 2]);
+}
+
+/** These six endpoints are deliberately not authorization or fallback paths.
+ * Contract fixtures exercise typed wire payloads; no production SMS or photos. */
+export function syntheticApiIrUnconnectedContracts(transport: typeof fetch, timeoutMs = 100) {
+  if (process.env.NODE_ENV !== "test") throw new Error("SYNTHETIC_IDENTITY_REFUSED");
+  return async (input: ContractFixtureRequest): Promise<Evidence> => {
+    const invalid = () => result("INCOMPLETE", "INVALID_CONTRACT_INPUT");
+    const call = (body: object, decode: (value: unknown) => Outcome = booleanDecision) =>
+      request("synthetic-only-token",input.kind,body,decode,transport,"synthetic",timeoutMs);
+    const mobile = "mobile" in input && canonicalMobile(input.mobile);
+    const nationalCode = "nationalCode" in input && canonicalNationalCode(input.nationalCode);
+    const cardNumber = "cardNumber" in input && /^[0-9]{16}$/.test(input.cardNumber) && input.cardNumber;
+    switch (input.kind) {
+      case "ShahkarLite": return mobile && nationalCode ? call({ mobile,nationalCode }) : invalid();
+      case "ShahkarPro": return mobile && nationalCode ? call({ mobile,nationalCode,isCompany: input.isCompany === true }) : invalid();
+      case "PersonData": {
+        const nationalCode = canonicalNationalCode(input.claim.nationalCode), birthDate = canonicalBirthDate(input.claim.birthDate);
+        return nationalCode && birthDate ? call({ nationalCode,birthDate }, (value)=>{
+          if (!record(value) || !(value.imageBase64 == null || typeof value.imageBase64 === "string")) return result("INCOMPLETE","INVALID_PERSONDATA_CONTRACT");
+          // Emit only safe evidence. Never echo the returned photo.
+          return personDecision(input.claim,value,[1,2]);
+        }) : invalid();
+      }
+      case "CardMatch": {
+        const birthDate = canonicalBirthDate(input.birthDate);
+        return birthDate && cardNumber && nationalCode ? call({nationalCode,birthDate,cardNumber}) : invalid();
+      }
+      case "CardMobileMatch": return mobile && cardNumber ? call({mobile,cardNumber}) : invalid();
+      case "SmsOTP": {
+        const template=input.template??1;
+        if (!mobile || !/^\d{6}$/.test(input.code) || !Number.isInteger(template) || template<0 || template>4) return invalid();
+        return call({mobile,code:input.code,template},(value)=>value===true ? result("IN_PROGRESS","SMS_ACCEPTED_NOT_PROOF") :
+          result(value===false?"PROVIDER_REJECTED":"INCOMPLETE","SMS_NOT_ACCEPTED"));
+      }
+    }
+  };
 }
