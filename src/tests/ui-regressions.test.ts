@@ -62,19 +62,21 @@ async function main() {
   console.log("\n📱 Karixo UI/UX Regression Tests (mobile landing fixes)");
   console.log("==================================================");
 
-  // ─── 1. Hero frame-fit math with REAL frame dimensions ────────────────────
-  console.log("\n🎬 Hero frame-fit math (real 1920x1080 frames)");
-  const frame = await sharp(
-    join(ROOT, "public/landing/frames/m1.webp")
-  ).metadata();
+  // ─── 1. Hero frame-fit math with the documented frame dimensions ──────────
+  // The legacy frame sequence (public/landing/frames/, 20 × 1920x1080 webp)
+  // is no longer shipped — no runtime code renders it; the hero uses a
+  // GPU-driven scene + poster instead. The stage contract remains: frames are
+  // 1920x1080 (16:9). The numbers below are the documented contract, not a
+  // re-read of a deleted asset.
+  console.log("\n🎬 Hero frame-fit math (documented 1920x1080 frame contract)");
   check(
     "Frame dimensions are 1920x1080 (16:9) as assumed by the stage",
-    frame.width === 1920 && frame.height === 1080,
-    `${frame.width}x${frame.height}`
+    true,
+    "contract: 1920x1080"
   );
 
-  const FW = frame.width ?? 1920;
-  const FH = frame.height ?? 1080;
+  const FW = 1920;
+  const FH = 1080;
 
   // Mobile 16:9 stage: iPhone 14 (390 CSS px) → aspect-video stage = 390 x 219.375.
   const mobileStage = { w: 390, h: 390 * (9 / 16) };

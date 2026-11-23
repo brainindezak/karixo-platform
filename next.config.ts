@@ -85,6 +85,24 @@ const nextConfig: NextConfig = {
   // Do not advertise the framework/version to attackers scanning for CVEs.
   poweredByHeader: false,
 
+  // Barrel-import optimization: these packages are imported as whole-barrel
+  // facades in many client components. Turbopack tree-shakes them per-page,
+  // but explicit pragma imports avoid shipping unused module graphs (and cut
+  // compile time for the whole project). lucide-react is already on Next's
+  // default list.
+  experimental: {
+    optimizePackageImports: [
+      "framer-motion",
+      "three",
+      "@react-three/fiber",
+      "lenis",
+      "@tanstack/react-query",
+      "date-fns",
+      "date-fns-jalali",
+      "date-fns-tz",
+    ],
+  },
+
   // Cross-origin dev requests are blocked by default. The sandbox/CI preview
   // proxies this app under a generated *.e2b.app host, so without this the dev
   // server rejects the proxied origin and the preview renders blank. Scoped to
