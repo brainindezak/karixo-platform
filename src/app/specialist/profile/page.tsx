@@ -790,7 +790,7 @@ export default function SpecialistProfilePage() {
               </label>
               {portfolioImage && (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={portfolioImage} alt="پیش‌نمایش نمونه‌کار" className="w-14 h-14 rounded-xl object-cover border border-zinc-800" />
+                <img loading="lazy" decoding="async" src={portfolioImage} alt="پیش‌نمایش نمونه‌کار" className="w-14 h-14 rounded-xl object-cover border border-zinc-800" />
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -830,7 +830,7 @@ export default function SpecialistProfilePage() {
                 <div key={item.id} className="bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden card-lift">
                   {item.imageUrl && (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={item.imageUrl} alt={item.title} className="w-full h-36 object-cover" />
+                    <img loading="lazy" decoding="async" src={item.imageUrl} alt={item.title} className="w-full h-36 object-cover" />
                   )}
                   <div className="p-4">
                     <div className="flex items-start justify-between gap-2">

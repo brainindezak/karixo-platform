@@ -391,7 +391,7 @@ function CreateRequestForm() {
                     </a>
                   ) : (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={url} alt="پیوست درخواست" className="h-24 w-full object-cover" />
+                    <img loading="lazy" decoding="async" src={url} alt="پیوست درخواست" className="h-24 w-full object-cover" />
                   )}
                   <button
                     type="button"

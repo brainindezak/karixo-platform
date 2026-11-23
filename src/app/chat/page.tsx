@@ -582,6 +582,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
                               loading="lazy"
+                              decoding="async"
                               referrerPolicy="no-referrer"
                               src={msg.attachmentUrl}
                               alt={msg.content}

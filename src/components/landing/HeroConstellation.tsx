@@ -494,6 +494,7 @@ function HeroStaticFallback() {
         <div className="hidden lg:col-span-5 lg:block">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
+            decoding="async"
             src="/brand/logo/karixo-logo.png"
             alt="کاریکسو"
             width={420}

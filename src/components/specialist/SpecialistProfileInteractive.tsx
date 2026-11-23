@@ -76,6 +76,7 @@ export default function SpecialistProfileInteractive({
               {specialist.avatarUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
+                  decoding="async"
                   src={specialist.avatarUrl}
                   alt={specialist.fullName}
                   className="w-full h-full object-cover"
@@ -234,7 +235,7 @@ export default function SpecialistProfileInteractive({
                   <div key={item.id} className="surface-card card-lift overflow-hidden">
                     {item.imageUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={item.imageUrl} alt={item.title} className="h-40 w-full object-cover" />
+                      <img loading="lazy" decoding="async" src={item.imageUrl} alt={item.title} className="h-40 w-full object-cover" />
                     ) : (
                       <div className="flex h-40 items-center justify-center bg-surface-muted text-4xl" aria-hidden="true">🛠</div>
                     )}
