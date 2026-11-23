@@ -94,6 +94,7 @@ const nextConfig: NextConfig = {
     optimizePackageImports: [
       "framer-motion",
       "lenis",
+      "lucide-react",
       "@tanstack/react-query",
       "date-fns",
       "date-fns-jalali",

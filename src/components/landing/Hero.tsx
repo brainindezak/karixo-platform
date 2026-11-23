@@ -10,9 +10,9 @@
 //     low-power/mobile devices.
 //   • Cinematic background: layered aurora orbs + fine grid + grain, animated
 //     with GPU-friendly transforms only.
-//   • The official brand mark (KarixoLogo) floating in a light frosted-glass
-//     panel with a sheen sweep + mirrored reflection, subtle float motion and
-//     pointer parallax — no fake product sample, no invented stats.
+//   • The official brand mark (KarixoLogo) floating clean on the aurora —
+//     no glass card, no invented sample content or stats — plus subtle float
+//     motion and pointer parallax.
 //   • CSS-only entrance animations (opacity+translateY, pure CSS/HTML) —
 //     content is never hidden for SSR/crawlers waiting on React hydration.
 //   • Reduced motion: everything static, no particles, no parallax.
@@ -27,7 +27,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { KarixoLogo, KARIXO_LOGO_SRC } from "@/components/ui/KarixoLogo";
+import { KarixoLogo } from "@/components/ui/KarixoLogo";
 
 // ── Grain texture (SVG feTurbulence, inline data URI — zero network cost) ──
 const GRAIN =
@@ -78,53 +78,24 @@ function AuroraBackdrop() {
   );
 }
 
-// ── Official brand mark inside a light frosted-glass panel ────────────────
-function BrandGlassLockup() {
+// ── Official brand mark floating clean on the aurora ───────────────────────
+function BrandLockup() {
   return (
-    <figure className="relative mx-auto w-full max-w-[330px] select-none sm:max-w-[380px]">
-      {/* Glow halo behind the glass */}
+    <figure className="relative mx-auto w-full max-w-[340px] select-none sm:max-w-[400px]">
+      {/* Soft halo of light behind the mark */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -inset-14 -z-10 rounded-full bg-[radial-gradient(circle_at_50%_42%,rgba(37,99,235,0.38),transparent_66%)] blur-3xl"
+        className="pointer-events-none absolute -inset-16 -z-10 rounded-full bg-[radial-gradient(circle_at_50%_42%,rgba(37,99,235,0.32),transparent_64%)] blur-3xl"
       />
 
-      {/* Frosted-glass panel */}
-      <div className="logo-glass relative overflow-hidden rounded-[2rem] border border-white/15 bg-gradient-to-br from-white/[0.16] via-white/[0.07] to-white/[0.02] shadow-[0_48px_100px_-32px_rgba(0,0,0,0.8)] backdrop-blur-2xl">
-        {/* Hairline top highlight */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-l from-transparent via-white/70 to-transparent"
-        />
-        {/* Glass sheen sweeping across periodically */}
-        <div
-          aria-hidden="true"
-          className="logo-sheen pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/[0.14] to-transparent"
-        />
-
-        <div className="relative px-7 py-10 sm:px-10 sm:py-12">
-          <KarixoLogo
-            size={172}
-            withWordmark
-            stacked
-            showTagline
-            priority
-            className="mx-auto"
-          />
-        </div>
-      </div>
-
-      {/* Mirrored reflection, faded and blurred */}
-      <div aria-hidden="true" className="logo-reflection pointer-events-none relative mx-auto -mt-2 h-[52px] w-[208px] overflow-hidden sm:w-[228px]">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={KARIXO_LOGO_SRC}
-          alt=""
-          aria-hidden="true"
-          width={208}
-          height={52}
-          className="logo-reflection-img mx-auto h-[192px] w-[192px] -scale-y-100 opacity-[0.28] blur-[3px]"
-        />
-      </div>
+      <KarixoLogo
+        size={184}
+        withWordmark
+        stacked
+        showTagline
+        priority
+        className="hero-logo mx-auto"
+      />
     </figure>
   );
 }
@@ -274,7 +245,7 @@ export function Hero() {
             className="hero-visual relative flex items-center justify-center lg:justify-end"
           >
             <div ref={visualRef} className="w-full max-w-md will-change-transform">
-              <BrandGlassLockup />
+              <BrandLockup />
             </div>
           </div>
         </div>

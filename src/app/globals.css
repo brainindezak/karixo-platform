@@ -375,7 +375,7 @@ select:not([multiple]) {
   }
 }
 
-/* ─── Hero aurora + brand-glass motion ────────────────────────────────
+/* ─── Hero aurora + clean logo float motion ──────────────────────────
  * GPU-friendly transform-only animations (opacity is layout-independent).
  * The global prefers-reduced-motion rule above collapses these to static. */
 @keyframes aurora-drift {
@@ -398,28 +398,15 @@ select:not([multiple]) {
   0%, 100% { transform: translate3d(0, 0, 0); }
   50% { transform: translate3d(0, -12px, 0); }
 }
-@keyframes logo-sheen-sweep {
-  0%, 58% { transform: translateX(0); }
-  82%, 100% { transform: translateX(260%); }
-}
-.logo-glass { animation: logo-float-y 6.5s ease-in-out infinite; }
-.logo-sheen { animation: logo-sheen-sweep 7s ease-in-out infinite; }
-.logo-reflection { animation: logo-float-y 6.5s ease-in-out -0.0s infinite; opacity: 0.55; }
-.logo-reflection-img {
-  mask-image: linear-gradient(to bottom, black 0%, transparent 78%);
-  -webkit-mask-image: linear-gradient(to bottom, black 0%, transparent 78%);
-}
+.hero-logo { animation: logo-float-y 6.5s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
   .aurora-orb,
   .aurora-orb-delayed,
   .aurora-orb-slower,
-  .logo-glass,
-  .logo-sheen,
-  .logo-reflection {
+  .hero-logo {
     animation: none !important;
   }
-  .logo-reflection { opacity: 0.3; }
 }
 
 /* ─── Hero entrance (pure CSS, SSR-safe — never renders content hidden) ───── */

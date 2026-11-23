@@ -93,13 +93,10 @@ async function main() {
       /href="\/client\/create-request"/.test(heroSource)
   );
   check(
-    "Official brand mark rendered in a glass panel — no fake sample card or invented stats",
+    "Official brand mark rendered cleanly — no card/glass/reflection/sheen, no fake sample card",
     /KarixoLogo/.test(heroSource) &&
-      /KARIXO_LOGO_SRC/.test(heroSource) &&
-      /logo-glass/.test(heroSource) &&
-      !/mockup/i.test(heroSource) &&
-      !/نمونه/.test(heroSource) &&
-      !/تعمیر پکیج|۳ کارشناس/.test(heroSource)
+      !/logo-glass|logo-reflection|logo-sheen/i.test(heroSource) &&
+      !/mockup|نمونه|تعمیر پکیج|۳ کارشناس/i.test(heroSource)
   );
   check(
     "Decorative layers are aria-hidden and pointer-events-none (no click-traps)",
