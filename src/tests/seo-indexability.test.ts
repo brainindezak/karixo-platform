@@ -33,6 +33,7 @@ import {
 } from "@/services/seo/serviceSeo";
 import {
   isSpecialistIndexable,
+  PUBLIC_SPECIALIST_CONDITIONS,
   type SpecialistSearchRow,
 } from "@/services/search/specialistSearch";
 import { specialistLd, serviceLd, breadcrumbLd } from "@/services/seo/jsonLd";
@@ -41,8 +42,7 @@ import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 import { PROVINCE_BY_SLUG } from "@/db/geography";
 import { db } from "@/db";
 import { specialistServices, specialistProfiles, users, provinces, services } from "@/db/schema";
-import { identityApprovedFilter } from "@/db/identity-status";
-import { and, eq, isNull, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 let passed = 0;
 let failed = 0;
@@ -198,16 +198,10 @@ async function main() {
         .innerJoin(provinces, and(eq(provinces.id, specialistProfiles.provinceId), eq(provinces.isActive, true)))
         .where(
           and(
+            ...PUBLIC_SPECIALIST_CONDITIONS,
             eq(specialistServices.isActive, true),
             eq(services.isActive, true),
-            identityApprovedFilter(),
-            eq(specialistProfiles.isAvailable, true),
-            eq(users.isActive, true),
-            eq(users.role, "specialist"),
-            isNull(users.suspendedAt),
-            isNull(users.deletedAt),
-            inArray(provinces.slug, [...PROVINCE_BY_SLUG.keys()]),
-            sql`${specialistProfiles.id} not like 'spc_%_dev'`
+            inArray(provinces.slug, [...PROVINCE_BY_SLUG.keys()])
           )
         )
         .groupBy(specialistServices.serviceId, provinces.slug)
@@ -274,15 +268,9 @@ async function main() {
         .innerJoin(users, eq(users.id, specialistProfiles.userId))
         .where(
           and(
+            ...PUBLIC_SPECIALIST_CONDITIONS,
             eq(specialistServices.isActive, true),
-            eq(services.isActive, true),
-            identityApprovedFilter(),
-            eq(specialistProfiles.isAvailable, true),
-            eq(users.isActive, true),
-            eq(users.role, "specialist"),
-            isNull(users.suspendedAt),
-            isNull(users.deletedAt),
-            sql`${specialistProfiles.id} not like 'spc_%_dev'`
+            eq(services.isActive, true)
           )
         );
       // matrix may be smaller than raw svcCount if some svc ids aren't in taxonomy

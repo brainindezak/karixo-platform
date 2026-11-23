@@ -35,13 +35,13 @@ import {
   _matchQueryForTest,
 } from "@/services/seo/opportunityModel";
 import { serviceCityTitle, serviceCityFaq } from "@/services/seo/seoCopy";
+import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { serviceLd } from "@/services/seo/jsonLd";
 import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 import { ALL_CITIES } from "@/db/geography";
 import { db } from "@/db";
 import { specialistServices, specialistProfiles, users, provinces, services } from "@/db/schema";
-import { identityApprovedFilter } from "@/db/identity-status";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 let passed = 0;
 let failed = 0;
@@ -129,15 +129,9 @@ async function main() {
         .innerJoin(provinces, and(eq(provinces.id, specialistProfiles.provinceId), eq(provinces.isActive, true)))
         .where(
           and(
+            ...PUBLIC_SPECIALIST_CONDITIONS,
             eq(specialistServices.isActive, true),
-            eq(services.isActive, true),
-            identityApprovedFilter(),
-            eq(specialistProfiles.isAvailable, true),
-            eq(users.isActive, true),
-            eq(users.role, "specialist"),
-            isNull(users.suspendedAt),
-            isNull(users.deletedAt),
-            sql`${specialistProfiles.id} not like 'spc_%_dev'`
+            eq(services.isActive, true)
           )
         )
         .groupBy(specialistServices.serviceId, specialistProfiles.cityId, provinces.slug)
@@ -185,14 +179,9 @@ async function main() {
             .innerJoin(users, eq(users.id, specialistProfiles.userId))
             .where(
               and(
+                ...PUBLIC_SPECIALIST_CONDITIONS,
                 eq(specialistServices.isActive, true),
                 eq(services.isActive, true),
-                identityApprovedFilter(),
-                eq(specialistProfiles.isAvailable, true),
-                eq(users.isActive, true),
-                eq(users.role, "specialist"),
-                isNull(users.suspendedAt),
-                isNull(users.deletedAt),
                 sql`${specialistProfiles.cityId} is not null`
               )
             )

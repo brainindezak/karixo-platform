@@ -78,10 +78,6 @@ function LoginForm() {
         setOtpError(false);
 
         showToast("success", "کد تأیید ارسال شد");
-
-        if (data._dev_otp) {
-          setOtp(String(data._dev_otp).split(""));
-        }
       } else {
         showToast("error", data.message || "خطا در ارسال کد");
       }

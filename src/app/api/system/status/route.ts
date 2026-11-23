@@ -58,9 +58,7 @@ export async function GET(req: NextRequest) {
     database,
     auth: otpConfigured
       ? { ok: true, state: "configured", message: "اعتبارنامه و الگوی پیامک تنظیم شده‌اند؛ ارسال واقعی اینجا آزمایش نمی‌شود" }
-      : production
-        ? { ok: false, state: "unconfigured", message: "اعتبارنامه یا شناسه الگوی ملی‌پیامک کامل نیست" }
-        : { ok: false, state: "simulated", message: "ارسال OTP در محیط غیرتولیدی شبیه‌سازی می‌شود" },
+      : { ok: false, state: "unconfigured", message: "اعتبارنامه یا شناسه الگوی ملی‌پیامک کامل نیست؛ در هیچ محیطی بر ارسال واقعی ادعا نمی‌شود" },
     payment: paymentMock
       ? { ok: false, state: "simulated", message: "درگاه پرداخت شبیه‌سازی‌شده است و اثبات پرداخت واقعی نیست" }
       : { ok: false, state: "unconfigured", message: "اتصال پرداخت واقعی تا تأیید قرارداد رسمی provider فعال نیست" },

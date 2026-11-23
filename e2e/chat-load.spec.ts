@@ -1,15 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { TEST_USERS, loginViaDevLogin, loginViaDevLoginFresh } from "./helpers/dev-login";
+import { fixtureIdentity, loginViaFixtureFresh } from "./helpers/isolated-auth";
 import { closePool, dbQuery, seedMarketplaceFlow } from "./helpers/seed";
 
 // An explicit opt-in probe on the isolated runner; never against a deployment.
-test("local HTTP chat probe: concurrent paginated history", async ({ request, playwright }) => {
+test("local HTTP chat probe: concurrent paginated history", async ({ playwright }) => {
   test.skip(process.env.KARIXO_CHAT_LOAD_PROBE !== "1" || process.env.KARIXO_E2E_ISOLATED !== "1", "local isolated probe only");
   const [identity] = await dbQuery(`SELECT current_user AS role, current_setting('listen_addresses') AS listen,
     inet_server_addr() IS NULL AS local_socket`);
   expect(identity).toEqual({ role: "karixo_qa", listen: "", local_socket: true });
-  const client = await loginViaDevLogin(request, TEST_USERS.client.phone);
-  const specialist = await loginViaDevLoginFresh(playwright, TEST_USERS.specialist.phone);
+  const client = await loginViaFixtureFresh(playwright, "client");
+  const specialist = await loginViaFixtureFresh(playwright, "specialist");
   try {
     const flow = await seedMarketplaceFlow(client, specialist);
     const thread = await client.get(`/api/chat/conversations?request=${encodeURIComponent(flow.requestId)}`);
@@ -17,7 +17,7 @@ test("local HTTP chat probe: concurrent paginated history", async ({ request, pl
     const { data: [{ id }] } = await thread.json();
     await dbQuery(`INSERT INTO messages (conversation_id, sender_id, content, is_read, created_at)
       SELECT $1, $2, 'synthetic history', true, TIMESTAMPTZ '2020-01-01 00:00:00.123456+00' + i * INTERVAL '1 microsecond'
-      FROM generate_series(1, 20000) i`, [id, TEST_USERS.client.id]);
+      FROM generate_series(1, 20000) i`, [id, fixtureIdentity("client").id]);
     const path = `/api/chat/messages?conversationId=${encodeURIComponent(id)}`;
     const latest = await specialist.get(path);
     expect(latest.ok()).toBe(true);
@@ -63,10 +63,10 @@ test('local baseline: 50 independent authenticated sessions', async ({ playwrigh
   test.skip(process.env.KARIXO_CHAT_LOAD_PROBE !== '1' || process.env.KARIXO_E2E_ISOLATED !== '1', 'isolated fixture only');
   const [identity] = await dbQuery(`SELECT current_user AS role, current_setting('listen_addresses') AS listen, inet_server_addr() IS NULL AS local_socket`);
   expect(identity).toEqual({ role: 'karixo_qa', listen: '', local_socket: true });
-  const sessions: Awaited<ReturnType<typeof loginViaDevLoginFresh>>[] = [];
+  const sessions: Awaited<ReturnType<typeof loginViaFixtureFresh>>[] = [];
   try {
     for (let offset = 0; offset < 50; offset += 10) {
-      const batch = await Promise.all(Array.from({length: 10}, (_, i) => loginViaDevLoginFresh(playwright, i % 2 ? TEST_USERS.specialist.phone : TEST_USERS.client.phone)));
+      const batch = await Promise.all(Array.from({length: 10}, (_, i) => loginViaFixtureFresh(playwright, i % 2 ? "specialist" : "client")));
       sessions.push(...batch);
     }
     const flow = await seedMarketplaceFlow(sessions[0], sessions[1]);

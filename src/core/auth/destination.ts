@@ -1,7 +1,7 @@
 // ─── KARIXO AUTHORITATIVE POST-AUTH DESTINATION ─────────────────────────────
 // Pure, server-first module that decides where an authenticated user should be
 // taken. This is the SINGLE source of truth for redirect destinations:
-//   - the OTP / recovery / dev-login verify flow returns `redirectPath`
+//   - the OTP / recovery verify flow returns `redirectPath`
 //   - the server-side page guard uses the same role-home + path-allowed table
 //
 // This module intentionally contains NO React, NO NextRequest, NO DB and NO

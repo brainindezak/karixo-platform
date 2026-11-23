@@ -4,7 +4,7 @@
 // 2. Sliding window Rate Limiter & bucket pruning
 // 3. Timing attack resistance (constantTimeEqual)
 // 4. Input sanitization (control characters & length limits)
-// 5. Test OTP allowlist boundaries (production rejection)
+// 5. Test OTP boundaries (production rejection — no allowlist, no fixed code)
 // 6. Security headers configuration
 
 import assert from "node:assert/strict";
@@ -118,17 +118,17 @@ async function runTests() {
     resetRateLimit(testKey);
   });
 
-  // 5. Test OTP Allowlist & Security Boundaries
-  await test("Melipayamak Provider: 603770 test OTP rejected for non-allowlisted phone numbers", async () => {
+  // 5. Test OTP boundaries (production rejection) — the Melipayamak provider
+  // never validates codes itself: verification happens once, against the
+  // PostgreSQL challenge in the auth route. Every code it is asked to verify
+  // is rejected, for any phone.
+  await test("Melipayamak Provider: every verifyOTP attempt is rejected", async () => {
     const provider = new MelipayamakProvider({ username: "mock_user", password: "mock_pass", patternId: 1 });
-    const result = await provider.verifyOTP("09121234567", "603770");
-    assert.equal(result.success, false);
-  });
-
-  await test("Melipayamak Provider: 603770 test OTP accepted for allowlisted phone (superadmin)", async () => {
-    const provider = new MelipayamakProvider({ username: "mock_user", password: "mock_pass", patternId: 1 });
-    const result = await provider.verifyOTP("09137347258", "603770");
-    assert.equal(result.success, true);
+    for (const [phone, code] of [["09121234567", "999999"], ["09119990001", "123456"], ["09119990001", "123456"], ["09123456789", "000000"]] as const) {
+      const result = await provider.verifyOTP(phone, code);
+      assert.equal(result.success, false);
+      assert.equal(result.errorCode, "invalid_code");
+    }
   });
 
   console.log("==================================================");

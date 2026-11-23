@@ -40,6 +40,7 @@ import { createSession } from "@/app/api/_lib/session-manager";
 import { SESSION_COOKIE } from "@/app/api/_lib/session-cookie";
 import { isAccountUsable } from "@/core/security/accountStatus";
 import { resolveOwnedPrivateDocumentUrl } from "@/app/api/_lib/files";
+import { injectSyntheticOtp, restoreSyntheticOtp } from "./helpers/synthetic-otp";
 
 let passed = 0;
 let failed = 0;
@@ -144,6 +145,7 @@ async function main() {
 
   // ── 5. Request route + deleted / suspended lockout ──────────────────────
   const livePhone = `0914${String(Date.now()).slice(-7)}`;
+  const { mock, getCode } = injectSyntheticOtp();
   const reqRes = await requestOtp(fakeReq({ phone: livePhone, register: true }, { "x-forwarded-for": "9.9.9.9" }));
   const reqBody = await reqRes.json();
   check("OTP request returns a generic 200", reqRes.status === 200, reqBody);
@@ -151,6 +153,8 @@ async function main() {
 
   const [pending] = await db.select().from(users).where(eq(users.phone, livePhone)).limit(1);
   check("request never writes plaintext OTP onto users", pending?.otpCode == null);
+
+  const syntheticCode = pending ? getCode(livePhone) : "000000";
 
   if (pending) {
     await db
@@ -163,7 +167,7 @@ async function main() {
     check("OTP request for a deleted user still returns 200 (no enumeration)", blockedReq.status === 200);
 
     const blockedVerify = await verifyOtp(
-      fakeReq({ phone: livePhone, code: reqBody._dev_otp || "000000" }, { "x-forwarded-for": "9.9.9.10" })
+      fakeReq({ phone: livePhone, code: syntheticCode }, { "x-forwarded-for": "9.9.9.10" })
     );
     check("OTP verify for a deleted user does not issue a session", blockedVerify.status !== 200, blockedVerify.status);
   }
@@ -409,6 +413,8 @@ async function main() {
     "OG markup has no dingbats that trigger Noto Symbols download",
     !ogCardSrc.includes("✦") && !ogCardSrc.includes("✓") && !ogSrc.includes("✦") && !twSrc.includes("✓")
   );
+
+  restoreSyntheticOtp(mock);
 
   // cleanup
   await db.delete(otpChallenges).where(eq(otpChallenges.phone, phone));

@@ -78,7 +78,6 @@ function RegisterForm() {
         showToast("success", "کد تایید ارسال شد");
         setStep("otp");
         setTimer(120);
-        if (data._dev_otp) setOtp(String(data._dev_otp).split(""));
       } else {
         showToast("error", data.message || "خطا");
       }

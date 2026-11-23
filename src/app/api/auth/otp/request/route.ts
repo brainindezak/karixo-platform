@@ -1,3 +1,4 @@
+import { allowsBrowserMutation } from "../../../_lib/request-origin";
 import { identityFingerprint, recordAcceptedIdentitySms } from "@/services/identity/otp-proof";
 import { identityTargetAttested, pilotFingerprintKey, pilotUser } from "@/services/identity/pilot-config";
 import { MelipayamakProvider } from "@/services/otp/melipayamak-provider";
@@ -12,8 +13,7 @@ import { db, pool } from "@/db";
 import { users } from "@/db/schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { isAccountUsable } from "@/core/security/accountStatus";
-import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
-import { isTestPhone } from "@/core/dev/testAccounts";
+import { isProductionRuntime } from "@/core/dev/devMode";
 import {
   AUTH_ENTRIES,
   isAuthEntryKey,
@@ -29,6 +29,9 @@ const GENERIC_OK = {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!allowsBrowserMutation(req)) {
+      return NextResponse.json({ error: "ORIGIN_FORBIDDEN", message: "origin درخواست مجاز نیست" }, { status: 403 });
+    }
     const body = await req.json().catch(() => ({}));
 
     // ── Credential separation ──────────────────────────────────────────────
@@ -86,8 +89,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(GENERIC_OK);
     }
 
-    const generatedCode =
-      DEV_TOOLS_ENABLED && isTestPhone(normalizedPhone) ? "603770" : String(randomInt(100000, 1000000));
+    // Always a fresh cryptographically random code. There is deliberately no
+    // fixed/test code and no per-phone exception — the challenge is stored as
+    // a digest, never plaintext, and the code only travels to the user's phone.
+    const generatedCode = String(randomInt(100000, 1000000));
 
     const purpose = (body as { register?: boolean }).register === true ? "register" : "login";
 
@@ -118,7 +123,7 @@ export async function POST(req: NextRequest) {
 
     const pilotLogin = existingUser && pilotUser(process.env,existingUser.id,existingUser.role);
     const key = pilotLogin && pilotFingerprintKey(process.env);
-    if (pilotLogin && (!key || DEV_TOOLS_ENABLED || process.env.NODE_ENV!=="production" || process.env.OTP_PROVIDER!=="melipayamak" || process.env.NODE_TLS_REJECT_UNAUTHORIZED==="0" || process.env.IDENTITY_STAGING_OTP_CONFIRMATION!=="owner-approved-fixtures-only" || !(process.env.IDENTITY_STAGING_OTP_PHONE_HMACS??"").split(",").some((digest)=>digest.trim()===identityFingerprint(key,"phone",normalizedPhone)) || !(await identityTargetAttested(process.env)))) {
+    if (pilotLogin && (!key || !isProductionRuntime() || process.env.NODE_ENV!=="production" || process.env.OTP_PROVIDER!=="melipayamak" || process.env.NODE_TLS_REJECT_UNAUTHORIZED==="0" || process.env.IDENTITY_STAGING_OTP_CONFIRMATION!=="owner-approved-fixtures-only" || !(process.env.IDENTITY_STAGING_OTP_PHONE_HMACS??"").split(",").some((digest)=>digest.trim()===identityFingerprint(key,"phone",normalizedPhone)) || !(await identityTargetAttested(process.env)))) {
       await invalidateActiveOtpChallenges({phone:normalizedPhone,purpose});
       return NextResponse.json(GENERIC_OK);
     }
@@ -137,14 +142,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // `_dev_otp` is a dev-only auto-fill helper. It is guarded by the same
-    // SERVER-side DEV_TOOLS_ENABLED gate as the fixed-OTP fallback and is
-    // never enabled by a client-visible NEXT_PUBLIC_* variable in a
-    // production runtime.
-    return NextResponse.json({
-      ...GENERIC_OK,
-      ...(DEV_TOOLS_ENABLED && { _dev_otp: generatedCode }),
-    });
+    // The challenge code never appears in any response — not even in a
+    // development runtime. The SMS channel is the only way the user learns it.
+    return NextResponse.json({ ...GENERIC_OK });
   } catch (err) {
     console.error(
       "[otp/request] failed:",

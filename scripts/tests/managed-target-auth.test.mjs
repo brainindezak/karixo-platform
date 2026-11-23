@@ -39,6 +39,28 @@ test("valid auth settings do not imply continuity and do not expose any values",
   assert.ok(Object.values(valid).every((value) => !JSON.stringify(result).includes(value)));
 });
 
+test("rejects the isolated-harness flags even in an otherwise valid production config", () => {
+  for (const patch of [
+    { KARIXO_E2E_ISOLATED: "1" },
+    { KARIXO_E2E_ISOLATED: "true" },
+    { OTP_PROVIDER: "mock" },
+    { OTP_PROVIDER: "Mock " },
+    { ALLOW_TEST_SEED: "true" },
+    { E2E_ALLOW_TEST_AUTH: "1" },
+    { NEXT_PUBLIC_USE_MOCK_API: "true" },
+  ]) {
+    const result = checkManagedAuth({ ...valid, ...patch });
+    assert.equal(result.status, "blocked", JSON.stringify(patch));
+    assert.ok(result.issues.includes("TEST_AUTH_OR_MOCK_FLAG_ENABLED"), JSON.stringify(patch));
+  }
+});
+
+test("isolated-harness flags do not mask a genuine production block", () => {
+  const result = checkManagedAuth({ ...valid, KARIXO_E2E_ISOLATED: "1", NODE_ENV: "test" });
+  assert.ok(result.issues.includes("PRODUCTION_RUNTIME_REQUIRED"));
+  assert.ok(result.issues.includes("TEST_AUTH_OR_MOCK_FLAG_ENABLED"));
+});
+
 test("blocks old fallback inputs, malformed/mismatched origins and test auth", () => {
   const blocked = checkManagedAuth({ ...valid, OTP_HMAC_SECRET: " ", AUTH_PASSWORD_PEPPER: "short",
     WEB_AUTHN_ORIGIN: "https://other.invalid", ALLOW_TEST_AUTH: "1" });

@@ -25,8 +25,12 @@ export function checkManagedAuth(env) {
   const rp = env.WEB_AUTHN_RP_ID?.trim();
   if (!origin || !rp || rp !== rp.toLowerCase() || !rp.includes(".") ||
       !(origin.hostname === rp || origin.hostname.endsWith(`.${rp}`))) issues.push("WEBAUTHN_RP_ID_MISMATCH");
-  const testFlags = ["ALLOW_TEST_AUTH", "ALLOW_TEST_SEED", "E2E_ALLOW_TEST_AUTH", "NEXT_PUBLIC_USE_MOCK_API"];
-  if (testFlags.some((key) => !["", "false", "0", "no", "off"].includes(env[key]?.trim().toLowerCase() ?? ""))) {
+  const testFlags = ["ALLOW_TEST_AUTH", "ALLOW_TEST_SEED", "E2E_ALLOW_TEST_AUTH", "NEXT_PUBLIC_USE_MOCK_API",
+    "KARIXO_E2E_ISOLATED", "OTP_PROVIDER"];
+  if (testFlags.some((key) => {
+    if (key === "OTP_PROVIDER") return (env[key]?.trim().toLowerCase() ?? "") === "mock";
+    return !["", "false", "0", "no", "off"].includes(env[key]?.trim().toLowerCase() ?? "");
+  })) {
     issues.push("TEST_AUTH_OR_MOCK_FLAG_ENABLED");
   }
   return { status: issues.length ? "blocked" : "configuration_ok", issues, credentialContinuity: "not_verified" };

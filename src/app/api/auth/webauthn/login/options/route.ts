@@ -1,3 +1,4 @@
+import { allowsBrowserMutation } from "@/app/api/_lib/request-origin";
 import { NextRequest, NextResponse } from "next/server";
 import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
@@ -26,6 +27,9 @@ import {
 // this flow and therefore never reaches this endpoint.
 
 export async function POST(req: NextRequest) {
+  if (!allowsBrowserMutation(req)) {
+    return NextResponse.json({ error: "ORIGIN_FORBIDDEN", message: "origin درخواست مجاز نیست" }, { status: 403 });
+  }
   // Organizational login is username + password. A passkey can only start a
   // session when the deployment opts in explicitly; by default this endpoint
   // is a closed door rather than a password bypass.

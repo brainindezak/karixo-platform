@@ -12,7 +12,9 @@
 // setProviderForTesting() and is never selected from the environment.
 
 import type { OtpProvider, OtpSendResult, OtpVerifyResult, OtpErrorCode } from "./otp-provider";
+import { MockOtpProvider } from "./otp-provider";
 import { MelipayamakProvider } from "./melipayamak-provider";
+import { isProductionRuntime } from "@/core/dev/devMode";
 
 const OTP_TIMEOUT = 5000;
 const OTP_RETRIES = 2;
@@ -20,21 +22,40 @@ const OTP_RETRIES = 2;
 /**
  * Resolves the active OTP provider.
  *
- * Melipayamak is the only provider. OTP_PROVIDER is still read so that a
+ * Melipayamak is the only SMS provider; OTP_PROVIDER is still read so that a
  * misconfigured/legacy value (e.g. "farazsms", "smsir") is logged loudly
  * instead of silently changing behaviour — the returned provider is always
- * Melipayamak.
+ * Melipayamak, except in the isolated local E2E harness.
  *
- * Without credentials the provider self-degrades: in development it logs the
- * code locally, in production it returns a normalized `provider_unavailable`
- * error (it never silently pretends to have sent an SMS).
+ * The isolated local harness (scripts/tests/run-local-acceptance.sh, browser
+ * mode) sets KARIXO_E2E_ISOLATED=1 and OTP_PROVIDER=mock; that combination is
+ * the single, explicit way a mock OTP provider is selected. It can never
+ * activate in a production or deployed runtime — without the isolated marker
+ * the mock is never selected at all. The mock issues random codes with a
+ * 2-minute expiry and never echoes them.
+ *
+ * Without credentials the Melipayamak provider self-degrades: it returns a
+ * normalized `provider_unavailable` error and never pretends to have sent an
+ * SMS.
  */
 function resolveProvider(): OtpProvider {
   const configured = (process.env.OTP_PROVIDER || "").toLowerCase().trim();
-  const recognized = ["", "melipayamak", "meli", "payamak", "mock"];
-  if (!recognized.includes(configured)) {
+  const isolatedHarness =
+    process.env.KARIXO_E2E_ISOLATED === "1" &&
+    !isProductionRuntime() &&
+    process.env.NETLIFY === undefined &&
+    process.env.VERCEL === undefined &&
+    process.env.CONTEXT === undefined &&
+    process.env.VERCEL_ENV === undefined;
+
+  if (configured === "mock") {
+    if (isolatedHarness) return new MockOtpProvider();
     console.warn(
-      `[otp] OTP_PROVIDER="${configured}" is not supported any more — Melipayamak is the only SMS provider; using it.`,
+      "[otp] OTP_PROVIDER=mock requested outside the isolated harness — ignored; using Melipayamak."
+    );
+  } else if (!["", "melipayamak", "meli", "payamak"].includes(configured)) {
+    console.warn(
+      `[otp] OTP_PROVIDER="${configured}" is not supported any more — Melipayamak is the only SMS provider; using it.`
     );
   }
 

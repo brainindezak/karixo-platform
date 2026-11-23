@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { TEST_USERS, loginViaDevLogin } from "./helpers/dev-login";
+import { fixtureIdentity, loginViaFixtureFresh, type IsolatedFixtureRole } from "./helpers/isolated-auth";
 
 // ─── STAFF RBAC (P4) ───────────────────────────────────────────────────────
 // Regression-proofs the authorization boundary: non-staff roles MUST get 403
@@ -17,29 +17,29 @@ const STAFF_ONLY_ENDPOINTS = [
 ];
 
 test.describe("staff RBAC", () => {
-  test("client and specialist are blocked from every staff-only API", async ({ request }) => {
-    for (const phone of [TEST_USERS.client.phone, TEST_USERS.specialist.phone]) {
-      const api = await loginViaDevLogin(request, phone);
+  test("client and specialist are blocked from every staff-only API", async ({ playwright }) => {
+    for (const role of ["client", "specialist"] as IsolatedFixtureRole[]) {
+      const api = await loginViaFixtureFresh(playwright, role);
       for (const endpoint of STAFF_ONLY_ENDPOINTS) {
         const res = await api.get(endpoint);
-        expect(res.status(), `${phone} → ${endpoint}`).toBe(403);
+        expect(res.status(), `${role} → ${endpoint}`).toBe(403);
       }
     }
   });
 
-  test("admin (super_admin) is allowed into staff APIs", async ({ request }) => {
-    const admin = await loginViaDevLogin(request, TEST_USERS.admin.phone);
+  test("admin (super_admin) is allowed into staff APIs", async ({ playwright }) => {
+    const admin = await loginViaFixtureFresh(playwright, "admin");
     for (const endpoint of STAFF_ONLY_ENDPOINTS) {
       const res = await admin.get(endpoint);
       expect(res.ok(), `${endpoint}`).toBeTruthy();
     }
   });
 
-  test("client is blocked from the admin area in the browser", async ({ request, page }) => {
-    const res = await request.post("/api/auth/dev-login", { data: { phone: TEST_USERS.client.phone } });
-    expect(res.ok()).toBeTruthy();
-    const user = ((await res.json()).data as { user: Record<string, unknown> }).user;
-    const cookies = (await request.storageState()).cookies;
+  test("client is blocked from the admin area in the browser", async ({ playwright, page }) => {
+    // Same isolated synthetic fixture used everywhere else — no seeded dev account.
+    const client = await loginViaFixtureFresh(playwright, "client");
+    const user = fixtureIdentity("client");
+    const cookies = (await client.storageState()).cookies;
     await page.context().addCookies(cookies);
     // The session cookie is httpOnly; the client RouteGuard additionally reads
     // the UI identity from localStorage ("karixo_user") and bounces guests

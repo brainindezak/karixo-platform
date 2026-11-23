@@ -68,8 +68,8 @@ const suites = [
   { name: "66. Booking Availability Contract (IDOR / date bounds / private calendar / stale UI state)", file: "src/tests/availability-contract.test.ts" },
   { name: "67. Public Profile Privacy (published-only access / least-privilege select / bounded reviews)", file: "src/tests/public-profile-privacy.test.ts" },
   { name: "68. Public Specialist Search Isolation (verified-only API / no internal user IDs / admin boundary)", file: "src/tests/public-specialists-search.test.ts" },
-  { name: "69. Admin User Data Access (least-privilege columns / role mutation boundary / PII admin scope)", file: "src/tests/admin-data-access.test.ts" }
-,
+  { name: "69. Admin User Data Access (least-privilege columns / role mutation boundary / PII admin scope)", file: "src/tests/admin-data-access.test.ts" },
+  { name: "69b. RBAC Tamper (admin-grant super_admin-only / role-change invalidation / self-lockout / forged origin)", file: "src/tests/rbac-tamper.test.ts" },
   { name: "70. KIV Architecture (fail-closed state machine / human-only decisions / explicit consent / safe pending migration)", file: "src/tests/kiv-architecture.test.ts" },
   { name: "71. KIV Model Supply Chain (offline-only local artifacts / approved license / path containment / pinned SHA-256)", file: "src/tests/kiv-model-artifact.test.ts" },
   { name: "72. KIV Encrypted Artifact Storage (AES-256-GCM / key rotation / serverless fail-closed / retention deletion)", file: "src/tests/kiv-storage.test.ts" },

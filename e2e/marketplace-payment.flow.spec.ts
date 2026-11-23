@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { TEST_USERS, loginViaDevLogin, loginViaDevLoginFresh } from "./helpers/dev-login";
+import { fixtureIdentity, loginViaFixtureFresh } from "./helpers/isolated-auth";
 import {
   seedMarketplaceFlow,
   completeAndRequestSettlement,
@@ -28,9 +28,9 @@ test.describe("marketplace payment flow", () => {
     await closePool();
   });
 
-  test("request → offer → accept → pay (mock gateway UI) → escrow → settle", async ({ request, playwright, page }) => {
-    const client = await loginViaDevLogin(request, TEST_USERS.client.phone);
-    const specialist = await loginViaDevLoginFresh(playwright, TEST_USERS.specialist.phone);
+  test("request → offer → accept → pay (mock gateway UI) → escrow → settle", async ({ playwright, page }) => {
+    const client = await loginViaFixtureFresh(playwright, "client");
+    const specialist = await loginViaFixtureFresh(playwright, "specialist");
 
     // Seed through the real API up to "payment created" (NOT verified yet).
     const flow = await seedMarketplaceFlow(client, specialist, { confirm: false });
@@ -42,9 +42,7 @@ test.describe("marketplace payment flow", () => {
     // The session cookie is httpOnly; the client RouteGuard additionally reads
     // the UI identity from localStorage ("karixo_user") and bounces guests
     // without it — seed it before navigating (same as the other specs).
-    const userRes = await client.post("/api/auth/dev-login", { data: { phone: TEST_USERS.client.phone } });
-    expect(userRes.ok()).toBeTruthy();
-    const user = ((await userRes.json()).data as { user: Record<string, unknown> }).user;
+    const user = fixtureIdentity("client");
     await page.addInitScript((u) => {
       window.localStorage.setItem("karixo_user", JSON.stringify({ ...u, avatarUrl: null }));
     }, user);
@@ -86,7 +84,7 @@ test.describe("marketplace payment flow", () => {
     expect(escrowAfterRelease?.status).toBe("release_requested");
 
     // ── Financial state 2: staff settle → escrow settled + ledger + transaction ──
-    const admin = await loginViaDevLogin(request, TEST_USERS.admin.phone);
+    const admin = await loginViaFixtureFresh(playwright, "admin");
     await stepUpAsStaff(admin);
     expect(escrow?.id).toBeTruthy();
     await settleAsStaff(admin, escrow!.id);

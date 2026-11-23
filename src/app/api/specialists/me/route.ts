@@ -54,8 +54,7 @@ const MAX_AVATAR_LENGTH = 500;
 function isSafeAvatarUrl(url: string): boolean {
   return (
     !!storedFileIdFromAccessPath(url) || url.startsWith("/mock-storage/") ||
-    url.startsWith("https://") ||
-    url.startsWith("http://")
+    url.startsWith("https://")
   );
 }
 

@@ -1,6 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { TEST_USERS, loginViaDevLogin, loginViaDevLoginFresh } from "./helpers/dev-login";
+import {
+  loginAsFixturePage,
+  loginViaFixtureFresh,
+  type IsolatedFixtureRole,
+} from "./helpers/isolated-auth";
 
 // ─── KARIXO ACCESSIBILITY GATE (P7) ─────────────────────────────────────────
 // Real-browser axe-core scans + keyboard-only flows against the Radix-swapped
@@ -45,22 +49,15 @@ async function expectNoCriticalSerious(page: Page, label: string) {
   ).toEqual([]);
 }
 
-async function loginAs(request: import("@playwright/test").APIRequestContext, phone: string, page: Page) {
-  const res = await request.post("/api/auth/dev-login", { data: { phone } });
-  expect(res.ok()).toBeTruthy();
-  const body = (await res.json()) as {
-    data: { user: { id: string; phone: string; firstName: string; lastName: string; role: string } };
-  };
-  const cookies = (await request.storageState()).cookies;
-  await page.context().addCookies(cookies);
-  // The cookie is httpOnly (server-authoritative); the client session store
-  // additionally reads the UI identity from localStorage ("karixo_user") and
-  // the RouteGuard bounces guests without it. Seed it before any navigation,
-  // exactly like the real login page does after a successful OTP verify.
-  await page.addInitScript((user) => {
-    window.localStorage.setItem("karixo_user", JSON.stringify({ ...user, avatarUrl: null }));
-  }, body.data.user);
-  return body.data.user;
+async function loginAs(role: IsolatedFixtureRole, page: Page) {
+  // Attach the synthetic fixture session (isolated harness only — see
+  // helpers/isolated-auth.ts), then seed the UI identity exactly like the
+  // real login page does after a server-authorized session exists.
+  const user = await loginAsFixturePage(page, role);
+  await page.addInitScript((identity) => {
+    window.localStorage.setItem("karixo_user", JSON.stringify({ ...identity, avatarUrl: null }));
+  }, user);
+  return user;
 }
 
 test.describe("P7 accessibility gate", () => {
@@ -70,16 +67,16 @@ test.describe("P7 accessibility gate", () => {
     await expectNoCriticalSerious(page, "login page");
   });
 
-  test("client dashboard: axe scan has 0 critical/serious violations", async ({ request, page }) => {
-    await loginAs(request, TEST_USERS.client.phone, page);
+  test("client dashboard: axe scan has 0 critical/serious violations", async ({ page }) => {
+    await loginAs("client", page);
     await page.goto("/client/dashboard");
     await expect(page).toHaveURL(/\/client\/dashboard/);
     await expect(page.getByRole("heading", { name: /سلام/ }).first()).toBeVisible();
     await expectNoCriticalSerious(page, "client dashboard");
   });
 
-  test("admin finance (Tabs): axe scan + keyboard-only tab navigation", async ({ request, page }) => {
-    await loginAs(request, TEST_USERS.admin.phone, page);
+  test("admin finance (Tabs): axe scan + keyboard-only tab navigation", async ({ page }) => {
+    await loginAs("admin", page);
     await page.goto("/admin/finance");
     await expect(page.getByRole("tablist")).toBeVisible();
 
@@ -98,8 +95,8 @@ test.describe("P7 accessibility gate", () => {
     await expectNoCriticalSerious(page, "admin finance");
   });
 
-  test("Select: keyboard open + pick changes the trigger (specialist opportunities)", async ({ request, page }) => {
-    await loginAs(request, TEST_USERS.specialist.phone, page);
+  test("Select: keyboard open + pick changes the trigger (specialist opportunities)", async ({ page }) => {
+    await loginAs("specialist", page);
     await page.goto("/specialist/opportunities");
     const trigger = page.getByRole("combobox", { name: "وضعیت فرصت" });
     await expect(trigger).toBeVisible();
@@ -143,8 +140,8 @@ test.describe("P7 accessibility gate", () => {
     await expect(trigger).toContainText("بدون متخصص (بدون پیشنهاد)");
   });
 
-  test("support Modal: axe inside open dialog + Tab-wrap + Escape returns focus to trigger", async ({ request, page }) => {
-    await loginAs(request, TEST_USERS.support.phone, page);
+  test("support Modal: axe inside open dialog + Tab-wrap + Escape returns focus to trigger", async ({ page }) => {
+    await loginAs("support", page);
     await page.goto("/support");
     const openButton = page.getByRole("button", { name: "ایجاد تیکت جدید" });
     await expect(openButton).toBeVisible();
@@ -180,13 +177,13 @@ test.describe("P7 accessibility gate", () => {
     await expect(openButton).toBeFocused();
   });
 
-  test("client accept-offer confirm modal: same buttons, keyboard flow, focus return", async ({ request, playwright, page }) => {
+  test("client accept-offer confirm modal: same buttons, keyboard flow, focus return", async ({ playwright, page }) => {
     // Seed a pending request + offer (NOT accepted — the modal must still be available).
     // The specialist needs an ISOLATED session — the shared jar would overwrite
     // the client cookie and every "client" call would run as the specialist.
-    const client = await loginViaDevLogin(request, TEST_USERS.client.phone);
-    const specialist = await loginViaDevLoginFresh(playwright, TEST_USERS.specialist.phone);
-    await loginAs(request, TEST_USERS.client.phone, page);
+    const client = await loginViaFixtureFresh(playwright, "client");
+    const specialist = await loginViaFixtureFresh(playwright, "specialist");
+    await loginAs("client", page);
 
     const stamp = Date.now();
     const reqRes = await client.post("/api/requests", {
@@ -239,12 +236,12 @@ test.describe("P7 accessibility gate", () => {
     await expect(openButton).toBeFocused();
   });
 
-  test("checkout (payment gateway): axe scan has 0 critical/serious violations", async ({ request, playwright, page }) => {
+  test("checkout (payment gateway): axe scan has 0 critical/serious violations", async ({ playwright, page }) => {
     // Seed a request → offer → accept → payment CREATED (NOT verified/paid) via
     // the real API, then open the mock-gateway checkout page in the client
     // browser. (No DB helpers — this mirrors the P4 flow's payment step.)
-    const client = await loginViaDevLogin(request, TEST_USERS.client.phone);
-    const specialist = await loginViaDevLoginFresh(playwright, TEST_USERS.specialist.phone);
+    const client = await loginViaFixtureFresh(playwright, "client");
+    const specialist = await loginViaFixtureFresh(playwright, "specialist");
 
     const stamp = Date.now();
     const reqRes = await client.post("/api/requests", {
@@ -283,7 +280,7 @@ test.describe("P7 accessibility gate", () => {
       gatewayRef: string;
     };
 
-    await loginAs(request, TEST_USERS.client.phone, page);
+    await loginAs("client", page);
     await page.goto(
       `/payment-gateway?txn=${transaction.gatewayRef}&amount=850000&request=${requestId}`
     );
@@ -293,8 +290,8 @@ test.describe("P7 accessibility gate", () => {
     await expectNoCriticalSerious(page, "checkout page");
   });
 
-  test("Drawer: opens from the correct edge with full height (RTL geometry)", async ({ request, page }) => {
-    await loginAs(request, TEST_USERS.admin.phone, page);
+  test("Drawer: opens from the correct edge with full height (RTL geometry)", async ({ page }) => {
+    await loginAs("admin", page);
     await page.goto("/admin/roles");
     const editButton = page.getByRole("button", { name: /ویرایش دسترسی‌ها/ }).first();
     await expect(editButton).toBeVisible();

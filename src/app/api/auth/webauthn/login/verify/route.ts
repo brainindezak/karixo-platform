@@ -1,3 +1,4 @@
+import { allowsBrowserMutation } from "@/app/api/_lib/request-origin";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { verifyAuthenticationResponse } from "@simplewebauthn/server";
@@ -43,6 +44,9 @@ import {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!allowsBrowserMutation(req)) {
+      return NextResponse.json({ error: "ORIGIN_FORBIDDEN", message: "origin درخواست مجاز نیست" }, { status: 403 });
+    }
     // See /login/options: username + password is the staff credential; passkey
     // login is opt-in only (default off) so it can never bypass the password.
     if (!isPasskeyLoginEnabled()) {

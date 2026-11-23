@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { timingSafeEqual, createHash } from "node:crypto";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,11 +16,23 @@ function jsonResponse(body: unknown, status: number): Response {
   });
 }
 
+function bearerMatches(authorization: string | null, token: string): boolean {
+  // Constant-time: compare SHA-256 digests so length doesn't leak a position
+  // and the comparison never short-circuits early. Capped at 512 chars so a
+  // pathological bearer value cannot do excessive work.
+  if (!authorization || authorization.length > 512) return false;
+  const expected = `Bearer ${token}`;
+  if (expected.length > 1024) return false;
+  const a = createHash("sha256").update(authorization).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
 export async function GET(request: Request): Promise<Response> {
   const token = process.env.EGRESS_IP_CHECK_TOKEN;
   const authorization = request.headers.get("authorization");
 
-  if (!token || authorization !== `Bearer ${token}`) {
+  if (!token || !bearerMatches(authorization, token)) {
     return jsonResponse({ error: "Unauthorized" }, 401);
   }
 

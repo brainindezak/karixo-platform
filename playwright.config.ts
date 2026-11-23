@@ -2,19 +2,22 @@ import { defineConfig, devices } from "@playwright/test";
 
 // ─── KARIXO PLAYWRIGHT E2E CONFIG (P4) ─────────────────────────────────────
 // Real browser journeys against the BUILT app (`next start`) + the real API +
-// a real seeded PostgreSQL database. No MSW: the point is the real stack.
+// a real database. No mocked responses: the point is the real stack.
 //
 // Runtime requirements (dev + CI):
-//   1. `npm run build:e2e`  — builds with CONTEXT=deploy-preview +
-//      NEXT_PUBLIC_USE_MOCK_API=true so the dev-only OTP path and the mock
-//      payment gateway are enabled at runtime (fail-closed elsewhere).
-//   2. A seeded test database at DATABASE_URL (migrations + `npm run seed`).
+//   1. `npm run build:e2e` — builds with CONTEXT=deploy-preview +
+//      NEXT_PUBLIC_USE_MOCK_API=true (the explicit, fail-closed mock payment
+//      gateway used by browser journeys; real production never enables it).
+//   2. An isolated database created by scripts/tests/run-local-acceptance.sh
+//      (browser mode): synthetic fixtures are prepared per run and never
+//      reused outside it.
 //   3. `npm run test:e2e` — starts `next start` on port 3100 (or reuses an
 //      already-running instance locally).
 //
-// The specs themselves never touch production credentials. Login uses the
-// dev-only OTP/dev-login paths which are hard-blocked when
-// `isProductionRuntime()` is true (real production always fails closed).
+// Specs never log in through a seeded/operational account or any fixed
+// phone/OTP/credential: they attach fresh isolated fixtures created by the
+// harness (helpers/isolated-auth.ts), which refuses to run outside
+// KARIXO_E2E_ISOLATED=1.
 
 // WebKit in particular needs actual HTTPS for Secure cookies and the
 // production CSP. Only the disposable runner may enable the fixture CA exemption.

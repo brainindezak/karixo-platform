@@ -1,3 +1,4 @@
+import { allowsBrowserMutation } from "../../../_lib/request-origin";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { NextRequest, NextResponse } from "next/server";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
@@ -50,6 +51,9 @@ const INVALID = {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!allowsBrowserMutation(req)) {
+      return NextResponse.json({ error: "ORIGIN_FORBIDDEN", message: "origin درخواست مجاز نیست" }, { status: 403 });
+    }
     // ── Body (bounded before parsing) ─────────────────────────────────────
     const rawBody = await req.text();
     if (rawBody.length > MAX_BODY_BYTES) {

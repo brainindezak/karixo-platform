@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
+import { isLocalDevelopmentRuntime } from "@/core/dev/devMode";
 import { db } from "@/db";
 import { syncFeatureFlagRegistry } from "@/core/config/feature-flags-db";
 import {
@@ -18,11 +18,11 @@ import {
 import { buildTaxonomySeedRows } from "@/db/taxonomy-seed";
 import { sql } from "drizzle-orm";
 
-// Seeds initial data. Call GET /api/seed to populate the DB.
-// Security pass: only reachable in development / explicit mock mode — a
-// public re-seed must never be possible in production.
+// Seeds initial reference data. Call GET /api/seed to populate the DB.
+// Security pass: only reachable in a local development checkout — a public
+// re-seed must never be possible in production or a deployed runtime.
 export async function GET() {
-  if (!DEV_TOOLS_ENABLED) {
+  if (!isLocalDevelopmentRuntime()) {
     return NextResponse.json(
       { error: "NOT_FOUND", message: "یافت نشد" },
       { status: 404 }

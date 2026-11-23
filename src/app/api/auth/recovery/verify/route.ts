@@ -1,3 +1,4 @@
+import { allowsBrowserMutation } from "../../../_lib/request-origin";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
@@ -37,6 +38,9 @@ const INVALID_RECOVERY = {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!allowsBrowserMutation(req)) {
+      return NextResponse.json({ error: "ORIGIN_FORBIDDEN", message: "origin درخواست مجاز نیست" }, { status: 403 });
+    }
     const body = await req.json().catch(() => ({}));
     const { phone, code, totp, next } = body as {
       phone?: string;

@@ -155,6 +155,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         { status: 403 }
       );
     }
+    // The admin role is the most privileged assignable role: an admin account
+    // must not be able to mint additional admins. Only a super_admin may
+    // grant it — the same rule the staff panel enforces through
+    // staff-provisioning (`canManageRole`).
+    if (body.role === "admin" && auth.ctx.user.role !== "super_admin") {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: "تنها مدیر ارشد مجاز به اعطای نقش مدیریت است" },
+        { status: 403 }
+      );
+    }
     patch.role = body.role as AssignableRole;
   }
 

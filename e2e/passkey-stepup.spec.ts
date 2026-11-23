@@ -1,15 +1,15 @@
 import { test, expect } from "@playwright/test";
-import { E2E_BASE_URL, TEST_USERS, loginViaDevLogin, loginViaDevLoginFresh } from "./helpers/dev-login";
+import { E2E_BASE_URL, fixtureIdentity, loginViaFixtureFresh } from "./helpers/isolated-auth";
 
 // Run browser crypto (not a mocked response body) against the local RP and a
 // software authenticator. Staff password login remains the primary entry.
-test("local Chromium passkey registration and step-up sign a real assertion", async ({ browserName, request, page, playwright }) => {
+test("local Chromium passkey registration and step-up sign a real assertion", async ({ browserName, page, playwright }) => {
   test.skip(browserName !== "chromium" || process.env.KARIXO_E2E_ISOLATED !== "1" || new URL(E2E_BASE_URL).hostname !== "localhost", "requires Chromium CDP and the local RP");
-  const admin = await loginViaDevLogin(request, TEST_USERS.admin.phone);
-  const client = await loginViaDevLoginFresh(playwright, TEST_USERS.client.phone);
+  const admin = await loginViaFixtureFresh(playwright, "admin");
+  const client = await loginViaFixtureFresh(playwright, "client");
   expect((await client.post("/api/auth/webauthn/register/options")).status()).toBe(403);
   await page.context().addCookies((await admin.storageState()).cookies);
-  await page.addInitScript(({ id, role }) => localStorage.setItem("karixo_user", JSON.stringify({ id, role })), TEST_USERS.admin);
+  await page.addInitScript(({ id, role }) => localStorage.setItem("karixo_user", JSON.stringify({ id, role })), fixtureIdentity("admin"));
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error") pageErrors.push(message.text()); });

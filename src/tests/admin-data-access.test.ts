@@ -12,6 +12,8 @@ const checks: Array<[string, boolean]> = [
   ["user-list query does not select every users-table field", !listRoute.includes("user: users") && !listRoute.includes(".select().from(users)")],
   ["user-detail query selects an explicit allowlist of user columns", detailRoute.includes("user: {\n        id: users.id,") && !detailRoute.includes("user: users")],
   ["mutation precondition query selects only fields needed for safe update/audit", detailRoute.includes(".select({ id: users.id, role: users.role, isActive: users.isActive, isVerified: users.isVerified, suspendedAt: users.suspendedAt })")],
+  ["admin role is never granted by a non-super_admin actor", (detailRoute.match(/body\.role === "admin" && auth\.ctx\.user\.role !== "super_admin"/g) || []).length === 1],
+  ["admin grant check runs before the role mutation is applied", detailRoute.indexOf('body.role === "admin"') > detailRoute.indexOf("ASSIGNABLE_ROLES") && detailRoute.indexOf('body.role === "admin"') < detailRoute.indexOf("patch.role = body.role")],
 ];
 for (const [label, passed] of checks) {
   console.log(`${passed ? "✅" : "❌"} ${label}`);
