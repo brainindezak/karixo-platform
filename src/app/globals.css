@@ -375,7 +375,7 @@ select:not([multiple]) {
   }
 }
 
-/* ─── Hero aurora + mockup motion ─────────────────────────────────────────
+/* ─── Hero aurora + brand-glass motion ────────────────────────────────
  * GPU-friendly transform-only animations (opacity is layout-independent).
  * The global prefers-reduced-motion rule above collapses these to static. */
 @keyframes aurora-drift {
@@ -394,27 +394,32 @@ select:not([multiple]) {
 .aurora-orb-delayed { animation: aurora-drift-b 22s ease-in-out infinite; animation-delay: -6s; }
 .aurora-orb-slower { animation: aurora-drift-c 28s ease-in-out infinite; animation-delay: -12s; }
 
-@keyframes mockup-float-y {
+@keyframes logo-float-y {
   0%, 100% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(0, -10px, 0); }
+  50% { transform: translate3d(0, -12px, 0); }
 }
-@keyframes mockup-float-y-b {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(0, 8px, 0); }
+@keyframes logo-sheen-sweep {
+  0%, 58% { transform: translateX(0); }
+  82%, 100% { transform: translateX(260%); }
 }
-.mockup-main { animation: mockup-float-y 7s ease-in-out infinite; }
-.mockup-float-a { animation: mockup-float-y 6.2s ease-in-out -1.4s infinite; }
-.mockup-float-b { animation: mockup-float-y-b 6.8s ease-in-out -2.8s infinite; }
+.logo-glass { animation: logo-float-y 6.5s ease-in-out infinite; }
+.logo-sheen { animation: logo-sheen-sweep 7s ease-in-out infinite; }
+.logo-reflection { animation: logo-float-y 6.5s ease-in-out -0.0s infinite; opacity: 0.55; }
+.logo-reflection-img {
+  mask-image: linear-gradient(to bottom, black 0%, transparent 78%);
+  -webkit-mask-image: linear-gradient(to bottom, black 0%, transparent 78%);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .aurora-orb,
   .aurora-orb-delayed,
   .aurora-orb-slower,
-  .mockup-main,
-  .mockup-float-a,
-  .mockup-float-b {
+  .logo-glass,
+  .logo-sheen,
+  .logo-reflection {
     animation: none !important;
   }
+  .logo-reflection { opacity: 0.3; }
 }
 
 /* ─── Hero entrance (pure CSS, SSR-safe — never renders content hidden) ───── */

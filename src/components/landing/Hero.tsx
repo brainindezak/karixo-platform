@@ -10,8 +10,9 @@
 //     low-power/mobile devices.
 //   • Cinematic background: layered aurora orbs + fine grid + grain, animated
 //     with GPU-friendly transforms only.
-//   • A layered product mockup (glass cards) floating with subtle motion and
-//     pointer parallax — itself illustrative, explicitly labelled as sample.
+//   • The official brand mark (KarixoLogo) floating in a light frosted-glass
+//     panel with a sheen sweep + mirrored reflection, subtle float motion and
+//     pointer parallax — no fake product sample, no invented stats.
 //   • CSS-only entrance animations (opacity+translateY, pure CSS/HTML) —
 //     content is never hidden for SSR/crawlers waiting on React hydration.
 //   • Reduced motion: everything static, no particles, no parallax.
@@ -23,12 +24,10 @@ import {
   ArrowLeft,
   ShieldCheck,
   Users,
-  Sparkles,
-  BadgeCheck,
   ChevronDown,
-  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { KarixoLogo, KARIXO_LOGO_SRC } from "@/components/ui/KarixoLogo";
 
 // ── Grain texture (SVG feTurbulence, inline data URI — zero network cost) ──
 const GRAIN =
@@ -79,84 +78,54 @@ function AuroraBackdrop() {
   );
 }
 
-// ── Product mockup (illustrative — explicitly labelled) ─────────────────────
-function AvatarChip({ initial, tone }: { initial: string; tone: string }) {
+// ── Official brand mark inside a light frosted-glass panel ────────────────
+function BrandGlassLockup() {
   return (
-    <span
-      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/20 text-[11px] font-bold text-white shadow-lg ${tone}`}
-    >
-      {initial}
-    </span>
-  );
-}
-
-function MockupCards() {
-  return (
-    <div className="relative mx-auto w-full max-w-md select-none">
-      {/* Behind-stack depth */}
+    <figure className="relative mx-auto w-full max-w-[330px] select-none sm:max-w-[380px]">
+      {/* Glow halo behind the glass */}
       <div
         aria-hidden="true"
-        className="absolute -inset-3 -rotate-3 rounded-[2rem] border border-white/5 bg-white/[0.03]"
-      />
-      {/* Glow */}
-      <div
-        aria-hidden="true"
-        className="absolute -inset-14 -z-10 rounded-full bg-[radial-gradient(circle_at_center,rgba(37,99,235,0.34),transparent_68%)] blur-3xl"
+        className="pointer-events-none absolute -inset-14 -z-10 rounded-full bg-[radial-gradient(circle_at_50%_42%,rgba(37,99,235,0.38),transparent_66%)] blur-3xl"
       />
 
-      {/* Main glass card */}
-      <div className="mockup-main relative rounded-3xl border border-white/10 bg-gradient-to-br from-white/[0.10] to-white/[0.03] p-5 shadow-[0_40px_80px_-24px_rgba(0,0,0,0.75)] backdrop-blur-xl sm:p-6">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/15 px-3 py-1 text-[11px] font-bold text-accent-bright">
-            <span className="relative flex h-1.5 w-1.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent-bright opacity-80 motion-reduce:animate-none" />
-              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-accent-bright" />
-            </span>
-            درخواست جدید
-          </span>
-          <span className="text-[10px] font-medium text-zinc-500">نمونه</span>
-        </div>
+      {/* Frosted-glass panel */}
+      <div className="logo-glass relative overflow-hidden rounded-[2rem] border border-white/15 bg-gradient-to-br from-white/[0.16] via-white/[0.07] to-white/[0.02] shadow-[0_48px_100px_-32px_rgba(0,0,0,0.8)] backdrop-blur-2xl">
+        {/* Hairline top highlight */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-l from-transparent via-white/70 to-transparent"
+        />
+        {/* Glass sheen sweeping across periodically */}
+        <div
+          aria-hidden="true"
+          className="logo-sheen pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/[0.14] to-transparent"
+        />
 
-        <div className="mb-4 flex items-start gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500/30 to-sky-500/20 text-accent-bright ring-1 ring-blue-400/20">
-            <Sparkles size={20} />
-          </span>
-          <div>
-            <p className="text-base font-bold leading-snug text-white sm:text-lg">تعمیر پکیج منازل</p>
-            <p className="mt-1 text-xs text-zinc-400">شرق تهران • فاصله: ۲.۵ کیلومتر</p>
-          </div>
-        </div>
-
-        <div className="border-t border-white/[0.06] pt-4">
-          <div className="flex items-center gap-3">
-            <span className="flex" dir="rtl" aria-hidden="true">
-              <AvatarChip initial="ع" tone="bg-gradient-to-br from-blue-500 to-indigo-600 ring-2 ring-[#0a0a12]" />
-              <span className="ms-[-10px]"><AvatarChip initial="م" tone="bg-gradient-to-br from-sky-400 to-cyan-600 ring-2 ring-[#0a0a12]" /></span>
-              <span className="ms-[-10px]"><AvatarChip initial="ح" tone="bg-gradient-to-br from-violet-500 to-fuchsia-600 ring-2 ring-[#0a0a12]" /></span>
-            </span>
-            <span className="text-[11px] font-medium text-zinc-400">۳ کارشناس در حال بررسی</span>
-          </div>
+        <div className="relative px-7 py-10 sm:px-10 sm:py-12">
+          <KarixoLogo
+            size={172}
+            withWordmark
+            stacked
+            showTagline
+            priority
+            className="mx-auto"
+          />
         </div>
       </div>
 
-      {/* Floating verification chip — top left */}
-      <div className="mockup-float-a absolute -start-3 top-6 flex items-center gap-2 rounded-2xl border border-emerald-400/25 bg-emerald-950/80 px-3.5 py-2.5 shadow-xl backdrop-blur-md sm:-start-7">
-        <BadgeCheck size={18} className="text-emerald-400" />
-        <div className="leading-tight">
-          <p className="text-[10px] font-semibold text-emerald-300">احراز هویت‌شده</p>
-          <p className="text-[9px] text-emerald-500/80">پروفایل رسمی</p>
-        </div>
+      {/* Mirrored reflection, faded and blurred */}
+      <div aria-hidden="true" className="logo-reflection pointer-events-none relative mx-auto -mt-2 h-[52px] w-[208px] overflow-hidden sm:w-[228px]">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={KARIXO_LOGO_SRC}
+          alt=""
+          aria-hidden="true"
+          width={208}
+          height={52}
+          className="logo-reflection-img mx-auto h-[192px] w-[192px] -scale-y-100 opacity-[0.28] blur-[3px]"
+        />
       </div>
-
-      {/* Floating settlement chip — bottom right */}
-      <div className="mockup-float-b absolute -bottom-5 end-4 flex items-center gap-2.5 rounded-2xl border border-sky-400/25 bg-zinc-950/85 px-4 py-3 shadow-xl backdrop-blur-md sm:-bottom-7 sm:end-0">
-        <CheckCircle2 size={20} className="text-sky-400" />
-        <div className="leading-tight">
-          <p className="text-[10px] font-bold text-white">تسویه پس از تأیید کیفیت</p>
-          <p className="text-[9px] text-zinc-500">وضعیت مالی قابل پیگیری</p>
-        </div>
-      </div>
-    </div>
+    </figure>
   );
 }
 
@@ -165,7 +134,7 @@ export function Hero() {
   const visualRef = useRef<HTMLDivElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
 
-  // Pointer parallax on the product mockup — rAF-throttled and idle-stopped.
+  // Pointer parallax on the brand lockup — rAF-throttled and idle-stopped.
   // Only on fine pointers, never under reduced motion, fully cleaned up.
   useEffect(() => {
     if (reduce) return;
@@ -303,10 +272,9 @@ export function Hero() {
           {/* ── Visual column ─────────────────────────────────────────────── */}
           <div
             className="hero-visual relative flex items-center justify-center lg:justify-end"
-            aria-hidden="true"
           >
             <div ref={visualRef} className="w-full max-w-md will-change-transform">
-              <MockupCards />
+              <BrandGlassLockup />
             </div>
           </div>
         </div>

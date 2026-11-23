@@ -36,8 +36,9 @@ test.describe("Landing hero — premium aurora", () => {
     await expect(hero.getByText("فهرست متخصصان فعال")).toBeVisible();
     await expect(hero.getByText("احراز هویت‌شده")).toBeVisible();
 
-    // Illustrative product mockup is present and labelled as sample.
-    await expect(hero.getByText("نمونه")).toBeVisible();
+    // Official brand mark is present in the hero.
+    await expect(hero.getByText("کاریکسو", { exact: true })).toBeVisible();
+    await expect(hero.locator('img[src*="karixo-logo"]').first()).toBeVisible();
   });
 
   test("never creates a canvas or scroll-pinned track (any WebGL state)", async ({ page }) => {

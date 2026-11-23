@@ -64,6 +64,12 @@ check(
   /<Hero \/>/.test(home) && !/HeroIgloo|heroIgloo|HeroConstellation|FrameSequenceCanvas/.test(home)
 );
 check(
+  "the hero renders the official brand mark in a light glass panel, never a fake sample card",
+  /KarixoLogo/.test(heroSource) &&
+    /logo-glass/.test(heroSource) &&
+    !/mockup|AvatarChip|sample|نمونه/i.test(hero)
+);
+check(
   "Lenis runs RAF only while it is smoothing a scroll and has no permanent loop",
   /lenis\.on\("virtual-scroll",\s*scheduleFrame\)/.test(smoothScroll) &&
     /lenis\.isScrolling === "smooth"/.test(smoothScroll) &&

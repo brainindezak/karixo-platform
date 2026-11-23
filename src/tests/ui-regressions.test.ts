@@ -88,10 +88,18 @@ async function main() {
     (heroSource.match(/<(motion\.)?h1[\s>]/g) || []).length === 1 && /bg-clip-text/.test(heroCode)
   );
   check(
-    "Both CTAs point at live destinations and the illustration is labelled as sample",
+    "Both CTAs point at live destinations",
     /href="\/explore"/.test(heroSource) &&
-      /href="\/client\/create-request"/.test(heroSource) &&
-      />نمونه</.test(heroSource)
+      /href="\/client\/create-request"/.test(heroSource)
+  );
+  check(
+    "Official brand mark rendered in a glass panel — no fake sample card or invented stats",
+    /KarixoLogo/.test(heroSource) &&
+      /KARIXO_LOGO_SRC/.test(heroSource) &&
+      /logo-glass/.test(heroSource) &&
+      !/mockup/i.test(heroSource) &&
+      !/نمونه/.test(heroSource) &&
+      !/تعمیر پکیج|۳ کارشناس/.test(heroSource)
   );
   check(
     "Decorative layers are aria-hidden and pointer-events-none (no click-traps)",
