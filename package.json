@@ -39,7 +39,6 @@
     "@radix-ui/react-select": "^2.3.7",
     "@radix-ui/react-tabs": "^1.1.21",
     "@radix-ui/react-toast": "^1.2.23",
-    "@react-three/fiber": "^9.7.0",
     "@sentry/nextjs": "^11.11.0",
     "@simplewebauthn/browser": "^14.0.0",
     "@simplewebauthn/server": "^14.0.1",
@@ -64,7 +63,6 @@
     "react": "19.2.6",
     "react-dom": "19.2.6",
     "sharp": "^0.35.3",
-    "three": "^0.170.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -79,7 +77,6 @@
     "@types/pg": "8.18.0",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
-    "@types/three": "^0.170.0",
     "drizzle-kit": "^0.31.10",
     "embedded-postgres": "^18.4.0-beta.17",
     "esbuild": "0.25.12",

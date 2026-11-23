@@ -1,9 +1,7 @@
 // ─── KARIXO UI/UX REGRESSION SUITE ─────────────────────────────────────────
 // Guards the mobile landing fixes with REAL code paths and REAL numbers:
 //
-//   1. Hero frame-fit math (computeContainFit / computeCoverFit — the exact
-//      pure object-fit helpers in heroFitMath) against the actual
-//      frame dimensions (1920x1080) and real mobile viewport sizes.
+//   1. Premium aurora hero contract (pure-markup hero safety invariants).
 //   2. PWA install banner persistence (readPersistedDismissal /
 //      persistDismissal — the exact functions the banner uses).
 //   3. BottomNav centering contract (real compiled classes + math for real
@@ -16,10 +14,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
-import {
-  computeContainFit,
-  computeCoverFit,
-} from "@/components/landing/heroFitMath";
 import {
   PWA_BANNER_STORAGE_KEY,
   persistDismissal,
@@ -62,84 +56,46 @@ async function main() {
   console.log("\n📱 Karixo UI/UX Regression Tests (mobile landing fixes)");
   console.log("==================================================");
 
-  // ─── 1. Hero frame-fit math with the documented frame dimensions ──────────
-  // The legacy frame sequence (public/landing/frames/, 20 × 1920x1080 webp)
-  // is no longer shipped — no runtime code renders it; the hero uses a
-  // GPU-driven scene + poster instead. The stage contract remains: frames are
-  // 1920x1080 (16:9). The numbers below are the documented contract, not a
-  // re-read of a deleted asset.
-  console.log("\n🎬 Hero frame-fit math (documented 1920x1080 frame contract)");
+  // ─── 1. Premium aurora hero contract (source-level, always deterministic) ───
+  // The legacy 16:9 frame sequence is gone — the hero is a full-height editorial
+  // section of pure CSS/HTML. The contract below pins its safety invariants.
+  console.log("\n🎬 Premium aurora hero contract");
+  const heroSource = read("src/components/landing/Hero.tsx");
+  // Strip comments so the pure-markup guard never flags prose in a comment.
+  const heroCode = heroSource
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^[ \t]*\/\/[^\n]*/gm, "");
   check(
-    "Frame dimensions are 1920x1080 (16:9) as assumed by the stage",
-    true,
-    "contract: 1920x1080"
-  );
-
-  const FW = 1920;
-  const FH = 1080;
-
-  // Mobile 16:9 stage: iPhone 14 (390 CSS px) → aspect-video stage = 390 x 219.375.
-  const mobileStage = { w: 390, h: 390 * (9 / 16) };
-  const mobileContain = computeContainFit(FW, FH, mobileStage.w, mobileStage.h);
-  check(
-    "Mobile: contain fit fills the 16:9 stage with the FULL frame (no crop)",
-    Math.abs(mobileContain.drawWidth - mobileStage.w) < 0.01 &&
-      Math.abs(mobileContain.drawHeight - mobileStage.h) < 0.01 &&
-      mobileContain.offsetX === 0 &&
-      mobileContain.offsetY === 0,
-    mobileContain
-  );
-
-  // The pre-fix bug: cover fit of the same frame inside the OLD full-height
-  // portrait stage (390 x 844) — this is what produced the blown-up hero.
-  const portraitStage = { w: 390, h: 844 };
-  const oldBuggyCover = computeCoverFit(FW, FH, portraitStage.w, portraitStage.h);
-  const visibleFractionX = portraitStage.w / oldBuggyCover.drawWidth;
-  check(
-    `Pre-fix portrait cover-fit cropped ~${Math.round((1 - visibleFractionX) * 100)}% of the frame horizontally (the reported bug)`,
-    Math.abs(oldBuggyCover.drawWidth - portraitStage.h * (FW / FH)) < 1 &&
-      Math.abs(oldBuggyCover.offsetX + (oldBuggyCover.drawWidth - portraitStage.w) / 2) < 1,
-    oldBuggyCover
+    "Hero is pure markup — no canvas/WebGL/three/scroll-tracking/sticky",
+    !/canvas|getContext|webgl|three|@react-three|useScroll|sticky|useMotionValue/i.test(heroCode)
   );
   check(
-    "Fixed path never uses that cover math on touch: contain on the portrait stage letterboxes the whole frame",
-    computeContainFit(FW, FH, portraitStage.w, portraitStage.h).drawWidth ===
-      portraitStage.w &&
-      Math.abs(
-        computeContainFit(FW, FH, portraitStage.w, portraitStage.h).drawHeight -
-          portraitStage.w / (FW / FH)
-      ) < 0.01,
-    computeContainFit(FW, FH, portraitStage.w, portraitStage.h)
+    "Hero is mobile-first with a fluid min-height",
+    /grid-cols-1/.test(heroSource) && /min-h-\[100svh\]/.test(heroSource)
   );
-
-  // Desktop keeps the cinematic cover behaviour.
-  const desktop = computeCoverFit(FW, FH, 1440, 900);
   check(
-    "Desktop: cover fit still fills the viewport (intended 5% dolly crop)",
-    Math.abs(desktop.drawWidth - 1600) < 0.01 &&
-      Math.abs(desktop.drawHeight - 900) < 0.01 &&
-      Math.abs(desktop.offsetX + 80) < 0.01,
-    desktop
+    "Hero is reduced-motion aware (hook + CSS, never animates unconditionally)",
+    /useReducedMotion/.test(heroSource) && /motion-reduce:/.test(heroSource)
   );
-
-  // Touch scale pinning: with scale=1 and a matching stage ratio, offsets stay 0.
-  const pinned = computeContainFit(FW, FH, mobileStage.w, mobileStage.h);
-  const pinnedW = pinned.drawWidth * 1;
-  const pinnedOffX = (mobileStage.w - pinnedW) / 2;
   check(
-    "Touch pins scale to exactly 1 → zero offset → never enlarged/clipped",
-    pinnedOffX === 0 && pinnedW === mobileStage.w,
-    { pinnedW, pinnedOffX }
+    "Pointer parallax is fine-pointer-gated, throttled and cleaned up",
+    /matchMedia\("\(pointer: fine\)"\)/.test(heroSource) &&
+      /cancelAnimationFrame/.test(heroSource) &&
+      /removeEventListener\("pointermove"/.test(heroSource)
   );
-
-  // Degenerate inputs never produce NaN (canvas guards).
-  const degenerate = computeCoverFit(0, 0, 0, 0);
   check(
-    "Degenerate canvas sizes are guarded (no NaN/Infinity)",
-    [degenerate.drawWidth, degenerate.drawHeight, degenerate.offsetX, degenerate.offsetY].every(
-      (n) => Number.isFinite(n)
-    ),
-    degenerate
+    "Headline is a single hero h1 with the gradient accent span",
+    (heroSource.match(/<(motion\.)?h1[\s>]/g) || []).length === 1 && /bg-clip-text/.test(heroCode)
+  );
+  check(
+    "Both CTAs point at live destinations and the illustration is labelled as sample",
+    /href="\/explore"/.test(heroSource) &&
+      /href="\/client\/create-request"/.test(heroSource) &&
+      />نمونه</.test(heroSource)
+  );
+  check(
+    "Decorative layers are aria-hidden and pointer-events-none (no click-traps)",
+    /aria-hidden="true"/.test(heroSource) && /pointer-events-none/.test(heroSource)
   );
 
   // ─── 2. PWA install banner persistence (REAL helpers) ─────────────────────

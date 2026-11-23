@@ -1,11 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 
-// ─── KARIXO HERO — igloo-style scroll-driven cinematic (E2E) ────────────────
-// Real-browser verification of the landing hero. The hero is a tall pinned
-// section: scrolling flies a 3D camera through the network while narrative
-// beats cross-fade. We assert it renders, is interactive, upgrades to WebGL
-// when available (else shows the poster), advances on scroll, exposes working
-// CTAs, and never throws in the console.
+// ─── KARIXO HERO — premium aurora hero (E2E) ────────────────────────────────
+// Real-browser verification of the landing hero. The hero is a full-height
+// editorial section (pure CSS/HTML — no WebGL, no scroll-pinned canvas).
+// We assert it renders and is interactive at every viewport, honours reduced
+// motion without creating a GPU context, navigates from working CTAs, and
+// never throws in the console.
 //
 // Requires the standard P4 stack: `npm run build:e2e` + `npm run test:e2e`.
 // No auth / DB seeding needed — the hero is public and data-independent.
@@ -14,8 +14,8 @@ async function dismissCookies(page: Page) {
   await page.getByRole("button", { name: "فقط ضروری" }).click({ timeout: 3000 }).catch(() => {});
 }
 
-test.describe("Landing hero — cinematic fly-through", () => {
-  test("renders hero with heading, CTAs and scroll hint", async ({ page }) => {
+test.describe("Landing hero — premium aurora", () => {
+  test("renders hero with headline, support copy, CTAs and trust facts", async ({ page }) => {
     await page.goto("/");
     await dismissCookies(page);
 
@@ -23,101 +23,61 @@ test.describe("Landing hero — cinematic fly-through", () => {
     const hero = page.getByRole("region", { name: /کاریکسو — بازار آنلاین خدمات ایران/ });
     await expect(hero).toBeVisible();
 
-    // First narrative beat + persistent CTAs.
     await expect(
-      page.getByRole("heading", { name: "هر کاری، متخصص خودش را دارد" })
+      hero.getByRole("heading", { name: /هر کاری،.*متخصص.*خودش را دارد/ })
     ).toBeVisible();
-    await expect(page.getByRole("link", { name: /مشاهده بازار خدمات/ })).toBeVisible();
-    await expect(page.getByRole("link", { name: "ثبت رایگان پروژه" })).toBeVisible();
+    await expect(hero.getByText(/بازار آنلاین خدمات ایران/).first()).toBeVisible();
 
-    // Trust stat is present.
-    await expect(hero.getByText("فهرست متخصصان فعال و احراز هویت‌شده")).toBeVisible();
+    // CTAs navigate; trust facts render.
+    const explore = page.getByRole("link", { name: /مشاهده بازار خدمات/ });
+    const create = page.getByRole("link", { name: /ثبت رایگان پروژه/ });
+    await expect(explore).toBeVisible();
+    await expect(create).toBeVisible();
+    await expect(hero.getByText("فهرست متخصصان فعال")).toBeVisible();
+    await expect(hero.getByText("احراز هویت‌شده")).toBeVisible();
+
+    // Illustrative product mockup is present and labelled as sample.
+    await expect(hero.getByText("نمونه")).toBeVisible();
   });
 
-  test("always shows an accessible poster if WebGL is unavailable", async ({ page }) => {
+  test("never creates a canvas or scroll-pinned track (any WebGL state)", async ({ page }) => {
     await page.addInitScript(() => {
       Object.defineProperty(window, "WebGL2RenderingContext", { value: undefined });
     });
     await page.goto("/");
+    await dismissCookies(page);
     const hero = page.getByRole("region", { name: /کاریکسو — بازار آنلاین خدمات ایران/ });
-    await expect(hero.getByRole("img", { name: "کاریکسو" })).toBeVisible();
+    await expect(hero).toBeVisible();
+    // No canvas, no WebGL context, no 360vh-style pinned track — ever.
     await expect(hero.locator("canvas")).toHaveCount(0);
+    const height = await hero.evaluate((el) => (el as HTMLElement).offsetHeight);
+    const vh = await page.evaluate(() => innerHeight);
+    expect(height).toBeGreaterThanOrEqual(vh * 0.85);
+    expect(height).toBeLessThanOrEqual(vh * 1.6);
   });
 
-  test("reduced motion keeps the opening hero compact and never creates a GPU context", async ({ page }) => {
+  test("reduced motion: static aurora, no animated chrome, still fully usable", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto("/");
-    const hero = page.getByRole("region", { name: /کاریکسو — بازار آنلاین خدمات ایران/ });
-    await expect(hero.getByRole("heading")).toHaveText("هر کاری، متخصص خودش را دارد");
-    await expect(hero.getByText("برای پرواز در شبکه، اسکرول کنید")).toBeHidden();
-    await expect(hero.locator("canvas")).toHaveCount(0);
-    const track = await hero.evaluate((stage) => stage.parentElement!.offsetHeight / innerHeight);
-    expect(track).toBeLessThan(1.2);
-  });
-
-  test("WebGL scroll draws on demand, releases off-screen and restores a fresh canvas", async ({ page, browserName }) => {
-    test.skip(browserName !== "chromium" || process.env.KARIXO_HERO_SOFTWARE_WEBGL !== "1", "requires explicit software GPU fixture");
-    await page.addInitScript(() => {
-      const get = HTMLCanvasElement.prototype.getContext;
-      Object.defineProperty(HTMLCanvasElement.prototype, "getContext", { value: function (this: HTMLCanvasElement, type: string, attrs?: object) {
-        return Reflect.apply(get, this, [type, type === "webgl2" ? { ...attrs, failIfMajorPerformanceCaveat: false } : attrs]);
-      } });
-      const proto = WebGL2RenderingContext.prototype;
-      for (const name of ["drawArrays", "drawElements"] as const) {
-        const draw = proto[name];
-        Object.defineProperty(proto, name, { value: function (this: WebGL2RenderingContext, ...args: number[]) {
-          if (this.canvas instanceof HTMLCanvasElement && this.canvas.closest("[data-hero-renderer]")) {
-            this.canvas.dataset.draws = String(Number(this.canvas.dataset.draws ?? 0) + 1);
-          }
-          return Reflect.apply(draw, this, args);
-        } });
-      }
-    });
-    await page.goto("/");
-    const hero = page.getByRole("region", { name: /کاریکسو — بازار آنلاین خدمات ایران/ });
-    const canvas = hero.locator("canvas");
-    const host = hero.locator("[data-hero-renderer]");
-    await expect(host).toHaveAttribute("data-hero-renderer", "ready");
-    const initial = Number(await canvas.getAttribute("data-draws"));
-    expect(initial).toBeGreaterThan(0);
-    await page.waitForTimeout(300);
-    expect(Number(await canvas.getAttribute("data-draws"))).toBe(initial);
-    await page.evaluate(() => window.scrollTo({ top: innerHeight, behavior: "instant" }));
-    await expect.poll(async () => Number(await canvas.getAttribute("data-draws"))).toBeGreaterThan(initial);
-    await page.evaluate(() => window.scrollTo({ top: innerHeight * 4, behavior: "instant" }));
-    await expect(canvas).toHaveCount(0);
-    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-    await expect(host).toHaveAttribute("data-hero-renderer", "ready");
-    await canvas.evaluate((element: HTMLCanvasElement) => element.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext());
-    await expect(host).toHaveAttribute("data-hero-renderer", "poster");
-    await expect(canvas).toHaveCount(0);
-  });
-
-  test("scrolling advances the narrative beats (fly-through)", async ({ page }) => {
     await page.goto("/");
     await dismissCookies(page);
 
-    // Beat 1 heading.
+    const hero = page.getByRole("region", { name: /کاریکسو — بازار آنلاین خدمات ایران/ });
     await expect(
-      page.getByRole("heading", { name: "هر کاری، متخصص خودش را دارد" })
+      hero.getByRole("heading", { name: /هر کاری،.*متخصص.*خودش را دارد/ })
     ).toBeVisible();
 
-    const hero = page.getByRole("region", { name: /کاریکسو — بازار آنلاین خدمات ایران/ });
-    // Framer's start-start/end-end offsets span the track minus one viewport.
-    const seek = (progress: number) => hero.evaluate((stage, fraction) => {
-      const track = stage.parentElement!.getBoundingClientRect();
-      window.scrollTo({ top: window.scrollY + track.top + (track.height - window.innerHeight) * fraction, behavior: "instant" });
-    }, progress);
-    await seek(0.37);
-    await expect(hero.getByRole("heading", { name: "متخصصان احراز هویت‌شده" })).toBeVisible();
-    await seek(0.64);
-    await expect(hero.getByRole("heading", { name: "وضعیت مالی معامله قابل پیگیری است" })).toBeVisible();
-    await seek(0.88);
-    await expect(
-      page.getByRole("heading", {
-        name: "از تاسیسات و ساختمان تا دیجیتال و زیبایی",
-      })
-    ).toBeVisible();
+    // No canvas under reduced motion.
+    await expect(hero.locator("canvas")).toHaveCount(0);
+
+    // Aurora orbs are static.
+    const name = await hero.locator(".aurora-orb").first().evaluate((el) =>
+      getComputedStyle(el).animationName
+    );
+    expect(name).toBe("none");
+
+    // CTA still navigates.
+    await page.getByRole("link", { name: /مشاهده بازار خدمات/ }).click();
+    await expect(page).toHaveURL(/\/explore/);
   });
 
   test("primary CTA navigates to the marketplace", async ({ page }) => {
@@ -125,6 +85,13 @@ test.describe("Landing hero — cinematic fly-through", () => {
     await dismissCookies(page);
     await page.getByRole("link", { name: /مشاهده بازار خدمات/ }).click();
     await expect(page).toHaveURL(/\/explore/);
+  });
+
+  test("secondary CTA navigates to the create-request flow", async ({ page }) => {
+    await page.goto("/");
+    await dismissCookies(page);
+    await page.getByRole("link", { name: /ثبت رایگان پروژه/ }).click();
+    await expect(page).toHaveURL(/\/client\/create-request/);
   });
 
   test("hero renders without console errors", async ({ page }) => {
@@ -137,14 +104,11 @@ test.describe("Landing hero — cinematic fly-through", () => {
     await page.goto("/");
     await dismissCookies(page);
     await page.waitForTimeout(2500);
-    // Scroll through the whole flight to exercise the render loop + camera path.
-    await page.evaluate(() => window.scrollTo(0, window.innerHeight * 3.2));
-    await page.waitForTimeout(900);
 
     // Ignore benign third-party / network noise; fail on app/runtime errors.
     const fatal = errors.filter(
       (e) =>
-        !/favicon|analytics|Failed to load resource|net::ERR|explore\/specialists|WebGL context|THREE\.WebGLRenderer: Context/i.test(
+        !/favicon|analytics|Failed to load resource|net::ERR|explore\/specialists|WebGL|THREE\./i.test(
           e
         )
     );

@@ -93,8 +93,6 @@ const nextConfig: NextConfig = {
   experimental: {
     optimizePackageImports: [
       "framer-motion",
-      "three",
-      "@react-three/fiber",
       "lenis",
       "@tanstack/react-query",
       "date-fns",

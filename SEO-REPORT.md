@@ -153,7 +153,7 @@ These are deliberate or out-of-scope — flagged so they aren't lost.
 5. **Internal-link `href` audit beyond "no nofollow".** The deep `BreadcrumbList` / `ItemList` / `BookableServiceList` JSON-LD blocks now provide the canonical internal-link map for crawlers, so a static text audit was not run — the structured data supersedes it.
 6. **Local SEO for `service×city` is already maximal within Google's schema guidelines:** the page emits `Service` + `areaServed: { @type: City, name, containedInPlace: { @type: AdministrativeArea, name } }`. A `LocalBusiness` wrapper was not added because `Service` + city-level `areaServed` is what Google actually surfaces in the local pack and is what the content describes.
 7. **`/compare` is `noindex, follow`.** Correct: the page is a utility with no stable, indexable content (the comparison is user-driven).
-8. **`<h1>` count on the home page** is delegated to the `HeroConstellation` client component, which renders one visible `<h1>` per breakpoint via the standard React tree. The HTML crawler sees the first variant; this was not changed in this report to keep the work focused on indexing-quality changes.
+8. **`<h1>` count on the home page** is a single visible `<h1>` rendered by the `Hero` component (pure CSS/HTML, no canvas). The headline is CSS-animated from the CSS `from` state, but the headline text itself is fully present in the SSR HTML, so crawlers never see an empty `<h1>`.
 
 ---
 

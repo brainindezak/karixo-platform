@@ -2,7 +2,7 @@ import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { SmoothScrollProvider } from "@/components/landing/SmoothScrollProvider";
 import { InteractiveCursor } from "@/components/landing/InteractiveCursor";
-import { HeroIgloo } from "@/components/landing/HeroIgloo";
+import { Hero } from "@/components/landing/Hero";
 import { LandoMarquee } from "@/components/landing/LandoMarquee";
 import { InteractiveBentoShowcase, type FeaturedLandingCategory } from "@/components/landing/InteractiveBentoShowcase";
 import { InstantPriceEstimator } from "@/components/landing/InstantPriceEstimator";
@@ -27,8 +27,8 @@ export default function HomeClient({ featuredCategories }: { featuredCategories:
         {/* Top Navigation */}
         <Navbar />
 
-        {/* 1. igloo.inc-style scroll-driven cinematic 3D fly-through hero */}
-        <HeroIgloo />
+        {/* 1. Premium aurora hero — pure CSS/HTML, no scroll-pinned 3D canvas */}
+        <Hero />
 
         {/* 2. Infinite Ticker Marquee */}
         <LandoMarquee />
