@@ -20,18 +20,32 @@ export function isManagedS3Key(key: string) { return isPrivateS3Key(key) && key.
 export function isS3WriteProvider(value: string | undefined) { return value === 's3' || value === 'arvan'; }
 
 function config(env: Env, name: ArvanUsage, prefix: "ARVAN_S3" | "KARIXO_S3") {
-  const endpoint = new URL(env[`${prefix}_ENDPOINT`] ?? "");
-  const bucket = env[`${prefix}_${name}_BUCKET`];
-  const accessKeyId = env[`${prefix}_${name}_ACCESS_KEY`];
-  const secretAccessKey = env[`${prefix}_${name}_SECRET_KEY`];
-  const region = env[`${prefix}_REGION`];
-  // Host must be an explicitly enrolled provider origin, never from a request.
-  if (endpoint.protocol !== "https:" || endpoint.pathname !== "/" || endpoint.search || endpoint.hash || endpoint.username || endpoint.password ||
-      endpoint.port || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(endpoint.hostname) || !/[a-z]/i.test(endpoint.hostname.split(".").at(-1) ?? "") ||
-      endpoint.hostname.endsWith(".localhost") || (env.NEXT_PUBLIC_SITE_URL && endpoint.origin === new URL(env.NEXT_PUBLIC_SITE_URL).origin) ||
-      !bucket || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket) || !accessKeyId || !secretAccessKey || !region || !/^[a-z0-9-]{1,40}$/.test(region)) return null;
-  if (Object.values(usage).some((other) => other !== name && env[`${prefix}_${other}_BUCKET`] === bucket)) return null;
-  return { root: `${endpoint.origin}/${bucket}`, client: new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region, retries: 0 }) };
+  const endpoint = new URL(env[\`\${prefix}_ENDPOINT\`] ?? "");
+  const bucket = env[\`\${prefix}_\${name}_BUCKET\`];
+  const accessKeyId = env[\`\${prefix}_\${name}_ACCESS_KEY\`];
+  const secretAccessKey = env[\`\${prefix}_\${name}_SECRET_KEY\`];
+  const region = env[\`\${prefix}_REGION\`];
+  const hostname = endpoint.hostname.toLowerCase();
+  const validHostname = /^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$/i.test(hostname) &&
+    /[a-z]/i.test(hostname.split(".").at(-1) ?? "") && !hostname.endsWith(".localhost");
+  // The only plaintext exception is the private Gerdoo MinIO service DNS.
+  // Never allow arbitrary HTTP endpoints or expose this origin in browser URLs.
+  const privateGerdooMinio = prefix === "KARIXO_S3" &&
+    env.KARIXO_GERDOO === "true" && env.STORAGE_PROVIDER === "s3" &&
+    endpoint.protocol === "http:" && endpoint.port === "9000" &&
+    hostname.endsWith(".svc.cluster.local") && hostname.split(".").length >= 5;
+  const publicHttpsEndpoint = endpoint.protocol === "https:" && endpoint.port === "";
+  if (!(publicHttpsEndpoint || privateGerdooMinio) || endpoint.pathname !== "/" || endpoint.search || endpoint.hash ||
+      endpoint.username || endpoint.password || !validHostname ||
+      (env.NEXT_PUBLIC_SITE_URL && endpoint.origin === new URL(env.NEXT_PUBLIC_SITE_URL).origin) ||
+      !bucket || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket) || !accessKeyId || !secretAccessKey ||
+      !region || !/^[a-z0-9-]{1,40}$/.test(region)) return null;
+  if (Object.values(usage).some((other) => other !== name && env[\`\${prefix}_\${other}_BUCKET\`] === bucket)) return null;
+  return {
+    root: \`\${endpoint.origin}/\${bucket}\`,
+    privateEndpoint: privateGerdooMinio,
+    client: new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region, retries: 0 }),
+  };
 }
 
 export class ArvanS3Provider implements StorageProvider {
@@ -63,10 +77,55 @@ export class ArvanS3Provider implements StorageProvider {
     } catch { return { ...out, success: false, errorCode: "provider_timeout" }; }
   }
 
+  /**
+   * Read a registered object through the server so a private Gerdoo MinIO
+   * service URL and SigV4 query are never sent to a browser.
+   */
+  async getObject(key: string, bucket: string | undefined, expectedBytes: number): Promise<Uint8Array | null> {
+    const name = purpose(key, bucket);
+    const connection = name ? this.connection(name) : null;
+    if (!this.owns(key) || !connection || !Number.isSafeInteger(expectedBytes) ||
+        expectedBytes < 12 || expectedBytes > 10 * 1024 * 1024) return null;
+    const signal = AbortSignal.timeout(12_000);
+    try {
+      const response = await connection.client.fetch(\`\${connection.root}/\${key}\`, {
+        method: "GET", signal, redirect: "error", cache: "no-store",
+      });
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        return null;
+      }
+      const declaredLength = response.headers.get("content-length");
+      if (declaredLength !== null && (!/^\\d+$/.test(declaredLength) || Number(declaredLength) !== expectedBytes)) {
+        await response.body.cancel();
+        return null;
+      }
+      const out = new Uint8Array(expectedBytes);
+      const reader = response.body.getReader();
+      let position = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return position === expectedBytes ? out : null;
+          if (position + value.byteLength > expectedBytes) {
+            await reader.cancel();
+            return null;
+          }
+          out.set(value, position);
+          position += value.byteLength;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    } catch {
+      return null;
+    }
+  }
+
   async getSignedUrl(key: string, ttl = 60, bucket?: string): Promise<string | null> {
     const name = purpose(key, bucket);
     const connection = name ? this.connection(name) : null;
-    if (!this.owns(key) || !connection || !Number.isSafeInteger(ttl) || ttl < 1 || ttl > 60) return null;
+    if (!this.owns(key) || !connection || connection.privateEndpoint || !Number.isSafeInteger(ttl) || ttl < 1 || ttl > 60) return null;
     try {
       return (await connection.client.sign(`${connection.root}/${key}?X-Amz-Expires=${ttl}`, { method: "GET", aws: { signQuery: true } })).url;
     } catch { return null; }
@@ -80,7 +139,8 @@ export class ArvanS3Provider implements StorageProvider {
 
   async signStagedUpload(key: string, bucket: string, type: string, size: number, digest: string) {
     const staging = this.staging(key, bucket);
-    if (!staging || types[pattern.exec(key)?.[2] ?? ""] !== type ||
+    // Direct browser upload cannot reach a private cluster-only endpoint.
+    if (!staging || staging.privateEndpoint || types[pattern.exec(key)?.[2] ?? ""] !== type ||
         !Number.isSafeInteger(size) || size < 12 || size > (type === 'application/pdf' ? 10 : 5) * 1024 * 1024 || !/^[a-f0-9]{64}$/.test(digest)) return null;
     const headers = { 'Content-Type': type, 'Content-Length': String(size), 'If-None-Match': '*', 'x-amz-content-sha256': digest };
     const signed = await staging.client.sign(`${staging.url}?X-Amz-Expires=60`, { method: 'PUT', headers, aws: { signQuery: true, allHeaders: true } });
