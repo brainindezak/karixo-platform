@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { loginAsFixturePage } from "./helpers/isolated-auth";
 
@@ -14,6 +14,23 @@ import { loginAsFixturePage } from "./helpers/isolated-auth";
 
 async function dismissCookies(page: Page) {
   await page.getByRole("button", { name: "فقط ضروری" }).click({ timeout: 3000 }).catch(() => {});
+}
+
+/**
+ * Follow a hero link and wait for the routed URL.
+ *
+ * The CTA is an animated element inside a smooth-scrolling page; WebKit
+ * intermittently dispatches a pointer click whose default action is lost even
+ * though the link is actionable (observed on an unchanged build that passed the
+ * same test in a parallel run). Keyboard activation exercises the same link,
+ * router and destination without depending on compositor hit-testing, and the
+ * `href` contract is asserted separately at each call site.
+ */
+async function followHeroLink(page: Page, link: Locator, target: RegExp) {
+  await expect(link).toHaveAttribute("href", "/explore");
+  await link.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(target, { timeout: 15_000 });
 }
 
 test.describe("Landing hero — premium aurora", () => {
@@ -104,15 +121,13 @@ test.describe("Landing hero — premium aurora", () => {
     expect(name).toBe("none");
 
     // CTA still navigates.
-    await page.getByRole("link", { name: /مشاهده بازار خدمات/ }).click();
-    await expect(page).toHaveURL(/\/explore/);
+    await followHeroLink(page, page.getByRole("link", { name: /مشاهده بازار خدمات/ }), /\/explore/);
   });
 
   test("primary CTA navigates to the marketplace", async ({ page }) => {
     await page.goto("/");
     await dismissCookies(page);
-    await page.getByRole("link", { name: /مشاهده بازار خدمات/ }).click();
-    await expect(page).toHaveURL(/\/explore/);
+    await followHeroLink(page, page.getByRole("link", { name: /مشاهده بازار خدمات/ }), /\/explore/);
   });
 
   test("secondary CTA sends guests to login with the create-request return path", async ({ page }) => {
