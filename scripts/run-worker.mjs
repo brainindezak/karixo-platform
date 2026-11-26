@@ -9,8 +9,13 @@ const controller = new AbortController();
 for (const signal of ['SIGINT','SIGTERM']) process.on(signal, () => controller.abort());
 const log = (event, other = {}) => console.log(JSON.stringify({ component: 'worker', event, ...other }));
 async function run() {
-  const sha = process.env.KARIXO_RELEASE_SHA;
-  if (!process.argv[2] && process.env.KARIXO_GERDOO === 'true' && sha !== await readFile('/app/image-release-sha', 'utf8')) throw new Error('WORKER_IMAGE_MISMATCH');
+  const injectedSha = process.env.KARIXO_RELEASE_SHA?.trim();
+  const imageSha = process.env.KARIXO_GERDOO === 'true'
+    ? (await readFile('/app/image-release-sha', 'utf8')).trim()
+    : null;
+  if (imageSha && injectedSha && injectedSha !== imageSha) throw new Error('WORKER_IMAGE_MISMATCH');
+  const sha = injectedSha || imageSha;
+  if (sha) process.env.KARIXO_RELEASE_SHA = sha;
   const target = parseManagedTargetId(process.env.KARIXO_MANAGED_TARGET_ID);
   if (process.env.KARIXO_GERDOO === 'true' && (process.env.DATABASE_SSL !== 'verify-full' || process.env.MIGRATION_DATABASE_URL)) throw new Error('INVALID_WORKER_CONFIG');
   const config = managedPgConfig(process.env.DATABASE_URL ?? '');
