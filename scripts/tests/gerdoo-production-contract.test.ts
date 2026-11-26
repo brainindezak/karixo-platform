@@ -48,6 +48,43 @@ test('staging PUT signs checksum, size and non-overwrite under quarantine, not p
   assert.equal(await adapter.getSignedUrl(`quarantine/v1/${key}`, 60, 'documents'), null);
 });
 
+test('Gerdoo private MinIO accepts only the private service DNS and never signs browser URLs', async (t) => {
+  const endpoint = 'http://minio-8dd164.project.svc.cluster.local:9000';
+  const env = {
+    KARIXO_GERDOO: 'true', STORAGE_PROVIDER: 's3',
+    KARIXO_S3_ENDPOINT: endpoint, KARIXO_S3_REGION: 'us-east-1',
+    KARIXO_S3_CHAT_BUCKET: 'karixo-chat',
+    KARIXO_S3_CHAT_ACCESS_KEY: 'fixture-access',
+    KARIXO_S3_CHAT_SECRET_KEY: 'fixture-secret',
+  };
+  const adapter = new ArvanS3Provider(env, 's3');
+  assert.equal(await adapter.getSignedUrl(key, 60, 'documents'), null,
+    'private cluster URLs must never be returned as signed browser URLs');
+  assert.equal(await adapter.signStagedUpload(key, 'documents', 'application/pdf', 123, 'b'.repeat(64)), null,
+    'browser direct uploads cannot reach a private cluster-only MinIO endpoint');
+
+  let requested = '';
+  const objectBytes = Buffer.from('%PDF-1.7\nfixture-data\n%%EOF\n');
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    requested = String(url);
+    return new Response(objectBytes, { status: 200, headers: { 'content-length': String(objectBytes.byteLength) } });
+  });
+  const read = await adapter.getObject(key.replace('/arvan/', '/s3/'), 'documents', objectBytes.byteLength);
+  assert.deepEqual(Buffer.from(read ?? []), objectBytes);
+  assert.equal(requested, \`\${endpoint}/karixo-chat/\${key.replace('/arvan/', '/s3/')}\`);
+
+  for (const invalid of [
+    { ...env, KARIXO_S3_ENDPOINT: 'http://storage.example.invalid:9000' },
+    { ...env, KARIXO_S3_ENDPOINT: 'http://minio.project.svc.cluster.local:9001' },
+    { ...env, KARIXO_GERDOO: 'false' },
+    { ...env, KARIXO_S3_ENDPOINT: 'http://minio.project.svc.cluster.local:9000/path' },
+  ]) {
+    const rejected = new ArvanS3Provider(invalid, 's3');
+    assert.equal(await rejected.getObject(key.replace('/arvan/', '/s3/'), 'documents', objectBytes.byteLength), null);
+    assert.equal(await rejected.getSignedUrl(key.replace('/arvan/', '/s3/'), 60, 'documents'), null);
+  }
+});
+
 test('Sentry allowlist strips arbitrary text, secrets and request metadata', () => {
   const secret = 'OTP-123456-chat-1234567890-IR000000000000000000000000';
   const event = { release: 'a'.repeat(40), environment: 'staging', exception: { values: [{ type: 'TypeError', value: secret, stacktrace: { frames: [{filename: `https://private.invalid/${secret}`, lineno: 4, vars: { token: secret }}] } }] }, request: { url: `https://karixo.invalid/files?signature=${secret}`, headers: { Authorization: secret } }, extra: { secret }, contexts: { trace: { trace_id: 'a'.repeat(32), span_id: 'b'.repeat(16) } } };
