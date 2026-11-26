@@ -91,6 +91,16 @@ class StorageService {
     }
   }
 
+  async getObject(key: string, bucket: string | undefined, expectedBytes: number): Promise<Uint8Array | null> {
+    if (!isManagedS3Key(key)) return null;
+    const provider = this.s3 ??= new ArvanS3Provider(process.env, "s3");
+    try {
+      return await this.withTimeout(() => provider.getObject(key, bucket, expectedBytes));
+    } catch {
+      return null;
+    }
+  }
+
   async getSignedUrl(key: string, expiresInSeconds?: number, bucket?: string): Promise<string | null> {
     const provider = this.getProvider(key, true);
     if (!provider.getSignedUrl) return null;
