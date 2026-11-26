@@ -169,6 +169,13 @@ jobs:
             docker build --target "$target" --build-arg RELEASE_SHA="$GITHUB_SHA" \
               --build-arg NEXT_PUBLIC_SITE_URL=https://fixture.invalid -t "karixo-$target:ci" .
           done
+      - name: Default Docker build selects Web without RELEASE_SHA
+        run: |
+          docker build --build-arg NEXT_PUBLIC_SITE_URL=https://fixture.invalid -t karixo-default:ci .
+          release_sha="$(docker run --rm --entrypoint cat karixo-default:ci /app/image-release-sha)"
+          printf '%s\n' "$release_sha" | grep -Eq '^[a-f0-9]{40}$'
+          docker image inspect karixo-default:ci --format '{{json .Config.ExposedPorts}}' | grep -F '"8080/tcp"'
+          docker image inspect karixo-default:ci --format '{{json .Config.Cmd}}' | grep -F 'web-start.sh'
       - name: Validate image role and private startup refusal
         run: |
           test "$(docker run --rm --entrypoint id karixo-web:ci -u)" = '1000'
