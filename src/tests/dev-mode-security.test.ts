@@ -1,22 +1,27 @@
-// ─── DEV-MODE / TEST-AUTH PRODUCTION GATE (issue 2) ─────────────────────────
-// Verifies the fail-closed auth-bypass rules:
+// ─── PRODUCTION-RUNTIME GATE (fail closed) ──────────────────────────────────
+// Verifies the fail-closed auth-bypass rules against the production/local
+// runtime split:
 //   * production runtime is ALWAYS detected, even when a stale preview marker
 //     is present alongside an explicit production marker,
-//   * a client-visible NEXT_PUBLIC_USE_MOCK_API flag can NEVER enable dev
-//     auth tools in a production-mode preview; only server-only opt-ins can,
-//   * fixed dev OTP /dev-login / `_dev_otp` are impossible in production
-//     runtime regardless of public flags,
-//   * local non-production development still behaves normally.
+//   * a client-visible NEXT_PUBLIC flag can NEVER enable dev auth in any
+//     deployed or production-mode runtime,
+//   * local, undeployed development checkouts are the ONLY place dev tooling
+//     may run (no auth bypass with them either),
+//   * the real OTP request route never echoes the code or a fixed/test OTP,
+//   * the seed route is only reachable from local development.
 //
-// Runs in its own child process (see run-all), so module-level flags reflect
-// the process.env at import time for the baseline while the pure functions are
-// evaluated against the current environment at call time.
+// Runs in its own child process (see run-all).
 
 import {
   isProductionRuntime,
-  isDevToolsEnabled,
-  DEV_TOOLS_ENABLED,
+  isLocalDevelopmentRuntime,
 } from "@/core/dev/devMode";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { users } from "@/db/schema";
+import { otpChallenges } from "@/db/otp-schema";
+import { syntheticPhone } from "./helpers/synthetic-otp";
+import { GET as seedRoute } from "@/app/api/seed/route";
 
 function fakeAuthReq(body: unknown): any {
   return {
@@ -73,7 +78,7 @@ async function withEnvAsync<T>(env: Record<string, string | undefined>, fn: () =
 }
 
 async function main() {
-  console.log("\n🔐 Dev-mode/test-auth production gate");
+  console.log("\n🔐 Production-runtime gate");
 
   // ── production runtime detection (fail closed) ───────────────────────────
   withEnv(
@@ -84,7 +89,7 @@ async function main() {
         isProductionRuntime() === true,
         { NODE_ENV: process.env.NODE_ENV, VERCEL_ENV: process.env.VERCEL_ENV, CONTEXT: process.env.CONTEXT }
       );
-      check("production runtime cannot enable dev tools via NEXT_PUBLIC mock flag", isDevToolsEnabled() === false);
+      check("production runtime is never a local development runtime", isLocalDevelopmentRuntime() === false);
     }
   );
 
@@ -98,78 +103,105 @@ async function main() {
     () => check("CONTEXT=production wins even if VERCEL_ENV says preview", isProductionRuntime() === true)
   );
 
-  // ── production-mode previews require a SERVER-ONLY opt-in ────────────────
+  // ── production-mode previews fail closed regardless of public flags ─────
   withEnv(
-    { NODE_ENV: "production", CONTEXT: "deploy-preview", VERCEL_ENV: undefined, NEXT_PUBLIC_USE_MOCK_API: "true", ALLOW_TEST_AUTH: undefined, E2E_ALLOW_TEST_AUTH: undefined },
+    { NODE_ENV: "production", CONTEXT: "deploy-preview", VERCEL_ENV: undefined, NEXT_PUBLIC_USE_MOCK_API: "true" },
     () => {
       check("production preview is not a production runtime", isProductionRuntime() === false);
-      check("production preview does NOT enable dev tools from NEXT_PUBLIC flag alone", isDevToolsEnabled() === false);
+      check("production preview is never a local development runtime", isLocalDevelopmentRuntime() === false);
     }
   );
 
   withEnv(
-    { NODE_ENV: "production", CONTEXT: "deploy-preview", NEXT_PUBLIC_USE_MOCK_API: "true", E2E_ALLOW_TEST_AUTH: "true", ALLOW_TEST_AUTH: undefined },
-    () => check("production preview enables dev tools with server-only E2E_ALLOW_TEST_AUTH", isDevToolsEnabled() === true)
-  );
-
-  withEnv(
-    { NODE_ENV: "production", CONTEXT: "branch-deploy", NEXT_PUBLIC_USE_MOCK_API: "true", ALLOW_TEST_AUTH: "true", E2E_ALLOW_TEST_AUTH: undefined },
-    () => check("production preview enables dev tools with server-only ALLOW_TEST_AUTH", isDevToolsEnabled() === true)
+    { NODE_ENV: "production", CONTEXT: "branch-deploy", NEXT_PUBLIC_USE_MOCK_API: "true", ALLOW_TEST_AUTH: "true", E2E_ALLOW_TEST_AUTH: "true" },
+    () => check("server-only test-auth flags cannot make a preview a local development runtime", isLocalDevelopmentRuntime() === false)
   );
 
   // ── local development stays usable ───────────────────────────────────────
   withEnv(
-    { NODE_ENV: "development", NEXT_PUBLIC_USE_MOCK_API: undefined, ALLOW_TEST_AUTH: undefined, E2E_ALLOW_TEST_AUTH: undefined },
-    () => check("local development enables dev tools without any mock flag", isDevToolsEnabled() === true)
+    { NODE_ENV: "development", NETLIFY: undefined, VERCEL: undefined, CONTEXT: undefined, VERCEL_ENV: undefined, NEXT_PUBLIC_USE_MOCK_API: undefined },
+    () => check("local development is a local development runtime", isLocalDevelopmentRuntime() === true)
   );
 
-  // ── real OTP request route under a production runtime ────────────────────
-  // The route's DEV_TOOLS_ENABLED constant is evaluated at module import, so
-  // set production env BEFORE the dynamic import. Even though the module
-  // bundle is compiled in this non-production test runner, the runtime env is
-  // what the server sees at boot in a real production deploy.
-  // Initialize the isolated Unix-socket fixture before emulating production
-  // auth semantics. The separate TLS tests assert prod rejects local plaintext.
-  await import("@/db");
-  await withEnvAsync(
-    {
-      NODE_ENV: "production",
-      CONTEXT: "production",
-      VERCEL_ENV: "production",
-      NEXT_PUBLIC_USE_MOCK_API: "true",
-      ALLOW_TEST_AUTH: undefined,
-      E2E_ALLOW_TEST_AUTH: undefined,
-    },
+  withEnv(
+    { NODE_ENV: "development", NETLIFY: "true", VERCEL: undefined, CONTEXT: undefined, VERCEL_ENV: undefined },
+    () => check("a hosting marker makes even development non-local", isLocalDevelopmentRuntime() === false)
+  );
+
+  // ── the seed route is only reachable from local development ──────────────
+  withEnv(
+    { NODE_ENV: "production", CONTEXT: "production", VERCEL_ENV: "production", NETLIFY: undefined, VERCEL: undefined },
     async () => {
-      const { POST: requestOtp } = await import("@/app/api/auth/otp/request/route");
-      const res = await requestOtp(
-        fakeAuthReq({ phone: "09350000042", register: false })
-      );
-      const body = await res.json();
-      check(
-        "production OTP request NEVER returns _dev_otp (even with NEXT_PUBLIC mock=true)",
-        (body as Record<string, unknown>)._dev_otp === undefined,
-        body
-      );
-      check(
-        "production OTP request keeps the generic enumeration-safe envelope",
-        body.error !== "REGISTRATION_REQUIRED" && body.error !== "ALREADY_REGISTERED",
-        body
-      );
+      const res = await seedRoute();
+      check("seed route refuses a production runtime", res.status === 404, res.status);
     }
   );
 
-  // ── module-level baseline (process was started without NODE_ENV=production) ─
-  check("baseline module flag is not accidentally production", DEV_TOOLS_ENABLED === isDevToolsEnabled(), {
-    DEV_TOOLS_ENABLED,
-    runtime: isProductionRuntime(),
-  });
+  // ── real OTP request route under a production runtime ────────────────────
+  // The route's environment is read at call time, so emulating production
+  // inside this process and importing the route is the real thing.
+  const TEST_PHONE = syntheticPhone();
+  const cleanupTestRow = async () => {
+    try {
+      await db.delete(otpChallenges).where(eq(otpChallenges.phone, TEST_PHONE));
+    } catch { /* ignore */ }
+    try {
+      await db.delete(users).where(eq(users.phone, TEST_PHONE));
+    } catch { /* ignore */ }
+  };
+  try {
+    await import("@/db");
+    await withEnvAsync(
+      {
+        NODE_ENV: "production",
+        CONTEXT: "production",
+        VERCEL_ENV: "production",
+        NEXT_PUBLIC_USE_MOCK_API: "true",
+        ALLOW_TEST_AUTH: undefined,
+        E2E_ALLOW_TEST_AUTH: undefined,
+      },
+      async () => {
+        const { POST: requestOtp } = await import("@/app/api/auth/otp/request/route");
+        const res = await requestOtp(
+          fakeAuthReq({ phone: TEST_PHONE, register: false })
+        );
+        const body = await res.json();
+        check(
+          "production OTP request NEVER returns _dev_otp (even with NEXT_PUBLIC mock=true)",
+          (body as Record<string, unknown>)._dev_otp === undefined,
+          body
+        );
+        check(
+          "production OTP request never echoes the code in any other field",
+          (body as Record<string, unknown>).code === undefined && (body as Record<string, unknown>).otpCode === undefined,
+          body
+        );
+        check(
+          "production OTP request keeps the generic enumeration-safe envelope",
+          body.error !== "REGISTRATION_REQUIRED" && body.error !== "ALREADY_REGISTERED",
+          body
+        );
+      }
+    );
+  } finally {
+    // The only row this suite may ever create for this phone is the pending
+    // row + challenge the real request route writes — delete exactly that.
+    await cleanupTestRow();
+  }
 
-  console.log(`\n🔐 Dev-mode/test-auth production gate: ${passed} passed, ${failed} failed`);
+  // ── module-level baseline (process was started without NODE_ENV=production) ─
+  check(
+    "baseline runtime classification is coherent",
+    (isProductionRuntime() && !isLocalDevelopmentRuntime()) ||
+      (!isProductionRuntime() && (isLocalDevelopmentRuntime() || Boolean(process.env.NETLIFY || process.env.VERCEL || process.env.CONTEXT || process.env.VERCEL_ENV) === false)),
+    { runtime: isProductionRuntime(), local: isLocalDevelopmentRuntime() }
+  );
+
+  console.log(`\n🔐 Production-runtime gate: ${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }
 
 main().catch((err) => {
-  console.error("❌ dev-mode security suite crashed:", err);
+  console.error("❌ production-runtime gate suite crashed:", err);
   process.exit(1);
 });

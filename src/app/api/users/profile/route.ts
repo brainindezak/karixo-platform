@@ -29,8 +29,7 @@ const editableFields = ["firstName", "lastName", "email", "avatarUrl", "address"
 function isSafeAvatarUrl(url: string): boolean {
   return (
     !!storedFileIdFromAccessPath(url) || url.startsWith("/mock-storage/") ||
-    url.startsWith("https://") ||
-    url.startsWith("http://")
+    url.startsWith("https://")
   );
 }
 

@@ -171,7 +171,7 @@ export default function ProfilePage() {
           <div className="relative shrink-0">
             {avatar ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={avatar} alt="تصویر پروفایل" className="h-20 w-20 rounded-full border-2 border-accent/40 object-cover" />
+              <img loading="lazy" decoding="async" src={avatar} alt="تصویر پروفایل" className="h-20 w-20 rounded-full border-2 border-accent/40 object-cover" />
             ) : (
               <div className="flex h-20 w-20 items-center justify-center rounded-full border-2 border-accent/40 bg-accent/20 text-2xl font-bold text-accent">
                 {form.firstName?.[0] || "ک"}

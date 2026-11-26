@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { test, expect } from "@playwright/test";
-import { TEST_USERS, loginViaDevLogin, loginViaDevLoginFresh } from "./helpers/dev-login";
+import { fixtureIdentity, loginViaFixtureFresh } from "./helpers/isolated-auth";
 import { seedMarketplaceFlow, closePool } from "./helpers/seed";
 
 test.describe("chat flow", () => {
   test.afterAll(async () => { await closePool(); });
 
-  test("private chat uses real REST across browser reconnect and isolates an account switch", async ({ request, playwright, page }) => {
-    const client = await loginViaDevLogin(request, TEST_USERS.client.phone);
-    const specialist = await loginViaDevLoginFresh(playwright, TEST_USERS.specialist.phone);
-    const outsider = await loginViaDevLoginFresh(playwright, TEST_USERS.support.phone);
+  test("private chat uses real REST across browser reconnect and isolates an account switch", async ({ playwright, page }) => {
+    const client = await loginViaFixtureFresh(playwright, "client");
+    const specialist = await loginViaFixtureFresh(playwright, "specialist");
+    const outsider = await loginViaFixtureFresh(playwright, "support");
     const flow = await seedMarketplaceFlow(client, specialist);
     const convsRes = await client.get("/api/chat/conversations");
     expect(convsRes.ok()).toBeTruthy();
@@ -25,7 +25,7 @@ test.describe("chat flow", () => {
     expect([403, 404]).toContain(forbidden.status());
 
     await page.context().addCookies((await client.storageState()).cookies);
-    await page.addInitScript(({ id, role }) => localStorage.setItem("karixo_user", JSON.stringify({ id, role })), TEST_USERS.client);
+    await page.addInitScript(({ id, role }) => localStorage.setItem("karixo_user", JSON.stringify({ id, role })), fixtureIdentity("client"));
     await page.goto(`/chat?request=${encodeURIComponent(flow.requestId)}`);
     await expect(page.getByRole("button", { name: new RegExp(relatedRequestTitle) })).toBeVisible();
     await expect(page.getByRole("link", { name: "پشتیبانی", exact: true })).toHaveAttribute("href", "/support");
@@ -70,7 +70,7 @@ test.describe("chat flow", () => {
     await page.evaluate(({ id, role }) => {
       localStorage.setItem("karixo_user", JSON.stringify({ id, role }));
       window.dispatchEvent(new Event("karixo:auth-change"));
-    }, TEST_USERS.support);
+    }, fixtureIdentity("support"));
     await expect(page.getByText(reply, { exact: true })).toHaveCount(0);
     await expect(page.getByText(content, { exact: true })).toHaveCount(0);
     await expect(page.getByRole("textbox", { name: "نوشتن پیام" })).toHaveCount(0);
@@ -79,11 +79,11 @@ test.describe("chat flow", () => {
 });
 
 // Uses the same local-only candidate migration as the built-app acceptance runner.
-test("chat deep links and private archive survive browser reload", async ({ request, playwright, page }) => {
+test("chat deep links and private archive survive browser reload", async ({ playwright, page }) => {
   test.skip(process.env.CHAT_PARTICIPANT_STATE !== "true", "requires isolated chat candidate schema");
   await page.setViewportSize({ width: 390, height: 844 });
-  const client = await loginViaDevLogin(request, TEST_USERS.client.phone);
-  const specialist = await loginViaDevLoginFresh(playwright, TEST_USERS.specialist.phone);
+  const client = await loginViaFixtureFresh(playwright, "client");
+  const specialist = await loginViaFixtureFresh(playwright, "specialist");
   const flow = await seedMarketplaceFlow(client, specialist);
   const response = await client.get(`/api/chat/conversations?request=${encodeURIComponent(flow.requestId)}`);
   expect(response.ok()).toBe(true);
@@ -91,7 +91,7 @@ test("chat deep links and private archive survive browser reload", async ({ requ
   const content = `تاریخچهٔ شخصی ${randomUUID()}`;
   expect((await specialist.post("/api/chat/messages", { data: { conversationId: id, content } })).ok()).toBe(true);
   await page.context().addCookies((await client.storageState()).cookies);
-  await page.addInitScript(({ id, role }) => localStorage.setItem("karixo_user", JSON.stringify({ id, role })), TEST_USERS.client);
+  await page.addInitScript(({ id, role }) => localStorage.setItem("karixo_user", JSON.stringify({ id, role })), fixtureIdentity("client"));
   await page.goto(`/chat?conversation=${encodeURIComponent(id)}`);
   await expect(page.getByText(content, { exact: true }).last()).toBeVisible();
   await page.getByRole("button", { name: "گزینه‌ها" }).click();

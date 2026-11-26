@@ -9,11 +9,17 @@
 
 ## تغییرات مسیر ساخت و انتشار
 
-- فرمان Netlify اکنون `npm run build:hosted` است، نه اجرای DDL پیش از build. حالت preview/branch فقط artifact می‌سازد. فرایند `next build` به‌جای DSN واقعی، مسیر Unix socket تازه و خالی می‌گیرد، به متغیرهای خصوصی درگاه/پیامک/ذخیره‌سازی دسترسی ندارد و test auth و mock در bundle آن فعال نیستند. preview میزبانی‌شده به معنی staging تراکنشی نیست؛ در تنظیمات میزبان، برای runtime preview هم نباید رازها یا DSN تولید تعریف شوند. فایل‌های dotenv در checkout ساخت میزبانی‌شده رد می‌شوند.
+- فرمان Netlify اکنون `npm run build:hosted` است، نه اجرای DDL پیش از build. حالت preview/branch فقط artifact می‌سازد. فرایند `next build` به‌جای DSN واقعی، مسیر Unix socket تازه و خالی می‌گیرد، به متغیرهای خصوصی درگاه/پیامک/ذخیره‌سازی دسترسی ندارد و test auth و mock در bundle آن فعال نیستند. برای بسته‌بندی پلاگین Next نتلیفای، تنها تنظیم standalone و شناسهٔ عمومی deploy از آن به فرایند build منتقل می‌شود؛ سایر `NEXT_PRIVATE_*` و credentialهای میزبان منتقل نمی‌شوند. preview میزبانی‌شده به معنی staging تراکنشی نیست؛ در تنظیمات میزبان، برای runtime preview هم نباید رازها یا DSN تولید تعریف شوند. فایل‌های dotenv در checkout ساخت میزبانی‌شده رد می‌شوند.
 - production قبل از build با اتصال TLS اعتبارسنجی‌شده و **تراکنش فقط‌خواندنی** بررسی می‌شود. نام/پورت، DB، نقش و marker مستقل باید تطبیق کنند؛ نقش superuser برای build/runtime پذیرفته نیست. قفل بررسی با مهاجرت مدیریت‌شده تداخل نمی‌کند و در صورت اجرای آن، ادامهٔ build رد می‌شود. `DATABASE_SSL=verify-full` نام میزبان یا IP پین‌شده را در گواهی بررسی می‌کند. فرایند build حتی پس از عبور از preflight به DB واقعی وصل نمی‌شود.
 - گیت، دفتر فعال، markerهای ناقص یا checksum ناسازگار، تعریف/اعتبار ایندکس‌ها، آینهٔ RBAC و ساختار privacy را بررسی می‌کند. با فعال‌بودن سهمیه یا WSS، جدول سهمیه یا publication نیز الزام است. `legacyEntriesUnverified` تعداد tagهای قدیمی بدون checksum مدیریت‌شده است و باید جداگانه با catalog مصوب مقایسه شود. گذشتن از این مرحله **تأیید رفتار نقش runtime، سامانهٔ پیام زنده، پرداخت، پشتیبان یا ظرفیت نیست**.
 - کلاینت WSS و CSP یک parser مشترک دارند. فقط وقتی realtime روشن است و origin امن، بدون مسیر اضافه، credential یا wildcard دارد، همان `wss://host[:port]` به `connect-src` اضافه می‌شود. این اصلاح، مانع سمت مرورگر را برمی‌دارد؛ publication و سرور میزبانی‌شده همچنان نیازمند پذیرش‌اند.
 - workflow کاندید، در صورت فعال‌بودن در GitHub، بدون راز یا دادهٔ تولید lint/typecheck/قرارداد، ساخت آفلاین، PostgreSQL ایزوله و recovery، و Chromium/Firefox/WebKit را در jobهای جدا اجرا می‌کند. ثبت workflow در مخزن به معنی اجرای موفق CI نیست.
+
+### هشدار migration 0061 روی دیتابیس دارای داده
+
+`0061_schema_health_indexes` سه ایندکس فعال برای `settlements.approved_by`، `slot_reservations.specialist_id` و `bookings.user_id` اضافه می‌کند. ساخت عادی `CREATE INDEX` می‌تواند هنگام ساخت، نوشتن روی هر جدول را متوقف کند؛ موفقیت روی DB خالی یا merge مجوز اجرای آن روی production نیست. مالک و DBA باید اندازهٔ جدول، فضای دیسک، قفل‌ها، backup و پنجرهٔ تغییر را پیش از apply بررسی کنند. اگر لازم است، ابتدا همان تعریف‌ها را جداگانه با `CREATE INDEX CONCURRENTLY` خارج از transaction روی مقصد تأییدشده بسازند و تعریف و وضعیت `valid/ready/live` را کنترل کنند. خود migration پیش و پس از ساخت، برخورد نام و تعریف/اعتبار را بررسی می‌کند و ایندکس موجود را حذف یا تعویض نمی‌کند؛ توقف یا marker ناقص نیازمند بررسی است، نه retry کور. patch مستقل `0043_platform_schema_health` همچنان خارج از journal است و شامل ایندکس‌های دیگری نیز هست.
+
+در Web گردو، `WEB_AUTHN_ORIGIN`، `WEB_AUTHN_RP_ID`، `NEXT_PUBLIC_SITE_URL`، `AUTH_PASSWORD_PEPPER` و `OTP_HMAC_SECRET` باید در runtime مطابق نمونهٔ محیط و الزامات `check-managed-auth` تنظیم شوند؛ startup نامعتبر را رد می‌کند. origin برای preview مستقر نیز باید پیکربندی شود و از Host درخواست استخراج نمی‌شود.
 
 ## ترتیب کار برای مالک محیط
 

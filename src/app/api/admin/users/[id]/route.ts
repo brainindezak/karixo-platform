@@ -3,29 +3,31 @@ import { and, count, eq, inArray, sum } from "drizzle-orm";
 import { db } from "@/db";
 import { users, requests, payments, specialistProfiles, clientProfiles } from "@/db/schema";
 import { requirePlatformAdminAccess } from "../../../_lib/authorization";
+import { requireRecentStepUp } from "../../../_lib/step-up";
 import { logAdminAction, clientIp } from "../../../_lib/audit";
 import { createSpecialistProfileForUser } from "../../../_lib/slice";
 import { revokeAllUserSessions } from "../../../_lib/session-manager";
+import { isStaffRole } from "@/core/security/accountStatus";
 
 // ─── KARIXO ADMIN USER DETAIL / UPDATE ─────────────────────────────────────
 // GET   /api/admin/users/[id] → full profile of a REAL user from PostgreSQL
-// PATCH /api/admin/users/[id] → role / activation / verification changes
+// PATCH /api/admin/users/[id] → marketplace role / activation / verification
 //
 // This route used to serve a hardcoded in-memory USERS map: real accounts
 // answered 404 and every change was lost on the next deploy (and silently
 // mutated shared module state in the meantime). Everything below is backed by
 // the database and written to the admin audit trail.
+//
+// SECURITY: this editor only manages the two MARKETPLACE roles. Staff identities
+// (moderator … super_admin) carry provisioning, password and profile rows and
+// are managed exclusively by `/api/admin/system-users`, which enforces the
+// role-rank rules and a fresh step-up. Letting this endpoint write staff roles
+// would duplicate a weaker path around those safeguards. Every mutation here
+// also requires a fresh second factor.
 
-const ASSIGNABLE_ROLES = [
-  "client",
-  "specialist",
-  "moderator",
-  "support_agent",
-  "financial_manager",
-  "admin",
-] as const;
+const ASSIGNABLE_MARKETPLACE_ROLES = ["client", "specialist"] as const;
 
-type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
+type MarketplaceRole = (typeof ASSIGNABLE_MARKETPLACE_ROLES)[number];
 
 async function loadUser(id: string) {
   const [row] = await db
@@ -118,6 +120,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const auth = await requirePlatformAdminAccess(req);
   if (!auth.ok) return auth.res;
 
+  // Same fresh-factor requirement as the staff panel: holding an admin session
+  // is not, on its own, authority to change another account.
+  const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
+  if (!stepUp.ok) return stepUp.res;
+
   const { id } = await params;
 
   let body: { role?: unknown; isActive?: unknown; isVerified?: unknown };
@@ -139,23 +146,48 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json({ error: "NOT_FOUND", message: "کاربر یافت نشد" }, { status: 404 });
   }
 
+  // Organizational identities are never edited from the general user editor.
+  // Refused before any field is validated so a mixed payload cannot partially
+  // apply: use the staff panel, which owns their profile, credentials and
+  // hierarchy checks.
+  if (isStaffRole(existing.role)) {
+    return NextResponse.json(
+      {
+        error: "STAFF_ACCOUNT",
+        message:
+          "این حساب سازمانی است؛ نقش، وضعیت و تایید آن فقط از مسیر مدیریت کارکنان قابل تغییر است",
+      },
+      { status: 403 }
+    );
+  }
+
   const patch: Partial<typeof users.$inferInsert> = {};
 
   if (body.role !== undefined) {
-    if (typeof body.role !== "string" || !ASSIGNABLE_ROLES.includes(body.role as AssignableRole)) {
+    // Explicit refusal (not a validation error) for an organizational role:
+    // this is a hierarchy boundary, not a typo.
+    if (typeof body.role === "string" && isStaffRole(body.role)) {
       return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "نقش انتخاب‌شده معتبر نیست" },
-        { status: 400 }
-      );
-    }
-    // super_admin is never granted or revoked through this endpoint.
-    if (existing.role === "super_admin") {
-      return NextResponse.json(
-        { error: "FORBIDDEN", message: "نقش مدیر ارشد از این مسیر قابل تغییر نیست" },
+        {
+          error: "FORBIDDEN",
+          message: "اعطای نقش سازمانی فقط از مسیر مدیریت کارکنان امکان‌پذیر است",
+        },
         { status: 403 }
       );
     }
-    patch.role = body.role as AssignableRole;
+    if (
+      typeof body.role !== "string" ||
+      !ASSIGNABLE_MARKETPLACE_ROLES.includes(body.role as MarketplaceRole)
+    ) {
+      return NextResponse.json(
+        {
+          error: "VALIDATION_ERROR",
+          message: "در این مسیر فقط نقش کارفرما یا متخصص قابل تخصیص است",
+        },
+        { status: 400 }
+      );
+    }
+    patch.role = body.role as MarketplaceRole;
   }
 
   if (body.isActive !== undefined) {
@@ -165,8 +197,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         { status: 400 }
       );
     }
-    // An operator must not be able to lock themselves (or the super admin) out.
-    if (!body.isActive && (id === auth.ctx.user.id || existing.role === "super_admin")) {
+    // An operator must not be able to lock themselves out.
+    if (!body.isActive && id === auth.ctx.user.id) {
       return NextResponse.json(
         { error: "FORBIDDEN", message: "غیرفعال‌کردن این حساب مجاز نیست" },
         { status: 403 }

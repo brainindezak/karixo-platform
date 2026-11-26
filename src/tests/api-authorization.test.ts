@@ -59,18 +59,14 @@ check(
   !existsSync(join(process.cwd(), "src", "sms.ts"))
 );
 
-// No route may return a generated OTP to the caller in production. The
-// deleted route did exactly this (`code: code`) unconditionally, which made
-// the whole OTP flow decorative.
-//
-  // The surviving otp/request route echoes the code as `_dev_otp` for local
-  // auto-fill, which is legitimate ONLY while the SERVER-side dev-mode gate is
-  // closed in production. The gate must never be a client-visible
-  // NEXT_PUBLIC_* variable, so accept only the server runtime guards.
+// No route may return a generated OTP to the caller — not in production and
+// not in development. The deleted route did exactly this (`code: code`)
+// unconditionally, which made the whole OTP flow decorative; the surviving
+// request route deliberately never echoes the code in any runtime.
   {
     const ECHO = /(?:^|[^\w])(?:code|otp|otpCode|_dev_otp)\s*:\s*(?:code|otp|otpCode)\b/;
     const PROD_GUARDED =
-      /(?:NODE_ENV\s*!==\s*["']production["']|!isProductionRuntime|isDevToolsEnabled|DEV_TOOLS_ENABLED)/;
+      /(?:NODE_ENV\s*!==\s*["']production["']|!isProductionRuntime)/;
     // Writing the OTP *into the database* is the whole point of the flow --
     // only an OTP travelling outward in a response body is a leak.
     const PERSISTENCE = /db\s*\.\s*(?:update|insert)|\.set\(|\.values\(/;
@@ -162,7 +158,7 @@ for (const [route, budget] of [
 {
   const MUTATING = /export\s+async\s+function\s+(POST|PUT|PATCH|DELETE)/;
   const GUARD =
-    /requireChatCaller|changeChatBlock|requireCallerUser|getCaller|requireCaller|guardAdmin|guardStaff|guardSystem|requireStaffAccess|requirePlatformAdminAccess|requireAdmin|DEV_TOOLS_ENABLED|checkRateLimit|enforceRateLimit|consumeRateLimit/;
+    /requireChatCaller|changeChatBlock|requireCallerUser|getCaller|requireCaller|guardAdmin|guardStaff|guardSystem|requireStaffAccess|requirePlatformAdminAccess|requireAdmin|checkRateLimit|enforceRateLimit|consumeRateLimit/;
 
   // Logging out deliberately needs no valid session: a user with an expired or
   // malformed cookie must still be able to clear it.

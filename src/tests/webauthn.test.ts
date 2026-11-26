@@ -18,8 +18,6 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { webauthnChallenges, webauthnCredentials } from "@/db/webauthn-schema";
-import { TEST_USERS } from "../../e2e/helpers/dev-login";
-import { POST as devLogin } from "@/app/api/auth/dev-login/route";
 import { POST as registerOptions } from "@/app/api/auth/webauthn/register/options/route";
 import { POST as registerVerify } from "@/app/api/auth/webauthn/register/verify/route";
 import { POST as loginOptions } from "@/app/api/auth/webauthn/login/options/route";
@@ -60,14 +58,25 @@ function fakeReq(body: unknown, headers: Record<string, string> = {}, token?: st
   };
 }
 
-async function loginCookie(phone: string): Promise<string | undefined> {
-  const res = await devLogin(fakeReq({ phone }));
-  return res.cookies?.get?.("karixo_session")?.value;
+async function loginCookie(userId: string): Promise<string> {
+  const { createSession } = await import("@/app/api/_lib/session-manager");
+  const session = await createSession({ userId });
+  return session.token;
 }
 
 async function userIdByPhone(phone: string): Promise<string | null> {
   const [row] = await db.select({ id: users.id }).from(users).where(eq(users.phone, phone)).limit(1);
   return row?.id ?? null;
+}
+
+async function createIsolatedUser(id: string, phone: string, role: string) {
+  await db.insert(users).values({
+    id,
+    phone,
+    role: role as never,
+    isActive: true,
+    isVerified: true,
+  }).onConflictDoNothing();
 }
 
 async function main() {
@@ -83,10 +92,22 @@ async function main() {
   const credentialId = `wc_test_${stamp}`;
   const otherCredentialId = `wc_test_other_${stamp}`;
   const expired = `wc_expired_${stamp}`;
-  const adminId = TEST_USERS.admin.id;
-  const clientToken = await loginCookie(TEST_USERS.client.phone);
-  const clientId = await userIdByPhone(TEST_USERS.client.phone);
+  const adminId = `usr_webauthn_admin_${stamp}`;
+  const clientId = `usr_webauthn_client_${stamp}`;
+  const adminPhone = `0915${String((Date.now() % 10_000_000)).padStart(7, "0")}`;
+  const clientPhone = `0916${String((Date.now() % 10_000_000)).padStart(7, "0")}`;
+  await createIsolatedUser(adminId, adminPhone, "admin");
+  await createIsolatedUser(clientId, clientPhone, "client");
+  await db.delete(webauthnCredentials).where(eq(webauthnCredentials.userId, adminId)).catch(() => {});
+  await db.delete(webauthnCredentials).where(eq(webauthnCredentials.userId, clientId)).catch(() => {});
+  const clientToken = await loginCookie(clientId);
+  const clientIdResolved = await userIdByPhone(clientPhone);
 
+  // Track the challenge hashes this run persisted so the finally block can
+  // delete them — login challenges are intentionally bound to no user, so a
+  // userId-scoped cleanup would leave them behind forever.
+  const createdChallengeHashes: string[] = [];
+  let exitCode = 0;
   try {
     // ── 1. Migration applied ────────────────────────────────────────────────
     const tbl = await db.execute(`SELECT 1 AS x FROM information_schema.tables
@@ -140,8 +161,8 @@ async function main() {
     );
 
     // ── 4. Register options (authenticated staff) ───────────────────────────
-    const adminToken = await loginCookie(TEST_USERS.admin.phone);
-    check("admin dev-login cookie available", !!adminToken);
+    const adminToken = await loginCookie(adminId);
+    check("admin cookie available (server-side session)", !!adminToken);
 
     const regRes = await registerOptions(fakeReq({}, {}, adminToken));
     const regBody = await regRes.json().catch(() => ({}));
@@ -154,7 +175,39 @@ async function main() {
     // the resolved rpID at data.rpID for the client.
     check("register/options SimpleWebAuthn rp.id matches server", (regOptions as { rp?: { id?: string } })?.rp?.id === "localhost");
 
+    // Forged proxy/listener headers must not rebind the relying party.
+    // A forged `origin` is refused outright (the origin guard refuses
+    // cross-site mutations), so no challenge is created either.
+    const forgedReg = await registerOptions(fakeReq({}, {
+      "x-forwarded-origin": "https://evil.example",
+      "x-forwarded-host": "evil.example",
+      "origin": "https://evil.example",
+      "host": "evil.example",
+    }, adminToken));
+    const forgedBody = await forgedReg.json().catch(() => ({}));
+    check(
+      "forged origin is refused (403) and does not create a challenge/rpID",
+      forgedReg.status === 403 && forgedBody?.data?.rpID === undefined && forgedBody?.data?.challenge === undefined,
+      { status: forgedReg.status, rpID: forgedBody?.data?.rpID }
+    );
+
+    // A same-origin request forwarded headers must still pass the guard and
+    // keep the server-configured rpID.
+    const okForwarded = await registerOptions(fakeReq({}, {
+      "x-forwarded-origin": "https://evil.example",
+      "x-forwarded-host": "evil.example",
+      "origin": "http://localhost",
+      "host": "localhost",
+    }, adminToken));
+    const okForwardedBody = await okForwarded.json().catch(() => ({}));
+    check(
+      "forwarded headers do not rebind the expected rpID (same-origin request)",
+      okForwarded.status === 200 && okForwardedBody?.data?.rpID === "localhost",
+      { status: okForwarded.status, rpID: okForwardedBody?.data?.rpID }
+    );
+
     if (typeof regOptions?.challenge === "string") {
+      createdChallengeHashes.push(hashWebAuthnChallenge(regOptions.challenge));
       const [regRow] = await db
         .select({ userId: webauthnChallenges.userId })
         .from(webauthnChallenges)
@@ -213,6 +266,7 @@ async function main() {
     check("login/options returns a discoverable-credential challenge", typeof loginOptionsJSON?.challenge === "string");
 
     if (typeof loginOptionsJSON?.challenge === "string") {
+      createdChallengeHashes.push(hashWebAuthnChallenge(loginOptionsJSON.challenge));
       const [loginRow] = await db
         .select({ userId: webauthnChallenges.userId })
         .from(webauthnChallenges)
@@ -242,7 +296,7 @@ async function main() {
       },
       {
         id: otherCredentialId,
-        userId: clientId ?? "missing_client",
+        userId: clientIdResolved ?? "missing_client",
         publicKey: "AQID",
         counter: 0,
         transports: ["internal"],
@@ -298,16 +352,84 @@ async function main() {
     });
 
     delete process.env.STAFF_PASSKEY_LOGIN;
-    console.log(`\nWebAuthn suite: ${passed} passed, ${failed} failed`);
-    process.exit(failed > 0 ? 1 : 0);
   } catch (err) {
     console.error("❌ WebAuthn suite crashed:", err);
-    process.exit(1);
+    exitCode = 1;
   } finally {
-    await db.delete(webauthnCredentials).where(eq(webauthnCredentials.id, credentialId)).catch(() => {});
-    await db.delete(webauthnCredentials).where(eq(webauthnCredentials.id, otherCredentialId)).catch(() => {});
-    await db.delete(webauthnChallenges).where(eq(webauthnChallenges.id, expired)).catch(() => {});
+    // Best-effort cleanup of EXACTLY the rows this run created. Challenges
+    // are deleted by userId (the register / login / expired challenges are
+    // not tracked by id) and every table is covered in FK-safe order.
+    // Failures are logged, not silently swallowed: an undeletable row would
+    // otherwise be an invisible leak on the next run.
+    const cleanupErrors: string[] = [];
+    const pending: Promise<void>[] = [];
+    const cleanupDelete = (label: string, p: Promise<unknown>) => {
+      pending.push(
+        p.then(
+          () => {},
+          (err) => { cleanupErrors.push(`${label}: ${err instanceof Error ? err.message : String(err)}`); }
+        ).catch(() => {})
+      );
+    };
+    cleanupDelete("credentials(admin)", db.delete(webauthnCredentials).where(eq(webauthnCredentials.userId, adminId)));
+    cleanupDelete("credentials(client)", db.delete(webauthnCredentials).where(eq(webauthnCredentials.userId, clientId)));
+    cleanupDelete("challenges(admin)", db.delete(webauthnChallenges).where(eq(webauthnChallenges.userId, adminId)));
+    // Login-option challenges are unbound (userId NULL); delete them by hash.
+    for (const h of createdChallengeHashes) {
+      cleanupDelete(`challenges(hash ${h.slice(0, 8)}…)`,
+        db.delete(webauthnChallenges).where(eq(webauthnChallenges.challengeHash, h)));
+    }
+    let sessionsTable: typeof import("@/db/schema")["sessions"] | null = null;
+    try {
+      const { sessions: sessionsSchema } = await import("@/db/schema");
+      sessionsTable = sessionsSchema;
+    } catch { /* ignore */ }
+    if (sessionsTable) {
+      // Sessions must go away before the users that own them.
+      try { await db.delete(sessionsTable).where(eq(sessionsTable.userId, adminId)); }
+      catch (err) { cleanupErrors.push(`sessions(admin): ${err instanceof Error ? err.message : String(err)}`); }
+      try { await db.delete(sessionsTable).where(eq(sessionsTable.userId, clientId)); }
+      catch (err) { cleanupErrors.push(`sessions(client): ${err instanceof Error ? err.message : String(err)}`); }
+    }
+    cleanupDelete("users(admin)", db.delete(users).where(eq(users.id, adminId)));
+    cleanupDelete("users(client)", db.delete(users).where(eq(users.id, clientId)));
+    // Wait for the cleanup promises to settle so the assertion below sees the
+    // final state.
+    await Promise.allSettled(pending);
+
+    if (cleanupErrors.length > 0) {
+      console.error(`❌ WebAuthn cleanup had ${cleanupErrors.length} failure(s):`);
+      for (const e of cleanupErrors) console.error(`   - ${e}`);
+      failed += cleanupErrors.length;
+    }
+
+    // Pipeline: confirm the rows this run created are gone. A leftover row is
+    // a test-data leak, not a pass.
+    try {
+      const [adminUser] = await db.select({ id: users.id }).from(users).where(eq(users.id, adminId)).limit(1);
+      const [clientUser] = await db.select({ id: users.id }).from(users).where(eq(users.id, clientId)).limit(1);
+      const [adminCred] = await db.select({ id: webauthnCredentials.id }).from(webauthnCredentials).where(eq(webauthnCredentials.userId, adminId)).limit(1);
+      const [clientCred] = await db.select({ id: webauthnCredentials.id }).from(webauthnCredentials).where(eq(webauthnCredentials.userId, clientId)).limit(1);
+      const leftovers: string[] = [];
+      if (adminUser) leftovers.push("users(admin)");
+      if (clientUser) leftovers.push("users(client)");
+      if (adminCred) leftovers.push("webauthnCredentials(admin)");
+      if (clientCred) leftovers.push("webauthnCredentials(client)");
+      if (leftovers.length > 0) {
+        console.error(`❌ WebAuthn cleanup leaked rows: ${leftovers.join(", ")}`);
+        failed += leftovers.length;
+      } else {
+        passed++;
+        console.log("✅ fixture cleanup verified: no leftover users/credentials");
+      }
+    } catch (err) {
+      console.error(`❌ WebAuthn cleanup verification failed: ${err instanceof Error ? err.message : String(err)}`);
+      failed++;
+    }
   }
+  console.log(`\nWebAuthn suite: ${passed} passed, ${failed} failed`);
+  if (failed > 0) exitCode = 1;
+  return exitCode;
 }
 
-main();
+main().then((code) => process.exit(code));

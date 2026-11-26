@@ -358,6 +358,13 @@
       "when": 1794960000007,
       "tag": "0060_identity_dispatch_fence",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1795367632852,
+      "tag": "0061_schema_health_indexes",
+      "breakpoints": true
     }
   ]
 }

@@ -20,21 +20,19 @@ const OTP_RETRIES = 2;
 /**
  * Resolves the active OTP provider.
  *
- * Melipayamak is the only provider. OTP_PROVIDER is still read so that a
- * misconfigured/legacy value (e.g. "farazsms", "smsir") is logged loudly
- * instead of silently changing behaviour — the returned provider is always
- * Melipayamak.
+ * Melipayamak is the only environment-selected SMS provider. A mock may only
+ * be injected directly by an in-process test, never enabled by an environment
+ * flag. The isolated browser harness instead points the real adapter at a
+ * private loopback SMS fixture.
  *
- * Without credentials the provider self-degrades: in development it logs the
- * code locally, in production it returns a normalized `provider_unavailable`
- * error (it never silently pretends to have sent an SMS).
+ * Without credentials the provider returns a normalized `provider_unavailable`
+ * error and never pretends to have sent an SMS.
  */
 function resolveProvider(): OtpProvider {
   const configured = (process.env.OTP_PROVIDER || "").toLowerCase().trim();
-  const recognized = ["", "melipayamak", "meli", "payamak", "mock"];
-  if (!recognized.includes(configured)) {
+  if (!["", "melipayamak", "meli", "payamak"].includes(configured)) {
     console.warn(
-      `[otp] OTP_PROVIDER="${configured}" is not supported any more — Melipayamak is the only SMS provider; using it.`,
+      `[otp] OTP_PROVIDER="${configured}" is not supported — Melipayamak is the only SMS provider; using it.`
     );
   }
 

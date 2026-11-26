@@ -567,10 +567,33 @@ async function testMigrationAndDb() {
 
   // 5.1 Backfill semantics on an EXISTING DB: deleting a qualification row and
   // re-running the migration's backfill must recreate review_required/legacy —
-  // never an approve/reject.
+  // never an approve/reject. This suite creates its own synthetic claim (never
+  // a seeded account) and removes it again below.
+  const stamp5 = Date.now();
+  const tmpSpecialistId = `spc_qual_backfill_${stamp5}`;
+  const tmpUserId5 = `usr_qual_backfill_${stamp5}`;
+  const lowSvc5 = serviceIdFromSlug("home-cleaning");
+  await db.insert(users).values({
+    id: tmpUserId5,
+    phone: `0912${String(stamp5).slice(-7)}5`,
+    role: "specialist" as const,
+    isActive: true,
+    firstName: "تست",
+    lastName: "بازگشت",
+  }).onConflictDoNothing();
+  await db.insert(specialistProfiles).values({
+    id: tmpSpecialistId,
+    userId: tmpUserId5,
+    verificationStatus: "approved",
+    isAvailable: true,
+    skills: [],
+  }).onConflictDoNothing();
+  await db.insert(specialistServices).values({ specialistId: tmpSpecialistId, serviceId: lowSvc5 }).onConflictDoNothing();
+
   const [someClaim] = await db
     .select({ specialistId: specialistServices.specialistId, serviceId: specialistServices.serviceId })
     .from(specialistServices)
+    .where(eq(specialistServices.specialistId, tmpSpecialistId))
     .limit(1);
   check("5.1 fixture: at least one claim exists", Boolean(someClaim), someClaim);
   if (someClaim) {
@@ -614,6 +637,12 @@ async function testMigrationAndDb() {
       .set({ status: "review_required", path: "legacy" })
       .where(eq(specialistServiceQualifications.id, recreated!.id));
   }
+
+  // Cleanup of the synthetic 5.1 backfill fixture.
+  await db.delete(specialistServiceQualifications).where(eq(specialistServiceQualifications.specialistId, tmpSpecialistId));
+  await db.delete(specialistServices).where(eq(specialistServices.specialistId, tmpSpecialistId));
+  await db.delete(specialistProfiles).where(eq(specialistProfiles.id, tmpSpecialistId));
+  await db.delete(users).where(eq(users.id, tmpUserId5));
 
   // 5.2 ensureQualificationRows: LOW+identity → approved/auto; HIGH → review_required;
   // and never overwrites an existing admin decision.

@@ -146,28 +146,48 @@ async function main() {
   const ro = new pg.Client({ connectionString: DB_URL });
   await admin.connect();
   await ro.connect();
+  // Synthetic isolated fixtures (this suite creates and deletes exactly the
+  // rows below — the seeded dev accounts are never touched).
   const stamp = Date.now();
+  const uidA = `usr_rls_a_${stamp}`;
+  const uidB = `usr_rls_b_${stamp}`;
+  const uidS1 = `usr_rls_s1_${stamp}`;
+  const uidS2 = `usr_rls_s2_${stamp}`;
+  const spcIdA = `spc_rls_s1_${stamp}`;
+  const spcIdB = `spc_rls_s2_${stamp}`;
   const convA = `p1_cvA_${stamp}`;
   const convB = `p1_cvB_${stamp}`;
-  const CLAIM_A = '{"sub":"usr_customer_dev","role":"authenticated"}';
-  const CLAIM_B = '{"sub":"usr_superadmin_dev","role":"authenticated"}';
-  const CLAIM_S1 = '{"sub":"usr_verified_specialist_dev","role":"authenticated"}';
+  const CLAIM_A = JSON.stringify({ sub: uidA, role: "authenticated" });
+  const CLAIM_B = JSON.stringify({ sub: uidB, role: "authenticated" });
+  const CLAIM_S1 = JSON.stringify({ sub: uidS1, role: "authenticated" });
 
   try {
-    await admin.query(`DELETE FROM messages WHERE conversation_id IN ($1, $2)`, [convA, convB]);
-    await admin.query(`DELETE FROM conversations WHERE id IN ($1, $2)`, [convA, convB]);
-    await admin.query(`DELETE FROM notifications WHERE user_id IN ('usr_customer_dev','usr_superadmin_dev')`);
+    await admin.query(
+      `INSERT INTO users (id, phone, role, is_active, is_verified, created_at, updated_at) VALUES
+        ($1, $2, 'client', true, true, now(), now()),
+        ($3, $4, 'client', true, true, now(), now()),
+        ($5, $6, 'specialist', true, true, now(), now()),
+        ($7, $8, 'specialist', true, true, now(), now())`,
+      [uidA, `0912${String(stamp).slice(-7)}1`, uidB, `0912${String(stamp).slice(-7)}2`, uidS1, `0912${String(stamp).slice(-7)}3`, uidS2, `0912${String(stamp).slice(-7)}4`]
+    );
+    await admin.query(
+      `INSERT INTO specialist_profiles (id, user_id, created_at, updated_at) VALUES
+        ($1, $2, now(), now()),
+        ($3, $4, now(), now())`,
+      [spcIdA, uidS1, spcIdB, uidS2]
+    );
+    await admin.query(`DELETE FROM notifications WHERE user_id IN ($1, $2)`, [uidA, uidB]);
     await admin.query(
       `INSERT INTO conversations (id, customer_id, specialist_id, status) VALUES ($1, $2, $3, 'active'), ($4, $5, $6, 'active')`,
-      [convA, "usr_customer_dev", "spc_verified_dev", convB, "usr_superadmin_dev", "spc_unverified_dev"]
+      [convA, uidA, spcIdA, convB, uidB, spcIdB]
     );
     await admin.query(
       `INSERT INTO messages (conversation_id, sender_id, content) VALUES ($1, $2, $3), ($1, $4, $5), ($6, $7, $8)`,
-      [convA, "usr_customer_dev", "msgA1", "usr_verified_specialist_dev", "msgA2", convB, "usr_superadmin_dev", "msgB"]
+      [convA, uidA, "msgA1", uidS1, "msgA2", convB, uidB, "msgB"]
     );
     await admin.query(
       `INSERT INTO notifications (user_id, type, title, body) VALUES ($1, 'info', 'nA', 'for A'), ($2, 'info', 'nB', 'for B')`,
-      ["usr_customer_dev", "usr_superadmin_dev"]
+      [uidA, uidB]
     );
 
     const allMsg = await admin.query(`SELECT content FROM messages WHERE conversation_id IN ($1, $2)`, [convA, convB]);
@@ -212,8 +232,10 @@ async function main() {
     await admin.query(`DELETE FROM messages WHERE conversation_id IN ($1, $2)`, [convA, convB]).catch(() => undefined);
     await admin.query(`DELETE FROM conversations WHERE id IN ($1, $2)`, [convA, convB]).catch(() => undefined);
     await admin
-      .query(`DELETE FROM notifications WHERE user_id IN ('usr_customer_dev','usr_superadmin_dev')`)
+      .query(`DELETE FROM notifications WHERE user_id IN ($1, $2)`, [uidA, uidB])
       .catch(() => undefined);
+    await admin.query(`DELETE FROM specialist_profiles WHERE id IN ($1, $2)`, [spcIdA, spcIdB]).catch(() => undefined);
+    await admin.query(`DELETE FROM users WHERE id IN ($1, $2, $3, $4)`, [uidA, uidB, uidS1, uidS2]).catch(() => undefined);
     await admin.end();
   }
 

@@ -41,6 +41,24 @@ test('preview build never inherits runtime/database/provider inputs or emits a r
   assert.equal(child.NEXT_PUBLIC_USE_MOCK_API, 'false');
 });
 
+test('isolated Netlify builds retain only the plugin settings needed for packaging', () => {
+  const env = { ...configured, CONTEXT: 'deploy-preview', NETLIFY: 'true', NEXT_PRIVATE_STANDALONE: 'true',
+    NEXT_DEPLOYMENT_ID: 'public-fixture-deploy-id', NEXT_PRIVATE_UNRELATED: 'must-not-pass',
+    NETLIFY_AUTH_TOKEN: 'must-not-pass', MELIPAYAMAK_PASSWORD: 'must-not-pass' };
+  const child = isolatedBuildEnv(env, '/tmp/empty-build/socket', 'preview');
+  assert.equal(child.NEXT_PRIVATE_STANDALONE, 'true');
+  assert.equal(child.NEXT_DEPLOYMENT_ID, 'public-fixture-deploy-id');
+  for (const key of ['NEXT_PRIVATE_UNRELATED', 'NETLIFY_AUTH_TOKEN', 'MELIPAYAMAK_PASSWORD', 'AUTH_PASSWORD_PEPPER']) {
+    assert.ok(!(key in child), key);
+  }
+  const untrusted = isolatedBuildEnv({ ...env, NEXT_PRIVATE_STANDALONE: 'false' }, '/tmp/empty-build/socket', 'preview');
+  assert.ok(!('NEXT_PRIVATE_STANDALONE' in untrusted));
+  assert.ok(!('NEXT_DEPLOYMENT_ID' in untrusted));
+  const otherPlatform = isolatedBuildEnv({ ...env, NETLIFY: undefined }, '/tmp/empty-build/socket', 'preview');
+  assert.ok(!('NEXT_PRIVATE_STANDALONE' in otherPlatform));
+  assert.ok(!('NEXT_DEPLOYMENT_ID' in otherPlatform));
+});
+
 test('default migration accepts loopback or Unix socket and refuses parameters that reroute it', () => {
   assert.equal(localPgConfig('postgresql://role@localhost/db').host, '127.0.0.1');
   assert.equal(localPgConfig('postgresql://role@localhost/db?host=%2Ftmp%2Fisolated').host, '/tmp/isolated');

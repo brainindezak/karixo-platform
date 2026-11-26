@@ -21,7 +21,7 @@
 import { NextRequest } from "next/server";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { users, specialistProfiles, specialistServices, provinces, cities } from "@/db/schema";
 import { PROVINCES } from "@/db/geography";
@@ -114,6 +114,15 @@ async function main() {
   const hiddenInactiveId = `spc_p3inact_${stamp}`;
   const hiddenUnavailableId = `spc_p3unav_${stamp}`;
 
+  // The 16 curated demo records are pre-existing fixture data (seeded by
+  // src/db/seed-db.ts and by any prior run of this suite). This suite must
+  // never delete them — only rows it inserts in THIS run may be cleaned up.
+  // Snapshot the rows that already exist before the seed block below and
+  // narrow the set to that fact. The default is the full id set (safe on an
+  // early exception): nothing user-visible is ever removed.
+  const curated = buildSpecialistSeedRows();
+  let previouslyExistingCurated = new Set(curated.profiles.map((p) => p.id ?? ""));
+
   try {
     // ── 0. Registry retired: no runtime importer left ──────────────────────
     check(
@@ -135,7 +144,6 @@ async function main() {
     );
 
     // ── 1. Seed parity: curated records map exactly as before ──────────────
-    const curated = buildSpecialistSeedRows();
     const approved = curated.profiles.filter((p) => p.verificationStatus === "approved");
     const pending = curated.profiles.filter((p) => p.verificationStatus !== "approved");
     check("seed parity: 16 curated profiles", curated.profiles.length === 16, curated.profiles.length);
@@ -192,6 +200,11 @@ async function main() {
       )
     );
     await db.insert(cities).values(cityRows).onConflictDoNothing();
+    const preExistingRows = await db
+      .select({ id: specialistProfiles.id })
+      .from(specialistProfiles)
+      .where(inArray(specialistProfiles.id, curated.profiles.map((p) => p.id ?? "")));
+    previouslyExistingCurated = new Set(preExistingRows.map((r) => r.id));
     await db.insert(users).values(curated.users).onConflictDoNothing();
     await db.insert(specialistProfiles).values(curated.profiles as any).onConflictDoNothing();
 
@@ -329,20 +342,29 @@ async function main() {
     // ── 8. Public conditions export sanity (used by service) ───────────────
     check("PUBLIC_SPECIALIST_CONDITIONS include active, verified, available and demo exclusions", PUBLIC_SPECIALIST_CONDITIONS.length >= 5);
 
-    // cleanup
-    await deleteSpecialist(freshId);
-    await deleteSpecialist(hiddenPendingId);
-    await deleteSpecialist(hiddenInactiveId);
-    await deleteSpecialist(hiddenUnavailableId);
-    for (const p of curated.profiles) {
-      await db.delete(specialistProfiles).where(eq(specialistProfiles.id, p.id ?? ""));
-      await db.delete(users).where(eq(users.id, p.userId ?? ""));
-    }
   } finally {
-    // Best-effort cleanup of the curated rows even on failure (id prefix).
+    // Best-effort cleanup of everything THIS RUN inserted — including on a
+    // thrown error — without touching pre-existing seeded/curated rows.
+    // All run-inserted records (fresh/hidden specialists, curated rows this
+    // run inserted) are removed here, including on an exception.
     try {
-      await db.delete(specialistProfiles).where(eq(specialistProfiles.userId, "usr_spc_001"));
-      await db.delete(users).where(eq(users.id, "usr_spc_001"));
+      await deleteSpecialist(freshId).catch(() => {});
+      await deleteSpecialist(hiddenPendingId).catch(() => {});
+      await deleteSpecialist(hiddenInactiveId).catch(() => {});
+      await deleteSpecialist(hiddenUnavailableId).catch(() => {});
+      for (const p of curated.profiles) {
+        if (previouslyExistingCurated.has(p.id ?? "")) continue;
+        try {
+          await db.delete(specialistProfiles).where(eq(specialistProfiles.id, p.id ?? ""));
+        } catch {
+          /* ignore */
+        }
+        try {
+          await db.delete(users).where(eq(users.id, p.userId ?? ""));
+        } catch {
+          /* ignore */
+        }
+      }
     } catch {
       /* ignore */
     }

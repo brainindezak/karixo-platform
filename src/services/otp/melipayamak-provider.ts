@@ -11,27 +11,21 @@
 // Credentials must ONLY ever come from the environment — never hardcode them.
 
 import type { OtpProvider, OtpSendResult, OtpVerifyResult, OtpErrorCode } from "./otp-provider";
-import { isDevToolsEnabled, isProductionRuntime } from "@/core/dev/devMode";
-import { maskMobile } from "./otp-phone";
+import { isProductionRuntime } from "@/core/dev/devMode";
 
 export const MELIPAYAMAK_ENDPOINT = "https://rest.payamak-panel.com/api/SendSMS/BaseServiceNumber";
 
-// Allowlist for development test accounts — ONLY 5 numbers, ONLY in dev/preview
-const DEV_TEST_PHONES_ALLOWLIST = [
-  "09137347258",
-  "09012346778",
-  "09137343504",
-  "09135901481",
-  "09939538941",
-];
-
-const DEV_TEST_OTP = "603770";
-
-// isDevToolsEnabled is imported from @/core/dev/devMode (production-safe).
-
-function isTestPhone(phone: string): boolean {
-  const cleaned = phone.replace(/[\s\-()]+/g, "");
-  return DEV_TEST_PHONES_ALLOWLIST.includes(cleaned);
+/** Provider credentials and OTPs must never travel over remote plaintext. */
+function allowedEndpoint(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (url.username || url.password || url.hash) return false;
+    if (url.protocol === "https:") return true;
+    return !isProductionRuntime() && url.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -130,28 +124,13 @@ export class MelipayamakProvider implements OtpProvider {
     const cleanPhone = toMelipayamakRecipient(phone);
 
     // NOTE: the OTP challenge itself is persisted in PostgreSQL by the auth
-    // route (users.otp_code / users.otp_expires_at) — the single source of
-    // truth that also works across serverless instances. The provider keeps
-    // NO in-memory copy, otherwise a consumed code could be replayed.
+    // route as an HMAC digest (never plaintext) — the single source of truth
+    // that also works across serverless instances. The provider keeps NO
+    // in-memory copy, otherwise a consumed code could be replayed.
 
-    // Local + Netlify deploy-preview/branch without credentials: simulate send.
-    // Real production (CONTEXT=production) never pretends to have sent SMS.
-    const allowUnconfiguredMock = !strictIdentityChange && !isProductionRuntime();
-    const fallback = (r: OtpSendResult) => strictIdentityChange ? r : this.devFallbackOr(r, cleanPhone, code);
-
-    if (allowUnconfiguredMock && !this.isConfigured) {
-      console.info(`[melipayamak dev mock] OTP issued for ${maskMobile(cleanPhone)}`);
-      return {
-        success: true,
-        message: "کد تایید به شماره شما ارسال شد",
-        referenceId: `melipayamak_mock_${Date.now()}`,
-        errorCode: "none",
-      };
-    }
-
-    // Production without credentials: fail fast, never silently pretend to send.
+    // Fail fast when unconfigured — no fake success anywhere, ever.
     if (!this.isConfigured) {
-      console.error("[melipayamak] MELIPAYAMAK_USERNAME/MELIPAYAMAK_PASSWORD are not configured in this environment");
+      console.error("[melipayamak] MELIPAYAMAK_USERNAME/MELIPAYAMAK_PASSWORD/MELIPAYAMAK_PATTERN_ID are not configured in this environment");
       return {
         success: false,
         message: "سرویس پیامک پیکربندی نشده است",
@@ -159,9 +138,17 @@ export class MelipayamakProvider implements OtpProvider {
       };
     }
 
+    const endpoint = strictIdentityChange ? MELIPAYAMAK_ENDPOINT : this.endpoint;
+    if (!allowedEndpoint(endpoint)) {
+      console.error("[melipayamak] unsafe SMS endpoint configuration");
+      return { success: false, message: "سرویس پیامک پیکربندی نشده است", errorCode: "provider_unavailable" };
+    }
+
     try {
-      const res = await fetch(strictIdentityChange ? MELIPAYAMAK_ENDPOINT : this.endpoint, {
-        ...(strictIdentityChange ? { signal: AbortSignal.timeout(5000), redirect: "error" as const } : {}),
+      const res = await fetch(endpoint, {
+        signal: AbortSignal.timeout(5000),
+        // A 307/308 redirect would otherwise forward the OTP and credentials.
+        redirect: "error",
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -180,11 +167,11 @@ export class MelipayamakProvider implements OtpProvider {
       if (!res.ok) {
         void res.body?.cancel().catch(() => undefined);
         console.error(`[melipayamak] send failed HTTP ${res.status}`);
-        return fallback({
+        return {
           success: false,
           message: "سرویس پیامک در دسترس نیست",
           errorCode: "provider_unavailable",
-        });
+        };
       }
 
       const payload = await res.text().catch(() => "");
@@ -211,56 +198,29 @@ export class MelipayamakProvider implements OtpProvider {
       const known = MELIPAYAMAK_ERRORS[value];
       console.error("[melipayamak] send rejected", { classified: !!known });
 
-      return fallback({
+      return {
         success: false,
         message: known?.message || "خطا در ارسال پیامک از طریق ملی‌پیامک",
         errorCode: known?.errorCode || "provider_unavailable",
-      });
+      };
     } catch {
       // Network outage / DNS / abort — handled, never crashes the caller.
       console.error("[melipayamak] network error");
-      return fallback({
+      return {
         success: false,
         message: "سرویس پیامک در دسترس نیست",
         errorCode: "provider_unavailable",
-      });
+      };
     }
-  }
-
-  /**
-   * In development/preview a gateway failure must not block the local login
-   * flow: the code is logged and the send is reported as successful. In
-   * production the real (failed) result is always returned.
-   */
-  private devFallbackOr(result: OtpSendResult, cleanPhone: string, code: string): OtpSendResult {
-    if (isProductionRuntime()) return result;
-    console.info(`[melipayamak dev fallback] OTP issued for ${maskMobile(cleanPhone)}`);
-    return {
-      success: true,
-      message: "کد تایید به شماره شما ارسال شد",
-      referenceId: `melipayamak_dev_${Date.now()}`,
-      errorCode: "none",
-    };
   }
 
   /**
    * Melipayamak does not verify codes itself — real OTP verification is done
-   * against the PostgreSQL challenge (users.otp_code) in the auth route, which
-   * consumes the code exactly once.
-   *
-   * This method therefore ONLY implements the development test-account path:
-   * the fixed OTP 603770 for the 5 allowlisted demo phones in dev/preview.
-   * Everything else is rejected — no in-memory codes, so a consumed OTP can
-   * never be replayed here.
+   * against the PostgreSQL challenge in the auth route, which consumes the
+   * code exactly once. No in-memory codes, no fixed/guessable code, no
+   * phone-specific exception: every code is rejected here.
    */
-  async verifyOTP(phone: string, code: string): Promise<OtpVerifyResult> {
-    const cleaned = toMelipayamakRecipient(phone);
-
-    // SECURITY: Development test OTP 603770 — ONLY for allowlisted phones AND only in dev/preview
-    if (code === DEV_TEST_OTP && isDevToolsEnabled() && isTestPhone(cleaned)) {
-      return { success: true, message: "کد تایید معتبر است (تست)", errorCode: "none" };
-    }
-
+  async verifyOTP(_phone: string, _code: string): Promise<OtpVerifyResult> {
     return {
       success: false,
       message: "کد تایید نامعتبر یا منقضی شده است",

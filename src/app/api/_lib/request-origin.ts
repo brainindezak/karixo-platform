@@ -1,10 +1,21 @@
 import type { NextRequest } from "next/server";
+import { trustedBrowserOrigin } from "@/core/security/browser-origin";
 
-/** Same-origin cookie mutation. Server clients need not send Origin. */
+/** Same-origin cookie mutation. Non-browser server clients need not send Origin. */
 export function allowsBrowserMutation(req: NextRequest): boolean {
-  if (req.headers.get("sec-fetch-site") === "cross-site") return false;
+  const fetchSite = req.headers.get("sec-fetch-site");
+  if (fetchSite && fetchSite !== "same-origin") return false;
   const origin = req.headers.get("origin");
-  if (origin === null || origin === new URL(req.url).origin) return true;
-  try { return origin === new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "").origin; }
-  catch { return false; }
+  if (origin === null) return true;
+
+  try {
+    // Neither the URL nor the Host/forwarded headers are a deployed allowlist.
+    // The URL is used only as a local-development fallback.
+    const requestUrl = req.url ?? req.nextUrl?.href ?? "";
+    const requestOrigin = requestUrl ? new URL(requestUrl).origin : "";
+    const expected = trustedBrowserOrigin(requestOrigin);
+    return expected !== null && origin === expected;
+  } catch {
+    return false;
+  }
 }

@@ -1,12 +1,7 @@
 @import "tailwindcss";
-@import "@fontsource/vazirmatn/300.css";
-@import "@fontsource/vazirmatn/400.css";
-@import "@fontsource/vazirmatn/500.css";
-@import "@fontsource/vazirmatn/700.css";
-@import "@fontsource/vazirmatn/900.css";
 
 @theme {
-  --font-sans: "Vazirmatn", system-ui, -apple-system, sans-serif;
+  --font-sans: var(--font-arabic), var(--font-latin), "Vazirmatn", system-ui, -apple-system, sans-serif;
 
   --color-bg: #050507;
   --color-surface: #101016;
@@ -377,5 +372,25 @@ select:not([multiple]) {
   }
   .cta-shine::before {
     display: none !important;
+  }
+}
+
+/* ─── Hero entrance (pure CSS, SSR-safe — never renders content hidden) ───── */
+@keyframes hero-in-up {
+  from { opacity: 0; transform: translateY(26px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.hero-in,
+.hero-visual {
+  animation: hero-in-up 0.9s var(--ease-out-soft) both;
+}
+.hero-visual {
+  animation-duration: 1.1s;
+  animation-delay: 0.2s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-in,
+  .hero-visual {
+    animation: none !important;
   }
 }

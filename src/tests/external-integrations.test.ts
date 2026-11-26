@@ -322,12 +322,16 @@ const tests: TestCase[] = [
     },
   },
   {
-    name: "Melipayamak Provider: Dev test OTP is allowlist-only (rejected for a normal number)",
+    name: "Melipayamak Provider: every verifyOTP attempt is rejected (no allowlist, no fixed code)",
     test: async () => {
       const provider = new MelipayamakProvider({ username: "u", password: "p", patternId: 1 });
-      const stranger = await provider.verifyOTP("09121234567", "603770");
-      const allowlisted = await provider.verifyOTP("09137347258", "603770");
-      return stranger.success === false && allowlisted.success === true;
+      const rejections = await Promise.all([
+        provider.verifyOTP("09121234567", "999999"),
+        provider.verifyOTP("09119990001", "123456"),
+        provider.verifyOTP("09123456789", "123456"),
+        provider.verifyOTP("09119990002", "000000"),
+      ]);
+      return rejections.every((r) => r.success === false && r.errorCode === "invalid_code");
     },
   },
   {
@@ -349,6 +353,41 @@ const tests: TestCase[] = [
         otpService.setProviderForTesting(null);
         return active === "melipayamak";
       }),
+  },
+  {
+    name: "OTP Service Resolver: OTP_PROVIDER=mock is refused without test injection",
+    test: async () =>
+      withEnv(
+        { OTP_PROVIDER: "mock", KARIXO_E2E_ISOLATED: undefined, MELIPAYAMAK_USERNAME: undefined },
+        () => {
+          otpService.setProviderForTesting(null);
+          const active = otpService.activeProviderName;
+          otpService.setProviderForTesting(null);
+          return active === "melipayamak";
+        }
+      ),
+  },
+  {
+    name: "OTP Service Resolver: isolated-harness flags cannot enable a mock provider",
+    test: async () =>
+      withEnv(
+        {
+          OTP_PROVIDER: "mock",
+          KARIXO_E2E_ISOLATED: "1",
+          NODE_ENV: "test",
+          CONTEXT: undefined,
+          VERCEL: undefined,
+          NETLIFY: undefined,
+          VERCEL_ENV: undefined,
+          MELIPAYAMAK_USERNAME: undefined,
+        },
+        () => {
+          otpService.setProviderForTesting(null);
+          const active = otpService.activeProviderName;
+          otpService.setProviderForTesting(null);
+          return active === "melipayamak";
+        }
+      ),
   },
   {
     name: "OTP Service Resolver: legacy provider names never resolve to another gateway",

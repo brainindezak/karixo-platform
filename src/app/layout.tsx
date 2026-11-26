@@ -1,3 +1,4 @@
+import { vazirmatnArabic, vazirmatnLatin } from "@/core/fonts/vazirmatn";
 import { siteOrigin as baseUrl, serializeJsonLd } from "@/services/seo/site";
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
@@ -143,10 +144,8 @@ const websiteJsonLd = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="fa" dir="rtl" className="dark">
+    <html lang="fa" dir="rtl" className={`dark ${vazirmatnArabic.variable} ${vazirmatnLatin.variable}`}>
       <head>
-        <meta name="color-scheme" content="dark" />
-        <meta name="theme-color" content="#09090b" />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(organizationJsonLd) }}

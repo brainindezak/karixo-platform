@@ -28,7 +28,9 @@ export async function logAdminAction(input: {
       entityId: input.entityId ?? null,
       ipAddress: input.ip,
       details: input.metadata ?? {},
-      result: "success",
+      // Callers pass `failed` for refused/denied attempts; writing a constant
+      // "success" would make the trail claim the opposite of what happened.
+      result: input.result ?? "success",
     });
   } catch {
     // Audit logging must never break the originating operation.

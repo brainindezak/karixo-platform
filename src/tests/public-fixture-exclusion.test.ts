@@ -52,8 +52,8 @@ check("public request detail excludes demo request and user IDs", /DEVELOPMENT_O
 check("category counts exclude demo requests", /DEVELOPMENT_ONLY_REQUEST_IDS/.test(requestCategories) && /DEVELOPMENT_ONLY_USER_IDS/.test(requestCategories));
 
 const seed = source("src/db/seed-db.ts");
-check("deployed/production seed refuses ALLOW_TEST_SEED before writes", seed.indexOf("if ((isDeployedRuntime || isProdRuntime) && allowTestSeed)") >= 0 && seed.indexOf("if ((isDeployedRuntime || isProdRuntime) && allowTestSeed)") < seed.indexOf("await db.insert(provinces)"));
-check("development fixtures are gated to local non-production runs", /const seedDevelopmentFixtures = !isDeployedRuntime && !isProdRuntime/.test(seed) && /if \(seedDevelopmentFixtures\)/.test(seed));
+check("deployed/production seed refuses before any write", seed.indexOf("throw new Error(\"The seed is only available in a local development checkout\")") >= 0 && seed.indexOf("throw new Error(\"The seed is only available in a local development checkout\")") < seed.indexOf("await db.insert(provinces)"));
+check("seed never creates login-capable accounts (no users/profiles/requests/grants inserted)", !/db\s*\.\s*insert\s*\(\s*(users|specialistProfiles|specialistServices|clientProfiles|requests|bookings|userGrants|staffGrants|roleGrants|userRoleGrants)/.test(seed) && !/rolePermissions[^\n]*userId/.test(seed));
 
 const notifications = source("src/app/api/staff/notifications/route.ts");
 check("staff notifications no longer bootstrap fixture rows", !/bootstrapIfEmpty|db\.insert\(staffNotifications\)/.test(notifications));

@@ -1,7 +1,7 @@
+import { allowsBrowserMutation } from "../../../_lib/request-origin";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
-import { TEST_ACCOUNTS } from "@/core/dev/testAccounts";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { recordPilotOtpProof } from "@/services/identity/otp-proof";
@@ -13,7 +13,7 @@ import { verifyOtpChallenge } from "@/services/otp/otp-challenge-service";
 import { normalizeIranianMobile } from "@/services/otp/otp-phone";
 import { requireStaffTotp } from "@/services/otp/totp";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
-import { isAccountUsable } from "@/core/security/accountStatus";
+import { isAccountUsable, isStaffRole } from "@/core/security/accountStatus";
 import {
   resolveAuthRedirectPath,
   resolveSpecialistOnboardingComplete,
@@ -29,14 +29,6 @@ import {
   type AuthEntryKey,
 } from "@/core/auth/entries";
 
-const DEV_USERS: Record<string, { id: string; phone: string; firstName: string; lastName: string; role: string }> =
-  Object.fromEntries(
-    TEST_ACCOUNTS.map((a) => [
-      a.phone,
-      { id: a.id, phone: a.phone, firstName: a.firstName, lastName: a.lastName, role: a.role },
-    ])
-  );
-
 const ALLOWED_REGISTER_ROLES = ["client", "specialist"] as const;
 
 const INVALID_OTP = {
@@ -46,6 +38,9 @@ const INVALID_OTP = {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!allowsBrowserMutation(req)) {
+      return NextResponse.json({ error: "ORIGIN_FORBIDDEN", message: "origin درخواست مجاز نیست" }, { status: 403 });
+    }
     const body = await req.json();
     const { phone, code, totp, next } = body as {
       phone: string;
@@ -174,9 +169,34 @@ export async function POST(req: NextRequest) {
     }
 
     const [otpUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
+    const isExplicitRegistration = body.register === true;
 
     if (otpUser && !isAccountUsable(otpUser)) {
       return NextResponse.json(INVALID_OTP, { status: 400 });
+    }
+
+    // ── Entry / role separation for an EXISTING identity ───────────────────
+    // The public registration form may finish an unfinished public sign-up,
+    // but it must never rewrite an organizational identity: doing so would let
+    // a phone code replace a staff/super-admin role with the requested one
+    // before the entry check runs. Verified here (after OTP verification, so
+    // this cannot be used to discover staff numbers) and BEFORE any write, so
+    // a refused attempt leaves the row exactly as it was.
+    if (isExplicitRegistration && otpUser && isStaffRole(otpUser.role)) {
+      await logActivity({
+        userId: otpUser.id,
+        action: "register_wrong_entry",
+        entityType: "auth",
+        metadata: { phone: cleanedPhone, entry, role: otpUser.role },
+      });
+      return NextResponse.json(
+        {
+          error: "WRONG_ENTRY",
+          message: "این شماره متعلق به حساب سازمانی است؛ ثبت‌نام عمومی برای آن مجاز نیست",
+          loginPath: loginPathForRole(otpUser.role),
+        },
+        { status: 403 }
+      );
     }
 
     if (otpUser && (otpUser.otpCode || otpUser.otpExpiresAt)) {
@@ -193,7 +213,6 @@ export async function POST(req: NextRequest) {
 
     const existingUser = otpUser;
     const hadRealAccount = !!existingUser?.isVerified;
-    const isExplicitRegistration = body.register === true;
 
     if (isExplicitRegistration) {
       if (existingUser?.isVerified) {
@@ -245,20 +264,19 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const devIdentity = DEV_USERS[cleanedPhone];
-      const firstName = (body.firstName?.trim() || devIdentity?.firstName || "کاربر").slice(0, 100);
-      const lastName = (body.lastName?.trim() || devIdentity?.lastName || "کاریکسو").slice(0, 100);
+      const firstName = body.firstName!.trim().slice(0, 100);
+      const lastName = body.lastName!.trim().slice(0, 100);
       const requestedRole = body.role as typeof users.$inferInsert.role;
       const role =
         requestedRole && ALLOWED_REGISTER_ROLES.includes(requestedRole as never)
           ? requestedRole
-          : (devIdentity?.role as typeof users.$inferInsert.role) ?? "client";
+          : "client";
 
       const now = new Date();
       await db
         .insert(users)
         .values({
-          id: devIdentity?.id ?? `usr_${Date.now()}`,
+          id: `usr_${Date.now()}`,
           phone: cleanedPhone,
           firstName,
           lastName,

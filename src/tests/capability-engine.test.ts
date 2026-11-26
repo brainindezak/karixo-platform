@@ -1094,15 +1094,43 @@ async function dbChecks() {
   check("7i. an unknown specialist id yields a null context (no permissive default)", missing === null);
 
   // onboarding_state must be readable/writable through the declared column.
-  const onboardingRow = await db
-    .select({ onboardingState: specialistProfiles.onboardingState })
-    .from(specialistProfiles)
-    .limit(1);
-  check("7j. specialist_profiles.onboarding_state is selectable through the schema and defaults to {}",
-    onboardingRow.length > 0 &&
-    typeof onboardingRow[0].onboardingState === "object" &&
-    onboardingRow[0].onboardingState !== null,
-    onboardingRow[0]?.onboardingState);
+  // If this database has no specialist profiles, create a throwaway synthetic
+  // one (and delete it after the check) instead of skipping the assertion.
+  let syntheticProfileId: string | null = null;
+  let syntheticUserId: string | null = null;
+  try {
+    let onboardingRow = await db
+      .select({ onboardingState: specialistProfiles.onboardingState })
+      .from(specialistProfiles)
+      .limit(1);
+    if (onboardingRow.length === 0) {
+      const stamp = Date.now();
+      syntheticUserId = `usr_cap_7j_${stamp}`;
+      syntheticProfileId = `spc_cap_7j_${stamp}`;
+      await db
+        .insert(users)
+        .values({ id: syntheticUserId, phone: `0912${String(stamp).slice(-7)}9`, role: "specialist", isActive: true, isVerified: true })
+        .onConflictDoNothing();
+      await db
+        .insert(specialistProfiles)
+        .values({ id: syntheticProfileId, userId: syntheticUserId, verificationStatus: "approved", onboardingState: {} })
+        .onConflictDoNothing();
+      onboardingRow = await db
+        .select({ onboardingState: specialistProfiles.onboardingState })
+        .from(specialistProfiles)
+        .limit(1);
+    }
+    check("7j. specialist_profiles.onboarding_state is selectable through the schema and defaults to {}",
+      onboardingRow.length > 0 &&
+      typeof onboardingRow[0].onboardingState === "object" &&
+      onboardingRow[0].onboardingState !== null,
+      onboardingRow[0]?.onboardingState);
+  } finally {
+    if (syntheticProfileId && syntheticUserId) {
+      await db.delete(specialistProfiles).where(eq(specialistProfiles.id, syntheticProfileId)).catch(() => undefined);
+      await db.delete(users).where(eq(users.id, syntheticUserId)).catch(() => undefined);
+    }
+  }
 }
 
 function finish() {

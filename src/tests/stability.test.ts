@@ -7,7 +7,7 @@
 // Run with: npx tsx src/tests/stability.test.ts
 
 import { normalizeNotifications } from "@/core/services/notificationService";
-import { DEV_TOOLS_ENABLED } from "@/core/dev/devMode";
+import { isProductionRuntime, isLocalDevelopmentRuntime } from "@/core/dev/devMode";
 import { transitionRequest } from "@/core/workflows/requestStateMachine";
 
 interface TestCase {
@@ -79,15 +79,15 @@ const tests: TestCase[] = [
       transitionRequest("waiting_settlement", "settle", "specialist").allowed === false,
   },
   {
-    name: "DEV_TOOLS_ENABLED is false in production builds",
+    name: "dev-tools gating is fail-closed: never true in production or deployed runtimes",
     test: () => {
-      // In this test runner NODE_ENV is 'production' (tsx via script? actually
-      // test), so assert the rule: production ⇒ hidden. The flag must be false
-      // when NODE_ENV === 'production' and NEXT_PUBLIC_USE_MOCK_API is falsy.
-      const prod = process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_USE_MOCK_API !== "true";
-      if (prod) return DEV_TOOLS_ENABLED === false;
-      // In dev, the flag may be true — that is intended behavior.
-      return true;
+      // The dev-tools flag is gone; the only local-dev gate that remains must
+      // never report true for a production or deployed runtime.
+      const deployed = Boolean(
+        process.env.NETLIFY || process.env.VERCEL || process.env.CONTEXT || process.env.VERCEL_ENV
+      );
+      if (isProductionRuntime() || deployed) return !isLocalDevelopmentRuntime();
+      return isLocalDevelopmentRuntime() === true || isProductionRuntime() === false;
     },
   },
 ];

@@ -3,9 +3,8 @@
 // client component (`SpecialistsPageClient`) because it depends on
 // `useSearchParams` + fetch. To make the page meaningful for crawlers AND for
 // users who land with JavaScript disabled, this server component renders the
-// H1, intro paragraph, and an indexable category quick-nav BEFORE the client
-// island. The client island overlays the search/list UI on top of the static
-// server-rendered shell — the H1 is only ever present once in the DOM.
+// H1 + intro, then the client island (search + list) takes the page's top —
+// categories sit AFTER the marketplace, just before the footer.
 
 import { PageSeo } from "@/components/seo/PageSeo";
 import { publicPages } from "@/services/seo/publicPages";
@@ -39,25 +38,6 @@ export default function SpecialistsPage() {
               </p>
             </div>
           </div>
-
-          {/* Indexable category quick-nav — useful for crawlers AND for users
-              who land with JS disabled. Each link goes to the canonical
-              /services/[slug] page, strengthening the topical cluster. */}
-          <nav aria-label="دسته‌بندی متخصصین" className="mt-6">
-            <ul className="flex flex-wrap gap-2">
-              {CATEGORIES.map((c) => (
-                <li key={c.slug}>
-                  <Link
-                    href={`/services/${c.slug}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs bg-surface border border-border text-text-secondary hover:border-accent hover:text-accent transition-colors"
-                  >
-                    {c.icon && <span aria-hidden="true">{c.icon}</span>}
-                    <span>{c.name}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
         </div>
       </section>
 
@@ -70,6 +50,50 @@ export default function SpecialistsPage() {
       >
         <SpecialistsPageClient />
       </Suspense>
+
+      {/* Indexable category quick-nav — useful for crawlers AND for users.
+          Categories live AFTER the marketplace so the search/list section
+          opens the page; each link goes to the canonical /services/[slug] page. */}
+      <section
+        id="specialist-categories"
+        aria-labelledby="specialist-categories-heading"
+        className="border-t border-border bg-surface/40"
+      >
+        <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-10 sm:py-12">
+          <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2 mb-6">
+            <div>
+              <h2 id="specialist-categories-heading" className="text-xl sm:text-2xl font-black">
+                دسته‌بندی خدمات
+              </h2>
+              <p className="mt-1 text-sm text-text-secondary">
+                دسته موردنظرتان را انتخاب کنید و خدمات تخصصی هر حوزه را ببینید.
+              </p>
+            </div>
+            <Link href="/services" className="text-sm text-accent hover:underline shrink-0">
+              مشاهده همه خدمات ←
+            </Link>
+          </div>
+
+          <nav aria-label="دسته‌بندی خدمات">
+            <ul className="flex flex-wrap gap-2.5">
+              {CATEGORIES.map((c) => (
+                <li key={c.slug}>
+                  <Link
+                    href={`/services/${c.slug}`}
+                    className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm bg-bg border border-border text-text-secondary hover:border-accent/60 hover:text-accent transition-colors"
+                  >
+                    {c.icon && <span aria-hidden="true">{c.icon}</span>}
+                    <span>{c.name}</span>
+                    <span className="text-[10px] text-text-faint">
+                      {c.subcategories.length.toLocaleString("fa-IR")}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </div>
+      </section>
 
       <Footer />
     </div>

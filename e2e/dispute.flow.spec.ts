@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { TEST_USERS, loginViaDevLogin, loginViaDevLoginFresh } from "./helpers/dev-login";
+import { loginViaFixtureFresh } from "./helpers/isolated-auth";
 import {
   seedMarketplaceFlow, completeAndRequestSettlement, seedOpenDispute, dbQuery,
   getEscrowByRequest, getLedgerForPayment, getPayment, getSettlementTransactions, stepUpAsStaff, closePool,
@@ -10,13 +10,13 @@ import {
 test.describe("dispute flow", () => {
   test.afterAll(async () => { await closePool(); });
 
-  test("verified staff cannot release, refund, or administratively close a financial dispute", async ({ request, playwright }) => {
-    const client = await loginViaDevLogin(request, TEST_USERS.client.phone);
-    const specialist = await loginViaDevLoginFresh(playwright, TEST_USERS.specialist.phone);
+  test("verified staff cannot release, refund, or administratively close a financial dispute", async ({ playwright }) => {
+    const client = await loginViaFixtureFresh(playwright, "client");
+    const specialist = await loginViaFixtureFresh(playwright, "specialist");
     const flow = await seedMarketplaceFlow(client, specialist);
     await completeAndRequestSettlement(specialist, client, flow.requestId);
     const disputeId = await seedOpenDispute(flow.requestId);
-    const admin = await loginViaDevLogin(request, TEST_USERS.admin.phone);
+    const admin = await loginViaFixtureFresh(playwright, "admin");
     await stepUpAsStaff(admin);
     const before = await getLedgerForPayment(flow.paymentId);
 

@@ -16,12 +16,15 @@ export function KarixoLogo({
   size = 40,
   withWordmark = true,
   showTagline,
+  stacked = false,
   className = "",
   priority = false,
 }: {
   size?: number;
   withWordmark?: boolean;
   showTagline?: boolean;
+  /** Stack logo + wordmark vertically (default is the horizontal lockup). */
+  stacked?: boolean;
   className?: string;
   priority?: boolean;
 }) {
@@ -33,9 +36,10 @@ export function KarixoLogo({
     : size >= 48
       ? "text-2xl"
       : "text-[17px] sm:text-lg";
+  const flex = stacked ? "flex-col items-center text-center" : "items-center";
 
   return (
-    <span className={`inline-flex items-center select-none ${withWordmark ? "gap-2" : ""} ${className}`}>
+    <span className={`inline-flex select-none ${flex} ${withWordmark ? (stacked ? "gap-3" : "gap-2") : ""} ${className}`}>
       <span
         className={
           fillParent
@@ -61,12 +65,12 @@ export function KarixoLogo({
       </span>
 
       {withWordmark && (
-        <span className={`${compact ? "hidden sm:flex" : "flex"} flex-col leading-none`}>
+        <span className={`${compact ? "hidden sm:flex" : "flex"} flex-col leading-none ${stacked ? "items-center gap-1" : ""}`}>
           <span className={`font-black tracking-tight text-text ${wordClass}`}>
             کاریکسو
           </span>
           {tagline && (
-            <span className="mt-1 text-[10px] font-medium text-text-faint">
+            <span className={`font-medium text-text-faint ${stacked ? "mt-1.5 text-[11px]" : "mt-1 text-[10px]"}`}>
               بازار هوشمند خدمات
             </span>
           )}

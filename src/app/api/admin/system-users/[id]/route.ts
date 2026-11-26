@@ -15,7 +15,7 @@ import {
   syncStaffIdentity,
   unlockStaffIdentity,
 } from "@/services/auth/staff-provisioning";
-import { checkUsername, generateStrongPassword } from "@/core/auth/staff-credentials";
+import { checkPassword, checkUsername, generateStrongPassword } from "@/core/auth/staff-credentials";
 import { isUsernameTaken } from "@/services/auth/staff-auth-service";
 import { isStaffRole } from "@/core/security/accountStatus";
 
@@ -114,18 +114,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     let revokeSessions = false;
     let temporaryPassword: string | null = null;
 
-    // ── Descriptive fields ────────────────────────────────────────────────
-    if (typeof body.firstName === "string" && body.firstName.trim()) {
-      updates.firstName = body.firstName.trim().slice(0, 100);
-    }
-    if (typeof body.lastName === "string" && body.lastName.trim()) {
-      updates.lastName = body.lastName.trim().slice(0, 100);
-    }
-    if (typeof body.email === "string") {
-      updates.email = body.email.trim() || null;
-    }
-
-    // ── Username ──────────────────────────────────────────────────────────
+    // ── Validate the ENTIRE request before writing anything ────────────────
+    // One request can carry a username, a role and a password together. Every
+    // check runs first so a rejected field cannot leave a half-applied update
+    // (username stored, role refused) while the caller is told it failed.
+    let normalizedUsername: string | null = null;
     if (typeof body.username === "string" && body.username.trim()) {
       if (!target.userId) {
         return NextResponse.json(
@@ -149,40 +142,93 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           { status: 409 }
         );
       }
-      await db
-        .update(users)
-        .set({ username: check.normalized, updatedAt: new Date() })
-        .where(eq(users.id, target.userId));
-      messages.push("نام کاربری تغییر کرد");
-      auditActions.push(`تغییر نام کاربری «${staffName}» به «${check.normalized}»`);
+      normalizedUsername = check.normalized;
     }
 
-    // ── Role ──────────────────────────────────────────────────────────────
+    let newRole: typeof roles.$inferSelect | null = null;
     if (typeof body.roleId === "string" && body.roleId) {
-      const [newRole] = await db.select().from(roles).where(eq(roles.id, body.roleId)).limit(1);
-      if (!newRole) {
-        return NextResponse.json({ error: "VALIDATION_ERROR", message: "نقش انتخاب شده معتبر نیست" }, { status: 400 });
-      }
-      if (!isStaffRole(newRole.key) || newRole.key === "super_admin") {
+      const [candidate] = await db.select().from(roles).where(eq(roles.id, body.roleId)).limit(1);
+      if (!candidate) {
         return NextResponse.json(
-          {
-            error: "FORBIDDEN",
-            message: "این نقش از طریق پنل قابل تخصیص نیست",
-          },
+          { error: "VALIDATION_ERROR", message: "نقش انتخاب شده معتبر نیست" },
+          { status: 400 }
+        );
+      }
+      if (!isStaffRole(candidate.key) || candidate.key === "super_admin") {
+        return NextResponse.json(
+          { error: "FORBIDDEN", message: "این نقش از طریق پنل قابل تخصیص نیست" },
           { status: 403 }
         );
       }
       // The caller may not grant a role above their own (the same rule that
       // governs creation, so the two paths cannot diverge).
-      if (!canManageRole(auth.ctx.user.role, newRole.key)) {
+      if (!canManageRole(auth.ctx.user.role, candidate.key)) {
         return NextResponse.json(
           { error: "FORBIDDEN", message: "شما مجاز به تخصیص این نقش نیستید" },
           { status: 403 }
         );
       }
+      newRole = candidate;
+    }
 
+    const passwordInput = typeof body.password === "string" ? body.password : "";
+    const wantsReset = body.resetPassword === true;
+    const newPassword = passwordInput || (wantsReset ? generateStrongPassword(24) : "");
+    const mustChange = body.mustChangePassword !== false;
+    if (newPassword) {
+      if (!target.userId) {
+        return NextResponse.json(
+          {
+            error: "NO_IDENTITY",
+            message: "این حساب ورودی ندارد؛ ابتدا نام کاربری و رمز عبور تعیین کنید",
+          },
+          { status: 400 }
+        );
+      }
+      const policy = checkPassword(newPassword, {
+        username: target.username ?? undefined,
+        firstName: target.firstName,
+        lastName: target.lastName,
+      });
+      if (!policy.ok) {
+        return NextResponse.json(
+          {
+            error: "WEAK_PASSWORD",
+            message: policy.errors[0] ?? "رمز عبور به‌اندازه کافی قوی نیست",
+            details: policy.errors,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    // ── Descriptive fields ────────────────────────────────────────────────
+    if (typeof body.firstName === "string" && body.firstName.trim()) {
+      updates.firstName = body.firstName.trim().slice(0, 100);
+    }
+    if (typeof body.lastName === "string" && body.lastName.trim()) {
+      updates.lastName = body.lastName.trim().slice(0, 100);
+    }
+    if (typeof body.email === "string") {
+      updates.email = body.email.trim() || null;
+    }
+
+    // ── Username ──────────────────────────────────────────────────────────
+    if (normalizedUsername && target.userId) {
+      await db
+        .update(users)
+        .set({ username: normalizedUsername, updatedAt: new Date() })
+        .where(eq(users.id, target.userId));
+      messages.push("نام کاربری تغییر کرد");
+      auditActions.push(`تغییر نام کاربری «${staffName}» به «${normalizedUsername}»`);
+    }
+
+    // ── Role (already validated above) ────────────────────────────────────
+    // The identity's `role` is written together with the profile row below, so
+    // a failed profile write cannot leave the login carrying a new role the
+    // panel never recorded.
+    if (newRole) {
       updates.roleId = newRole.id;
-      await syncStaffIdentity({ userId: target.userId, roleKey: newRole.key });
       revokeSessions = true;
       messages.push("نقش کاربر تغییر کرد");
       auditActions.push(`تغییر نقش «${staffName}» به «${newRole.name}»`);
@@ -227,27 +273,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       await syncStaffIdentity({ userId: target.userId, isActive: true, suspended: false });
     }
 
-    // ── Password ──────────────────────────────────────────────────────────
+    // ── Password (already policy-checked above) ───────────────────────────
     // Two modes:
     //   • `password` supplied → the super admin chose it;
     //   • `resetPassword: true` with no password → one is generated here and
     //     returned exactly once (never stored, never audited).
-    const passwordInput = typeof body.password === "string" ? body.password : "";
-    const wantsReset = body.resetPassword === true;
-
-    if (passwordInput || wantsReset) {
-      if (!target.userId) {
-        return NextResponse.json(
-          {
-            error: "NO_IDENTITY",
-            message: "این حساب ورودی ندارد؛ ابتدا نام کاربری و رمز عبور تعیین کنید",
-          },
-          { status: 400 }
-        );
-      }
-
-      const newPassword = passwordInput || generateStrongPassword(24);
-      const mustChange = body.mustChangePassword !== false;
+    if (newPassword) {
       const applied = await setStaffPassword({
         target,
         password: newPassword,
@@ -290,6 +321,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     // ── Persist the profile row ───────────────────────────────────────────
     await db.update(systemUsers).set(updates).where(eq(systemUsers.id, id));
+
+    if (newRole) {
+      await syncStaffIdentity({ userId: target.userId, roleKey: newRole.key });
+    }
 
     if (updates.firstName || updates.lastName || updates.email !== undefined) {
       await syncStaffIdentity({

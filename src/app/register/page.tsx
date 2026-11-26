@@ -13,6 +13,7 @@ import { KarixoLogo } from "@/components/ui/KarixoLogo";
 import { LoginHeroPanel, LoginPageBackground } from "@/components/auth/LoginHeroPanel";
 import { CURRENT_TERMS_VERSION, TERMS_ROUTE } from "@/core/legal/terms";
 import { sanitizeRedirectUrl } from "@/core/security/redirect-url";
+import { normalizeIranianMobile } from "@/services/otp/otp-phone";
 
 function RegisterForm() {
   const router = useRouter();
@@ -57,8 +58,8 @@ function RegisterForm() {
     const nextErrors: typeof fieldErrors = {};
     if (!form.firstName.trim()) nextErrors.firstName = "نام الزامی است";
     if (!form.lastName.trim()) nextErrors.lastName = "نام خانوادگی الزامی است";
-    const cleaned = form.phone.replace(/[\s\-()]+/g, "");
-    if (!/^09\d{9}$/.test(cleaned)) nextErrors.phone = "شماره موبایل معتبر نیست";
+    const cleaned = normalizeIranianMobile(form.phone);
+    if (!cleaned) nextErrors.phone = "شماره موبایل معتبر نیست";
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
       showToast("error", "لطفا اطلاعات را کامل و صحیح وارد کنید");
@@ -78,7 +79,6 @@ function RegisterForm() {
         showToast("success", "کد تایید ارسال شد");
         setStep("otp");
         setTimer(120);
-        if (data._dev_otp) setOtp(String(data._dev_otp).split(""));
       } else {
         showToast("error", data.message || "خطا");
       }
@@ -101,7 +101,7 @@ function RegisterForm() {
     setLoading(true);
     setOtpError(false);
     try {
-      const cleaned = form.phone.replace(/[\s\-()]+/g, "");
+      const cleaned = normalizeIranianMobile(form.phone);
       const res = await fetch("/api/auth/otp/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

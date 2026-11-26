@@ -3,7 +3,7 @@
 //   * pure destination resolver (role homes, role-safe `next`, onboarding)
 //   * OTP verify returns an authoritative server-side `redirectPath`
 //   * recovery verify returns an authoritative `redirectPath`
-//   * dev-login returns an authoritative `redirectPath`
+//   * the dev-login route is removed outright
 //   * the legacy Bearer/localStorage token channel is removed server-side
 //   * authHeaders() no longer reads/produces a token
 //   * /api/admin/verification/review uses the permission matrix (not inline role)
@@ -14,19 +14,20 @@ import { NextRequest } from "next/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { db } from "@/db";
-import { users } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { users, sessions, specialistProfiles } from "@/db/schema";
+import { otpChallenges } from "@/db/otp-schema";
+import { eq, inArray } from "drizzle-orm";
 import { resolvePostAuthDestination, canRoleAccessPath, homeForRole } from "@/core/auth/destination";
 import { resolveAuthRedirectPath } from "@/app/api/_lib/auth-redirect";
 import { createSession, getSessionToken } from "@/app/api/_lib/session-manager";
 import { authHeaders, getStoredToken } from "@/components/auth/session";
-import { TEST_USERS, E2E_OTP as DEV_OTP } from "../../e2e/helpers/dev-login";
+import { existsSync } from "node:fs";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
 import { POST as otpVerify } from "@/app/api/auth/otp/verify/route";
 import { POST as otpRequest } from "@/app/api/auth/otp/request/route";
 import { POST as recoveryVerify } from "@/app/api/auth/recovery/verify/route";
-import { POST as devLogin } from "@/app/api/auth/dev-login/route";
 import { POST as verificationReview } from "@/app/api/admin/verification/review/route";
+import { injectSyntheticOtp, restoreSyntheticOtp, syntheticPhone } from "./helpers/synthetic-otp";
 
 let passed = 0;
 let failed = 0;
@@ -71,6 +72,15 @@ async function main() {
     console.error("❌ DATABASE_URL is not set — this suite requires a real database.");
     process.exit(1);
   }
+
+  // IDs created by THIS run only — recorded as they are inserted so the
+  // cleanup in `finally` can target exactly the rows this run created and
+  // nothing else (seeded dev accounts / curated rows are never touched).
+  const createdUserIds: string[] = [];
+  const createdPhones: string[] = [];
+  let crashed = false;
+
+  const { mock: otpMock, getCode } = injectSyntheticOtp();
 
   try {
     // ── 1. Pure destination resolver ───────────────────────────────────────
@@ -125,18 +135,32 @@ async function main() {
     // Each role authenticates through ITS OWN entry (see `@/core/auth/entries`);
     // the public entry accepts client + specialist only.
     // The PUBLIC entry keeps phone + OTP for the public audience only.
+    // A freshly-isolated client goes straight to its dashboard; a freshly-
+    // isolated specialist with no profile yet is sent to onboarding (never a
+    // fabricated "dashboard" — onboarding state is resolved server-side).
     const rolesCases = [
       { role: "client", expected: "/client/dashboard", entry: "public" },
-      { role: "specialist", expected: "/specialist/dashboard", entry: "public" },
+      { role: "specialist", expected: "/specialist/services?onboarding=1", entry: "public" },
     ];
 
     for (const tc of rolesCases) {
-      const phone = tc.role === "client" ? TEST_USERS.client.phone : TEST_USERS.specialist.phone;
+      const phone = syntheticPhone();
+      const userId = `usr_role_${tc.role}_${Date.now()}`;
+      createdUserIds.push(userId);
+      createdPhones.push(phone);
+      await db.insert(users).values({
+        id: userId,
+        phone,
+        role: tc.role as never,
+        isActive: true,
+        isVerified: true,
+      }).onConflictDoNothing();
 
       const req = await otpRequest(fakeReq({ phone, register: false }));
       check(`otp/request ok for ${tc.role}`, req.status === 200, req.status);
       const reqBody = await req.json().catch(() => ({}));
-      const code = (reqBody as { _dev_otp?: string })._dev_otp || DEV_OTP;
+      check("otp request does not echo the code", (reqBody as { _dev_otp?: string })._dev_otp === undefined);
+      const code = getCode(phone);
 
       const res = await otpVerify(fakeReq({ phone, code, entry: tc.entry }, {}, undefined));
       const body = await res.json().catch(() => ({}));
@@ -159,7 +183,7 @@ async function main() {
       ["moderator", "moderator", "/moderator/login"],
       ["admin", "admin", "/admin/login"],
     ] as const) {
-      const refused = await otpVerify(fakeReq({ phone: TEST_USERS.support.phone, code: DEV_OTP, entry }));
+      const refused = await otpVerify(fakeReq({ phone: syntheticPhone(), code: "000000", entry }));
       const refusedBody = await refused.json().catch(() => ({}));
       check(
         `otp/verify refuses the ${entry} entry (${role} audience)`,
@@ -179,11 +203,22 @@ async function main() {
 
     // Direct `/admin/dashboard` for client must be resolved to client home, not
     // honored as next.
-    const clientReq = await otpRequest(fakeReq({ phone: TEST_USERS.client.phone, register: false }));
-    const clientReqBody = await clientReq.json();
+    const nextPhone = syntheticPhone();
+    const nextUserId = `usr_next_${Date.now()}`;
+    createdUserIds.push(nextUserId);
+    createdPhones.push(nextPhone);
+    await db.insert(users).values({
+      id: nextUserId,
+      phone: nextPhone,
+      role: "client" as never,
+      isActive: true,
+      isVerified: true,
+    }).onConflictDoNothing();
+    await otpRequest(fakeReq({ phone: nextPhone, register: false }));
+    const nextCode = getCode(nextPhone);
     const clientRes = await otpVerify(fakeReq({
-      phone: TEST_USERS.client.phone,
-      code: (clientReqBody as { _dev_otp?: string })._dev_otp || DEV_OTP,
+      phone: nextPhone,
+      code: nextCode,
       next: "/admin/dashboard",
     }));
     const clientBody = await clientRes.json();
@@ -198,10 +233,9 @@ async function main() {
     // server must resolve it after the session exists. A brand-new specialist
     // registering from a `?next=/specialist/services?onboarding=1` deep link
     // keeps that destination; an out-of-role next is ignored.
-    const regPhone = `0936${String(Date.now()).slice(-7)}`;
+    const regPhone = syntheticPhone();
     const regReq = await otpRequest(fakeReq({ phone: regPhone, register: true }, { "x-forwarded-for": "5.5.5.5" }));
-    const regBody = await regReq.json();
-    const regCode = (regBody as { _dev_otp?: string })._dev_otp || DEV_OTP;
+    const regCode = getCode(regPhone);
     const regRes = await otpVerify(fakeReq({
       phone: regPhone,
       code: regCode,
@@ -222,6 +256,8 @@ async function main() {
     check("fresh specialist registration sets a session cookie", regRes.cookies?.get?.("karixo_session")?.value?.length === 64);
     const [regUser] = await db.select({ id: users.id, role: users.role }).from(users).where(eq(users.phone, regPhone)).limit(1);
     check("fresh registration persisted a real specialist row", regUser?.role === "specialist", regUser);
+    if (regUser?.id) createdUserIds.push(regUser.id);
+    createdPhones.push(regPhone);
 
     // The client contract behind that server behaviour: both auth pages must
     // preserve `?next=` so a deep-linked guest returns to the page they
@@ -247,14 +283,24 @@ async function main() {
     );
 
     // ── 4. Recovery verify returns authoritative redirectPath ───────────────
-    // Generate fresh recovery codes for the support account, then consume one.
+    // Generate fresh recovery codes for an isolated staff account, then consume one.
     const { POST: recoveryGenerate } = await import("@/app/api/auth/recovery/generate/route");
 
-    const supLogin = await devLogin(fakeReq({ phone: TEST_USERS.support.phone }));
-    const supCookies = supLogin.cookies?.get?.("karixo_session");
-    check("dev-login sets cookie for support", !!supCookies?.value);
+    const supPhone = syntheticPhone();
+    const supUserId = `usr_recovery_support_${Date.now()}`;
+    createdUserIds.push(supUserId);
+    createdPhones.push(supPhone);
+    await db.insert(users).values({
+      id: supUserId,
+      phone: supPhone,
+      role: "support_agent" as never,
+      isActive: true,
+      isVerified: true,
+    }).onConflictDoNothing();
+    const supSession = await createSession({ userId: supUserId });
+    check("isolated staff account can be sessioned (same row a password login would create)", !!supSession?.token);
 
-    const genRes = await recoveryGenerate(fakeReq({}, {}, supCookies?.value));
+    const genRes = await recoveryGenerate(fakeReq({}, {}, supSession?.token));
     const genBody = await genRes.json().catch(() => ({}));
     const codes = (genBody as { data?: { codes?: string[] } }).data?.codes;
     check("recovery codes generated for support", Array.isArray(codes) && codes.length > 0);
@@ -264,7 +310,7 @@ async function main() {
       // way into an organizational account, otherwise it would bypass the
       // password entirely. Staff recovery is the panel's "reset password".
       const recoveryReq = await recoveryVerify(fakeReq({
-        phone: TEST_USERS.support.phone,
+        phone: supPhone,
         code: codes[0],
       }));
       const recoveryBody = await recoveryReq.json().catch(() => ({}));
@@ -280,7 +326,7 @@ async function main() {
 
       // The same code on the organizational entry is refused outright.
       const onStaffEntry = await recoveryVerify(fakeReq({
-        phone: TEST_USERS.support.phone,
+        phone: supPhone,
         code: codes[1] ?? codes[0],
         entry: "support",
       }));
@@ -292,34 +338,26 @@ async function main() {
       );
     }
 
-    // ── 5. Dev-login authoritative redirectPath + legacy next safe ─────────
-    const devRes = await devLogin(fakeReq({ phone: TEST_USERS.admin.phone, next: "/super-admin" }));
-    const devBody = await devRes.json();
-    check(
-      "dev-login super_admin redirectPath",
-      (devBody as { data?: { redirectPath?: string } }).data?.redirectPath === "/super-admin"
-    );
-    const devClientRes = await devLogin(fakeReq({ phone: TEST_USERS.client.phone, next: "/super-admin" }));
-    const devClientBody = await devClientRes.json();
-    check(
-      "dev-login client cannot be sent to /super-admin via next",
-      (devClientBody as { data?: { redirectPath?: string } }).data?.redirectPath === "/client/dashboard"
-    );
+    // ── 5. Dev-login route removed outright ────────────────────────────────
+    check("dev-login route file is gone", !existsSync(join(process.cwd(), "src", "app", "api", "auth", "dev-login", "route.ts")));
+    check("dev-login helper module is gone", !existsSync(join(process.cwd(), "e2e", "helpers", "dev-login.ts")));
 
     // ── 5b. Entries are separate: a session is only issued by an entry that
     //        lists the account's role. Both checks run AFTER a valid OTP, so
     //        they can never act as an account-existence oracle.
     {
       const requestCode = async (phone: string) => {
-        const req = await otpRequest(fakeReq({ phone, register: false }));
-        const b = await req.json();
-        return (b as { _dev_otp?: string })._dev_otp || DEV_OTP;
+        await otpRequest(fakeReq({ phone, register: false }));
+        return getCode(phone);
       };
 
       // A normal customer posting to the administrative entry.
       const clientPhone = phoneFromRole("client", "wrong-entry");
+      const clientUserId = `usr_entry_client_${Date.now()}`;
+      createdUserIds.push(clientUserId);
+      createdPhones.push(clientPhone);
       await db.insert(users).values({
-        id: `usr_entry_client_${Date.now()}`,
+        id: clientUserId,
         phone: clientPhone,
         role: "client" as never,
         isActive: true,
@@ -351,8 +389,11 @@ async function main() {
 
       // A staff account posting to the public entry.
       const staffPhone = phoneFromRole("super_admin", "wrong-entry");
+      const staffUserId = `usr_entry_staff_${Date.now()}`;
+      createdUserIds.push(staffUserId);
+      createdPhones.push(staffPhone);
       await db.insert(users).values({
-        id: `usr_entry_staff_${Date.now()}`,
+        id: staffUserId,
         phone: staffPhone,
         role: "super_admin" as never,
         isActive: true,
@@ -401,8 +442,11 @@ async function main() {
     };
     const createUser = async (role: string) => {
       const phone = phoneFromRole(role, "review");
+      const userId = `usr_phase1_${role}_${Date.now()}`;
+      createdUserIds.push(userId);
+      createdPhones.push(phone);
       await db.insert(users).values({
-        id: `usr_phase1_${role}_${Date.now()}`,
+        id: userId,
         phone,
         role: role as never,
         isActive: true,
@@ -422,9 +466,8 @@ async function main() {
         return { phone, cookie: session.token };
       }
 
-      const req = await otpRequest(fakeReq({ phone, register: false }));
-      const reqB = await req.json();
-      const code = (reqB as { _dev_otp?: string })._dev_otp || DEV_OTP;
+      await otpRequest(fakeReq({ phone, register: false }));
+      const code = getCode(phone);
       const res = await otpVerify(fakeReq({ phone, code, entry: entryForRoleKey[role] ?? "public" }));
       const cookie = res.cookies?.get?.("karixo_session")?.value;
       return { phone, cookie };
@@ -449,11 +492,37 @@ async function main() {
     check("verification/review admits super_admin (clean 404 for missing doc)", superReview.status === 404, superReview.status);
 
     console.log(`\nAuthoritative redirect & server guard suite: ${passed} passed, ${failed} failed`);
-    process.exit(failed > 0 ? 1 : 0);
   } catch (err) {
+    crashed = true;
     console.error("❌ authoritative redirect suite crashed:", err);
-    process.exit(1);
+  } finally {
+    restoreSyntheticOtp(otpMock);
+    // Best-effort cleanup of EXACTLY the records this run created — the
+    // seeded dev accounts (TEST_USERS) and every curated/pre-existing row are
+    // never touched. Sessions / specialist profiles must go before users for
+    // the FK chain; the phone lookup covers the pending row that the OTP
+    // request creates for the fresh registration (its id is unpredictable).
+    try {
+      if (createdPhones.length > 0) {
+        try {
+          await db.delete(otpChallenges).where(inArray(otpChallenges.phone, createdPhones));
+        } catch { /* ignore */ }
+      }
+      const phoneRows = createdPhones.length === 0 ? [] : (
+        await db.select({ id: users.id }).from(users).where(inArray(users.phone, createdPhones))
+      ).map((r) => r.id);
+      const ids = [...new Set([...createdUserIds, ...phoneRows])];
+      for (const uid of ids) {
+        try { await db.delete(sessions).where(eq(sessions.userId, uid)); } catch { /* ignore */ }
+        try { await db.delete(specialistProfiles).where(eq(specialistProfiles.userId, uid)); } catch { /* ignore */ }
+        try { await db.delete(users).where(eq(users.id, uid)); } catch { /* ignore */ }
+      }
+    } catch {
+      /* cleanup must never fail the suite */
+    }
   }
+  if (crashed) process.exit(1);
+  process.exit(failed > 0 ? 1 : 0);
 }
 
 main();

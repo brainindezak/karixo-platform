@@ -24,6 +24,7 @@ import {
 } from "@/db/schema";
 import type { Caller } from "./session";
 import { getSessionToken, validateSessionAccount } from "./session-manager";
+import { allowsBrowserMutation } from "./request-origin";
 import { isContactUnlocked } from "@/core/finance/contactUnlock";
 import { getContractByRequest } from "@/services/finance/contract-service";
 import { isStaffRole } from "@/core/security/accountStatus";
@@ -45,6 +46,20 @@ export interface CallerUser {
 export async function requireCallerUser(
   req: NextRequest
 ): Promise<{ ok: true; callerUser: CallerUser } | { ok: false; res: NextResponse }> {
+  // CSRF/origin guard for every authenticated mutation. Same-origin or
+  // server-to-server calls pass; a cross-site browser mutation is refused
+  // before any database work, even if SameSite=Lax is weakened by a
+  // misconfigured or oversized cookie. GETs are never affected.
+  if (!/^(GET|HEAD|OPTIONS)$/i.test(req.method) && !allowsBrowserMutation(req)) {
+    return {
+      ok: false,
+      res: NextResponse.json(
+        { error: "ORIGIN_FORBIDDEN", message: "origin درخواست مجاز نیست" },
+        { status: 403 }
+      ),
+    };
+  }
+
   const token = getSessionToken(req);
   const user = token ? await validateSessionAccount(token) : null;
   if (!user) return { ok: false, res: NextResponse.json(

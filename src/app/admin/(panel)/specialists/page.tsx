@@ -269,7 +269,7 @@ export default function AdminSpecialistsPage() {
                       <div className="w-12 h-12 rounded-2xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-lg shrink-0">
                         {spc.avatarUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={spc.avatarUrl} alt={spc.name} className="w-full h-full rounded-2xl object-cover" />
+                          <img loading="lazy" decoding="async" src={spc.avatarUrl} alt={spc.name} className="w-full h-full rounded-2xl object-cover" />
                         ) : (
                           spc.name[0]
                         )}

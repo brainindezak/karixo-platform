@@ -3,7 +3,7 @@ import { setTimeout } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { generate } from "otplib";
 import type { APIRequestContext } from "@playwright/test";
-import { E2E_BASE_URL, E2E_LOOPBACK_TLS, TEST_USERS } from "./dev-login";
+import { E2E_BASE_URL, E2E_LOOPBACK_TLS, fixtureIdentity } from "./isolated-auth";
 
 // ─── KARIXO E2E SEED HELPERS (P4) ───────────────────────────────────────────
 // Idempotent fixtures: every flow creates its OWN unique request (timestamp
@@ -261,7 +261,7 @@ export async function seedOpenDispute(requestId: string): Promise<string> {
     `INSERT INTO disputes (request_id, filed_by_id, filed_by_role, reason, description, status)
      VALUES ($1, $2, 'client', 'quality_issue', 'کیفیت کار پایین‌تر از توافق بود (فیxture E2E)', 'opened')
      RETURNING id`,
-    [requestId, TEST_USERS.client.id]
+    [requestId, fixtureIdentity("client").id]
   );
   return rows[0].id;
 }

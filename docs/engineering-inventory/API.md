@@ -40,7 +40,6 @@
 | `/api/ai/category` | POST | requireCallerUser | `src/app/api/ai/category/route.ts` |
 | `/api/ai/price-estimate` | POST | requireCallerUser | `src/app/api/ai/price-estimate/route.ts` |
 | `/api/appeals` | GET, POST | requireCallerUser | `src/app/api/appeals/route.ts` |
-| `/api/auth/dev-login` | POST | — | `src/app/api/auth/dev-login/route.ts` |
 | `/api/auth/logout` | POST | — | `src/app/api/auth/logout/route.ts` |
 | `/api/auth/otp/request` | POST | — | `src/app/api/auth/otp/request/route.ts` |
 | `/api/auth/otp/verify` | POST | — | `src/app/api/auth/otp/verify/route.ts` |

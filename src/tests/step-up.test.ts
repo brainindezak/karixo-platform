@@ -13,8 +13,6 @@ import { db } from "@/db";
 import { sessions, users } from "@/db/schema";
 import { authStepUps } from "@/db/stepup-schema";
 import { totpSecrets } from "@/db/otp-schema";
-import { TEST_USERS } from "../../e2e/helpers/dev-login";
-import { POST as devLogin } from "@/app/api/auth/dev-login/route";
 import { POST as totpStepUp } from "@/app/api/auth/stepup/totp/verify/route";
 import { GET as stepUpStatus } from "@/app/api/auth/stepup/status/route";
 import { POST as createSystemUser } from "@/app/api/admin/system-users/route";
@@ -50,9 +48,9 @@ function fakeReq(body: unknown, headers: Record<string, string> = {}, token?: st
   };
 }
 
-async function loginCookie(phone: string): Promise<string | undefined> {
-  const res = await devLogin(fakeReq({ phone }));
-  return res.cookies?.get?.("karixo_session")?.value;
+async function loginCookie(userId: string): Promise<string> {
+  const session = await createSession({ userId });
+  return session.token;
 }
 
 async function main() {
@@ -65,27 +63,37 @@ async function main() {
   }
 
   const stamp = Date.now().toString(36);
-  const adminId = TEST_USERS.admin.id;
+  const adminId = `usr_stepup_${stamp}`;
+  const adminPhone = `0930${String((Date.now() % 10_000_000)).padStart(7, "0")}`;
   const ip = `10.20.${Date.now() % 200}.${Math.floor(Math.random() * 200)}`;
-  const testPhone = `0930${String((Date.now() % 10_000_000)).padStart(7, "0")}`;
+  const testPhone = `0931${String((Date.now() % 10_000_000)).padStart(7, "0")}`;
   let enrolled = false;
 
   try {
+    // Isolated fixtures — never touch seeded/curated/dev-account rows.
+    await db.insert(users).values({
+      id: adminId,
+      phone: adminPhone,
+      role: "admin" as never,
+      isActive: true,
+      isVerified: true,
+    }).onConflictDoNothing();
+
     // ── 1. Migration ──────────────────────────────────────────────────────
     const tbl = await db.execute(`SELECT 1 AS x FROM information_schema.tables
       WHERE table_schema='public' AND table_name='auth_step_ups'`);
     check("migration 0035 applied: auth_step_ups table exists", tbl.rows.length === 1);
 
     // ── 3. Guard denies before any fresh record for another user ────────────
-    const [client] = await db.select({ id: users.id }).from(users).where(eq(users.phone, TEST_USERS.client.phone)).limit(1);
+    const [client] = await db.select({ id: users.id }).from(users).where(eq(users.phone, adminPhone)).limit(1);
     const denied = await requireRecentStepUp(fakeReq({}, {}, undefined), client?.id ?? "missing");
     check("guard denies a user with no fresh record", !denied.ok && denied.res?.status === 403);
 
     // ── 4. Cookie + status (before) ────────────────────────────────────────
-    const adminToken = await loginCookie(TEST_USERS.admin.phone);
-    check("admin dev-login cookie available", !!adminToken);
+    const adminToken = await loginCookie(adminId);
+    check("admin cookie available (server-side session, same row a password login would create)", !!adminToken);
 
-    const actor={id:adminId,tokenHash:hashToken(adminToken!),role:TEST_USERS.admin.role};
+    const actor={id:adminId,tokenHash:hashToken(adminToken),role:"admin"};
     const { token:secondToken }=await createSession({userId:adminId});
     check("a verified server record can be created for the actual session",await recordBoundStepUp(actor,"totp"));
     check("same-session service reads its fresh record",(await freshSessionStepUp(adminId,actor.tokenHash))?.method==="totp");
@@ -150,7 +158,7 @@ async function main() {
       id: expId,
       userId: adminId,
       sessionId: (await db.select({id:sessions.id}).from(sessions).where(and(eq(sessions.userId,adminId),eq(sessions.tokenHash,actor.tokenHash))))[0].id,
-      roleAtVerification: TEST_USERS.admin.role,
+      roleAtVerification: "admin",
       method: "totp",
       assurance: "totp",
       expiresAt: new Date(Date.now() - 1000),
@@ -166,6 +174,8 @@ async function main() {
     await db.delete(authStepUps).where(eq(authStepUps.userId, `${adminId}_freshless_${stamp}`)).catch(() => {});
     if (enrolled) await db.delete(totpSecrets).where(eq(totpSecrets.userId, adminId)).catch(() => {});
     await db.delete(users).where(eq(users.id, `${adminId}_freshless_${stamp}`)).catch(() => {});
+    await db.delete(users).where(eq(users.id, adminId)).catch(() => {});
+    await db.delete(sessions).where(eq(sessions.userId, adminId)).catch(() => {});
     process.exit(failed > 0 ? 1 : 0);
   }
 }

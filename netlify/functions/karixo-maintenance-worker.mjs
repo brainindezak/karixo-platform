@@ -15,7 +15,17 @@
 // Handler style: v1 `export const handler` (esbuild bundling — see
 // karixo-scheduler-hourly.mjs header).
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { runHeavyCleanup } from "@/services/maintenance/scheduler-run";
+
+function secretMatches(expected, received) {
+  // Constant-time compare over SHA-256 digests: no length leak, no early
+  // exit. Capped so a pathological header cannot do excessive work.
+  if (typeof received !== "string" || !expected || received.length > 512 || expected.length > 2048) return false;
+  const a = createHash("sha256").update(received).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
 
 export const handler = async (event) => {
   const expected = process.env.KARIXO_MAINTENANCE_SECRET;
@@ -26,7 +36,7 @@ export const handler = async (event) => {
 
   // Fail-closed: no secret configured on the worker, or no/mismatched header
   // ⇒ reject. A misconfigured deploy must never expose an open trigger.
-  if (!expected || !received || received !== expected) {
+  if (!expected || !secretMatches(expected, received)) {
     return { statusCode: 401, body: JSON.stringify({ error: "UNAUTHORIZED" }) };
   }
 

@@ -90,10 +90,10 @@ fi
 base() {
   clean DATABASE_URL="$(url postgres)" DATABASE_SSL=false NEXT_TELEMETRY_DISABLED=1 \
     NEXT_PUBLIC_SITE_URL="$site_url" NEXT_PUBLIC_API_URL=/api NEXT_PUBLIC_USE_MOCK_API=true \
-    OTP_PROVIDER=mock PAYMENT_GATEWAY=mock STORAGE_PROVIDER=mock BANK_PROVIDER=mock \
+    OTP_PROVIDER=melipayamak PAYMENT_GATEWAY=mock STORAGE_PROVIDER=mock BANK_PROVIDER=mock \
     NOTIFICATION_CHANNELS=in_app RATE_LIMIT_BACKEND=postgres DATABASE_POOL_MAX="${KARIXO_FIXTURE_POOL_MAX:-10}" "$@"
 }
-base ALLOW_TEST_SEED=true node --import tsx src/db/seed-db.ts > "$work/seed.log" 2>&1 || { tail -25 "$work/seed.log" >&2; exit 1; }
+base node --import tsx src/db/seed-db.ts > "$work/seed.log" 2>&1 || { tail -25 "$work/seed.log" >&2; exit 1; }
 if [[ "$mode" == candidate || "$mode" == browser ]]; then
   # This Unix-socket database belongs to this script, never a deployment target.
   clean PGHOST="$work/sock" node --input-type=module - "$mode" <<'JS'
@@ -136,13 +136,13 @@ if [[ "$mode" == active || "$mode" == candidate ]]; then
     clean KARIXO_RBAC_TEST_SOCKET="$work/sock" node --import tsx scripts/tests/check-local-rbac.mjs
     clean KARIXO_RBAC_TEST_SOCKET="$work/sock" node scripts/tests/check-local-gerdoo-grants.mjs
   fi
-  base NODE_ENV=test ALLOW_TEST_SEED=true node --import tsx src/tests/run-all.ts
+  base NODE_ENV=test node --import tsx src/tests/run-all.ts
 else
   # By default require Playwright to start its own loopback-only server; refuse
   # to attach to a running instance and never inherit E2E_BASE_URL or provider keys.
   base node --input-type=module - "$site_url" <<'JS'
 import { createServer } from "node:net";
-const ports = process.argv[2].startsWith("https:") ? [3100, 3443] : [3100];
+const ports = process.argv[2].startsWith("https:") ? [3100, 3443, 39876] : [3100, 39876];
 for (const port of ports) {
   const s = createServer();
   await new Promise((resolve, reject) => { s.once("error", reject); s.listen(port, "127.0.0.1", resolve); });
@@ -150,19 +150,21 @@ for (const port of ports) {
 }
 JS
   hmac=$(clean node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')
-  base NODE_ENV=test OTP_HMAC_SECRET="$hmac" node --import tsx scripts/tests/prepare-local-browser-fixtures.ts "$work/sock" "$work/staff-totp"
+  sms_secret=$(clean node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')
+  base NODE_ENV=test OTP_HMAC_SECRET="$hmac" node --import tsx scripts/tests/prepare-local-browser-fixtures.ts "$work/sock" "$work/staff-totp" "$work/public-sessions"
   base CHAT_UPLOAD_QUOTA_ENABLED=true CHAT_PARTICIPANT_STATE=true npm run build:e2e
   browser_scope=()
   if [[ "${KARIXO_CHAT_LOAD_PROBE:-}" == 1 ]]; then
     browser_scope=(e2e/chat-load.spec.ts --workers=1)
-  elif [[ "$project" == firefox ]]; then
-    # Keep the engine/Next server from competing for hosted CI resources.
+  elif [[ "$project" == firefox || "$project" == webkit ]]; then
+    # Keep these engines and the Next server from competing for hosted CI resources.
     browser_scope=(--workers=1)
   fi
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     browser_scope+=(--reporter=list,github)
   fi
-  base CHAT_UPLOAD_QUOTA_ENABLED=true CHAT_PARTICIPANT_STATE=true KARIXO_CHAT_LOAD_PROBE="${KARIXO_CHAT_LOAD_PROBE:-}" KARIXO_E2E_ISOLATED=1 KARIXO_E2E_TOTP_FILE="$work/staff-totp" OTP_HMAC_SECRET="$hmac" \
+  base CHAT_UPLOAD_QUOTA_ENABLED=true CHAT_PARTICIPANT_STATE=true KARIXO_CHAT_LOAD_PROBE="${KARIXO_CHAT_LOAD_PROBE:-}" KARIXO_E2E_ISOLATED=1 KARIXO_E2E_TOTP_FILE="$work/staff-totp" KARIXO_E2E_PUBLIC_SESSIONS_FILE="$work/public-sessions" OTP_HMAC_SECRET="$hmac" \
+    KARIXO_E2E_SMS_SECRET="$sms_secret" MELIPAYAMAK_USERNAME=isolated-browser-fixture MELIPAYAMAK_PASSWORD="$sms_secret" MELIPAYAMAK_PATTERN_ID=1 MELIPAYAMAK_API_URL=http://127.0.0.1:39876/send \
     E2E_BASE_URL="$site_url" KARIXO_E2E_TLS_DIR="$tls_dir" WEB_AUTHN_ORIGIN="$site_url" WEB_AUTHN_RP_ID=localhost \
     PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
     PLAYWRIGHT_NO_VIDEO="${PLAYWRIGHT_NO_VIDEO:-}" PLAYWRIGHT_EXECUTABLE_PATH="${PLAYWRIGHT_EXECUTABLE_PATH:-}" \

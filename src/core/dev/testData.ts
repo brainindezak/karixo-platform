@@ -1,6 +1,6 @@
 /**
  * Stable identifiers reserved for development/demo rows. Keep this list in
- * sync with `core/dev/testAccounts.ts`, `db/seed-db.ts`, and
+ * sync with `core/dev/testData.ts` and `db/specialist-seed-data.ts`, and
  * `db/specialist-seed-data.ts`. Public queries use it as a defense-in-depth
  * exclusion so a previously seeded fixture cannot become public merely by
  * being marked active or identity-approved.

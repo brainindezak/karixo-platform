@@ -3,7 +3,10 @@
 
 export function normalizeIranianMobile(phone: string | null | undefined): string | null {
   if (!phone || typeof phone !== "string") return null;
-  const cleaned = phone.replace(/[\s\-()]+/g, "");
+  const cleaned = phone
+    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - "۰".charCodeAt(0)))
+    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - "٠".charCodeAt(0)))
+    .replace(/[\s\-()]+/g, "");
   let normalized = cleaned;
   if (normalized.startsWith("+98")) normalized = `0${normalized.slice(3)}`;
   else if (normalized.startsWith("0098")) normalized = `0${normalized.slice(4)}`;

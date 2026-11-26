@@ -8,6 +8,9 @@ bad() { printf '%s\n' '{"component":"web","event":"startup_blocked","reason":"ru
 case "${STORAGE_PROVIDER:-}" in s3|arvan) ;; *) bad ;; esac
 [ "${CHAT_MINIO_UPLOADS:-}" != true ] && [ -n "${KARIXO_CLAMD_HOST:-}" ] || bad
 [ "${OTP_PROVIDER:-}" != mock ] && [ "${PAYMENT_GATEWAY:-}" != mock ] || bad
+# The image is built without runtime credentials. Validate the actual injected
+# authentication secrets and RP origin before accepting any traffic.
+node scripts/check-managed-auth.mjs > /dev/null || bad
 node --input-type=module -e '
   import { managedPgConfig } from "./scripts/managed-postgres.mjs";
   import { parseManagedTargetId, matchesManagedEndpoint } from "./scripts/managed-target.mjs";

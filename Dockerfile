@@ -55,6 +55,7 @@ ARG NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN
 ARG NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN
 ENV PORT=8080 NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN=$NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN=$NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN
 COPY deploy/gerdoo/web-start.sh ./deploy/gerdoo/web-start.sh
+COPY scripts/check-managed-auth.mjs ./scripts/check-managed-auth.mjs
 EXPOSE 8080
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/api/live',{signal:AbortSignal.timeout(3500)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
