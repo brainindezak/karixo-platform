@@ -156,8 +156,8 @@ JS
   browser_scope=()
   if [[ "${KARIXO_CHAT_LOAD_PROBE:-}" == 1 ]]; then
     browser_scope=(e2e/chat-load.spec.ts --workers=1)
-  elif [[ "$project" == firefox ]]; then
-    # Keep the engine/Next server from competing for hosted CI resources.
+  elif [[ "$project" == firefox || "$project" == webkit ]]; then
+    # Keep these engines and the Next server from competing for hosted CI resources.
     browser_scope=(--workers=1)
   fi
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then

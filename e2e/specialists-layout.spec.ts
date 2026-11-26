@@ -1,9 +1,13 @@
 import { expect, test } from "@playwright/test";
 
 test("specialist search precedes indexable categories immediately before the footer", async ({ page }) => {
+  // The layout is local; do not make it depend on the third-party footer seal
+  // responding to the browser's load event (especially on CI WebKit).
+  await page.route("https://trustseal.enamad.ir/**", (route) => route.abort());
   for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
     await page.setViewportSize(viewport);
-    await page.goto("/specialists");
+    const response = await page.goto("/specialists", { waitUntil: "domcontentloaded" });
+    expect(response?.status()).toBe(200);
 
     const search = page.getByPlaceholder("جستجو: مثلا لوله‌کش در شیراز، برقکار تهران...");
     const categories = page.locator("#specialist-categories");

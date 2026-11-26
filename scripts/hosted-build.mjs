@@ -41,6 +41,14 @@ export function isolatedBuildEnv(env, work, context) {
   out.DATABASE_URL = `postgresql://karixo_build@localhost/build_only?host=${encodeURIComponent(work)}`;
   out.DATABASE_SSL = 'false';
   out.NEXT_PUBLIC_USE_MOCK_API = 'false';
+  // The Netlify Next.js plugin sets these before invoking the build command.
+  // Without standalone output the plugin cannot package the Next server.
+  // NEXT_DEPLOYMENT_ID is a public build identifier used for skew protection;
+  // do not forward arbitrary NEXT_PRIVATE_* or other platform credentials.
+  if (env.NETLIFY === 'true' && env.NEXT_PRIVATE_STANDALONE === 'true') {
+    out.NEXT_PRIVATE_STANDALONE = 'true';
+    if (env.NEXT_DEPLOYMENT_ID) out.NEXT_DEPLOYMENT_ID = env.NEXT_DEPLOYMENT_ID;
+  }
   if (context === 'preview') {
     out.NEXT_PUBLIC_REALTIME_ENABLED = 'false';
     delete out.NEXT_PUBLIC_SUPABASE_URL;
