@@ -47,7 +47,14 @@ node --input-type=module -e '
   const endpointValue = e.STORAGE_PROVIDER === "s3" ? e.KARIXO_S3_ENDPOINT : e.ARVAN_S3_ENDPOINT;
   let storage;
   try { storage = new URL(endpointValue); } catch { fail("storage_endpoint_invalid"); }
-  if (storage.protocol !== "https:") fail("storage_endpoint_must_use_https");
+  const privateGerdooMinio = e.STORAGE_PROVIDER === "s3" && e.KARIXO_GERDOO === "true" &&
+    storage.protocol === "http:" && storage.port === "9000" &&
+    storage.hostname.toLowerCase().endsWith(".svc.cluster.local") &&
+    storage.hostname.toLowerCase().split(".").length >= 5 &&
+    storage.pathname === "/" && !storage.search && !storage.hash &&
+    !storage.username && !storage.password;
+  const publicHttpsStorage = storage.protocol === "https:" && storage.port === "";
+  if (!privateGerdooMinio && !publicHttpsStorage) fail("storage_endpoint_must_use_https");
   if (storage.origin === site.origin) fail("storage_endpoint_must_differ_from_site_origin");
 
   let db;
