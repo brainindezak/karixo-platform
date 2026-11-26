@@ -17,7 +17,7 @@
 
 ## ۲. Build، استقرار افزایشی و برگشت
 
-همهٔ targetها با **همان SHA و origin همان محیط** ساخته شوند. Dockerfile چندمرحله‌ای عمداً مشترک است اما artefact و entrypoint چهار نقش مستقل‌اند. Build به DSN، توکن واقعی، migration و Netlify نیاز ندارد. از registry خصوصی با digest و tag غیرقابل تغییر استفاده کنید.
+همهٔ targetها باید از **یک build context و origin همان محیط** ساخته شوند. Dockerfile چندمرحله‌ای عمداً مشترک است اما artefact و entrypoint چهار نقش مستقل‌اند. اگر `RELEASE_SHA` به‌عنوان Build Argument ارسال شود، باید commit واقعی ۴۰ کاراکتری lowercase hex باشد و برای تمام targetهای همان release یکسان بماند. اگر پنل این آرگومان را ارائه نکند یا خالی بگذارد، Dockerfile به‌صورت خودکار یک fingerprint قطعی ۴۰ کاراکتری از محتوای build context می‌سازد؛ Web و Worker همان شناسه را از فایل داخل image می‌خوانند. این fingerprint شناسهٔ محتواست و نباید به‌عنوان Git commit گزارش شود. Build به DSN، توکن واقعی، migration و Netlify نیاز ندارد. برای builderهایی که target انتخاب نمی‌کنند، آخرین stage با نام `default` از `web` مشتق شده است؛ بنابراین build معمولی، سرویس Web با پورت 8080 را تولید می‌کند. `NEXT_PUBLIC_SITE_URL` در صورت عدم ارسال، به `https://karixo.ir` محدود می‌شود؛ برای Staging حتماً origin واقعی همان محیط را به‌عنوان Build Argument بدهید. تنظیم Runtime به‌تنهایی مقدار build-time کلاینت و canonical را عوض نمی‌کند. از registry خصوصی با digest و tag غیرقابل تغییر استفاده کنید.
 
 ```sh
 SHA=$(git rev-parse HEAD)
