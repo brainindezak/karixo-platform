@@ -24,8 +24,15 @@ export async function GET(
       const limit = await enforceRateLimit(req, "file:public-media", RATE_LIMITS.fileAccess);
       if (limit) return limit;
       const media = await publicS3Media(id);
-      const signed = media && await storageService.getSignedUrl(media.objectKey, SIGNED_TTL_SECONDS, media.bucket);
-      if (signed) return NextResponse.redirect(signed, { status: 302, headers: PRIVATE_HEADERS });
+      if (media) {
+        const bytes = await storageService.getObject(media.objectKey, media.bucket, media.byteSize);
+        if (bytes) return new Response(bytes, { status: 200, headers: {
+          ...PRIVATE_HEADERS, "Content-Type": media.contentType, "Content-Length": String(media.byteSize),
+          "Content-Disposition": "inline", "X-Content-Type-Options": "nosniff",
+        } });
+        const signed = await storageService.getSignedUrl(media.objectKey, SIGNED_TTL_SECONDS, media.bucket);
+        if (signed) return NextResponse.redirect(signed, { status: 302, headers: PRIVATE_HEADERS });
+      }
     }
     for (const [key, value] of Object.entries(PRIVATE_HEADERS)) auth.res.headers.set(key, value);
     return auth.res;
@@ -47,15 +54,26 @@ export async function GET(
     );
   }
 
+  const wantsJson =
+    req.nextUrl.searchParams.get("format") === "json" ||
+    (req.headers.get("accept") ?? "").includes("application/json");
+  const bytes = await storageService.getObject(file.objectKey, file.bucket, file.byteSize);
+  if (bytes) {
+    const url = `/api/files/${file.id}`;
+    if (wantsJson) return NextResponse.json({ success: true, data: {
+      id: file.id, contentType: file.contentType, size: file.byteSize, url, expiresIn: 0,
+    } }, { headers: PRIVATE_HEADERS });
+    return new Response(bytes, { status: 200, headers: {
+      ...PRIVATE_HEADERS, "Content-Type": file.contentType, "Content-Length": String(file.byteSize),
+      "Content-Disposition": file.contentType === "application/pdf" ? 'attachment; filename="document.pdf"' : "inline",
+      "X-Content-Type-Options": "nosniff",
+    } });
+  }
   const signed = await storageService.getSignedUrl(file.objectKey, SIGNED_TTL_SECONDS, file.bucket);
   if (!signed || (signed.startsWith("/mock-storage/") && file.folder.toLowerCase() === "chat")) {
     return NextResponse.json({ error: "FILE_UNAVAILABLE" }, { status: 503, headers: PRIVATE_HEADERS });
   }
   const url = signed;
-
-  const wantsJson =
-    req.nextUrl.searchParams.get("format") === "json" ||
-    (req.headers.get("accept") ?? "").includes("application/json");
 
   if (wantsJson) {
     return NextResponse.json({
