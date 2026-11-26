@@ -19,6 +19,11 @@ export function checkManagedAuth(env) {
   if (env.NODE_ENV !== "production") issues.push("PRODUCTION_RUNTIME_REQUIRED");
   if ((env.AUTH_PASSWORD_PEPPER?.trim().length ?? 0) < 16) issues.push("STAFF_PEPPER_UNCONFIGURED");
   if ((env.OTP_HMAC_SECRET?.trim().length ?? 0) < 32) issues.push("OTP_USES_FALLBACK");
+  // A process-local limiter cannot bound attempts across instances, so it is
+  // not an acceptable production backend.
+  if ((env.RATE_LIMIT_BACKEND?.trim().toLowerCase() ?? "") === "memory") {
+    issues.push("MEMORY_RATE_LIMIT_IN_PRODUCTION");
+  }
   const site = httpsOrigin(env.NEXT_PUBLIC_SITE_URL?.trim(), true);
   const origin = httpsOrigin(env.WEB_AUTHN_ORIGIN?.trim());
   if (!site || !origin || site.origin !== origin.origin) issues.push("WEBAUTHN_ORIGIN_MISMATCH");

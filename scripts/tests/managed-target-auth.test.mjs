@@ -55,6 +55,19 @@ test("rejects the isolated-harness flags even in an otherwise valid production c
   }
 });
 
+test("rejects a process-local rate limiter in production", () => {
+  for (const value of ["memory", " Memory "]) {
+    const result = checkManagedAuth({ ...valid, RATE_LIMIT_BACKEND: value });
+    assert.equal(result.status, "blocked", value);
+    assert.ok(result.issues.includes("MEMORY_RATE_LIMIT_IN_PRODUCTION"), value);
+  }
+  for (const value of ["postgres", "redis", undefined]) {
+    const result = checkManagedAuth({ ...valid, RATE_LIMIT_BACKEND: value });
+    assert.equal(result.status, "configuration_ok", String(value));
+    assert.ok(!result.issues.includes("MEMORY_RATE_LIMIT_IN_PRODUCTION"));
+  }
+});
+
 test("isolated-harness flags do not mask a genuine production block", () => {
   const result = checkManagedAuth({ ...valid, KARIXO_E2E_ISOLATED: "1", NODE_ENV: "test" });
   assert.ok(result.issues.includes("PRODUCTION_RUNTIME_REQUIRED"));

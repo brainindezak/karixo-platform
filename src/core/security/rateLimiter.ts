@@ -5,7 +5,11 @@
 //
 // Optional Redis/Upstash: if UPSTASH_REDIS_REST_URL + TOKEN are both set,
 // that backend is preferred. A configured durable backend that fails
-// MUST NOT be bypassed in production — the request is denied.
+// MUST NOT be bypassed in production — the request is denied. The same applies
+// when production has NO durable backend (including an explicit
+// `RATE_LIMIT_BACKEND=memory`): a process-local counter cannot limit an
+// attacker across instances, so it is never used as a silent production
+// fallback.
 
 import { sql } from "drizzle-orm";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
@@ -163,7 +167,16 @@ export async function consumeRateLimit(
   windowMs: number
 ): Promise<RateLimitResult> {
   const backend = configuredDurableBackend();
-  if (!backend) return checkRateLimit(key, maxHits, windowMs);
+  if (!backend) {
+    if (process.env.NODE_ENV === "production") {
+      console.error(
+        "[rate-limit] no durable backend in production — denying request (fail-closed)",
+        { backend: (process.env.RATE_LIMIT_BACKEND || "unset").trim().toLowerCase() }
+      );
+      return DENY;
+    }
+    return checkRateLimit(key, maxHits, windowMs);
+  }
 
   try {
     if (backend === "redis") return await redisLimit(key, maxHits, windowMs);

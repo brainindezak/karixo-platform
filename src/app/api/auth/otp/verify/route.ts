@@ -13,7 +13,7 @@ import { verifyOtpChallenge } from "@/services/otp/otp-challenge-service";
 import { normalizeIranianMobile } from "@/services/otp/otp-phone";
 import { requireStaffTotp } from "@/services/otp/totp";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
-import { isAccountUsable } from "@/core/security/accountStatus";
+import { isAccountUsable, isStaffRole } from "@/core/security/accountStatus";
 import {
   resolveAuthRedirectPath,
   resolveSpecialistOnboardingComplete,
@@ -169,9 +169,34 @@ export async function POST(req: NextRequest) {
     }
 
     const [otpUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
+    const isExplicitRegistration = body.register === true;
 
     if (otpUser && !isAccountUsable(otpUser)) {
       return NextResponse.json(INVALID_OTP, { status: 400 });
+    }
+
+    // ── Entry / role separation for an EXISTING identity ───────────────────
+    // The public registration form may finish an unfinished public sign-up,
+    // but it must never rewrite an organizational identity: doing so would let
+    // a phone code replace a staff/super-admin role with the requested one
+    // before the entry check runs. Verified here (after OTP verification, so
+    // this cannot be used to discover staff numbers) and BEFORE any write, so
+    // a refused attempt leaves the row exactly as it was.
+    if (isExplicitRegistration && otpUser && isStaffRole(otpUser.role)) {
+      await logActivity({
+        userId: otpUser.id,
+        action: "register_wrong_entry",
+        entityType: "auth",
+        metadata: { phone: cleanedPhone, entry, role: otpUser.role },
+      });
+      return NextResponse.json(
+        {
+          error: "WRONG_ENTRY",
+          message: "این شماره متعلق به حساب سازمانی است؛ ثبت‌نام عمومی برای آن مجاز نیست",
+          loginPath: loginPathForRole(otpUser.role),
+        },
+        { status: 403 }
+      );
     }
 
     if (otpUser && (otpUser.otpCode || otpUser.otpExpiresAt)) {
@@ -188,7 +213,6 @@ export async function POST(req: NextRequest) {
 
     const existingUser = otpUser;
     const hadRealAccount = !!existingUser?.isVerified;
-    const isExplicitRegistration = body.register === true;
 
     if (isExplicitRegistration) {
       if (existingUser?.isVerified) {

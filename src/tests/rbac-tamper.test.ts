@@ -1,17 +1,22 @@
 // ─── KARIXO RBAC TAMPER TESTS ─────────────────────────────────────────────
 // Functional checks that the admin user PATCH route refuses privilege
-// escalation through the exact boundary the audit flagged:
-//   - a platform admin cannot grant the admin role (super_admin only)
+// escalation and status tampering:
+//   - every mutation needs a fresh, session-bound second factor
+//   - no caller can grant an ORGANIZATIONAL role from the general user editor
+//     (that path belongs to /api/admin/system-users and its hierarchy rules)
 //   - a non-platform-admin cannot mutate users at all
-//   - the platform admin cannot deactivate themselves or the super admin
+//   - a staff identity cannot be edited from this editor
+//   - the platform admin cannot deactivate themselves
 //   - a forged cross-site origin is refused before any DB work
 //   - a forged session (injected role) is refused
 // Fixtures are isolated and deleted in a finally block. Requires DATABASE_URL.
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { users, sessions } from "@/db/schema";
-import { createSession } from "@/app/api/_lib/session-manager";
+import { authStepUps } from "@/db/stepup-schema";
+import { createSession, hashToken } from "@/app/api/_lib/session-manager";
+import { recordBoundStepUp } from "@/services/auth/step-up-service";
 import { PATCH } from "@/app/api/admin/users/[id]/route";
 
 let passed = 0;
@@ -84,7 +89,30 @@ async function main() {
     const superSession = await createSession({ userId: superAdminId });
     const modSession = await createSession({ userId: modId });
 
-    // ── 1. Admin cannot grant the admin role to anyone ──────────────────────
+    // ── 0. Nothing is mutable without a fresh session-bound second factor ──
+    const withoutStepUp = await PATCH(
+      fakeReq({ isVerified: false }, adminSession.token),
+      { params: Promise.resolve({ id: targetId }) }
+    );
+    check(
+      "mutation without fresh step-up is refused (403 STEP_UP_REQUIRED)",
+      withoutStepUp.status === 403 && (await withoutStepUp.json()).error === "STEP_UP_REQUIRED",
+      withoutStepUp.status
+    );
+    check("a refused step-up leaves the target untouched", (await roleOf(targetId)) === "client");
+
+    for (const [id, session] of [
+      [adminId, adminSession.token],
+      [superAdminId, superSession.token],
+    ] as const) {
+      const recorded = await recordBoundStepUp(
+        { id, role: id === superAdminId ? "super_admin" : "admin", tokenHash: hashToken(session) },
+        "totp"
+      );
+      check(`fresh step-up recorded for ${id === superAdminId ? "super_admin" : "admin"}`, recorded);
+    }
+
+    // ── 1. No caller can grant an organizational role from this editor ──────
     const grantByAdmin = await PATCH(
       fakeReq({ role: "admin" }, adminSession.token),
       { params: Promise.resolve({ id: targetId }) }
@@ -92,25 +120,47 @@ async function main() {
     check("admin granting admin role is refused (403)", grantByAdmin.status === 403, grantByAdmin.status);
     check("target role is UNCHANGED after a refused admin grant", (await roleOf(targetId)) === "client");
 
-    // ── 2. Platform admin can still assign a non-admin role ──────────────────
-    const assignModerator = await PATCH(
+    const staffGrantAttempt = await PATCH(
       fakeReq({ role: "moderator" }, adminSession.token),
       { params: Promise.resolve({ id: targetId }) }
     );
-    check("admin assigning moderator role works (200)", assignModerator.status === 200, assignModerator.status);
-    check("target role changed to moderator", (await roleOf(targetId)) === "moderator");
+    check("admin assigning a staff role is refused (403)", staffGrantAttempt.status === 403, staffGrantAttempt.status);
+    check("target role unchanged after refused staff grant", (await roleOf(targetId)) === "client");
+
+    // ── 2. The marketplace promotion this editor DOES own still works ───────
+    const assignSpecialist = await PATCH(
+      fakeReq({ role: "specialist" }, adminSession.token),
+      { params: Promise.resolve({ id: targetId }) }
+    );
+    check("admin assigning the specialist role works (200)", assignSpecialist.status === 200, assignSpecialist.status);
+    check("target role changed to specialist", (await roleOf(targetId)) === "specialist");
+    const specialistProfile = await db.execute(
+      sql`SELECT 1 FROM specialist_profiles WHERE user_id = ${targetId}`
+    );
+    check("specialist profile row was created", specialistProfile.rows.length === 1);
 
     // Restore fixture for the remaining cases.
+    await db.execute(sql`DELETE FROM specialist_profiles WHERE user_id = ${targetId}`);
     await db.update(users).set({ role: "client" as never }).where(eq(users.id, targetId));
 
-    // ── 3. Super_admin granting admin role is allowed ───────────────────────
+    // ── 3. Even a super_admin must use the staff panel for staff roles ──────
     const grantBySuper = await PATCH(
       fakeReq({ role: "admin" }, superSession.token),
       { params: Promise.resolve({ id: targetId }) }
     );
-    check("super_admin assigning admin role works (200)", grantBySuper.status === 200, grantBySuper.status);
-    check("target role changed to admin (via super_admin)", (await roleOf(targetId)) === "admin");
-    await db.update(users).set({ role: "client" as never }).where(eq(users.id, targetId));
+    check("super_admin staff grant is refused here (403)", grantBySuper.status === 403, grantBySuper.status);
+    check("target role unchanged after refused super_admin staff grant", (await roleOf(targetId)) === "client");
+
+    // ── 3b. A staff identity is not editable from the general user editor ───
+    const staffTarget = await PATCH(
+      fakeReq({ isVerified: false }, superSession.token),
+      { params: Promise.resolve({ id: modId }) }
+    );
+    check(
+      "editing a staff identity here is refused (403 STAFF_ACCOUNT)",
+      staffTarget.status === 403 && (await staffTarget.json()).error === "STAFF_ACCOUNT",
+      staffTarget.status
+    );
 
     // ── 4. Moderator cannot mutate users at all ─────────────────────────────
     const modWrite = await PATCH(
@@ -165,6 +215,7 @@ async function main() {
     check("PATCH without a session is refused (401)", noSession.status === 401, noSession.status);
   } finally {
     for (const id of [adminId, superAdminId, targetId, modId]) {
+      await db.delete(authStepUps).where(eq(authStepUps.userId, id)).catch(() => {});
       await db.delete(sessions).where(eq(sessions.userId, id)).catch(() => {});
       await db.delete(users).where(eq(users.id, id)).catch(() => {});
     }

@@ -13,12 +13,13 @@ import { getSessionToken, hashToken } from "./session-manager";
 import { freshSessionStepUp } from "@/services/auth/step-up-service";
 import type { StepUpMethod } from "@/services/auth/step-up-service";
 
-export interface StepUpGuardResult {
-  ok: boolean;
-  res?: NextResponse;
-  method?: StepUpMethod;
-  expiresAt?: Date;
-}
+/**
+ * Discriminated result: a failed check ALWAYS carries the response to return,
+ * so callers cannot accidentally return `undefined` from a route handler.
+ */
+export type StepUpGuardResult =
+  | { ok: true; method: StepUpMethod; expiresAt: Date }
+  | { ok: false; res: NextResponse };
 
 const ACCEPTED_METHODS: StepUpMethod[] = ["webauthn", "totp"];
 

@@ -130,6 +130,13 @@ export async function createStaffMember(
 
   const phone = input.phone.replace(/[\s\-()]+/g, "");
 
+  // The break-glass super admin's contact phone belongs to that identity even
+  // before it has a username, so it can never be claimed by provisioning.
+  const protectedPhone = (process.env.SUPER_ADMIN_PHONE ?? "").replace(/[\s\-()]+/g, "");
+  if (protectedPhone && protectedPhone === phone) {
+    return fail(403, "PROTECTED_ACCOUNT", "این شماره متعلق به حساب مدیر ارشد است");
+  }
+
   try {
     const created = await db.transaction(async (tx) => {
       // Phone reuse rules. `users.phone` is unique, and a public account must
@@ -145,6 +152,16 @@ export async function createStaffMember(
         }
         if (existingIdentity.username) {
           throw Object.assign(new Error("PHONE_ALREADY_STAFF"), { code: "PHONE_TAKEN" });
+        }
+        // A phone match must never let a caller "adopt" an identity that
+        // already carries more privilege than they may hand out. Without this,
+        // creating a lower-role profile for an unverified super-admin phone
+        // would rewrite that identity's role and take the account over.
+        if (existingIdentity.role === "super_admin") {
+          throw Object.assign(new Error("PROTECTED_ACCOUNT"), { code: "PROTECTED_ACCOUNT" });
+        }
+        if (!canManageRole(input.actorRole, existingIdentity.role)) {
+          throw Object.assign(new Error("TARGET_OUTRANKS_ACTOR"), { code: "PROTECTED_ACCOUNT" });
         }
       }
 
@@ -196,8 +213,13 @@ export async function createStaffMember(
       // failing on the unique constraint (older deployments seeded rows that
       // never had a login identity).
       const [existingProfile] = await tx
-        .select({ id: systemUsers.id, userId: systemUsers.userId })
+        .select({
+          id: systemUsers.id,
+          userId: systemUsers.userId,
+          roleKey: roles.key,
+        })
         .from(systemUsers)
+        .leftJoin(roles, eq(roles.id, systemUsers.roleId))
         .where(eq(systemUsers.phone, phone))
         .limit(1);
 
@@ -205,6 +227,14 @@ export async function createStaffMember(
       if (existingProfile) {
         if (existingProfile.userId && existingProfile.userId !== userId) {
           throw Object.assign(new Error("PROFILE_LINKED_ELSEWHERE"), { code: "PHONE_TAKEN" });
+        }
+        // Same rule for an unlinked legacy profile: adopting it must not
+        // overwrite a role the caller is not allowed to manage.
+        if (existingProfile.roleKey === "super_admin") {
+          throw Object.assign(new Error("PROTECTED_PROFILE"), { code: "PROTECTED_ACCOUNT" });
+        }
+        if (existingProfile.roleKey && !canManageRole(input.actorRole, existingProfile.roleKey)) {
+          throw Object.assign(new Error("PROFILE_OUTRANKS_ACTOR"), { code: "PROTECTED_ACCOUNT" });
         }
         systemUserId = existingProfile.id;
         await tx
@@ -258,6 +288,13 @@ export async function createStaffMember(
         "این شماره موبایل قبلاً در سامانه ثبت شده است و قابل استفاده برای حساب سازمانی جدید نیست"
       );
     }
+    if (code === "PROTECTED_ACCOUNT") {
+      return fail(
+        403,
+        "PROTECTED_ACCOUNT",
+        "این شماره یا پروفایل متعلق به حسابی با سطح دسترسی بالاتر است و از این مسیر قابل تخصیص نیست"
+      );
+    }
     if (code === "23505") {
       // Unique violation raced with a concurrent create.
       return fail(409, "DUPLICATE", "این نام کاربری یا شماره موبایل قبلاً ثبت شده است");
@@ -276,6 +313,8 @@ export interface StaffTarget {
   /** linked `users.id`, when the profile has an identity */
   userId: string | null;
   roleKey: string;
+  /** login username of the linked identity, when present */
+  username: string | null;
   firstName: string;
   lastName: string;
 }
@@ -297,6 +336,8 @@ export async function loadManageableStaff(
       lastName: systemUsers.lastName,
       deletedAt: systemUsers.deletedAt,
       username: users.username,
+      identityRole: users.role,
+      isActive: systemUsers.isActive,
     })
     .from(systemUsers)
     .leftJoin(users, eq(users.id, systemUsers.userId))
@@ -308,10 +349,28 @@ export async function loadManageableStaff(
   }
 
   const [role] = await db.select().from(roles).where(eq(roles.id, row.roleId)).limit(1);
-  const roleKey = role?.key ?? "";
+  const profileRoleKey = role?.key ?? "";
+  const identityRoleKey = row.userId ? row.identityRole ?? "" : "";
+
+  // The permission a session actually receives comes from `users.role`, so a
+  // stale `system_users.roleId` must never be allowed to make a privileged
+  // identity look ordinary. Fail closed on drift and let provisioning repair it.
+  if (identityRoleKey && identityRoleKey !== profileRoleKey) {
+    return {
+      ok: false,
+      status: 409,
+      code: "ROLE_DRIFT",
+      message: "نقش پروفایل سازمانی با نقش حساب ورودی هم‌خوان نیست؛ ابتدا آن را اصلاح کنید",
+    };
+  }
+  const roleKey = identityRoleKey || profileRoleKey;
 
   const envSuperAdmin = (process.env.SUPER_ADMIN_USERNAME ?? "").trim().toLowerCase();
-  if (roleKey === "super_admin" || (row.username && envSuperAdmin && row.username === envSuperAdmin)) {
+  if (
+    roleKey === "super_admin" ||
+    profileRoleKey === "super_admin" ||
+    (row.username && envSuperAdmin && row.username === envSuperAdmin)
+  ) {
     return {
       ok: false,
       status: 403,
@@ -335,6 +394,7 @@ export async function loadManageableStaff(
       systemUserId: row.systemUserId,
       userId: row.userId,
       roleKey,
+      username: row.username ?? null,
       firstName: row.firstName,
       lastName: row.lastName,
     },

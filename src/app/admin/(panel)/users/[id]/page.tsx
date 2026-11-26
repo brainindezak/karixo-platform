@@ -27,15 +27,15 @@ interface AdminUser {
   lastLoginAt: string;
 }
 
+// Only marketplace roles are edited here. Organizational roles carry a staff
+// profile, credentials and hierarchy rules, so they are granted exclusively
+// from `/admin/system-users`.
 const roleOptions = [
   { id: "client", label: "کارفرما" },
   { id: "specialist", label: "متخصص" },
-  { id: "moderator", label: "ناظم محتوا" },
-  { id: "support_agent", label: "کارشناس پشتیبانی" },
-  { id: "financial_manager", label: "مدیر مالی و خزانه" },
-  { id: "admin", label: "مدیر سیستم" },
-  { id: "super_admin", label: "مدیر ارشد" },
 ];
+
+const STAFF_ROLES = new Set(["moderator", "support_agent", "financial_manager", "admin", "super_admin"]);
 
 const roleLabels: Record<string, string> = {
   client: "کارفرما",
@@ -83,7 +83,12 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
         playSuccessChime();
         showToast("success", `نقش کاربر به «${roleLabels[selectedRole]}» ارتقا یافت`);
       } else {
-        showToast("error", data.message || "خطا در تغییر نقش");
+        showToast(
+          "error",
+          data.error === "STEP_UP_REQUIRED"
+            ? "برای تغییر نقش، ابتدا از تنظیمات امنیت حساب احراز مجدد کنید"
+            : data.message || "خطا در تغییر نقش"
+        );
       }
     } finally {
       setSaving(false);
@@ -105,7 +110,12 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
       playSuccessChime();
       showToast(next ? "success" : "warning", next ? "حساب کاربر فعال شد" : "حساب کاربر مسدود شد");
     } else {
-      showToast("error", data.message || "خطا");
+      showToast(
+        "error",
+        data.error === "STEP_UP_REQUIRED"
+          ? "برای تغییر وضعیت، ابتدا از تنظیمات امنیت حساب احراز مجدد کنید"
+          : data.message || "خطا"
+      );
     }
     setConfirmAction(null);
   };
@@ -198,7 +208,7 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
               value={selectedRole}
               onChange={(opt) => setSelectedRole(opt?.id || "")}
               label="نقش جدید"
-              placeholder="انتخاب نقش سازمانی"
+              placeholder="انتخاب نقش کارفرما یا متخصص"
             />
           </div>
           <div className="pt-2">
@@ -208,7 +218,16 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
             </Button>
           </div>
           <p className="text-xs text-zinc-500 leading-relaxed">
-            تغییر نقش بلافاصله در کل نشست‌ها و مجوزهای دسترسی کاربر اعمال و در لاگ ممیزی امنیتی ثبت می‌شود.
+            {STAFF_ROLES.has(user.role)
+              ? "این حساب سازمانی است؛ نقش، وضعیت و تایید آن فقط از پنل مدیریت کارکنان قابل تغییر است."
+              : "تغییر نقش بلافاصله در کل نشست‌ها اعمال و در لاگ ممیزی ثبت می‌شود و به احراز مجدد تازه نیاز دارد."}
+          </p>
+          <p className="text-xs text-zinc-500 leading-relaxed">
+            اعطای نقش‌های سازمانی از مسیر{" "}
+            <Link href="/admin/system-users" className="underline hover:text-white">
+              مدیریت کارکنان
+            </Link>{" "}
+            انجام می‌شود.
           </p>
         </div>
       </main>
