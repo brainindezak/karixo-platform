@@ -7,7 +7,9 @@ bad() {
   exit 2
 }
 
-[ "${NODE_ENV:-}" = production ] && [ "${CONTEXT:-}" = production ] && [ "${KARIXO_GERDOO:-}" = true || bad runtime_context_invalid
+[ "${NODE_ENV:-}" = production ] || bad runtime_node_env_invalid
+[ "${CONTEXT:-}" = production ] || bad runtime_context_invalid
+[ "${KARIXO_GERDOO:-}" = true ] || bad gerdoo_marker_missing
 image_release_sha="$(cat /app/image-release-sha 2>/dev/null)" || bad image_release_sha_missing
 printf '%s' "$image_release_sha" | grep -Eq '^[a-f0-9]{40}$' || bad image_release_sha_invalid
 if [ -n "${KARIXO_RELEASE_SHA:-}" ] && [ "$KARIXO_RELEASE_SHA" != "$image_release_sha" ]; then
