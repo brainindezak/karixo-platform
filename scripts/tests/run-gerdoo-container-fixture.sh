@@ -14,7 +14,7 @@ finish() {
   if ((code)); then
     printf '::error title=Gerdoo isolated runtime fixture::failure in %s (exit %s)\n' "$phase" "$code"
     docker logs --tail 25 "$web" 2>/dev/null || true; docker logs --tail 25 "$worker" 2>/dev/null || true; fi
-  docker rm -f "$web" "$worker" >/dev/null 2>&1 || true
+  docker rm -f "$web" "$worker" "$name-refused" >/dev/null 2>&1 || true
   [[ ! -f "$work/db/postmaster.pid" ]] || clean "$bin/pg_ctl" -D "$work/db" -m fast -w stop >/dev/null
   rm -rf -- "$work"
 }
@@ -76,12 +76,21 @@ PORT=$webport
 STORAGE_PROVIDER=s3
 KARIXO_S3_ENDPOINT=https://objects.fixture.invalid
 KARIXO_CLAMD_HOST=clamd.fixture.invalid
+WEB_AUTHN_ORIGIN=https://fixture.invalid
+WEB_AUTHN_RP_ID=fixture.invalid
+AUTH_PASSWORD_PEPPER=fixture-only-password-pepper
+OTP_HMAC_SECRET=fixture-only-hmac-secret-for-testing
 KARIXO_API_LOGGING=true
 KARIXO_API_LOG_SAMPLE_BPS=10000
 CONF
 cat "$work/common.env" > "$work/worker.env"
 printf 'DATABASE_URL=postgresql://fixture_worker:%s@pg.fixture.invalid:%s/postgres\n' "$workerpass" "$pgport" >> "$work/worker.env"
 options=(--network host --add-host pg.fixture.invalid:127.0.0.1 --mount "type=bind,source=$work/cert.pem,target=/run/fixture-ca.pem,readonly")
+phase=missing_auth_configuration_refusal
+grep -v '^WEB_AUTHN_ORIGIN=' "$work/web.env" > "$work/web-missing-auth.env"
+status=0
+timeout 15s docker run --rm --name "$name-refused" "${options[@]}" --env-file "$work/web-missing-auth.env" karixo-web:ci > "$work/web-refusal.log" 2>&1 || status=$?
+[[ "$status" == 2 ]] && grep -Fq 'startup_blocked' "$work/web-refusal.log"
 phase=start_images
 docker run -d --name "$web" "${options[@]}" --env-file "$work/web.env" karixo-web:ci >/dev/null
 docker run -d --name "$worker" "${options[@]}" --env-file "$work/worker.env" karixo-worker:ci >/dev/null

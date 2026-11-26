@@ -16,6 +16,7 @@ import {
 } from "@/components/auth/LoginHeroPanel";
 
 import { sanitizeRedirectUrl } from "@/core/security/redirect-url";
+import { normalizeIranianMobile } from "@/services/otp/otp-phone";
 
 function LoginForm() {
   const router = useRouter();
@@ -46,10 +47,10 @@ function LoginForm() {
     }
   }, [timer]);
 
-  const cleanedPhone = phone.replace(/[\s\-()]+/g, "");
+  const cleanedPhone = normalizeIranianMobile(phone) ?? "";
 
   const handleRequestOtp = async () => {
-    if (!/^09\d{9}$/.test(cleanedPhone)) {
+    if (!cleanedPhone) {
       setPhoneError("شماره موبایل معتبر نیست. مثال: ۰۹۱۲۳۴۵۶۷۸۹");
       showToast("error", "شماره موبایل معتبر نیست. مثال: ۰۹۱۲۳۴۵۶۷۸۹");
       return;

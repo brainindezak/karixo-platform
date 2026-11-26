@@ -355,7 +355,7 @@ const tests: TestCase[] = [
       }),
   },
   {
-    name: "OTP Service Resolver: OTP_PROVIDER=mock is refused outside the isolated harness",
+    name: "OTP Service Resolver: OTP_PROVIDER=mock is refused without test injection",
     test: async () =>
       withEnv(
         { OTP_PROVIDER: "mock", KARIXO_E2E_ISOLATED: undefined, MELIPAYAMAK_USERNAME: undefined },
@@ -368,7 +368,7 @@ const tests: TestCase[] = [
       ),
   },
   {
-    name: "OTP Service Resolver: OTP_PROVIDER=mock resolves under the isolated local harness only",
+    name: "OTP Service Resolver: isolated-harness flags cannot enable a mock provider",
     test: async () =>
       withEnv(
         {
@@ -385,7 +385,7 @@ const tests: TestCase[] = [
           otpService.setProviderForTesting(null);
           const active = otpService.activeProviderName;
           otpService.setProviderForTesting(null);
-          return active === "mock";
+          return active === "melipayamak";
         }
       ),
   },

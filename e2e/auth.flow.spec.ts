@@ -14,9 +14,9 @@ import {
 // Honest coverage: the public OTP journey is covered end-to-end (request →
 // verify → session → dashboard) by the in-process suite
 // src/tests/registration-flow.test.ts. Browser-mode here reuses the REAL
-// login UI and the REAL request route with the isolated-harness mock provider
-// (never in any deployed runtime — see otp-service.ts) but cannot read the
-// issued code back into the page, so the successful-code branch is not
+// login UI and the REAL request route with the real SMS adapter pointed at a
+// private loopback fixture. It cannot read the issued code back into the page,
+// so the successful-code branch is not
 // asserted here. The session-based journeys (guest guards, admin-block,
 // logout) use the isolated fixture sessions created by the acceptance runner —
 // no fixed phone, no fixed OTP, no dev-login.
@@ -25,10 +25,8 @@ import {
 // non-isolated local runs on Chromium so those runs don't share OTP limits.
 
 test.describe("auth flow", () => {
-  // OTP challenges are single-active per phone (a new request consumes the
-  // previous one), and both tests below use the same fixture phone — with
-  // fullyParallel the two tests would invalidate each other's challenge.
-  // Run them serially so request→verify completes before the next test.
+  // Keep the auth journeys serial: OTP challenges are single-active per
+  // phone and retries must not invalidate another in-flight journey.
   test.describe.configure({ mode: "serial" });
 
   test.skip(({ browserName }) => browserName !== "chromium" && process.env.KARIXO_E2E_ISOLATED !== "1", "cross-engine OTP requires separate fixture databases");
@@ -39,11 +37,14 @@ test.describe("auth flow", () => {
     await expect(page).toHaveURL(/\/login\?next=/);
     await expect(page.getByRole("heading", { name: /ورود به حساب|تأیید کد/ })).toBeVisible();
 
-    // 2. Enter the isolated fixture phone and request a code (real route —
-    //    the isolated harness mock provider issues a random code in-process).
+    // 2. Enter the isolated fixture phone and request a random code through
+    //    the real route and SMS adapter; the private fixture acknowledges it.
     const fixture = fixtureIdentity("client");
-    await page.getByPlaceholder("۰۹۱۲۳۴۵۶۷۸۹").fill(fixture.phone);
+    const persianPhone = fixture.phone.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]);
+    await page.getByPlaceholder("۰۹۱۲۳۴۵۶۷۸۹").fill(persianPhone);
+    const request = page.waitForRequest((req) => req.method() === "POST" && new URL(req.url()).pathname === "/api/auth/otp/request");
     await page.getByRole("button", { name: "دریافت کد تأیید" }).click();
+    expect((await request).postDataJSON().phone).toBe(fixture.phone);
 
     // 3. Wrong code → visible inline error, still on the OTP step.
     //    (OtpInput auto-submits via onComplete once all six digits are set.)
@@ -60,6 +61,21 @@ test.describe("auth flow", () => {
     // Next.js injects a framework route-announcer <div role="alert"> on every
     // page, so scope the assertion to the real inline error element.
     await expect(page.locator('p[role="alert"]')).toContainText("کد وارد شده نامعتبر است");
+  });
+
+  test("registration accepts Arabic digits and sends a canonical mobile number", async ({ page }) => {
+    const fixture = fixtureIdentity("specialist");
+    const arabicPhone = fixture.phone.replace(/\d/g, (digit) => "٠١٢٣٤٥٦٧٨٩"[Number(digit)]);
+    await page.goto("/register");
+    await page.getByRole("button", { name: "فقط ضروری" }).click({ timeout: 3000 }).catch(() => {});
+    await page.getByRole("textbox", { name: "نام", exact: true }).fill("کاربر");
+    await page.getByRole("textbox", { name: "نام خانوادگی", exact: true }).fill("آزمایشی");
+    await page.getByRole("textbox", { name: "شماره موبایل", exact: true }).fill(arabicPhone);
+    await page.getByLabel("پذیرش قوانین و شرایط استفاده").check();
+    const request = page.waitForRequest((req) => req.method() === "POST" && new URL(req.url()).pathname === "/api/auth/otp/request");
+    await page.getByRole("button", { name: "دریافت کد تایید" }).click();
+    expect((await request).postDataJSON()).toMatchObject({ phone: fixture.phone, register: true });
+    await expect(page.getByRole("group", { name: "کد تایید شش رقمی" })).toBeVisible();
   });
 
   test("session-based guest guards and role landing work in the real browser", async ({ playwright, page }) => {

@@ -22,7 +22,7 @@
 
 ### B1. auth.flow.spec.ts — بازنویسی صادقانه ✅
 - مسیر guest: هدایت واقعی به `/login?next=...` از صفحه بسته؛ پنل login واقعی
-- درخواست OTP واقعی روی route واقعی (`/api/auth/otp/request`) با mock provider ایزوله harness (فقط در harness با `KARIXO_E2E_ISOLATED=1`؛ در هیچ environment deployed فعال نیست)
+- درخواست OTP واقعی روی route واقعی (`/api/auth/otp/request`) از طریق آداپتور واقعی پیامک؛ در تست مرورگر فقط مقصد آداپتور به fixture خصوصی loopback با اعتبارنامه موقت و پایگاه‌دادهٔ ایزوله اشاره می‌کند. هیچ متغیر محیطی، mock provider را در برنامهٔ اجراشده فعال نمی‌کند.
 - کد اشتباه `000000` → reject inline — کد اصولی provider هرگز برابر 000000 نیست
 - session-based guest guards + role landing + logout-retry با session cookie واقعی fixture (harness ایزوله)
 - فرع successOTP: **صادقانه assertion نمی‌شود**؛ در harness قابل خواندن کد نیست؛ همین route end-to-end توسط `src/tests/registration-flow.test.ts` in-process couvert شده

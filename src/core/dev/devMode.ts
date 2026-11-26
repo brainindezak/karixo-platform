@@ -40,7 +40,8 @@ export function isProductionRuntime(): boolean {
 
 /**
  * True only for a local, undeployed development checkout. Used to gate
- * administrative seed routes — never auth, never credentials.
+ * administrative seed routes and local-only origin defaults; it must never
+ * enable an authentication bypass or select test credentials.
  */
 export function isLocalDevelopmentRuntime(): boolean {
   if (isProductionRuntime()) return false;

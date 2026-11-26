@@ -3,7 +3,7 @@ import { activeMigrationCount } from "./active-migration-count.mjs";
 // failure semantics against real PostgreSQL, with independent CLI processes.
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { statSync, realpathSync } from "node:fs";
+import { statSync, realpathSync, readFileSync } from "node:fs";
 import pg from "pg";
 import { inspectReleaseState } from "../release-state.mjs";
 
@@ -56,10 +56,21 @@ try {
   await db.query("CREATE PUBLICATION supabase_realtime FOR TABLE public.messages, public.notifications");
   try { assert.deepEqual((await release({ realtime: true, quota: true })).issues, []); }
   finally { await db.query("DROP PUBLICATION supabase_realtime"); }
+  const migration = readFileSync("drizzle/0061_schema_health_indexes.sql", "utf8").split("--> statement-breakpoint");
   await db.query("ALTER INDEX public.idx_bookings_user_id RENAME TO fixture_bookings_idx");
-  try { assert.ok((await release()).issues.includes("RELEASE_INDEXES_NOT_READY")); }
-  finally { await db.query("ALTER INDEX public.fixture_bookings_idx RENAME TO idx_bookings_user_id"); }
-  console.log("Release gate rehearsal: strict read-only catalog, drift, fixture publication and lost index verified");
+  try {
+    assert.ok((await release()).issues.includes("RELEASE_INDEXES_NOT_READY"));
+    await db.query("CREATE INDEX idx_bookings_user_id ON public.bookings(request_id)");
+    try {
+      await assert.rejects(db.query(migration[0]), /invalid or conflicting definition/);
+      assert.ok((await release()).issues.includes("RELEASE_INDEXES_NOT_READY"));
+    } finally { await db.query("DROP INDEX public.idx_bookings_user_id"); }
+  } finally { await db.query("ALTER INDEX public.fixture_bookings_idx RENAME TO idx_bookings_user_id"); }
+  // Replaying the complete migration against correct, already-existing indexes
+  // is a no-op and its postcondition verifies the catalog again.
+  for (const statement of migration) if (statement.trim()) await db.query(statement);
+  assert.deepEqual((await release()).issues, []);
+  console.log("Release gate rehearsal: strict catalog, conflicting index refusal, fixture publication and lost index verified");
   assert.deepEqual(await snapshot(), after, "replay changes no row IDs or assignments");
   await db.query("UPDATE roles SET is_active=false WHERE key='guest'");
   const blocked = run("--apply", 3);

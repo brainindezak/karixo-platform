@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { loginAsFixturePage } from "./helpers/isolated-auth";
 
 // ─── KARIXO HERO — premium aurora hero (E2E) ────────────────────────────────
 // Real-browser verification of the landing hero. The hero is a full-height
@@ -39,6 +41,31 @@ test.describe("Landing hero — premium aurora", () => {
     // Official brand mark is present in the hero.
     await expect(hero.getByText("کاریکسو", { exact: true })).toBeVisible();
     await expect(hero.locator('img[src*="karixo-logo"]').first()).toBeVisible();
+  });
+
+  test("hero actions are accessible links without nested interactive controls", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    await dismissCookies(page);
+    await page.evaluate(() => document.fonts.ready);
+    const hero = page.getByRole("region", { name: /کاریکسو — بازار آنلاین خدمات ایران/ });
+    await expect(hero.locator("a button")).toHaveCount(0);
+    const scan = await new AxeBuilder({ page })
+      .include('section[aria-label="کاریکسو — بازار آنلاین خدمات ایران"]')
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(scan.violations.filter((item) => item.impact === "critical" || item.impact === "serious")).toEqual([]);
+  });
+
+  test("decorative hero elements have no perpetual animation loop", async ({ page }) => {
+    await page.goto("/");
+    const hero = page.getByRole("region", { name: /کاریکسو — بازار آنلاین خدمات ایران/ });
+    const infiniteAnimations = await hero.evaluate((element) =>
+      element.getAnimations({ subtree: true }).filter((animation) =>
+        animation.effect?.getComputedTiming().iterations === Infinity
+      ).length
+    );
+    expect(infiniteAnimations).toBe(0);
   });
 
   test("never creates a canvas or scroll-pinned track (any WebGL state)", async ({ page }) => {
@@ -88,11 +115,22 @@ test.describe("Landing hero — premium aurora", () => {
     await expect(page).toHaveURL(/\/explore/);
   });
 
-  test("secondary CTA navigates to the create-request flow", async ({ page }) => {
+  test("secondary CTA sends guests to login with the create-request return path", async ({ page }) => {
+    await page.goto("/");
+    await dismissCookies(page);
+    const create = page.getByRole("link", { name: /ثبت رایگان پروژه/ });
+    await expect(create).toHaveAttribute("href", "/client/create-request");
+    await create.click();
+    await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("next") === "/client/create-request");
+  });
+
+  test("secondary CTA opens create-request for a signed-in client", async ({ page }) => {
+    const client = await loginAsFixturePage(page, "client");
+    await page.addInitScript((user) => localStorage.setItem("karixo_user", JSON.stringify(user)), client);
     await page.goto("/");
     await dismissCookies(page);
     await page.getByRole("link", { name: /ثبت رایگان پروژه/ }).click();
-    await expect(page).toHaveURL(/\/client\/create-request/);
+    await expect(page).toHaveURL(/\/client\/create-request$/);
   });
 
   test("hero renders without console errors", async ({ page }) => {

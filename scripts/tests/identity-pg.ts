@@ -52,7 +52,7 @@ test("Identity pilot on real isolated PostgreSQL after standard app migrations",
       assert.equal(await count("SELECT count(*) n FROM identity_profiles"), 0);
       assert.equal(await count("SELECT count(*) n FROM sessions"), actors.length);
     });
-    Object.assign(process.env, { CONTEXT: "deploy-preview", KARIXO_IDENTITY_PILOT: "isolated-staging", IDENTITY_STAGING_USER_IDS: actors.map((a) => a.id).join(","), IDENTITY_HMAC_KEY: key.toString("hex") });
+    Object.assign(process.env, { CONTEXT: "deploy-preview", WEB_AUTHN_ORIGIN: "https://example.invalid", KARIXO_IDENTITY_PILOT: "isolated-staging", IDENTITY_STAGING_USER_IDS: actors.map((a) => a.id).join(","), IDENTITY_HMAC_KEY: key.toString("hex") });
     for (const actor of actors.filter((a) => a !== noProof)) await recordPilotOtpProof({ userId: actor.id, token: actor.token, phone: actor.phone, role: actor === staff ? "admin" : actor === customer ? "client" : "specialist" });
     await t.test("Allowlisted customer can use normal OTP and profile without entering KYC", async () => {
       const otpRequest = (await import("@/app/api/auth/otp/request/route")).POST;

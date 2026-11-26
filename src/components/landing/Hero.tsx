@@ -8,11 +8,10 @@
 //   • Pure CSS/HTML — zero canvas, zero WebGL, zero heavy GPU resources.
 //     The hero paints instantly on first frame and stays lightweight on
 //     low-power/mobile devices.
-//   • Cinematic background: layered aurora orbs + fine grid + grain, animated
-//     with GPU-friendly transforms only.
-//   • The official brand mark (KarixoLogo) floating clean on the aurora —
-//     no glass card, no invented sample content or stats — plus subtle float
-//     motion and pointer parallax.
+//   • Cinematic background: static layered aurora orbs + fine grid + grain.
+//   • The official brand mark (KarixoLogo) sits cleanly on the aurora — no
+//     glass card, invented sample content, stats or perpetual animation loops.
+//     Fine pointers add subtle, idle-stopped parallax.
 //   • CSS-only entrance animations (opacity+translateY, pure CSS/HTML) —
 //     content is never hidden for SSR/crawlers waiting on React hydration.
 //   • Reduced motion: everything static, no particles, no parallax.
@@ -26,7 +25,6 @@ import {
   Users,
   ChevronDown,
 } from "lucide-react";
-import { Button } from "@/components/ui/Button";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
 
 // ── Grain texture (SVG feTurbulence, inline data URI — zero network cost) ──
@@ -46,7 +44,7 @@ function AuroraBackdrop() {
             "linear-gradient(180deg, #06070c 0%, #080a12 55%, #050507 100%)",
         }}
       />
-      {/* Aurora orbs — transform-only animation, cheap on any device */}
+      {/* Static aurora orbs — no idle animation loop */}
       <div className="aurora-orb absolute -top-[28%] right-[-14%] h-[64svh] w-[64svh] rounded-full bg-[radial-gradient(circle,rgba(37,99,235,0.42),transparent_64%)] blur-[90px] motion-reduce:animate-none" />
       <div className="aurora-orb-delayed absolute -bottom-[34%] left-[-18%] h-[70svh] w-[70svh] rounded-full bg-[radial-gradient(circle,rgba(14,165,233,0.30),transparent_66%)] blur-[110px] motion-reduce:animate-none" />
       <div className="aurora-orb-slower absolute left-[34%] top-[38%] h-[46svh] w-[46svh] rounded-full bg-[radial-gradient(circle,rgba(124,58,237,0.26),transparent_64%)] blur-[100px] motion-reduce:animate-none" />
@@ -78,7 +76,7 @@ function AuroraBackdrop() {
   );
 }
 
-// ── Official brand mark floating clean on the aurora ───────────────────────
+// ── Official brand mark clean on the aurora ────────────────────────────────
 function BrandLockup() {
   return (
     <figure className="relative mx-auto w-full max-w-[340px] select-none sm:max-w-[400px]">
@@ -167,10 +165,7 @@ export function Hero() {
             {/* Badge */}
             <div className="hero-in" style={{ animationDelay: "60ms" }}>
               <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-4 py-2 text-xs font-bold text-accent-bright backdrop-blur-md">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent-bright opacity-70 motion-reduce:animate-none" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-accent-bright" />
-                </span>
+                <span aria-hidden="true" className="inline-flex h-2 w-2 rounded-full bg-accent-bright" />
                 بازار آنلاین خدمات ایران
               </span>
             </div>
@@ -200,23 +195,18 @@ export function Hero() {
 
             {/* CTAs */}
             <div className="hero-in mx-auto mt-9 flex w-full max-w-xl flex-col items-stretch gap-3 sm:flex-row sm:items-center lg:mx-0" style={{ animationDelay: "400ms" }}>
-              <Link href="/explore" className="block" aria-label="مشاهده بازار خدمات">
-                <Button
-                  size="lg"
-                  className="cta-shine w-full rounded-2xl bg-accent px-7 font-bold text-white shadow-lg shadow-accent/30 transition-colors hover:bg-accent-hover sm:w-auto"
-                >
-                  مشاهده بازار خدمات
-                  <ArrowLeft size={16} className="mr-1.5" />
-                </Button>
+              <Link
+                href="/explore"
+                className="cta-shine inline-flex min-h-12 w-full items-center justify-center gap-2.5 rounded-2xl bg-accent px-7 py-3.5 text-base font-bold text-white shadow-lg shadow-accent/30 transition-colors hover:bg-accent-hover active:scale-[0.98] sm:w-auto"
+              >
+                مشاهده بازار خدمات
+                <ArrowLeft size={16} className="mr-1.5" aria-hidden="true" />
               </Link>
-              <Link href="/client/create-request" className="block" aria-label="ثبت رایگان پروژه">
-                <Button
-                  size="lg"
-                  variant="outline"
-                  className="w-full rounded-2xl border-zinc-600 text-zinc-100 backdrop-blur-md transition-colors hover:bg-zinc-800/60 sm:w-auto"
-                >
-                  ثبت رایگان پروژه
-                </Button>
+              <Link
+                href="/client/create-request"
+                className="inline-flex min-h-12 w-full items-center justify-center gap-2.5 rounded-2xl border border-zinc-600 bg-transparent px-7 py-3.5 text-base font-medium text-zinc-100 backdrop-blur-md transition-colors hover:bg-zinc-800/60 active:scale-[0.98] sm:w-auto"
+              >
+                ثبت رایگان پروژه
               </Link>
             </div>
 
@@ -258,7 +248,7 @@ export function Hero() {
           className="group inline-flex items-center gap-2 rounded-full border border-zinc-700/70 bg-zinc-950/60 px-4 py-2 text-[11px] font-medium text-zinc-400 backdrop-blur-md transition-colors hover:border-accent/40 hover:text-accent-bright"
         >
           آشنایی بیشتر با بازار خدمات
-          <ChevronDown size={13} className="animate-bounce motion-reduce:animate-none transition-transform group-hover:translate-y-0.5" />
+          <ChevronDown size={13} aria-hidden="true" className="transition-transform group-hover:translate-y-0.5" />
         </a>
       </div>
     </section>

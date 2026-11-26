@@ -30,6 +30,20 @@ const appServer = {
   reuseExistingServer: !process.env.CI && process.env.KARIXO_E2E_ISOLATED !== "1",
   timeout: 120_000,
 };
+const webServers: Array<typeof appServer & { ignoreHTTPSErrors?: boolean }> = [appServer];
+if (loopbackTls) webServers.push({
+  command: "node scripts/tests/loopback-https.mjs",
+  url: BASE_URL,
+  reuseExistingServer: false,
+  timeout: 30_000,
+  ignoreHTTPSErrors: true,
+});
+if (process.env.KARIXO_E2E_ISOLATED === "1") webServers.push({
+  command: "node scripts/tests/isolated-sms-fixture.mjs",
+  url: "http://127.0.0.1:39876/health",
+  reuseExistingServer: false,
+  timeout: 30_000,
+});
 
 export default defineConfig({
   testDir: "./e2e",
@@ -76,11 +90,5 @@ export default defineConfig({
     { name: "webkit", use: { ...devices["Desktop Safari"] } },
   ],
 
-  webServer: loopbackTls ? [appServer, {
-    command: "node scripts/tests/loopback-https.mjs",
-    url: BASE_URL,
-    reuseExistingServer: false,
-    ignoreHTTPSErrors: true,
-    timeout: 30_000,
-  }] : appServer,
+  webServer: webServers,
 });

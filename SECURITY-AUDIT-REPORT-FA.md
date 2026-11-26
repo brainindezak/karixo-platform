@@ -13,7 +13,7 @@
 - **استحکام بنیادین بالاست.** احراز هویت با OTP/رمز عبور سازمانی + TOTP + کلید عبور step-up، نشست‌ها با HttpOnly cookie و هندل‌سازی موفق تمایر (refresh/rotate)، برنامه‌ریزی نقش‌ها در دیتابیس (8 نقش × 35 مجوز)، چک‌کننده‌ها و توابع رسیدگی متمرکز در یک مولفه مشترک (`_lib/authorization.ts`)، محاسبه سینتکس‌شده مبالغ از سرور، verifications server-to-server، تمایز credential بین public/staff، و fail-closed در همه سرویس‌ها، ساختار بالاست و خوبی است.
 - **طبق بررسی من، دو مورد ریسک نهایی پیدا شده که اصلاح شدند (بخش F-1 و F-2):**
   1. در `/api/admin/users/[id]` PATCH — هر `admin` می‌توانست بدون بررسی سوپر‌ادمین، نقش `admin` را به بقیه اعطا کند (اتکای جانبی/افزایشی). اکنون فقط `super_admin` مجاز است (هم‌تراز با Rule در `staff-provisioning.ts`).
-  2. ریزروترین origin WebAuthn از هدرهای قابل‌ست تنظیم کاربر (`x-forwarded-origin`, `x-forwarded-host`, `origin`, `host`) خوانده می‌شد — اکنون فقط از `WEB_AUTHN_ORIGIN`/`nextUrl` (و env) خوانده می‌شود.
+  2. origin WebAuthn نباید از هدرها یا URL مشتق‌شده از درخواست تعیین شود: در استقرار از `WEB_AUTHN_ORIGIN` یا `NEXT_PUBLIC_SITE_URL` معتبر استفاده می‌شود و در production در صورت وجود هر دو باید همسان باشند؛ fallback به URL درخواست فقط در checkout محلی مجاز است.
 - **دو اصلاح دیگر در مقایسه‌های کلید مشترک:** `/api/debug/egress-ip` و `netlify/functions/karixo-maintenance-worker.mjs` — اکنون مقایسه constant-time (digest +`timingSafeEqual`) است.
 - **تست‌های فایل تست شاکر webauthn** به‌روز شدید تا رکوردهای چالچنج لوگین (که `userId = NULL` دارند و توسط پاکسازی براساس `userId` حذف نمی‌شدند) حذف شوند.
 - **محافظت CSRF/Origin** — قبل از این گزارش، فقط chat/KIV/logout از origin guard استفاده می‌کردند؛ همه مسیرهای mutation با فقط SameSite=Lax بدون چک نبودند. اکنون `requireCallerUser` (و تمام guardهای chained از آن: `requireStaffAccess`/`requireAdmin`/`requirePlatformAdminAccess`) و `requireChatCaller` هر دو مسیر mutation را با `allowsBrowserMutation` می‌گیرند؛ شش مسیر احراز هویت که مستقیم `requireCallerUser` را صدا نمی‌زنند نیز guard صریح دریافت‌کردند.
@@ -52,7 +52,7 @@
 | # | شدت | یافته | شواهد | اصلاح |
 |---|---|---|---|---|
 | F-1 | بالا | هر حساب `admin` می‌توانست نقش `admin` را به بقیه اعطا کند (`PATCH /api/admin/users/[id]`). `staff-provisioning` این کار را بسته بود؛ مسیر کاربر هنوز باز بود. | `src/app/api/admin/users/[id]/route.ts` — پیش از اصلاح، هیچ قطع‌کننده‌ای برای نقش `admin` در اقدام مگر `super_admin` وجود نداشت. | اعطای `admin` فقط توسط `super_admin`؛ چک قبل از `patch.role = body.role`. تست: `admin-data-access.test.ts` 9/9. |
-| F-2 | متوسط | ریزروترین origin/rpID در WebAuthn از هدرهای قابل‌set کاربر خوانده می‌شد (`x-forwarded-origin`، `x-forwarded-host`، `origin`، `host`). هر کسی می‌توانست هدر را بنامید و رفتار verify/options آن را خراب کند. | `src/app/api/_lib/webauthn-rp.ts` — پیش از اصلاح: `req.headers.get("x-forwarded-origin") || origin header || x-forwarded-host || host`. | تنها از `WEB_AUTHN_ORIGIN`/`req.nextUrl.origin` (و `WEB_AUTHN_RP_ID`)؛ هدرهای client-suppliable کاملاً حذف شد. تست: `webauthn.test.ts` 42/42 (چک جدید: هدرهای جعلی نمی‌توانند rpID را تغییر دهند). |
+| F-2 | متوسط | origin/rpID در WebAuthn از هدرها یا URL مشتق‌شده از Host قابل تأثیر بود؛ حذف خواندن مستقیم هدر به‌تنهایی کافی نبود. | `src/app/api/_lib/webauthn-rp.ts` و محافظ‌های origin درخواست. | در محیط مستقر فقط origin پیکربندی‌شده پذیرفته می‌شود؛ در production تنظیمات ناسازگار یا نامعتبر fail-closed هستند. fallback به URL فقط محلی است. تست‌های مستقل با Host و origin مهاجم و ingress اجرا می‌شوند. |
 | F-3 | متوسط | مقایسه‌های کلید مشترک با `!==` محاسبه‌شده — timing attack قابل‌ترصیک بر روی کلید مشترک `KARIXO_MAINTENANCE_SECRET` و `EGRESS_IP_CHECK_TOKEN`. | `netlify/functions/karixo-maintenance-worker.mjs` (`received !== expected`)؛ `src/app/api/debug/egress-ip/route.ts` (`authorization !== Bearer ${token}`). | مقایسه constant-time روی SHA-256 digest با `timingSafeEqual` + cap طول ورودی. |
 | F-4 | پایین | پاکسازی تست webauthn — چالچنج‌های لوگین (`userId = NULL`) در `finally` پاکسازی نمی‌شدند؛ 8 رکورد تستی باقی‌مانده از اجرای قبلی. همچنین پاکسازی که شکست بخورد به‌صورت صمیمی ذخیره نمی‌شد. | `src/tests/webauthn.test.ts` — پاکسازی براساس `userId` نمی‌کرد چالچنج‌های غیربندشده را پاک کند. | شمارش hash‌های چالچنج‌های ساخته‌شده این run و حذف براساس hash در `finally` + **verification cleanup** (مقایسه رکوردهای باقی‌مانده after-finally) + report خطاها با `console.error`. |
 | F-11 | متوسط | CSRF: اکثر مسیرهای mutation بدون origin guard؛ حتی chat از `allowsBrowserMutation` استفاده می‌کرد اما `admin/*`، `auth/*`، `payments/*`، `staff/*`، `finance/*`، `refunds/*`، `webauthn/*`، `bookings/*`، `specialists/*`، `users/*` و `reports/*` بدون | چک مرور کد | Origin guard مرکزی روی `requireCallerUser` + `requireChatCaller` + Guard صریح در 6 مسیر احراز هویت (otp/request، otp/verify، recovery/verify، staff/login، webauthn/login/options، webauthn/login/verify). Test: `rbac-tamper.test.ts` 14/14 (شامل forged-origin 403). |
@@ -77,7 +77,7 @@
 | فایل | اقدام |
 |---|---|
 | `src/app/api/admin/users/[id]/route.ts` | اضافه شد: admin در actor صادر شود فقط توسط `super_admin`؛ چک قبل از `patch.role = body.role`. |
-| `src/app/api/_lib/webauthn-rp.ts` | rewrite: origin از `WEB_AUTHN_ORIGIN`/`req.nextUrl.origin` فقط؛ حذف هدرهای client-suppliable. |
+| `src/app/api/_lib/webauthn-rp.ts` | origin در استقرار از تنظیمات معتبر ثابت می‌شود؛ URL درخواست فقط fallback محلی است و rpID باید با hostname سازگار باشد. |
 | `src/app/api/debug/egress-ip/route.ts` | مقایسه کلید با SHA-256+`timingSafeEqual`؛ cap طول 512/1024. |
 | `netlify/functions/karixo-maintenance-worker.mjs` | همان الگو برای `x-karixo-maintenance-secret`؛ cap طول 512/2048. |
 | `src/tests/admin-data-access.test.ts` | 2 چک جدید (9/9). |
@@ -154,7 +154,7 @@
 
 **RBAC tamper tests:** تست جدید rbac-tamper دلیل را functional پوشش می‌دهد — admin grant اسیب‌ها 403 (`admin → admin`)، super_admin تأیید می‌کند (200)، moderator mutation را رد می‌کند (403)، self-lockout بسته شده (403)، origin تزریق‌شده 403، mid-session role change امتیاز platform admin را رد می‌کند (403)، بدون session 401.
 
-اصلاح webauthn-rp: تغییر از هدرهای معتبر غیر-Trusted به پیکربندی env + nextUrl — این به‌خاطر الگو ثابت‌کردن origin در KIV (`src/core/kiv/request-security.ts`) — نیست مگر اینکه env پیکربندی شده باشد. در deployهای که WEB_AUTHN_ORIGIN تنظیم نشده است، اولین درخواستی از origin/trust nextUrl می‌رود. این صریح و پیش‌فرض منطقی است. تحت الگوی deploy sandbox (ارسال proxy/listen) — پیکربندی درست پیش‌فرض است ولی deploy production حتماً WEB_AUTHN_ORIGIN صریح را تنظیم کند.
+اصلاح نهایی origin: `nextUrl` نیز ممکن است از Host ورودی ساخته شود و در استقرار قابل اتکا نیست. WebAuthn و محافظ mutation/KIV در محیط مستقر از تنظیمات origin استفاده می‌کنند و در صورت نبود یا ناسازگاری لازم fail-closed هستند. در production، origin صریح و `NEXT_PUBLIC_SITE_URL` در صورت تنظیم هم‌زمان باید یکی باشند؛ startup تصویر Gerdoo نیز تنظیمات auth را کنترل می‌کند. preview عمومی برای استفاده از این مسیرها باید origin خود را پیکربندی کند؛ فقط checkout محلی fallback به URL درخواست دارد.
 
 اصلاح admin/users PATCH: فقط adminGrant را محدود می‌کند؛ breakage در پنل زمانی که actor=admin و target role=admin — عملاً این مسیر بدون سوپر‌ادمین هرگز role=admin نمی‌داده — کلبه اشتباهی نیست.
 

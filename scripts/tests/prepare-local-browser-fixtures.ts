@@ -9,7 +9,8 @@ import { lstat, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { generate } from "otplib";
 
-const SESSION_SESSION_POOL = 64; // one token per fresh context; distinct per call
+// Enough distinct sessions for parallel tests and the 50-session probe with retries.
+const SESSION_POOL_SIZE = 256;
 
 async function main() {
   const [socket, secretPath, sessionsFile] = process.argv.slice(2);
@@ -91,16 +92,16 @@ async function main() {
     assert.equal(await verifyTotpCode("usr_e2e_superadmin_dev", await generate({ secret })), true);
     await writeFile(secretPath, secret, { mode: 0o600, flag: "wx" });
 
-    // ── Sessions: 64 distinct random tokens per role (0600 JSON) ──
+    // ── Sessions: distinct random tokens per role (0600 JSON) ──
     const { createSession } = await import("../../src/app/api/_lib/session-manager");
     const sessionsDoc: Record<string, { id: string; phone: string; role: string; firstName?: string; lastName?: string; tokens: string[] }> = {};
     for (const fixture of fixtures) {
       const tokens: string[] = [];
-      for (let i = 0; i < SESSION_SESSION_POOL; i++) {
+      for (let i = 0; i < SESSION_POOL_SIZE; i++) {
         const session = await createSession({ userId: fixture.userId });
         tokens.push(session.token);
       }
-      sessionsDoc[fixture.role] = { id: fixture.userId, phone: fixture.phone, role: fixture.role, firstName: fixture.firstName, lastName: fixture.lastName, tokens };
+      sessionsDoc[fixture.role] = { id: fixture.userId, phone: fixture.phone, role: roleEnum[fixture.role], firstName: fixture.firstName, lastName: fixture.lastName, tokens };
     }
     await writeFile(sessionsFile, JSON.stringify(sessionsDoc), { mode: 0o600, flag: "wx" });
   } finally { await pool.end(); }

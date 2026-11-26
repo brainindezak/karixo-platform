@@ -375,40 +375,6 @@ select:not([multiple]) {
   }
 }
 
-/* ─── Hero aurora + clean logo float motion ──────────────────────────
- * GPU-friendly transform-only animations (opacity is layout-independent).
- * The global prefers-reduced-motion rule above collapses these to static. */
-@keyframes aurora-drift {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(-6%, 8%, 0) scale(1.12); }
-}
-@keyframes aurora-drift-b {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(8%, -6%, 0) scale(1.08); }
-}
-@keyframes aurora-drift-c {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(-4%, -10%, 0) scale(1.06); }
-}
-.aurora-orb { animation: aurora-drift 16s ease-in-out infinite; }
-.aurora-orb-delayed { animation: aurora-drift-b 22s ease-in-out infinite; animation-delay: -6s; }
-.aurora-orb-slower { animation: aurora-drift-c 28s ease-in-out infinite; animation-delay: -12s; }
-
-@keyframes logo-float-y {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(0, -12px, 0); }
-}
-.hero-logo { animation: logo-float-y 6.5s ease-in-out infinite; }
-
-@media (prefers-reduced-motion: reduce) {
-  .aurora-orb,
-  .aurora-orb-delayed,
-  .aurora-orb-slower,
-  .hero-logo {
-    animation: none !important;
-  }
-}
-
 /* ─── Hero entrance (pure CSS, SSR-safe — never renders content hidden) ───── */
 @keyframes hero-in-up {
   from { opacity: 0; transform: translateY(26px); }

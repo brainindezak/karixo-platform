@@ -11,8 +11,22 @@
 // Credentials must ONLY ever come from the environment — never hardcode them.
 
 import type { OtpProvider, OtpSendResult, OtpVerifyResult, OtpErrorCode } from "./otp-provider";
+import { isProductionRuntime } from "@/core/dev/devMode";
 
 export const MELIPAYAMAK_ENDPOINT = "https://rest.payamak-panel.com/api/SendSMS/BaseServiceNumber";
+
+/** Provider credentials and OTPs must never travel over remote plaintext. */
+function allowedEndpoint(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (url.username || url.password || url.hash) return false;
+    if (url.protocol === "https:") return true;
+    return !isProductionRuntime() && url.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Normalizes any accepted input form to the local "09XXXXXXXXX" format that
@@ -124,9 +138,17 @@ export class MelipayamakProvider implements OtpProvider {
       };
     }
 
+    const endpoint = strictIdentityChange ? MELIPAYAMAK_ENDPOINT : this.endpoint;
+    if (!allowedEndpoint(endpoint)) {
+      console.error("[melipayamak] unsafe SMS endpoint configuration");
+      return { success: false, message: "سرویس پیامک پیکربندی نشده است", errorCode: "provider_unavailable" };
+    }
+
     try {
-      const res = await fetch(strictIdentityChange ? MELIPAYAMAK_ENDPOINT : this.endpoint, {
-        ...(strictIdentityChange ? { signal: AbortSignal.timeout(5000), redirect: "error" as const } : {}),
+      const res = await fetch(endpoint, {
+        signal: AbortSignal.timeout(5000),
+        // A 307/308 redirect would otherwise forward the OTP and credentials.
+        redirect: "error",
         method: "POST",
         headers: {
           "Content-Type": "application/json",

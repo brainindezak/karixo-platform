@@ -90,7 +90,7 @@ fi
 base() {
   clean DATABASE_URL="$(url postgres)" DATABASE_SSL=false NEXT_TELEMETRY_DISABLED=1 \
     NEXT_PUBLIC_SITE_URL="$site_url" NEXT_PUBLIC_API_URL=/api NEXT_PUBLIC_USE_MOCK_API=true \
-    OTP_PROVIDER=mock PAYMENT_GATEWAY=mock STORAGE_PROVIDER=mock BANK_PROVIDER=mock \
+    OTP_PROVIDER=melipayamak PAYMENT_GATEWAY=mock STORAGE_PROVIDER=mock BANK_PROVIDER=mock \
     NOTIFICATION_CHANNELS=in_app RATE_LIMIT_BACKEND=postgres DATABASE_POOL_MAX="${KARIXO_FIXTURE_POOL_MAX:-10}" "$@"
 }
 base node --import tsx src/db/seed-db.ts > "$work/seed.log" 2>&1 || { tail -25 "$work/seed.log" >&2; exit 1; }
@@ -142,7 +142,7 @@ else
   # to attach to a running instance and never inherit E2E_BASE_URL or provider keys.
   base node --input-type=module - "$site_url" <<'JS'
 import { createServer } from "node:net";
-const ports = process.argv[2].startsWith("https:") ? [3100, 3443] : [3100];
+const ports = process.argv[2].startsWith("https:") ? [3100, 3443, 39876] : [3100, 39876];
 for (const port of ports) {
   const s = createServer();
   await new Promise((resolve, reject) => { s.once("error", reject); s.listen(port, "127.0.0.1", resolve); });
@@ -150,6 +150,7 @@ for (const port of ports) {
 }
 JS
   hmac=$(clean node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')
+  sms_secret=$(clean node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')
   base NODE_ENV=test OTP_HMAC_SECRET="$hmac" node --import tsx scripts/tests/prepare-local-browser-fixtures.ts "$work/sock" "$work/staff-totp" "$work/public-sessions"
   base CHAT_UPLOAD_QUOTA_ENABLED=true CHAT_PARTICIPANT_STATE=true npm run build:e2e
   browser_scope=()
@@ -163,6 +164,7 @@ JS
     browser_scope+=(--reporter=list,github)
   fi
   base CHAT_UPLOAD_QUOTA_ENABLED=true CHAT_PARTICIPANT_STATE=true KARIXO_CHAT_LOAD_PROBE="${KARIXO_CHAT_LOAD_PROBE:-}" KARIXO_E2E_ISOLATED=1 KARIXO_E2E_TOTP_FILE="$work/staff-totp" KARIXO_E2E_PUBLIC_SESSIONS_FILE="$work/public-sessions" OTP_HMAC_SECRET="$hmac" \
+    KARIXO_E2E_SMS_SECRET="$sms_secret" MELIPAYAMAK_USERNAME=isolated-browser-fixture MELIPAYAMAK_PASSWORD="$sms_secret" MELIPAYAMAK_PATTERN_ID=1 MELIPAYAMAK_API_URL=http://127.0.0.1:39876/send \
     E2E_BASE_URL="$site_url" KARIXO_E2E_TLS_DIR="$tls_dir" WEB_AUTHN_ORIGIN="$site_url" WEB_AUTHN_RP_ID=localhost \
     PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
     PLAYWRIGHT_NO_VIDEO="${PLAYWRIGHT_NO_VIDEO:-}" PLAYWRIGHT_EXECUTABLE_PATH="${PLAYWRIGHT_EXECUTABLE_PATH:-}" \

@@ -54,8 +54,9 @@ check(
 check(
   "the hero renders every interactive element through semantic components with ARIA landmarks",
   /aria-label="کاریکسو/.test(heroSource) &&
-    /<Link href="\/explore"/.test(heroSource) &&
-    /<Link href="\/client\/create-request"/.test(heroSource) &&
+    /<Link\s+href="\/explore"/.test(heroSource) &&
+    /<Link\s+href="\/client\/create-request"/.test(heroSource) &&
+    !/<Button\b/.test(heroSource) &&
     /href="#home-featured-specialists"/.test(heroSource) &&
     /aria-hidden="true"/.test(heroSource)
 );

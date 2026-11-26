@@ -13,7 +13,8 @@
 // it is never usable against a development or deployment database.
 
 import type { APIRequestContext } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 // Must match playwright.config.ts. WebKit uses the isolated HTTPS fixture.
 export const E2E_BASE_URL: string = process.env.E2E_BASE_URL || "http://localhost:3100";
@@ -36,8 +37,6 @@ export interface IsolatedFixtureIdentity {
 interface FixtureEntry extends IsolatedFixtureIdentity {
   tokens: string[];
 }
-
-const TOKEN_CURSOR = new Map<IsolatedFixtureRole, number>();
 
 function fixtureFilePath(): string {
   const file = process.env.KARIXO_E2E_PUBLIC_SESSIONS_FILE ?? "";
@@ -69,15 +68,29 @@ export function fixtureIdentity(role: IsolatedFixtureRole): IsolatedFixtureIdent
   return { id, phone, role: roleValue, firstName, lastName };
 }
 
-function nextToken(role: IsolatedFixtureRole, entry: FixtureEntry): string {
-  const cursor = TOKEN_CURSOR.get(role) ?? 0;
-  if (cursor >= entry.tokens.length) {
-    throw new Error(
-      `Isolated fixture "${role}" session pool exhausted (${entry.tokens.length}) — failing fresh contexts instead of reusing a token`
-    );
+/** Atomically claim a session across Playwright workers and retries. */
+export function claimSessionToken(directory: string, role: IsolatedFixtureRole, tokens: readonly string[]): string {
+  if (!(["client", "specialist", "admin", "support"] as string[]).includes(role)) {
+    throw new Error("Invalid isolated fixture role");
   }
-  TOKEN_CURSOR.set(role, cursor + 1);
-  return entry.tokens[cursor]!;
+  for (let index = 0; index < tokens.length; index++) {
+    try {
+      // The runner owns this private 0700 directory. Exclusive creation is
+      // atomic across processes; even a crashed worker never reuses a token.
+      const fd = openSync(join(directory, `session-${role}-${index}.claimed`), "wx", 0o600);
+      closeSync(fd);
+      return tokens[index]!;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+  throw new Error(
+    `Isolated fixture "${role}" session pool exhausted (${tokens.length}) — failing fresh contexts instead of reusing a token`
+  );
+}
+
+function nextToken(role: IsolatedFixtureRole, entry: FixtureEntry): string {
+  return claimSessionToken(dirname(fixtureFilePath()), role, entry.tokens);
 }
 
 /**
