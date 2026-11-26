@@ -19,6 +19,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const { id } = await params;
   const file = isUuid(id) ? await authorizeChatAttachment(id, auth.callerUser.user) : null;
   if (!file) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404, headers });
+  const bytes = await storageService.getObject(file.objectKey, file.bucket, file.byteSize);
+  if (bytes) return new Response(bytes, { status: 200, headers: {
+    ...headers, "Content-Type": file.contentType, "Content-Length": String(file.byteSize),
+    "Content-Disposition": file.contentType === "application/pdf" ? 'attachment; filename="attachment.pdf"' : "inline",
+    "X-Content-Type-Options": "nosniff",
+  } });
   const url = await storageService.getSignedUrl(file.objectKey, 60, file.bucket);
   // Mock has no downloadable bytes. Never pretend a download succeeded.
   if (!url || url.startsWith("/mock-storage/")) {
