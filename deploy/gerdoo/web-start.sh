@@ -2,7 +2,11 @@
 set -eu
 bad() { printf '%s\n' '{"component":"web","event":"startup_blocked","reason":"runtime_configuration"}' >&2; exit 2; }
 [ "${NODE_ENV:-}" = production ] && [ "${CONTEXT:-}" = production ] && [ "${KARIXO_GERDOO:-}" = true ] || bad
-[ "$(cat /app/image-release-sha)" = "${KARIXO_RELEASE_SHA:-}" ] || bad
+image_release_sha="$(cat /app/image-release-sha 2>/dev/null)" || bad
+printf '%s' "$image_release_sha" | grep -Eq '^[a-f0-9]{40}$' || bad
+if [ -n "${KARIXO_RELEASE_SHA:-}" ] && [ "$KARIXO_RELEASE_SHA" != "$image_release_sha" ]; then bad; fi
+KARIXO_RELEASE_SHA="$image_release_sha"
+export KARIXO_RELEASE_SHA
 [ "${DATABASE_SSL:-}" = verify-full ] && [ -n "${DATABASE_URL:-}" ] && [ -z "${MIGRATION_DATABASE_URL:-}" ] || bad
 [ "${NODE_TLS_REJECT_UNAUTHORIZED:-}" != 0 ] && [ "${E2E_ALLOW_TEST_AUTH:-}" != true ] && [ "${ALLOW_TEST_AUTH:-}" != true ] || bad
 case "${STORAGE_PROVIDER:-}" in s3|arvan) ;; *) bad ;; esac
