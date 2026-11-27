@@ -96,9 +96,16 @@ let totalPassedSuites = 0;
 
 for (const suite of suites) {
   console.log(`\n⏳ Running: ${suite.name}...`);
+  // These two identity suites deliberately expose synthetic provider seams
+  // only when NODE_ENV=test. The local dotenv is commonly development and
+  // production-like test runs are safer by default, so scope the override to
+  // the test processes that need the explicit seam.
+  const suiteEnv = ["src/tests/identity-assurance.test.ts", "src/tests/identity-pilot.test.ts"].includes(suite.file)
+    ? { ...process.env, NODE_ENV: "test" as const }
+    : process.env;
   const result = spawnSync(process.execPath, ["--import", "tsx", suite.file], {
     stdio: "inherit",
-    env: process.env,
+    env: suiteEnv,
     timeout: 120_000,
     killSignal: "SIGKILL",
   });

@@ -1,0 +1,208 @@
+// ─── RUNFLARE DEPLOYMENT SURFACE — CONTRACT TESTS ───────────────────────────
+// These guard the deployment pieces that only fail on a real first deploy:
+// a release step that silently does nothing, a start path that mutates a
+// database, or a bundle that is not in the image. Each assertion corresponds to
+// a failure that was actually observed while building the Runflare kit.
+//
+// Run with the rest of the native suites:
+//   node --import tsx --test scripts/tests/*.test.mjs
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const read = (path) => readFileSync(join(root, path), "utf8");
+
+/** Shell text without comment lines — assertions must target behaviour, not prose. */
+const shellCode = (text) => text.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
+
+const runNode = (args, env = {}) =>
+  spawnSync(process.execPath, args, {
+    cwd: root,
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, ...env },
+    timeout: 120_000,
+  });
+
+test("the release command refuses to run without a database instead of exiting 0", () => {
+  const result = runNode(["scripts/release-runflare.mjs"]);
+  assert.equal(result.status, 2, "a release without DATABASE_URL must fail, never no-op");
+  assert.match(result.stderr, /database_url_missing/);
+});
+
+test("the release command never migrates from a preview context", () => {
+  const result = runNode(["scripts/release-runflare.mjs"], {
+    DATABASE_URL: "postgresql://runtime:fixture@db.invalid/karixo",
+    DATABASE_SSL: "verify-full",
+    CONTEXT: "deploy-preview",
+  });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /preview_context_must_not_migrate/);
+});
+
+test("the release command fails closed when the reference bundle is absent", () => {
+  const result = runNode(["scripts/release-runflare.mjs"], {
+    DATABASE_URL: "postgresql://runtime:fixture@db.invalid/karixo",
+    DATABASE_SSL: "verify-full",
+    CONTEXT: "runflare",
+    KARIXO_BUNDLE_PROBE: "1",
+  });
+  // The bundle is git-ignored: on a clean checkout it does not exist, and the
+  // release must say so rather than deploy an empty catalog.
+  if (existsSync(join(root, "scripts", ".build", "reference-data.cjs"))) return;
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /reference_bundle_missing/);
+});
+
+test("a release step chain is ordered migrate → reference data → workflow mirror", () => {
+  const source = read("scripts/release-runflare.mjs");
+  const order = ["run(\"migrate\"", "run(\"reference_data\"", "run(\"workflow_mirror\""].map((needle) => source.indexOf(needle));
+  assert.ok(order.every((index) => index > 0), "every step must be invoked");
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "the steps must appear in dependency order");
+  // A hosted migration is only ever reached with --remote (verified TLS).
+  assert.match(source, /"scripts", "migrate\.mjs"\), "--remote"/);
+});
+
+test("the container start path never migrates or seeds", () => {
+  const entrypoint = shellCode(read("deploy/runflare/web-start.sh"));
+  assert.doesNotMatch(entrypoint, /migrate|db:sync-reference|release-runflare/, "starting a container must not mutate the database");
+  assert.match(entrypoint, /node scripts\/startup-check\.mjs/, "preflight must run before Next");
+  assert.match(entrypoint, /exec node node_modules\/next\/dist\/bin\/next start --hostname "\$HOSTNAME" --port "\$PORT"/);
+  // 0.0.0.0 is what makes the platform's proxy reachable.
+  assert.match(entrypoint, /HOSTNAME="\$\{HOSTNAME:-0\.0\.0\.0\}"/);
+});
+
+test("the web image contains everything the release command needs", () => {
+  const dockerfile = read("Dockerfile");
+  const runtime = dockerfile.slice(dockerfile.indexOf("AS runtime"), dockerfile.indexOf("FROM runtime AS worker"));
+  for (const path of [
+    "scripts/release-runflare.mjs",
+    "scripts/migrate.mjs",
+    "scripts/sync-workflow-mirror.mjs",
+    "scripts/sql-statements.mjs",
+    "scripts/managed-migration-state.mjs",
+    "scripts/workflow-profile-source.mjs",
+  ]) {
+    assert.ok(runtime.includes(path), `${path} must be copied into the runtime layer`);
+  }
+  assert.match(runtime, /COPY drizzle \.\/drizzle/, "the migration SQL must be in the image");
+  assert.match(runtime, /COPY --from=build --chown=node:node \/app\/scripts\/\.build/, "the build-time bundle must be copied, not rebuilt at start");
+  // The bundle is generated in the build stage from this exact commit.
+  assert.match(dockerfile, /RUN npm run build:reference/);
+  // It must never be possible to ship a hand-edited bundle from a workstation.
+  assert.match(read(".dockerignore"), /^scripts\/\.build$/m);
+  assert.match(read(".gitignore"), /^\/scripts\/\.build\/$/m);
+});
+
+test("release reference sync mirrors the enforcement matrix without destructive RBAC writes", () => {
+  const source = read("src/db/sync-reference-data.ts");
+  assert.ok(source.includes('import { rolePermissions as ENFORCEMENT_MATRIX } from "@/core/auth/rbac";'));
+  assert.match(source, /RBAC_MATRIX_ROLE_CONFLICT/);
+  assert.match(source, /RBAC_MATRIX_LINK_CONFLICT/);
+  assert.match(source, /insert\(rolePermissions\)\.values\(links\)\.onConflictDoNothing\(\)/);
+  assert.doesNotMatch(source, /delete\(rolePermissions\)|\.delete\(\)\.from\(roles\)|\.delete\(\)\.from\(permissions\)/);
+  assert.match(source, /permissions: new Set/);
+  assert.match(read("docs/RUNFLARE-DEPLOY-FA.md"), /۲۲ مجوز.*۳۵ مجوز.*۸ نقش/);
+});
+
+test("the Runflare target exposes the app port and the Runflare entrypoint", () => {
+  const dockerfile = read("Dockerfile");
+  const target = dockerfile.slice(dockerfile.indexOf("AS runflare-web"));
+  assert.match(target, /ENV PORT=3000/);
+  assert.match(target, /CMD \["sh", "deploy\/runflare\/web-start\.sh"\]/);
+  assert.match(dockerfile, /EXPOSE 8080 3000/);
+  // Default target must be the public web service, never the backup job.
+  assert.match(dockerfile, /FROM runflare-web AS default/);
+  assert.match(dockerfile, /FROM web AS runflare-web/);
+});
+
+test("the workflow mirror does not require a dev dependency at run time", () => {
+  // Comments may explain why tsx is not used; the code must not import it.
+  const source = read("scripts/sync-workflow-mirror.mjs");
+  const code = source.split("\n").filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join("\n");
+  assert.doesNotMatch(code, /from "tsx"|import\("tsx"\)|node_modules\/tsx/, "a production image has no tsx");
+  assert.doesNotMatch(code, /"scripts", "sync-service-workflow\.mjs"/, "the tsx-based script is for local checkouts only");
+  assert.match(source, /--workflow-table/, "the derivation comes from the build-time bundle");
+  // The mirror may only write to a CA-verified TLS connection.
+  assert.match(source, /database_tls_must_be_verify_full/);
+  // Apply proves convergence by re-reading, and fails when it did not converge.
+  assert.match(source, /const after = await analyze\(false\)/);
+  assert.match(source, /apply_incomplete/);
+});
+
+test("the bundled workflow table is complete and unique when the bundle exists", () => {
+  const bundle = join(root, "scripts", ".build", "reference-data.cjs");
+  if (!existsSync(bundle)) return; // clean checkout: `npm run build:reference` has not run
+  const result = spawnSync(process.execPath, [bundle, "--workflow-table"], { encoding: "utf8", env: { PATH: process.env.PATH }, maxBuffer: 8 * 1024 * 1024 });
+  assert.equal(result.status, 0);
+  const table = JSON.parse(result.stdout.trim().split("\n").pop());
+  assert.equal(table.length, 901);
+  assert.equal(new Set(table.map((row) => row.slug)).size, 901);
+  for (const row of table) {
+    assert.ok(["appointment", "consultation", "inspection", "project", "shift", "multi_day"].includes(row.serviceCategory), row.slug);
+    assert.ok(["direct_booking", "approval_required", "disabled"].includes(row.bookingMode), row.slug);
+    assert.ok(row.allowedBookingModes.includes(row.bookingMode), `${row.slug}: the default mode must be allowed`);
+  }
+});
+
+test("the startup preflight reports configuration errors with reason codes, never secrets", () => {
+  const source = read("scripts/startup-check.mjs");
+  assert.match(source, /startup_blocked/);
+  for (const reason of [
+    "site_url_missing",
+    "site_url_must_use_https",
+    "database_url_missing",
+    "database_tls_must_be_verify_full",
+    "staff_pepper_unconfigured",
+    "database_unreachable",
+    "schema_not_migrated",
+    "reference_data_incomplete",
+  ]) {
+    assert.ok(source.includes(reason), `${reason} must stay a stable reason code (the release CI greps for these)`);
+  }
+  // The preflight must not print a DSN: no interpolation of the connection string.
+  assert.doesNotMatch(source, /console\.(log|error)\([^)]*DATABASE_URL/);
+});
+
+test("every preflight reason code is documented in the operator guide", () => {
+  const source = read("scripts/startup-check.mjs");
+  const guide = read("docs/RUNFLARE-DEPLOY-FA.md");
+  const codes = new Set([...source.matchAll(/fail\("([a-z0-9_]+)"/g)].map((match) => match[1]));
+  // Reasons returned from the probe loop are not `fail(...)` calls.
+  for (const reason of ["schema_not_migrated", "database_unreachable"]) codes.add(reason);
+  assert.ok(codes.size >= 10);
+  for (const code of codes) assert.ok(guide.includes(code), `${code} must appear in docs/RUNFLARE-DEPLOY-FA.md`);
+  // The guide must not invent codes the codebase does not emit.
+  const documented = new Set([...guide.matchAll(/^\| `([a-z0-9_]+)`/gm)].map((match) => match[1]));
+  for (const code of documented) {
+    if (code === "detail") continue;
+    assert.ok(codes.has(code) || ["reference_data_incomplete", "tls_verification_failed", "url_malformed", "url_policy_violation"].includes(code),
+      `${code} is documented but never emitted`);
+  }
+});
+
+test("the operator guide keeps the deployment contract it advertises", () => {
+  const guide = read("docs/RUNFLARE-DEPLOY-FA.md");
+  assert.match(guide, /node scripts\/release-runflare\.mjs/, "the deploy command must be named exactly as wired in package.json");
+  assert.match(guide, /DATABASE_SSL.*verify-full/s);
+  assert.match(guide, /\/api\/live/);
+  assert.match(guide, /runflare-web/, "the Docker target must be named");
+  // It must be honest about the one thing the operator has to check in the panel.
+  assert.match(guide, /Dockerfile path|Docker target/);
+  // It must never suggest disabling TLS verification.
+  assert.doesNotMatch(guide, /NODE_TLS_REJECT_UNAUTHORIZED=0[^\n]*راه‌حل مجاز/);
+  assert.match(read("README.md"), /RUNFLARE-DEPLOY-FA\.md/);
+});
+
+test("production TLS policy is verify-full and never silently downgraded", () => {
+  const source = read("scripts/managed-postgres.mjs");
+  assert.match(source, /rejectUnauthorized: true/);
+  const preflight = read("scripts/startup-check.mjs");
+  assert.match(preflight, /verify-full/);
+  const migrate = read("scripts/migrate.mjs");
+  assert.match(migrate, /--remote requires DATABASE_SSL=verify-full/, "the hosted migration path must refuse plaintext");
+});

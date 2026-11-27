@@ -1,6 +1,12 @@
 // ─── RBAC BOOTSTRAP DATA ────────────────────────────────────────────────────
 // Canonical initial dataset inserted into the database on first access.
 // The admin panel manages these live afterward; nothing is read from here at runtime.
+//
+// The staff/admin catalogue below serves the administration UI and legacy
+// permission keys. It is intentionally distinct from the marketplace
+// enforcement matrix in `src/core/auth/rbac.ts`. Production reference sync
+// mirrors both vocabularies; it never replaces either set or deletes
+// operator-created links.
 
 export const RBAC_DEFAULT_PERMISSIONS: Array<{
   key: string;

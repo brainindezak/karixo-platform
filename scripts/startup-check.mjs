@@ -1,0 +1,222 @@
+#!/usr/bin/env node
+// ─── KARIXO STARTUP PROBE (container/platform entrypoint) ───────────────────
+// Runs inside the WEB container immediately before Next starts. Its only job is
+// to turn "the container is up" into "the container is usable", without ever
+// mutating the database and without ever printing a secret.
+//
+// What it does
+//   1. Validates the runtime configuration this container actually needs:
+//      DATABASE_URL, the TLS policy, the public origin and the staff pepper.
+//      A missing value becomes one JSON line with a stable reason code, so the
+//      operator sees `startup_blocked` in the platform log instead of a 500
+//      loop twenty minutes later.
+//   2. Optionally proves database reachability and the applied schema
+//      (KARIXO_STARTUP_DB_CHECK, default on): bounded retries while the
+//      database is still starting, an immediate stop when the schema was
+//      never migrated (retrying cannot fix that).
+//   3. Optionally reports reference-data completeness read-only
+//      (KARIXO_STARTUP_REFERENCE_CHECK, default on). A fresh database without
+//      categories/cities/roles is *reported*, never silently "fixed" here —
+//      the write happens in the deploy command (`npm run db:sync-reference`)
+//      where an operator can see it.
+//
+// What it deliberately does NOT do
+//   • No DDL, no seed, no migration. Schema → `npm run migrate`.
+//     Reference data → `npm run db:sync-reference`.
+//   • No provider calls (SMS, payment, object storage): a slow or blocked
+//     egress provider must never take the web tier down.
+//   • No dependency on the TypeScript path aliases: this file runs with plain
+//     `node` in the production image, so it imports the JavaScript TLS policy
+//     (scripts/managed-postgres.mjs) and `pg` only — the same policy the web
+//     process uses, because it is literally the same function.
+//
+// Exit codes: 0 = ready to start · 2 = configuration refused ·
+//             3 = database unreachable or schema missing after the budget.
+
+import { setTimeout as delay } from "node:timers/promises";
+import { isIP } from "node:net";
+import pg from "pg";
+import { runtimePgConfig } from "./managed-postgres.mjs";
+
+const log = (event, extra = {}) => console.log(JSON.stringify({ component: "startup", event, ...extra }));
+
+function fail(reason, detail) {
+  console.error(JSON.stringify({ component: "startup", event: "startup_blocked", reason, ...(detail ? { detail } : {}) }));
+  process.exit(2);
+}
+
+const env = (name) => (typeof process.env[name] === "string" ? process.env[name].trim() : "");
+
+function flag(name, fallback) {
+  const value = env(name).toLowerCase();
+  if (!value) return fallback;
+  return ["1", "true", "yes", "on"].includes(value);
+}
+
+/**
+ * A stable, secret-free label for a failed connection. A driver error carries a
+ * short string code (ENOTFOUND, ECONNREFUSED, 28P01); TLS and URL-parser
+ * failures carry none, and their message may contain the host, so it is mapped
+ * to a fixed label instead of being copied into the platform's log.
+ *
+ * `detail` on `database_url_rejected` is a CONFIGURATION label: the URL itself
+ * was refused before any socket was opened.
+ */
+const safeCode = (error) => {
+  const code = typeof error?.code === "string" ? error.code : "";
+  const message = String(error?.message ?? "");
+  // Configuration refusal (the URL was rejected before any socket existed).
+  if (/must specify|Unsupported or repeated|require sslmode/i.test(message)) return "url_policy_violation";
+  if (["ERR_INVALID_URL", "ERR_INVALID_ARG_TYPE", "ERR_INVALID_ARG_VALUE"].includes(code)) return "url_malformed";
+  // TLS only after the policy check: an openSSL cipher error message contains
+  // "ssl", so matching on the message first would mislabel a URL problem.
+  if (/^CERT_|^ERR_TLS_|^ERR_SSL_/.test(code) || /CERTIFICATE_VERIFY/.test(code) || /certificate|self[- ]signed|cert_/i.test(message)) {
+    return "tls_verification_failed";
+  }
+  if (/^[A-Z0-9_]{1,24}$/.test(code)) return code;
+  return "connection_failed";
+};
+
+/** The public origin must be an absolute HTTPS origin: no credentials, path or query. */
+function validateSiteUrl() {
+  const raw = env("NEXT_PUBLIC_SITE_URL");
+  if (!raw) fail("site_url_missing");
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    fail("site_url_invalid");
+  }
+  if (url.protocol !== "https:") fail("site_url_must_use_https");
+  if (url.username || url.password || url.search || url.hash || (url.pathname !== "/" && url.pathname !== "")) {
+    fail("site_url_must_be_bare_origin");
+  }
+  if (isIP(url.hostname.replace(/^\[|\]$/g, ""))) fail("site_url_must_be_hostname");
+  return url.origin;
+}
+
+function validateConfig() {
+  const origin = validateSiteUrl();
+  if (!env("DATABASE_URL")) fail("database_url_missing");
+
+  const production = env("NODE_ENV") === "production";
+
+  // TLS policy. `verify-full` is the only mode that survives a managed
+  // PostgreSQL with a private CA; anything weaker is refused in production
+  // rather than silently downgrading every connection.
+  if (production && env("DATABASE_SSL").toLowerCase() !== "verify-full") fail("database_tls_must_be_verify_full");
+  if (env("NODE_TLS_REJECT_UNAUTHORIZED") === "0") fail("node_tls_verification_disabled");
+  if (production && env("AUTH_PASSWORD_PEPPER").length < 16) fail("staff_pepper_unconfigured");
+  if (production && ["true", "1", "yes"].includes(env("NEXT_PUBLIC_USE_MOCK_API").toLowerCase())) {
+    fail("mock_api_flag_forbidden_in_production");
+  }
+
+  // Fail here rather than inside the first request: the connection string must
+  // describe one host, one role and one database.
+  try {
+    runtimePgConfig(env("DATABASE_URL"));
+  } catch (error) {
+    fail("database_url_rejected", safeCode(error));
+  }
+
+  return { origin, production };
+}
+
+/** Readiness: connect, then prove the tables the first request touches exist. */
+async function probeDatabase() {
+  const config = runtimePgConfig(env("DATABASE_URL"));
+  const budget = Number(env("KARIXO_STARTUP_DB_BUDGET_MS")) || 90_000;
+  const deadline = Date.now() + (Number.isFinite(budget) && budget > 0 ? budget : 90_000);
+  let attempts = 0;
+
+  for (;;) {
+    attempts += 1;
+    const client = new pg.Client({ ...config, query_timeout: 5_000, statement_timeout: 5_000 });
+    try {
+      await client.connect();
+      await client.query(`
+        SELECT 1
+          FROM public.users, public.categories, public.services,
+               public.system_settings, public.roles
+         LIMIT 0
+      `);
+      await client.end().catch(() => {});
+      return { ok: true, attempts };
+    } catch (error) {
+      await client.end().catch(() => {});
+      const code = safeCode(error);
+      // 42P01 (undefined_table) = reachable but never migrated. Retrying cannot
+      // fix that, so report the real cause instead of burning the budget.
+      if (code === "42P01") return { ok: false, attempts, code, reason: "schema_not_migrated" };
+      if (Date.now() >= deadline) return { ok: false, attempts, code, reason: "database_unreachable" };
+      await delay(Math.min(1_000 * attempts, 5_000));
+    }
+  }
+}
+
+async function reportReferenceData() {
+  const config = runtimePgConfig(env("DATABASE_URL"));
+  const client = new pg.Client({ ...config, query_timeout: 5_000, statement_timeout: 5_000 });
+  try {
+    await client.connect();
+    const { rows } = await client.query(`
+      SELECT
+        (SELECT count(*) FROM public.categories)::int AS categories,
+        (SELECT count(*) FROM public.services)::int AS services,
+        (SELECT count(*) FROM public.provinces)::int AS provinces,
+        (SELECT count(*) FROM public.roles)::int AS roles
+    `);
+    const row = rows[0] ?? {};
+    const incomplete = ["categories", "services", "provinces", "roles"].filter((key) => Number(row[key]) === 0);
+    return { ...row, incomplete };
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
+async function main() {
+  const config = validateConfig();
+  log("config_ok", { origin: config.origin, release: env("KARIXO_RELEASE_SHA") || null });
+
+  if (!flag("KARIXO_STARTUP_DB_CHECK", true)) {
+    log("database_check_skipped");
+    return;
+  }
+
+  const database = await probeDatabase();
+  if (!database.ok) {
+    console.error(JSON.stringify({
+      component: "startup",
+      event: "startup_blocked",
+      reason: database.reason,
+      code: database.code,
+      attempts: database.attempts,
+    }));
+    process.exit(3);
+  }
+  log("database_ready", { attempts: database.attempts });
+
+  if (!flag("KARIXO_STARTUP_REFERENCE_CHECK", true)) return;
+
+  try {
+    const reference = await reportReferenceData();
+    log("reference_data", reference);
+    if (reference.incomplete.length > 0) {
+      // Not fatal: the site serves, the catalog is empty until the deploy step
+      // runs. Say exactly what to run, once, in the platform log.
+      console.error(JSON.stringify({
+        component: "startup",
+        event: "reference_data_incomplete",
+        missing: reference.incomplete,
+        remedy: "run `npm run db:sync-reference` against this database",
+      }));
+    }
+  } catch (error) {
+    log("reference_check_failed", { code: safeCode(error) });
+  }
+}
+
+main().catch((error) => {
+  console.error(JSON.stringify({ component: "startup", event: "startup_failed", code: safeCode(error) }));
+  process.exit(1);
+});

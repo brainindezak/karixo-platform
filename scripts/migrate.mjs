@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { localPgConfig, managedPgConfig, safePgCode } from "./managed-postgres.mjs";
 import { managedTargetQuery, matchesManagedEndpoint, parseManagedTargetId } from "./managed-target.mjs";
+import { splitMigrationFile } from "./sql-statements.mjs";
 import { readWorkflowProfiles } from "./workflow-profile-source.mjs";
 import { inspectManagedWorkflow, reconcileManagedWorkflow } from "./managed-workflow-sync.mjs";
 import {
@@ -19,10 +20,24 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const migrationsDir = join(root, "drizzle");
 
 const args = process.argv.slice(2);
+
+// Three modes, deliberately explicit:
+//
+//   (no flag)        LOCAL development — loopback PostgreSQL only. This is the
+//                    default and cannot reach a remote host.
+//   --remote         REMOTE — a hosted database (Runflare and equivalents) over
+//                    a CA-verified TLS connection (DATABASE_SSL=verify-full).
+//                    Single-role topology: the deployment applies its own
+//                    schema. No enroll marker, no advisory session lock across
+//                    statements; the per-migration ledger row is written only
+//                    after every statement of that migration succeeded.
+//   --gerdoo-check   MANAGED plan  ) four-role Gerdoo contract: enrolled
+//   --gerdoo-apply   MANAGED apply ) target marker + checksum state + lock.
+const remote = args.length === 1 && args[0] === "--remote";
 const planOnly = args.length === 1 && args[0] === "--gerdoo-check";
 const managed = planOnly || (args.length === 1 && args[0] === "--gerdoo-apply");
-if (args.length && !managed) {
-  console.error("[migrate] unrecognized arguments");
+if (args.length && !remote && !managed) {
+  console.error("[migrate] unrecognized arguments (expected none, --remote, --gerdoo-check or --gerdoo-apply)");
   process.exit(2);
 }
 
@@ -63,15 +78,27 @@ if (managed) {
 }
 
 // Supabase pooler (port 6543, transaction mode) is fine for DDL statements;
-// each statement runs as its own transaction.
+// each statement runs as its own transaction. A remote host is only ever
+// reached in --remote/--gerdoo-* mode, and only with CA-verified TLS.
 let client;
 let managedConnection;
 try {
-  if (managed) managedConnection = managedPgConfig(databaseUrl);
+  if (managed || remote) managedConnection = managedPgConfig(databaseUrl);
   client = new pg.Client(managedConnection ?? localPgConfig(databaseUrl));
 } catch (err) {
-  console.error("[migrate] invalid PostgreSQL connection configuration (default is loopback only; remote requires explicit verified managed mode)");
+  console.error("[migrate] invalid PostgreSQL connection configuration (loopback by default; remote requires --remote with DATABASE_SSL=verify-full)");
   process.exit(2);
+}
+
+if (remote) {
+  if ((process.env.DATABASE_SSL ?? "").trim().toLowerCase() !== "verify-full") {
+    console.error("[migrate] --remote requires DATABASE_SSL=verify-full (CA-verified TLS, no exceptions)");
+    process.exit(2);
+  }
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") {
+    console.error("[migrate] --remote refuses to run with NODE_TLS_REJECT_UNAUTHORIZED=0");
+    process.exit(2);
+  }
 }
 
 if (managed && !matchesManagedEndpoint(managedConnection, process.env.KARIXO_MANAGED_TARGET_ENDPOINT)) {
@@ -148,6 +175,20 @@ async function inspectManagedTarget() {
 
 try {
   await client.connect();
+  // A hosted deployment may be re-released while the previous release is still
+  // running. Serialise on a session lock: the second run waits, then finds the
+  // schema already up to date instead of racing the first one's DDL.
+  if (remote) {
+    const { rows: [{ acquired }] } = await client.query(
+      "SELECT pg_try_advisory_lock(hashtext('karixo_release_migrate')) AS acquired"
+    );
+    if (!acquired) {
+      console.error("[migrate] another release is migrating this database; retry when it finishes");
+      process.exitCode = 1;
+      await client.end().catch(() => {});
+      process.exit(1);
+    }
+  }
   if (managed) {
     await client.query("SET search_path TO public, pg_temp");
     if (planOnly) {
@@ -173,6 +214,10 @@ try {
         process.exitCode = 1;
       }
     }
+  } else if (remote) {
+    // A hosted target: report the endpoint only, never the role or the DSN.
+    const { host, port, database } = managedConnection;
+    console.log(`[migrate] connected (tls) to ${host}:${port}/${database}`);
   } else {
     console.log(`[migrate] connected to ${redactedTarget(databaseUrl)}`);
   }
@@ -201,7 +246,7 @@ async function applyMigrations() {
   // Bootstrap detection: if the tracking table is empty but the schema already
   // exists (production was migrated manually on Aug 11), mark migrations as
   // applied based on actual schema state instead of re-running them.
-  if (!managed && applied.size === 0) {
+  if (!managed && !remote && applied.size === 0) {
     const probe = async (q) => (await client.query(q)).rows.length > 0;
     const hasUsers = await probe(`SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='users'`);
     if (hasUsers) {
@@ -264,60 +309,13 @@ async function applyMigrations() {
     }
   }
 
-  // Split SQL into single statements, respecting dollar-quoted ($$ ... $$)
-  // blocks. Needed because PostgreSQL refuses `ALTER TYPE ... ADD VALUE`
-  // followed by a use of the new value inside one implicit transaction
-  // (error 55P04) — which happens when a whole migration file is sent as a
-  // single multi-statement query.
-  function splitSqlStatements(sqlText) {
-    const statements = [];
-    let current = "";
-    let inDollar = false;
-    let inLineComment = false;
-    let inString = false;
-    for (let i = 0; i < sqlText.length; i++) {
-      const ch = sqlText[i];
-      const two = sqlText.slice(i, i + 2);
-      if (inLineComment) {
-        current += ch;
-        if (ch === "\n") inLineComment = false;
-        continue;
-      }
-      if (!inDollar && !inString && two === "--") {
-        inLineComment = true;
-        current += ch;
-        continue;
-      }
-      if (!inDollar && ch === "'" ) {
-        inString = !inString;
-        current += ch;
-        continue;
-      }
-      if (!inString && two === "$$") {
-        inDollar = !inDollar;
-        current += two;
-        i++;
-        continue;
-      }
-      if (!inDollar && !inString && ch === ";") {
-        current += ch;
-        if (current.trim()) statements.push(current.trim());
-        current = "";
-        continue;
-      }
-      current += ch;
-    }
-    if (current.trim()) statements.push(current.trim());
-    return statements;
-  }
-
   let ran = 0;
   for (const tag of tags) {
     if (applied.has(tag)) continue;
     const source = sources.get(tag);
     const sqlText = source?.text ?? readFileSync(join(migrationsDir, `${tag}.sql`), "utf8");
     console.log(`[migrate] applying ${tag} ...`);
-    const chunks = sqlText.split("--> statement-breakpoint").flatMap(splitSqlStatements);
+    const chunks = splitMigrationFile(sqlText);
     if (managed) await beginManagedMigration(client, tag, source.sha256);
     for (const stmt of chunks) {
       const s = stmt.trim();
@@ -345,6 +343,12 @@ async function applyMigrations() {
   }
 
   console.log(ran === 0 ? "[migrate] schema up to date — nothing to apply." : `[migrate] applied ${ran} migration(s) successfully.`);
+  if (remote && ran > 0) {
+    // The workflow mirror (service_booking_configs) is derived from the same
+    // TypeScript source in every topology; on a hosted target it is applied by
+    // the release command after this step, never from inside the migrator.
+    console.log("[migrate] remote: derived workflow mirror is reconciled by the release step");
+  }
 
   // 0032 adds the workflow columns; their VALUES are derived in TypeScript
   // (src/db/service-workflow.ts) over the canonical taxonomy + risk classifier,
@@ -369,7 +373,7 @@ async function applyMigrations() {
     (await client.query(
       `SELECT 1 FROM information_schema.columns WHERE table_name='specialist_profiles' AND column_name='onboarding_state'`
     )).rowCount > 0;
-  if (applied.has("0032_specialist_capability_config") && hasWorkflowColumns) {
+  if (!remote && applied.has("0032_specialist_capability_config") && hasWorkflowColumns) {
     console.log("[migrate] reconciling service_booking_configs with src/db/service-workflow.ts ...");
     const sync = spawnSync("node", [join(root, "scripts", "sync-service-workflow.mjs")], {
       cwd: root,

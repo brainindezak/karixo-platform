@@ -143,3 +143,7 @@ Copy `.env.example` to `.env` and configure:
 ## Gerdoo Cloud (SSR)
 
 [راهنمای استقرار Karixo روی گردو](docs/gerdoo-deployment-fa.md) شامل تنظیم GitHub، Build/Start، migration کنترل‌شده، متغیرهای محیطی و مراحل cutover است. پیکربندی Netlify همچنان در [netlify.toml](netlify.toml) نگه داشته می‌شود.
+
+## Runflare (Docker)
+
+[راهنمای استقرار Karixo روی Runflare](docs/RUNFLARE-DEPLOY-FA.md) شامل ساخت سرویس Docker، پورت 3000، متغیرهای محیطی، دستور استقرار یک‌مرحله‌ای (`node scripts/release-runflare.mjs` = migrate + دادهٔ مرجع + هم‌سانی workflow)، کدهای خطای preflight و چک‌لیست تأیید است. image پیش‌فرض همان سرویس وب است؛ برای انتخاب explicit، target `runflare-web` موجود است.

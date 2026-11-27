@@ -38,3 +38,6 @@ pgstart.mjs
 SEO_OPPORTUNITY_REPORT.md
 
 /worker-build/
+
+# Generated reference-data bundle (rebuilt per image/commit)
+/scripts/.build/

@@ -1,7 +1,8 @@
 // ─── KARIXO RBAC DRIFT SUITE (P9) ──────────────────────────────────────────
 // Invariant: the DB roles/permissions mirror EQUALS the static TS matrix
 // (`src/core/auth/rbac.ts` — the single source of truth for enforcement).
-// Run `scripts/sync-rbac.mjs` to reconcile; drift fails the build (CI).
+// Production releases mirror both vocabularies through reference-data sync;
+// `scripts/sync-rbac.mjs` remains the explicit repair tool for managed targets.
 //
 // Scope of equality (deliberate):
 //   - EVERY matrix role exists in `roles` (as an active system role).
@@ -50,7 +51,7 @@ async function main() {
   const dbPermKeys = new Set(dbPerms.map((p) => p.key));
   const missingPerms = matrixPermKeys.filter((k) => !dbPermKeys.has(k));
   check(
-    "every matrix permission key exists in permissions (run scripts/sync-rbac.mjs if missing)",
+    "every matrix permission key exists in permissions (run release/reference-data sync if missing)",
     missingPerms.length === 0,
     missingPerms
   );
@@ -99,7 +100,7 @@ async function main() {
     }
   }
   check(
-    "system-role matrix links equal the matrix (drift → run scripts/sync-rbac.mjs)",
+    "system-role matrix links equal the matrix (drift → run release/reference-data sync)",
     drifted.length === 0,
     drifted
   );

@@ -157,12 +157,21 @@ async function main() {
   // pg.Client, and must keep doing so — inheriting a 15s cap would abort a
   // migration halfway through.
   const migrateSrc = readFileSync(join(process.cwd(), "scripts", "migrate.mjs"), "utf8");
+  // The invariant is ordering, not byte distance: the cap is set only inside the
+  // read-only precheck, and no managed statement may run before its ROLLBACK.
+  // (A hosted `--remote` release adds a session lock and one log line between
+  // those, which a fixed-distance regex would reject even though the guarantee
+  // still holds — so assert the ordering directly.)
+  const precheckBlock = /if \(planOnly\) \{([\s\S]*?)\n    \} else \{/.exec(migrateSrc)?.[1] ?? "";
   check(
     "migration uses an independent client; the statement timeout is local to the read-only precheck",
     /new pg\.Client\(/.test(migrateSrc) &&
-      /if \(planOnly\) \{[\s\S]{0,240}BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY[\s\S]{0,190}SET LOCAL statement_timeout/.test(migrateSrc) &&
+      /BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY/.test(precheckBlock) &&
+      /SET LOCAL statement_timeout/.test(precheckBlock) &&
+      /ROLLBACK/.test(precheckBlock) &&
+      /applyMigrations\(\)/.test(precheckBlock) === false &&
       (migrateSrc.match(/statement_timeout/g) ?? []).length === 1 &&
-      /ROLLBACK[\s\S]{0,750}await applyMigrations\(\)/.test(migrateSrc),
+      migrateSrc.indexOf("await client.query(\"ROLLBACK\")") < migrateSrc.lastIndexOf("await applyMigrations()"),
     "scripts/migrate.mjs"
   );
 
