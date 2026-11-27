@@ -365,6 +365,13 @@
       "when": 1795367632852,
       "tag": "0061_schema_health_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1795796941910,
+      "tag": "0062_realtime_runtime_roles",
+      "breakpoints": true
     }
   ]
 }

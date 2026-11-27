@@ -379,8 +379,13 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     const rls = await pool.connect();
     try {
       await rls.query("BEGIN");
-      await rls.query("GRANT SELECT ON messages, conversations, specialist_profiles TO authenticated");
       await rls.query("SET LOCAL ROLE authenticated");
+      await rls.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: "client" })]);
+      await rls.query("SAVEPOINT dependency_table_reads");
+      await assert.rejects(rls.query("SELECT * FROM public.conversations"), (error: { code?: string }) => error.code === "42501");
+      await rls.query("ROLLBACK TO SAVEPOINT dependency_table_reads");
+      await assert.rejects(rls.query("SELECT * FROM public.specialist_profiles"), (error: { code?: string }) => error.code === "42501");
+      await rls.query("ROLLBACK TO SAVEPOINT dependency_table_reads");
       for (const [sub, expected] of [["client", 0], ["specialist", 1], ["support", 0]]) {
         await rls.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub })]);
         assert.equal((await rls.query("SELECT id FROM messages WHERE id = $1", [message.id])).rowCount, expected);

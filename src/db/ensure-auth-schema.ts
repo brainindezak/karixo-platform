@@ -1,27 +1,9 @@
-// ─── KARIXO AUTH SCHEMA SELF-HEAL ──────────────────────────────────────────
-// Production incident (Aug 2026): the production database was migrated on
-// Aug 11 with migrations 0000..0011 only. Migrations 0012+ (terms columns on
-// users) were added to the repo later, and the Netlify build never ran them.
-// Result: every `select().from(users)` referenced `accepted_terms` etc. and
-// threw `column does not exist` → HTTP 500 on /api/auth/otp/request BEFORE
-// the SMS provider was ever called.
-//
-// A second failure mode surfaced with managed Postgres (Supabase): if the
-// deploy-time migration runner (scripts/migrate.mjs) never runs — e.g.
-// DATABASE_URL was only set as a *runtime* env var, not a *build* one, so
-// migrate.mjs silently skipped — then `users`/`sessions` don't exist at all
-// and registration "succeeds" in the UI while nothing is ever persisted.
-//
-// This module makes the auth path fully drift-proof: before touching the
-// users/sessions tables, it applies the exact, idempotent DDL for the
-// auth-critical objects (user_role enum, users table, sessions table, and the
-// terms columns). Every statement is a no-op when the object already exists.
-// It runs at most once per server instance and NEVER throws: if self-heal
-// fails, the original query error surfaces as before (visible, not silent).
-//
-// The full migration set is still applied at deploy time by
-// scripts/migrate.mjs (see netlify.toml); this is the runtime belt-and-
-// suspenders for auth specifically.
+// ─── LOCAL/TEST AUTH SCHEMA REPAIR ─────────────────────────────────────────
+// The historical idempotent repair below remains available to local and test
+// runs that exercise an incompletely migrated fixture. Production deliberately
+// returns before executing any DDL: schema changes are release-only and use
+// MIGRATION_DATABASE_URL, never the web process's DATABASE_URL. Production
+// must fail visibly on schema drift rather than silently elevating runtime.
 
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -336,6 +318,9 @@ async function applyAuthSchema(): Promise<void> {
  * fails. Never throws.
  */
 export async function ensureAuthSchema(): Promise<void> {
+  // Production schema changes belong to the separately credentialed release
+  // migration. Never let an auth request run DDL under DATABASE_URL.
+  if (process.env.NODE_ENV === "production") return;
   // Gerdoo release is an independently checked catalog. The runtime role
   // must not be able to repair or lock the schema on an auth request.
   if (process.env.KARIXO_GERDOO === "true") return;

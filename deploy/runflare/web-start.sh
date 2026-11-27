@@ -17,6 +17,10 @@
 # database, and a container restart must never depend on one.
 set -eu
 
+# Release hooks may receive the deploy-only credential in the service context.
+# Never pass it to the web process (including NEXT's child environment).
+unset MIGRATION_DATABASE_URL || true
+
 PORT="${PORT:-3000}"
 HOSTNAME="${HOSTNAME:-0.0.0.0}"
 export PORT HOSTNAME

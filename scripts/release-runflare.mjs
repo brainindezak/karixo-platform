@@ -21,13 +21,13 @@
 //                                      local one)
 //
 // Deliberate constraints:
-//   • Refuses to run without DATABASE_URL — a release step that silently does
-//     nothing is how a first deploy ends up serving an empty catalog.
+//   • Refuses to run without DATABASE_URL (runtime) and
+//     MIGRATION_DATABASE_URL (DDL authority) — missing either is fail-closed.
 //   • Refuses to run in a PREVIEW context (deploy-preview/branch-deploy): a
 //     pull-request preview must never write to a shared database.
-//   • Runs both steps through child processes with an inherited environment:
-//     the TLS policy (DATABASE_SSL=verify-full) is enforced by the same code
-//     the web process uses, not re-implemented here.
+//   • Runs steps through child processes with an inherited environment:
+//     migrations consume MIGRATION_DATABASE_URL, app/reference sync consumes
+//     DATABASE_URL, and TLS is verified by the shared PostgreSQL config.
 //   • Prints the step, its exit code and nothing else — never a DSN.
 //
 // Usage:
@@ -53,12 +53,14 @@ if (args.length && !checkOnly) {
 
 const log = (event, extra = {}) => console.log(JSON.stringify({ component: "release", event, ...extra }));
 
-if (!process.env.DATABASE_URL?.trim()) {
+if (!process.env.DATABASE_URL?.trim() || (!checkOnly && !process.env.MIGRATION_DATABASE_URL?.trim())) {
   console.error(JSON.stringify({
     component: "release",
     event: "blocked",
-    reason: "database_url_missing",
-    hint: "set DATABASE_URL (and DATABASE_SSL=verify-full) in the service environment",
+    reason: !process.env.DATABASE_URL?.trim() ? "runtime_database_url_missing" : "migration_database_url_missing",
+    hint: checkOnly
+      ? "set DATABASE_URL for the least-privilege runtime role (verified TLS)"
+      : "set DATABASE_URL for the least-privilege runtime role and MIGRATION_DATABASE_URL for the migration-only role (both with verified TLS)",
   }));
   process.exit(2);
 }
@@ -82,9 +84,9 @@ if (!existsSync(bundle)) {
   process.exit(2);
 }
 
-function run(label, command, commandArgs) {
+function run(label, command, commandArgs, env = process.env) {
   log("step", { step: label });
-  const result = spawnSync(command, commandArgs, { cwd: root, stdio: "inherit", env: process.env });
+  const result = spawnSync(command, commandArgs, { cwd: root, stdio: "inherit", env });
   if (result.error) {
     console.error(JSON.stringify({ component: "release", event: "step_error", step: label, code: result.error.code ?? "unavailable" }));
     process.exit(1);
@@ -96,20 +98,23 @@ function run(label, command, commandArgs) {
   log("step_ok", { step: label });
 }
 
+const runtimeEnv = { ...process.env };
+delete runtimeEnv.MIGRATION_DATABASE_URL;
+
 if (checkOnly) {
   // Read-only rehearsal: reference data reports gaps and writes nothing; the
   // migration runner has no dry-run, so it is reported rather than executed.
-  run("reference_data_check", process.execPath, [bundle, "--check"]);
-  run("workflow_mirror_check", process.execPath, [join(root, "scripts", "sync-workflow-mirror.mjs")]);
+  run("reference_data_check", process.execPath, [bundle, "--check"], runtimeEnv);
+  run("workflow_mirror_check", process.execPath, [join(root, "scripts", "sync-workflow-mirror.mjs")], runtimeEnv);
   log("done", { mode: "check" });
   process.exit(0);
 }
 
 run("migrate", process.execPath, [join(root, "scripts", "migrate.mjs"), "--remote"]);
-run("reference_data", process.execPath, [bundle]);
+run("reference_data", process.execPath, [bundle], runtimeEnv);
 // The mirror is reconciled from the code in this image, so a hosted deployment
 // gets exactly the booking modes a local one does. It reads the derivation from
 // the same build-time bundle (no tsx in a production image). `--apply` must be
 // explicit: without it the script only reports drift.
-run("workflow_mirror", process.execPath, [join(root, "scripts", "sync-workflow-mirror.mjs"), "--apply"]);
+run("workflow_mirror", process.execPath, [join(root, "scripts", "sync-workflow-mirror.mjs"), "--apply"], runtimeEnv);
 log("done", { mode: "apply" });

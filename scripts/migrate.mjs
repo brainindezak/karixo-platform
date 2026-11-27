@@ -26,11 +26,11 @@ const args = process.argv.slice(2);
 //   (no flag)        LOCAL development — loopback PostgreSQL only. This is the
 //                    default and cannot reach a remote host.
 //   --remote         REMOTE — a hosted database (Runflare and equivalents) over
-//                    a CA-verified TLS connection (DATABASE_SSL=verify-full).
-//                    Single-role topology: the deployment applies its own
-//                    schema. No enroll marker, no advisory session lock across
-//                    statements; the per-migration ledger row is written only
-//                    after every statement of that migration succeeded.
+//                    a CA-verified TLS connection (DATABASE_SSL=verify-full),
+//                    using MIGRATION_DATABASE_URL. Web queries continue using
+//                    DATABASE_URL. No enroll marker or managed-target state;
+//                    migration ledger rows are written only after every
+//                    statement in that migration succeeded.
 //   --gerdoo-check   MANAGED plan  ) four-role Gerdoo contract: enrolled
 //   --gerdoo-apply   MANAGED apply ) target marker + checksum state + lock.
 const remote = args.length === 1 && args[0] === "--remote";
@@ -41,9 +41,13 @@ if (args.length && !remote && !managed) {
   process.exit(2);
 }
 
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl && managed) {
-  console.error("[migrate] DATABASE_URL is required in managed mode");
+const databaseUrl = remote
+  ? process.env.MIGRATION_DATABASE_URL
+  : process.env.DATABASE_URL;
+if (!databaseUrl && (managed || remote)) {
+  console.error(remote
+    ? "[migrate] MIGRATION_DATABASE_URL is required in remote mode"
+    : "[migrate] DATABASE_URL is required in managed mode");
   process.exit(2);
 }
 const targetId = managed ? parseManagedTargetId(process.env.KARIXO_MANAGED_TARGET_ID) : null;
@@ -56,7 +60,7 @@ if (managed && !existsSync(join(root, "node_modules", "tsx", "dist", "cli.mjs"))
   process.exit(2);
 }
 if (!databaseUrl) {
-  console.warn("[migrate] DATABASE_URL is not set — skipping migrations (build-only environment).");
+  console.warn(`[migrate] ${remote ? "MIGRATION_DATABASE_URL" : "DATABASE_URL"} is not set — skipping migrations (build-only environment).`);
   process.exit(0);
 }
 
@@ -92,7 +96,7 @@ try {
 
 if (remote) {
   if ((process.env.DATABASE_SSL ?? "").trim().toLowerCase() !== "verify-full") {
-    console.error("[migrate] --remote requires DATABASE_SSL=verify-full (CA-verified TLS, no exceptions)");
+    console.error("[migrate] --remote requires DATABASE_SSL=verify-full for MIGRATION_DATABASE_URL (CA-verified TLS, no exceptions)");
     process.exit(2);
   }
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") {
@@ -175,6 +179,24 @@ async function inspectManagedTarget() {
 
 try {
   await client.connect();
+  if (remote) {
+    const { rows: [roleProof] } = await client.query(`
+      SELECT r.rolname = 'karixo_migrator'
+          AND r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolcreatedb
+          AND NOT r.rolcreaterole AND NOT r.rolbypassrls AND NOT r.rolinherit
+          AND d.datdba = r.oid AND n.nspowner = r.oid
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = r.oid)
+        AS least_privilege
+      FROM pg_catalog.pg_roles r
+      JOIN pg_catalog.pg_database d ON d.datname = current_database()
+      JOIN pg_catalog.pg_namespace n ON n.nspname = 'public'
+      WHERE r.rolname = current_user
+    `);
+    if (roleProof?.least_privilege !== true) {
+      console.error("[migrate] remote DSN must be the isolated karixo_migrator owner role (no superuser, role/database creation or memberships)");
+      process.exit(1);
+    }
+  }
   // A hosted deployment may be re-released while the previous release is still
   // running. Serialise on a session lock: the second run waits, then finds the
   // schema already up to date instead of racing the first one's DDL.

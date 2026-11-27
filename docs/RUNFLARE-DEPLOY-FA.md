@@ -41,9 +41,14 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 
 ### ۲.۱ الزامی (بدون این‌ها سرویس عمداً بالا نمی‌آید)
 
+برای دیتابیس **تازه و خالی**، `deploy/runflare/postgres-roles.sql` را با DBA/superuser اجرا کنید: `psql -X "$DBA_DATABASE_URL" -f deploy/runflare/postgres-roles.sql`. برای دیتابیس **موجود**، از `scripts/adopt-runflare-postgres.mjs` در یک DBA job استفاده کنید؛ آن مسیر به DB name تأییدشده، legacy role غیراداری و schema مطابق inventory نیاز دارد. مالکیت هر شیء جداگانه با lock timeout منتقل می‌شود، legacy ACL/policy پل می‌ماند و در صورت lock contention می‌توان بدون تغییر داده دوباره اجرا کرد. دستورالعمل و limitations در [`docs/runtime-access-audit-fa.md`](runtime-access-audit-fa.md) است؛ superuser/`CREATEROLE`/`BYPASSRLS` بودن legacy role یا inventory drift عمدداً رد می‌شود.
+
+هر دو مسیر نقش `karixo_runtime` برای وب و `karixo_migrator` برای release را جدا می‌کنند؛ migration role مالک DB/schema ولی `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOBYPASSRLS`, `NOINHERIT` است. در adoption نقش‌ها ابتدا `NOLOGIN` هستند و نقش‌های ازپیش‌موجود نیز باید پیش از اجرا `NOLOGIN` باشند؛ اگر وب فعلی با `karixo_runtime` وصل است، خاموش‌کردن آن می‌تواند downtime ایجاد کند و این روش را بدون cutover plan اجرا نکنید. پس از adoption، رمزها را در secret manager/پنل provider تنظیم کنید، `LOGIN` لازم را برای release و smoke فعال کنید و فقط پس از آزمون، DSN وب را عوض کنید؛ رمز را در command-line یا log قرار ندهید. نقش `authenticated` باید `NOLOGIN` باشد و مجوز ساخت role به اپلیکیشن داده نمی‌شود.
+
 | متغیر | مقدار | چرا الزامی است |
 |---|---|---|
-| `DATABASE_URL` | `postgresql://USER:PASS@HOST:PORT/DB` از بخش Connection سرویس دیتابیس | preflight بدون آن `database_url_missing` می‌دهد. |
+| `DATABASE_URL` | DSN نقش `karixo_runtime` (`postgresql://...`) | اتصال وب؛ DML لازم، بدون مالکیت schema/DDL یا CREATEROLE. |
+| `MIGRATION_DATABASE_URL` | DSN جداگانهٔ نقش `karixo_migrator` | فقط برای release/migration؛ محرمانه و هرگز به web runtime ندهید. |
 | `DATABASE_SSL` | `verify-full` | هر مقدار دیگری در Production رد می‌شود (`database_tls_must_be_verify_full`). |
 | `NEXT_PUBLIC_SITE_URL` | `https://karixo.ir` (نمونه) | مبنای canonical، callback پرداخت و WebAuthn. |
 | `AUTH_PASSWORD_PEPPER` | حداقل ۱۶ کاراکتر تصادفی | verifierهای کارکنان؛ نبودِ آن `staff_pepper_unconfigured` است. |
@@ -63,7 +68,7 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 | مشاهده‌پذیری | `SENTRY_DSN`، `SENTRY_ENVIRONMENT` (token آپلود فقط Build) |
 | Rate limit | `RATE_LIMIT_BACKEND`، `UPSTASH_REDIS_REST_URL`، `UPSTASH_REDIS_REST_TOKEN` (پیش‌فرض: پایدار روی DB) |
 
-فهرست کامل و دسته‌بندی‌شدهٔ همهٔ متغیرها: [`docs/gerdoo-deployment-fa.md`](gerdoo-deployment-fa.md) بخش ۵. این کیت هیچ متغیر جدیدی برای Runtime اضافه نمی‌کند؛ فقط سه متغیر کنترلی اختیاری برای عیب‌یابی preflight:
+فهرست کامل و دسته‌بندی‌شدهٔ همهٔ متغیرها: [`docs/gerdoo-deployment-fa.md`](gerdoo-deployment-fa.md) بخش ۵. `MIGRATION_DATABASE_URL` فقط برای deploy command است؛ entrypoint وب آن را پیش از preflight از محیط process پاک می‌کند و فقط `DATABASE_URL` runtime به Next می‌رسد. سه متغیر کنترلی اختیاری برای عیب‌یابی preflight:
 
 | متغیر | پیش‌فرض | کاربرد |
 |---|---|---|
@@ -92,20 +97,21 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 دستور `node scripts/release-runflare.mjs` در همان تصویر اجرا می‌شود و مراحل را به ترتیب انجام می‌دهد:
 
 ```text
-1) node scripts/migrate.mjs --remote        → اسکیمای دیتابیس (۵۲ مهاجرت، به ترتیب journal)
+1) node scripts/migrate.mjs --remote        → اسکیمای دیتابیس (۵۳ مهاجرت، به ترتیب journal)
 2) node scripts/.build/reference-data.cjs   → دادهٔ مرجع (استان/شهر، دسته/خدمت، هر دو مجموعهٔ RBAC، feature flag)
 3) node scripts/sync-workflow-mirror.mjs --apply → هم‌سان‌سازی service_booking_configs با منبع TS
 ```
 
-ویژگی‌ها: idempotent (هر استقرار دوباره اجرا می‌شود)، تک‌مرحله‌ای و قابل مشاهده در لاگ، بدون چاپ DSN/رمز، و fail-closed (اگر `DATABASE_URL` نباشد یا bundle نباشد، **شکست** می‌دهد، نه no-op).
+در حالت apply: idempotent (هر استقرار دوباره اجرا می‌شود)، تک‌مرحله‌ای و قابل مشاهده در لاگ، بدون چاپ DSN/رمز، و fail-closed (اگر `DATABASE_URL`، `MIGRATION_DATABASE_URL` یا bundle نباشد، **شکست** می‌دهد، نه no-op). حالت `--check` فقط به `DATABASE_URL` خواندنی نیاز دارد و هیچ مهاجرتی اجرا نمی‌کند.
 
 > **RBAC:** هم کاتالوگ مدیریتی قدیمی (۲۲ مجوز) و هم ماتریس مجوزدهی برنامه (۳۵ مجوز، ۸ نقش) از منابع کد sync می‌شوند؛ هم‌پوشانی مجوزها حذف یا بازنویسی نمی‌شود. اگر نقش ماتریس موجود غیرفعال/غیرسیستمی باشد یا پیوند غیرمنتظره‌ای با یکی از مجوزهای ماتریس پیدا شود، انتشار fail-closed می‌شود تا مالک اختلاف را بازبینی کند. مجوزها/پیوندهای سفارشی خارج از ماتریس دست‌نخورده می‌مانند.
 
 ### راه ب — از ماشین خودتان (اگر Runflare دستور استقرار ندارد)
 
 ```bash
-# 1) اتصال: DATABASE_URL باید از بیرون قابل دسترس باشد و CA تأیید شود
-export DATABASE_URL="postgresql://USER:PASS@DB_HOST:PORT/DB"
+# 1) Runtime DSN (role karixo_runtime) و release/migration DSN را جدا وارد کنید.
+export DATABASE_URL="postgresql://karixo_runtime:PASS@DB_HOST:PORT/DB"
+export MIGRATION_DATABASE_URL="postgresql://karixo_migrator:PASS@DB_HOST:PORT/DB"
 export DATABASE_SSL=verify-full
 export NODE_EXTRA_CA_CERTS="/path/to/db-ca.pem"   # فقط اگر CA خصوصی است
 
@@ -146,13 +152,13 @@ AUTH_PASSWORD_PEPPER='<همان pepper سرویس>' node scripts/hash-password.m
 
 ---
 
-### پیش‌نیاز Realtime/RLS در PostgreSQL خام — مانع امنیتی باز
+### Realtime/RLS در PostgreSQL خام — verification blocker هنوز باز است
 
-**هیچ GRANT آماده‌ای را از این راهنما روی دیتابیس عملیاتی اجرا نکنید.** Migration `0029_realtime_rls.sql` نقش `authenticated` را در PostgreSQL خام فقط با `NOLOGIN` می‌سازد؛ خودش مجوز schema/table نمی‌دهد. در آزمون PostgreSQL 18 تازه، `authenticated` مجوز `SELECT` روی هیچ‌یک از `messages`، `notifications`، `conversations` و `specialist_profiles` نداشت (مجوز `USAGE` روی `public` به‌طور پیش‌فرض از `PUBLIC` به ارث رسیده بود؛ این پیش‌فرض را بین ارائه‌دهنده‌ها فرض نکنید).
+Migration قدیمی `0029_realtime_rls.sql` فقط وقتی نقش `authenticated` غایب باشد آن را ایجاد می‌کند؛ bootstrap DBA آن را از پیش می‌سازد تا migrator بدون `CREATEROLE` بماند. Migration `0062_realtime_runtime_roles.sql` برای policy participant از تابع `SECURITY DEFINER` با `search_path` ثابت و `EXECUTE` محدود استفاده می‌کند، جداول جانبی `conversations` و `specialist_profiles` را برای `authenticated` صریحاً غیرقابل‌دسترسی می‌گذارد، و JWT subject را فقط از claim امضاشده می‌خواند. در نتیجه تابع برای برقراری policy لازم است، ولی خواندن مستقیم جدول‌های وابسته نباید مجاز شود.
 
-سیاست `messages_select_participant` برای تصمیم‌گیری از `conversations` و `specialist_profiles` می‌خواند. اعطای SELECT به این دو جدول بدون RLS/سیاست مستقل، دسترسی مستقیم به **تمام** سطرهای آن‌ها را نیز به `authenticated` می‌دهد؛ اعطای `SELECT ON ALL TABLES IN SCHEMA public` خطرناک‌تر است و داده‌های دیگر schema را هم افشا می‌کند. پس مثال GRANT عمومی/چهارجدولی رفع امن محسوب نمی‌شود و عمداً از این نسخه حذف شده است.
+fixture محلیِ disposable پس از migration را می‌توان با `scripts/tests/realtime-rbac.integration.test.mjs` بررسی کرد؛ اسکریپت فقط URL loopback با نام پایگاه‌دادهٔ `*_security_test` می‌پذیرد و `authenticated` را به‌صورت واقعی در PostgreSQL اجرا می‌کند.
 
-تا وقتی policyهای وابسته با یک طرح دسترسی محدود (برای نمونه تابع `SECURITY DEFINER` با `search_path` ثابت و `EXECUTE` محدود، یا RLS مستقل و آزموده‌شده روی جداول وابسته) اصلاح و روی PostgreSQL هدف آزمایش نشده‌اند، **Realtime روی PostgreSQL خام تأییدشده نیست**. در Supabase نیز مجوزهای فعلی، RLS جداول وابسته و عضویت publication را از داشبورد/کاتالوگ همان پروژه بررسی کنید؛ وجود role ازپیش‌ساختهٔ Supabase به‌تنهایی اثبات امنیت نیست. این مانع به تغییر grants دستی، اعطای مجوز به `PUBLIC` یا خاموش‌کردن RLS پاسخ داده نمی‌شود.
+این طرح **هنوز تأیید production نیست**: باید روی PostgreSQL واقعی/همان major و provider اجرا و با authenticated و runtime نقش‌های مجزا آزمایش شود؛ شامل participant/nonparticipant، دسترسی مستقیم جداول جانبی، notification ownership، عدم توانایی runtime در DDL/role management، و عضویت Supabase publication در صورت استفاده از Supabase. تا ثبت موفق این شواهد، Realtime روی Runflare/PostgreSQL خام را فعال نکنید. هیچ GRANT گسترده به `PUBLIC` یا `authenticated` و هیچ خاموش‌کردن RLS برای سبزکردن تست قابل‌قبول نیست.
 
 ---
 
@@ -295,7 +301,7 @@ docker build --target backup -t karixo-backup .
 
 - [ ] سرویس PostgreSQL ساخته و Connection گرفته شده
 - [ ] CA/TLS مشخص شده و `NODE_EXTRA_CA_CERTS` در صورت نیاز ست شده
-- [ ] `DATABASE_URL`، `DATABASE_SSL=verify-full`، `NEXT_PUBLIC_SITE_URL`، `AUTH_PASSWORD_PEPPER` ست شده‌اند
+- [ ] `DATABASE_URL` (نقش runtime)، `MIGRATION_DATABASE_URL` (نقش migration)، `DATABASE_SSL=verify-full`، `NEXT_PUBLIC_SITE_URL`، `AUTH_PASSWORD_PEPPER` ست شده‌اند
 - [ ] `SUPER_ADMIN_*` (ترجیحاً با hash) ست شده‌اند
 - [ ] Deploy command = `node scripts/release-runflare.mjs` و موفق بوده
 - [ ] سرویس وب: پورت 3000، healthcheck `/api/live`، healthy

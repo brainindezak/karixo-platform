@@ -28,15 +28,21 @@ const runNode = (args, env = {}) =>
     timeout: 120_000,
   });
 
-test("the release command refuses to run without a database instead of exiting 0", () => {
+test("the release command refuses to run without separate runtime and migration DSNs", () => {
   const result = runNode(["scripts/release-runflare.mjs"]);
-  assert.equal(result.status, 2, "a release without DATABASE_URL must fail, never no-op");
-  assert.match(result.stderr, /database_url_missing/);
+  assert.equal(result.status, 2, "a release without database credentials must fail, never no-op");
+  assert.match(result.stderr, /runtime_database_url_missing/);
+  const missingMigrator = runNode(["scripts/release-runflare.mjs"], {
+    DATABASE_URL: "postgresql://karixo_runtime:fixture@db.invalid/karixo",
+  });
+  assert.equal(missingMigrator.status, 2);
+  assert.match(missingMigrator.stderr, /migration_database_url_missing/);
 });
 
 test("the release command never migrates from a preview context", () => {
   const result = runNode(["scripts/release-runflare.mjs"], {
-    DATABASE_URL: "postgresql://runtime:fixture@db.invalid/karixo",
+    DATABASE_URL: "postgresql://karixo_runtime:fixture@db.invalid/karixo",
+    MIGRATION_DATABASE_URL: "postgresql://karixo_migrator:fixture@db.invalid/karixo",
     DATABASE_SSL: "verify-full",
     CONTEXT: "deploy-preview",
   });
@@ -46,7 +52,8 @@ test("the release command never migrates from a preview context", () => {
 
 test("the release command fails closed when the reference bundle is absent", () => {
   const result = runNode(["scripts/release-runflare.mjs"], {
-    DATABASE_URL: "postgresql://runtime:fixture@db.invalid/karixo",
+    DATABASE_URL: "postgresql://karixo_runtime:fixture@db.invalid/karixo",
+    MIGRATION_DATABASE_URL: "postgresql://karixo_migrator:fixture@db.invalid/karixo",
     DATABASE_SSL: "verify-full",
     CONTEXT: "runflare",
     KARIXO_BUNDLE_PROBE: "1",
@@ -65,11 +72,15 @@ test("a release step chain is ordered migrate → reference data → workflow mi
   assert.deepEqual([...order].sort((a, b) => a - b), order, "the steps must appear in dependency order");
   // A hosted migration is only ever reached with --remote (verified TLS).
   assert.match(source, /"scripts", "migrate\.mjs"\), "--remote"/);
+  assert.ok(source.includes("delete runtimeEnv.MIGRATION_DATABASE_URL"));
+  assert.ok(source.includes('run("reference_data", process.execPath, [bundle], runtimeEnv)'));
+  assert.ok(source.includes('), "--apply"], runtimeEnv)'));
 });
 
 test("the container start path never migrates or seeds", () => {
   const entrypoint = shellCode(read("deploy/runflare/web-start.sh"));
   assert.doesNotMatch(entrypoint, /migrate|db:sync-reference|release-runflare/, "starting a container must not mutate the database");
+  assert.match(entrypoint, /unset MIGRATION_DATABASE_URL/, "the deploy-only DSN must not reach the web process");
   assert.match(entrypoint, /node scripts\/startup-check\.mjs/, "preflight must run before Next");
   assert.match(entrypoint, /exec node node_modules\/next\/dist\/bin\/next start --hostname "\$HOSTNAME" --port "\$PORT"/);
   // 0.0.0.0 is what makes the platform's proxy reachable.
@@ -189,16 +200,29 @@ test("every preflight reason code is documented in the operator guide", () => {
   }
 });
 
-test("the operator guide does not recommend overbroad authenticated PostgreSQL grants", () => {
+test("Realtime migrations isolate lookup privileges and refuse broad authenticated grants", () => {
   const guide = read("docs/RUNFLARE-DEPLOY-FA.md");
-  const realtimeMigration = read("drizzle/0029_realtime_rls.sql");
-  assert.match(guide, /هیچ GRANT آماده‌ای را.*اجرا نکنید/);
-  assert.match(guide, /Realtime روی PostgreSQL خام تأییدشده نیست/);
-  assert.doesNotMatch(guide, /GRANT SELECT ON ALL TABLES IN SCHEMA public/);
-  assert.doesNotMatch(guide, /GRANT SELECT ON TABLE public\\.messages, public\\.notifications, public\\.conversations/);
-  assert.match(realtimeMigration, /CREATE ROLE authenticated NOLOGIN/);
-  assert.match(realtimeMigration, /No privileges are granted/);
-  assert.doesNotMatch(realtimeMigration, /GRANT (?:SELECT|USAGE)/);
+  const baseMigration = read("drizzle/0029_realtime_rls.sql");
+  const securityMigration = read("drizzle/0062_realtime_runtime_roles.sql");
+  assert.match(guide, /verification blocker هنوز باز است/);
+  assert.match(guide, /Realtime روی Runflare\/PostgreSQL خام را فعال نکنید/);
+  assert.match(baseMigration, /CREATE ROLE authenticated NOLOGIN/);
+  assert.match(securityMigration, /required NOLOGIN role authenticated must be provisioned by DBA/);
+  assert.match(securityMigration, /SECURITY DEFINER/);
+  assert.match(securityMigration, /SET search_path = pg_catalog, pg_temp/);
+  assert.ok(securityMigration.includes("REVOKE ALL PRIVILEGES ON TABLE public.conversations, public.specialist_profiles FROM PUBLIC, authenticated"));
+  assert.ok(securityMigration.includes("GRANT SELECT ON TABLE public.messages, public.notifications TO authenticated"));
+  assert.doesNotMatch(securityMigration, /GRANT SELECT ON ALL TABLES IN SCHEMA public TO authenticated/);
+  assert.match(securityMigration, /GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE/);
+  assert.ok(securityMigration.includes("public.users"));
+  assert.doesNotMatch(securityMigration, /^\\s*ALTER DEFAULT PRIVILEGES/m);
+  assert.doesNotMatch(securityMigration, /public\\._karixo_migrations/);
+  const migrationRunner = read("scripts/migrate.mjs");
+  assert.match(migrationRunner, /MIGRATION_DATABASE_URL/);
+  assert.match(migrationRunner, /r\.rolname = 'karixo_migrator'/);
+  assert.match(migrationRunner, /d\.datdba = r\.oid AND n\.nspowner = r\.oid/);
+  assert.match(read("src/db/ensure-auth-schema.ts"), /NODE_ENV === "production"\) return/);
+  assert.match(read("src/db/ensure-ticket-schema.ts"), /NODE_ENV === "production"\) return Promise\.resolve\(\)/);
 });
 
 test("the operator guide keeps the deployment contract it advertises", () => {
