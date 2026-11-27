@@ -2,7 +2,7 @@
 // A freshly migrated database has the full SCHEMA and no REFERENCE DATA:
 //
 //   provinces (31) · cities (1037) · categories (125) · services (901)
-//   admin permissions (22) + matrix permissions (35) · roles (8) · role_permissions · feature_flags (8)
+//   admin permissions (23) + matrix permissions (36) · roles (8) · role_permissions · feature_flags (8)
 //
 // The development seed (src/db/seed-db.ts) fills those tables, but it refuses
 // to run outside a local checkout — by design, since it must never touch a

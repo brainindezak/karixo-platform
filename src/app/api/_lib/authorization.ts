@@ -60,6 +60,7 @@ const ROLE_BUILTIN_PERMISSIONS: Record<string, string[]> = {
     "admin.specialists.verify",
     "requests.view",
     "disputes.manage",
+    "reports.manage",
     "reviews.moderate",
     "system.status.view",
   ],
@@ -116,7 +117,10 @@ export async function resolvePermissionsForUser(
       permRows.forEach((p) => granted.add(p.key));
     }
   } catch {
-    // Non-fatal: fall through to built-in role permissions.
+    // A failed RBAC read is not equivalent to an absent user_roles row. Fail
+    // closed so a transient permissions-table/query failure cannot silently
+    // restore built-in staff access or wildcard admin permissions.
+    return [];
   }
 
   // 2) Built-in permission set for staff enum roles.

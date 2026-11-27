@@ -121,7 +121,17 @@ test("release reference sync mirrors the enforcement matrix without destructive 
   assert.match(source, /permissions: new Set/);
   assert.match(source, /status: "ok", synced, totals/);
   assert.doesNotMatch(source, /status: "ok", created, totals/);
-  assert.match(read("docs/RUNFLARE-DEPLOY-FA.md"), /۲۲ مجوز.*۳۵ مجوز.*۸ نقش/);
+  assert.match(read("docs/RUNFLARE-DEPLOY-FA.md"), /۲۳ مجوز.*۳۶ مجوز.*۸ نقش/);
+});
+
+test("the isolated local acceptance runner can execute the RLS suite without skipping or remote DSNs", () => {
+  const runner = read("scripts/tests/run-local-acceptance.sh");
+  assert.ok(runner.includes("active|candidate|browser|disposable|rls"));
+  assert.ok(runner.includes("CREATE DATABASE karixo_security_test OWNER karixo_migrator"));
+  assert.ok(runner.includes("unix_socket_directories=$work/sock"));
+  assert.ok(runner.includes("KARIXO_RLS_TEST_ADMIN_DATABASE_URL"));
+  assert.ok(runner.includes("KARIXO_RLS_TEST_RUNTIME_DATABASE_URL"));
+  assert.ok(runner.includes("node --test scripts/tests/realtime-rbac.integration.test.mjs"));
 });
 
 test("the Runflare target exposes the app port and the Runflare entrypoint", () => {
@@ -214,6 +224,15 @@ test("Realtime migrations isolate lookup privileges and refuse broad authenticat
   assert.ok(securityMigration.includes("GRANT SELECT ON TABLE public.messages, public.notifications TO authenticated"));
   assert.doesNotMatch(securityMigration, /GRANT SELECT ON ALL TABLES IN SCHEMA public TO authenticated/);
   assert.match(securityMigration, /GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE/);
+  const grantList = securityMigration.match(/GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE([\s\S]*?) TO karixo_runtime;/)?.[1] ?? "";
+  const grantedTables = [...grantList.matchAll(/public\.([a-z_][a-z0-9_]*)/g)].map((match) => match[1]);
+  assert.equal(grantedTables.length, 89);
+  assert.equal(new Set(grantedTables).size, 89, "the reviewed runtime allowlist must contain 89 unique relations");
+  assert.ok(securityMigration.includes("REVOKE UPDATE, DELETE ON TABLE public.ledger_entries, public.financial_audit_logs FROM karixo_runtime"));
+  const audit = read("docs/runtime-access-audit-fa.md");
+  const inventory = audit.split("### Inventory فهرست ۸۹ رابطه")[1]?.split("## جداسازی کاربر")[0] ?? "";
+  const documentedTables = [...inventory.matchAll(/`([a-z][a-z0-9_]*)`/g)].map((match) => match[1]).sort();
+  assert.deepEqual(documentedTables, [...grantedTables].sort(), "the human audit inventory must exactly match the SQL allowlist");
   assert.ok(securityMigration.includes("public.users"));
   assert.doesNotMatch(securityMigration, /^\\s*ALTER DEFAULT PRIVILEGES/m);
   assert.doesNotMatch(securityMigration, /public\\._karixo_migrations/);
@@ -223,6 +242,20 @@ test("Realtime migrations isolate lookup privileges and refuse broad authenticat
   assert.match(migrationRunner, /d\.datdba = r\.oid AND n\.nspowner = r\.oid/);
   assert.match(read("src/db/ensure-auth-schema.ts"), /NODE_ENV === "production"\) return/);
   assert.match(read("src/db/ensure-ticket-schema.ts"), /NODE_ENV === "production"\) return Promise\.resolve\(\)/);
+});
+
+test("the production adoption plan is rollback-aware and explicitly gates provider-only proof", () => {
+  const plan = read("docs/runflare-cutover-plan-fa.md");
+  const adoption = read("scripts/adopt-runflare-postgres.mjs");
+  assert.match(plan, /snapshot\/PITR/);
+  assert.match(plan, /restore.*clone/i);
+  assert.match(plan, /rollback عادی یعنی برگرداندن نسخه\/DSN به role قبلی روی \*\*همان دیتابیس فعلی\*\*/);
+  assert.match(plan, /Restore از backup، rollback عادی نیست/);
+  assert.match(plan, /بدون این شواهد و تأیید DBA، production execution blocker است/);
+  assert.match(adoption, /SET lock_timeout = '250ms'/);
+  assert.match(adoption, /SET statement_timeout = '10s'/);
+  assert.match(adoption, /Replace runtime ACLs in one transaction/);
+  assert.match(adoption, /legacyDmlBridgeRetained: true/);
 });
 
 test("the operator guide keeps the deployment contract it advertises", () => {

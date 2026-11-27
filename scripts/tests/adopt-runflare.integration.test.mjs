@@ -103,12 +103,6 @@ test("existing single-owner PostgreSQL adoption is resumable and preserves servi
     await legacy.end();
     legacy = null;
 
-    admin = new pg.Client(adminUrl);
-    await admin.connect();
-    await admin.query("ALTER ROLE karixo_runtime NOLOGIN");
-    await admin.end();
-    admin = null;
-
     // Hold the migration ledger table. The adoption must stop on the
     // low lock_timeout; the old role keeps working and no row data is changed.
     blocker = new pg.Client(dbaUrl);
@@ -131,6 +125,12 @@ test("existing single-owner PostgreSQL adoption is resumable and preserves servi
     assert.equal((await legacy.query("SELECT count(*)::int FROM public.messages")).rows[0].count, 2,
       "legacy service reads still work after a safe early stop");
     await legacy.end();
+    runtime = new pg.Client(`postgresql://karixo_runtime:runtime-fixture@127.0.0.1:${port}/${database}`);
+    await runtime.connect();
+    assert.equal((await runtime.query("SELECT id FROM public.users WHERE id='adopt_customer'")).rowCount, 1,
+      "the existing runtime LOGIN remains available during a safe early stop");
+    await runtime.end();
+    runtime = null;
     legacy = null;
     await blocker.query("ROLLBACK");
     await blocker.end();
@@ -174,7 +174,6 @@ test("existing single-owner PostgreSQL adoption is resumable and preserves servi
     admin = new pg.Client(adminUrl);
     await admin.connect();
     await admin.query("ALTER ROLE karixo_migrator LOGIN");
-    await admin.query("ALTER ROLE karixo_runtime LOGIN");
     await admin.end();
     admin = null;
 

@@ -46,6 +46,7 @@ export type Permission =
   | "admin.finance.manage"
   | "admin.settings.manage"
   | "admin.audit.read"
+  | "reports.manage"
   | "feature_flags.manage";
 
 // Exported so the P9 sync script (`scripts/sync-rbac.mjs`) and the drift test
@@ -91,6 +92,7 @@ export const rolePermissions: Record<Role, Permission[]> = {
     "profile.read",
     "request.read_all",
     "review.moderate",
+    "reports.manage",
     "ticket.manage",
     "admin.dashboard",
   ],
@@ -127,6 +129,7 @@ export const rolePermissions: Record<Role, Permission[]> = {
     "payment.refund_request",
     "settlement.manage",
     "review.moderate",
+    "reports.manage",
     "dispute.manage",
     "ticket.manage",
     "verification.review",
@@ -161,6 +164,7 @@ export const rolePermissions: Record<Role, Permission[]> = {
     "settlement.manage",
     "review.create",
     "review.moderate",
+    "reports.manage",
     "dispute.create",
     "dispute.manage",
     "ticket.create",

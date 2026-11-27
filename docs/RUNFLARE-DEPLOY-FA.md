@@ -43,7 +43,7 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 
 برای دیتابیس **تازه و خالی**، `deploy/runflare/postgres-roles.sql` را با DBA/superuser اجرا کنید: `psql -X "$DBA_DATABASE_URL" -f deploy/runflare/postgres-roles.sql`. برای دیتابیس **موجود**، از `scripts/adopt-runflare-postgres.mjs` در یک DBA job استفاده کنید؛ آن مسیر به DB name تأییدشده، legacy role غیراداری و schema مطابق inventory نیاز دارد. مالکیت هر شیء جداگانه با lock timeout منتقل می‌شود، legacy ACL/policy پل می‌ماند و در صورت lock contention می‌توان بدون تغییر داده دوباره اجرا کرد. دستورالعمل و limitations در [`docs/runtime-access-audit-fa.md`](runtime-access-audit-fa.md) است؛ superuser/`CREATEROLE`/`BYPASSRLS` بودن legacy role یا inventory drift عمدداً رد می‌شود.
 
-هر دو مسیر نقش `karixo_runtime` برای وب و `karixo_migrator` برای release را جدا می‌کنند؛ migration role مالک DB/schema ولی `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOBYPASSRLS`, `NOINHERIT` است. در adoption نقش‌ها ابتدا `NOLOGIN` هستند و نقش‌های ازپیش‌موجود نیز باید پیش از اجرا `NOLOGIN` باشند؛ اگر وب فعلی با `karixo_runtime` وصل است، خاموش‌کردن آن می‌تواند downtime ایجاد کند و این روش را بدون cutover plan اجرا نکنید. پس از adoption، رمزها را در secret manager/پنل provider تنظیم کنید، `LOGIN` لازم را برای release و smoke فعال کنید و فقط پس از آزمون، DSN وب را عوض کنید؛ رمز را در command-line یا log قرار ندهید. نقش `authenticated` باید `NOLOGIN` باشد و مجوز ساخت role به اپلیکیشن داده نمی‌شود.
+هر دو مسیر نقش `karixo_runtime` برای وب و `karixo_migrator` برای release را جدا می‌کنند؛ migration role مالک DB/schema ولی `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOBYPASSRLS`, `NOINHERIT` است. در adoption نقش تازه ابتدا `NOLOGIN` ساخته می‌شود؛ migrator موجود نیز باید `NOLOGIN` باشد. اگر `karixo_runtime` موجود و `LOGIN` باشد، حالت آن حفظ می‌شود و ACLهایش یکجا در transaction جایگزین می‌شوند تا شکاف grant ایجاد نشود. پس از adoption، رمزها را در secret manager/پنل provider تنظیم کنید، `LOGIN` لازم را برای release و smoke فعال کنید و فقط پس از آزمون، DSN وب را عوض کنید؛ رمز را در command-line یا log قرار ندهید. نقش `authenticated` باید `NOLOGIN` باشد و مجوز ساخت role به اپلیکیشن داده نمی‌شود.
 
 | متغیر | مقدار | چرا الزامی است |
 |---|---|---|
@@ -104,7 +104,7 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 
 در حالت apply: idempotent (هر استقرار دوباره اجرا می‌شود)، تک‌مرحله‌ای و قابل مشاهده در لاگ، بدون چاپ DSN/رمز، و fail-closed (اگر `DATABASE_URL`، `MIGRATION_DATABASE_URL` یا bundle نباشد، **شکست** می‌دهد، نه no-op). حالت `--check` فقط به `DATABASE_URL` خواندنی نیاز دارد و هیچ مهاجرتی اجرا نمی‌کند.
 
-> **RBAC:** هم کاتالوگ مدیریتی قدیمی (۲۲ مجوز) و هم ماتریس مجوزدهی برنامه (۳۵ مجوز، ۸ نقش) از منابع کد sync می‌شوند؛ هم‌پوشانی مجوزها حذف یا بازنویسی نمی‌شود. اگر نقش ماتریس موجود غیرفعال/غیرسیستمی باشد یا پیوند غیرمنتظره‌ای با یکی از مجوزهای ماتریس پیدا شود، انتشار fail-closed می‌شود تا مالک اختلاف را بازبینی کند. مجوزها/پیوندهای سفارشی خارج از ماتریس دست‌نخورده می‌مانند.
+> **RBAC:** هم کاتالوگ مدیریتی قدیمی (۲۳ مجوز) و هم ماتریس مجوزدهی برنامه (۳۶ مجوز، ۸ نقش) از منابع کد sync می‌شوند؛ هم‌پوشانی مجوزها حذف یا بازنویسی نمی‌شود. اگر نقش ماتریس موجود غیرفعال/غیرسیستمی باشد یا پیوند غیرمنتظره‌ای با یکی از مجوزهای ماتریس پیدا شود، انتشار fail-closed می‌شود تا مالک اختلاف را بازبینی کند. مجوزها/پیوندهای سفارشی خارج از ماتریس دست‌نخورده می‌مانند.
 
 ### راه ب — از ماشین خودتان (اگر Runflare دستور استقرار ندارد)
 

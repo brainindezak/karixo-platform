@@ -8,8 +8,9 @@
 //
 // Required env: KARIXO_ADOPTION_DBA_DATABASE_URL, KARIXO_ADOPTION_LEGACY_ROLE,
 // KARIXO_ADOPTION_CONFIRM_DATABASE. This one-time job requires a DBA superuser.
-// The newly-created LOGIN roles have no password until a DBA sets one through
-// the provider console or psql's interactive `\\password` command.
+// Newly-created roles start NOLOGIN. An existing least-privilege runtime
+// LOGIN is preserved so it can continue serving traffic during adoption; the
+// legacy app LOGIN remains enabled until after the verified cutover.
 
 import pg from "pg";
 import { readFileSync } from "node:fs";
@@ -69,14 +70,14 @@ async function oneObject(statement) {
   }
 }
 
-async function ensureRole(name, options) {
+async function ensureRole(name, options, allowLogin = false) {
   const { rows } = await client.query("SELECT * FROM pg_catalog.pg_roles WHERE rolname=$1", [name]);
   if (rows.length === 0) {
     await client.query(`CREATE ROLE ${quoteIdent(name)} ${options}`);
     return;
   }
   const role = rows[0];
-  if (role.rolsuper || role.rolcreatedb || role.rolcreaterole || role.rolbypassrls || role.rolinherit || role.rolcanlogin) {
+  if (role.rolsuper || role.rolcreatedb || role.rolcreaterole || role.rolbypassrls || role.rolinherit || (role.rolcanlogin && !allowLogin)) {
     throw new Error(`ROLE_ATTRIBUTES_UNSAFE_OR_LOGIN_ENABLED:${name}`);
   }
   const memberships = await client.query(
@@ -164,7 +165,9 @@ async function main() {
   // network principal. Set a secret and enable LOGIN in the provider console
   // only after the owner/permission verification and before credential cutover.
   await ensureRole("karixo_migrator", "NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT");
-  await ensureRole("karixo_runtime", "NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT");
+  // An existing LOGIN runtime may still be serving traffic. Preserve its
+  // login state; ACL replacement below is atomic and keeps service DML alive.
+  await ensureRole("karixo_runtime", "NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT", true);
   if (!auth) await client.query("CREATE ROLE authenticated NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
   const { rows: [migrator] } = await client.query("SELECT oid FROM pg_catalog.pg_roles WHERE rolname='karixo_migrator'");
   const { rows: [runtime] } = await client.query("SELECT oid FROM pg_catalog.pg_roles WHERE rolname='karixo_runtime'");
@@ -303,15 +306,24 @@ async function main() {
     await client.query(`GRANT EXECUTE ON ROUTINE ${signature} TO ${quoteIdent(legacyRole)}`);
   }
 
-  // Reset any pre-existing direct table ACLs on the not-yet-enabled runtime
-  // role, then regrant precisely the migration's reviewed allowlist. This is
-  // repeatable and leaves the legacy bridge untouched.
-  await client.query("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM karixo_runtime");
-  await client.query("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM karixo_runtime");
-  await client.query("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM karixo_runtime");
-  const grantList = appTables.map(name => `public.${quoteIdent(name)}`).join(", ");
-  await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ${grantList} TO karixo_runtime`);
-  await client.query("REVOKE UPDATE, DELETE ON TABLE public.ledger_entries, public.financial_audit_logs FROM karixo_runtime");
+  // Replace runtime ACLs in one transaction. A live karixo_runtime keeps its
+  // previous grants until this transaction commits the exact allowlist, so no
+  // half-granted window is exposed to concurrent application queries.
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL lock_timeout = '250ms'");
+    await client.query("SET LOCAL statement_timeout = '10s'");
+    await client.query("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM karixo_runtime");
+    await client.query("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM karixo_runtime");
+    await client.query("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM karixo_runtime");
+    const grantList = appTables.map(name => `public.${quoteIdent(name)}`).join(", ");
+    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ${grantList} TO karixo_runtime`);
+    await client.query("REVOKE UPDATE, DELETE ON TABLE public.ledger_entries, public.financial_audit_logs FROM karixo_runtime");
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  }
 
   const { rows: [proof] } = await client.query(`
     SELECT d.datdba=$1 AND n.nspowner=$1 AS owners_ready

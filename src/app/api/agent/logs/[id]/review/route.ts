@@ -2,14 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { agentAuditLogs } from "@/db/schema";
-import { requireAdmin } from "../../../../_lib/authorization";
+import { requirePlatformAdminAccess } from "../../../../_lib/authorization";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const staff = await requireAdmin(req, "system.status.view");
+  const staff = await requirePlatformAdminAccess(req);
   if (!staff.ok) return staff.res;
 
   try {

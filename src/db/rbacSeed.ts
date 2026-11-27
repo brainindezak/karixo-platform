@@ -34,6 +34,7 @@ export const RBAC_DEFAULT_PERMISSIONS: Array<{
   // پشتیبانی
   { key: "support.tickets.manage", name: "مدیریت تیکت‌ها", module: "support", description: "پاسخگویی و بستن تیکت‌های کاربران" },
   { key: "reviews.moderate", name: "مدیریت نظرات", module: "support", description: "تایید یا حذف نظرات گزارش‌شده" },
+  { key: "reports.manage", name: "مدیریت گزارش‌های کاربران", module: "moderation", description: "مشاهده و رسیدگی به گزارش‌های محتوایی کاربران" },
   // سیستم
   { key: "system.settings.manage", name: "مدیریت تنظیمات", module: "system", description: "تغییر تنظیمات عمومی و مالی پلتفرم" },
   { key: "system.features.manage", name: "مدیریت قابلیت‌ها", module: "system", description: "فعال/غیرفعال کردن Feature Flags" },
@@ -67,7 +68,7 @@ export const RBAC_DEFAULT_ROLES: Array<{
     permissionKeys: [
       "admin.users.view", "admin.users.edit", "admin.users.block",
       "admin.specialists.view", "admin.specialists.verify",
-      "requests.view", "disputes.manage",
+      "requests.view", "disputes.manage", "reports.manage",
       "support.tickets.manage", "reviews.moderate",
       "system.status.view", "audit.view",
       "staff.view",
@@ -101,7 +102,7 @@ export const RBAC_DEFAULT_ROLES: Array<{
     isSystem: true,
     permissionKeys: [
       "admin.users.view", "admin.specialists.view",
-      "requests.view", "reviews.moderate", "audit.view",
+      "requests.view", "disputes.manage", "reviews.moderate", "reports.manage", "audit.view",
     ],
   },
 ];

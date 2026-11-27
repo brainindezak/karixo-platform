@@ -14,7 +14,16 @@ export async function GET(req: NextRequest) {
 
   const rows = await db
     .select({
-      dispute: disputes,
+      id: disputes.id,
+      requestId: disputes.requestId,
+      filedById: disputes.filedById,
+      filedByRole: disputes.filedByRole,
+      reason: disputes.reason,
+      description: disputes.description,
+      status: disputes.status,
+      resolution: disputes.resolution,
+      createdAt: disputes.createdAt,
+      updatedAt: disputes.updatedAt,
       requestTitle: requests.title,
       filerFirstName: users.firstName,
       filerLastName: users.lastName,
@@ -28,19 +37,19 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     success: true,
     data: rows.map((r) => ({
-      id: r.dispute.id,
-      requestId: r.dispute.requestId,
+      id: r.id,
+      requestId: r.requestId,
       requestTitle: r.requestTitle,
-      filedById: r.dispute.filedById,
+      filedById: r.filedById,
       filedByName:
         `${r.filerFirstName ?? ""} ${r.filerLastName ?? ""}`.trim() || null,
-      filedByRole: r.dispute.filedByRole,
-      reason: r.dispute.reason,
-      description: r.dispute.description,
-      status: r.dispute.status,
-      resolution: r.dispute.resolution,
-      createdAt: r.dispute.createdAt.toISOString(),
-      updatedAt: r.dispute.updatedAt.toISOString(),
+      filedByRole: r.filedByRole,
+      reason: r.reason,
+      description: r.description,
+      status: r.status,
+      resolution: r.resolution,
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
     })),
   });
 }

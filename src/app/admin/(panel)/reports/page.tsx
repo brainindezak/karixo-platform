@@ -11,20 +11,12 @@ import { formatJalaliDate } from "@/core/utils/jalali";
 
 interface Report {
   id: string;
-  reporterId: string;
   reporterName: string | null;
-  reporterPhone: string;
   entityType: string;
-  entityId: string;
-  reportedUserId: string | null;
   reportedUserName: string | null;
   category: string;
   description: string | null;
-  evidence: string[];
   status: string;
-  reviewedBy: string | null;
-  reviewNote: string | null;
-  reviewedAt: string | null;
   createdAt: string;
 }
 
