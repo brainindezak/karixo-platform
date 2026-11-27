@@ -124,6 +124,46 @@ const EXPECTED = (() => {
   } satisfies Record<keyof Counts, number | null>;
 })();
 
+async function inspectRbacMirror(handle: DbHandle) {
+  const matrix = ENFORCEMENT_MATRIX;
+  const matrixRoles = Object.keys(matrix);
+  const matrixPermissions = [...new Set(Object.values(matrix).flat())];
+  const roleRows = await handle
+    .select({ id: roles.id, key: roles.key, isSystem: roles.isSystem, isActive: roles.isActive })
+    .from(roles)
+    .where(inArray(roles.key, matrixRoles));
+  const roleByKey = new Map(roleRows.map((row) => [row.key, row]));
+  const permissionRows = await handle
+    .select({ key: permissions.key })
+    .from(permissions)
+    .where(inArray(permissions.key, matrixPermissions));
+  const presentPermissions = new Set(permissionRows.map((row) => row.key));
+  const roleIds = roleRows.map((row) => row.id);
+  const actualRows = roleIds.length
+    ? await handle
+        .select({ roleKey: roles.key, permissionKey: permissions.key })
+        .from(rolePermissions)
+        .innerJoin(roles, sql`${rolePermissions.roleId} = ${roles.id}`)
+        .innerJoin(permissions, sql`${rolePermissions.permissionId} = ${permissions.id}`)
+        .where(inArray(rolePermissions.roleId, roleIds))
+    : [];
+
+  const expectedLinks = new Set(
+    Object.entries(matrix).flatMap(([role, keys]) => keys.map((permission) => `${role}::${permission}`))
+  );
+  const actualLinks = new Set(actualRows.map((row) => `${row.roleKey}::${row.permissionKey}`));
+  const matrixPermissionSet = new Set<string>(matrixPermissions);
+  const missingRoles = matrixRoles.filter((key) => !roleByKey.has(key));
+  const missingPermissions = matrixPermissions.filter((key) => !presentPermissions.has(key));
+  const conflictingRoles = roleRows.filter((row) => !row.isSystem || !row.isActive).map((row) => row.key);
+  const missingLinks = [...expectedLinks].filter((link) => !actualLinks.has(link));
+  const unexpectedLinks = [...actualLinks].filter((link) => {
+    const [role, permission] = link.split("::");
+    return matrixPermissionSet.has(permission) && !expectedLinks.has(`${role}::${permission}`);
+  });
+  return { missingRoles, missingPermissions, conflictingRoles, missingLinks, unexpectedLinks };
+}
+
 async function readCounts(handle: DbHandle): Promise<Counts> {
   const result = await handle.execute<{
     provinces: string;
@@ -372,29 +412,34 @@ async function main(): Promise<void> {
   const before = await readCounts(db);
 
   if (checkOnly) {
-    const gaps = (Object.keys(EXPECTED) as (keyof Counts)[]).filter((key) => {
+    const gaps: string[] = (Object.keys(EXPECTED) as (keyof Counts)[]).filter((key) => {
       const expected = EXPECTED[key];
       return expected !== null && before[key] < expected;
     });
+    const rbac = await inspectRbacMirror(db);
+    const rbacDrift = Object.values(rbac).some((items) => items.length > 0);
+    if (rbacDrift) gaps.push("rbac_matrix");
+    const complete = gaps.length === 0;
     await pool.end().catch(() => {});
-    console.log(JSON.stringify({ check: "reference_data", existing: before, expected: EXPECTED, gaps, complete: gaps.length === 0 }));
-    process.exitCode = gaps.length === 0 ? 0 : 3;
+    console.log(JSON.stringify({ check: "reference_data", existing: before, expected: EXPECTED, gaps, rbac, complete }));
+    process.exitCode = complete ? 0 : 3;
     return;
   }
 
   // One transaction: a partially synchronized catalog is not a valid state.
-  const created = await db.transaction(async (tx) => {
+  const synced = await db.transaction(async (tx) => {
     const geography = await syncGeography(tx);
     const taxonomy = await syncTaxonomy(tx);
     const rbac = await syncRbac(tx);
-    const featureFlagCount = await syncFlags(tx);
-    return { ...geography, ...taxonomy, ...rbac, featureFlags: featureFlagCount };
+    const featureFlagsAdded = await syncFlags(tx);
+    return { ...geography, ...taxonomy, ...rbac, featureFlagsAdded };
   });
 
   try {
     const after = await readCounts(db);
-    // Counts only, and only the categories this run touched.
-    console.log(JSON.stringify({ status: "ok", created, totals: after }));
+    // Source mirror counts (not insert counts) plus actual missing feature flags
+    // added in this transaction. Totals are read back from PostgreSQL.
+    console.log(JSON.stringify({ status: "ok", synced, totals: after }));
   } finally {
     await pool.end().catch(() => {});
   }

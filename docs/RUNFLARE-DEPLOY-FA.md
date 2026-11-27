@@ -120,7 +120,7 @@ node scripts/release-runflare.mjs
 خروجی موفق:
 
 ```json
-{"status":"ok","created":{"provinces":31,"cities":1037,"categories":125,"services":901,"roles":8,"permissions":57,"rolePermissions":159,"featureFlags":8},"totals":{...}}
+{"status":"ok","synced":{"provinces":31,"cities":1037,"categories":125,"services":901,"roles":8,"permissions":57,"rolePermissions":159,"featureFlagsAdded":8},"totals":{...}}
 {"component":"workflow_mirror","event":"applied",...,"consistent":true}
 {"component":"release","event":"done","mode":"apply"}
 ```
@@ -131,7 +131,7 @@ node scripts/release-runflare.mjs
 node scripts/release-runflare.mjs --check
 ```
 
-فقط گزارش می‌دهد: `reference_data --check` (exit 3 اگر gap باشد) و `sync-workflow-mirror` (exit 3 اگر drift باشد). هیچ نوشتنی انجام نمی‌شود.
+فقط گزارش می‌دهد: `reference_data --check` (شمارش داده‌ها و تطبیق دقیق role/permission/linkهای ماتریس؛ exit 3 برای gap، نقش ناسازگار یا پیوند اضافه/کم) و `sync-workflow-mirror` (exit 3 اگر drift باشد). هیچ نوشتنی انجام نمی‌شود.
 
 ### مدیر ارشد
 
@@ -146,16 +146,13 @@ AUTH_PASSWORD_PEPPER='<همان pepper سرویس>' node scripts/hash-password.m
 
 ---
 
-### دسترسی PostgreSQL برای نقش `authenticated` (فقط استقرار PostgreSQL خام)
+### پیش‌نیاز Realtime/RLS در PostgreSQL خام — مانع امنیتی باز
 
-آزمون Realtime روی PostgreSQL محلی خام نیاز داشت نقش `authenticated` بتواند schema عمومی را resolve کند؛ ایجاد role در migration به‌تنهایی `USAGE` نمی‌دهد. بعضی بسته‌های Supabase این مجوزها را از قبل دارند. اگر روی PostgreSQL خام از RLS/Realtime استفاده می‌کنید، DBA باید پس از بررسی سیاست‌های پروژه این مجوزهای حداقلی را جداگانه اعمال کند (migration تغییری نمی‌کند):
+**هیچ GRANT آماده‌ای را از این راهنما روی دیتابیس عملیاتی اجرا نکنید.** Migration `0029_realtime_rls.sql` نقش `authenticated` را در PostgreSQL خام فقط با `NOLOGIN` می‌سازد؛ خودش مجوز schema/table نمی‌دهد. در آزمون PostgreSQL 18 تازه، `authenticated` مجوز `SELECT` روی هیچ‌یک از `messages`، `notifications`، `conversations` و `specialist_profiles` نداشت (مجوز `USAGE` روی `public` به‌طور پیش‌فرض از `PUBLIC` به ارث رسیده بود؛ این پیش‌فرض را بین ارائه‌دهنده‌ها فرض نکنید).
 
-```sql
-GRANT USAGE ON SCHEMA public TO authenticated;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO authenticated;
-```
+سیاست `messages_select_participant` برای تصمیم‌گیری از `conversations` و `specialist_profiles` می‌خواند. اعطای SELECT به این دو جدول بدون RLS/سیاست مستقل، دسترسی مستقیم به **تمام** سطرهای آن‌ها را نیز به `authenticated` می‌دهد؛ اعطای `SELECT ON ALL TABLES IN SCHEMA public` خطرناک‌تر است و داده‌های دیگر schema را هم افشا می‌کند. پس مثال GRANT عمومی/چهارجدولی رفع امن محسوب نمی‌شود و عمداً از این نسخه حذف شده است.
 
-این مجوزها برای role مخصوص Supabase/raw-Postgres هستند و **نباید** برای نقش محدود runtime برنامه یا به‌صورت عمومی به `PUBLIC` اعطا شوند. اگر policyها نیازمند مجوزهای نوشتن‌اند، DBA باید آن‌ها را جداگانه و حداقلی تنظیم کند؛ این دستور فقط رفع پیش‌نیاز خواندن را پوشش می‌دهد.
+تا وقتی policyهای وابسته با یک طرح دسترسی محدود (برای نمونه تابع `SECURITY DEFINER` با `search_path` ثابت و `EXECUTE` محدود، یا RLS مستقل و آزموده‌شده روی جداول وابسته) اصلاح و روی PostgreSQL هدف آزمایش نشده‌اند، **Realtime روی PostgreSQL خام تأییدشده نیست**. در Supabase نیز مجوزهای فعلی، RLS جداول وابسته و عضویت publication را از داشبورد/کاتالوگ همان پروژه بررسی کنید؛ وجود role ازپیش‌ساختهٔ Supabase به‌تنهایی اثبات امنیت نیست. این مانع به تغییر grants دستی، اعطای مجوز به `PUBLIC` یا خاموش‌کردن RLS پاسخ داده نمی‌شود.
 
 ---
 

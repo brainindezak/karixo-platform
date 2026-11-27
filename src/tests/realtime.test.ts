@@ -196,6 +196,10 @@ async function main() {
     const force = await admin.query(`SELECT relforcerowsecurity FROM pg_class WHERE relname = 'messages'`);
     check("messages RLS is not FORCEd", force.rows[0].relforcerowsecurity === false);
 
+    // A fresh PostgreSQL schema may not grant USAGE on public to custom roles.
+    // Match the minimum schema permission for this isolated test and revoke it
+    // in finally; never rely on a persistent local/Supabase grant.
+    await admin.query(`GRANT USAGE ON SCHEMA public TO authenticated`);
     await admin.query(`GRANT SELECT ON messages, conversations, specialist_profiles, notifications TO authenticated`);
     await ro.query(`SET ROLE authenticated`);
 
@@ -229,6 +233,7 @@ async function main() {
     await admin
       .query(`REVOKE SELECT ON messages, conversations, specialist_profiles, notifications FROM authenticated`)
       .catch(() => undefined);
+    await admin.query(`REVOKE USAGE ON SCHEMA public FROM authenticated`).catch(() => undefined);
     await admin.query(`DELETE FROM messages WHERE conversation_id IN ($1, $2)`, [convA, convB]).catch(() => undefined);
     await admin.query(`DELETE FROM conversations WHERE id IN ($1, $2)`, [convA, convB]).catch(() => undefined);
     await admin

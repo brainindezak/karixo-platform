@@ -103,9 +103,13 @@ test("release reference sync mirrors the enforcement matrix without destructive 
   assert.ok(source.includes('import { rolePermissions as ENFORCEMENT_MATRIX } from "@/core/auth/rbac";'));
   assert.match(source, /RBAC_MATRIX_ROLE_CONFLICT/);
   assert.match(source, /RBAC_MATRIX_LINK_CONFLICT/);
+  assert.match(source, /const rbac = await inspectRbacMirror\(db\)/);
+  assert.match(source, /gaps\.push\("rbac_matrix"\)/);
   assert.match(source, /insert\(rolePermissions\)\.values\(links\)\.onConflictDoNothing\(\)/);
   assert.doesNotMatch(source, /delete\(rolePermissions\)|\.delete\(\)\.from\(roles\)|\.delete\(\)\.from\(permissions\)/);
   assert.match(source, /permissions: new Set/);
+  assert.match(source, /status: "ok", synced, totals/);
+  assert.doesNotMatch(source, /status: "ok", created, totals/);
   assert.match(read("docs/RUNFLARE-DEPLOY-FA.md"), /۲۲ مجوز.*۳۵ مجوز.*۸ نقش/);
 });
 
@@ -183,6 +187,18 @@ test("every preflight reason code is documented in the operator guide", () => {
     assert.ok(codes.has(code) || ["reference_data_incomplete", "tls_verification_failed", "url_malformed", "url_policy_violation"].includes(code),
       `${code} is documented but never emitted`);
   }
+});
+
+test("the operator guide does not recommend overbroad authenticated PostgreSQL grants", () => {
+  const guide = read("docs/RUNFLARE-DEPLOY-FA.md");
+  const realtimeMigration = read("drizzle/0029_realtime_rls.sql");
+  assert.match(guide, /هیچ GRANT آماده‌ای را.*اجرا نکنید/);
+  assert.match(guide, /Realtime روی PostgreSQL خام تأییدشده نیست/);
+  assert.doesNotMatch(guide, /GRANT SELECT ON ALL TABLES IN SCHEMA public/);
+  assert.doesNotMatch(guide, /GRANT SELECT ON TABLE public\\.messages, public\\.notifications, public\\.conversations/);
+  assert.match(realtimeMigration, /CREATE ROLE authenticated NOLOGIN/);
+  assert.match(realtimeMigration, /No privileges are granted/);
+  assert.doesNotMatch(realtimeMigration, /GRANT (?:SELECT|USAGE)/);
 });
 
 test("the operator guide keeps the deployment contract it advertises", () => {
