@@ -25,14 +25,14 @@ DO $$ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
       JOIN pg_roles owner_role ON owner_role.oid=c.relowner
-      WHERE n.nspname='public' AND c.relname IN ('payments','transactions','payment_attempts','escrows','refunds')
+      WHERE n.nspname='public' AND c.relname IN ('payments','transactions','payment_attempts','escrows','refunds','settlements')
         AND owner_role.rolname IN ('karixo_runtime','karixo_backend_api')) THEN
     RAISE EXCEPTION 'Runtime/backend group may not own protected financial tables';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles r JOIN pg_roles owner_role ON pg_has_role(r.oid,owner_role.oid,'MEMBER')
       WHERE r.rolname IN ('karixo_runtime','karixo_backend_api') AND EXISTS (
         SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='public' AND c.relname IN ('payments','transactions','payment_attempts','escrows','refunds')
+        WHERE n.nspname='public' AND c.relname IN ('payments','transactions','payment_attempts','escrows','refunds','settlements')
           AND c.relowner=owner_role.oid)) THEN
     RAISE EXCEPTION 'Runtime/backend group may not SET ROLE into protected financial table owners';
   END IF;
@@ -48,6 +48,11 @@ DO $$ BEGIN
      OR to_regprocedure('public.karixo_rls_guard_escrow_write()') IS NULL
      OR to_regprocedure('public.karixo_rls_guard_refund_write()') IS NULL
      OR to_regprocedure('public.karixo_rls_guard_transaction_insert()') IS NULL
+     OR to_regprocedure('public.karixo_rls_guard_settlement_write()') IS NULL
+     OR to_regprocedure('public.karixo_rls_check_settlement_transaction_pair()') IS NULL
+     OR to_regprocedure('public.karixo_rls_check_transaction_settlement_pair()') IS NULL
+     OR to_regclass('public.idx_settlements_provider_reference_unique') IS NULL
+     OR to_regclass('public.idx_settlements_transaction_id_unique') IS NULL
      OR to_regclass('public.idx_transactions_escrow_release_unique') IS NULL
      OR to_regclass('public.idx_payments_one_open_per_request') IS NULL THEN
     RAISE EXCEPTION 'transaction-bound chat, notification and finance RLS migrations must be applied before backend grants';
@@ -130,6 +135,20 @@ GRANT SELECT,INSERT ON public.escrows TO karixo_backend_api;
 GRANT UPDATE(status,release_requested_at,released_at,updated_at) ON public.escrows TO karixo_backend_api;
 GRANT SELECT,INSERT ON public.refunds TO karixo_backend_api;
 GRANT UPDATE(status,reviewed_by,review_note,reviewed_at,completed_at,provider_reference,updated_at) ON public.refunds TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_settlement_owner(text) TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_can_create_settlement(text,uuid) TO karixo_backend_api;
+REVOKE ALL ON public.settlements FROM karixo_backend_api;
+GRANT SELECT,INSERT ON public.settlements TO karixo_backend_api;
+GRANT UPDATE(status,processed_at,provider_reference,approved_by,updated_at) ON public.settlements TO karixo_backend_api;
+DROP POLICY IF EXISTS karixo_settlements_select_backend ON public.settlements;
+DROP POLICY IF EXISTS karixo_settlements_insert_backend ON public.settlements;
+DROP POLICY IF EXISTS karixo_settlements_update_backend ON public.settlements;
+CREATE POLICY karixo_settlements_select_backend ON public.settlements FOR SELECT TO karixo_backend_api
+  USING (public.karixo_rls_settlement_owner(specialist_id) OR public.karixo_rls_finance_staff());
+CREATE POLICY karixo_settlements_insert_backend ON public.settlements FOR INSERT TO karixo_backend_api
+  WITH CHECK (public.karixo_rls_can_create_settlement(specialist_id,transaction_id));
+CREATE POLICY karixo_settlements_update_backend ON public.settlements FOR UPDATE TO karixo_backend_api
+  USING (public.karixo_rls_finance_staff()) WITH CHECK (public.karixo_rls_finance_staff());
 DROP POLICY IF EXISTS karixo_escrows_select_backend ON public.escrows;
 DROP POLICY IF EXISTS karixo_escrows_insert_backend ON public.escrows;
 DROP POLICY IF EXISTS karixo_escrows_update_backend ON public.escrows;

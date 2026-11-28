@@ -136,7 +136,19 @@ async function verifyRlsContext(client) {
     AND to_regclass('public.idx_transactions_escrow_release_unique') IS NOT NULL
     AND to_regclass('public.idx_payments_one_open_per_request') IS NOT NULL
     AND EXISTS (SELECT 1 FROM pg_class WHERE oid='public.escrows'::regclass AND relrowsecurity)
-    AND EXISTS (SELECT 1 FROM pg_class WHERE oid='public.refunds'::regclass AND relrowsecurity) AS enabled`);
+    AND to_regprocedure('public.karixo_rls_guard_settlement_write()') IS NOT NULL
+    AND to_regprocedure('public.karixo_rls_check_settlement_transaction_pair()') IS NOT NULL
+    AND to_regprocedure('public.karixo_rls_check_transaction_settlement_pair()') IS NOT NULL
+    AND to_regclass('public.idx_settlements_provider_reference_unique') IS NOT NULL
+    AND to_regclass('public.idx_settlements_transaction_id_unique') IS NOT NULL
+    AND EXISTS (SELECT 1 FROM pg_class WHERE oid='public.refunds'::regclass AND relrowsecurity)
+    AND EXISTS (SELECT 1 FROM pg_class WHERE oid='public.settlements'::regclass AND relrowsecurity)
+    AND has_table_privilege(current_user,'public.settlements','SELECT')
+    AND has_table_privilege(current_user,'public.settlements','INSERT')
+    AND has_column_privilege(current_user,'public.settlements','status','UPDATE')
+    AND NOT has_column_privilege(current_user,'public.settlements','amount','UPDATE')
+    AND NOT has_column_privilege(current_user,'public.settlements','bank_info','UPDATE')
+    AND NOT has_column_privilege(current_user,'public.settlements','transaction_id','UPDATE') AS enabled`);
   if (!paymentRls?.enabled) {
     throw Object.assign(new Error("payment RLS migration is missing"), { code: "KARIXO_PAYMENT_RLS_MIGRATION_MISSING" });
   }

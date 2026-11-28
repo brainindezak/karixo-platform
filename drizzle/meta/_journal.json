@@ -428,6 +428,13 @@
       "when": 1795796941918,
       "tag": "0070_transaction_insert_integrity",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1795796941919,
+      "tag": "0071_withdrawal_settlement_runtime_rls",
+      "breakpoints": true
     }
   ]
 }
