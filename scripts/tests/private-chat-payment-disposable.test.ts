@@ -317,8 +317,10 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal((await unblock(requestBody("/api/chat/unblock", "specialist", { conversationId: "thread" }))).status, 200);
     assert.equal((await requestThread()).counterpartPhone, "00000000002");
     await db.delete(schema.serviceContracts).where(eq(schema.serviceContracts.id, "contract"));
-    await db.update(schema.requests).set({ status: "waiting_payment", selectedSpecialistId: null }).where(eq(schema.requests.id, "request"));
-    await db.insert(schema.payments).values({ id: "payment", requestId: "request", userId: "client", amount: "10000", customerFeeAmount: "500", provider: "zibal", gatewayRef: "fixture-ref" });
+    await db.update(schema.requests).set({ status: "waiting_payment", selectedSpecialistId: "sp" }).where(eq(schema.requests.id, "request"));
+    await db.insert(schema.payments).values({ id: "payment", requestId: "request", userId: "client", amount: "10000",
+      amountMinor: 10000, commissionAmount: "1000", settlementAmount: "9000", customerFeeAmount: "500",
+      specialistFeeAmount: "1000", platformFeeAmount: "1500", provider: "zibal", gatewayRef: "fixture-ref" });
     const user = identities.find((row) => row.id === "client")!;
     const confirm = (provider?: string) => confirmPaymentForRequest({ user, caller: { id: user.id, role: user.role } }, "payment", "fixture-ref", { provider });
     let count = 0;
@@ -345,11 +347,11 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal((await db.select().from(schema.ledgerEntries)).length, 0);
     observed = 10_500;
     const parallel = await Promise.all([confirm("zibal"), confirm("zibal")]);
-    assert.ok(parallel.every((item) => item.ok));
+    assert.ok(parallel.every((item) => item.ok), JSON.stringify(parallel));
     assert.equal(parallel.filter((item) => item.ok && item.idempotent).length, 1);
     assert.equal(count, 4);
     assert.equal((await db.select().from(schema.transactions)).length, 1);
-    assert.equal((await db.select().from(schema.ledgerEntries)).length, 1, "no duplicate side effect; legacy ledger is not a double-entry acceptance test");
+    assert.equal((await db.select().from(schema.ledgerEntries)).length, 3, "capture posts customer, platform-fee and specialist-payable evidence exactly once");
 
     await db.insert(schema.requests).values({ id: "callback-request", clientId: "cp", userId: "client", categoryId: "category",
       title: "Callback fixture", description: "Callback fixture", status: "waiting_payment", selectedSpecialistId: "sp", selectedOfferId: "callback-offer" });
@@ -357,7 +359,7 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
       price: "10000", status: "accepted" });
     await db.insert(schema.payments).values({ id: "callback-payment", requestId: "callback-request", userId: "client",
       amount: "10000", commissionAmount: "1000", settlementAmount: "9000", customerFeeAmount: "500",
-      specialistFeeAmount: "1000", platformFeeAmount: "1000", provider: "mock", gatewayRef: "callback-ref",
+      specialistFeeAmount: "1000", platformFeeAmount: "1500", provider: "mock", gatewayRef: "callback-ref",
       amountMinor: 10000, currency: "TOMAN", status: "created" });
     let verifiedCallbackAmount: number | undefined;
     stub.parseCallback = async (payload) => ({ gatewayRef: String(payload.txn ?? ""), success: true });

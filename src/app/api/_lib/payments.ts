@@ -41,7 +41,7 @@ import {
   quoteForOffer,
 } from "@/services/finance/contract-service";
 import { allocateCapture, captureShadowEnabled, postShadowCapture } from "@/services/finance/capture-shadow-journal";
-import { postLedgerEntry, writeFinancialAudit } from "@/services/finance/ledger-service";
+import { writeFinancialAudit } from "@/services/finance/ledger-service";
 import { authorizePaymentMutation } from "@/services/finance/payment-mutation";
 import { fromDbPaymentStatus, transitionPayment } from "@/core/finance/paymentStateMachine";
 
@@ -547,38 +547,7 @@ export async function confirmPaymentForRequest(
         })
         .returning();
 
-      const groupId = txn.id;
-      await postLedgerEntry(tx as never, {
-        transactionId: groupId,
-        contractId: payment.contractId,
-        requestId: payment.requestId,
-        paymentId: payment.id,
-        actorId: payment.userId,
-        entryType: "payment_succeeded",
-        amountMinor: expectedMinor,
-        currency,
-        direction: "credit",
-        account: "customer_payment",
-        providerReference: gatewayRef,
-        status: "posted",
-      });
       const feeMinor = toMinorAllowZero(Number(payment.platformFeeAmount ?? payment.commissionAmount));
-      if (feeMinor > 0n) {
-        await postLedgerEntry(tx as never, {
-          transactionId: groupId,
-          contractId: payment.contractId,
-          requestId: payment.requestId,
-          paymentId: payment.id,
-          actorId: payment.userId,
-          entryType: "platform_fee",
-          amountMinor: feeMinor,
-          currency,
-          direction: "credit",
-          account: "platform_revenue",
-          providerReference: gatewayRef,
-          status: "posted",
-        });
-      }
 
       const [clientProfile] = await tx
         .select({ id: clientProfiles.id })
@@ -625,11 +594,10 @@ export async function confirmPaymentForRequest(
           .onConflictDoNothing();
       }
 
-      if (specialistProfile) {
-        await walletService.recordCapture({ userId: specialistProfile.userId, requestId: request.id,
-          paymentId: payment.id, captureTransactionId: txn.id, amountMinor: toMinor(payment.settlementAmount),
-        }, tx);
-      }
+      if (!specialistProfile) throw new Error("CAPTURE_SPECIALIST_MISSING");
+      await walletService.recordCapture({ userId: specialistProfile.userId, requestId: request.id,
+        paymentId: payment.id, captureTransactionId: txn.id, amountMinor: toMinor(payment.settlementAmount),
+      }, tx);
 
       const [contract] = payment.contractId
         ? await tx.select().from(serviceContracts).where(eq(serviceContracts.id, payment.contractId)).limit(1)

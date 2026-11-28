@@ -105,10 +105,12 @@ const tests: Array<{ name: string; test: () => Promise<boolean> | boolean }> = [
     },
   },
   {
-    name: "Withdrawal rejection restores payable within the same transaction before state updates",
+    name: "Withdrawal rejection posts an evidence-bound compensating credit with its state transition",
     test: () => {
       const route = source("src/app/api/finance/withdrawals/[id]/process/route.ts");
-      return route.indexOf("walletService.credit(profile.userId") >= 0 && route.indexOf("walletService.credit(profile.userId") < route.indexOf(".update(settlements)");
+      const state = route.indexOf(".update(settlements)");
+      const reversal = route.indexOf("walletService.reverseWithdrawal(settlement.id, profile.userId, tx)");
+      return state >= 0 && reversal > state && source("drizzle/0072_wallet_ledger_runtime_security.sql").includes("karixo_ledger_reverse_withdrawal");
     },
   },
   {

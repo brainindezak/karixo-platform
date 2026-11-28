@@ -1,12 +1,9 @@
-// Specialist payable accounting, not a bank/custodial wallet. The legacy
-// wallets table is a cache. All known payable writers serialize on its row
-// BEFORE balance checks or posting ledger entries, inside their transaction.
-import { and, eq, inArray, or } from "drizzle-orm";
+// Specialist payable accounting, backed only by evidence-bound PostgreSQL operations.
+// The Runtime role cannot insert ledger rows or update wallet caches directly.
+import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { ledgerEntries, wallets } from "@/db/schema";
-import { minorToNumber, PLATFORM_CURRENCY, toMinor } from "@/core/finance/money";
-import { computePayables, postLedgerEntry, refreshPayableCache } from "@/services/finance/ledger-service";
-import type { LedgerAccount, LedgerEntryType } from "@/core/finance/ledgerTypes";
+import { PLATFORM_CURRENCY, minorToNumber, toMinor } from "@/core/finance/money";
+import { computePayables } from "@/services/finance/ledger-service";
 
 export type PayableTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -20,29 +17,6 @@ function toSnapshot(snap: Awaited<ReturnType<typeof computePayables>>): WalletSn
   return { userId: snap.userId, availableBalance: minorToNumber(snap.availableMinor), lockedBalance: minorToNumber(snap.pendingMinor) };
 }
 
-// Acquiring this twice in the same transaction (e.g. shadow budget check
-// followed by a debit) is safe. Do not hold the lock during a provider call.
-export async function lockPayableAccount(tx: PayableTransaction, userId: string): Promise<void> {
-  await tx.insert(wallets).values({ id: `wal_${userId}`, userId, currency: PLATFORM_CURRENCY }).onConflictDoNothing();
-  if (!(await lockExistingPayableAccount(tx, userId))) throw new Error("PAYABLE_LOCK_UNAVAILABLE");
-}
-
-async function lockExistingPayableAccount(tx: PayableTransaction, userId: string): Promise<boolean> {
-  const [row] = await tx.select({ id: wallets.id }).from(wallets).where(eq(wallets.userId, userId)).for("update").limit(1);
-  return !!row;
-}
-
-function withPayableWrite<T>(userId: string, tx: PayableTransaction | undefined, write: (tx: PayableTransaction) => Promise<T>): Promise<T> {
-  const run = async (conn: PayableTransaction) => {
-    await lockPayableAccount(conn, userId);
-    return write(conn);
-  };
-  return tx ? run(tx) : db.transaction(run);
-}
-
-const settled = "specialist_payable_settled";
-const pending = "specialist_payable_pending";
-
 export type CapturedPayable = Readonly<{
   userId: string;
   paymentId: string;
@@ -51,102 +25,117 @@ export type CapturedPayable = Readonly<{
   amountMinor: bigint;
 }>;
 
-type Line = { account: LedgerAccount; direction: "debit" | "credit"; entryType: LedgerEntryType; refundId?: string };
-type Group = { transactionId: string; requestId?: string; paymentId?: string };
-async function apply(tx: PayableTransaction, userId: string, amountMinor: bigint, lines: readonly Line[],
-  group: Group = { transactionId: crypto.randomUUID() }): Promise<WalletSnapshot> {
-  for (const line of lines) {
-    await postLedgerEntry(tx, { ...line, ...group, actorId: userId, amountMinor, currency: PLATFORM_CURRENCY });
-  }
-  return toSnapshot(await refreshPayableCache(tx, userId));
+/** Read-only integrity classification for legacy reconciliation tooling. */
+export async function inspectCaptureLedger(tx: PayableTransaction, capture: CapturedPayable) {
+  const amount = validatedCapture(capture);
+  const { rows } = await tx.execute(sql`
+    SELECT transaction_id AS "transactionId",request_id AS "requestId",payment_id AS "paymentId",
+      refund_id AS "refundId",settlement_id AS "settlementId",actor_id AS "actorId",entry_type AS "entryType",
+      amount_minor AS "amountMinor",amount,currency,direction,account,status
+    FROM public.ledger_entries
+    WHERE account IN ('specialist_payable_pending','specialist_payable_settled')
+      AND (payment_id=${capture.paymentId} OR transaction_id=${capture.captureTransactionId}::uuid)
+    ORDER BY id LIMIT 2`);
+  if (rows.length === 0) return "capture_line_missing" as const;
+  if (rows.length !== 1) return "capture_lines_conflict" as const;
+  const [line] = rows as Array<Record<string, unknown>>;
+  if (line.account !== "specialist_payable_pending" || line.direction !== "credit" ||
+      line.entryType !== "specialist_payable" || line.status !== "posted" || line.currency !== PLATFORM_CURRENCY ||
+      line.actorId !== capture.userId || line.paymentId !== capture.paymentId || line.requestId !== capture.requestId ||
+      line.transactionId !== capture.captureTransactionId || line.refundId !== null || line.settlementId !== null ||
+      BigInt(String(line.amountMinor)) !== amount || Number(line.amount) !== Number(amount)) return "capture_line_mismatch" as const;
+  return "capture_line_verified" as const;
 }
 
-function validatedAmount(capture: CapturedPayable): bigint {
+function validatedCapture(capture: CapturedPayable): bigint {
   if (!capture.paymentId || !capture.requestId || !capture.userId || !capture.captureTransactionId) {
     throw new Error("PAYABLE_CAPTURE_BINDING_INVALID");
   }
   return toMinor(capture.amountMinor.toString());
 }
 
-function readCaptureLines(tx: PayableTransaction, capture: CapturedPayable) {
-  // Include rows with a conflicting subject or request so they cannot be
-  // ignored to obtain an apparently valid amount. At most one initial line
-  // is valid, so duplicates and any terminal posting can fail early.
-  return tx.select().from(ledgerEntries).where(and(
-    inArray(ledgerEntries.account, [pending, settled]),
-    or(eq(ledgerEntries.paymentId, capture.paymentId), eq(ledgerEntries.transactionId, capture.captureTransactionId)),
-  )).limit(2);
+async function callBoolean(tx: PayableTransaction, query: ReturnType<typeof sql>) {
+  const { rows: [row] } = await tx.execute(query);
+  return row?.ok === true;
 }
 
-/** Read the same capture-specific gate used by the writer. This alone does
- * not authorize an outcome; the operational path also locks and checks funds. */
-export async function inspectCaptureLedger(tx: PayableTransaction, capture: CapturedPayable) {
-  const n = validatedAmount(capture);
-  const lines = await readCaptureLines(tx, capture);
-  if (lines.length === 0) return "capture_line_missing" as const;
-  if (lines.length !== 1) return "capture_lines_conflict" as const;
-  const [line] = lines;
-  if (line.account !== pending || line.direction !== "credit" ||
-      line.entryType !== "specialist_payable" || line.status !== "posted" || line.currency !== PLATFORM_CURRENCY ||
-      line.actorId !== capture.userId || line.paymentId !== capture.paymentId || line.requestId !== capture.requestId ||
-      line.transactionId !== capture.captureTransactionId || line.refundId !== null || line.settlementId !== null ||
-      BigInt(line.amountMinor) !== n || line.amount !== `${n}.00`) return "capture_line_mismatch" as const;
-  return "capture_line_verified" as const;
+// Acquire this before any balance decision and keep it until the surrounding
+// financial transaction commits. SQL inserts/locks the cache row under a
+// tightly scoped SECURITY DEFINER function; callers cannot edit its balances.
+export async function lockPayableAccount(tx: PayableTransaction, userId: string): Promise<void> {
+  const locked = await callBoolean(tx, sql`SELECT public.karixo_lock_payable_account(${userId},true) AS ok`);
+  if (!locked) throw new Error("PAYABLE_LOCK_UNAVAILABLE");
+}
+
+async function lockExistingPayableAccount(tx: PayableTransaction, userId: string): Promise<boolean> {
+  return callBoolean(tx, sql`SELECT public.karixo_lock_payable_account(${userId},false) AS ok`);
 }
 
 export class WalletService {
-  /** Reverse a previously reserved payout. Not a bank deposit. */
-  async credit(userId: string, amount: number, tx?: PayableTransaction): Promise<WalletSnapshot> {
-    const n = toMinor(amount);
-    return withPayableWrite(userId, tx, async (conn) => {
-      await computePayables(conn, userId);
-      return apply(conn, userId, n, [{ account: settled, direction: "credit", entryType: "payout_reversed" }]);
-    });
-  }
-
-  async debit(userId: string, amount: number, tx?: PayableTransaction): Promise<WalletSnapshot | null> {
-    const n = toMinor(amount);
-    return withPayableWrite(userId, tx, async (conn) => {
-      if ((await computePayables(conn, userId)).availableMinor < n) return null;
-      return apply(conn, userId, n, [{ account: settled, direction: "debit", entryType: "payout_requested" }]);
-    });
-  }
-
-  /** Initial specialist payable, in the same transaction as verified capture. */
+  /** Capture entries and the initial pending payable are posted atomically. */
   async recordCapture(capture: CapturedPayable, tx: PayableTransaction): Promise<WalletSnapshot> {
-    const n = validatedAmount(capture);
-    return withPayableWrite(capture.userId, tx, async (conn) => {
-      if ((await readCaptureLines(conn, capture)).length !== 0) throw new Error("PAYABLE_CAPTURE_ALREADY_RECORDED");
-      await computePayables(conn, capture.userId);
-      return apply(conn, capture.userId, n, [{ account: pending, direction: "credit", entryType: "specialist_payable" }], {
-        transactionId: capture.captureTransactionId, paymentId: capture.paymentId, requestId: capture.requestId,
-      });
-    });
+    validatedCapture(capture);
+    await tx.execute(sql`SELECT public.karixo_ledger_capture_payment(${capture.paymentId}::text,
+      ${capture.captureTransactionId}::uuid)`);
+    return toSnapshot(await computePayables(tx, capture.userId));
   }
 
-  /** Claim-time check; does not reserve funds outside the caller's transaction. */
+  /** Claim-time check; callers must also hold the account lock before state mutation. */
   async hasCapturedPayable(capture: CapturedPayable, tx: PayableTransaction): Promise<boolean> {
+    const amount = validatedCapture(capture);
     return await lockExistingPayableAccount(tx, capture.userId) &&
-      await inspectCaptureLedger(tx, capture) === "capture_line_verified" &&
-      (await computePayables(tx, capture.userId)).pendingMinor >= capture.amountMinor;
+      await this.inspectCaptureLedger(tx, capture) &&
+      (await computePayables(tx, capture.userId)).pendingMinor >= amount;
   }
 
-  async release(capture: CapturedPayable, tx: PayableTransaction): Promise<WalletSnapshot | null> {
-    return this.consume(capture, tx, [
-      { account: pending, direction: "debit", entryType: "settlement_completed" },
-      { account: settled, direction: "credit", entryType: "settlement_completed" },
-    ]);
+  async inspectCaptureLedger(tx: PayableTransaction, capture: CapturedPayable): Promise<boolean> {
+    const amount = validatedCapture(capture);
+    const { rows: [row] } = await tx.execute(sql`
+      SELECT count(*)::int AS n FROM public.ledger_entries
+      WHERE account='specialist_payable_pending' AND entry_type='specialist_payable' AND direction='credit'
+        AND status='posted' AND currency=${PLATFORM_CURRENCY} AND actor_id=${capture.userId}
+        AND payment_id=${capture.paymentId} AND request_id=${capture.requestId}
+        AND transaction_id=${capture.captureTransactionId}::uuid AND refund_id IS NULL AND settlement_id IS NULL
+        AND amount_minor=${Number(amount)} AND amount=${Number(amount)}
+    `);
+    return row?.n === 1;
   }
 
+  async hasAvailableBalance(userId: string, amount: number, tx: PayableTransaction): Promise<boolean> {
+    const amountMinor = toMinor(amount);
+    return (await computePayables(tx, userId)).availableMinor >= amountMinor;
+  }
+
+  /** Escrow release: a database operation binds both ledger legs to settled escrow evidence. */
+  async release(capture: CapturedPayable, escrowId: string, settlementTransactionId: string,
+    tx: PayableTransaction): Promise<WalletSnapshot | null> {
+    validatedCapture(capture);
+    if (!(await this.inspectCaptureLedger(tx, capture))) return null;
+    if (!await callBoolean(tx, sql`SELECT public.karixo_ledger_release_escrow(${escrowId}::uuid,
+      ${settlementTransactionId}::uuid) AS ok`)) return null;
+    return toSnapshot(await computePayables(tx, capture.userId));
+  }
+
+  /** Refund consumption and fee reversal are one source-checked database operation. */
   async refund(capture: CapturedPayable, refundId: string, tx: PayableTransaction): Promise<WalletSnapshot | null> {
-    return this.consume(capture, tx, [{ account: pending, direction: "debit", entryType: "refund_completed", refundId }]);
+    const amount = validatedCapture(capture);
+    if (!(await this.inspectCaptureLedger(tx, capture))) return null;
+    if (!await callBoolean(tx, sql`SELECT public.karixo_ledger_complete_refund(${refundId}::uuid,
+      ${capture.userId}::text,${capture.paymentId}::text,${capture.captureTransactionId}::uuid,
+      ${Number(amount)}::integer) AS ok`)) return null;
+    return toSnapshot(await computePayables(tx, capture.userId));
   }
 
-  private async consume(capture: CapturedPayable, tx: PayableTransaction, lines: readonly Line[]) {
-    if (!(await this.hasCapturedPayable(capture, tx))) return null;
-    return apply(tx, capture.userId, capture.amountMinor, lines, {
-      transactionId: crypto.randomUUID(), paymentId: capture.paymentId, requestId: capture.requestId,
-    });
+  /** Reserve a payout only after its pending settlement + transaction exist in this transaction. */
+  async reserveWithdrawal(settlementId: string, userId: string, tx: PayableTransaction): Promise<WalletSnapshot | null> {
+    if (!await callBoolean(tx, sql`SELECT public.karixo_ledger_reserve_withdrawal(${settlementId}::uuid) AS ok`)) return null;
+    return toSnapshot(await computePayables(tx, userId));
+  }
+
+  /** Rejected manual payout: append a compensating credit, never edit history. */
+  async reverseWithdrawal(settlementId: string, userId: string, tx: PayableTransaction): Promise<WalletSnapshot> {
+    await tx.execute(sql`SELECT public.karixo_ledger_reverse_withdrawal(${settlementId}::uuid)`);
+    return toSnapshot(await computePayables(tx, userId));
   }
 
   async getBalance(userId: string): Promise<WalletSnapshot> {

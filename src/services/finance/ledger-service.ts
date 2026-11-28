@@ -3,19 +3,16 @@
 // Wallet cache rows are refreshed from SUM(ledger), never via balance +=.
 
 import { createHmac, randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { ledgerEntries, wallets } from "@/db/schema";
-import type { LedgerPost } from "@/core/finance/ledgerTypes";
+import { ledgerEntries } from "@/db/schema";
 import {
   PLATFORM_CURRENCY,
-  toDecimalString,
   toMinorAllowZero,
   type CurrencyCode,
 } from "@/core/finance/money";
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-type Conn = typeof db | Tx;
+type Conn = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export interface PayableSnapshot {
   userId: string;
@@ -29,38 +26,6 @@ export class PayableLedgerIntegrityError extends Error {
     super(code);
     this.name = "PayableLedgerIntegrityError";
   }
-}
-
-function newGroupId(): string {
-  return crypto.randomUUID();
-}
-
-export async function postLedgerEntry(conn: Conn, post: LedgerPost): Promise<string> {
-  const amountMinor = post.amountMinor;
-  if (amountMinor <= 0n) throw new Error("INVALID_AMOUNT");
-  const [row] = await conn
-    .insert(ledgerEntries)
-    .values({
-      transactionId: post.transactionId ?? newGroupId(),
-      contractId: post.contractId ?? null,
-      requestId: post.requestId ?? null,
-      paymentId: post.paymentId ?? null,
-      refundId: post.refundId ?? null,
-      settlementId: post.settlementId ?? null,
-      actorId: post.actorId,
-      entryType: post.entryType,
-      amount: toDecimalString(amountMinor),
-      amountMinor: Number(amountMinor),
-      currency: post.currency,
-      direction: post.direction,
-      account: post.account,
-      reference: post.reference ?? null,
-      providerReference: post.providerReference ?? null,
-      status: post.status ?? "posted",
-      metadata: post.metadata ?? {},
-    })
-    .returning({ id: ledgerEntries.id });
-  return row.id;
 }
 
 export async function computePayables(conn: Conn, userId: string): Promise<PayableSnapshot> {
@@ -85,19 +50,6 @@ export async function computePayables(conn: Conn, userId: string): Promise<Payab
   const pendingMinor = BigInt(row.pending);
   if (availableMinor < 0n || pendingMinor < 0n) throw new PayableLedgerIntegrityError("PAYABLE_LEDGER_NEGATIVE");
   return { userId, availableMinor, pendingMinor, currency: PLATFORM_CURRENCY };
-}
-
-/** Called under the shared wallet row lock; write the cache once per operation. */
-export async function refreshPayableCache(tx: Tx, userId: string): Promise<PayableSnapshot> {
-  const snap = await computePayables(tx, userId);
-  const [updated] = await tx.update(wallets).set({
-    availableBalance: toDecimalString(snap.availableMinor),
-    lockedBalance: toDecimalString(snap.pendingMinor),
-    currency: PLATFORM_CURRENCY,
-    updatedAt: new Date(),
-  }).where(eq(wallets.userId, userId)).returning({ id: wallets.id });
-  if (!updated) throw new Error("PAYABLE_CACHE_MISSING");
-  return snap;
 }
 
 export async function writeFinancialAudit(input: {

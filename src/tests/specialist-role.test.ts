@@ -20,9 +20,6 @@ import {
 } from "@/core/utils/bankCard";
 import { computeTrustScore } from "@/app/api/_lib/specialist";
 import { transitionEscrow } from "@/core/workflows/escrowStateMachine";
-import { db } from "@/db";
-import { users } from "@/db/schema";
-import { eq } from "drizzle-orm";
 
 interface TestCase {
   name: string;
@@ -105,24 +102,14 @@ const tests: TestCase[] = [
     },
   },
   {
-    name: "Wallet debit guard rejects overspend",
+    name: "Wallet service refuses arbitrary balance writes",
     test: async () => {
-      // Use a scratch user so the test never touches demo balances.
-      const id = `usr_test_${Date.now()}`;
-      await db
-        .insert(users)
-        .values({
-          id,
-          phone: `0912${String(Date.now()).slice(-8)}`,
-          firstName: "تست",
-          role: "specialist",
-        })
-        .onConflictDoNothing();
-      await walletService.credit(id, 100000);
-      const ok = await walletService.debit(id, 100000);
-      const over = await walletService.debit(id, 1);
-      await db.delete(users).where(eq(users.id, id));
-      return ok !== null && over === null;
+      try {
+        walletService.setBalance("synthetic-user", 100_000);
+        return false;
+      } catch (error) {
+        return error instanceof Error && error.message === "MANUAL_BALANCE_EDIT_FORBIDDEN";
+      }
     },
   },
 ];

@@ -435,6 +435,13 @@
       "when": 1795796941919,
       "tag": "0071_withdrawal_settlement_runtime_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1795796941920,
+      "tag": "0072_wallet_ledger_runtime_security",
+      "breakpoints": true
     }
   ]
 }

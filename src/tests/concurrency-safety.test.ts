@@ -198,13 +198,15 @@ async function main() {
     "src/app/api/specialists/me/withdrawals/route.ts",
   ];
   const payableService = read("src/services/wallet/wallet-service.ts");
-  const walletLockImplemented = /lockPayableAccount[\s\S]*?lockExistingPayableAccount\(tx, userId\)/.test(payableService) &&
-    /function lockExistingPayableAccount[\s\S]*?\.from\(wallets\)[\s\S]*?\.for\("update"\)/.test(payableService);
+  const ledgerSecurityMigration = read("drizzle/0072_wallet_ledger_runtime_security.sql");
+  const walletLockImplemented = payableService.includes("karixo_lock_payable_account") &&
+    ledgerSecurityMigration.includes("FROM public.wallets WHERE user_id=p_user_id FOR UPDATE");
   const unlocked = moneyRoutes.filter((f) => {
     const src = read(f);
     const usesSharedLock = f === "src/app/api/specialists/me/withdrawals/route.ts" && walletLockImplemented &&
       /await lockPayableAccount\(tx, ctx\.user\.id\)/.test(src);
-    return !(/db\.transaction\(/.test(src) && (/\.for\("update"\)/.test(src) || usesSharedLock));
+    const usesAtomicTransaction = /db\.transaction\(|withRlsUserTransaction\(/.test(src);
+    return !(usesAtomicTransaction && (/\.for\("update"\)/.test(src) || usesSharedLock));
   });
   check(
     "every money-moving path runs in a transaction with SELECT ... FOR UPDATE",
