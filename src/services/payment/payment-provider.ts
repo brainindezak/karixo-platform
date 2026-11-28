@@ -95,9 +95,11 @@ export interface PaymentProvider {
   verifyPayment(input: VerifyPaymentInput): Promise<VerifyPaymentResult>;
   refundPayment(input: RefundPaymentInput): Promise<RefundPaymentResult>;
   /**
-   * Parses a gateway callback/webhook payload into a normalized shape.
-   * Real providers implement signature verification inside this method —
-   * an invalid signature returns errorCode "signature_invalid".
+   * Parses an untrusted gateway return/webhook into a normalized signal.
+   * Parsing is not proof of authenticity: callers must bind the reference to
+   * a persisted attempt and perform provider-side verification before capture.
+   * Implementations with a documented signature scheme should reject invalid
+   * signatures using errorCode "signature_invalid".
    */
   parseCallback?(payload: GatewayCallbackPayload): Promise<CallbackParsedResult>;
 }

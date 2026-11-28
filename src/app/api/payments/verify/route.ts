@@ -19,12 +19,14 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const paymentId = String(body.transactionId ?? body.paymentId ?? "");
-    const gatewayRef = String(body.gatewayRef ?? `GW_${Date.now()}`);
+    const paymentId = typeof body.transactionId === "string"
+      ? body.transactionId.trim()
+      : typeof body.paymentId === "string" ? body.paymentId.trim() : "";
+    const gatewayRef = typeof body.gatewayRef === "string" ? body.gatewayRef.trim() : "";
 
-    if (!paymentId) {
+    if (!paymentId || !gatewayRef || gatewayRef.length > 255 || /[|\p{Cc}]/u.test(gatewayRef)) {
       return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "شناسه تراکنش الزامی است" },
+        { error: "VALIDATION_ERROR", message: "شناسه تراکنش و ارجاع معتبر درگاه الزامی هستند" },
         { status: 400 }
       );
     }

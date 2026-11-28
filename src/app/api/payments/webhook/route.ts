@@ -12,9 +12,11 @@ import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { extractIp } from "@/core/utils/userAgent";
 
 /**
- * Provider webhook. Authenticity is delegated to PaymentProvider.parseCallback
- * (signature_invalid on failure). Duplicate deliveries are harmless because
- * confirmPaymentForRequest is idempotent on gateway_ref / paid status.
+ * Provider webhook. The optional shared-secret header authenticates this
+ * endpoint's configured sender; provider payload parsing itself is only an
+ * untrusted signal. A persisted gateway reference and server-to-server
+ * verification are still required before capture. Duplicate deliveries are
+ * harmless because confirmPaymentForRequest is idempotent on gateway_ref / paid status.
  *
  * SECURITY HARDENING (production fail-closed):
  *   In production, PAYMENT_WEBHOOK_SECRET is REQUIRED. If it is not configured,

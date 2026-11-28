@@ -71,6 +71,15 @@ const tests: Array<{ name: string; test: () => Promise<boolean> | boolean }> = [
     },
   },
   {
+    name: "Verification requires an explicit bounded gateway reference instead of inventing a fallback",
+    test: () => {
+      const route = source("src/app/api/payments/verify/route.ts");
+      return route.includes('typeof body.gatewayRef === "string" ? body.gatewayRef.trim() : ""') &&
+        route.includes("!paymentId || !gatewayRef || gatewayRef.length > 255") &&
+        !route.includes("GW_${Date.now()}");
+    },
+  },
+  {
     name: "Gateway return is only a trigger; server-side confirmation remains mandatory",
     test: () => {
       const route = source("src/app/api/payments/callback/route.ts");

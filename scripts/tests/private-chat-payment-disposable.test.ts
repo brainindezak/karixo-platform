@@ -38,6 +38,7 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
   const { resolveOwnedPrivateDocumentUrl } = await import("../../src/app/api/_lib/files");
   const { confirmPaymentForRequest } = await import("../../src/app/api/_lib/payments");
   const { GET: paymentCallback } = await import("../../src/app/api/payments/callback/route");
+  const { POST: paymentVerify } = await import("../../src/app/api/payments/verify/route");
   const { paymentGatewayService } = await import("../../src/services/payment/payment-service");
   const { MockPaymentProvider } = await import("../../src/services/payment/payment-provider");
 
@@ -233,6 +234,10 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     // receipt ownership, notification consistency and same-timestamp pages.
     const requestBody = (path: string, user: string, body: object, method = "POST") =>
       req(path, user, { method, body: JSON.stringify(body) });
+    const invalidPaymentVerification = await paymentVerify(requestBody("/api/payments/verify", "client", {
+      paymentId: "unrelated-test-payment",
+    }));
+    assert.equal(invalidPaymentVerification.status, 400, "verification without a provider-issued reference is rejected before lookup");
     const history = (user: string, suffix = "") => chatGet(req(`/api/chat/messages?conversationId=thread${suffix}`, user));
     const read = (user: string, messageIds: string[]) => chatRead(requestBody("/api/chat/messages", user, { conversationId: "thread", messageIds }, "PATCH"));
     assert.equal((await history("support")).status, 404);
