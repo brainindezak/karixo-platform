@@ -2,9 +2,10 @@
 // Append-only financial events. Callers never UPDATE or DELETE a posted row.
 // Wallet cache rows are refreshed from SUM(ledger), never via balance +=.
 
+import { createHmac, randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { ledgerEntries, wallets, financialAuditLogs } from "@/db/schema";
+import { ledgerEntries, wallets } from "@/db/schema";
 import type { LedgerPost } from "@/core/finance/ledgerTypes";
 import {
   PLATFORM_CURRENCY,
@@ -100,7 +101,7 @@ export async function refreshPayableCache(tx: Tx, userId: string): Promise<Payab
 }
 
 export async function writeFinancialAudit(input: {
-  actorId?: string | null;
+  actorId: string;
   actorRole?: string | null;
   action: string;
   entityType: string;
@@ -113,21 +114,33 @@ export async function writeFinancialAudit(input: {
   metadata?: Record<string, unknown>;
 }): Promise<void> {
   try {
-    await db.insert(financialAuditLogs).values({
-      actorId: input.actorId ?? null,
-      actorRole: input.actorRole ?? null,
-      action: input.action,
-      entityType: input.entityType,
-      entityId: input.entityId ?? null,
-      beforeState: input.beforeState ?? null,
-      afterState: input.afterState ?? null,
-      amountMinor: input.amountMinor != null ? Number(input.amountMinor) : null,
-      currency: input.currency ?? PLATFORM_CURRENCY,
-      reason: input.reason ?? null,
-      metadata: input.metadata ?? {},
+    const keyHex = process.env.DATABASE_RLS_CONTEXT_SECRET;
+    if (!keyHex || !/^[a-fA-F0-9]{64}$/.test(keyHex) || !input.actorId) return;
+    const amountMinor = input.amountMinor == null ? null : Number(input.amountMinor);
+    if (amountMinor !== null && !Number.isSafeInteger(amountMinor)) return;
+    const id = randomUUID();
+    const nonce = randomUUID();
+    const beforeState = input.beforeState == null ? null : JSON.stringify(input.beforeState);
+    const afterState = input.afterState == null ? null : JSON.stringify(input.afterState);
+    const metadata = JSON.stringify(input.metadata ?? {});
+    await db.transaction(async (tx) => {
+      const proofResult = await tx.execute(sql`SELECT txid_current()::text AS xid,
+        jsonb_build_array('karixo.financial.audit.v1'::text,txid_current()::text,${nonce}::text,${id}::text,
+          ${input.actorId}::text,${input.actorRole ?? null}::text,${input.action}::text,${input.entityType}::text,
+          ${input.entityId ?? null}::text,${beforeState}::jsonb,${afterState}::jsonb,${amountMinor}::integer,
+          ${input.currency ?? PLATFORM_CURRENCY}::text,${input.reason ?? null}::text,${metadata}::jsonb)::text AS payload`);
+      const proof = proofResult.rows[0] as { xid?: string; payload?: string } | undefined;
+      if (!proof?.xid || !proof.payload) throw new Error("financial_audit_proof_unavailable");
+      const signature = createHmac("sha256", Buffer.from(keyHex, "hex")).update(proof.payload, "utf8").digest("hex");
+      await tx.execute(sql`SELECT public.karixo_rls_append_financial_audit(
+        ${id}::uuid,${input.actorId}::text,${input.actorRole ?? null}::text,${input.action}::text,
+        ${input.entityType}::text,${input.entityId ?? null}::text,${beforeState}::jsonb,${afterState}::jsonb,
+        ${amountMinor}::integer,${input.currency ?? PLATFORM_CURRENCY}::text,${input.reason ?? null}::text,
+        ${metadata}::jsonb,${nonce}::uuid,${proof.xid}::bigint,${signature}::text)`);
     });
   } catch {
-    // Audit must never break the originating operation.
+    // Audit failure remains non-fatal for the originating operation, but no
+    // unsigned/direct table write is attempted as a fallback.
   }
 }
 

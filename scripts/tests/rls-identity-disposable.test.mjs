@@ -118,6 +118,15 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       has_function_privilege('karixo_backend_api','public.karixo_rls_create_notification(uuid,text,public.notification_type,text,text,text,jsonb,text,uuid,bigint,text)','EXECUTE') AS can_create`);
     assert.deepEqual(backendNotificationAcl, { can_read: true, can_insert: false, can_delete: false,
       can_edit_title: false, can_create: true });
+    const { rows: [auditAcl] } = await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.financial_audit_logs','SELECT') AS runtime_read,
+      has_table_privilege('karixo_runtime','public.financial_audit_logs','INSERT') AS runtime_insert,
+      has_table_privilege('karixo_runtime','public.financial_audit_logs','UPDATE') AS runtime_update,
+      has_table_privilege('karixo_runtime','public.financial_audit_logs','DELETE') AS runtime_delete,
+      has_function_privilege('karixo_runtime','public.karixo_rls_append_financial_audit(uuid,text,text,text,text,text,jsonb,jsonb,integer,text,text,jsonb,uuid,bigint,text)','EXECUTE') AS runtime_append,
+      has_function_privilege('karixo_backend_api','public.karixo_rls_append_financial_audit(uuid,text,text,text,text,text,jsonb,jsonb,integer,text,text,jsonb,uuid,bigint,text)','EXECUTE') AS backend_append`);
+    assert.deepEqual(auditAcl, { runtime_read: false, runtime_insert: false, runtime_update: false,
+      runtime_delete: false, runtime_append: true, backend_append: true });
 
     // Exercise the RLS boundary against the application's real chat tables.
     await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
@@ -225,6 +234,42 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const staffUpdate = await withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-support' }, tx =>
       tx.execute(sql`UPDATE public.staff_notifications SET is_read=true WHERE id=${supportNoticeId}::uuid`));
     assert.equal(staffUpdate.rowCount, 1, 'staff can acknowledge its own role channel');
+
+    const { writeFinancialAudit } = await import('../../src/services/finance/ledger-service.ts');
+    const auditEntityId = crypto.randomUUID();
+    await Promise.all(Array.from({ length: 4 }, (_, i) => writeFinancialAudit({
+      actorId: 'rls-chat-a', actorRole: 'client', action: 'fixture_audit_append',
+      entityType: 'fixture', entityId: auditEntityId, metadata: { attempt: i },
+    })));
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM public.financial_audit_logs
+      WHERE entity_type='fixture' AND entity_id=$1 AND action='fixture_audit_append'`, [auditEntityId])).rows[0].n, 4,
+      'signed concurrent audit appends persist independently');
+    await assert.rejects(pool.query(`INSERT INTO public.financial_audit_logs(actor_id,action,entity_type)
+      VALUES ('rls-chat-a','forged','fixture')`), error => error.code === '42501',
+      'runtime cannot forge audit rows with direct INSERT');
+    await assert.rejects(pool.query('SELECT * FROM public.financial_audit_logs WHERE entity_id=$1', [auditEntityId]),
+      error => error.code === '42501', 'runtime has no audit-table read capability');
+    await assert.rejects(pool.query('UPDATE public.financial_audit_logs SET action=\'rewritten\' WHERE entity_id=$1', [auditEntityId]),
+      error => error.code === '42501', 'audit rows cannot be amended');
+    await assert.rejects(pool.query('DELETE FROM public.financial_audit_logs WHERE entity_id=$1', [auditEntityId]),
+      error => error.code === '42501', 'audit rows cannot be deleted');
+    await writeFinancialAudit({ actorId: 'rls-chat-a', actorRole: 'super_admin', action: 'role_spoof',
+      entityType: 'fixture', entityId: auditEntityId });
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM public.financial_audit_logs
+      WHERE entity_type='fixture' AND entity_id=$1 AND action='role_spoof'`, [auditEntityId])).rows[0].n, 0,
+      'signed appender checks the actor role against the live user row');
+
+    // The isolated identity worker retains only its pre-existing billing audit lane.
+    await admin.query('GRANT INSERT(actor_id,action,entity_type,entity_id,currency,amount_minor,metadata) ON public.financial_audit_logs TO karixo_identity_job');
+    await admin.query('BEGIN');
+    try {
+      await admin.query('SET LOCAL ROLE karixo_identity_job');
+      await admin.query(`INSERT INTO public.financial_audit_logs(actor_id,action,entity_type,entity_id)
+        VALUES ('rls-chat-a','identity_fixture','identity_billing',$1)`, [auditEntityId]);
+      await assert.rejects(admin.query(`INSERT INTO public.financial_audit_logs(actor_id,action,entity_type,entity_id)
+        VALUES ('rls-chat-a','wrong_lane','fixture',$1)`, [auditEntityId]), error => error.code === '42501');
+    } finally { await admin.query('ROLLBACK'); }
+
     const historyResponse = await readMessages(new NextRequest(`http://localhost/api/chat/messages?conversationId=${encodeURIComponent(apiConversationId)}`, {
       headers: { cookie },
     }));

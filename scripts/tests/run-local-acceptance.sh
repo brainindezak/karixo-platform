@@ -85,6 +85,7 @@ try {
   await admin.query("CREATE ROLE karixo_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT");
   await admin.query("CREATE ROLE authenticated NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
   await admin.query("CREATE ROLE karixo_backend_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
+  await admin.query("CREATE ROLE karixo_identity_job NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
   await admin.query("CREATE DATABASE karixo_security_test OWNER karixo_migrator");
 } finally { await admin.end(); }
 const db = new pg.Client({user:'karixo_qa',database:'karixo_security_test'});

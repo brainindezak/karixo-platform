@@ -13,7 +13,8 @@ DO $$ BEGIN
   IF to_regprocedure('public.karixo_rls_chat_can_read(text)') IS NULL
      OR to_regprocedure('public.karixo_rls_set_user_identity(text,bigint,uuid,bigint,text)') IS NULL
      OR to_regprocedure('public.karixo_rls_create_notification(uuid,text,public.notification_type,text,text,text,jsonb,text,uuid,bigint,text)') IS NULL
-     OR to_regprocedure('public.karixo_rls_notification_staff_scope(text,uuid)') IS NULL THEN
+     OR to_regprocedure('public.karixo_rls_notification_staff_scope(text,uuid)') IS NULL
+     OR to_regprocedure('public.karixo_rls_append_financial_audit(uuid,text,text,text,text,text,jsonb,jsonb,integer,text,text,jsonb,uuid,bigint,text)') IS NULL THEN
     RAISE EXCEPTION 'transaction-bound chat and notification RLS migrations must be applied before backend grants';
   END IF;
 END $$;
@@ -61,6 +62,8 @@ REVOKE ALL ON public.notifications, public.staff_notifications FROM karixo_backe
 GRANT SELECT ON public.notifications, public.staff_notifications TO karixo_backend_api;
 GRANT UPDATE (is_read, read_at) ON public.notifications TO karixo_backend_api;
 GRANT UPDATE (is_read) ON public.staff_notifications TO karixo_backend_api;
+REVOKE ALL ON public.financial_audit_logs FROM karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_append_financial_audit(uuid,text,text,text,text,text,jsonb,jsonb,integer,text,text,jsonb,uuid,bigint,text) TO karixo_backend_api;
 GRANT EXECUTE ON FUNCTION public.karixo_rls_notification_staff_scope(text,uuid) TO karixo_backend_api;
 GRANT EXECUTE ON FUNCTION public.karixo_rls_create_notification(uuid,text,public.notification_type,text,text,text,jsonb,text,uuid,bigint,text) TO karixo_backend_api;
 CREATE POLICY karixo_notifications_owner_select_backend ON public.notifications FOR SELECT TO karixo_backend_api

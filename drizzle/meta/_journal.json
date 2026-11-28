@@ -400,6 +400,13 @@
       "when": 1795796941914,
       "tag": "0066_notifications_runtime_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1795796941915,
+      "tag": "0067_financial_audit_runtime_rls",
+      "breakpoints": true
     }
   ]
 }
