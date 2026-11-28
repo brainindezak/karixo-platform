@@ -19,12 +19,15 @@ const signature = (subject, issued, nonce, xid) => crypto.createHmac('sha256', s
 test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated and cleared on pooled reuse', async () => {
   assert.ok(adminUrl && runtimeUrl, 'isolated local runner must supply admin/runtime DSNs');
   const admin = new pg.Client(adminUrl);
+  const ownerUrl = new URL(adminUrl);
+  ownerUrl.username = 'karixo_migrator';
+  const tableOwner = new pg.Client(ownerUrl.toString());
   const runtime = new pg.Client(runtimeUrl);
   const otherRuntime = new pg.Client(runtimeUrl);
   const pool = new pg.Pool({ connectionString: runtimeUrl, max: 2 });
   installRlsPoolHooks(pool);
   const database = drizzle(pool);
-  await Promise.all([admin.connect(), runtime.connect(), otherRuntime.connect()]);
+  await Promise.all([admin.connect(), tableOwner.connect(), runtime.connect(), otherRuntime.connect()]);
   try {
     const { rows: [local] } = await admin.query("SELECT inet_server_addr() IS NULL AS socket_only, current_setting('listen_addresses') = '' AS no_tcp");
     assert.deepEqual(local, { socket_only: true, no_tcp: true });
@@ -157,6 +160,33 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     assert.deepEqual(escrowRefundAcl, { runtime_escrow_delete:false, runtime_escrow_amount_update:false,
       runtime_escrow_status_update:true, runtime_refund_delete:false, runtime_refund_amount_update:false,
       runtime_refund_status_update:true, backend_escrow_delete:false, backend_refund_delete:false });
+    const { rows: [runtimeTrust] } = await admin.query(`SELECT r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,r.rolinherit,
+      pg_has_role(r.oid,'karixo_backend_api','MEMBER') AS may_set_backend_group,
+      pg_has_role(r.oid,'karixo_worker','MEMBER') AS may_set_worker_role,
+      pg_has_role(r.oid,'karixo_migrator','MEMBER') AS may_set_table_owner,
+      pg_has_role(r.oid,'karixo_qa','MEMBER') AS may_set_superuser,
+      EXISTS (SELECT 1 FROM pg_roles x WHERE (x.rolsuper OR x.rolbypassrls) AND pg_has_role(r.oid,x.oid,'MEMBER')) AS inherits_privileged_role,
+      EXISTS (SELECT 1 FROM pg_class c WHERE c.oid IN ('public.payments'::regclass,'public.transactions'::regclass,
+        'public.payment_attempts'::regclass,'public.escrows'::regclass,'public.refunds'::regclass) AND c.relowner=r.oid) AS owns_financial_table,
+      (SELECT owner.rolname FROM pg_class c JOIN pg_roles owner ON owner.oid=c.relowner
+        WHERE c.oid='public.escrows'::regclass) AS escrow_table_owner
+      FROM pg_roles r WHERE r.rolname='karixo_runtime'`);
+    assert.deepEqual(runtimeTrust, { rolsuper:false,rolbypassrls:false,rolcreaterole:false,rolcreatedb:false,rolinherit:false,
+      may_set_backend_group:true,may_set_worker_role:false,may_set_table_owner:false,may_set_superuser:false,inherits_privileged_role:false,
+      owns_financial_table:false,escrow_table_owner:'karixo_migrator' },
+      'Runtime has no administrative attributes, financial ownership, or membership path to the trusted owner');
+    await assert.rejects(runtime.query('SET ROLE karixo_worker'), error=>error.code==='42501',
+      'Runtime cannot SET ROLE into the intentionally cross-request, minimal worker reader');
+    await assert.rejects(runtime.query('SET ROLE karixo_migrator'), error=>error.code==='42501',
+      'Runtime cannot SET ROLE to the escrow/payment table owner');
+    await assert.rejects(runtime.query('SET ROLE karixo_qa'), error=>error.code==='42501',
+      'Runtime cannot SET ROLE to the superuser');
+    await assert.rejects(runtime.query('SET SESSION AUTHORIZATION karixo_migrator'), error=>error.code==='42501',
+      'Runtime cannot change session_user to impersonate the trusted table owner');
+    await assert.rejects(runtime.query('ALTER ROLE karixo_runtime SUPERUSER'), error=>error.code==='42501',
+      'Runtime cannot grant itself SUPERUSER');
+    await assert.rejects(runtime.query('ALTER TABLE public.payments OWNER TO karixo_runtime'), error=>error.code==='42501',
+      'Runtime cannot acquire financial table ownership');
 
     // Build two accepted-payment fixtures and prove user-, staff- and callback-lane boundaries.
     await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
@@ -178,7 +208,17 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       VALUES (${`rls-pay-${suffix}`},${`rls-pay-request-${suffix}`},${owner},100,10,90,'payment_pending',
         'TOMAN',100,${`rls-pay-key-${suffix}`},'mock',0,10,10)`));
     await reserve('rls-pay-a','a');
-    await reserve('rls-pay-b','b');
+    const reserveB = (suffix) => withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-b' }, tx => tx.execute(sql`
+      INSERT INTO public.payments(id,request_id,user_id,amount,commission_amount,settlement_amount,status,
+        currency,amount_minor,idempotency_key,provider,customer_fee_amount,specialist_fee_amount,platform_fee_amount)
+      VALUES (${`rls-pay-b-${suffix}`},'rls-pay-request-b','rls-pay-b',100,10,90,'payment_pending',
+        'TOMAN',100,${`rls-pay-key-b-${suffix}`},'mock',0,10,10) RETURNING id`));
+    const reservationRace = await Promise.allSettled([reserveB('one'),reserveB('two')]);
+    assert.equal(reservationRace.filter(result=>result.status==='fulfilled').length,1,
+      'parallel payment reservations for one request are serialized by a database unique index');
+    const rejectedReservation = reservationRace.find(result=>result.status==='rejected');
+    assert.equal(rejectedReservation.reason.cause?.code,'23505','the loser is refused by the unique open-reservation constraint');
+    const paymentBId = reservationRace.find(result=>result.status==='fulfilled').value.rows[0].id;
     await admin.query('BEGIN');
     try {
       await admin.query('SET LOCAL ROLE karixo_worker');
@@ -195,21 +235,33 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       error => (error.cause?.code ?? error.code) === '42501',
       'payment reservation cannot mismatch amount and currency');
     await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-b' }, async tx => {
-      await authorizePaymentMutation(tx,'rls-pay-b','provider_outcome','rls-pay-b');
-      await tx.execute(sql`UPDATE public.payments SET status='failed',updated_at=now() WHERE id='rls-pay-b'`);
+      await authorizePaymentMutation(tx,paymentBId,'provider_outcome','rls-pay-b');
+      await tx.execute(sql`UPDATE public.payments SET status='failed',updated_at=now() WHERE id=${paymentBId}`);
     });
     await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-b' }, async tx => {
-      await authorizePaymentMutation(tx,'rls-pay-b','capture','rls-pay-b');
-      await tx.execute(sql`UPDATE public.payments SET status='paid',paid_at=now() WHERE id='rls-pay-b'`);
+      await authorizePaymentMutation(tx,paymentBId,'capture','rls-pay-b');
+      await tx.execute(sql`UPDATE public.payments SET status='paid',paid_at=now() WHERE id=${paymentBId}`);
     }), error => (error.cause?.message ?? error.message).includes('invalid payment state transition'),
       'failed provider outcome cannot later be captured');
     const ownRows = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
-      SELECT id FROM public.payments WHERE id IN ('rls-pay-a','rls-pay-b') ORDER BY id`));
+      SELECT id FROM public.payments WHERE id = ANY(ARRAY['rls-pay-a',${paymentBId}]::text[]) ORDER BY id`));
     assert.deepEqual(ownRows.rows.map(row => row.id), ['rls-pay-a'], 'payment reads are isolated by user');
+    await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, async tx => {
+      await tx.execute(sql`SET LOCAL ROLE karixo_backend_api`);
+      const backendRows = await tx.execute(sql`SELECT id FROM public.payments WHERE id IN ('rls-pay-a',${paymentBId}) ORDER BY id`);
+      assert.deepEqual(backendRows.rows.map(row=>row.id),['rls-pay-a'],
+        'the allowed backend group role switch preserves signed ownership RLS');
+      await tx.execute(sql`SAVEPOINT row_security_off_probe`);
+      await tx.execute(sql`SET LOCAL row_security=off`);
+      await assert.rejects(tx.execute(sql`SELECT id FROM public.payments`),
+        error => error.cause?.code==='42501',
+        'row_security=off refuses a query that would otherwise bypass payment RLS');
+      await tx.execute(sql`ROLLBACK TO SAVEPOINT row_security_off_probe`);
+    });
     await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-b' }, async tx => {
       const stolen = await tx.execute(sql`UPDATE public.payments SET status='failed' WHERE id='rls-pay-a'`);
       assert.equal(stolen.rowCount, 0, 'foreign payment cannot be modified');
-      await assert.rejects(tx.execute(sql`UPDATE public.payments SET status='paid' WHERE id='rls-pay-b'`),
+      await assert.rejects(tx.execute(sql`UPDATE public.payments SET status='paid' WHERE id=${paymentBId}`),
         error => (error.cause?.code ?? error.code) === '42501',
         'owner cannot forge a successful payment transition');
     });
@@ -271,6 +323,18 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     assert.equal((await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx => tx.execute(sql`
       UPDATE public.escrows SET status='settled',released_at=now(),updated_at=now() WHERE id=${escrowId}`))).rowCount,1,
       'finance staff can settle an authorized escrow');
+    const escrowSettlement = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx => tx.execute(sql`
+      INSERT INTO public.transactions(user_id,request_id,amount,commission_amount,settlement_amount,type,method,status,settled_at)
+      VALUES ('rls-pay-s','rls-pay-request-a',90,10,90,'settlement','manual_settlement','settled',now()) RETURNING id`));
+    assert.equal(escrowSettlement.rowCount,1,'a real completed escrow can produce its matching settlement transaction');
+    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx => tx.execute(sql`
+      INSERT INTO public.transactions(user_id,request_id,amount,commission_amount,settlement_amount,type,method,status,settled_at)
+      VALUES ('rls-pay-s','rls-pay-request-a',90,10,90,'settlement','manual_settlement','settled',now())`)),
+      error => error.cause?.code==='23505', 'database uniqueness prevents duplicate escrow release transactions');
+    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx => tx.execute(sql`
+      INSERT INTO public.transactions(user_id,request_id,amount,commission_amount,settlement_amount,type,method,status,settled_at)
+      VALUES ('rls-pay-b','rls-pay-request-a',1,0,1,'settlement','manual_settlement','settled',now())`)),
+      error => error.cause?.code==='42501', 'finance staff cannot invent a settlement outside completed escrow evidence');
 
     const submitRefund = () => withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
       INSERT INTO public.refunds(request_id,payment_id,customer_id,amount,reason,description,status,currency)
@@ -320,6 +384,28 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       UPDATE public.refunds SET status='approved',updated_at=now() WHERE id=${refundId}`)),
       error => (error.cause?.message ?? error.message).includes('invalid refund state transition'),
       'refund lifecycle cannot move backwards');
+
+    // Independently prove the documented owner/superuser exception is a
+    // narrowly held break-glass boundary: both principals can bypass triggers
+    // in this isolated fixture, while the Runtime role above cannot become one.
+    const ownerIdentity = await tableOwner.query(`SELECT session_user,current_user,
+      (SELECT rolname FROM pg_roles WHERE oid=(SELECT relowner FROM pg_class WHERE oid='public.escrows'::regclass)) AS escrow_owner`);
+    assert.deepEqual(ownerIdentity.rows[0], { session_user:'karixo_migrator',current_user:'karixo_migrator',escrow_owner:'karixo_migrator' });
+    await tableOwner.query('BEGIN');
+    try {
+      assert.equal((await tableOwner.query("UPDATE public.payments SET amount=777 WHERE id='rls-pay-a' RETURNING amount")).rows[0].amount,'777.00');
+      assert.equal((await tableOwner.query('UPDATE public.transactions SET amount=777 WHERE id=$1 RETURNING amount',[paidTxn.rows[0].id])).rows[0].amount,'777.00');
+      assert.equal((await tableOwner.query('UPDATE public.escrows SET amount=777 WHERE id=$1 RETURNING amount',[escrowId])).rows[0].amount,'777.00');
+      assert.equal((await tableOwner.query('UPDATE public.refunds SET amount=777 WHERE id=$1 RETURNING amount',[refundId])).rows[0].amount,'777.00');
+    } finally { await tableOwner.query('ROLLBACK'); }
+    const { rows: [adminRole] } = await admin.query('SELECT rolsuper FROM pg_roles WHERE rolname=session_user');
+    assert.equal(adminRole.rolsuper,true,'fixture admin is the only superuser trust-boundary probe');
+    await admin.query('BEGIN');
+    try {
+      assert.equal((await admin.query("UPDATE public.payments SET amount=778 WHERE id='rls-pay-a' RETURNING amount")).rows[0].amount,'778.00');
+      assert.equal((await admin.query('UPDATE public.escrows SET amount=778 WHERE id=$1 RETURNING amount',[escrowId])).rows[0].amount,'778.00');
+      assert.equal((await admin.query('UPDATE public.refunds SET amount=778 WHERE id=$1 RETURNING amount',[refundId])).rows[0].amount,'778.00');
+    } finally { await admin.query('ROLLBACK'); }
 
     await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, async tx => {
       assert.equal((await tx.execute(sql`UPDATE public.transactions SET status='refunded' WHERE payment_id='rls-pay-a'`)).rowCount,0,
@@ -793,6 +879,6 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
   } finally {
     await runtime.query('DROP TABLE IF EXISTS public.rls_identity_fixture').catch(() => {});
     await admin.query('DELETE FROM karixo_private.rls_signing_key WHERE singleton=true').catch(() => {});
-    await Promise.all([admin.end(), runtime.end(), otherRuntime.end(), pool.end()]);
+    await Promise.all([admin.end(), tableOwner.end(), runtime.end(), otherRuntime.end(), pool.end()]);
   }
 });

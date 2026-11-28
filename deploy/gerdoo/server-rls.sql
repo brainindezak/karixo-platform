@@ -10,6 +10,32 @@ DO $$ BEGIN
   IF EXISTS (SELECT FROM pg_roles WHERE rolname IN ('anon','authenticated') AND pg_has_role(oid,'karixo_backend_api','MEMBER')) THEN
     RAISE EXCEPTION 'browser role may not inherit backend group';
   END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname='karixo_runtime'
+      AND (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb)) THEN
+    RAISE EXCEPTION 'Runtime must not have administrative or RLS-bypass attributes';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname='karixo_runtime'
+      AND EXISTS (SELECT 1 FROM pg_roles privileged WHERE (privileged.rolsuper OR privileged.rolbypassrls)
+        AND pg_has_role(r.oid,privileged.oid,'MEMBER'))) THEN
+    RAISE EXCEPTION 'Runtime may not inherit or SET ROLE into a privileged role';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles r JOIN pg_roles worker ON worker.rolname='karixo_worker'
+      WHERE r.rolname='karixo_runtime' AND pg_has_role(r.oid,worker.oid,'MEMBER')) THEN
+    RAISE EXCEPTION 'Runtime may not SET ROLE into the cross-request worker capability';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      JOIN pg_roles owner_role ON owner_role.oid=c.relowner
+      WHERE n.nspname='public' AND c.relname IN ('payments','transactions','payment_attempts','escrows','refunds')
+        AND owner_role.rolname IN ('karixo_runtime','karixo_backend_api')) THEN
+    RAISE EXCEPTION 'Runtime/backend group may not own protected financial tables';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles r JOIN pg_roles owner_role ON pg_has_role(r.oid,owner_role.oid,'MEMBER')
+      WHERE r.rolname IN ('karixo_runtime','karixo_backend_api') AND EXISTS (
+        SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relname IN ('payments','transactions','payment_attempts','escrows','refunds')
+          AND c.relowner=owner_role.oid)) THEN
+    RAISE EXCEPTION 'Runtime/backend group may not SET ROLE into protected financial table owners';
+  END IF;
   IF to_regprocedure('public.karixo_rls_chat_can_read(text)') IS NULL
      OR to_regprocedure('public.karixo_rls_set_user_identity(text,bigint,uuid,bigint,text)') IS NULL
      OR to_regprocedure('public.karixo_rls_create_notification(uuid,text,public.notification_type,text,text,text,jsonb,text,uuid,bigint,text)') IS NULL
@@ -20,7 +46,10 @@ DO $$ BEGIN
      OR to_regprocedure('public.karixo_rls_payment_by_gateway_ref(text)') IS NULL
      OR to_regprocedure('public.karixo_rls_can_create_escrow(text,text,text)') IS NULL
      OR to_regprocedure('public.karixo_rls_guard_escrow_write()') IS NULL
-     OR to_regprocedure('public.karixo_rls_guard_refund_write()') IS NULL THEN
+     OR to_regprocedure('public.karixo_rls_guard_refund_write()') IS NULL
+     OR to_regprocedure('public.karixo_rls_guard_transaction_insert()') IS NULL
+     OR to_regclass('public.idx_transactions_escrow_release_unique') IS NULL
+     OR to_regclass('public.idx_payments_one_open_per_request') IS NULL THEN
     RAISE EXCEPTION 'transaction-bound chat, notification and finance RLS migrations must be applied before backend grants';
   END IF;
 END $$;
@@ -135,10 +164,20 @@ CREATE POLICY karixo_transactions_insert_backend ON public.transactions FOR INSE
       AND p.request_id=transactions.request_id AND p.status IN ('paid','held_in_escrow')
       AND p.gateway_ref=transactions.gateway_ref AND p.amount=transactions.amount
       AND p.commission_amount=transactions.commission_amount AND p.settlement_amount=transactions.settlement_amount))
-    OR (type='settlement' AND public.karixo_rls_finance_staff())
-    OR (user_id=public.karixo_rls_user_id() AND type='settlement' AND status='created'
-      AND method='manual_settlement' AND amount>0 AND amount=settlement_amount AND commission_amount=0
-      AND EXISTS (SELECT 1 FROM public.specialist_profiles sp WHERE sp.user_id=transactions.user_id)));
+    OR (type='settlement' AND method='manual_settlement' AND request_id IS NOT NULL
+      AND public.karixo_rls_finance_staff() AND status='settled'
+      AND EXISTS (SELECT 1 FROM public.escrows e JOIN public.specialist_profiles sp ON sp.id=e.specialist_id
+        WHERE e.request_id=transactions.request_id AND e.status='settled' AND e.released_at IS NOT NULL
+          AND sp.user_id=transactions.user_id AND transactions.amount=e.settlement_amount
+          AND transactions.settlement_amount=e.settlement_amount
+          AND transactions.commission_amount=e.commission_amount))
+    OR (user_id=public.karixo_rls_user_id() AND type='settlement' AND request_id IS NULL
+      AND method='manual_settlement' AND status='created' AND payment_id IS NULL AND offer_id IS NULL
+      AND gateway_ref IS NULL AND paid_at IS NULL AND settled_at IS NULL
+      AND amount>0 AND amount=settlement_amount AND commission_amount=0
+      AND EXISTS (SELECT 1 FROM public.users u JOIN public.specialist_profiles sp ON sp.user_id=u.id
+        WHERE u.id=transactions.user_id AND u.id=public.karixo_rls_user_id()
+          AND u.role::text='specialist' AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL)));
 CREATE POLICY karixo_transactions_update_backend ON public.transactions FOR UPDATE TO karixo_backend_api
   USING (public.karixo_rls_finance_staff()) WITH CHECK (public.karixo_rls_finance_staff());
 CREATE POLICY karixo_payment_attempts_select_backend ON public.payment_attempts FOR SELECT TO karixo_backend_api

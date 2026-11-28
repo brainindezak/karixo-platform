@@ -1,4 +1,4 @@
--- Apply explicitly as target owner after 0069. Create the NOLOGIN group and
+-- Apply explicitly as target owner after 0070. Create the NOLOGIN group and
 -- enroll only the dedicated nonowner Worker login (never Web or browser roles).
 BEGIN;
 SET LOCAL lock_timeout = '3s';
