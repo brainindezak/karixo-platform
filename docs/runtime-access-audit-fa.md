@@ -4,12 +4,15 @@
 
 ## ماتریس مجوز دیتابیس
 
-Migration `0062_realtime_runtime_roles.sql` روی ۸۹ جدول فهرست‌شده، به نقش `karixo_runtime` مجوزهای جدول‌محور می‌دهد؛ ledger migration و جدول state مدیریت‌شده خارج از فهرست‌اند. همهٔ جدول‌های برنامه `SELECT/INSERT/UPDATE/DELETE` دارند، به‌جز:
+Migration `0062_realtime_runtime_roles.sql` برای ۸۹ جدول فهرست‌شده grant پایه می‌دهد؛ migrations امنیتی بعدی مجوزهای جدول‌های مشخص را محدودتر می‌کنند. ledger migration و جدول state مدیریت‌شده خارج از فهرست‌اند. همهٔ جدول‌های عادی برنامه `SELECT/INSERT/UPDATE/DELETE` دارند، به‌جز:
 
 | جدول | مجوز runtime | دلیل |
 |---|---|---|
 | `ledger_entries` | `SELECT`, `INSERT` | دفتر append-only؛ نوشتن فقط append، تغییر/حذف از DB رد می‌شود. |
 | `financial_audit_logs` | `SELECT`, `INSERT` | شواهد مالی append-only؛ حذف/تغییر از DB رد می‌شود. |
+| `notifications` | `SELECT`, `UPDATE(is_read, read_at)`؛ درج فقط از تابع امضاشده؛ بدون حذف مستقیم | migration 0066: RLS مالک گیرنده، Realtime بر اساس JWT subject، و cleanup محدودِ جداگانه. |
+| `staff_notifications` | `SELECT`, `UPDATE(is_read)` | migration 0066: RLS بر اساس نقش فعال کارکنان؛ `super_admin` استثنای مشخص دارد. |
+| خانوادهٔ جدول‌های chat | ستون‌ها و عملیات محدودشدهٔ migration 0065 | RLS مالک/participant و grants حداقلی چت. |
 
 نقش Runtime `LOGIN` دارد، اما `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOBYPASSRLS`, `NOINHERIT` است؛ عضو role دیگری نیست، مالک DB/schema/table نیست و در schema `public` مجوز `CREATE` ندارد. migration role مالک DB/schema است و همین اختیارات elevated را ندارد. مجوز جدول جدید به‌صورت خودکار صادر نمی‌شود: migration همان جدول باید grant را صریح اضافه کند.
 
@@ -28,13 +31,13 @@ Migration `0062_realtime_runtime_roles.sql` روی ۸۹ جدول فهرست‌ش
 
 ## جداسازی کاربر و دادهٔ حساس
 
-در migrationهای فعال فقط `messages` و `notifications` دارای RLS هستند. نقش `authenticated` می‌تواند پیام participant و اعلان مالک را بخواند؛ function محدود `SECURITY DEFINER` برای lookup از `conversations` و `specialist_profiles` استفاده می‌کند، بدون اینکه `authenticated` مجوز خواندن مستقیم آن دو جدول را داشته باشد.
+در migrationهای فعال، `messages`, `conversations`, جدول‌های state/upload چت، `notifications` و `staff_notifications` دارای RLS و grants محدود هستند. نقش `authenticated` پیام‌های participant و اعلان متعلق به `request.jwt.claims.sub` را فقط می‌خواند؛ Runtime کاربر پس از session verification از هویت امضاشده و transaction-bound استفاده می‌کند. درج اعلان فقط از تابع امضاشدهٔ محدود انجام می‌شود؛ worker اعلان فقط تابع پاکسازی قدیمی‌های خوانده‌شده را اجرا می‌کند. این خانواده‌ها پوشش کل جداول نیستند.
 
-برای ۸۷ رابطهٔ دیگر، Runtime یک credential مورداعتمادِ backend است: چون routeها/workerهای فعلی با همین DB identity به داده‌ها دسترسی دارند، نقش قادر است در SQL مستقیم ردیف‌های کاربران دیگر را بخواند و روی اغلب جدول‌ها تغییر دهد. بنابراین:
+برای سایر رابطه‌های allowlist، Runtime همچنان credential مورداعتماد backend است: چون routeها/workerهای فعلی با همین DB identity به داده‌ها دسترسی دارند، نقش قادر است در SQL مستقیم ردیف‌های کاربران دیگر را بخواند و روی اغلب جدول‌ها تغییر دهد. بنابراین:
 
 - این credential **مرز tenant isolation نیست**؛ افشای آن به معنای افشای گستردهٔ داده است.
 - جداسازی بین کاربران در سطح HTTP/API باید با session ownership، authorization و IDOR guardهای سرویس برقرار شود؛ تست‌های API authorization، private-profile، admin-data-access، role boundaries و financial hardening بخشی از این کنترل‌اند.
-- RLS عمومی با `current_setting('request.jwt.claims')` روی این جداول اضافه نشده است؛ app pool هنوز به‌طور سراسری claim معتبر per-request را در transaction به PostgreSQL منتقل نمی‌کند. افزودن RLS بدون آن تغییر معماری، یا درخواست‌ها را می‌شکند یا با GUC قابل‌جعل، جداسازی کاذب ایجاد می‌کند.
+- روی بیشتر جداول باقی‌مانده RLS عمومی اضافه نشده است؛ app pool برای همهٔ routeها/workerها به‌طور سراسری هویت معتبر per-request را در transaction منتقل نمی‌کند. افزودن RLS بدون پوشش مسیرهای واقعی، یا درخواست‌ها را می‌شکند یا با GUC قابل‌جعل، جداسازی کاذب ایجاد می‌کند.
 - عملیات حساس مالی، credential و PII همچنان از مسیرهای سرویس سمت سرور و کنترل‌های RBAC/step-up محافظت می‌شوند؛ مجوز SQL کنونی برای سایر جدول‌ها CRUD است و جداسازی column/action به‌صورت کامل پیاده نشده.
 
 **نتیجه ممیزی:** runtime از DDL، role/database creation، مالکیت schema، migration ledger و دستکاری/حذف ledger مالی محروم است و تنها روی allowlist برنامه DML دارد؛ اما `karixo_runtime` هنوز یک نقش قدرتمندِ backend با دید بین‌کاربری است. آن را least-privilege نهایی یا tenant-safe تلقی نکنید. جداسازی DB در سطح هر کاربر نیازمند refactor transaction/context و policies یا role-boundaryهای مستقل است؛ تا آن زمان credential فقط در سرور مورداعتماد و با محافظت secret قوی بماند.

@@ -686,6 +686,7 @@ export async function confirmPaymentForRequest(
 }
 
 export async function notifyPaymentConfirmed(input: {
+  actorUserId: string;
   paymentId: string;
   customerUserId: string;
   specialistUserId: string | null;
@@ -694,6 +695,8 @@ export async function notifyPaymentConfirmed(input: {
 }) {
   await createNotification({
     userId: input.customerUserId,
+    actorUserId: input.actorUserId,
+    operation: "payment_event",
     type: "payment",
     title: "پرداخت با موفقیت انجام شد",
     body: `پرداخت محافظت‌شده برای درخواست «${input.requestTitle}» ثبت شد`,
@@ -702,6 +705,8 @@ export async function notifyPaymentConfirmed(input: {
   if (input.specialistUserId) {
     await createNotification({
       userId: input.specialistUserId,
+      actorUserId: input.actorUserId,
+      operation: "payment_event",
       type: "payment",
       title: "پرداخت مشتری تایید شد",
       body: "پرداخت مشتری ثبت شد. پروژه طبق قرارداد فعال است.",

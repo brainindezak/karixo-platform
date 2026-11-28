@@ -355,6 +355,8 @@ export async function POST(
       case "ok":
         await createNotification({
           userId: result.customerId,
+          actorUserId: staff.ctx.user.id,
+          operation: "payment_event",
           type: "payment",
           title:
             result.status === "completed"

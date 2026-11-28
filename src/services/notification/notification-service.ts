@@ -6,7 +6,7 @@
 // (comma-separated, e.g. "in_app,sms"). Each channel is an implementation of
 // NotificationChannel.
 
-import type { NotificationType } from "@/app/api/_lib/notify-types";
+import type { NotificationOperation, NotificationType } from "@/app/api/_lib/notify-types";
 import { getUserNotifications, markNotificationRead } from "@/app/api/_lib/notify";
 import type {
   NotificationChannel,
@@ -21,6 +21,8 @@ import {
 
 export interface SendNotificationInput {
   userId: string;
+  actorUserId: string;
+  operation: NotificationOperation;
   type: NotificationType;
   title: string;
   body?: string;

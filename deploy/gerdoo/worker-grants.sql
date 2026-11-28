@@ -1,4 +1,4 @@
--- Apply explicitly as target owner after 0055. Create the NOLOGIN group and
+-- Apply explicitly as target owner after 0066. Create the NOLOGIN group and
 -- enroll only the dedicated nonowner Worker login (never Web or browser roles).
 BEGIN;
 SET LOCAL lock_timeout = '3s';
@@ -23,12 +23,12 @@ GRANT SELECT(id,status,created_at,selected_offer_id,selected_specialist_id) ON p
 GRANT UPDATE(status,customer_confirmed_at,auto_release_at,updated_at) ON public.bookings TO karixo_worker;
 GRANT UPDATE(status,updated_at) ON public.requests TO karixo_worker;
 GRANT DELETE ON public.otp_challenges, public.slot_reservations, public.sessions,
-  public.notifications, public.user_activity_logs, public.admin_activity_logs, public.agent_audit_logs TO karixo_worker;
+  public.user_activity_logs, public.admin_activity_logs, public.agent_audit_logs TO karixo_worker;
 GRANT SELECT(id,created_at) ON public.otp_challenges,public.user_activity_logs,public.admin_activity_logs,public.agent_audit_logs TO karixo_worker;
 GRANT SELECT(id,expires_at) ON public.sessions TO karixo_worker;
 GRANT SELECT(id,status,created_at,expires_at) ON public.slot_reservations TO karixo_worker;
-GRANT SELECT(id,is_read,created_at) ON public.notifications TO karixo_worker;
--- Existing Web/Realtime policies stay unchanged. Do not grant Worker access to notification content.
-CREATE POLICY karixo_worker_notifications_read ON public.notifications FOR SELECT TO karixo_worker USING (is_read AND created_at < now()-interval '90 days');
-CREATE POLICY karixo_worker_notifications_delete ON public.notifications FOR DELETE TO karixo_worker USING (is_read AND created_at < now()-interval '90 days');
+REVOKE ALL ON public.notifications FROM karixo_worker;
+REVOKE SELECT(id,is_read,created_at) ON public.notifications FROM karixo_worker;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_prune_read_notifications(integer) TO karixo_worker;
+-- The Worker may prune old read rows through the fixed bounded operation only.
 COMMIT;

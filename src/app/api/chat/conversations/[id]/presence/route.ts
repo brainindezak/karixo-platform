@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { CHAT_PRIVATE, chatBlockExists, chatError, chatMembership, chatNotFound, isChatId, lockChatPair, readChatJson, requireChatCaller } from "../../../../_lib/chat-access";
+import { CHAT_PRIVATE, chatBlockExists, chatError, chatMembership, chatNotFound, isChatId, lockChatPair, readChatJson, withChatCaller } from "../../../../_lib/chat-access";
 import { chatParticipantStateEnabled } from "../../../../_lib/chat-personal";
 import { getSessionToken, hashToken } from "../../../../_lib/session-manager";
 import { enforceRateLimit } from "../../../../_lib/rate-limit";
@@ -9,8 +9,7 @@ import { enforceRateLimit } from "../../../../_lib/rate-limit";
 // Presence stays conversation-local, opt-in, and tied to a valid device
 // session. PostgreSQL coordinates leases across app replicas; no sticky session.
 export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
+  return withChatCaller(req, async (auth) => {
   if (!chatParticipantStateEnabled()) return chatError(503, "PRESENCE_DISABLED");
   const { id } = await context.params;
   if (!isChatId(id)) return chatNotFound();
@@ -33,13 +32,23 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     if (!peer || peer === user.id || !member.conversation.isActive || member.conversation.status !== "active") return respond(empty);
     await lockChatPair(tx, user.id, peer);
     if ((await chatMembership(id, user, tx))?.counterpart !== peer || await chatBlockExists(tx, user.id, peer)) return respond(empty);
-    const setting = await tx.execute<{ user_id: string }>(sql`select user_id from chat_participant_state where conversation_id = ${id}
-      and user_id in (${user.id}, ${peer}) and share_presence`);
-    const sharing = setting.rows.some((row) => row.user_id === user.id);
-    if (body.visible && sharing) await tx.execute(sql`insert into chat_presence_leases (conversation_id, session_id, seen_at, typing_at)
-      values (${id}, ${session.id}, clock_timestamp(), case when ${body.typing} then clock_timestamp() end)
-      on conflict (conversation_id, session_id) do update set seen_at = excluded.seen_at, typing_at = excluded.typing_at`);
-    if (!sharing || !setting.rows.some((row) => row.user_id === peer)) return respond({ ...empty, sharing });
+    const setting = await tx.execute<{ sharing: boolean; peer_sharing: boolean }>(sql`select
+      public.karixo_rls_chat_presence_enabled(${id}, ${user.id}) as sharing,
+      public.karixo_rls_chat_presence_enabled(${id}, ${peer}) as peer_sharing`);
+    const { sharing, peer_sharing: peerSharing } = setting.rows[0] ?? { sharing: false, peer_sharing: false };
+    if (body.visible && sharing) {
+      // The pair advisory lock above serializes lease writes across app replicas.
+      // Avoid INSERT .. ON CONFLICT: PostgreSQL applies the UPDATE RLS check to
+      // the proposed row even on a first insert, and that path is rejected.
+      const refreshed = await tx.execute(sql`update public.chat_presence_leases
+        set seen_at = clock_timestamp(), typing_at = case when ${body.typing} then clock_timestamp() end
+        where conversation_id = ${id} and session_id = ${session.id}`);
+      if (refreshed.rowCount === 0) {
+        await tx.execute(sql`insert into public.chat_presence_leases (conversation_id, session_id, seen_at, typing_at)
+          values (${id}, ${session.id}, clock_timestamp(), case when ${body.typing} then clock_timestamp() end)`);
+      }
+    }
+    if (!sharing || !peerSharing) return respond({ ...empty, sharing });
     const state = await tx.execute<{ online: boolean; typing: boolean; last_seen_at: Date | null }>(sql`select
       coalesce(bool_or(l.seen_at > clock_timestamp() - interval '45 seconds'), false) as online,
       coalesce(bool_or(l.typing_at > clock_timestamp() - interval '6 seconds'), false) as typing,
@@ -49,5 +58,6 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
       and l.seen_at > clock_timestamp() - interval '7 days'`);
     const result = state.rows[0];
     return respond({ sharing, online: result.online, typing: result.typing, lastSeenAt: result.last_seen_at });
+  });
   });
 }

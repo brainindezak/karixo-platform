@@ -85,6 +85,8 @@ const tests: TestCase[] = [
     test: async () => {
       const results = await notificationService.send({
         userId: "usr_client_1",
+        actorUserId: "usr_client_1",
+        operation: "request_lifecycle",
         type: "info",
         title: "تست",
       });

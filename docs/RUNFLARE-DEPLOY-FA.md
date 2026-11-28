@@ -97,7 +97,7 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 دستور `node scripts/release-runflare.mjs` در همان تصویر اجرا می‌شود و مراحل را به ترتیب انجام می‌دهد:
 
 ```text
-1) node scripts/migrate.mjs --remote        → اسکیمای دیتابیس (۵۳ مهاجرت، به ترتیب journal)
+1) node scripts/migrate.mjs --remote        → اسکیمای دیتابیس (۵۷ مهاجرت تا 0066، به ترتیب journal)
 2) node scripts/.build/reference-data.cjs   → دادهٔ مرجع (استان/شهر، دسته/خدمت، هر دو مجموعهٔ RBAC، feature flag)
 3) node scripts/sync-workflow-mirror.mjs --apply → هم‌سان‌سازی service_booking_configs با منبع TS
 ```
@@ -154,11 +154,11 @@ AUTH_PASSWORD_PEPPER='<همان pepper سرویس>' node scripts/hash-password.m
 
 ### Realtime/RLS در PostgreSQL خام — verification blocker هنوز باز است
 
-Migration قدیمی `0029_realtime_rls.sql` فقط وقتی نقش `authenticated` غایب باشد آن را ایجاد می‌کند؛ bootstrap DBA آن را از پیش می‌سازد تا migrator بدون `CREATEROLE` بماند. Migration `0062_realtime_runtime_roles.sql` برای policy participant از تابع `SECURITY DEFINER` با `search_path` ثابت و `EXECUTE` محدود استفاده می‌کند، جداول جانبی `conversations` و `specialist_profiles` را برای `authenticated` صریحاً غیرقابل‌دسترسی می‌گذارد، و JWT subject را فقط از claim امضاشده می‌خواند. در نتیجه تابع برای برقراری policy لازم است، ولی خواندن مستقیم جدول‌های وابسته نباید مجاز شود.
+Migration قدیمی `0029_realtime_rls.sql` فقط وقتی نقش `authenticated` غایب باشد آن را ایجاد می‌کند؛ bootstrap DBA آن را از پیش می‌سازد تا migrator بدون `CREATEROLE` بماند. Migrationهای `0065_chat_runtime_rls.sql` و `0066_notifications_runtime_rls.sql` اکنون به‌صورت محلی روی fixture disposable بررسی می‌شوند: chat بر مبنای participant و notification بر مبنای recipient؛ Realtime notification از JWT subject استفاده می‌کند. این‌ها جایگزین بررسی deployment-specific تابع‌های `SECURITY DEFINER`، ACLهای role و claim واقعی provider نیستند.
 
 fixture محلیِ disposable پس از migration را می‌توان با `scripts/tests/realtime-rbac.integration.test.mjs` بررسی کرد؛ اسکریپت فقط URL loopback با نام پایگاه‌دادهٔ `*_security_test` می‌پذیرد و `authenticated` را به‌صورت واقعی در PostgreSQL اجرا می‌کند.
 
-این طرح **هنوز تأیید production نیست**: باید روی PostgreSQL واقعی/همان major و provider اجرا و با authenticated و runtime نقش‌های مجزا آزمایش شود؛ شامل participant/nonparticipant، دسترسی مستقیم جداول جانبی، notification ownership، عدم توانایی runtime در DDL/role management، و عضویت Supabase publication در صورت استفاده از Supabase. تا ثبت موفق این شواهد، Realtime روی Runflare/PostgreSQL خام را فعال نکنید. هیچ GRANT گسترده به `PUBLIC` یا `authenticated` و هیچ خاموش‌کردن RLS برای سبزکردن تست قابل‌قبول نیست.
+این طرح **هنوز تأیید production نیست**: fixture محلی participant/nonparticipant و notification ownership را می‌آزماید، اما target واقعی با authenticated و runtime نقش‌های مجزا هنوز باید بررسی شود؛ شامل دسترسی مستقیم جداول جانبی، عدم توانایی runtime در DDL/role management، تطابق JWT در Realtime و عضویت Supabase publication در صورت استفاده از Supabase. تا ثبت موفق شواهد target، Realtime روی Runflare/PostgreSQL خام را production-ready تلقی نکنید. هیچ GRANT گسترده به `PUBLIC` یا `authenticated` و هیچ خاموش‌کردن RLS برای سبزکردن تست قابل‌قبول نیست.
 
 ---
 
@@ -231,6 +231,12 @@ for p in / /services /specialists; do curl -s -o /dev/null -w "%{http_code} $p\n
 | `database_unreachable` + `code` | اتصال برقرار نشد | `code` = `ENOTFOUND`/`ECONNREFUSED`/`28P01`/`tls_verification_failed`/`connection_failed` — به‌ترتیب DNS، شبکه/پورت، رمز، CA، سایر |
 | `tls_verification_failed` | (داخل `code` یا `detail`) CA ناشناخته/self-signed | CA درست را mount و `NODE_EXTRA_CA_CERTS` را ست کنید |
 | `schema_not_migrated` | جدول/اسکیمای لازم نیست | `node scripts/release-runflare.mjs` را اجرا/بررسی کنید |
+| `rls_context_secret_invalid` | rollout هویت RLS فعال است اما secret برنامه ۲۵۶بیتی معتبر نیست | secret-manager را بررسی کنید؛ مقدار secret را در log یا CLI وارد نکنید |
+| `rls_requires_startup_database_check` | RLS فعال است ولی preflight دیتابیس غیرفعال شده | `KARIXO_STARTUP_DB_CHECK=true` نگه دارید |
+| `rls_context_migration_missing` | migration 0063 یا توابع لازم در DB نیستند | migration را از مسیر release مجاز اعمال کنید |
+| `rls_context_key_not_provisioned` | کلید هنوز در schema خصوصی provision نشده | اپراتور مجاز با `scripts/provision-rls-context-key.mjs` آن را provision کند |
+| `rls_context_runtime_privileges_invalid` | runtime دسترسی لازم به setter/accessor ندارد | migration grants/role separation را بررسی کنید؛ privilege گسترده ندهید |
+| `rls_context_key_mismatch` | کلید env با کلید خصوصی DB تطابق ندارد | secret manager و provisioning history را تطبیق دهید؛ کلید را log نکنید |
 | `reference_data_incomplete` | اسکیما هست، دادهٔ مرجع نه | همان دستور استقرار. این مورد **فقط هشدار** است: وب بالا می‌آید ولی کاتالوگ خالی است |
 
 مسیر پاسخ‌های خطا در `deploy/runflare/web-start.sh`: اگر preflight شکست بخورد، کانتینر با همان کد خارج می‌شود و Runflare آن را «unhealthy/restart» نشان می‌دهد. لاگ را بخوانید، env را اصلاح کنید، سرویس را restart کنید؛ **نیازی به rebuild تصویر نیست**.

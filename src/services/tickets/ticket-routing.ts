@@ -236,6 +236,8 @@ export async function assignTicket(input: {
   if (input.agentId && input.agentId !== input.actorId) {
     await createNotification({
       userId: input.agentId,
+      ...(input.actorId === "auto" ? {} : { actorUserId: input.actorId }),
+      operation: input.actorId === "auto" ? "ticket_routing_system" : "ticket_event",
       type: "info",
       title: "تیکت جدید به شما تخصیص یافت",
       body: ticket.subject,

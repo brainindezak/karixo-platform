@@ -131,7 +131,7 @@ test("the isolated local acceptance runner can execute the RLS suite without ski
   assert.ok(runner.includes("unix_socket_directories=$work/sock"));
   assert.ok(runner.includes("KARIXO_RLS_TEST_ADMIN_DATABASE_URL"));
   assert.ok(runner.includes("KARIXO_RLS_TEST_RUNTIME_DATABASE_URL"));
-  assert.ok(runner.includes("node --test scripts/tests/realtime-rbac.integration.test.mjs"));
+  assert.ok(runner.includes("node --import tsx --test scripts/tests/realtime-rbac.integration.test.mjs"));
 });
 
 test("the Runflare target exposes the app port and the Runflare entrypoint", () => {
@@ -186,6 +186,12 @@ test("the startup preflight reports configuration errors with reason codes, neve
     "database_unreachable",
     "schema_not_migrated",
     "reference_data_incomplete",
+    "rls_context_secret_invalid",
+    "rls_requires_startup_database_check",
+    "rls_context_migration_missing",
+    "rls_context_key_not_provisioned",
+    "rls_context_runtime_privileges_invalid",
+    "rls_context_key_mismatch",
   ]) {
     assert.ok(source.includes(reason), `${reason} must stay a stable reason code (the release CI greps for these)`);
   }
@@ -198,7 +204,8 @@ test("every preflight reason code is documented in the operator guide", () => {
   const guide = read("docs/RUNFLARE-DEPLOY-FA.md");
   const codes = new Set([...source.matchAll(/fail\("([a-z0-9_]+)"/g)].map((match) => match[1]));
   // Reasons returned from the probe loop are not `fail(...)` calls.
-  for (const reason of ["schema_not_migrated", "database_unreachable"]) codes.add(reason);
+  for (const reason of ["schema_not_migrated", "database_unreachable", "rls_context_migration_missing",
+    "rls_context_key_not_provisioned", "rls_context_runtime_privileges_invalid", "rls_context_key_mismatch"]) codes.add(reason);
   assert.ok(codes.size >= 10);
   for (const code of codes) assert.ok(guide.includes(code), `${code} must appear in docs/RUNFLARE-DEPLOY-FA.md`);
   // The guide must not invent codes the codebase does not emit.
@@ -234,6 +241,17 @@ test("Realtime migrations isolate lookup privileges and refuse broad authenticat
   const documentedTables = [...inventory.matchAll(/`([a-z][a-z0-9_]*)`/g)].map((match) => match[1]).sort();
   assert.deepEqual(documentedTables, [...grantedTables].sort(), "the human audit inventory must exactly match the SQL allowlist");
   assert.ok(securityMigration.includes("public.users"));
+  const chatMigration = read("drizzle/0065_chat_runtime_rls.sql");
+  const gerdooChatPolicy = read("deploy/gerdoo/server-rls.sql");
+  assert.match(chatMigration, /karixo_chat_conversations_select/);
+  assert.match(chatMigration, /karixo_chat_messages_insert/);
+  assert.match(chatMigration, /GRANT UPDATE \(is_read, read_at\)/);
+  assert.match(chatMigration, /DROP POLICY IF EXISTS karixo_runtime_access ON public\.messages/);
+  assert.doesNotMatch(chatMigration, /CREATE POLICY karixo_chat_[^;]*?(?:USING|WITH CHECK) \(true\)/);
+  assert.doesNotMatch(gerdooChatPolicy, /CREATE POLICY karixo_chat_[^;]*?(?:USING|WITH CHECK) \(true\)/);
+  assert.match(gerdooChatPolicy, /karixo_rls_chat_can_read/);
+  assert.ok(read("scripts/release-state.mjs").includes("coalesce(with_check,'')='true'"),
+    "release readiness must detect broad INSERT WITH CHECK policies as well as USING policies");
   assert.doesNotMatch(securityMigration, /^\\s*ALTER DEFAULT PRIVILEGES/m);
   assert.doesNotMatch(securityMigration, /public\\._karixo_migrations/);
   const migrationRunner = read("scripts/migrate.mjs");

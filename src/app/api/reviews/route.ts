@@ -242,6 +242,8 @@ export async function POST(req: NextRequest) {
       if (specialistProfile) {
         await notificationService.send({
           userId: specialistProfile.userId,
+          actorUserId: caller.id,
+          operation: "review_event",
           type: "request",
           title: "نظر جدید دریافت شد",
           body: `مشتری برای پروژه امتیاز ${rating} ثبت کرد`,

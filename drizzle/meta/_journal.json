@@ -372,6 +372,34 @@
       "when": 1795796941910,
       "tag": "0062_realtime_runtime_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1795796941911,
+      "tag": "0063_transaction_bound_rls_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1795796941912,
+      "tag": "0064_auth_session_bootstrap",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1795796941913,
+      "tag": "0065_chat_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1795796941914,
+      "tag": "0066_notifications_runtime_rls",
+      "breakpoints": true
     }
   ]
 }

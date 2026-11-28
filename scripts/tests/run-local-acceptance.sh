@@ -84,6 +84,7 @@ try {
   assert.deepEqual(row,{role:'karixo_qa',unix:true,listen:''});
   await admin.query("CREATE ROLE karixo_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT");
   await admin.query("CREATE ROLE authenticated NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
+  await admin.query("CREATE ROLE karixo_backend_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
   await admin.query("CREATE DATABASE karixo_security_test OWNER karixo_migrator");
 } finally { await admin.end(); }
 const db = new pg.Client({user:'karixo_qa',database:'karixo_security_test'});
@@ -92,10 +93,26 @@ try { await db.query("ALTER SCHEMA public OWNER TO karixo_migrator"); } finally 
 JS
   rls_migrator_url="postgresql://karixo_migrator@localhost/karixo_security_test?host=$work/sock"
   clean NODE_ENV=test DATABASE_URL="$rls_migrator_url" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -25 "$work/migrate.log" >&2; exit 1; }
+  clean PGHOST="$work/sock" node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs';
+import pg from 'pg';
+const db = new pg.Client({ user: 'karixo_qa', database: 'karixo_security_test' });
+await db.connect();
+try {
+  for (let pass = 0; pass < 2; pass++) {
+    for (const tag of ['0048_chat_participant_state', '0049_chat_upload_reservations']) {
+      const source = readFileSync(`drizzle/pending/${tag}.sql`, 'utf8');
+      for (const statement of source.split('--> statement-breakpoint')) {
+        if (statement.trim()) await db.query(statement);
+      }
+    }
+  }
+} finally { await db.end(); }
+JS
   clean env \
     KARIXO_RLS_TEST_ADMIN_DATABASE_URL="postgresql://karixo_qa@localhost/karixo_security_test?host=$work/sock" \
     KARIXO_RLS_TEST_RUNTIME_DATABASE_URL="postgresql://karixo_runtime@localhost/karixo_security_test?host=$work/sock" \
-    node --test scripts/tests/realtime-rbac.integration.test.mjs
+    node --import tsx --test scripts/tests/realtime-rbac.integration.test.mjs scripts/tests/rls-identity-disposable.test.mjs
   exit
 fi
 if [[ "$mode" == disposable ]]; then

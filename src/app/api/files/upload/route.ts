@@ -2,7 +2,7 @@ import { isS3WriteProvider } from "@/services/storage/arvan-s3";
 import { sniffMime, extFromMime, validateFileFormat } from "@/services/storage/file-signature";
 import { NextRequest, NextResponse } from "next/server";
 import { registerReservedChatUpload, releaseRejectedChatUpload, reserveChatUpload } from "../../_lib/chat-upload-quota";
-import { requireChatCaller } from "../../_lib/chat-access";
+import { withChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { scanUpload } from "@/services/storage/upload-scan";
@@ -51,8 +51,7 @@ async function readBoundedForm(req: NextRequest): Promise<FormData> {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
+  return withChatCaller(req, async (auth) => {
 
   const rateLimitResponse = await enforceRateLimit(
     req,
@@ -213,4 +212,5 @@ export async function POST(req: NextRequest) {
   } finally {
     activeUploads--;
   }
+  });
 }

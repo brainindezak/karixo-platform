@@ -40,6 +40,7 @@ export async function POST(req: NextRequest) {
     if (!result.idempotent && result.specialistUserId !== undefined) {
       // Fire-and-forget notifications (never block the confirm response).
       void notifyPaymentConfirmed({
+        actorUserId: auth.callerUser.user.id,
         paymentId,
         customerUserId: auth.callerUser.user.id,
         specialistUserId: result.specialistUserId ?? null,

@@ -34,6 +34,7 @@
 //             3 = database unreachable or schema missing after the budget.
 
 import { setTimeout as delay } from "node:timers/promises";
+import { createHmac, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import pg from "pg";
 import { runtimePgConfig } from "./managed-postgres.mjs";
@@ -98,6 +99,10 @@ function validateSiteUrl() {
 function validateConfig() {
   const origin = validateSiteUrl();
   if (!env("DATABASE_URL")) fail("database_url_missing");
+  if (env("DATABASE_RLS_CONTEXT_ENABLED") === "true") {
+    if (!/^[a-fA-F0-9]{64}$/.test(env("DATABASE_RLS_CONTEXT_SECRET"))) fail("rls_context_secret_invalid");
+    if (!flag("KARIXO_STARTUP_DB_CHECK", true)) fail("rls_requires_startup_database_check");
+  }
 
   const production = env("NODE_ENV") === "production";
 
@@ -122,7 +127,36 @@ function validateConfig() {
   return { origin, production };
 }
 
-/** Readiness: connect, then prove the tables the first request touches exist. */
+async function verifyRlsContext(client) {
+  if (env("DATABASE_RLS_CONTEXT_ENABLED") !== "true") return;
+  const { rows: [ready] } = await client.query(`SELECT public.karixo_rls_context_ready() AS ready,
+    has_function_privilege(current_user,'public.karixo_rls_set_user_identity(text,bigint,uuid,bigint,text)','EXECUTE') AS can_set,
+    has_function_privilege(current_user,'public.karixo_rls_user_id()','EXECUTE') AS can_read_subject`);
+  if (!ready?.ready) throw Object.assign(new Error("not ready"), { code: "KARIXO_RLS_KEY_MISSING" });
+  if (!ready.can_set || !ready.can_read_subject) throw Object.assign(new Error("privileges"), { code: "KARIXO_RLS_PRIVILEGES" });
+
+  await client.query("BEGIN");
+  try {
+    const { rows: [{ xid }] } = await client.query("SELECT txid_current()::text AS xid");
+    const subject = "karixo_startup_probe";
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const nonce = randomUUID();
+    const signedPayload = `${subject}|${issuedAt}|${nonce}|${xid}`;
+    const signature = createHmac("sha256", Buffer.from(env("DATABASE_RLS_CONTEXT_SECRET"), "hex"))
+      .update(signedPayload, "utf8").digest("hex");
+    await client.query("SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)",
+      [subject, issuedAt, nonce, xid, signature]);
+    const { rows: [{ matches }] } = await client.query("SELECT public.karixo_rls_user_id() = $1 AS matches", [subject]);
+    if (matches !== true) throw Object.assign(new Error("signature mismatch"), { code: "KARIXO_RLS_KEY_MISMATCH" });
+  } catch (error) {
+    if (error?.code === "42501") throw Object.assign(new Error("signature mismatch"), { code: "KARIXO_RLS_KEY_MISMATCH" });
+    throw error;
+  } finally {
+    await client.query("ROLLBACK").catch(() => {});
+  }
+}
+
+/** Readiness: connect, prove base schema, and validate configured RLS key when enabled. */
 async function probeDatabase() {
   const config = runtimePgConfig(env("DATABASE_URL"));
   const budget = Number(env("KARIXO_STARTUP_DB_BUDGET_MS")) || 90_000;
@@ -140,11 +174,21 @@ async function probeDatabase() {
                public.system_settings, public.roles
          LIMIT 0
       `);
+      await verifyRlsContext(client);
       await client.end().catch(() => {});
       return { ok: true, attempts };
     } catch (error) {
       await client.end().catch(() => {});
       const code = safeCode(error);
+      const rlsFailureReasons = {
+        KARIXO_RLS_KEY_MISSING: "rls_context_key_not_provisioned",
+        KARIXO_RLS_PRIVILEGES: "rls_context_runtime_privileges_invalid",
+        KARIXO_RLS_KEY_MISMATCH: "rls_context_key_mismatch",
+      };
+      if (rlsFailureReasons[code]) return { ok: false, attempts, code, reason: rlsFailureReasons[code] };
+      if (env("DATABASE_RLS_CONTEXT_ENABLED") === "true" && code === "42883") {
+        return { ok: false, attempts, code, reason: "rls_context_migration_missing" };
+      }
       // 42P01 (undefined_table) = reachable but never migrated. Retrying cannot
       // fix that, so report the real cause instead of burning the budget.
       if (code === "42P01") return { ok: false, attempts, code, reason: "schema_not_migrated" };

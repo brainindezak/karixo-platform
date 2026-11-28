@@ -191,6 +191,8 @@ export async function POST(
 
         await createNotification({
           userId: result.specialistUserId,
+          actorUserId: staff.ctx.user.id,
+          operation: "payment_event",
           type: "payment",
           title: action === "approve" ? "تسویه پروژه انجام شد" : "درخواست تسویه رد شد",
           body:

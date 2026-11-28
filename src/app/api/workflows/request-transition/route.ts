@@ -226,6 +226,8 @@ export async function POST(req: NextRequest) {
     if (action === "start_service") {
       await notificationService.send({
         userId: request.userId,
+        actorUserId: auth.callerUser.user.id,
+        operation: "request_lifecycle",
         type: "request",
         title: "پروژه شما آغاز شد",
         body: "متخصص کار روی پروژه شما را شروع کرد",
@@ -235,6 +237,8 @@ export async function POST(req: NextRequest) {
     if (action === "complete_service") {
       await notificationService.send({
         userId: request.userId,
+        actorUserId: auth.callerUser.user.id,
+        operation: "request_lifecycle",
         type: "request",
         title: "پروژه تکمیل شد",
         body: completionNote
@@ -258,6 +262,8 @@ export async function POST(req: NextRequest) {
           if (profile) {
             await notificationService.send({
               userId: profile.userId,
+              actorUserId: auth.callerUser.user.id,
+              operation: "request_lifecycle",
               type: "request",
               title: "پایان کار تایید شد",
               body: "مشتری پایان کار را تایید کرد. پروژه آماده تسویه است.",
@@ -271,6 +277,8 @@ export async function POST(req: NextRequest) {
       // Also notify customer that review is now available
       await notificationService.send({
         userId: request.userId,
+        actorUserId: auth.callerUser.user.id,
+        operation: "request_lifecycle",
         type: "request",
         title: "امکان ثبت نظر",
         body: "پایان کار تایید شد — اکنون می‌توانید امتیاز و نظر خود را ثبت کنید.",

@@ -195,6 +195,8 @@ export async function POST(
         const amount = Number(result.settlement.amount);
         await createNotification({
           userId: result.profile.userId,
+          actorUserId: staff.ctx.user.id,
+          operation: "payment_event",
           type: "payment",
           title:
             action === "complete" ? "انتقال برداشت ثبت شد"

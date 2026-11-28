@@ -159,7 +159,7 @@ for (const [route, budget] of [
 {
   const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
   const GUARD = new Set([
-    "requireChatCaller", "changeChatBlock", "chatMembership", "requireCallerUser", "getCaller", "requireCaller",
+    "requireChatCaller", "withChatCaller", "changeChatBlock", "chatMembership", "requireCallerUser", "getCaller", "requireCaller",
     "guardAdminDashboard", "guardStaffDashboard", "guardSystemStatus", "requireStaffAccess",
     "requirePlatformAdminAccess", "requireAdmin", "requireSpecialist", "requireCaseOwner",
     "checkRateLimit", "enforceRateLimit", "consumeRateLimit", "validateSession", "verifyCallback", "verifyWebhookSignature",
@@ -248,6 +248,12 @@ for (const [route, budget] of [
   }
 
   check("route census matches the reviewed API surface", routes.length === 165 && handlerCount === 215, { routeFiles: routes.length, handlers: handlerCount });
+  check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
+    const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
+    const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");
+    const authIndex = auth.lastIndexOf("enterRlsUserIdentity");
+    return authIndex > auth.indexOf("if (!user || !isAccountUsable(user.account)) return null;") && auth.includes("subject: user.account.id") && auth.includes('DATABASE_RLS_CONTEXT_ENABLED === "true"') && pool.includes("installRlsPoolHooks(pool)");
+  })());
   check("every handler is guard-classified or appears in the reviewed public/no-state exception list", unclassified.length === 0, unclassified);
   check(
     "every mutating API handler has a recognized authorization or abuse-control call (logout/bootstrap are explicit no-state exceptions)",

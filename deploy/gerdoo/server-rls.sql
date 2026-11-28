@@ -1,6 +1,6 @@
 -- Apply explicitly to the approved target as table owner, NOT from build/start.
--- Operator first creates NOLOGIN NOBYPASSRLS karixo_backend_api and grants it
--- only to the enrolled Web role (never authenticated/anon). No ownership change.
+-- karixo_backend_api is a NOLOGIN capability group assigned only to the
+-- enrolled Web role. Row access still requires the signed transaction identity.
 BEGIN;
 SET LOCAL lock_timeout = '3s';
 DO $$ BEGIN
@@ -10,11 +10,84 @@ DO $$ BEGIN
   IF EXISTS (SELECT FROM pg_roles WHERE rolname IN ('anon','authenticated') AND pg_has_role(oid,'karixo_backend_api','MEMBER')) THEN
     RAISE EXCEPTION 'browser role may not inherit backend group';
   END IF;
+  IF to_regprocedure('public.karixo_rls_chat_can_read(text)') IS NULL
+     OR to_regprocedure('public.karixo_rls_set_user_identity(text,bigint,uuid,bigint,text)') IS NULL
+     OR to_regprocedure('public.karixo_rls_create_notification(uuid,text,public.notification_type,text,text,text,jsonb,text,uuid,bigint,text)') IS NULL
+     OR to_regprocedure('public.karixo_rls_notification_staff_scope(text,uuid)') IS NULL THEN
+    RAISE EXCEPTION 'transaction-bound chat and notification RLS migrations must be applied before backend grants';
+  END IF;
 END $$;
--- Row authorization for this role is performed by the Web server. Keep the
--- existing restrictive browser policies, role grants and claimant checks.
-CREATE POLICY karixo_backend_messages ON public.messages TO karixo_backend_api USING (true) WITH CHECK (true);
-CREATE POLICY karixo_backend_notifications ON public.notifications TO karixo_backend_api USING (true) WITH CHECK (true);
-GRANT SELECT, INSERT, UPDATE ON public.messages TO karixo_backend_api;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.notifications TO karixo_backend_api;
+DROP POLICY IF EXISTS karixo_backend_messages ON public.messages;
+DROP POLICY IF EXISTS karixo_chat_conversations_select_backend ON public.conversations;
+DROP POLICY IF EXISTS karixo_chat_conversations_insert_backend ON public.conversations;
+DROP POLICY IF EXISTS karixo_chat_conversations_update_backend ON public.conversations;
+DROP POLICY IF EXISTS karixo_chat_messages_select_backend ON public.messages;
+DROP POLICY IF EXISTS karixo_chat_messages_insert_backend ON public.messages;
+DROP POLICY IF EXISTS karixo_chat_messages_update_backend ON public.messages;
+DROP POLICY IF EXISTS karixo_chat_security_logs_staff_read_backend ON public.chat_security_logs;
+DROP POLICY IF EXISTS karixo_chat_security_logs_participant_insert_backend ON public.chat_security_logs;
+DROP POLICY IF EXISTS karixo_backend_notifications ON public.notifications;
+DROP POLICY IF EXISTS karixo_notifications_owner_select_backend ON public.notifications;
+DROP POLICY IF EXISTS karixo_notifications_owner_update_backend ON public.notifications;
+DROP POLICY IF EXISTS karixo_staff_notifications_role_read_backend ON public.staff_notifications;
+DROP POLICY IF EXISTS karixo_staff_notifications_role_update_backend ON public.staff_notifications;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_set_user_identity(text,bigint,uuid,bigint,text) TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_user_id() TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_chat_is_staff_reader() TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_chat_is_participant(text) TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_chat_can_read(text) TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_chat_can_create(text,text,text,text) TO karixo_backend_api;
+CREATE POLICY karixo_chat_conversations_select_backend ON public.conversations FOR SELECT TO karixo_backend_api
+  USING (public.karixo_rls_chat_can_read(id));
+CREATE POLICY karixo_chat_conversations_insert_backend ON public.conversations FOR INSERT TO karixo_backend_api
+  WITH CHECK (public.karixo_rls_chat_can_create(request_id, booking_id, customer_id, specialist_id));
+CREATE POLICY karixo_chat_conversations_update_backend ON public.conversations FOR UPDATE TO karixo_backend_api
+  USING (public.karixo_rls_chat_is_participant(id)) WITH CHECK (public.karixo_rls_chat_is_participant(id));
+CREATE POLICY karixo_chat_messages_select_backend ON public.messages FOR SELECT TO karixo_backend_api
+  USING (public.karixo_rls_chat_can_read(conversation_id));
+CREATE POLICY karixo_chat_messages_insert_backend ON public.messages FOR INSERT TO karixo_backend_api
+  WITH CHECK (sender_id = public.karixo_rls_user_id() AND NOT is_read AND read_at IS NULL
+    AND public.karixo_rls_chat_is_participant(conversation_id)
+    AND EXISTS (SELECT 1 FROM public.conversations c WHERE c.id = conversation_id AND c.is_active AND c.status = 'active'));
+CREATE POLICY karixo_chat_messages_update_backend ON public.messages FOR UPDATE TO karixo_backend_api
+  USING (sender_id <> public.karixo_rls_user_id() AND public.karixo_rls_chat_is_participant(conversation_id))
+  WITH CHECK (sender_id <> public.karixo_rls_user_id() AND public.karixo_rls_chat_is_participant(conversation_id));
+CREATE POLICY karixo_chat_security_logs_staff_read_backend ON public.chat_security_logs FOR SELECT TO karixo_backend_api
+  USING (public.karixo_rls_chat_is_staff_reader());
+CREATE POLICY karixo_chat_security_logs_participant_insert_backend ON public.chat_security_logs FOR INSERT TO karixo_backend_api
+  WITH CHECK (sender_id = public.karixo_rls_user_id() AND public.karixo_rls_chat_is_participant(conversation_id)
+    AND message_content = '[redacted]' AND detected_value IS NULL);
+REVOKE ALL ON public.notifications, public.staff_notifications FROM karixo_backend_api;
+GRANT SELECT ON public.notifications, public.staff_notifications TO karixo_backend_api;
+GRANT UPDATE (is_read, read_at) ON public.notifications TO karixo_backend_api;
+GRANT UPDATE (is_read) ON public.staff_notifications TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_notification_staff_scope(text,uuid) TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_create_notification(uuid,text,public.notification_type,text,text,text,jsonb,text,uuid,bigint,text) TO karixo_backend_api;
+CREATE POLICY karixo_notifications_owner_select_backend ON public.notifications FOR SELECT TO karixo_backend_api
+  USING (user_id = public.karixo_rls_user_id());
+CREATE POLICY karixo_notifications_owner_update_backend ON public.notifications FOR UPDATE TO karixo_backend_api
+  USING (user_id = public.karixo_rls_user_id())
+  WITH CHECK (user_id = public.karixo_rls_user_id() AND is_read AND read_at IS NOT NULL);
+CREATE POLICY karixo_staff_notifications_role_read_backend ON public.staff_notifications FOR SELECT TO karixo_backend_api
+  USING (public.karixo_rls_notification_staff_scope(target_role_key,target_user_id));
+CREATE POLICY karixo_staff_notifications_role_update_backend ON public.staff_notifications FOR UPDATE TO karixo_backend_api
+  USING (public.karixo_rls_notification_staff_scope(target_role_key,target_user_id))
+  WITH CHECK (public.karixo_rls_notification_staff_scope(target_role_key,target_user_id) AND is_read);
+REVOKE ALL ON public.conversations, public.messages FROM karixo_backend_api;
+GRANT SELECT, INSERT ON public.conversations TO karixo_backend_api;
+GRANT UPDATE (last_message_preview, last_message_at, updated_at) ON public.conversations TO karixo_backend_api;
+GRANT SELECT ON public.messages TO karixo_backend_api;
+GRANT INSERT (id, conversation_id, sender_id, content, message_type, attachment_url, attachment_type, is_read, read_at, created_at) ON public.messages TO karixo_backend_api;
+GRANT UPDATE (is_read, read_at) ON public.messages TO karixo_backend_api;
+REVOKE ALL ON public.chat_security_logs FROM karixo_backend_api;
+GRANT SELECT ON public.chat_security_logs TO karixo_backend_api;
+GRANT INSERT (id, conversation_id, booking_id, request_id, sender_id, message_content, detected_type, detected_value, risk_level, action_taken, is_before_contract, created_at)
+  ON public.chat_security_logs TO karixo_backend_api;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid='public.messages'::regclass AND attname='delivered_at' AND NOT attisdropped) THEN
+    GRANT UPDATE (delivered_at) ON public.messages TO karixo_backend_api;
+  END IF;
+END $$;
+-- Preserve notifications separately; this policy is not a chat-message bypass.
+-- A later notifications RLS slice will replace it with owner-bound operations.
 COMMIT;

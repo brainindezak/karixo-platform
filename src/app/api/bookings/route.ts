@@ -17,6 +17,7 @@ import {
 } from "@/db/schema";
 import { eq, and, desc, count, sql } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../_lib/slice";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { generateAvailableSlots } from "@/core/booking/availabilityEngine";
 import {
   getActiveReservationsForSpecialist,
@@ -80,7 +81,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
-
+  return runWithRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id }, async () => {
   if (auth.callerUser.user.role !== "client" && auth.callerUser.user.role !== "admin" && auth.callerUser.user.role !== "super_admin") {
     return NextResponse.json({ error: "FORBIDDEN", message: "فقط مشتری می‌تواند رزرو ثبت کند" }, { status: 403 });
   }
@@ -587,4 +588,5 @@ export async function POST(req: NextRequest) {
     console.error("Booking creation error:", e);
     return NextResponse.json({ error: "INTERNAL", message: "خطا در ثبت رزرو" }, { status: 500 });
   }
+  });
 }

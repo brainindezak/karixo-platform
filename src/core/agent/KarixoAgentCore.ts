@@ -14,7 +14,6 @@ import {
   services,
   provinces,
   cities,
-  notifications,
   agentAuditLogs,
   users,
   escrows,
@@ -25,6 +24,7 @@ import { CATEGORIES, serviceIdsForCategorySlug } from "@/db/taxonomy";
 import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { isDevelopmentOnlyRequestId, isDevelopmentOnlyUserId } from "@/core/dev/testData";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
+import { createNotification } from "@/app/api/_lib/notify";
 
 export interface SupportAction {
   label: string;
@@ -565,15 +565,15 @@ export class KarixoAgentCore {
       for (const candidate of candidates) {
         specialistIds.push(candidate.profile.id);
 
-        await db.insert(notifications).values({
-          id: sql`gen_random_uuid()`,
+        await createNotification({
           userId: candidate.user.id,
+          actorUserId: req.userId,
+          operation: "agent_matchmaking",
           type: "request",
           title: "فرصت شغلی جدید منطبق با مهارت شما",
           body: `درخواست «${req.title}» در محدوده کاری شما ثبت شد. پیشنهاد خود را ارسال کنید.`,
           link: `/specialist/opportunities/${req.id}`,
-          isRead: false,
-          createdAt: new Date(),
+          metadata: { requestId: req.id },
         });
       }
 

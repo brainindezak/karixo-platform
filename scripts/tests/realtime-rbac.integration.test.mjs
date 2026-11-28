@@ -152,11 +152,14 @@ test("PostgreSQL authenticated RLS and karixo_runtime least privilege", { skip: 
       "runtime read should cover the explicit application allowlist");
     assert.equal((await runtimeClient.query("UPDATE public.users SET first_name = 'runtime-probe' WHERE id = $1", [customer])).rowCount, 1,
       "runtime should retain application row-update functionality");
-    const runtimeNotice = `runtime-${fixture}`;
-    assert.equal((await runtimeClient.query("INSERT INTO public.notifications(user_id, title) VALUES ($1, $2)", [customer, runtimeNotice])).rowCount, 1,
-      "runtime should retain application row-insert functionality");
-    assert.equal((await runtimeClient.query("DELETE FROM public.notifications WHERE user_id = $1 AND title = $2", [customer, runtimeNotice])).rowCount, 1,
-      "runtime should retain application row-delete functionality");
+    assert.equal((await runtimeClient.query("SELECT has_table_privilege(current_user,'public.notifications','INSERT') AS can_insert")).rows[0].can_insert, false,
+      "runtime cannot insert notification rows directly");
+    assert.equal((await runtimeClient.query("SELECT has_table_privilege(current_user,'public.notifications','DELETE') AS can_delete")).rows[0].can_delete, false,
+      "runtime cannot delete notification rows directly");
+    assert.equal((await runtimeClient.query("SELECT has_function_privilege(current_user,'public.karixo_rls_create_notification(uuid,text,public.notification_type,text,text,text,jsonb,text,uuid,bigint,text)','EXECUTE') AS can_create")).rows[0].can_create, true,
+      "runtime creates notifications only through the signed operation");
+    await assert.rejects(runtimeClient.query("INSERT INTO public.notifications(user_id, title) VALUES ($1, $2)", [customer, `runtime-${fixture}`]),
+      error => error.code === "42501" || error.code === "42501", "arbitrary notification insert is denied");
     await assert.rejects(runtimeClient.query("CREATE TABLE public.runtime_ddl_probe(id integer)"),
       (error) => error.code === "42501", "runtime cannot run DDL");
     await assert.rejects(runtimeClient.query("CREATE ROLE runtime_role_probe"),

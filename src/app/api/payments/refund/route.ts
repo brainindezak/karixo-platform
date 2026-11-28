@@ -155,6 +155,8 @@ export async function POST(req: NextRequest) {
 
       await createNotification({
         userId: auth.callerUser.user.id,
+        actorUserId: auth.callerUser.user.id,
+        operation: "payment_event",
         type: "payment",
         title: "درخواست بازگشت وجه ثبت شد",
         body: `مبلغ ${amount.toLocaleString("fa-IR")} تومان پس از بررسی تیم مالی بازگردانده می‌شود`,

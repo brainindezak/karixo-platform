@@ -14,6 +14,7 @@
 import { createHash, randomBytes } from "crypto";
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { enterRlsUserIdentity } from "@/db/rls-identity";
 import { sessions, users } from "@/db/schema";
 import { isAccountUsable } from "@/core/security/accountStatus";
 import type { NextRequest } from "next/server";
@@ -89,8 +90,36 @@ function newSession(input: { userId: string; ip?: string; userAgent?: string }) 
  * not revoked and not expired, refreshes last_used_at, and resolves the
  * user's DB role.
  */
+const ACCOUNT_TIMESTAMP_FIELDS = new Set([
+  "passwordUpdatedAt", "lockedUntil", "lastLoginAt", "phoneVerifiedAt", "emailVerifiedAt",
+  "otpExpiresAt", "termsAcceptedAt", "deletedAt", "suspendedAt", "createdAt", "updatedAt",
+]);
+
+function accountFromBootstrap(value: Record<string, unknown>): typeof users.$inferSelect {
+  const account: Record<string, unknown> = {};
+  for (const [column, raw] of Object.entries(value)) {
+    const key = column.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+    account[key] = ACCOUNT_TIMESTAMP_FIELDS.has(key) && typeof raw === "string" ? new Date(raw) : raw;
+  }
+  return account as typeof users.$inferSelect;
+}
+
 export async function validateSessionAccount(token: string): Promise<typeof users.$inferSelect | null> {
   if (!token || token.length < 32) return null;
+
+  // Once RLS rollout is explicitly enabled, users/sessions bootstrap is done
+  // by a narrowly scoped SECURITY DEFINER function keyed by the server-held
+  // token hash. The function returns only the matching usable account; no
+  // unauthenticated caller-selected user ID or RLS bypass is involved.
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+    const result = await db.execute(sql`SELECT session_id, last_used_at, account
+      FROM public.karixo_authenticate_session(${hashToken(token)})`);
+    const row = (result as unknown as { rows: Array<{ session_id: string; last_used_at: string | Date; account: Record<string, unknown> }> }).rows[0];
+    if (!row?.account || !isAccountUsable(accountFromBootstrap(row.account))) return null;
+    const account = accountFromBootstrap(row.account);
+    enterRlsUserIdentity({ kind: "user", subject: account.id });
+    return account;
+  }
 
   const now = new Date();
   const [user] = await db.select({
@@ -111,6 +140,11 @@ export async function validateSessionAccount(token: string): Promise<typeof user
     eq(sessions.id, user.sessionId), isNull(sessions.revokedAt), gt(sessions.expiresAt, now), lt(sessions.lastUsedAt, cutoff),
   )).catch(() => undefined);
 
+  // Only establish the scope after the database validated the session token,
+  // account state and user row. Body/header-supplied identity is never read.
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+    enterRlsUserIdentity({ kind: "user", subject: user.account.id });
+  }
   return user.account;
 }
 

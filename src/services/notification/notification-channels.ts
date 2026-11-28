@@ -2,13 +2,15 @@
 // Fans out business notifications to In-App, Melipayamak (SMS), and Email channels.
 // Robust delivery with zero blocking on failures.
 
-import type { NotificationType } from "@/app/api/_lib/notify-types";
+import type { NotificationOperation, NotificationType } from "@/app/api/_lib/notify-types";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
 export interface NotificationChannelInput {
   userId: string;
+  actorUserId: string;
+  operation: NotificationOperation;
   type: NotificationType;
   title: string;
   body?: string;
@@ -38,6 +40,8 @@ export class InAppNotificationChannel implements NotificationChannel {
       const { createNotification } = await import("@/app/api/_lib/notify");
       const created = await createNotification({
         userId: input.userId,
+        actorUserId: input.actorUserId,
+        operation: input.operation,
         type: input.type,
         title: input.title,
         body: input.body,

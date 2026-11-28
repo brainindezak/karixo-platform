@@ -606,6 +606,8 @@ export async function addTicketMessage(input: {
     if (staff) {
       await createNotification({
         userId: ticket.userId,
+        actorUserId: input.author.id,
+        operation: "ticket_event",
         type: "info",
         title: "پاسخ پشتیبانی به تیکت شما",
         body: ticket.subject,
@@ -615,6 +617,8 @@ export async function addTicketMessage(input: {
     } else if (ticket.assignedTo) {
       await createNotification({
         userId: ticket.assignedTo,
+        actorUserId: input.author.id,
+        operation: "ticket_event",
         type: "info",
         title: "پیام جدید کاربر در تیکت",
         body: ticket.subject,
@@ -836,6 +840,8 @@ export async function updateTicket(input: {
   ) {
     await createNotification({
       userId: updated.assignedTo,
+      actorUserId: input.actor.id,
+      operation: "ticket_event",
       type: "info",
       title: "تیکتی به شما ارجاع شد",
       body: updated.subject,
@@ -848,6 +854,8 @@ export async function updateTicket(input: {
   if (input.action.type === "status" && (updated.status === "resolved" || updated.status === "closed")) {
     await createNotification({
       userId: updated.userId,
+      actorUserId: input.actor.id,
+      operation: "ticket_event",
       type: updated.status === "resolved" ? "success" : "info",
       title: updated.status === "resolved" ? "تیکت شما حل شد" : "تیکت شما بسته شد",
       body: updated.subject,

@@ -83,7 +83,7 @@ test("existing single-owner PostgreSQL adoption is resumable and preserves servi
       cwd: root, env: { PATH: process.env.PATH, NODE_ENV: "test", DATABASE_URL: legacyUrl },
     });
     assert.equal(result.status, 0, result.stderr || result.stdout.slice(-6000));
-    assert.match(result.stdout, /applied 53 migration\(s\) successfully/);
+    assert.match(result.stdout, /applied 56 migration\(s\) successfully/);
 
     legacy = new pg.Client(legacyUrl);
     await legacy.connect();

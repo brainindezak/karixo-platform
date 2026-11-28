@@ -240,6 +240,8 @@ export async function POST(req: NextRequest) {
       // Notify finance staff (role-targeted) + the specialist.
       await createNotification({
         userId: ctx.user.id,
+        actorUserId: ctx.user.id,
+        operation: "withdrawal_event",
         type: "payment",
         title: "درخواست برداشت ثبت شد",
         body: `مبلغ ${result.amount.toLocaleString("fa-IR")} تومان در انتظار پردازش است`,

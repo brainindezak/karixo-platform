@@ -186,6 +186,8 @@ export async function POST(req: NextRequest) {
       // Notify the request owner that a new offer arrived.
       await createNotification({
         userId: request.userId,
+        actorUserId: auth.callerUser.user.id,
+        operation: "offer_event",
         type: "offer",
         title: "پیشنهاد جدید دریافت شد",
         body: `متخصص ${auth.callerUser.user.firstName ?? ""} ${auth.callerUser.user.lastName ?? ""} برای درخواست «${request.title}» پیشنهاد ارسال کرد`,

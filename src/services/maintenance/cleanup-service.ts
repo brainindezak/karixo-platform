@@ -13,13 +13,12 @@
 // `WHERE` predicate selects the next batch on the following tick — which is
 // what keeps a single scheduled tick inside Netlify's 30 s window (P2).
 
-import { lt, and, eq, inArray } from "drizzle-orm";
+import { lt, and, eq, inArray, sql } from "drizzle-orm";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { db } from "@/db";
 import type { MaintenanceConnection } from "@/db/maintenance-connection";
 import {
   sessions,
-  notifications,
   userActivityLogs,
   adminActivityLogs,
   agentAuditLogs,
@@ -89,26 +88,13 @@ export async function cleanupExpiredSessions(limit?: number, conn: MaintenanceCo
  * Unread notifications are never deleted — the user should see them.
  */
 export async function cleanupOldNotifications(limit?: number, conn: MaintenanceConnection = db): Promise<CleanupResult> {
-  const cutoff = new Date(Date.now() - RETENTION.readNotifications);
-  let deletedCount: number;
-  if (limit && limit > 0) {
-    const rows = await conn
-      .select({ id: notifications.id })
-      .from(notifications)
-      .where(and(eq(notifications.isRead, true), lt(notifications.createdAt, cutoff)))
-      .limit(limit);
-    if (rows.length === 0) {
-      deletedCount = 0;
-    } else {
-      const result = await conn.delete(notifications).where(and(inArray(notifications.id, rows.map((r) => r.id)), eq(notifications.isRead, true), lt(notifications.createdAt, cutoff)));
-      deletedCount = result.rowCount ?? 0;
-    }
-  } else {
-    const result = await conn
-      .delete(notifications)
-      .where(and(eq(notifications.isRead, true), lt(notifications.createdAt, cutoff)));
-    deletedCount = result.rowCount ?? 0;
-  }
+  // The worker receives only this narrow bounded operation, never SELECT or
+  // DELETE on notification rows. The definer function independently fixes the
+  // retention predicate and uses SKIP LOCKED for safe concurrent schedulers.
+  const batch = Math.max(1, Math.min(10_000, Math.floor(limit ?? 5_000)));
+  const result = await conn.execute(sql`SELECT public.karixo_rls_prune_read_notifications(${batch}) AS deleted_count`);
+  const deletedCount = Number((result as unknown as { rows?: Array<{ deleted_count: number | string }> })
+    .rows?.[0]?.deleted_count ?? 0);
   return {
     table: "notifications",
     deletedCount,

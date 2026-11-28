@@ -1,0 +1,543 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import pg from 'pg';
+
+const adminUrl = process.env.KARIXO_RLS_TEST_ADMIN_DATABASE_URL;
+const runtimeUrl = process.env.KARIXO_RLS_TEST_RUNTIME_DATABASE_URL;
+const secret = crypto.randomBytes(32);
+process.env.DATABASE_RLS_CONTEXT_SECRET = secret.toString('hex');
+process.env.DATABASE_RLS_CONTEXT_ENABLED = 'true';
+const [{ drizzle }, { sql }, { withRlsUserTransaction, signRlsUserIdentity, runWithRlsUserIdentity, enterRlsUserIdentity, installRlsPoolHooks }] = await Promise.all([
+  import('drizzle-orm/node-postgres'), import('drizzle-orm'), import('../../src/db/rls-identity.ts'),
+]);
+const signature = (subject, issued, nonce, xid) => crypto.createHmac('sha256', secret)
+  .update(`${subject}|${issued}|${nonce}|${xid}`, 'utf8').digest('hex');
+
+test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated and cleared on pooled reuse', async () => {
+  assert.ok(adminUrl && runtimeUrl, 'isolated local runner must supply admin/runtime DSNs');
+  const admin = new pg.Client(adminUrl);
+  const runtime = new pg.Client(runtimeUrl);
+  const otherRuntime = new pg.Client(runtimeUrl);
+  const pool = new pg.Pool({ connectionString: runtimeUrl, max: 2 });
+  installRlsPoolHooks(pool);
+  const database = drizzle(pool);
+  await Promise.all([admin.connect(), runtime.connect(), otherRuntime.connect()]);
+  try {
+    const { rows: [local] } = await admin.query("SELECT inet_server_addr() IS NULL AS socket_only, current_setting('listen_addresses') = '' AS no_tcp");
+    assert.deepEqual(local, { socket_only: true, no_tcp: true });
+    await admin.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
+      ON CONFLICT(singleton) DO UPDATE SET secret=excluded.secret, updated_at=now()`, [secret]);
+    const { rows: [acl] } = await admin.query(`SELECT
+      has_schema_privilege('karixo_runtime','karixo_private','USAGE') AS runtime_schema_usage,
+      has_table_privilege('karixo_runtime','karixo_private.rls_signing_key','SELECT') AS runtime_key_read,
+      has_table_privilege('karixo_runtime','karixo_private.rls_signing_key','UPDATE') AS runtime_key_write,
+      has_function_privilege('karixo_runtime','public.karixo_rls_verify_signature(text,text)','EXECUTE') AS runtime_verifier_exec,
+      has_function_privilege('karixo_runtime','public.karixo_rls_set_user_identity(text,bigint,uuid,bigint,text)','EXECUTE') AS runtime_setter_exec,
+      has_function_privilege('karixo_runtime','public.karixo_rls_context_ready()','EXECUTE') AS runtime_ready_exec`);
+    assert.deepEqual(acl, { runtime_schema_usage: false, runtime_key_read: false, runtime_key_write: false,
+      runtime_verifier_exec: false, runtime_setter_exec: true, runtime_ready_exec: true });
+    await assert.rejects(runtime.query('SELECT secret FROM karixo_private.rls_signing_key'), /permission denied/i);
+    assert.equal((await runtime.query('SELECT public.karixo_rls_context_ready() AS ready')).rows[0].ready, true);
+    const startup = spawnSync(process.execPath, ['scripts/startup-check.mjs'], {
+      cwd: process.cwd(), encoding: 'utf8', timeout: 15_000,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test',
+        DATABASE_URL: runtimeUrl, DATABASE_SSL: 'disable', DATABASE_RLS_CONTEXT_ENABLED: 'true',
+        DATABASE_RLS_CONTEXT_SECRET: secret.toString('hex'), NEXT_PUBLIC_SITE_URL: 'https://rls-fixture.invalid',
+        KARIXO_STARTUP_DB_BUDGET_MS: '1000', KARIXO_STARTUP_REFERENCE_CHECK: 'false' },
+    });
+    assert.equal(startup.status, 0, startup.stderr);
+    assert.match(startup.stdout, /database_ready/);
+    assert.equal(startup.stdout.includes(secret.toString('hex')), false, 'preflight never logs signing key');
+    const mismatch = spawnSync(process.execPath, ['scripts/startup-check.mjs'], {
+      cwd: process.cwd(), encoding: 'utf8', timeout: 15_000,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test',
+        DATABASE_URL: runtimeUrl, DATABASE_SSL: 'disable', DATABASE_RLS_CONTEXT_ENABLED: 'true',
+        DATABASE_RLS_CONTEXT_SECRET: crypto.randomBytes(32).toString('hex'), NEXT_PUBLIC_SITE_URL: 'https://rls-fixture.invalid',
+        KARIXO_STARTUP_DB_BUDGET_MS: '1000', KARIXO_STARTUP_REFERENCE_CHECK: 'false' },
+    });
+    assert.equal(mismatch.status, 3, mismatch.stderr);
+    assert.match(mismatch.stderr, /rls_context_key_mismatch/);
+    assert.equal(mismatch.stdout.includes(secret.toString('hex')), false);
+
+    // Bootstrap without an RLS identity is limited to a known server-held
+    // token hash and refuses expired, revoked, inactive, or unrelated users.
+    const rawTokenA = crypto.randomBytes(32).toString('hex');
+    const rawTokenB = crypto.randomBytes(32).toString('hex');
+    const tokenHashA = crypto.createHash('sha256').update(rawTokenA).digest('hex');
+    const tokenHashB = crypto.createHash('sha256').update(rawTokenB).digest('hex');
+    const tokenHashExpired = crypto.createHash('sha256').update(crypto.randomBytes(32)).digest('hex');
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
+      ('bootstrap-a','09990000001','client',true),('bootstrap-b','09990000002','client',false)`);
+    await admin.query(`INSERT INTO public.sessions(id,user_id,token_hash,expires_at) VALUES
+      ('bootstrap-session-a','bootstrap-a',$1,clock_timestamp()+interval '1 hour'),
+      ('bootstrap-session-b','bootstrap-b',$2,clock_timestamp()+interval '1 hour'),
+      ('bootstrap-expired','bootstrap-a',$3,clock_timestamp()-interval '1 second')`, [tokenHashA, tokenHashB, tokenHashExpired]);
+    const { rows: [bootstrapped] } = await runtime.query(`SELECT session_id,account->>'id' AS user_id,
+      account ? 'otpCode' AS includes_otp_secret, account ? 'refreshToken' AS includes_refresh_token
+      FROM public.karixo_authenticate_session($1)`, [tokenHashA]);
+    assert.deepEqual(bootstrapped, { session_id: 'bootstrap-session-a', user_id: 'bootstrap-a',
+      includes_otp_secret: false, includes_refresh_token: false });
+    assert.equal((await runtime.query('SELECT 1 FROM public.karixo_authenticate_session($1)', [tokenHashB])).rowCount, 0);
+    assert.equal((await runtime.query('SELECT 1 FROM public.karixo_authenticate_session($1)', [tokenHashExpired])).rowCount, 0);
+    assert.equal((await runtime.query("SELECT 1 FROM public.karixo_authenticate_session($1)", [crypto.createHash('sha256').update(crypto.randomBytes(32)).digest('hex')])).rowCount, 0);
+    await admin.query("UPDATE public.sessions SET revoked_at=clock_timestamp() WHERE id='bootstrap-session-a'");
+    assert.equal((await runtime.query('SELECT 1 FROM public.karixo_authenticate_session($1)', [tokenHashA])).rowCount, 0);
+    await admin.query("DELETE FROM public.users WHERE id IN ('bootstrap-a','bootstrap-b')");
+
+    // Rehearse the separate enrolled-Web capability group contract. The group
+    // must receive the same signed-identity policies, never a USING (true) bypass.
+    await admin.query(`DO $$ BEGIN
+      IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='karixo_backend_api') THEN
+        CREATE ROLE karixo_backend_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+      END IF;
+    END $$`);
+    await admin.query("GRANT karixo_backend_api TO karixo_runtime");
+    await admin.query(readFileSync('deploy/gerdoo/server-rls.sql', 'utf8'));
+    const { rows: broadChatPolicies } = await admin.query(`SELECT tablename,policyname FROM pg_policies
+      WHERE schemaname='public' AND tablename IN ('conversations','messages','chat_security_logs',
+        'chat_participant_state','chat_hidden_messages','chat_presence_leases','chat_upload_reservations',
+        'notifications','staff_notifications')
+        AND roles && ARRAY['karixo_runtime','karixo_backend_api']::name[]
+        AND (coalesce(qual,'')='true' OR coalesce(with_check,'')='true')`);
+    assert.deepEqual(broadChatPolicies, []);
+    const { rows: [messageColumnAcl] } = await admin.query(`SELECT
+      has_column_privilege('karixo_runtime','public.messages','is_read','INSERT') AS runtime_insert_read_state,
+      has_column_privilege('karixo_runtime','public.messages','is_read','UPDATE') AS runtime_update_read_state,
+      has_column_privilege('karixo_backend_api','public.messages','is_read','INSERT') AS backend_insert_read_state,
+      has_column_privilege('karixo_backend_api','public.messages','is_read','UPDATE') AS backend_update_read_state`);
+    assert.deepEqual(messageColumnAcl, { runtime_insert_read_state: true, runtime_update_read_state: true,
+      backend_insert_read_state: true, backend_update_read_state: true });
+    const { rows: [backendNotificationAcl] } = await admin.query(`SELECT
+      has_table_privilege('karixo_backend_api','public.notifications','SELECT') AS can_read,
+      has_table_privilege('karixo_backend_api','public.notifications','INSERT') AS can_insert,
+      has_table_privilege('karixo_backend_api','public.notifications','DELETE') AS can_delete,
+      has_column_privilege('karixo_backend_api','public.notifications','title','UPDATE') AS can_edit_title,
+      has_function_privilege('karixo_backend_api','public.karixo_rls_create_notification(uuid,text,public.notification_type,text,text,text,jsonb,text,uuid,bigint,text)','EXECUTE') AS can_create`);
+    assert.deepEqual(backendNotificationAcl, { can_read: true, can_insert: false, can_delete: false,
+      can_edit_title: false, can_create: true });
+
+    // Exercise the RLS boundary against the application's real chat tables.
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
+      ('rls-chat-a','09990000101','client',true),('rls-chat-b','09990000102','specialist',true),
+      ('rls-chat-c','09990000103','client',true),('rls-chat-support','09990000104','support_agent',true),
+      ('rls-chat-finance','09990000105','financial_manager',true),('rls-chat-admin','09990000106','super_admin',true)`);
+    await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES
+      ('rls-chat-client-a','rls-chat-a'),('rls-chat-client-c','rls-chat-c')`);
+    await admin.query("INSERT INTO public.specialist_profiles(id,user_id) VALUES ('rls-chat-specialist-b','rls-chat-b')");
+    await admin.query("INSERT INTO public.categories(id,name,slug) VALUES ('rls-chat-category','Fixture','rls-chat-category')");
+    await admin.query(`INSERT INTO public.requests(id,client_id,user_id,category_id,title,description,status,selected_specialist_id) VALUES
+      ('rls-chat-request-a','rls-chat-client-a','rls-chat-a','rls-chat-category','Fixture request','Fixture request body','specialist_selected','rls-chat-specialist-b'),
+      ('rls-chat-request-create','rls-chat-client-a','rls-chat-a','rls-chat-category','Creation workflow','Creation workflow body','specialist_selected','rls-chat-specialist-b'),
+      ('rls-chat-request-probe','rls-chat-client-a','rls-chat-a','rls-chat-category','Probe workflow','Probe workflow body','specialist_selected','rls-chat-specialist-b')`);
+    await admin.query(`INSERT INTO public.conversations(id,request_id,customer_id,specialist_id,status,participant_ids)
+      VALUES ('rls-chat-conv-a','rls-chat-request-a','rls-chat-a','rls-chat-specialist-b','active','["rls-chat-a","rls-chat-b"]'::jsonb),
+        ('rls-chat-conv-c',NULL,'rls-chat-c','rls-chat-specialist-b','active','["rls-chat-c","rls-chat-b"]'::jsonb)`);
+    await admin.query(`INSERT INTO public.messages(id,conversation_id,sender_id,content)
+      VALUES ('00000000-0000-4000-8000-000000000101','rls-chat-conv-a','rls-chat-a','A private message'),
+        ('00000000-0000-4000-8000-000000000102','rls-chat-conv-c','rls-chat-c','C private message')`);
+
+    // Exercise the actual Next.js conversation and message handlers under the
+    // runtime role, including session bootstrap and the real RLS pool adapter.
+    const apiToken = crypto.randomBytes(32).toString('hex');
+    const apiTokenB = crypto.randomBytes(32).toString('hex');
+    await admin.query(`INSERT INTO public.sessions(id,user_id,token_hash,expires_at) VALUES
+      ('rls-chat-api-session','rls-chat-a',$1,clock_timestamp()+interval '1 hour'),
+      ('rls-chat-api-session-b','rls-chat-b',$2,clock_timestamp()+interval '1 hour')`,
+    [crypto.createHash('sha256').update(apiToken).digest('hex'), crypto.createHash('sha256').update(apiTokenB).digest('hex')]);
+    process.env.DATABASE_URL = runtimeUrl;
+    process.env.DATABASE_SSL = 'disable';
+    process.env.NODE_ENV = 'test';
+    process.env.NEXT_PUBLIC_SITE_URL = 'http://localhost:3000';
+    process.env.CHAT_PARTICIPANT_STATE = 'true';
+    const { NextRequest } = await import('next/server');
+    const { POST: openConversation } = await import('../../src/app/api/chat/conversations/route.ts');
+    const { GET: readMessages, PATCH: markMessagesRead, POST: sendMessage } = await import('../../src/app/api/chat/messages/route.ts');
+    const cookie = `karixo_session=${apiToken}`;
+    const cookieB = `karixo_session=${apiTokenB}`;
+    const openResponse = await openConversation(new NextRequest('http://localhost/api/chat/conversations', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ requestId: 'rls-chat-request-create' }),
+    }));
+    assert.equal(openResponse.status, 201);
+    const apiConversationId = (await openResponse.json()).data.id;
+    assert.equal(apiConversationId, 'conv_rls-chat-request-create');
+    const clientMessageId = crypto.randomUUID();
+    const sendBody = { conversationId: apiConversationId, content: 'sent through the actual API', clientMessageId };
+    const sendResponse = await sendMessage(new NextRequest('http://localhost/api/chat/messages', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(sendBody),
+    }));
+    assert.equal(sendResponse.status, 200);
+    const sentMessage = (await sendResponse.json()).data;
+    assert.equal(sentMessage.content, 'sent through the actual API');
+    const retryResponse = await sendMessage(new NextRequest('http://localhost/api/chat/messages', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(sendBody),
+    }));
+    assert.equal(retryResponse.status, 200);
+    assert.equal((await retryResponse.json()).data.id, sentMessage.id, 'message retry is idempotent');
+    const { rows: [inboxRow] } = await admin.query(`SELECT id,user_id,is_read,metadata->>'messageId' AS message_id
+      FROM public.notifications WHERE user_id='rls-chat-b' AND metadata->>'messageId'=$1`, [sentMessage.id]);
+    assert.ok(inboxRow?.id);
+    assert.equal(inboxRow.is_read, false);
+    assert.equal(inboxRow.message_id, sentMessage.id);
+    const notificationRowsFor = async (subject) => withRlsUserTransaction(
+      database, { kind: 'user', subject }, async tx => (await tx.execute(sql`SELECT id FROM public.notifications
+        WHERE id=${inboxRow.id}::uuid`)).rows);
+    assert.deepEqual(await notificationRowsFor('rls-chat-b'), [{ id: inboxRow.id }]);
+    assert.deepEqual(await notificationRowsFor('rls-chat-a'), [], 'notification content is recipient-only');
+    const crossUserUpdate = await withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-a' }, tx =>
+      tx.execute(sql`UPDATE public.notifications SET is_read=true, read_at=now() WHERE id=${inboxRow.id}::uuid`));
+    assert.equal(crossUserUpdate.rowCount, 0, 'another user cannot mark the notification read');
+    await assert.rejects(withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-b' }, tx =>
+      tx.execute(sql`UPDATE public.notifications SET title='tampered' WHERE id=${inboxRow.id}::uuid`)),
+      error => error.cause?.code === '42501' || error.code === '42501');
+    const { rows: [notificationAcl] } = await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.notifications','DELETE') AS runtime_delete,
+      has_column_privilege('karixo_runtime','public.notifications','title','UPDATE') AS runtime_edit_title,
+      has_function_privilege('karixo_runtime','public.karixo_rls_create_notification(uuid,text,public.notification_type,text,text,text,jsonb,text,uuid,bigint,text)','EXECUTE') AS runtime_create_exec`);
+    assert.deepEqual(notificationAcl, { runtime_delete: false, runtime_edit_title: false, runtime_create_exec: true });
+    await admin.query('BEGIN');
+    try {
+      await admin.query('SET LOCAL ROLE authenticated');
+      await admin.query("SELECT set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: 'rls-chat-b' })]);
+      assert.deepEqual((await admin.query('SELECT id FROM public.notifications WHERE id=$1', [inboxRow.id])).rows,
+        [{ id: inboxRow.id }], 'Realtime JWT can subscribe only to the recipient notification');
+      await admin.query("SELECT set_config('request.jwt.claims',$1,true)", [JSON.stringify({ sub: 'rls-chat-a' })]);
+      assert.deepEqual((await admin.query('SELECT id FROM public.notifications WHERE id=$1', [inboxRow.id])).rows, []);
+    } finally { await admin.query('ROLLBACK'); }
+    const supportNoticeId = crypto.randomUUID();
+    const financeNoticeId = crypto.randomUUID();
+    await admin.query(`INSERT INTO public.staff_notifications(id,target_role_key,category,title) VALUES
+      ($1,'support_agent','fixture','support-only'),($2,'financial_manager','fixture','finance-only')`,
+      [supportNoticeId, financeNoticeId]);
+    const staffNotificationsFor = async subject => withRlsUserTransaction(database, { kind: 'user', subject }, async tx =>
+      (await tx.execute(sql`SELECT id FROM public.staff_notifications WHERE id IN (${supportNoticeId}::uuid,${financeNoticeId}::uuid) ORDER BY id`)).rows);
+    assert.deepEqual(await staffNotificationsFor('rls-chat-support'), [{ id: supportNoticeId }], 'support sees only its role channel');
+    assert.deepEqual(await staffNotificationsFor('rls-chat-finance'), [{ id: financeNoticeId }], 'finance sees only its role channel');
+    assert.deepEqual(await staffNotificationsFor('rls-chat-admin'),
+      [{ id: [supportNoticeId, financeNoticeId].sort()[0] }, { id: [supportNoticeId, financeNoticeId].sort()[1] }],
+      'super admin can see both role channels');
+    const crossRoleStaffUpdate = await withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-support' }, tx =>
+      tx.execute(sql`UPDATE public.staff_notifications SET is_read=true WHERE id=${financeNoticeId}::uuid`));
+    assert.equal(crossRoleStaffUpdate.rowCount, 0, 'staff cannot acknowledge another role channel');
+    const staffUpdate = await withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-support' }, tx =>
+      tx.execute(sql`UPDATE public.staff_notifications SET is_read=true WHERE id=${supportNoticeId}::uuid`));
+    assert.equal(staffUpdate.rowCount, 1, 'staff can acknowledge its own role channel');
+    const historyResponse = await readMessages(new NextRequest(`http://localhost/api/chat/messages?conversationId=${encodeURIComponent(apiConversationId)}`, {
+      headers: { cookie },
+    }));
+    assert.equal(historyResponse.status, 200);
+    assert.equal((await historyResponse.json()).data.at(-1).content, 'sent through the actual API');
+    const receiptResponse = await markMessagesRead(new NextRequest('http://localhost/api/chat/messages', {
+      method: 'PATCH', headers: { cookie: cookieB, 'content-type': 'application/json' },
+      body: JSON.stringify({ conversationId: apiConversationId, messageIds: [sentMessage.id] }),
+    }));
+    assert.equal(receiptResponse.status, 200);
+    assert.deepEqual((await receiptResponse.json()).data, { updated: 1 });
+    assert.equal((await admin.query('SELECT is_read FROM public.messages WHERE id=$1', [sentMessage.id])).rows[0].is_read, true);
+    const { POST: updatePersonal } = await import('../../src/app/api/chat/conversations/[id]/personal/route.ts');
+    const { POST: postPresence } = await import('../../src/app/api/chat/conversations/[id]/presence/route.ts');
+    const chatParams = { params: Promise.resolve({ id: apiConversationId }) };
+    const personal = (tokenCookie, action, extra = {}) => updatePersonal(new NextRequest('http://localhost/api/chat/conversations/personal', {
+      method: 'POST', headers: { cookie: tokenCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ action, ...extra }),
+    }), chatParams);
+    assert.equal((await personal(cookie, 'share-presence', { enabled: true })).status, 200);
+    assert.equal((await personal(cookieB, 'share-presence', { enabled: true })).status, 200);
+    const { withChatCaller } = await import('../../src/app/api/_lib/chat-access.ts');
+    const appDb = await import('../../src/db/index.ts');
+    const presenceWriteProbe = await withChatCaller(new NextRequest('http://localhost/api/chat/conversations', { headers: { cookie } }), async () =>
+      (await appDb.pool.query(`SELECT public.karixo_rls_chat_presence_enabled($1,$2) AS sharing,
+        public.karixo_rls_chat_presence_can_write($1,$3) AS can_write`, [apiConversationId, 'rls-chat-a', 'rls-chat-api-session'])).rows[0]);
+    assert.deepEqual(presenceWriteProbe, { sharing: true, can_write: true });
+    const presence = (tokenCookie, typing) => postPresence(new NextRequest('http://localhost/api/chat/conversations/presence', {
+      method: 'POST', headers: { cookie: tokenCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ visible: true, typing }),
+    }), chatParams);
+    let ownerPresence;
+    try { ownerPresence = await presence(cookie, true); }
+    catch (error) { throw new Error(`owner presence RLS: ${error.cause?.message ?? error.message}`, { cause: error }); }
+    assert.equal(ownerPresence.status, 200);
+    const ownerPresenceRefresh = await presence(cookie, false);
+    assert.equal(ownerPresenceRefresh.status, 200, 'existing owner lease refresh uses the UPDATE RLS policy');
+    const [concurrentPresenceA, concurrentPresenceB] = await Promise.all([presence(cookie, true), presence(cookie, false)]);
+    assert.equal(concurrentPresenceA.status, 200);
+    assert.equal(concurrentPresenceB.status, 200, 'pair advisory lock serializes concurrent lease refreshes');
+    assert.equal((await admin.query('SELECT count(*)::int AS count FROM public.chat_presence_leases WHERE conversation_id=$1 AND session_id=$2',
+      [apiConversationId, 'rls-chat-api-session'])).rows[0].count, 1);
+    const peerPresence = await presence(cookieB, false);
+    assert.equal(peerPresence.status, 200);
+    assert.equal((await peerPresence.json()).data.online, true);
+    assert.equal((await personal(cookie, 'hide-message', { messageId: sentMessage.id })).status, 200);
+    const hiddenForOwner = await readMessages(new NextRequest(`http://localhost/api/chat/messages?conversationId=${encodeURIComponent(apiConversationId)}`, { headers: { cookie } }));
+    assert.deepEqual((await hiddenForOwner.json()).data, []);
+    const stillVisibleToPeer = await readMessages(new NextRequest(`http://localhost/api/chat/messages?conversationId=${encodeURIComponent(apiConversationId)}`, { headers: { cookie: cookieB } }));
+    assert.equal((await stillVisibleToPeer.json()).data[0].content, 'sent through the actual API');
+
+    // The real upload reservation table is owner-bound, not merely protected by
+    // the outer file-upload route. Cross-user reads/writes must remain isolated.
+    const reservationKey = `chat/${crypto.randomBytes(16).toString('hex')}.png`;
+    await withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-a' }, async tx => {
+      await tx.execute(sql`INSERT INTO public.chat_upload_reservations(object_key,owner_user_id,byte_size)
+        VALUES (${reservationKey},'rls-chat-a',4096)`);
+    });
+    const otherOwnerReservation = await withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-b' }, async tx =>
+      (await tx.execute(sql`SELECT object_key FROM public.chat_upload_reservations WHERE object_key=${reservationKey}`)).rows);
+    assert.deepEqual(otherOwnerReservation, []);
+    await assert.rejects(withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-b' }, async tx =>
+      tx.execute(sql`INSERT INTO public.chat_upload_reservations(object_key,owner_user_id,byte_size)
+        VALUES (${`chat/${crypto.randomBytes(16).toString('hex')}.png`},'rls-chat-a',4096)`)));
+    await withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-a' }, async tx => {
+      await tx.execute(sql`DELETE FROM public.chat_upload_reservations WHERE object_key=${reservationKey}`);
+    });
+
+    const messagesFor = async (subject, conversationId) => runWithRlsUserIdentity({ kind: 'user', subject }, async () =>
+      (await pool.query('SELECT content FROM public.messages WHERE conversation_id=$1 ORDER BY content', [conversationId])).rows);
+    assert.deepEqual(await messagesFor('rls-chat-a','rls-chat-conv-a'), [{ content: 'A private message' }]);
+    assert.deepEqual(await messagesFor('rls-chat-a','rls-chat-conv-c'), []);
+    assert.deepEqual(await messagesFor('rls-chat-c','rls-chat-conv-a'), []);
+    assert.deepEqual(await messagesFor('rls-chat-c','rls-chat-conv-c'), [{ content: 'C private message' }]);
+    const [parallelChatA, parallelChatC] = await Promise.all([
+      messagesFor('rls-chat-a','rls-chat-conv-a'), messagesFor('rls-chat-c','rls-chat-conv-c'),
+    ]);
+    assert.deepEqual(parallelChatA, [{ content: 'A private message' }]);
+    assert.deepEqual(parallelChatC, [{ content: 'C private message' }]);
+    const [transactionChatA, transactionChatC] = await Promise.all([
+      withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-a' }, async tx => {
+        await tx.execute(sql`SELECT pg_sleep(0.03)`);
+        return (await tx.execute(sql`SELECT content FROM public.messages WHERE conversation_id='rls-chat-conv-a' ORDER BY content`)).rows;
+      }),
+      withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-c' }, async tx => {
+        await tx.execute(sql`SELECT pg_sleep(0.03)`);
+        return (await tx.execute(sql`SELECT content FROM public.messages WHERE conversation_id='rls-chat-conv-c' ORDER BY content`)).rows;
+      }),
+    ]);
+    assert.deepEqual(transactionChatA, [{ content: 'A private message' }]);
+    assert.deepEqual(transactionChatC, [{ content: 'C private message' }]);
+
+    const createdConversation = await withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-a' }, async tx => {
+      try {
+        await tx.execute(sql`INSERT INTO public.conversations(id,request_id,customer_id,specialist_id,status,participant_ids)
+          VALUES ('rls-chat-created','rls-chat-request-probe','rls-chat-a','rls-chat-specialist-b','active','["rls-chat-a","rls-chat-b"]'::jsonb)`);
+        const visibility = await tx.execute(sql`SELECT public.karixo_rls_chat_is_participant('rls-chat-created') AS participant,
+          public.karixo_rls_chat_can_read('rls-chat-created') AS can_read`);
+        assert.deepEqual(visibility.rows, [{ participant: true, can_read: true }]);
+        assert.deepEqual((await tx.execute(sql`SELECT id FROM public.conversations WHERE id='rls-chat-created'`)).rows,
+          [{ id: 'rls-chat-created' }]);
+        const inserted = await tx.execute(sql`INSERT INTO public.messages(conversation_id,sender_id,content)
+          VALUES ('rls-chat-created','rls-chat-a','sent through actual RLS') RETURNING id`);
+        await tx.execute(sql`UPDATE public.conversations SET last_message_preview='sent through actual RLS', last_message_at=clock_timestamp()
+          WHERE id='rls-chat-created'`);
+        return inserted.rows[0].id;
+      } catch (error) { throw new Error(`actual chat RLS: ${error.cause?.message ?? error.message}`, { cause: error }); }
+    });
+    assert.ok(createdConversation);
+    await assert.rejects(withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-c' }, async tx =>
+      tx.execute(sql`INSERT INTO public.conversations(id,request_id,customer_id,specialist_id,status)
+        VALUES ('rls-chat-forged','rls-chat-request-a','rls-chat-a','rls-chat-specialist-b','active')`)));
+    await assert.rejects(withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-a' }, async tx =>
+      tx.execute(sql`INSERT INTO public.messages(conversation_id,sender_id,content)
+        VALUES ('rls-chat-conv-c','rls-chat-a','cross-thread attempt')`)));
+    await assert.rejects(withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-a' }, async tx =>
+      tx.execute(sql`INSERT INTO public.messages(conversation_id,sender_id,content,is_read,read_at)
+        VALUES ('rls-chat-conv-a','rls-chat-a','forged read state',true,clock_timestamp())`)));
+    await assert.rejects(runWithRlsUserIdentity({ kind: 'user', subject: 'rls-chat-a' }, async () =>
+      pool.query("DELETE FROM public.messages WHERE id='00000000-0000-4000-8000-000000000101'")), /permission denied/i);
+    assert.deepEqual(await runWithRlsUserIdentity({ kind: 'user', subject: 'rls-chat-a' }, async () =>
+      (await pool.query(`SELECT id FROM public.conversations WHERE id IN ('rls-chat-conv-a','rls-chat-conv-c') ORDER BY id`)).rows),
+    [{ id: 'rls-chat-conv-a' }]);
+    assert.deepEqual(await runWithRlsUserIdentity({ kind: 'user', subject: 'rls-chat-support' }, async () =>
+      (await pool.query(`SELECT id FROM public.conversations WHERE id IN ('rls-chat-conv-a','rls-chat-conv-c') ORDER BY id`)).rows),
+    [{ id: 'rls-chat-conv-a' }, { id: 'rls-chat-conv-c' }]);
+    assert.deepEqual(await runWithRlsUserIdentity({ kind: 'user', subject: 'rls-chat-finance' }, async () =>
+      (await pool.query(`SELECT id FROM public.conversations WHERE id IN ('rls-chat-conv-a','rls-chat-conv-c') ORDER BY id`)).rows), []);
+    await withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-a' }, async tx => {
+      await tx.execute(sql`INSERT INTO public.chat_security_logs(conversation_id,sender_id,message_content,detected_type,detected_value)
+        VALUES ('rls-chat-conv-a','rls-chat-a','[redacted]','phone',NULL)`);
+    });
+    const staffChatLogCount = await runWithRlsUserIdentity({ kind: 'user', subject: 'rls-chat-support' }, async () =>
+      (await pool.query("SELECT count(*)::int AS count FROM public.chat_security_logs WHERE conversation_id='rls-chat-conv-a'")).rows[0].count);
+    assert.equal(staffChatLogCount, 1);
+    const financeChatLogCount = await runWithRlsUserIdentity({ kind: 'user', subject: 'rls-chat-finance' }, async () =>
+      (await pool.query("SELECT count(*)::int AS count FROM public.chat_security_logs")).rows[0].count);
+    assert.equal(financeChatLogCount, 0);
+    await assert.rejects(withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-a' }, async tx =>
+      tx.execute(sql`INSERT INTO public.chat_security_logs(conversation_id,sender_id,message_content,detected_type,detected_value)
+        VALUES ('rls-chat-conv-a','rls-chat-a','raw message text','phone',NULL)`)));
+    await withRlsUserTransaction(database, { kind: 'user', subject: 'rls-chat-b' }, async tx => {
+      await tx.execute(sql`UPDATE public.messages SET is_read=true, read_at=clock_timestamp()
+        WHERE id='00000000-0000-4000-8000-000000000101'`);
+    });
+    assert.equal((await admin.query("SELECT is_read FROM public.messages WHERE id='00000000-0000-4000-8000-000000000101'" )).rows[0].is_read, true);
+    await assert.rejects(runWithRlsUserIdentity({ kind: 'user', subject: 'rls-chat-support' }, async () =>
+      pool.query(`INSERT INTO public.messages(conversation_id,sender_id,content) VALUES ('rls-chat-conv-a','rls-chat-support','staff write denied')`)));
+    await admin.query("DELETE FROM public.conversations WHERE customer_id LIKE 'rls-chat-%'");
+    await admin.query("DELETE FROM public.requests WHERE id IN ('rls-chat-request-a','rls-chat-request-create','rls-chat-request-probe')");
+    await admin.query("DELETE FROM public.users WHERE id LIKE 'rls-chat-%'");
+    await admin.query("DELETE FROM public.categories WHERE id='rls-chat-category'");
+
+    await admin.query('DROP TABLE IF EXISTS public.rls_identity_fixture');
+    await admin.query(`CREATE TABLE public.rls_identity_fixture(id text PRIMARY KEY, owner_id text NOT NULL, payload text NOT NULL);
+      ALTER TABLE public.rls_identity_fixture ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE public.rls_identity_fixture FORCE ROW LEVEL SECURITY;
+      CREATE POLICY rls_identity_fixture_owner ON public.rls_identity_fixture TO karixo_runtime
+        USING (owner_id = public.karixo_rls_user_id())
+        WITH CHECK (owner_id = public.karixo_rls_user_id());
+      GRANT SELECT, INSERT, UPDATE, DELETE ON public.rls_identity_fixture TO karixo_runtime;
+      INSERT INTO public.rls_identity_fixture VALUES ('a-1','user-a','A secret'),('b-1','user-b','B secret')`);
+
+    // Exercise both automatic pooled-query binding and the explicit Drizzle
+    // transaction boundary. A global-pool query inside the async user scope is
+    // independently bound; outside that scope it fails closed.
+    const helperResult = await withRlsUserTransaction(database, { kind: 'user', subject: 'user-a' }, async tx => {
+      const scoped = (await tx.execute(sql`SELECT id,payload FROM public.rls_identity_fixture ORDER BY id`)).rows;
+      const poolScoped = (await pool.query('SELECT id FROM public.rls_identity_fixture ORDER BY id')).rows;
+      await assert.rejects(
+        runWithRlsUserIdentity({ kind: 'user', subject: 'user-b' }, () => tx.execute(sql`SELECT id FROM public.rls_identity_fixture`)),
+        error => {
+          let current = error;
+          while (current) {
+            if (String(current.message).includes('RLS_TRANSACTION_IDENTITY_MISMATCH')) return true;
+            current = current.cause;
+          }
+          return false;
+        },
+      );
+      return { scoped, poolScoped };
+    });
+    assert.deepEqual(helperResult, {
+      scoped: [{ id: 'a-1', payload: 'A secret' }],
+      poolScoped: [{ id: 'a-1' }],
+    });
+    assert.deepEqual((await pool.query('SELECT id FROM public.rls_identity_fixture')).rows, []);
+    const scopeA = await runWithRlsUserIdentity({ kind: 'user', subject: 'user-a' }, async () =>
+      (await pool.query('SELECT id FROM public.rls_identity_fixture ORDER BY id')).rows);
+    const scopeB = await runWithRlsUserIdentity({ kind: 'user', subject: 'user-b' }, async () =>
+      (await pool.query('SELECT id FROM public.rls_identity_fixture ORDER BY id')).rows);
+    assert.deepEqual(scopeA, [{ id: 'a-1' }]);
+    assert.deepEqual(scopeB, [{ id: 'b-1' }]);
+    const entered = await runWithRlsUserIdentity({ kind: 'user', subject: 'user-a' }, async () => {
+      enterRlsUserIdentity({ kind: 'user', subject: 'user-b' });
+      return (await pool.query('SELECT id FROM public.rls_identity_fixture ORDER BY id')).rows;
+    });
+    assert.deepEqual(entered, [{ id: 'b-1' }]);
+    const [parallelA, parallelB] = await Promise.all([
+      runWithRlsUserIdentity({ kind: 'user', subject: 'user-a' }, async () =>
+        (await pool.query('SELECT id FROM public.rls_identity_fixture ORDER BY id')).rows),
+      runWithRlsUserIdentity({ kind: 'user', subject: 'user-b' }, async () =>
+        (await pool.query('SELECT id FROM public.rls_identity_fixture ORDER BY id')).rows),
+    ]);
+    assert.deepEqual(parallelA, [{ id: 'a-1' }]);
+    assert.deepEqual(parallelB, [{ id: 'b-1' }]);
+    const proof = signRlsUserIdentity({ kind: 'user', subject: 'user-a' }, '123456');
+    assert.equal(proof.signature, signature('user-a', proof.issuedAt, proof.nonce, '123456'));
+    assert.throws(() => signRlsUserIdentity({ kind: 'user', subject: 'user-a|user-b' }, '123456'), /Invalid RLS identity/i);
+
+    // Client-controlled custom GUC is not evidence of identity.
+    await runtime.query('BEGIN');
+    await runtime.query("SELECT set_config('karixo.rls_identity','user-b|9999999999|00000000-0000-0000-0000-000000000000|1|" + '0'.repeat(64) + "',true)");
+    assert.deepEqual((await runtime.query('SELECT id FROM public.rls_identity_fixture')).rows, []);
+    await runtime.query('ROLLBACK');
+
+    // The SECURITY DEFINER setter checks the HMAC and active xid; policies
+    // independently verify the signed context on every access.
+    await runtime.query('BEGIN');
+    const { rows: [{ xid }] } = await runtime.query('SELECT txid_current()::text AS xid');
+    const issued = Math.floor(Date.now() / 1000);
+    const nonce = crypto.randomUUID();
+    await runtime.query('SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)',
+      ['user-a', issued, nonce, xid, signature('user-a', issued, nonce, xid)]);
+    assert.deepEqual((await runtime.query('SELECT id,payload FROM public.rls_identity_fixture ORDER BY id')).rows,
+      [{ id: 'a-1', payload: 'A secret' }]);
+    assert.equal((await runtime.query("UPDATE public.rls_identity_fixture SET payload='tampered' WHERE id='b-1' RETURNING id")).rowCount, 0);
+    await assert.rejects(runtime.query("INSERT INTO public.rls_identity_fixture VALUES ('forged','user-b','forged')"), /row-level security/i);
+    await runtime.query('COMMIT');
+
+    // A transaction's valid proof cannot be replayed after the transaction id changes.
+    await runtime.query('BEGIN');
+    await runtime.query("SELECT set_config('karixo.rls_identity',$1,true)",
+      [`user-a|${issued}|${nonce}|${xid}|${signature('user-a', issued, nonce, xid)}`]);
+    assert.deepEqual((await runtime.query('SELECT id FROM public.rls_identity_fixture')).rows, []);
+    await runtime.query('COMMIT');
+
+    // Same physical client reused for another transaction has no prior identity.
+    await runtime.query('BEGIN');
+    assert.deepEqual((await runtime.query('SELECT id FROM public.rls_identity_fixture')).rows, []);
+    await runtime.query('ROLLBACK');
+
+    // Concurrent pooled sessions carry independent user contexts.
+    async function readAs(client, subject) {
+      await client.query('BEGIN');
+      try {
+        const { rows: [{ xid: txid }] } = await client.query('SELECT txid_current()::text AS xid');
+        const ts = Math.floor(Date.now() / 1000);
+        const n = crypto.randomUUID();
+        await client.query('SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)',
+          [subject, ts, n, txid, signature(subject, ts, n, txid)]);
+        return (await client.query('SELECT id FROM public.rls_identity_fixture ORDER BY id')).rows.map(r => r.id);
+      } finally { await client.query('ROLLBACK'); }
+    }
+    const [aRows, bRows] = await Promise.all([readAs(runtime, 'user-a'), readAs(otherRuntime, 'user-b')]);
+    assert.deepEqual(aRows, ['a-1']);
+    assert.deepEqual(bRows, ['b-1']);
+
+    // Stale, wrong-xid, and wrong-signature proofs are rejected by the setter.
+    await runtime.query('BEGIN');
+    const { rows: [{ xid: finalXid }] } = await runtime.query('SELECT txid_current()::text AS xid');
+    const badNonce = crypto.randomUUID();
+    await assert.rejects(runtime.query('SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)',
+      ['user-a', issued - 120, badNonce, finalXid, signature('user-a', issued - 120, badNonce, finalXid)]), /invalid or stale/i);
+    await runtime.query('ROLLBACK');
+    await runtime.query('BEGIN');
+    const { rows: [{ xid: badSigXid }] } = await runtime.query('SELECT txid_current()::text AS xid');
+    await assert.rejects(runtime.query('SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)',
+      ['user-a', issued, badNonce, badSigXid, '0'.repeat(64)]), /invalid transaction-bound/i);
+    await runtime.query('ROLLBACK');
+
+    // Worker retention receives no notification-table access; concurrent
+    // retries use the single bounded SECURITY DEFINER operation only.
+    await admin.query('CREATE ROLE karixo_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS');
+    await admin.query('GRANT EXECUTE ON FUNCTION public.karixo_rls_prune_read_notifications(integer) TO karixo_worker');
+    const { rows: [workerAcl] } = await admin.query(`SELECT
+      has_table_privilege('karixo_worker','public.notifications','SELECT') AS can_select,
+      has_table_privilege('karixo_worker','public.notifications','DELETE') AS can_delete,
+      has_function_privilege('karixo_worker','public.karixo_rls_prune_read_notifications(integer)','EXECUTE') AS can_prune`);
+    assert.deepEqual(workerAcl, { can_select: false, can_delete: false, can_prune: true });
+    await admin.query("INSERT INTO public.users(id,phone,role,is_active) VALUES ('rls-notification-cleanup','09990000999','client',true)");
+    const staleIds = Array.from({ length: 6 }, () => crypto.randomUUID());
+    const unreadStaleId = crypto.randomUUID();
+    for (const id of staleIds) await admin.query(`INSERT INTO public.notifications
+      (id,user_id,type,title,is_read,read_at,created_at) VALUES ($1,'rls-notification-cleanup','info','expired fixture',true,
+      clock_timestamp()-interval '91 days',clock_timestamp()-interval '91 days')`, [id]);
+    await admin.query(`INSERT INTO public.notifications
+      (id,user_id,type,title,is_read,created_at) VALUES ($1,'rls-notification-cleanup','info','unread fixture',false,
+      clock_timestamp()-interval '91 days')`, [unreadStaleId]);
+    const workers = [new pg.Client(adminUrl), new pg.Client(adminUrl)];
+    await Promise.all(workers.map(client => client.connect()));
+    try {
+      const prune = async client => {
+        await client.query('BEGIN');
+        try {
+          await client.query('SET LOCAL ROLE karixo_worker');
+          const { rows: [row] } = await client.query('SELECT public.karixo_rls_prune_read_notifications(2) AS deleted');
+          await client.query('COMMIT');
+          return row.deleted;
+        } catch (error) { await client.query('ROLLBACK'); throw error; }
+      };
+      const concurrent = await Promise.all(workers.map(prune));
+      assert.equal(concurrent.reduce((sum, value) => sum + value, 0), 4);
+      assert.equal((await prune(workers[0])), 2);
+      assert.equal((await prune(workers[0])), 0, 'replayed cleanup is idempotent');
+      assert.equal((await admin.query('SELECT count(*)::int AS n FROM public.notifications WHERE id=ANY($1::uuid[])', [staleIds])).rows[0].n, 0);
+      assert.equal((await admin.query('SELECT count(*)::int AS n FROM public.notifications WHERE id=$1', [unreadStaleId])).rows[0].n, 1,
+        'cleanup never deletes unread notification rows');
+      await admin.query("DELETE FROM public.users WHERE id='rls-notification-cleanup'");
+    } finally { await Promise.all(workers.map(client => client.end())); }
+  } finally {
+    await runtime.query('DROP TABLE IF EXISTS public.rls_identity_fixture').catch(() => {});
+    await admin.query('DELETE FROM karixo_private.rls_signing_key WHERE singleton=true').catch(() => {});
+    await Promise.all([admin.end(), runtime.end(), otherRuntime.end(), pool.end()]);
+  }
+});
