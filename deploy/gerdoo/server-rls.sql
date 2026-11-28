@@ -17,7 +17,10 @@ DO $$ BEGIN
      OR to_regprocedure('public.karixo_rls_append_financial_audit(uuid,text,text,text,text,text,jsonb,jsonb,integer,text,text,jsonb,uuid,bigint,text)') IS NULL
      OR to_regprocedure('public.karixo_rls_finance_staff()') IS NULL
      OR to_regprocedure('public.karixo_rls_authorize_payment_mutation(text,text,bigint,uuid,text)') IS NULL
-     OR to_regprocedure('public.karixo_rls_payment_by_gateway_ref(text)') IS NULL THEN
+     OR to_regprocedure('public.karixo_rls_payment_by_gateway_ref(text)') IS NULL
+     OR to_regprocedure('public.karixo_rls_can_create_escrow(text,text,text)') IS NULL
+     OR to_regprocedure('public.karixo_rls_guard_escrow_write()') IS NULL
+     OR to_regprocedure('public.karixo_rls_guard_refund_write()') IS NULL THEN
     RAISE EXCEPTION 'transaction-bound chat, notification and finance RLS migrations must be applied before backend grants';
   END IF;
 END $$;
@@ -89,6 +92,34 @@ CREATE POLICY karixo_staff_notifications_role_update_backend ON public.staff_not
 GRANT EXECUTE ON FUNCTION public.karixo_rls_finance_staff() TO karixo_backend_api;
 GRANT EXECUTE ON FUNCTION public.karixo_rls_authorize_payment_mutation(text,text,bigint,uuid,text) TO karixo_backend_api;
 GRANT EXECUTE ON FUNCTION public.karixo_rls_payment_by_gateway_ref(text) TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_can_create_escrow(text,text,text) TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_escrow_client(uuid) TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_escrow_specialist(uuid) TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_refund_specialist(uuid) TO karixo_backend_api;
+REVOKE ALL ON public.escrows,public.refunds FROM karixo_backend_api;
+GRANT SELECT,INSERT ON public.escrows TO karixo_backend_api;
+GRANT UPDATE(status,release_requested_at,released_at,updated_at) ON public.escrows TO karixo_backend_api;
+GRANT SELECT,INSERT ON public.refunds TO karixo_backend_api;
+GRANT UPDATE(status,reviewed_by,review_note,reviewed_at,completed_at,provider_reference,updated_at) ON public.refunds TO karixo_backend_api;
+DROP POLICY IF EXISTS karixo_escrows_select_backend ON public.escrows;
+DROP POLICY IF EXISTS karixo_escrows_insert_backend ON public.escrows;
+DROP POLICY IF EXISTS karixo_escrows_update_backend ON public.escrows;
+DROP POLICY IF EXISTS karixo_refunds_select_backend ON public.refunds;
+DROP POLICY IF EXISTS karixo_refunds_insert_backend ON public.refunds;
+DROP POLICY IF EXISTS karixo_refunds_update_backend ON public.refunds;
+CREATE POLICY karixo_escrows_select_backend ON public.escrows FOR SELECT TO karixo_backend_api
+  USING (public.karixo_rls_escrow_client(id) OR public.karixo_rls_escrow_specialist(id) OR public.karixo_rls_finance_staff());
+CREATE POLICY karixo_escrows_insert_backend ON public.escrows FOR INSERT TO karixo_backend_api
+  WITH CHECK (public.karixo_rls_can_create_escrow(client_id,request_id,specialist_id));
+CREATE POLICY karixo_escrows_update_backend ON public.escrows FOR UPDATE TO karixo_backend_api
+  USING (public.karixo_rls_escrow_client(id) OR public.karixo_rls_escrow_specialist(id) OR public.karixo_rls_finance_staff())
+  WITH CHECK (public.karixo_rls_escrow_client(id) OR public.karixo_rls_escrow_specialist(id) OR public.karixo_rls_finance_staff());
+CREATE POLICY karixo_refunds_select_backend ON public.refunds FOR SELECT TO karixo_backend_api
+  USING (customer_id=public.karixo_rls_user_id() OR public.karixo_rls_refund_specialist(id) OR public.karixo_rls_finance_staff());
+CREATE POLICY karixo_refunds_insert_backend ON public.refunds FOR INSERT TO karixo_backend_api
+  WITH CHECK (customer_id=public.karixo_rls_user_id());
+CREATE POLICY karixo_refunds_update_backend ON public.refunds FOR UPDATE TO karixo_backend_api
+  USING (public.karixo_rls_finance_staff()) WITH CHECK (public.karixo_rls_finance_staff());
 CREATE POLICY karixo_payments_select_backend ON public.payments FOR SELECT TO karixo_backend_api
   USING (user_id=public.karixo_rls_user_id() OR public.karixo_rls_finance_staff());
 CREATE POLICY karixo_payments_insert_backend ON public.payments FOR INSERT TO karixo_backend_api

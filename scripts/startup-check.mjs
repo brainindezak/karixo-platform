@@ -129,7 +129,11 @@ function validateConfig() {
 
 async function verifyRlsContext(client) {
   const { rows: [paymentRls] } = await client.query(`SELECT
-    to_regprocedure('public.karixo_rls_authorize_payment_mutation(text,text,bigint,uuid,text)') IS NOT NULL AS enabled`);
+    to_regprocedure('public.karixo_rls_authorize_payment_mutation(text,text,bigint,uuid,text)') IS NOT NULL
+    AND to_regprocedure('public.karixo_rls_guard_escrow_write()') IS NOT NULL
+    AND to_regprocedure('public.karixo_rls_guard_refund_write()') IS NOT NULL
+    AND EXISTS (SELECT 1 FROM pg_class WHERE oid='public.escrows'::regclass AND relrowsecurity)
+    AND EXISTS (SELECT 1 FROM pg_class WHERE oid='public.refunds'::regclass AND relrowsecurity) AS enabled`);
   if (!paymentRls?.enabled) {
     throw Object.assign(new Error("payment RLS migration is missing"), { code: "KARIXO_PAYMENT_RLS_MIGRATION_MISSING" });
   }

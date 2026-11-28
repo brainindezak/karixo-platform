@@ -23,6 +23,10 @@ export async function GET(req: NextRequest) {
   if (requestId) conditions.push(eq(refunds.requestId, requestId));
 
   const role = auth.callerUser.user.role;
+  const financeStaff = ["financial_manager", "admin", "super_admin"].includes(role);
+  if (!financeStaff && role !== "client" && role !== "specialist") {
+    return NextResponse.json({ success: true, data: [] });
+  }
   if (role === "client") {
     conditions.push(eq(refunds.customerId, auth.callerUser.user.id));
   } else if (role === "specialist") {
@@ -40,7 +44,7 @@ export async function GET(req: NextRequest) {
     if (myIds.length === 0) return NextResponse.json({ success: true, data: [] });
     conditions.push(inArray(refunds.requestId, myIds));
   }
-  // staff (admin/super_admin/financial_manager/moderator/support) → all.
+  // Finance staff retain the all-refunds review lane; other roles are scoped above.
 
   const rows = await db
     .select()

@@ -59,10 +59,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Ownership: only the request owner (or platform admins) may request a
-    // refund.
-    const isStaff = ["admin", "super_admin"].includes(auth.callerUser.user.role);
-    if (!isStaff && request.userId !== auth.callerUser.user.id) {
+    // Refund requests are owner-originated only; staff may review them but
+    // cannot create a request on a customer's behalf.
+    if (request.userId !== auth.callerUser.user.id) {
       return NextResponse.json(
         { error: "FORBIDDEN", message: "این درخواست متعلق به شما نیست" },
         { status: 403 }

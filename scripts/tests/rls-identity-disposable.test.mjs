@@ -145,6 +145,18 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       can_transition_status: true, can_delete_transaction: false, can_edit_transaction_amount: false,
       can_forge_attempt: false, backend_can_delete: false, backend_can_edit_amount: false,
       backend_can_authorize: true, worker_can_read_id: true, worker_can_read_amount: false });
+    const { rows: [escrowRefundAcl] } = await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.escrows','DELETE') AS runtime_escrow_delete,
+      has_column_privilege('karixo_runtime','public.escrows','amount','UPDATE') AS runtime_escrow_amount_update,
+      has_column_privilege('karixo_runtime','public.escrows','status','UPDATE') AS runtime_escrow_status_update,
+      has_table_privilege('karixo_runtime','public.refunds','DELETE') AS runtime_refund_delete,
+      has_column_privilege('karixo_runtime','public.refunds','amount','UPDATE') AS runtime_refund_amount_update,
+      has_column_privilege('karixo_runtime','public.refunds','status','UPDATE') AS runtime_refund_status_update,
+      has_table_privilege('karixo_backend_api','public.escrows','DELETE') AS backend_escrow_delete,
+      has_table_privilege('karixo_backend_api','public.refunds','DELETE') AS backend_refund_delete`);
+    assert.deepEqual(escrowRefundAcl, { runtime_escrow_delete:false, runtime_escrow_amount_update:false,
+      runtime_escrow_status_update:true, runtime_refund_delete:false, runtime_refund_amount_update:false,
+      runtime_refund_status_update:true, backend_escrow_delete:false, backend_refund_delete:false });
 
     // Build two accepted-payment fixtures and prove user-, staff- and callback-lane boundaries.
     await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
@@ -215,8 +227,100 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const paidTxn = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
       INSERT INTO public.transactions(user_id,request_id,payment_id,amount,commission_amount,settlement_amount,
         type,method,status,gateway_ref,paid_at)
-      VALUES ('rls-pay-a','rls-pay-request-a','rls-pay-a',100,10,90,'payment','online_gateway','paid','rls-ref-a',now())`));
+      VALUES ('rls-pay-a','rls-pay-request-a','rls-pay-a',100,10,90,'payment','online_gateway','paid','rls-ref-a',now())
+      RETURNING id`));
     assert.equal(paidTxn.rowCount,1,'verified paid payment may create its matching transaction');
+
+    // Escrow and refund tables have their own owner scope and database-enforced
+    // financial lifecycle; exercise the real PostgreSQL policies and triggers.
+    await admin.query("UPDATE public.requests SET selected_specialist_id='rls-pay-specialist' WHERE id='rls-pay-request-a'");
+    const escrowRows = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, async tx => {
+      await tx.execute(sql`
+        INSERT INTO public.escrows(transaction_id,request_id,client_id,specialist_id,amount,commission_rate,
+          commission_amount,settlement_amount,status)
+        VALUES (${paidTxn.rows[0].id},'rls-pay-request-a','rls-pay-client-a','rls-pay-specialist',100,10,10,90,'held_in_escrow')`);
+      return tx.execute(sql`SELECT id FROM public.escrows WHERE request_id='rls-pay-request-a'`);
+    });
+    const escrowId = escrowRows.rows[0].id;
+    const ownerEscrow = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
+      SELECT id FROM public.escrows WHERE id=${escrowId}`));
+    const outsiderEscrow = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-b' }, tx => tx.execute(sql`
+      SELECT id FROM public.escrows WHERE id=${escrowId}`));
+    const specialistEscrow = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-s' }, tx => tx.execute(sql`
+      SELECT id FROM public.escrows WHERE id=${escrowId}`));
+    assert.equal(ownerEscrow.rowCount,1,'escrow is visible to its client');
+    assert.equal(outsiderEscrow.rowCount,0,'another client cannot discover escrow records');
+    assert.equal(specialistEscrow.rowCount,1,'assigned specialist may read escrow records');
+    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-b' }, tx => tx.execute(sql`
+      INSERT INTO public.escrows(transaction_id,request_id,client_id,specialist_id,amount,commission_rate,
+        commission_amount,settlement_amount,status)
+      VALUES (${paidTxn.rows[0].id},'rls-pay-request-a','rls-pay-client-a','rls-pay-specialist',100,10,10,90,'settled')`)),
+      error => (error.cause?.code ?? error.code)==='42501', 'unrelated client cannot forge or create an escrow');
+    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
+      UPDATE public.escrows SET amount=1 WHERE id=${escrowId}`)),
+      error => error.cause?.code==='42501', 'runtime ACL forbids editing escrow amount');
+    const completeEscrow = () => withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-s' }, tx => tx.execute(sql`
+      UPDATE public.escrows SET status='service_completed',updated_at=now() WHERE id=${escrowId}`));
+    assert.equal((await completeEscrow()).rowCount,1,'assigned specialist can record service completion');
+    const requestRelease = () => withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-s' }, tx => tx.execute(sql`
+      UPDATE public.escrows SET status='release_requested',release_requested_at=now(),updated_at=now()
+      WHERE id=${escrowId}`));
+    const releaseRace = await Promise.allSettled([requestRelease(),requestRelease()]);
+    assert.equal(releaseRace.filter(result=>result.status==='fulfilled').length,1,
+      'concurrent release requests cannot replay an escrow transition');
+    assert.equal((await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx => tx.execute(sql`
+      UPDATE public.escrows SET status='settled',released_at=now(),updated_at=now() WHERE id=${escrowId}`))).rowCount,1,
+      'finance staff can settle an authorized escrow');
+
+    const submitRefund = () => withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
+      INSERT INTO public.refunds(request_id,payment_id,customer_id,amount,reason,description,status,currency)
+      VALUES ('rls-pay-request-a','rls-pay-a','rls-pay-a',100,'fixture','Verified PostgreSQL refund fixture description','requested','TOMAN')
+      RETURNING id`));
+    const refundRace = await Promise.allSettled([submitRefund(),submitRefund()]);
+    assert.equal(refundRace.filter(result=>result.status==='fulfilled').length,1,
+      'concurrent requests cannot open two active refunds for one request');
+    const refundRows = refundRace.find(result=>result.status==='fulfilled').value;
+    const refundId = refundRows.rows[0].id;
+    const ownRefund = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
+      SELECT id FROM public.refunds WHERE id=${refundId}`));
+    const foreignRefund = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-b' }, tx => tx.execute(sql`
+      SELECT id FROM public.refunds WHERE id=${refundId}`));
+    const specialistRefund = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-s' }, tx => tx.execute(sql`
+      SELECT id FROM public.refunds WHERE id=${refundId}`));
+    assert.equal(ownRefund.rowCount,1,'refund is visible to its customer');
+    assert.equal(foreignRefund.rowCount,0,'another customer cannot read refund records');
+    assert.equal(specialistRefund.rowCount,1,'assigned specialist may read related refund records');
+    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-b' }, tx => tx.execute(sql`
+      INSERT INTO public.refunds(request_id,payment_id,customer_id,amount,reason,description,status,currency)
+      VALUES ('rls-pay-request-a','rls-pay-a','rls-pay-b',100,'forged','Unrelated foreign refund request','requested','TOMAN')`)),
+      error => (error.cause?.code ?? error.code)==='42501', 'foreign customer cannot insert or claim another refund');
+    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
+      INSERT INTO public.refunds(request_id,payment_id,customer_id,amount,reason,description,status,currency)
+      VALUES ('rls-pay-request-a','rls-pay-a','rls-pay-a',99,'forged amount','A refund request with a client supplied amount','requested','TOMAN')`)),
+      error => (error.cause?.message ?? error.message).includes('invalid refund request binding'),
+      'refund amount must bind exactly to the captured payment');
+    const foreignReview = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
+      UPDATE public.refunds SET status='approved' WHERE id=${refundId}`));
+    assert.equal(foreignReview.rowCount,0,'customer cannot approve their own refund');
+    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx => tx.execute(sql`
+      UPDATE public.refunds SET amount=1 WHERE id=${refundId}`)),
+      error => error.cause?.code==='42501', 'runtime ACL forbids changing refund amount');
+    const approveRefund = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx => tx.execute(sql`
+      UPDATE public.refunds SET status='approved',reviewed_by='rls-pay-finance',reviewed_at=now(),updated_at=now()
+      WHERE id=${refundId} AND status='requested'`));
+    const startRefund = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx => tx.execute(sql`
+      UPDATE public.refunds SET status='processing',updated_at=now() WHERE id=${refundId} AND status='approved'`));
+    const finishRefund = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx => tx.execute(sql`
+      UPDATE public.refunds SET status='completed',completed_at=now(),provider_reference='refund-provider-ref-1',updated_at=now()
+      WHERE id=${refundId} AND status='processing'`));
+    assert.equal(approveRefund.rowCount,1,'finance staff may approve a refund with reviewer evidence');
+    assert.equal(startRefund.rowCount,1,'finance staff may start the approved refund');
+    assert.equal(finishRefund.rowCount,1,'finance staff may complete it with provider evidence');
+    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx => tx.execute(sql`
+      UPDATE public.refunds SET status='approved',updated_at=now() WHERE id=${refundId}`)),
+      error => (error.cause?.message ?? error.message).includes('invalid refund state transition'),
+      'refund lifecycle cannot move backwards');
+
     await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, async tx => {
       assert.equal((await tx.execute(sql`UPDATE public.transactions SET status='refunded' WHERE payment_id='rls-pay-a'`)).rowCount,0,
         'payment owner cannot rewrite the captured transaction status');
