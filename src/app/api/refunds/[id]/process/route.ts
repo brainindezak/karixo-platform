@@ -9,6 +9,7 @@ import { paymentGatewayService } from "@/services/payment/payment-service";
 import { createNotification } from "../../../_lib/notify";
 import { logActivity } from "../../../_lib/activity";
 import { postLedgerEntry, writeFinancialAudit } from "@/services/finance/ledger-service";
+import { authorizePaymentMutation } from "@/services/finance/payment-mutation";
 import { isUuid } from "@/core/validation/identifiers";
 import { addMinor, toMinorAllowZero, PLATFORM_CURRENCY } from "@/core/finance/money";
 import { readEscrowCapturedPayable } from "@/services/finance/escrow-capture-binding";
@@ -115,6 +116,7 @@ export async function POST(
 
         await tx.update(refunds).set({ status: "processing", updatedAt: new Date() }).where(eq(refunds.id, refund.id));
         await tx.update(escrows).set({ status: "refund_processing", updatedAt: new Date() }).where(eq(escrows.id, escrow.id));
+        await authorizePaymentMutation(tx, payment.id, "refund_start", staff.ctx.user.id);
         await tx.update(payments).set({ status: "refund_processing", updatedAt: new Date() }).where(eq(payments.id, payment.id));
         return { kind: "claimed" as const, refund, escrow, payment, capture };
       });
@@ -267,6 +269,7 @@ export async function POST(
           .set({ status: "refunded", updatedAt: now })
           .where(eq(escrows.id, escrow.id));
 
+        await authorizePaymentMutation(tx, refund.paymentId ?? "", "refund_finish", staff.ctx.user.id);
         await tx
           .update(payments)
           .set({ status: "refunded", updatedAt: now })

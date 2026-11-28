@@ -127,6 +127,111 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       has_function_privilege('karixo_backend_api','public.karixo_rls_append_financial_audit(uuid,text,text,text,text,text,jsonb,jsonb,integer,text,text,jsonb,uuid,bigint,text)','EXECUTE') AS backend_append`);
     assert.deepEqual(auditAcl, { runtime_read: false, runtime_insert: false, runtime_update: false,
       runtime_delete: false, runtime_append: true, backend_append: true });
+    await admin.query('GRANT SELECT(id,request_id) ON public.payments TO karixo_worker');
+    const { rows: [paymentAcl] } = await admin.query(`SELECT
+      has_table_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_runtime'),'public.payments','DELETE') AS can_delete_payment,
+      has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_runtime'),'public.payments','amount','UPDATE') AS can_edit_amount,
+      has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_runtime'),'public.payments','status','UPDATE') AS can_transition_status,
+      has_table_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_runtime'),'public.transactions','DELETE') AS can_delete_transaction,
+      has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_runtime'),'public.transactions','amount','UPDATE') AS can_edit_transaction_amount,
+      has_table_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_runtime'),'public.payment_attempts','INSERT') AS can_forge_attempt,
+      has_table_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_backend_api'),'public.payments','DELETE') AS backend_can_delete,
+      has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_backend_api'),'public.payments','amount','UPDATE') AS backend_can_edit_amount,
+      has_function_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_backend_api'),
+        'public.karixo_rls_authorize_payment_mutation(text,text,bigint,uuid,text)','EXECUTE') AS backend_can_authorize,
+      has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_worker'),'public.payments','id','SELECT') AS worker_can_read_id,
+      has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_worker'),'public.payments','amount','SELECT') AS worker_can_read_amount`);
+    assert.deepEqual(paymentAcl, { can_delete_payment: false, can_edit_amount: false,
+      can_transition_status: true, can_delete_transaction: false, can_edit_transaction_amount: false,
+      can_forge_attempt: false, backend_can_delete: false, backend_can_edit_amount: false,
+      backend_can_authorize: true, worker_can_read_id: true, worker_can_read_amount: false });
+
+    // Build two accepted-payment fixtures and prove user-, staff- and callback-lane boundaries.
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
+      ('rls-pay-a','09990000801','client',true),('rls-pay-b','09990000802','client',true),
+      ('rls-pay-s','09990000803','specialist',true),('rls-pay-finance','09990000804','financial_manager',true)`);
+    await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES ('rls-pay-client-a','rls-pay-a'),('rls-pay-client-b','rls-pay-b');
+      INSERT INTO public.specialist_profiles(id,user_id) VALUES ('rls-pay-specialist','rls-pay-s');
+      INSERT INTO public.categories(id,name,slug) VALUES ('rls-pay-category','RLS payment fixture','rls-pay-category');
+      INSERT INTO public.requests(id,client_id,user_id,category_id,title,description,selected_offer_id)
+        VALUES ('rls-pay-request-a','rls-pay-client-a','rls-pay-a','rls-pay-category','Fixture','Fixture','rls-pay-offer-a'),
+               ('rls-pay-request-b','rls-pay-client-b','rls-pay-b','rls-pay-category','Fixture','Fixture','rls-pay-offer-b');
+      INSERT INTO public.offers(id,request_id,specialist_id,user_id,price,status)
+        VALUES ('rls-pay-offer-a','rls-pay-request-a','rls-pay-specialist','rls-pay-s',100,'accepted'),
+               ('rls-pay-offer-b','rls-pay-request-b','rls-pay-specialist','rls-pay-s',100,'accepted')`);
+    const { authorizePaymentMutation } = await import('../../src/services/finance/payment-mutation.ts');
+    const reserve = (owner, suffix) => withRlsUserTransaction(database, { kind:'user', subject:owner }, tx => tx.execute(sql`
+      INSERT INTO public.payments(id,request_id,user_id,amount,commission_amount,settlement_amount,status,
+        currency,amount_minor,idempotency_key,provider,customer_fee_amount,specialist_fee_amount,platform_fee_amount)
+      VALUES (${`rls-pay-${suffix}`},${`rls-pay-request-${suffix}`},${owner},100,10,90,'payment_pending',
+        'TOMAN',100,${`rls-pay-key-${suffix}`},'mock',0,10,10)`));
+    await reserve('rls-pay-a','a');
+    await reserve('rls-pay-b','b');
+    await admin.query('BEGIN');
+    try {
+      await admin.query('SET LOCAL ROLE karixo_worker');
+      assert.equal((await admin.query('SELECT id,request_id FROM public.payments')).rowCount,2,
+        'isolated expiry worker can inspect only opaque payment/request links');
+      await admin.query('SAVEPOINT worker_amount');
+      await assert.rejects(admin.query('SELECT amount FROM public.payments'), error => error.code==='42501',
+        'worker cannot read financial values');
+      await admin.query('ROLLBACK TO SAVEPOINT worker_amount');
+    } finally { await admin.query('ROLLBACK'); }
+    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
+      INSERT INTO public.payments(id,request_id,user_id,amount,status,currency,amount_minor,idempotency_key,provider)
+      VALUES ('rls-pay-forged','rls-pay-request-a','rls-pay-a',100.01,'payment_pending','IRR',100,'rls-pay-forged-key','mock')`)),
+      error => (error.cause?.code ?? error.code) === '42501',
+      'payment reservation cannot mismatch amount and currency');
+    await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-b' }, async tx => {
+      await authorizePaymentMutation(tx,'rls-pay-b','provider_outcome','rls-pay-b');
+      await tx.execute(sql`UPDATE public.payments SET status='failed',updated_at=now() WHERE id='rls-pay-b'`);
+    });
+    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-b' }, async tx => {
+      await authorizePaymentMutation(tx,'rls-pay-b','capture','rls-pay-b');
+      await tx.execute(sql`UPDATE public.payments SET status='paid',paid_at=now() WHERE id='rls-pay-b'`);
+    }), error => (error.cause?.message ?? error.message).includes('invalid payment state transition'),
+      'failed provider outcome cannot later be captured');
+    const ownRows = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
+      SELECT id FROM public.payments WHERE id IN ('rls-pay-a','rls-pay-b') ORDER BY id`));
+    assert.deepEqual(ownRows.rows.map(row => row.id), ['rls-pay-a'], 'payment reads are isolated by user');
+    await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-b' }, async tx => {
+      const stolen = await tx.execute(sql`UPDATE public.payments SET status='failed' WHERE id='rls-pay-a'`);
+      assert.equal(stolen.rowCount, 0, 'foreign payment cannot be modified');
+      await assert.rejects(tx.execute(sql`UPDATE public.payments SET status='paid' WHERE id='rls-pay-b'`),
+        error => (error.cause?.code ?? error.code) === '42501',
+        'owner cannot forge a successful payment transition');
+    });
+    await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, async tx => {
+      await authorizePaymentMutation(tx,'rls-pay-a','provider_outcome','rls-pay-a');
+      await tx.execute(sql`UPDATE public.payments SET status='created',gateway_ref='rls-ref-a',gateway_url='https://gateway.invalid/pay',updated_at=now() WHERE id='rls-pay-a'`);
+    });
+    const capture = () => withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, async tx => {
+      await authorizePaymentMutation(tx,'rls-pay-a','capture','rls-pay-a');
+      await tx.execute(sql`UPDATE public.payments SET status='paid',paid_at=now(),updated_at=now() WHERE id='rls-pay-a'`);
+    });
+    const concurrentCaptures = await Promise.allSettled([capture(),capture()]);
+    assert.equal(concurrentCaptures.filter(result => result.status==='fulfilled').length,1,
+      'concurrent duplicate captures cannot produce a second state transition');
+    const paidTxn = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
+      INSERT INTO public.transactions(user_id,request_id,payment_id,amount,commission_amount,settlement_amount,
+        type,method,status,gateway_ref,paid_at)
+      VALUES ('rls-pay-a','rls-pay-request-a','rls-pay-a',100,10,90,'payment','online_gateway','paid','rls-ref-a',now())`));
+    assert.equal(paidTxn.rowCount,1,'verified paid payment may create its matching transaction');
+    await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, async tx => {
+      assert.equal((await tx.execute(sql`UPDATE public.transactions SET status='refunded' WHERE payment_id='rls-pay-a'`)).rowCount,0,
+        'payment owner cannot rewrite the captured transaction status');
+    });
+    await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-b' }, async tx => {
+      assert.equal((await tx.execute(sql`SELECT id FROM public.transactions WHERE payment_id='rls-pay-a'`)).rowCount,0,
+        'transactions are hidden from other users');
+      await assert.rejects(tx.execute(sql`INSERT INTO public.transactions(user_id,request_id,payment_id,amount,
+        commission_amount,settlement_amount,type,method,status,gateway_ref)
+        VALUES ('rls-pay-a','rls-pay-request-a','rls-pay-a',100,10,90,'payment','online_gateway','paid','rls-ref-a')`),
+        error => (error.cause?.code ?? error.code) === '42501', 'foreign transaction cannot be forged');
+    });
+    const staffPayments = await withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx =>
+      tx.execute(sql`SELECT count(*)::int AS n FROM public.payments`));
+    assert.equal(staffPayments.rows[0].n,2,'finance staff retains the authorized cross-user review lane');
 
     // Exercise the RLS boundary against the application's real chat tables.
     await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
@@ -543,7 +648,8 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
 
     // Worker retention receives no notification-table access; concurrent
     // retries use the single bounded SECURITY DEFINER operation only.
-    await admin.query('CREATE ROLE karixo_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS');
+    await admin.query(`DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='karixo_worker') THEN
+      CREATE ROLE karixo_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; END IF; END $$`);
     await admin.query('GRANT EXECUTE ON FUNCTION public.karixo_rls_prune_read_notifications(integer) TO karixo_worker');
     const { rows: [workerAcl] } = await admin.query(`SELECT
       has_table_privilege('karixo_worker','public.notifications','SELECT') AS can_select,

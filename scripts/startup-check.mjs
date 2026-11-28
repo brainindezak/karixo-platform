@@ -128,6 +128,14 @@ function validateConfig() {
 }
 
 async function verifyRlsContext(client) {
+  const { rows: [paymentRls] } = await client.query(`SELECT
+    to_regprocedure('public.karixo_rls_authorize_payment_mutation(text,text,bigint,uuid,text)') IS NOT NULL AS enabled`);
+  if (!paymentRls?.enabled) {
+    throw Object.assign(new Error("payment RLS migration is missing"), { code: "KARIXO_PAYMENT_RLS_MIGRATION_MISSING" });
+  }
+  if (env("DATABASE_RLS_CONTEXT_ENABLED") !== "true") {
+    throw Object.assign(new Error("payment RLS requires verified transaction identity"), { code: "KARIXO_PAYMENT_RLS_DISABLED" });
+  }
   if (env("DATABASE_RLS_CONTEXT_ENABLED") !== "true") return;
   const { rows: [ready] } = await client.query(`SELECT public.karixo_rls_context_ready() AS ready,
     has_function_privilege(current_user,'public.karixo_rls_set_user_identity(text,bigint,uuid,bigint,text)','EXECUTE') AS can_set,
@@ -181,6 +189,8 @@ async function probeDatabase() {
       await client.end().catch(() => {});
       const code = safeCode(error);
       const rlsFailureReasons = {
+        KARIXO_PAYMENT_RLS_MIGRATION_MISSING: "payment_rls_migration_missing",
+        KARIXO_PAYMENT_RLS_DISABLED: "payment_rls_requires_transaction_identity",
         KARIXO_RLS_KEY_MISSING: "rls_context_key_not_provisioned",
         KARIXO_RLS_PRIVILEGES: "rls_context_runtime_privileges_invalid",
         KARIXO_RLS_KEY_MISMATCH: "rls_context_key_mismatch",

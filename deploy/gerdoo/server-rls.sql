@@ -14,8 +14,11 @@ DO $$ BEGIN
      OR to_regprocedure('public.karixo_rls_set_user_identity(text,bigint,uuid,bigint,text)') IS NULL
      OR to_regprocedure('public.karixo_rls_create_notification(uuid,text,public.notification_type,text,text,text,jsonb,text,uuid,bigint,text)') IS NULL
      OR to_regprocedure('public.karixo_rls_notification_staff_scope(text,uuid)') IS NULL
-     OR to_regprocedure('public.karixo_rls_append_financial_audit(uuid,text,text,text,text,text,jsonb,jsonb,integer,text,text,jsonb,uuid,bigint,text)') IS NULL THEN
-    RAISE EXCEPTION 'transaction-bound chat and notification RLS migrations must be applied before backend grants';
+     OR to_regprocedure('public.karixo_rls_append_financial_audit(uuid,text,text,text,text,text,jsonb,jsonb,integer,text,text,jsonb,uuid,bigint,text)') IS NULL
+     OR to_regprocedure('public.karixo_rls_finance_staff()') IS NULL
+     OR to_regprocedure('public.karixo_rls_authorize_payment_mutation(text,text,bigint,uuid,text)') IS NULL
+     OR to_regprocedure('public.karixo_rls_payment_by_gateway_ref(text)') IS NULL THEN
+    RAISE EXCEPTION 'transaction-bound chat, notification and finance RLS migrations must be applied before backend grants';
   END IF;
 END $$;
 DROP POLICY IF EXISTS karixo_backend_messages ON public.messages;
@@ -32,6 +35,13 @@ DROP POLICY IF EXISTS karixo_notifications_owner_select_backend ON public.notifi
 DROP POLICY IF EXISTS karixo_notifications_owner_update_backend ON public.notifications;
 DROP POLICY IF EXISTS karixo_staff_notifications_role_read_backend ON public.staff_notifications;
 DROP POLICY IF EXISTS karixo_staff_notifications_role_update_backend ON public.staff_notifications;
+DROP POLICY IF EXISTS karixo_payments_select_backend ON public.payments;
+DROP POLICY IF EXISTS karixo_payments_insert_backend ON public.payments;
+DROP POLICY IF EXISTS karixo_payments_update_backend ON public.payments;
+DROP POLICY IF EXISTS karixo_transactions_select_backend ON public.transactions;
+DROP POLICY IF EXISTS karixo_transactions_insert_backend ON public.transactions;
+DROP POLICY IF EXISTS karixo_transactions_update_backend ON public.transactions;
+DROP POLICY IF EXISTS karixo_payment_attempts_select_backend ON public.payment_attempts;
 GRANT EXECUTE ON FUNCTION public.karixo_rls_set_user_identity(text,bigint,uuid,bigint,text) TO karixo_backend_api;
 GRANT EXECUTE ON FUNCTION public.karixo_rls_user_id() TO karixo_backend_api;
 GRANT EXECUTE ON FUNCTION public.karixo_rls_chat_is_staff_reader() TO karixo_backend_api;
@@ -76,6 +86,38 @@ CREATE POLICY karixo_staff_notifications_role_read_backend ON public.staff_notif
 CREATE POLICY karixo_staff_notifications_role_update_backend ON public.staff_notifications FOR UPDATE TO karixo_backend_api
   USING (public.karixo_rls_notification_staff_scope(target_role_key,target_user_id))
   WITH CHECK (public.karixo_rls_notification_staff_scope(target_role_key,target_user_id) AND is_read);
+GRANT EXECUTE ON FUNCTION public.karixo_rls_finance_staff() TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_authorize_payment_mutation(text,text,bigint,uuid,text) TO karixo_backend_api;
+GRANT EXECUTE ON FUNCTION public.karixo_rls_payment_by_gateway_ref(text) TO karixo_backend_api;
+CREATE POLICY karixo_payments_select_backend ON public.payments FOR SELECT TO karixo_backend_api
+  USING (user_id=public.karixo_rls_user_id() OR public.karixo_rls_finance_staff());
+CREATE POLICY karixo_payments_insert_backend ON public.payments FOR INSERT TO karixo_backend_api
+  WITH CHECK (user_id=public.karixo_rls_user_id());
+CREATE POLICY karixo_payments_update_backend ON public.payments FOR UPDATE TO karixo_backend_api
+  USING (user_id=public.karixo_rls_user_id() OR public.karixo_rls_finance_staff())
+  WITH CHECK (user_id=public.karixo_rls_user_id() OR public.karixo_rls_finance_staff());
+CREATE POLICY karixo_transactions_select_backend ON public.transactions FOR SELECT TO karixo_backend_api
+  USING (user_id=public.karixo_rls_user_id() OR public.karixo_rls_finance_staff());
+CREATE POLICY karixo_transactions_insert_backend ON public.transactions FOR INSERT TO karixo_backend_api
+  WITH CHECK ((user_id=public.karixo_rls_user_id() AND type='payment' AND EXISTS (
+    SELECT 1 FROM public.payments p WHERE p.id=payment_id AND p.user_id=transactions.user_id
+      AND p.request_id=transactions.request_id AND p.status IN ('paid','held_in_escrow')
+      AND p.gateway_ref=transactions.gateway_ref AND p.amount=transactions.amount
+      AND p.commission_amount=transactions.commission_amount AND p.settlement_amount=transactions.settlement_amount))
+    OR (type='settlement' AND public.karixo_rls_finance_staff())
+    OR (user_id=public.karixo_rls_user_id() AND type='settlement' AND status='created'
+      AND method='manual_settlement' AND amount>0 AND amount=settlement_amount AND commission_amount=0
+      AND EXISTS (SELECT 1 FROM public.specialist_profiles sp WHERE sp.user_id=transactions.user_id)));
+CREATE POLICY karixo_transactions_update_backend ON public.transactions FOR UPDATE TO karixo_backend_api
+  USING (public.karixo_rls_finance_staff()) WITH CHECK (public.karixo_rls_finance_staff());
+CREATE POLICY karixo_payment_attempts_select_backend ON public.payment_attempts FOR SELECT TO karixo_backend_api
+  USING (EXISTS (SELECT 1 FROM public.payments p WHERE p.id=payment_id
+    AND (p.user_id=public.karixo_rls_user_id() OR public.karixo_rls_finance_staff())));
+REVOKE ALL ON public.payments,public.transactions,public.payment_attempts FROM karixo_backend_api;
+GRANT SELECT ON public.payments,public.transactions,public.payment_attempts TO karixo_backend_api;
+GRANT INSERT ON public.payments,public.transactions TO karixo_backend_api;
+GRANT UPDATE (status,gateway_ref,gateway_url,provider,paid_at,updated_at) ON public.payments TO karixo_backend_api;
+GRANT UPDATE (status,gateway_ref,settled_at,description,updated_at) ON public.transactions TO karixo_backend_api;
 REVOKE ALL ON public.conversations, public.messages FROM karixo_backend_api;
 GRANT SELECT, INSERT ON public.conversations TO karixo_backend_api;
 GRANT UPDATE (last_message_preview, last_message_at, updated_at) ON public.conversations TO karixo_backend_api;

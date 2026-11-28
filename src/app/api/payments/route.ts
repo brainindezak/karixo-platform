@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const requestId = url.searchParams.get("requestId");
 
-  const isStaff = ["moderator", "support_agent", "financial_manager", "admin", "super_admin"].includes(
+  const isStaff = ["financial_manager", "admin", "super_admin"].includes(
     auth.callerUser.user.role
   );
 

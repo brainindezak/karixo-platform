@@ -51,6 +51,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -m 700 "$work/home" "$work/sock"
+rls_secret=$(openssl rand -hex 32)
 clean "$bin/initdb" -D "$work/data" -U "$role" --auth=trust --no-locale --encoding=UTF8 >/dev/null
 clean "$bin/pg_ctl" -D "$work/data" -l "$work/pg.log" -w -t 20 \
   -o "-c listen_addresses='' -c unix_socket_directories=$work/sock -c unix_socket_permissions=0700" start >/dev/null
@@ -70,6 +71,15 @@ JS
 url() { printf 'postgresql://%s@localhost/%s?host=%s/sock' "$role" "$1" "$work"; }
 migrate() {
   clean DATABASE_URL="$(url "$1")" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -25 "$work/migrate.log" >&2; exit 1; }
+  clean DATABASE_URL="$(url "$1")" KARIXO_TEST_RLS_SECRET="$rls_secret" node --input-type=module <<'JS'
+import pg from 'pg';
+const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+await db.connect();
+try {
+  await db.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
+    ON CONFLICT(singleton) DO UPDATE SET secret=excluded.secret,updated_at=now()`, [Buffer.from(process.env.KARIXO_TEST_RLS_SECRET,'hex')]);
+} finally { await db.end(); }
+JS
 }
 if [[ "$mode" == rls ]]; then
   # This isolated fixture mirrors the role ownership and runtime/authenticated
@@ -86,6 +96,7 @@ try {
   await admin.query("CREATE ROLE authenticated NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
   await admin.query("CREATE ROLE karixo_backend_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
   await admin.query("CREATE ROLE karixo_identity_job NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
+  await admin.query("CREATE ROLE karixo_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
   await admin.query("CREATE DATABASE karixo_security_test OWNER karixo_migrator");
 } finally { await admin.end(); }
 const db = new pg.Client({user:'karixo_qa',database:'karixo_security_test'});
@@ -133,7 +144,7 @@ try {
 } finally { await db.end(); }
 JS
   for database in "${dbs[@]}"; do migrate "$database"; done
-  clean NODE_ENV=test KARIXO_DISPOSABLE_TEST_SOCKET="$work/sock" node --import tsx --test scripts/tests/*-disposable.test.ts
+  clean NODE_ENV=test DATABASE_RLS_CONTEXT_ENABLED=true DATABASE_RLS_CONTEXT_SECRET="$rls_secret" KARIXO_DISPOSABLE_TEST_SOCKET="$work/sock" node --import tsx --test scripts/tests/*-disposable.test.ts
   exit
 fi
 migrate postgres
@@ -146,7 +157,7 @@ if [[ "$mode" == browser && ( "$project" == webkit || "$project" == firefox || "
     -addext subjectAltName=DNS:localhost -keyout "$work/browser-key.pem" -out "$work/browser-cert.pem" > /dev/null 2>&1
 fi
 base() {
-  clean DATABASE_URL="$(url postgres)" DATABASE_SSL=false NEXT_TELEMETRY_DISABLED=1 \
+  clean DATABASE_URL="$(url postgres)" DATABASE_SSL=false DATABASE_RLS_CONTEXT_SECRET="$rls_secret" NEXT_TELEMETRY_DISABLED=1 \
     NEXT_PUBLIC_SITE_URL="$site_url" NEXT_PUBLIC_API_URL=/api NEXT_PUBLIC_USE_MOCK_API=true \
     OTP_PROVIDER=melipayamak PAYMENT_GATEWAY=mock STORAGE_PROVIDER=mock BANK_PROVIDER=mock \
     NOTIFICATION_CHANNELS=in_app RATE_LIMIT_BACKEND=postgres DATABASE_POOL_MAX="${KARIXO_FIXTURE_POOL_MAX:-10}" "$@"
