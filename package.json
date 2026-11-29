@@ -11,6 +11,7 @@
     "start": "next start",
     "lint": "eslint .",
     "test": "node --env-file-if-exists=.env.local --import tsx src/tests/run-all.ts",
+    "test:disposable": "node scripts/tests/run-full-suite-disposable.mjs",
     "seed": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/db/seed-db.ts",
     "seo:report": "node --env-file-if-exists=.env.local --import tsx src/services/seo/generateOpportunityReport.ts",
     "build:e2e": "CONTEXT=deploy-preview NEXT_PUBLIC_USE_MOCK_API=true next build",
