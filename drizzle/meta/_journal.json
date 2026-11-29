@@ -463,6 +463,13 @@
       "when": 1795796941923,
       "tag": "0075_remove_legacy_user_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1795796941924,
+      "tag": "0076_account_otp_credentials_rls",
+      "breakpoints": true
     }
   ]
 }

@@ -13,8 +13,9 @@ import type { PoolClient } from "pg";
 
 import { generateSecret as otplibGenerateSecret, generateURI, verify } from "otplib";
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { currentRlsUserIdentity } from "@/db/rls-identity";
 import { totpSecrets } from "@/db/otp-schema";
 import { resolveOtpHmacSecret } from "./otp-crypto";
 
@@ -71,6 +72,29 @@ function decryptSecret(payload: string): string {
 
 // ── Public API ─────────────────────────────────────────────────────────────
 
+async function loadTotpState(userId: string): Promise<{ secretEncrypted: string; enabledAt: Date | null } | null> {
+  const identity = currentRlsUserIdentity();
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+    if (identity && identity.subject !== userId) return null;
+    if (identity?.subject === userId) {
+      const [row] = await db.select({ secretEncrypted: totpSecrets.secretEncrypted, enabledAt: totpSecrets.enabledAt })
+        .from(totpSecrets).where(eq(totpSecrets.userId, userId)).limit(1);
+      return row ?? null;
+    }
+    // Password login verifies TOTP before a session exists. It gets only the
+    // encrypted secret and enrollment timestamp from the narrowly-scoped auth
+    // function; no direct table read or write occurs without user identity.
+    const result = await db.execute(sql`SELECT secret_encrypted,enabled_at
+      FROM public.karixo_auth_totp_snapshot(${userId})`);
+    const rows = (result as unknown as { rows: Array<{ secret_encrypted: string; enabled_at: Date | null }> }).rows;
+    const row = rows[0];
+    return row ? { secretEncrypted: row.secret_encrypted, enabledAt: row.enabled_at } : null;
+  }
+  const [row] = await db.select({ secretEncrypted: totpSecrets.secretEncrypted, enabledAt: totpSecrets.enabledAt })
+    .from(totpSecrets).where(eq(totpSecrets.userId, userId)).limit(1);
+  return row ?? null;
+}
+
 export function isStaffRole(role: string): boolean {
   return (STAFF_TOTP_ROLES as readonly string[]).includes(role);
 }
@@ -101,11 +125,7 @@ export async function verifyTotpCode(userId: string, token: string): Promise<boo
   const normalized = String(token ?? "").trim();
   if (!normalized) return false;
 
-  const [row] = await db
-    .select({ secretEncrypted: totpSecrets.secretEncrypted })
-    .from(totpSecrets)
-    .where(eq(totpSecrets.userId, userId))
-    .limit(1);
+  const row = await loadTotpState(userId);
   if (!row) return false;
 
   let secret: string;
@@ -128,20 +148,19 @@ export async function verifyTotpCode(userId: string, token: string): Promise<boo
   }
   if (!valid) return false;
 
-  await db
-    .update(totpSecrets)
-    .set({ enabledAt: new Date(), lastVerifiedAt: new Date() })
-    .where(eq(totpSecrets.userId, userId));
+  // An unauthenticated password login must not gain a write path to a pending
+  // secret. A successful proof can activate/update the secret only in the
+  // verified user's own RLS scope; pre-session login is verification-only.
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED !== "true" || currentRlsUserIdentity()?.subject === userId) {
+    await db.update(totpSecrets).set({ enabledAt: row.enabledAt ?? new Date(), lastVerifiedAt: new Date() })
+      .where(eq(totpSecrets.userId, userId));
+  }
   return true;
 }
 
 /** Whether the user has an ACTIVE (verified) TOTP enrollment. */
 export async function isTotpEnrolled(userId: string): Promise<boolean> {
-  const [row] = await db
-    .select({ enabledAt: totpSecrets.enabledAt })
-    .from(totpSecrets)
-    .where(eq(totpSecrets.userId, userId))
-    .limit(1);
+  const row = await loadTotpState(userId);
   return !!row?.enabledAt;
 }
 

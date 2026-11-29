@@ -112,6 +112,51 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     assert.equal((await runtime.query('SELECT 1 FROM public.karixo_authenticate_session($1)', [tokenHashA])).rowCount, 0);
     await admin.query("DELETE FROM public.users WHERE id IN ('bootstrap-a','bootstrap-b','bootstrap-staff')");
 
+    // Recovery-code and TOTP tables are usable only within an account's
+    // transaction-bound ownership scope. Pre-session workflows cross only the
+    // explicit claim/snapshot functions and retain one-time/rate-safe behavior.
+    const authFixtures = [`account_auth_a_${crypto.randomUUID()}`, `account_auth_b_${crypto.randomUUID()}`, `account_auth_staff_${crypto.randomUUID()}`];
+    const [authA, authB, authStaff] = authFixtures;
+    const recoveryHashA = crypto.randomBytes(32).toString('hex');
+    const recoveryHashB = crypto.randomBytes(32).toString('hex');
+    const staffCipher = `ciphertext-${crypto.randomUUID()}`;
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
+      ($1,'09990000011','client',true),($2,'09990000012','client',true),($3,'09990000013','admin',true)`, authFixtures);
+    await admin.query(`INSERT INTO public.recovery_codes(user_id,code_hash) VALUES ($1,$3),($2,$4)`, [authA,authB,recoveryHashA,recoveryHashB]);
+    await admin.query(`INSERT INTO public.totp_secrets(user_id,secret_encrypted,enabled_at) VALUES ($1,$2,now())`, [authStaff,staffCipher]);
+
+    const ownRecovery = await withRlsUserTransaction(database, { kind:'user', subject:authA }, tx =>
+      tx.execute(sql`SELECT user_id,code_hash FROM public.recovery_codes ORDER BY user_id`));
+    assert.deepEqual(ownRecovery.rows.map(row=>row.user_id),[authA],'a user reads only their recovery-code records');
+    assert.equal((await withRlsUserTransaction(database, { kind:'user', subject:authB }, tx =>
+      tx.execute(sql`UPDATE public.recovery_codes SET revoked_at=now() WHERE user_id=${authA}`))).rowCount,0,
+      'another user cannot revoke recovery codes');
+    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:authA }, tx =>
+      tx.execute(sql`INSERT INTO public.recovery_codes(user_id,code_hash) VALUES (${authB},${crypto.randomBytes(32).toString('hex')})`)),
+      error => (error.cause?.code ?? error.code)==='42501','a user cannot create another account’s recovery material');
+    const clientTotp = await withRlsUserTransaction(database, { kind:'user', subject:authA }, tx =>
+      tx.execute(sql`SELECT user_id FROM public.totp_secrets`));
+    assert.equal(clientTotp.rowCount,0,'ordinary accounts cannot read staff TOTP ciphertext');
+    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:authA }, tx =>
+      tx.execute(sql`INSERT INTO public.totp_secrets(user_id,secret_encrypted) VALUES (${authA},'attacker')`)),
+      error => (error.cause?.code ?? error.code)==='42501','ordinary accounts cannot enroll a staff TOTP secret');
+    const staffTotp = await withRlsUserTransaction(database, { kind:'user', subject:authStaff }, tx =>
+      tx.execute(sql`SELECT secret_encrypted FROM public.totp_secrets WHERE user_id=${authStaff}`));
+    assert.equal(staffTotp.rows[0].secret_encrypted,staffCipher,'staff can read only its own TOTP ciphertext');
+    const loginTotp = await runtime.query('SELECT secret_encrypted,enabled_at FROM public.karixo_auth_totp_snapshot($1)',[authStaff]);
+    assert.equal(loginTotp.rows[0].secret_encrypted,staffCipher,'pre-session TOTP lookup uses the scoped auth function');
+    assert.equal((await runtime.query('SELECT * FROM public.karixo_auth_totp_snapshot($1)',[authA])).rowCount,0,
+      'pre-session TOTP lookup refuses non-staff identities');
+    const claims = await Promise.all([1,2].map(()=>pool.query(
+      'SELECT public.karixo_auth_claim_recovery_code($1,$2) AS claimed',[authA,recoveryHashA])));
+    assert.deepEqual(claims.map(result=>result.rows[0].claimed).sort(),[false,true],
+      'parallel recovery claims consume one code exactly once');
+    assert.equal((await runtime.query('SELECT public.karixo_auth_claim_recovery_code($1,$2) AS claimed',[authA,recoveryHashA])).rows[0].claimed,false,
+      'a consumed recovery code cannot be replayed');
+    await assert.rejects(runtime.query('SELECT public.karixo_cleanup_recovery_codes(1001)'),
+      error => error.code==='22023','recovery cleanup is strictly batch bounded');
+    await admin.query('DELETE FROM public.users WHERE id=ANY($1::text[])',[authFixtures]);
+
     // Rehearse the separate enrolled-Web capability group contract. The group
     // must receive the same signed-identity policies, never a USING (true) bypass.
     await admin.query(`DO $$ BEGIN

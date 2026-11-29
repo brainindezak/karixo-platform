@@ -74,19 +74,9 @@ export async function claimRecoveryCode(userId: string, code: string): Promise<b
   if (!normalized || normalized.length !== RECOVERY_CODE_LENGTH) return false;
 
   const hash = hmacRecoveryCode(userId, normalized);
-  const result = await db
-    .update(recoveryCodes)
-    .set({ usedAt: new Date() })
-    .where(
-      and(
-        eq(recoveryCodes.userId, userId),
-        eq(recoveryCodes.codeHash, hash),
-        isNull(recoveryCodes.usedAt),
-        isNull(recoveryCodes.revokedAt)
-      )
-    )
-    .returning({ id: recoveryCodes.id });
-  return result.length === 1;
+  const result = await db.execute(sql`SELECT public.karixo_auth_claim_recovery_code(${userId},${hash}) AS claimed`);
+  const rows = (result as unknown as { rows: Array<{ claimed: boolean }> }).rows;
+  return rows[0]?.claimed === true;
 }
 
 /** Number of still-usable (unused, unrevoked) codes — for the UI badge. */
@@ -113,17 +103,10 @@ export async function revokeAllRecoveryCodes(userId: string): Promise<number> {
  * forgotten, so this is idempotent and resumable.
  */
 export async function cleanupRecoveryCodes(limit = 500): Promise<number> {
-  const cutoff = new Date(Date.now() - 90 * 24 * 3600_000).toISOString();
-  const result = await db.execute(sql`
-    WITH batch AS (
-      SELECT id FROM recovery_codes
-      WHERE (used_at IS NOT NULL OR revoked_at IS NOT NULL)
-         OR created_at < ${cutoff}::timestamptz
-      LIMIT ${limit}
-    )
-    DELETE FROM recovery_codes WHERE id IN (SELECT id FROM batch)
-  `);
-  return Number(result.rowCount ?? 0);
+  const boundedLimit = Math.max(1, Math.min(1000, Math.trunc(limit)));
+  const result = await db.execute(sql`SELECT public.karixo_cleanup_recovery_codes(${boundedLimit}) AS deleted`);
+  const rows = (result as unknown as { rows: Array<{ deleted: number }> }).rows;
+  return Number(rows[0]?.deleted ?? 0);
 }
 
 // Re-export for tests that want to assert hash ≠ plaintext without coupling
