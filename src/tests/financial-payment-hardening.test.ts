@@ -102,7 +102,8 @@ const tests: Array<{ name: string; test: () => Promise<boolean> | boolean }> = [
     name: "Read-only reconciliation surfaces stale payment, refund and payout outcomes",
     test: () => {
       const service = source("src/services/finance/reconciliation-service.ts");
-      return service.includes("uncertain_provider_outcome") && service.includes("stuck_refund") && service.includes("unreconciled_payout") && service.includes("totalChecks: 8");
+      return service.includes("uncertain_provider_outcome") && service.includes("stuck_refund") && service.includes("unreconciled_payout") &&
+        service.includes("wallet_cache_mismatch") && service.includes("totalChecks: 9");
     },
   },
 

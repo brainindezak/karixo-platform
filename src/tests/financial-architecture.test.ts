@@ -228,6 +228,16 @@ const tests: TestCase[] = [
     },
   },
   {
+    name: "Escrow settlement ledger legs are unique per transaction and retries are no-ops",
+    test: () => {
+      const schema = readFileSync(join(process.cwd(), "src/db/schema.ts"), "utf8");
+      const migration = readFileSync(join(process.cwd(), "drizzle/0073_wallet_ledger_settlement_idempotency.sql"), "utf8");
+      return schema.includes("idx_ledger_settlement_transfer_unique") &&
+        migration.includes("ON public.ledger_entries(transaction_id,account)") &&
+        migration.includes("IF transfer_lines=2 AND pending_debit=1 AND settled_credit=1 THEN RETURN false");
+    },
+  },
+  {
     name: "Payment create never trusts a client amount field",
     test: () => {
       const src = readFileSync(join(process.cwd(), "src/app/api/_lib/payments.ts"), "utf8");

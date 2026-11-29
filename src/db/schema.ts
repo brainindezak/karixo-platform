@@ -1208,6 +1208,8 @@ export const ledgerEntries = pgTable(
     index("idx_ledger_entries_actor_id").on(table.actorId),
     index("idx_ledger_entries_entry_type").on(table.entryType),
     index("idx_ledger_entries_account").on(table.account),
+    uniqueIndex("idx_ledger_settlement_transfer_unique").on(table.transactionId, table.account)
+      .where(sql`${table.entryType} = 'settlement_completed'`),
   ]
 );
 

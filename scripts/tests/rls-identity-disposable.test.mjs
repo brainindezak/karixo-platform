@@ -345,6 +345,24 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       return created.rows[0];
     });
     assert.ok(escrowSettlement.id,'a real completed escrow atomically releases its specialist payable');
+    const repeatedRelease = () => withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx =>
+      tx.execute(sql`SELECT public.karixo_ledger_release_escrow(${escrowId}::uuid,${escrowSettlement.id}::uuid) AS ok`));
+    const duplicateReleaseRace = await Promise.all([repeatedRelease(),repeatedRelease()]);
+    assert.deepEqual(duplicateReleaseRace.map(result=>result.rows[0].ok),[false,false],
+      'concurrent retries after a settled release are idempotent no-ops');
+    const { rows: [releaseLedger] } = await admin.query(`SELECT
+      count(*) FILTER (WHERE entry_type='settlement_completed')::int AS transfers,
+      count(*) FILTER (WHERE entry_type='settlement_completed' AND account='specialist_payable_pending' AND direction='debit')::int AS pending_debits,
+      count(*) FILTER (WHERE entry_type='settlement_completed' AND account='specialist_payable_settled' AND direction='credit')::int AS settled_credits,
+      (SELECT available_balance::int FROM public.wallets WHERE user_id='rls-pay-s') AS available,
+      (SELECT locked_balance::int FROM public.wallets WHERE user_id='rls-pay-s') AS pending,
+      (SELECT coalesce(sum(CASE WHEN direction='credit' THEN amount_minor ELSE -amount_minor END),0)::int FROM public.ledger_entries
+        WHERE actor_id='rls-pay-s' AND account='specialist_payable_settled' AND status='posted') AS ledger_available,
+      (SELECT coalesce(sum(CASE WHEN direction='credit' THEN amount_minor ELSE -amount_minor END),0)::int FROM public.ledger_entries
+        WHERE actor_id='rls-pay-s' AND account='specialist_payable_pending' AND status='posted') AS ledger_pending
+      FROM public.ledger_entries WHERE transaction_id=$1 AND entry_type='settlement_completed'`,[escrowSettlement.id]);
+    assert.deepEqual(releaseLedger,{transfers:2,pending_debits:1,settled_credits:1,available:90,pending:0,
+      ledger_available:90,ledger_pending:0},'unique transfer pair and wallet cache remain exactly ledger-consistent after duplicate races');
     await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-finance' }, tx => tx.execute(sql`
       INSERT INTO public.transactions(user_id,request_id,amount,commission_amount,settlement_amount,type,method,status,settled_at)
       VALUES ('rls-pay-s','rls-pay-request-a',90,10,90,'settlement','manual_settlement','settled',now())`)),

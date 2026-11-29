@@ -442,6 +442,13 @@
       "when": 1795796941920,
       "tag": "0072_wallet_ledger_runtime_security",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1795796941921,
+      "tag": "0073_wallet_ledger_settlement_idempotency",
+      "breakpoints": true
     }
   ]
 }

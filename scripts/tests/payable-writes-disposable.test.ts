@@ -59,6 +59,12 @@ test("runtime cannot write ledger history or payable caches outside evidence-bou
         VALUES (gen_random_uuid(),'synthetic-user','specialist_payable',1,1,'TOMAN','credit','specialist_payable_pending','posted')`),
         (error: { code?: string }) => error.code === "42501");
       await client.query("ROLLBACK TO SAVEPOINT direct_ledger_probe");
+      await client.query("SAVEPOINT forged_debit_probe");
+      await assert.rejects(client.query(`INSERT INTO public.ledger_entries
+        (transaction_id,actor_id,entry_type,amount,amount_minor,currency,direction,account,status)
+        VALUES (gen_random_uuid(),'synthetic-user','payout_requested',1,1,'TOMAN','debit','specialist_payable_settled','posted')`),
+        (error: { code?: string }) => error.code === "42501");
+      await client.query("ROLLBACK TO SAVEPOINT forged_debit_probe");
       await client.query("SAVEPOINT direct_cache_probe");
       await assert.rejects(client.query("UPDATE public.wallets SET available_balance=available_balance+1"),
         (error: { code?: string }) => error.code === "42501");
