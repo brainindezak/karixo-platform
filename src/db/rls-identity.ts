@@ -52,6 +52,15 @@ function payload(subject: string, issuedAt: number, nonce: string, transactionId
   return `${subject}|${issuedAt}|${nonce}|${transactionId}`;
 }
 
+/** Sign a purpose-bound SQL operation for one open transaction. Callers must
+ * construct a fixed operation prefix and validate/encode every argument. */
+export function signRlsDatabaseAction(actionPayload: string): string {
+  if (typeof actionPayload !== "string" || actionPayload.length < 1 || actionPayload.length > 8192 || /[\u0000-\u001f]/.test(actionPayload)) {
+    throw new Error("Invalid RLS database action payload");
+  }
+  return createHmac("sha256", signingKey()).update(actionPayload, "utf8").digest("hex");
+}
+
 /** Produces the proof consumed by the database SECURITY DEFINER setter. */
 export function signRlsUserIdentity(
   identity: RlsUserIdentity,

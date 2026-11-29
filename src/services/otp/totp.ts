@@ -12,11 +12,11 @@ import type { PoolClient } from "pg";
 //   - enrollment is pending (enabled_at NULL) until first successful verify.
 
 import { generateSecret as otplibGenerateSecret, generateURI, verify } from "otplib";
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "crypto";
-import { eq, sql } from "drizzle-orm";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from "crypto";
+import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { currentRlsUserIdentity } from "@/db/rls-identity";
-import { totpSecrets } from "@/db/otp-schema";
+import { currentRlsUserIdentity, signRlsDatabaseAction } from "@/db/rls-identity";
+import { signedAuthCall } from "@/services/auth/signed-auth-db";
 import { resolveOtpHmacSecret } from "./otp-crypto";
 
 export const STAFF_TOTP_ROLES = [
@@ -72,27 +72,16 @@ function decryptSecret(payload: string): string {
 
 // ── Public API ─────────────────────────────────────────────────────────────
 
-async function loadTotpState(userId: string): Promise<{ secretEncrypted: string; enabledAt: Date | null } | null> {
+async function loadTotpState(userId: string): Promise<{ secretEncrypted: string; enabledAt: Date | null; lastStepUpCounter: number | null } | null> {
   const identity = currentRlsUserIdentity();
-  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
-    if (identity && identity.subject !== userId) return null;
-    if (identity?.subject === userId) {
-      const [row] = await db.select({ secretEncrypted: totpSecrets.secretEncrypted, enabledAt: totpSecrets.enabledAt })
-        .from(totpSecrets).where(eq(totpSecrets.userId, userId)).limit(1);
-      return row ?? null;
-    }
-    // Password login verifies TOTP before a session exists. It gets only the
-    // encrypted secret and enrollment timestamp from the narrowly-scoped auth
-    // function; no direct table read or write occurs without user identity.
-    const result = await db.execute(sql`SELECT secret_encrypted,enabled_at
-      FROM public.karixo_auth_totp_snapshot(${userId})`);
-    const rows = (result as unknown as { rows: Array<{ secret_encrypted: string; enabled_at: Date | null }> }).rows;
-    const row = rows[0];
-    return row ? { secretEncrypted: row.secret_encrypted, enabledAt: row.enabled_at } : null;
-  }
-  const [row] = await db.select({ secretEncrypted: totpSecrets.secretEncrypted, enabledAt: totpSecrets.enabledAt })
-    .from(totpSecrets).where(eq(totpSecrets.userId, userId)).limit(1);
-  return row ?? null;
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true" && identity && identity.subject !== userId) return null;
+  const result = await signedAuthCall<{ rows: Array<{ secret_encrypted: string; enabled_at: Date | null; last_step_up_counter: string | number | null }> }>(
+    (xid, nonce) => `karixo.auth.totp.state.v1|${xid}|${nonce}|${userId}`,
+    (xid, nonce, signature) => sql`SELECT * FROM public.karixo_auth_totp_state(${userId},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
+  const row = result.rows[0];
+  return row ? { secretEncrypted: row.secret_encrypted, enabledAt: row.enabled_at ? new Date(row.enabled_at) : null,
+    lastStepUpCounter: row.last_step_up_counter === null ? null : Number(row.last_step_up_counter) } : null;
 }
 
 export function isStaffRole(role: string): boolean {
@@ -106,14 +95,12 @@ export function isStaffRole(role: string): boolean {
  */
 export async function enrollTotp(userId: string, label: string): Promise<{ secret: string; otpauthUrl: string }> {
   const secret = otplibGenerateSecret();
+  const encrypted = encryptSecret(secret);
   const otpauthUrl = generateURI({ label, issuer: TOTP_ISSUER, secret });
-  await db
-    .insert(totpSecrets)
-    .values({ userId, secretEncrypted: encryptSecret(secret) })
-    .onConflictDoUpdate({
-      target: totpSecrets.userId,
-      set: { secretEncrypted: encryptSecret(secret), enabledAt: null, lastVerifiedAt: null },
-    });
+  await signedAuthCall(
+    (xid, nonce) => `karixo.auth.totp.store.v1|${xid}|${nonce}|${userId}|${encrypted}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_auth_totp_store(${userId},${encrypted},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
   return { secret, otpauthUrl };
 }
 
@@ -123,39 +110,23 @@ export async function enrollTotp(userId: string, label: string): Promise<{ secre
  */
 export async function verifyTotpCode(userId: string, token: string): Promise<boolean> {
   const normalized = String(token ?? "").trim();
-  if (!normalized) return false;
-
+  if (!/^\d{6}$/.test(normalized)) return false;
   const row = await loadTotpState(userId);
   if (!row) return false;
-
   let secret: string;
+  try { secret = decryptSecret(row.secretEncrypted); } catch { return false; }
+  let counter: number;
   try {
-    secret = decryptSecret(row.secretEncrypted);
-  } catch {
-    return false; // corrupt row → fail closed
-  }
-
-  let valid: boolean;
-  try {
-    const result = await verify({
-      token: normalized,
-      secret,
-      epochTolerance: TOTP_WINDOW * TOTP_PERIOD_SECONDS,
-    });
-    valid = result.valid === true;
-  } catch {
-    return false; // malformed token / secret → fail closed
-  }
-  if (!valid) return false;
-
-  // An unauthenticated password login must not gain a write path to a pending
-  // secret. A successful proof can activate/update the secret only in the
-  // verified user's own RLS scope; pre-session login is verification-only.
-  if (process.env.DATABASE_RLS_CONTEXT_ENABLED !== "true" || currentRlsUserIdentity()?.subject === userId) {
-    await db.update(totpSecrets).set({ enabledAt: row.enabledAt ?? new Date(), lastVerifiedAt: new Date() })
-      .where(eq(totpSecrets.userId, userId));
-  }
-  return true;
+    const result = await verify({ token: normalized, secret, epochTolerance: TOTP_WINDOW * TOTP_PERIOD_SECONDS });
+    if (!result.valid || !("timeStep" in result) || typeof result.timeStep !== "number") return false;
+    counter = result.timeStep;
+  } catch { return false; }
+  const activate = row.enabledAt === null;
+  const claimed = await signedAuthCall<{ rows: Array<{ claimed: boolean }> }>(
+    (xid, nonce) => `karixo.auth.totp.claim.v1|${xid}|${nonce}|${userId}|${counter}|${activate}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_auth_totp_claim(${userId},${counter}::bigint,${activate},${xid}::bigint,${nonce}::uuid,${signature}) AS claimed`,
+  );
+  return claimed.rows[0]?.claimed === true;
 }
 
 /** Whether the user has an ACTIVE (verified) TOTP enrollment. */
@@ -206,15 +177,25 @@ export function decryptTotpSecretForTest(payload: string): string {
 /** Consumes one authenticator time step for step-up, globally across sessions/intents. */
 export async function claimTotpStepUp(c: PoolClient, userId: string, token: string) {
   if (!/^\d{6}$/.test(token)) return false;
-  const {rows:[row]} = await c.query<{secret_encrypted:string;last_step_up_counter:string|null}>(`SELECT secret_encrypted,last_step_up_counter
-    FROM totp_secrets WHERE user_id=$1 AND enabled_at IS NOT NULL FOR UPDATE`,[userId]);
+  const xid = (await c.query<{ xid: string }>("SELECT txid_current()::text AS xid")).rows[0]?.xid;
+  if (!xid) return false;
+  const nonce = randomUUID();
+  const statePayload = `karixo.auth.totp.state.v1|${xid}|${nonce}|${userId}`;
+  const stateSignature = signRlsDatabaseAction(statePayload);
+  const { rows: [row] } = await c.query<{ secret_encrypted: string; last_step_up_counter: string | null }>(
+    "SELECT * FROM public.karixo_auth_totp_state($1,$2::bigint,$3::uuid,$4)", [userId,xid,nonce,stateSignature]);
   if (!row) return false;
   let timeStep: number;
   try {
     const result = await verify({ token, secret: decryptSecret(row.secret_encrypted), epochTolerance:TOTP_WINDOW*TOTP_PERIOD_SECONDS });
-    if (!result.valid || !("timeStep" in result) || (row.last_step_up_counter!==null && result.timeStep<=Number(row.last_step_up_counter))) return false;
+    if (!result.valid || !("timeStep" in result) || typeof result.timeStep !== "number" ||
+      (row.last_step_up_counter!==null && result.timeStep<=Number(row.last_step_up_counter))) return false;
     timeStep=result.timeStep;
   } catch { return false; }
-  await c.query("UPDATE totp_secrets SET last_step_up_counter=$2,last_verified_at=clock_timestamp() WHERE user_id=$1",[userId,timeStep]);
-  return true;
+  const claimNonce = randomUUID();
+  const claimPayload = `karixo.auth.totp.claim.v1|${xid}|${claimNonce}|${userId}|${timeStep}|false`;
+  const claimSignature = signRlsDatabaseAction(claimPayload);
+  const claimed=await c.query<{claimed:boolean}>("SELECT public.karixo_auth_totp_claim($1,$2::bigint,false,$3::bigint,$4::uuid,$5) AS claimed",
+    [userId,timeStep,xid,claimNonce,claimSignature]);
+  return claimed.rows[0]?.claimed===true;
 }

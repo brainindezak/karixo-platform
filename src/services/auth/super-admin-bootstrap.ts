@@ -31,6 +31,7 @@ import { db } from "@/db";
 import { systemUsers, users, roles } from "@/db/schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { hashPassword } from "@/core/security/password";
+import { signedAuthTxCall } from "@/services/auth/signed-auth-db";
 import {
   SUPER_ADMIN_ENV_KEYS,
   readSuperAdminEnv,
@@ -132,8 +133,6 @@ async function runBootstrap(): Promise<BootstrapOutcome> {
         id: userId,
         phone,
         username: config.username,
-        passwordHash,
-        passwordUpdatedAt: now,
         firstName: config.firstName,
         lastName: config.lastName,
         role: "super_admin",
@@ -160,22 +159,15 @@ async function runBootstrap(): Promise<BootstrapOutcome> {
         lastName: target.lastName || config.lastName,
       };
 
-      // Re-write the verifier only when the environment actually changed it.
-      // A hash from env is byte-comparable; a plaintext secret is re-hashed and
-      // therefore always written (cost: one scrypt per process start).
-      if (config.credentialSource === "hash") {
-        if (target.passwordHash !== passwordHash) {
-          patch.passwordHash = passwordHash;
-          patch.passwordUpdatedAt = now;
-        }
-      } else {
-        patch.passwordHash = passwordHash;
-        patch.passwordUpdatedAt = now;
-      }
-
       await tx.update(users).set(patch).where(eq(users.id, userId));
       status = Object.keys(patch).length > 3 ? "updated" : "unchanged";
     }
+
+    const updatedAtMs = now.getTime();
+    await signedAuthTxCall(tx,
+      (xid, nonce) => `karixo.auth.staff.store.v1|${xid}|${nonce}|${userId}|${passwordHash}|${updatedAtMs}`,
+      (xid, nonce, signature) => sql`SELECT public.karixo_auth_staff_store_verifier(${userId},${passwordHash},${updatedAtMs}::bigint,${xid}::bigint,${nonce}::uuid,${signature})`,
+    );
 
     // ── Organizational profile row (best effort) ──────────────────────────
     // `system_users` powers the admin panel + audit trail. It must point at the

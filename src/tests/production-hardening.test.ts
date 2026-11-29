@@ -125,8 +125,8 @@ async function main() {
   const code = "654321";
   const created = await createOtpChallenge({ phone, code, purpose: "login" });
   const [row] = await db.select().from(otpChallenges).where(eq(otpChallenges.id, created.id)).limit(1);
-  check("stored digest is not the plaintext OTP", row?.codeHash !== code && row?.code !== code, row?.codeHash);
-  check("legacy code column is empty for new challenges", row?.code == null);
+  check("stored digest is not the plaintext OTP", row?.codeHash !== code && /^[a-f0-9]{64}$/.test(row?.codeHash ?? ""), row?.codeHash);
+  check("plaintext OTP column is absent from the runtime schema", !("code" in (row ?? {})));
 
   const first = await verifyOtpChallenge({ phone, code, purpose: "login" });
   const second = await verifyOtpChallenge({ phone, code, purpose: "login" });

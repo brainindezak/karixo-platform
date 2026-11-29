@@ -15,6 +15,17 @@ const [{ drizzle }, { sql }, { withRlsUserTransaction, signRlsUserIdentity, runW
 ]);
 const signature = (subject, issued, nonce, xid) => crypto.createHmac('sha256', secret)
   .update(`${subject}|${issued}|${nonce}|${xid}`, 'utf8').digest('hex');
+async function signedAuthQuery(client, payloadFor, queryFor) {
+  await client.query('BEGIN');
+  try {
+    const xid = (await client.query('SELECT txid_current()::text AS xid')).rows[0].xid;
+    const nonce = crypto.randomUUID();
+    const sig = crypto.createHmac('sha256',secret).update(payloadFor(xid,nonce),'utf8').digest('hex');
+    const result = await queryFor(xid,nonce,sig);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) { await client.query('ROLLBACK'); throw error; }
+}
 
 test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated and cleared on pooled reuse', async () => {
   assert.ok(adminUrl && runtimeUrl, 'isolated local runner must supply admin/runtime DSNs');
@@ -72,10 +83,12 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const tokenHashA = crypto.createHash('sha256').update(rawTokenA).digest('hex');
     const tokenHashB = crypto.createHash('sha256').update(rawTokenB).digest('hex');
     const tokenHashExpired = crypto.createHash('sha256').update(crypto.randomBytes(32)).digest('hex');
-    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,password_hash,failed_login_attempts,locked_until) VALUES
-      ('bootstrap-a','09990000001','client',true,'client-verifier',3,clock_timestamp()+interval '1 minute'),
-      ('bootstrap-b','09990000002','client',false,'disabled-verifier',0,NULL),
-      ('bootstrap-staff','09990000003','admin',true,'staff-verifier',0,NULL)`);
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
+      ('bootstrap-a','09990000001','client',true),
+      ('bootstrap-b','09990000002','client',false),
+      ('bootstrap-staff','09990000003','admin',true)`);
+    await admin.query(`INSERT INTO public.user_auth_credentials(user_id,password_hash,failed_login_attempts,locked_until)
+      VALUES ('bootstrap-a','client-verifier',3,clock_timestamp()+interval '1 minute'),('bootstrap-b','disabled-verifier',0,NULL),('bootstrap-staff','staff-verifier',0,NULL)`);
     await admin.query(`INSERT INTO public.sessions(id,user_id,token_hash,expires_at) VALUES
       ('bootstrap-session-a','bootstrap-a',$1,clock_timestamp()+interval '1 hour'),
       ('bootstrap-session-b','bootstrap-b',$2,clock_timestamp()+interval '1 hour'),
@@ -112,49 +125,140 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     assert.equal((await runtime.query('SELECT 1 FROM public.karixo_authenticate_session($1)', [tokenHashA])).rowCount, 0);
     await admin.query("DELETE FROM public.users WHERE id IN ('bootstrap-a','bootstrap-b','bootstrap-staff')");
 
-    // Recovery-code and TOTP tables are usable only within an account's
-    // transaction-bound ownership scope. Pre-session workflows cross only the
-    // explicit claim/snapshot functions and retain one-time/rate-safe behavior.
+    // Runtime has no direct table-level or column-level access to password,
+    // OTP, recovery, or TOTP material. Only bounded, signed operations work.
     const authFixtures = [`account_auth_a_${crypto.randomUUID()}`, `account_auth_b_${crypto.randomUUID()}`, `account_auth_staff_${crypto.randomUUID()}`];
     const [authA, authB, authStaff] = authFixtures;
     const recoveryHashA = crypto.randomBytes(32).toString('hex');
     const recoveryHashB = crypto.randomBytes(32).toString('hex');
     const staffCipher = `ciphertext-${crypto.randomUUID()}`;
-    await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
-      ($1,'09990000011','client',true),($2,'09990000012','client',true),($3,'09990000013','admin',true)`, authFixtures);
+    await admin.query(`INSERT INTO public.users(id,phone,username,role,is_active) VALUES
+      ($1,'09990000011',NULL,'client',true),($2,'09990000012',NULL,'client',true),($3,'09990000013','staff-auth-fixture','admin',true)`, authFixtures);
+    await admin.query(`INSERT INTO public.user_auth_credentials(user_id,password_hash) VALUES ($1,'fixture-verifier')`, [authStaff]);
     await admin.query(`INSERT INTO public.recovery_codes(user_id,code_hash) VALUES ($1,$3),($2,$4)`, [authA,authB,recoveryHashA,recoveryHashB]);
     await admin.query(`INSERT INTO public.totp_secrets(user_id,secret_encrypted,enabled_at) VALUES ($1,$2,now())`, [authStaff,staffCipher]);
+    const {rows:[credentialAcl]} = await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.user_auth_credentials','SELECT') AS password_read,
+      has_table_privilege('karixo_runtime','public.user_auth_credentials','INSERT') AS password_insert,
+      has_table_privilege('karixo_runtime','public.user_auth_credentials','UPDATE') AS password_update,
+      has_table_privilege('karixo_runtime','public.otp_challenges','SELECT') AS otp_read,
+      has_table_privilege('karixo_runtime','public.otp_challenges','INSERT') AS otp_insert,
+      has_table_privilege('karixo_runtime','public.recovery_codes','SELECT') AS recovery_read,
+      has_table_privilege('karixo_runtime','public.totp_secrets','SELECT') AS totp_read,
+      has_table_privilege('karixo_backend_api','public.user_auth_credentials','SELECT') AS backend_password_read,
+      has_table_privilege('karixo_backend_api','public.otp_challenges','SELECT') AS backend_otp_read,
+      has_table_privilege('karixo_backend_api','public.recovery_codes','SELECT') AS backend_recovery_read,
+      has_table_privilege('karixo_backend_api','public.totp_secrets','SELECT') AS backend_totp_read,
+      EXISTS(SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid='public.users'::regclass AND attname='password_hash' AND NOT attisdropped) AS legacy_hash`);
+    assert.deepEqual(credentialAcl,{password_read:false,password_insert:false,password_update:false,otp_read:false,otp_insert:false,recovery_read:false,totp_read:false,
+      backend_password_read:false,backend_otp_read:false,backend_recovery_read:false,backend_totp_read:false,legacy_hash:false});
+    const {rows:[staleFnAcl]}=await admin.query(`SELECT has_function_privilege('karixo_runtime','public.karixo_auth_totp_snapshot(text)','EXECUTE') AS runtime_totp_snapshot,
+      has_function_privilege('karixo_backend_api','public.karixo_auth_totp_snapshot(text)','EXECUTE') AS backend_totp_snapshot,
+      has_function_privilege('karixo_runtime','public.karixo_auth_claim_recovery_code(text,text)','EXECUTE') AS runtime_old_recovery,
+      has_function_privilege('karixo_backend_api','public.karixo_auth_claim_recovery_code(text,text)','EXECUTE') AS backend_old_recovery`);
+    assert.deepEqual(staleFnAcl,{runtime_totp_snapshot:false,backend_totp_snapshot:false,runtime_old_recovery:false,backend_old_recovery:false});
+    await assert.rejects(runtime.query('SELECT password_hash FROM public.user_auth_credentials'),/permission denied/i);
+    await assert.rejects(runtime.query('SELECT code_hash FROM public.otp_challenges'),/permission denied/i);
+    await assert.rejects(runtime.query('SELECT code_hash FROM public.recovery_codes'),/permission denied/i);
+    await assert.rejects(runtime.query('SELECT secret_encrypted FROM public.totp_secrets'),/permission denied/i);
+    await assert.rejects(runtime.query("UPDATE public.user_auth_credentials SET password_hash='attacker' WHERE user_id=$1",[authStaff]),/permission denied/i);
 
-    const ownRecovery = await withRlsUserTransaction(database, { kind:'user', subject:authA }, tx =>
-      tx.execute(sql`SELECT user_id,code_hash FROM public.recovery_codes ORDER BY user_id`));
-    assert.deepEqual(ownRecovery.rows.map(row=>row.user_id),[authA],'a user reads only their recovery-code records');
-    assert.equal((await withRlsUserTransaction(database, { kind:'user', subject:authB }, tx =>
-      tx.execute(sql`UPDATE public.recovery_codes SET revoked_at=now() WHERE user_id=${authA}`))).rowCount,0,
-      'another user cannot revoke recovery codes');
-    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:authA }, tx =>
-      tx.execute(sql`INSERT INTO public.recovery_codes(user_id,code_hash) VALUES (${authB},${crypto.randomBytes(32).toString('hex')})`)),
-      error => (error.cause?.code ?? error.code)==='42501','a user cannot create another account’s recovery material');
-    const clientTotp = await withRlsUserTransaction(database, { kind:'user', subject:authA }, tx =>
-      tx.execute(sql`SELECT user_id FROM public.totp_secrets`));
-    assert.equal(clientTotp.rowCount,0,'ordinary accounts cannot read staff TOTP ciphertext');
-    await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:authA }, tx =>
-      tx.execute(sql`INSERT INTO public.totp_secrets(user_id,secret_encrypted) VALUES (${authA},'attacker')`)),
-      error => (error.cause?.code ?? error.code)==='42501','ordinary accounts cannot enroll a staff TOTP secret');
-    const staffTotp = await withRlsUserTransaction(database, { kind:'user', subject:authStaff }, tx =>
-      tx.execute(sql`SELECT secret_encrypted FROM public.totp_secrets WHERE user_id=${authStaff}`));
-    assert.equal(staffTotp.rows[0].secret_encrypted,staffCipher,'staff can read only its own TOTP ciphertext');
-    const loginTotp = await runtime.query('SELECT secret_encrypted,enabled_at FROM public.karixo_auth_totp_snapshot($1)',[authStaff]);
-    assert.equal(loginTotp.rows[0].secret_encrypted,staffCipher,'pre-session TOTP lookup uses the scoped auth function');
-    assert.equal((await runtime.query('SELECT * FROM public.karixo_auth_totp_snapshot($1)',[authA])).rowCount,0,
-      'pre-session TOTP lookup refuses non-staff identities');
-    const claims = await Promise.all([1,2].map(()=>pool.query(
-      'SELECT public.karixo_auth_claim_recovery_code($1,$2) AS claimed',[authA,recoveryHashA])));
-    assert.deepEqual(claims.map(result=>result.rows[0].claimed).sort(),[false,true],
-      'parallel recovery claims consume one code exactly once');
-    assert.equal((await runtime.query('SELECT public.karixo_auth_claim_recovery_code($1,$2) AS claimed',[authA,recoveryHashA])).rows[0].claimed,false,
-      'a consumed recovery code cannot be replayed');
-    await assert.rejects(runtime.query('SELECT public.karixo_cleanup_recovery_codes(1001)'),
-      error => error.code==='22023','recovery cleanup is strictly batch bounded');
+    const lookup = await signedAuthQuery(runtime,
+      (xid,nonce)=>`karixo.auth.staff.lookup.v1|${xid}|${nonce}|staff-auth-fixture`,
+      (xid,nonce,sig)=>runtime.query('SELECT * FROM public.karixo_auth_staff_lookup($1,$2::bigint,$3::uuid,$4)',['staff-auth-fixture',xid,nonce,sig]));
+    assert.equal(lookup.rows[0].user_id,authStaff,'signed staff lookup returns the exact username row');
+    process.env.DATABASE_URL=runtimeUrl;
+    process.env.DATABASE_SSL='disable';
+    process.env.NODE_ENV='test';
+    process.env.KARIXO_GERDOO='true';
+    process.env.DATABASE_RLS_CONTEXT_ENABLED='true';
+    const { hashPassword } = await import('../../src/core/security/password.ts');
+    const { authenticateStaff } = await import('../../src/services/auth/staff-auth-service.ts');
+    const validPassword='Rls-Staff-Password-2026!';
+    await admin.query('UPDATE public.user_auth_credentials SET password_hash=$2,failed_login_attempts=0,locked_until=NULL WHERE user_id=$1',[authStaff,await hashPassword(validPassword)]);
+    const validStaff=await authenticateStaff({username:'staff-auth-fixture',password:validPassword});
+    assert.equal(validStaff.ok,true,'application staff authentication verifies the correct password against isolated credentials');
+    const invalidStaff=await authenticateStaff({username:'staff-auth-fixture',password:`${validPassword}x`});
+    assert.equal(invalidStaff.ok,false,'application staff authentication rejects an incorrect password');
+    assert.equal((await admin.query('SELECT failed_login_attempts FROM public.user_auth_credentials WHERE user_id=$1',[authStaff])).rows[0].failed_login_attempts,1,
+      'failed app login increments the DB lockout counter once');
+    const oldVerifier=(await admin.query('SELECT password_hash FROM public.user_auth_credentials WHERE user_id=$1',[authStaff])).rows[0].password_hash;
+    const rotatedVerifier=await hashPassword('Rls-Staff-Rotated-2026!');
+    const updatedAtMs=Date.now();
+    await signedAuthQuery(runtime,
+      (xid,nonce)=>`karixo.auth.staff.store.v1|${xid}|${nonce}|${authStaff}|${rotatedVerifier}|${updatedAtMs}`,
+      (xid,nonce,sig)=>runtime.query('SELECT public.karixo_auth_staff_store_verifier($1,$2,$3::bigint,$4::bigint,$5::uuid,$6)',[authStaff,rotatedVerifier,updatedAtMs,xid,nonce,sig]));
+    const staleLogin=await signedAuthQuery(runtime,
+      (xid,nonce)=>`karixo.auth.staff.success.v1|${xid}|${nonce}|staff-auth-fixture|${oldVerifier}|`,
+      (xid,nonce,sig)=>runtime.query('SELECT public.karixo_auth_staff_success($1,$2,NULL,$3::bigint,$4::uuid,$5) AS accepted',['staff-auth-fixture',oldVerifier,xid,nonce,sig]));
+    assert.equal(staleLogin.rows[0].accepted,false,'a concurrent password change invalidates authentication with the old verifier');
+    await assert.rejects(runtime.query('SELECT * FROM public.karixo_auth_staff_lookup($1,txid_current(),gen_random_uuid(),$2)',['staff-auth-fixture','0'.repeat(64)]),/invalid staff lookup signature/i);
+
+    const otpWorkers = Array.from({length:6},()=>new pg.Client(runtimeUrl));
+    await Promise.all(otpWorkers.map(client=>client.connect()));
+    try {
+      const issueOtp = async(client,phone,purpose,hash)=>signedAuthQuery(client,
+        (xid,nonce)=>`karixo.auth.otp.issue.v1|${xid}|${nonce}|${phone}|${purpose}|${hash}`,
+        (xid,nonce,sig)=>client.query('SELECT * FROM public.karixo_auth_otp_issue($1,$2,$3,$4::bigint,$5::uuid,$6)',[phone,hash,purpose,xid,nonce,sig]));
+      const verifyOtp = async(client,phone,purpose,hash)=>signedAuthQuery(client,
+        (xid,nonce)=>`karixo.auth.otp.verify.v1|${xid}|${nonce}|${phone}|${purpose}|${hash}`,
+        (xid,nonce,sig)=>client.query('SELECT * FROM public.karixo_auth_otp_verify($1,$2,$3,$4::bigint,$5::uuid,$6)',[phone,hash,purpose,xid,nonce,sig]));
+      const otpPhone='09990000021',otpGood=crypto.randomBytes(32).toString('hex'),otpBad=crypto.randomBytes(32).toString('hex');
+      await issueOtp(otpWorkers[0],otpPhone,'login',otpGood);
+      const replay = await Promise.all([0,1].map(i=>verifyOtp(otpWorkers[i],otpPhone,'login',otpGood)));
+      assert.deepEqual(replay.map(r=>r.rows[0].valid).sort(),[false,true],'a valid OTP is consumed once across concurrent attempts');
+      assert.equal((await verifyOtp(otpWorkers[2],otpPhone,'login',otpGood)).rows[0].valid,false,'consumed OTP cannot replay');
+      const expiryPhone='09990000022';
+      const expired=await issueOtp(otpWorkers[0],expiryPhone,'register',otpGood);
+      await admin.query("UPDATE public.otp_challenges SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[expired.rows[0].id]);
+      assert.equal((await verifyOtp(otpWorkers[1],expiryPhone,'register',otpGood)).rows[0].reason,'expired','expired OTP never verifies');
+      const brutePhone='09990000023';
+      await issueOtp(otpWorkers[0],brutePhone,'login',otpGood);
+      const attempts=await Promise.all(otpWorkers.map(client=>verifyOtp(client,brutePhone,'login',otpBad)));
+      assert.ok(attempts.every(r=>r.rows[0].valid===false) && attempts.some(r=>r.rows[0].reason==='locked'),'parallel wrong attempts serialize and trigger a durable attempt lock');
+      assert.equal((await verifyOtp(otpWorkers[0],brutePhone,'login',otpGood)).rows[0].valid,false,'attempt lock blocks a later correct guess');
+    } finally { await Promise.all(otpWorkers.map(client=>client.end())); }
+
+    const recoveryWorkers=Array.from({length:2},()=>new pg.Client(runtimeUrl));
+    await Promise.all(recoveryWorkers.map(client=>client.connect()));
+    try {
+      const claimRecovery=async(client)=>signedAuthQuery(client,
+        (xid,nonce)=>`karixo.auth.recovery.claim.v1|${xid}|${nonce}|${authA}|${recoveryHashA}`,
+        (xid,nonce,sig)=>client.query('SELECT public.karixo_auth_claim_recovery_code($1,$2,$3::bigint,$4::uuid,$5) AS claimed',[authA,recoveryHashA,xid,nonce,sig]));
+      const claims=await Promise.all(recoveryWorkers.map(claimRecovery));
+      assert.deepEqual(claims.map(r=>r.rows[0].claimed).sort(),[false,true],'parallel recovery claims consume one code exactly once');
+      assert.equal((await claimRecovery(recoveryWorkers[0])).rows[0].claimed,false,'recovery token reuse is rejected');
+    } finally { await Promise.all(recoveryWorkers.map(client=>client.end())); }
+
+    const totpState=await signedAuthQuery(runtime,
+      (xid,nonce)=>`karixo.auth.totp.state.v1|${xid}|${nonce}|${authStaff}`,
+      (xid,nonce,sig)=>runtime.query('SELECT * FROM public.karixo_auth_totp_state($1,$2::bigint,$3::uuid,$4)',[authStaff,xid,nonce,sig]));
+    assert.equal(totpState.rows[0].secret_encrypted,staffCipher,'bounded signed TOTP lookup returns encrypted own-attempt material');
+    const totpNonce=crypto.randomUUID();
+    const claimTotp=async()=>signedAuthQuery(runtime,
+      (xid,nonce)=>`karixo.auth.totp.claim.v1|${xid}|${nonce}|${authStaff}|999999|false`,
+      (xid,nonce,sig)=>runtime.query('SELECT public.karixo_auth_totp_claim($1,999999,false,$2::bigint,$3::uuid,$4) AS claimed',[authStaff,xid,nonce,sig]));
+    assert.equal((await claimTotp()).rows[0].claimed,true,'first TOTP step claim succeeds');
+    assert.equal((await claimTotp()).rows[0].claimed,false,'TOTP counter replay fails');
+
+    // Credential lockouts use row-locked atomic state; raw or unsigned updates
+    // are not possible, and parallel failure storms cannot clear an active lock.
+    const failureWorkers=Array.from({length:6},()=>new pg.Client(runtimeUrl));
+    await Promise.all(failureWorkers.map(client=>client.connect()));
+    try {
+      const failLogin=client=>signedAuthQuery(client,
+        (xid,nonce)=>`karixo.auth.staff.failure.v1|${xid}|${nonce}|staff-auth-fixture`,
+        (xid,nonce,sig)=>client.query('SELECT public.karixo_auth_staff_failure($1,$2::bigint,$3::uuid,$4)',['staff-auth-fixture',xid,nonce,sig]));
+      await Promise.all(failureWorkers.map(failLogin));
+      const locked=await admin.query('SELECT failed_login_attempts,locked_until>clock_timestamp() AS locked FROM public.user_auth_credentials WHERE user_id=$1',[authStaff]);
+      assert.equal(locked.rows[0].locked,true,'concurrent failed attempts produce a durable lockout');
+      assert.equal(locked.rows[0].failed_login_attempts,0,'threshold reset is deterministic while lockout remains active');
+    } finally { await Promise.all(failureWorkers.map(client=>client.end())); }
+    await assert.rejects(runtime.query('SELECT public.karixo_auth_staff_failure($1,txid_current(),gen_random_uuid(),$2)',['staff-auth-fixture','0'.repeat(64)]),/invalid staff failure signature/i);
+    await assert.rejects(runtime.query('SELECT public.karixo_auth_otp_cleanup(1001)'),error=>error.code==='22023','OTP cleanup is batch bounded');
+    await assert.rejects(runtime.query('SELECT public.karixo_auth_recovery_cleanup(1001)'),error=>error.code==='22023','recovery cleanup is batch bounded');
+    // Keep these synthetic users until the session-isolation checks below finish.
+
     // Pre-session create/rotate/revoke functions are signed to the active xid;
     // raw runtime SQL cannot insert sessions or read bearer-token hashes.
     const { rows: [sessionAcl] } = await admin.query(`SELECT
@@ -1212,6 +1316,7 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     process.env.DATABASE_RLS_CONTEXT_SECRET=secret.toString('hex');
     const sessionManager=await import('../../src/app/api/_lib/session-manager.ts');
     await admin.query("INSERT INTO public.users(id,phone,role,is_active) VALUES ('session-app-smoke','09990000998','client',true)");
+    assert.equal((await admin.query("SELECT is_active,deleted_at,suspended_at FROM public.users WHERE id='session-app-smoke'")).rowCount,1,'session smoke account exists before create');
     const appSession=await sessionManager.createSession({userId:'session-app-smoke',ip:'127.0.0.1',userAgent:'rls-integration'});
     const appAccount=await sessionManager.validateSessionAccount(appSession.token);
     assert.equal(appAccount?.id,'session-app-smoke','app bootstrap resolves the newly signed session');

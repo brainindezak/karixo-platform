@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { systemUsers, users } from "@/db/schema";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
@@ -17,6 +17,7 @@ import { resolveAuthRedirectPath } from "../../../_lib/auth-redirect";
 import { checkPassword } from "@/core/auth/staff-credentials";
 import { hashPassword, verifyPassword } from "@/core/security/password";
 import { isStaffRole } from "@/core/security/accountStatus";
+import { signedAuthTxCall } from "@/services/auth/signed-auth-db";
 
 // ─── STAFF PASSWORD CHANGE (SELF-SERVICE) ──────────────────────────────────
 // POST { currentPassword, newPassword }
@@ -124,24 +125,16 @@ export async function POST(req: NextRequest) {
   const passwordHash = await hashPassword(newPassword);
   const now = new Date();
 
-  await db
-    .update(users)
-    .set({
-      passwordHash,
-      passwordUpdatedAt: now,
-      mustChangePassword: false,
-      failedLoginAttempts: 0,
-      lockedUntil: null,
-      updatedAt: now,
-    })
-    .where(eq(users.id, user.id));
-
-  // Clear the panel flag too (the two tables must never disagree).
-  await db
-    .update(systemUsers)
-    .set({ mustResetPassword: false, updatedAt: now })
-    .where(eq(systemUsers.userId, user.id))
-    .catch(() => undefined);
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ mustChangePassword: false, updatedAt: now }).where(eq(users.id, user.id));
+    const updatedAtMs = now.getTime();
+    await signedAuthTxCall(tx,
+      (xid, nonce) => `karixo.auth.staff.store.v1|${xid}|${nonce}|${user.id}|${passwordHash}|${updatedAtMs}`,
+      (xid, nonce, signature) => sql`SELECT public.karixo_auth_staff_store_verifier(${user.id},${passwordHash},${updatedAtMs}::bigint,${xid}::bigint,${nonce}::uuid,${signature})`,
+    );
+    // Clear the panel flag too (the two tables must never disagree).
+    await tx.update(systemUsers).set({ mustResetPassword: false, updatedAt: now }).where(eq(systemUsers.userId, user.id)).catch(() => undefined);
+  });
 
   // Kill every session, then re-issue one for THIS device.
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";

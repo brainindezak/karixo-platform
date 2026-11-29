@@ -23,7 +23,7 @@
 
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { systemUsers, users } from "@/db/schema";
+import { systemUsers, userAuthCredentials, users } from "@/db/schema";
 import { POST as bootstrap } from "@/app/api/auth/super-admin/bootstrap/route";
 import {
   ensureSuperAdminFromEnv,
@@ -145,13 +145,14 @@ async function main() {
     check("the account is persisted with the env username", !!row, row?.username);
     check("the account holds the super_admin role", row?.role === "super_admin", row?.role);
     check("the account is active and not suspended", row?.isActive === true && !row?.suspendedAt);
+    const [storedCredential] = await db.select({ passwordHash: userAuthCredentials.passwordHash }).from(userAuthCredentials).where(eq(userAuthCredentials.userId, isolatedId)).limit(1);
     check(
-      "the stored verifier accepts the env password",
-      !!row?.passwordHash && (await verifyPassword(password, row.passwordHash))
+      "the isolated credential row accepts the env password",
+      !!storedCredential?.passwordHash && (await verifyPassword(password, storedCredential.passwordHash))
     );
     check(
-      "the stored verifier rejects a different password",
-      !!row?.passwordHash && !(await verifyPassword(`${password}x`, row.passwordHash))
+      "the isolated credential row rejects a different password",
+      !!storedCredential?.passwordHash && !(await verifyPassword(`${password}x`, storedCredential.passwordHash))
     );
     check("the plaintext password is never stored", !JSON.stringify(row).includes(password));
 
@@ -169,9 +170,9 @@ async function main() {
     await ensureSuperAdminFromEnv();
 
     const [rotatedRow] = await db
-      .select({ passwordHash: users.passwordHash })
-      .from(users)
-      .where(eq(users.username, username.toLowerCase()))
+      .select({ passwordHash: userAuthCredentials.passwordHash })
+      .from(userAuthCredentials)
+      .where(eq(userAuthCredentials.userId, isolatedId))
       .limit(1);
     check(
       "the rotated password now verifies",

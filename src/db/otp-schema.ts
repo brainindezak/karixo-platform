@@ -21,8 +21,6 @@ export const otpChallenges = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     phone: varchar("phone", { length: 15 }).notNull(),
-    /** @deprecated leftover plaintext column — always null for new rows. */
-    code: varchar("code", { length: 10 }),
     codeHash: varchar("code_hash", { length: 64 }).notNull(),
     purpose: varchar("purpose", { length: 30 }).notNull().default("login"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

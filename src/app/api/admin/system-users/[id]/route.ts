@@ -18,6 +18,7 @@ import {
 import { checkPassword, checkUsername, generateStrongPassword } from "@/core/auth/staff-credentials";
 import { isUsernameTaken } from "@/services/auth/staff-auth-service";
 import { isStaffRole } from "@/core/security/accountStatus";
+import { loadStaffCredentialMetadata } from "@/services/auth/staff-credential-metadata";
 
 // ─── STAFF ACCOUNT MANAGEMENT (ONE STAFF MEMBER) ───────────────────────────
 // Every mutation writes through to the linked `users` identity, because THAT
@@ -64,9 +65,6 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       roleKey: roles.key,
       username: users.username,
       mustChangePassword: users.mustChangePassword,
-      lockedUntil: users.lockedUntil,
-      failedLoginAttempts: users.failedLoginAttempts,
-      passwordUpdatedAt: users.passwordUpdatedAt,
     })
     .from(systemUsers)
     .leftJoin(roles, eq(systemUsers.roleId, roles.id))
@@ -80,7 +78,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
   // Explicit projection — `password_hash` is never selected, so it can never
   // reach the response even if a future column is added to the table.
-  return NextResponse.json({ success: true, data: row });
+  const credentialMeta = row.userId ? await loadStaffCredentialMetadata([row.userId]) : new Map();
+  return NextResponse.json({ success: true, data: { ...row, ...(row.userId ? credentialMeta.get(row.userId) : {}) } });
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

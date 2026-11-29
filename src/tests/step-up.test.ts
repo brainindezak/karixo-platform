@@ -131,7 +131,8 @@ async function main() {
     // Activate the pending TOTP enrollment exactly like /api/auth/totp/verify
     // does before using it for step-up.
     check("TOTP enrollment activates with a valid code", await verifyTotpCode(adminId, token));
-    const tokRes = await totpStepUp(fakeReq({ token }, { "x-forwarded-for": ip }, adminToken));
+    const nextStepToken = await generate({ secret, epoch: Math.floor(Date.now() / 30_000) * 30 + 30 });
+    const tokRes = await totpStepUp(fakeReq({ token: nextStepToken }, { "x-forwarded-for": ip }, adminToken));
     const tokBody = await tokRes.json().catch(() => ({}));
     check("TOTP step-up succeeds", tokRes.status === 200 && tokBody.success === true, tokBody);
 

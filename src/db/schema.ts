@@ -285,17 +285,6 @@ export const users = pgTable(
      * plain indexed equality match.
      */
     username: varchar("username", { length: 32 }),
-    /**
-     * scrypt verifier — see `src/core/security/password.ts`. Never a plaintext
-     * or reversible value. Format: `scrypt$1$N$r$p$salt$key`.
-     */
-    passwordHash: varchar("password_hash", { length: 255 }),
-    /** When the password was last changed (drives forced rotation policies). */
-    passwordUpdatedAt: timestamp("password_updated_at", { withTimezone: true }),
-    /** Consecutive failed password logins — drives the per-account lockout. */
-    failedLoginAttempts: integer("failed_login_attempts").notNull().default(0),
-    /** Hard lockout window: no password login is accepted before this instant. */
-    lockedUntil: timestamp("locked_until", { withTimezone: true }),
     /** Staff must pick a new password on the next successful login. */
     mustChangePassword: boolean("must_change_password").notNull().default(false),
     firstName: varchar("first_name", { length: 100 }),
@@ -331,6 +320,17 @@ export const users = pgTable(
     index("idx_users_suspended_at").on(table.suspendedAt),
   ]
 );
+
+// Credential verifier and lockout fields live in a separate, function-only
+// PostgreSQL table rather than the general account row.
+export const userAuthCredentials = pgTable("user_auth_credentials", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  passwordHash: varchar("password_hash", { length: 255 }),
+  passwordUpdatedAt: timestamp("password_updated_at", { withTimezone: true }),
+  failedLoginAttempts: integer("failed_login_attempts").notNull().default(0),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 // ─── CLIENT PROFILES ────────────────────────────────────────────────────────
 
@@ -2878,7 +2878,6 @@ export const systemUsers = pgTable("system_users", {
   email: varchar("email", { length: 255 }),
   firstName: varchar("first_name", { length: 100 }).notNull(),
   lastName: varchar("last_name", { length: 100 }).notNull(),
-  passwordHash: varchar("password_hash", { length: 255 }),
   roleId: uuid("role_id")
     .notNull()
     .references(() => roles.id),

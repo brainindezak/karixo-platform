@@ -8,6 +8,7 @@ import { recordAudit, resolveActor } from "@/core/services/auditService";
 import { createStaffMember } from "@/services/auth/staff-provisioning";
 import { RBAC_DEFAULT_ROLES, RBAC_DEFAULT_PERMISSIONS } from "@/db/rbacSeed";
 import { permissions, rolePermissions } from "@/db/schema";
+import { loadStaffCredentialMetadata } from "@/services/auth/staff-credential-metadata";
 
 // The staff table is small by nature, but "small by nature" is not a bound.
 const MAX_STAFF_PAGE_SIZE = 200;
@@ -109,9 +110,6 @@ export async function GET(req: NextRequest) {
       identityUserId: users.id,
       username: users.username,
       mustChangePassword: users.mustChangePassword,
-      lockedUntil: users.lockedUntil,
-      failedLoginAttempts: users.failedLoginAttempts,
-      passwordUpdatedAt: users.passwordUpdatedAt,
     })
     .from(systemUsers)
     .leftJoin(roles, eq(systemUsers.roleId, roles.id))
@@ -120,7 +118,12 @@ export async function GET(req: NextRequest) {
     .orderBy(desc(systemUsers.createdAt))
     .limit(MAX_STAFF_PAGE_SIZE);
 
-  const data = rows.map((row) => ({ ...row, roleName: row.roleName || "نامشخص" }));
+  const credentialMeta = await loadStaffCredentialMetadata(rows.map((row) => row.identityUserId).filter((id): id is string => !!id));
+  const data = rows.map((row) => ({
+    ...row,
+    roleName: row.roleName || "نامشخص",
+    ...(row.identityUserId ? credentialMeta.get(row.identityUserId) : {}),
+  }));
 
   return NextResponse.json({ success: true, data });
 }

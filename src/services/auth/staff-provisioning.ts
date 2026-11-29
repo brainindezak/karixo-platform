@@ -21,7 +21,7 @@
 // ⚠️  Node runtime only (password hashing).
 
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { roles, systemUsers, users } from "@/db/schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
@@ -32,6 +32,7 @@ import {
 } from "@/services/auth/staff-auth-service";
 import { checkPassword } from "@/core/auth/staff-credentials";
 import { hashPassword } from "@/core/security/password";
+import { signedAuthCall, signedAuthTxCall } from "@/services/auth/signed-auth-db";
 
 /** Privilege ranking used to stop horizontal/vertical escalation in the panel. */
 const ROLE_RANK: Record<string, number> = {
@@ -44,6 +45,14 @@ const ROLE_RANK: Record<string, number> = {
 
 function fail(status: number, code: string, message: string, details?: string[]) {
   return { ok: false as const, status, code, message, details };
+}
+
+async function storeStaffVerifier(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], userId: string, passwordHash: string, updatedAt: Date): Promise<void> {
+  const updatedAtMs = updatedAt.getTime();
+  await signedAuthTxCall(tx,
+    (xid, nonce) => `karixo.auth.staff.store.v1|${xid}|${nonce}|${userId}|${passwordHash}|${updatedAtMs}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_auth_staff_store_verifier(${userId},${passwordHash},${updatedAtMs}::bigint,${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
 }
 
 /**
@@ -173,8 +182,6 @@ export async function createStaffMember(
           .update(users)
           .set({
             username: credential.username,
-            passwordHash: credential.passwordHash,
-            passwordUpdatedAt: now,
             role: role.key as typeof users.$inferInsert.role,
             firstName: input.firstName,
             lastName: input.lastName,
@@ -182,8 +189,6 @@ export async function createStaffMember(
             isActive: true,
             isVerified: true,
             mustChangePassword: input.mustChangePassword ?? true,
-            failedLoginAttempts: 0,
-            lockedUntil: null,
             deletedAt: null,
             suspendedAt: null,
             updatedAt: now,
@@ -194,8 +199,6 @@ export async function createStaffMember(
           id: userId,
           phone,
           username: credential.username,
-          passwordHash: credential.passwordHash,
-          passwordUpdatedAt: now,
           firstName: input.firstName,
           lastName: input.lastName,
           email: input.email ?? null,
@@ -208,6 +211,7 @@ export async function createStaffMember(
           updatedAt: now,
         });
       }
+      await storeStaffVerifier(tx, userId, credential.passwordHash, now);
 
       // Adopt a legacy/unlinked profile row with the same phone instead of
       // failing on the unique constraint (older deployments seeded rows that
@@ -452,14 +456,11 @@ export async function setStaffPassword(input: {
     await tx
       .update(users)
       .set({
-        passwordHash,
-        passwordUpdatedAt: now,
         mustChangePassword: input.mustChangePassword,
-        failedLoginAttempts: 0,
-        lockedUntil: null,
         updatedAt: now,
       })
       .where(eq(users.id, input.target.userId as string));
+    await storeStaffVerifier(tx, input.target.userId as string, passwordHash, now);
 
     await tx
       .update(systemUsers)
@@ -477,10 +478,10 @@ export async function setStaffPassword(input: {
 /** Clears the durable lockout on the linked identity. */
 export async function unlockStaffIdentity(userId: string | null): Promise<boolean> {
   if (!userId) return false;
-  await db
-    .update(users)
-    .set({ failedLoginAttempts: 0, lockedUntil: null, updatedAt: new Date() })
-    .where(eq(users.id, userId));
+  await signedAuthCall(
+    (xid, nonce) => `karixo.auth.staff.unlock.v1|${xid}|${nonce}|${userId}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_auth_staff_unlock(${userId},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
   return true;
 }
 
@@ -520,16 +521,13 @@ export async function syncStaffIdentity(input: {
  */
 export async function retireStaffIdentity(userId: string | null): Promise<void> {
   if (!userId) return;
-  await db
-    .update(users)
-    .set({
-      username: null,
-      passwordHash: null,
-      isActive: false,
-      deletedAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(users.id, userId));
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ username: null, isActive: false, deletedAt: new Date(), updatedAt: new Date() }).where(eq(users.id, userId));
+    await signedAuthTxCall(tx,
+      (xid, nonce) => `karixo.auth.staff.clear.v1|${xid}|${nonce}|${userId}`,
+      (xid, nonce, signature) => sql`SELECT public.karixo_auth_staff_clear_verifier(${userId},${xid}::bigint,${nonce}::uuid,${signature})`,
+    );
+  });
 }
 
 /** Username availability for the panel's live validation. */

@@ -477,6 +477,13 @@
       "when": 1795796941925,
       "tag": "0077_sessions_runtime_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1795796941926,
+      "tag": "0078_auth_credentials_runtime_rls",
+      "breakpoints": true
     }
   ]
 }

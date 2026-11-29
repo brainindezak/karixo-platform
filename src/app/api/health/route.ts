@@ -12,7 +12,7 @@ const headers = { "Cache-Control": "no-store" };
 export async function GET() {
   try {
     await db.execute(sql`
-      SELECT u.username, u.password_hash, u.locked_until, s.token_hash,
+      SELECT u.username, u.must_change_password, s.id,
              r.bucket_key, p.id, m.id
       FROM public.users u
       CROSS JOIN public.sessions s

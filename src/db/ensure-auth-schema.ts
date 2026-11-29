@@ -29,7 +29,6 @@ async function ensureUsersTable(): Promise<void> {
       "id" text PRIMARY KEY NOT NULL,
       "phone" varchar(15) NOT NULL,
       "email" varchar(255),
-      "password_hash" varchar(255),
       "first_name" varchar(100),
       "last_name" varchar(100),
       "avatar_url" text,
@@ -108,15 +107,6 @@ async function ensureAccountLifecycleColumns(): Promise<void> {
 async function ensureStaffCredentialColumns(): Promise<void> {
   await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "username" varchar(32)`);
   await db.execute(
-    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "password_updated_at" timestamp with time zone`
-  );
-  await db.execute(
-    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "failed_login_attempts" integer NOT NULL DEFAULT 0`
-  );
-  await db.execute(
-    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "locked_until" timestamp with time zone`
-  );
-  await db.execute(
     sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "must_change_password" boolean NOT NULL DEFAULT false`
   );
   await db.execute(
@@ -150,7 +140,6 @@ async function ensureOtpChallengesTable(): Promise<void> {
     CREATE TABLE IF NOT EXISTS "otp_challenges" (
       "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       "phone" varchar(15) NOT NULL,
-      "code" varchar(10),
       "code_hash" varchar(64) NOT NULL,
       "purpose" varchar(30) NOT NULL DEFAULT 'login',
       "expires_at" timestamp with time zone NOT NULL,
@@ -162,7 +151,10 @@ async function ensureOtpChallengesTable(): Promise<void> {
     )
   `);
   await db.execute(sql`ALTER TABLE "otp_challenges" ADD COLUMN IF NOT EXISTS "code_hash" varchar(64)`);
-  await db.execute(sql`ALTER TABLE "otp_challenges" ALTER COLUMN "code" DROP NOT NULL`);
+  await db.execute(sql`DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='otp_challenges' AND column_name='code') THEN
+    UPDATE public.otp_challenges SET consumed_at=COALESCE(consumed_at,now()) WHERE code IS NOT NULL;
+    ALTER TABLE public.otp_challenges DROP COLUMN code;
+  END IF; END $$`);
   await db.execute(sql`
     UPDATE "otp_challenges"
     SET consumed_at = COALESCE(consumed_at, now()),
@@ -185,6 +177,14 @@ async function ensureOtpChallengesTable(): Promise<void> {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_otp_challenges_phone" ON "otp_challenges" ("phone")`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_otp_challenges_expires_at" ON "otp_challenges" ("expires_at")`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_otp_challenges_phone_active" ON "otp_challenges" ("phone", "expires_at")`);
+}
+
+async function ensureUserAuthCredentialsTable(): Promise<void> {
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS public.user_auth_credentials (
+    user_id text PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
+    password_hash varchar(255), password_updated_at timestamptz,
+    failed_login_attempts integer NOT NULL DEFAULT 0, locked_until timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now())`);
 }
 
 async function ensureStoredFilesTable(): Promise<void> {
@@ -304,6 +304,7 @@ async function applyAuthSchema(): Promise<void> {
   await ensureSessionsTable();
   await ensureTermsColumns();
   await ensureStaffCredentialColumns();
+  await ensureUserAuthCredentialsTable();
   await ensureAgentAuditLogsTable();
   await ensureWebAuthnTables();
   await ensureStepUpTable();

@@ -15,6 +15,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from "crypto";
 import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { currentRlsUserIdentity, enterRlsUserIdentity } from "@/db/rls-identity";
+import { signedAuthCall } from "@/services/auth/signed-auth-db";
 import { sessions, users } from "@/db/schema";
 import { isAccountUsable } from "@/core/security/accountStatus";
 import type { NextRequest } from "next/server";
@@ -128,21 +129,12 @@ function accountFromBootstrap(value: Record<string, unknown>): typeof users.$inf
 
 /** Return the verifier only for the currently authenticated staff account. */
 export async function ownStaffPasswordVerifier(userId: string): Promise<string | null> {
-  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
-    if (currentRlsUserIdentity()?.subject !== userId) return null;
-    const result = await db.execute(sql`SELECT public.karixo_rls_own_staff_password_verifier() AS verifier`);
-    const row = (result as unknown as { rows: Array<{ verifier: string | null }> }).rows[0];
-    return row?.verifier ?? null;
-  }
-
-  // Transitional path for deployments that have not enabled database RLS
-  // identity yet. The route supplies only the ID authenticated from its
-  // server-side session; no request-provided identifier is accepted.
-  const [row] = await db.select({ verifier: users.passwordHash }).from(users).where(and(
-    eq(users.id, userId), inArray(users.role, ["moderator", "support_agent", "financial_manager", "admin", "super_admin"]),
-    eq(users.isActive, true), isNull(users.deletedAt), isNull(users.suspendedAt),
-  )).limit(1);
-  return row?.verifier ?? null;
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true" && currentRlsUserIdentity()?.subject !== userId) return null;
+  const result = await signedAuthCall<{ rows: Array<{ verifier: string | null }> }>(
+    (xid, nonce) => `karixo.auth.staff.verifier.v1|${xid}|${nonce}|${userId}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_auth_staff_verifier(${userId},${xid}::bigint,${nonce}::uuid,${signature}) AS verifier`,
+  );
+  return result.rows[0]?.verifier ?? null;
 }
 
 export async function validateSessionAccount(token: string): Promise<typeof users.$inferSelect | null> {
