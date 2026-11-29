@@ -9,6 +9,7 @@ import {
   revokeAllUserSessions,
   sessionCookieOptions,
   SESSION_COOKIE,
+  ownStaffPasswordVerifier,
 } from "../../../_lib/session-manager";
 import { logActivity } from "../../../_lib/activity";
 import { recordAudit } from "@/core/services/auditService";
@@ -80,7 +81,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (!(await verifyPassword(currentPassword, user.passwordHash))) {
+  const currentVerifier = await ownStaffPasswordVerifier(user.id);
+  if (!(await verifyPassword(currentPassword, currentVerifier))) {
     await recordAudit({
       userName: `${user.firstName ?? ""} ${user.lastName ?? ""}`.trim() || user.username || user.id,
       roleName: user.role,

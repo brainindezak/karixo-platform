@@ -72,23 +72,45 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const tokenHashA = crypto.createHash('sha256').update(rawTokenA).digest('hex');
     const tokenHashB = crypto.createHash('sha256').update(rawTokenB).digest('hex');
     const tokenHashExpired = crypto.createHash('sha256').update(crypto.randomBytes(32)).digest('hex');
-    await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
-      ('bootstrap-a','09990000001','client',true),('bootstrap-b','09990000002','client',false)`);
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,password_hash,failed_login_attempts,locked_until,otp_code,otp_expires_at,refresh_token) VALUES
+      ('bootstrap-a','09990000001','client',true,'client-verifier',3,clock_timestamp()+interval '1 minute','123456',clock_timestamp()+interval '1 minute','refresh-secret'),
+      ('bootstrap-b','09990000002','client',false,'disabled-verifier',0,NULL,NULL,NULL,NULL),
+      ('bootstrap-staff','09990000003','admin',true,'staff-verifier',0,NULL,NULL,NULL,NULL)`);
     await admin.query(`INSERT INTO public.sessions(id,user_id,token_hash,expires_at) VALUES
       ('bootstrap-session-a','bootstrap-a',$1,clock_timestamp()+interval '1 hour'),
       ('bootstrap-session-b','bootstrap-b',$2,clock_timestamp()+interval '1 hour'),
       ('bootstrap-expired','bootstrap-a',$3,clock_timestamp()-interval '1 second')`, [tokenHashA, tokenHashB, tokenHashExpired]);
     const { rows: [bootstrapped] } = await runtime.query(`SELECT session_id,account->>'id' AS user_id,
-      account ? 'otpCode' AS includes_otp_secret, account ? 'refreshToken' AS includes_refresh_token
+      account ? 'passwordHash' AS includes_password_verifier,
+      account ? 'passwordUpdatedAt' AS includes_password_metadata,
+      account ? 'failedLoginAttempts' AS includes_lockout_counter,
+      account ? 'lockedUntil' AS includes_lockout_timestamp,
+      account ? 'otpCode' AS includes_otp_secret, account ? 'otpExpiresAt' AS includes_otp_expiry,
+      account ? 'refreshToken' AS includes_refresh_token
       FROM public.karixo_authenticate_session($1)`, [tokenHashA]);
     assert.deepEqual(bootstrapped, { session_id: 'bootstrap-session-a', user_id: 'bootstrap-a',
-      includes_otp_secret: false, includes_refresh_token: false });
+      includes_password_verifier: false, includes_password_metadata: false,
+      includes_lockout_counter: false, includes_lockout_timestamp: false,
+      includes_otp_secret: false, includes_otp_expiry: false, includes_refresh_token: false });
+    const { rows: [passwordAcl] } = await admin.query(`SELECT
+      EXISTS (SELECT 1 FROM pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+        WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_exec,
+      has_function_privilege('authenticated','public.karixo_rls_own_staff_password_verifier()','EXECUTE') AS authenticated_exec,
+      has_function_privilege('karixo_runtime','public.karixo_rls_own_staff_password_verifier()','EXECUTE') AS runtime_exec
+      FROM pg_catalog.pg_proc p WHERE p.oid='public.karixo_rls_own_staff_password_verifier()'::regprocedure`);
+    assert.deepEqual(passwordAcl, { public_exec: false, authenticated_exec: false, runtime_exec: true });
+    const ownVerifier = await withRlsUserTransaction(database, { kind: 'user', subject: 'bootstrap-staff' }, tx =>
+      tx.execute(sql`SELECT public.karixo_rls_own_staff_password_verifier() AS verifier`));
+    assert.equal(ownVerifier.rows[0].verifier, 'staff-verifier', 'staff identity retrieves only its own verifier through the scoped function');
+    const nonStaffVerifier = await withRlsUserTransaction(database, { kind: 'user', subject: 'bootstrap-a' }, tx =>
+      tx.execute(sql`SELECT public.karixo_rls_own_staff_password_verifier() AS verifier`));
+    assert.equal(nonStaffVerifier.rows[0].verifier, null, 'non-staff identity cannot retrieve a staff verifier');
     assert.equal((await runtime.query('SELECT 1 FROM public.karixo_authenticate_session($1)', [tokenHashB])).rowCount, 0);
     assert.equal((await runtime.query('SELECT 1 FROM public.karixo_authenticate_session($1)', [tokenHashExpired])).rowCount, 0);
     assert.equal((await runtime.query("SELECT 1 FROM public.karixo_authenticate_session($1)", [crypto.createHash('sha256').update(crypto.randomBytes(32)).digest('hex')])).rowCount, 0);
     await admin.query("UPDATE public.sessions SET revoked_at=clock_timestamp() WHERE id='bootstrap-session-a'");
     assert.equal((await runtime.query('SELECT 1 FROM public.karixo_authenticate_session($1)', [tokenHashA])).rowCount, 0);
-    await admin.query("DELETE FROM public.users WHERE id IN ('bootstrap-a','bootstrap-b')");
+    await admin.query("DELETE FROM public.users WHERE id IN ('bootstrap-a','bootstrap-b','bootstrap-staff')");
 
     // Rehearse the separate enrolled-Web capability group contract. The group
     // must receive the same signed-identity policies, never a USING (true) bypass.

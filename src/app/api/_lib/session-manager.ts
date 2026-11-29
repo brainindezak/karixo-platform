@@ -12,9 +12,9 @@
 //   - multi-device supported (one session row per login)
 
 import { createHash, randomBytes } from "crypto";
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { enterRlsUserIdentity } from "@/db/rls-identity";
+import { currentRlsUserIdentity, enterRlsUserIdentity } from "@/db/rls-identity";
 import { sessions, users } from "@/db/schema";
 import { isAccountUsable } from "@/core/security/accountStatus";
 import type { NextRequest } from "next/server";
@@ -91,8 +91,8 @@ function newSession(input: { userId: string; ip?: string; userAgent?: string }) 
  * user's DB role.
  */
 const ACCOUNT_TIMESTAMP_FIELDS = new Set([
-  "passwordUpdatedAt", "lockedUntil", "lastLoginAt", "phoneVerifiedAt", "emailVerifiedAt",
-  "otpExpiresAt", "termsAcceptedAt", "deletedAt", "suspendedAt", "createdAt", "updatedAt",
+  "lastLoginAt", "phoneVerifiedAt", "emailVerifiedAt", "termsAcceptedAt",
+  "deletedAt", "suspendedAt", "createdAt", "updatedAt",
 ]);
 
 function accountFromBootstrap(value: Record<string, unknown>): typeof users.$inferSelect {
@@ -101,7 +101,31 @@ function accountFromBootstrap(value: Record<string, unknown>): typeof users.$inf
     const key = column.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
     account[key] = ACCOUNT_TIMESTAMP_FIELDS.has(key) && typeof raw === "string" ? new Date(raw) : raw;
   }
+  // Keep the legacy account type compatible while ensuring session bootstrap
+  // never hands credential/OTP/lockout material to ordinary callers.
+  for (const key of ["passwordHash", "passwordUpdatedAt", "failedLoginAttempts", "lockedUntil", "otpCode", "otpExpiresAt", "refreshToken"]) {
+    account[key] = null;
+  }
   return account as typeof users.$inferSelect;
+}
+
+/** Return the verifier only for the currently authenticated staff account. */
+export async function ownStaffPasswordVerifier(userId: string): Promise<string | null> {
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+    if (currentRlsUserIdentity()?.subject !== userId) return null;
+    const result = await db.execute(sql`SELECT public.karixo_rls_own_staff_password_verifier() AS verifier`);
+    const row = (result as unknown as { rows: Array<{ verifier: string | null }> }).rows[0];
+    return row?.verifier ?? null;
+  }
+
+  // Transitional path for deployments that have not enabled database RLS
+  // identity yet. The route supplies only the ID authenticated from its
+  // server-side session; no request-provided identifier is accepted.
+  const [row] = await db.select({ verifier: users.passwordHash }).from(users).where(and(
+    eq(users.id, userId), inArray(users.role, ["moderator", "support_agent", "financial_manager", "admin", "super_admin"]),
+    eq(users.isActive, true), isNull(users.deletedAt), isNull(users.suspendedAt),
+  )).limit(1);
+  return row?.verifier ?? null;
 }
 
 export async function validateSessionAccount(token: string): Promise<typeof users.$inferSelect | null> {
@@ -125,7 +149,14 @@ export async function validateSessionAccount(token: string): Promise<typeof user
   const [user] = await db.select({
     sessionId: sessions.id,
     lastUsedAt: sessions.lastUsedAt,
-    account: users,
+    account: {
+      id: users.id, phone: users.phone, email: users.email, username: users.username,
+      mustChangePassword: users.mustChangePassword, firstName: users.firstName, lastName: users.lastName,
+      avatarUrl: users.avatarUrl, role: users.role, isActive: users.isActive, isVerified: users.isVerified,
+      lastLoginAt: users.lastLoginAt, phoneVerifiedAt: users.phoneVerifiedAt, emailVerifiedAt: users.emailVerifiedAt,
+      acceptedTerms: users.acceptedTerms, termsVersion: users.termsVersion, termsAcceptedAt: users.termsAcceptedAt,
+      deletedAt: users.deletedAt, suspendedAt: users.suspendedAt, createdAt: users.createdAt, updatedAt: users.updatedAt,
+    },
   }).from(sessions).innerJoin(users, eq(sessions.userId, users.id)).where(and(
     eq(sessions.tokenHash, hashToken(token)),
     isNull(sessions.revokedAt),
@@ -145,7 +176,7 @@ export async function validateSessionAccount(token: string): Promise<typeof user
   if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
     enterRlsUserIdentity({ kind: "user", subject: user.account.id });
   }
-  return user.account;
+  return accountFromBootstrap(user.account as unknown as Record<string, unknown>);
 }
 
 export async function validateSession(token: string): Promise<SessionUser | null> {
