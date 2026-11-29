@@ -470,6 +470,13 @@
       "when": 1795796941924,
       "tag": "0076_account_otp_credentials_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1795796941925,
+      "tag": "0077_sessions_runtime_rls",
+      "breakpoints": true
     }
   ]
 }

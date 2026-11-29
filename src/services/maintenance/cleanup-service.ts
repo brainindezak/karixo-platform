@@ -18,7 +18,6 @@ import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { db } from "@/db";
 import type { MaintenanceConnection } from "@/db/maintenance-connection";
 import {
-  sessions,
   userActivityLogs,
   adminActivityLogs,
   agentAuditLogs,
@@ -63,22 +62,12 @@ function retentionDays(ms: number): number {
  */
 export async function cleanupExpiredSessions(limit?: number, conn: MaintenanceConnection = db): Promise<CleanupResult> {
   const cutoff = new Date(Date.now() - RETENTION.expiredSessions);
-  let deletedCount: number;
-  if (limit && limit > 0) {
-    const rows = await conn.select({ id: sessions.id }).from(sessions).where(lt(sessions.expiresAt, cutoff)).limit(limit);
-    if (rows.length === 0) {
-      deletedCount = 0;
-    } else {
-      const result = await conn.delete(sessions).where(and(inArray(sessions.id, rows.map((r) => r.id)), lt(sessions.expiresAt, cutoff)));
-      deletedCount = result.rowCount ?? 0;
-    }
-  } else {
-    const result = await conn.delete(sessions).where(lt(sessions.expiresAt, cutoff));
-    deletedCount = result.rowCount ?? 0;
-  }
+  const boundedLimit = Math.max(1, Math.min(1000, Math.trunc(limit && limit > 0 ? limit : 1000)));
+  const result = await conn.execute(sql`SELECT public.karixo_cleanup_expired_sessions(${cutoff.toISOString()}::timestamptz,${boundedLimit}) AS deleted`);
+  const rows = (result as unknown as { rows: Array<{ deleted: number }> }).rows;
   return {
     table: "sessions",
-    deletedCount,
+    deletedCount: Number(rows[0]?.deleted ?? 0),
     retentionDays: retentionDays(RETENTION.expiredSessions),
   };
 }

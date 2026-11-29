@@ -26,8 +26,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     const peer = member.counterpart;
     const empty = { sharing: false, online: false, typing: false, lastSeenAt: null };
     const respond = (data: object) => NextResponse.json({ success: true, data }, { headers: CHAT_PRIVATE });
-    const [session] = (await tx.execute<{ id: string }>(sql`select id from sessions
-      where token_hash = ${hashToken(token)} and user_id = ${user.id} and revoked_at is null and expires_at > clock_timestamp()`)).rows;
+    const [session] = (await tx.execute<{ id: string }>(sql`select public.karixo_rls_session_id_for_token(${hashToken(token)}) AS id`)).rows;
     if (!session) return chatError(401, "UNAUTHORIZED");
     if (!peer || peer === user.id || !member.conversation.isActive || member.conversation.status !== "active") return respond(empty);
     await lockChatPair(tx, user.id, peer);

@@ -11,7 +11,7 @@
 //   - expiry, revocation (logout/forced), rotation, last-used tracking
 //   - multi-device supported (one session row per login)
 
-import { createHash, randomBytes } from "crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "crypto";
 import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { currentRlsUserIdentity, enterRlsUserIdentity } from "@/db/rls-identity";
@@ -69,7 +69,24 @@ export async function createSession(input: {
   userAgent?: string;
 }): Promise<{ token: string; expiresAt: Date }> {
   const fresh = newSession(input);
-  await db.insert(sessions).values(fresh.values);
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+    const secret = process.env.DATABASE_RLS_CONTEXT_SECRET;
+    if (!secret || !/^[a-fA-F0-9]{64}$/.test(secret)) throw new Error("DATABASE_RLS_CONTEXT_SECRET is required for session creation");
+    await db.transaction(async (tx) => {
+      const xidResult = await tx.execute(sql`SELECT txid_current()::text AS xid`);
+      const xid = (xidResult as unknown as { rows: Array<{ xid: string }> }).rows[0]?.xid;
+      if (!xid) throw new Error("Unable to bind session creation to a PostgreSQL transaction");
+      const nonce = randomUUID();
+      const expiresAtMs = fresh.values.expiresAt.getTime();
+      const payload = `karixo.auth.session.create.v1|${xid}|${nonce}|${fresh.values.id}|${input.userId}|${fresh.values.tokenHash}|${expiresAtMs}`;
+      const signature = createHmac("sha256", Buffer.from(secret, "hex")).update(payload, "utf8").digest("hex");
+      await tx.execute(sql`SELECT public.karixo_auth_create_session(
+        ${fresh.values.id},${input.userId},${fresh.values.tokenHash},${expiresAtMs},
+        ${fresh.values.ipAddress},${fresh.values.userAgent},${xid}::bigint,${nonce}::uuid,${signature})`);
+    });
+  } else {
+    await db.insert(sessions).values(fresh.values);
+  }
   return { token: fresh.token, expiresAt: fresh.values.expiresAt };
 }
 
@@ -80,8 +97,8 @@ function newSession(input: { userId: string; ip?: string; userAgent?: string }) 
     userId: input.userId,
     tokenHash: hashToken(token),
     expiresAt: new Date(Date.now() + SESSION_TTL_MS),
-    ipAddress: input.ip ?? null,
-    userAgent: input.userAgent ?? null,
+    ipAddress: input.ip ? input.ip.trim().slice(0, 50) : null,
+    userAgent: input.userAgent ? input.userAgent.slice(0, 1024) : null,
   } };
 }
 
@@ -184,14 +201,30 @@ export async function validateSession(token: string): Promise<SessionUser | null
   return account ? { id: account.id, role: account.role } : null;
 }
 
+/** Compare a browser-held token hash without exposing stored session hashes. */
+export async function isCurrentSession(sessionId: string, userId: string, tokenHash: string | null): Promise<boolean> {
+  if (!tokenHash) return false;
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+    if (currentRlsUserIdentity()?.subject !== userId) return false;
+    const result = await db.execute(sql`SELECT public.karixo_rls_session_matches_token(${sessionId},${tokenHash}) AS matches`);
+    const rows = (result as unknown as { rows: Array<{ matches: boolean }> }).rows;
+    return rows[0]?.matches === true;
+  }
+  const [row] = await db.select({ tokenHash: sessions.tokenHash }).from(sessions).where(and(
+    eq(sessions.id, sessionId), eq(sessions.userId, userId), eq(sessions.tokenHash, tokenHash),
+  )).limit(1);
+  return !!row;
+}
+
 /** Revokes a session (logout / forced logout). */
 export async function revokeSession(token: string): Promise<void> {
   if (!token) return;
   const tokenHash = hashToken(token);
-  await db
-    .update(sessions)
-    .set({ revokedAt: new Date() })
-    .where(eq(sessions.tokenHash, tokenHash));
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+    await db.execute(sql`SELECT public.karixo_auth_revoke_session(${tokenHash})`);
+  } else {
+    await db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.tokenHash, tokenHash));
+  }
 }
 
 /** Revokes all sessions for a user (force logout everywhere). */
@@ -207,12 +240,32 @@ export async function rotateSession(
   oldToken: string
 ): Promise<{ token: string; expiresAt: Date } | null> {
   if (!oldToken || oldToken.length < 32) return null;
+  const oldHash = hashToken(oldToken);
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+    const secret = process.env.DATABASE_RLS_CONTEXT_SECRET;
+    if (!secret || !/^[a-fA-F0-9]{64}$/.test(secret)) throw new Error("DATABASE_RLS_CONTEXT_SECRET is required for session rotation");
+    const fresh = newSession({ userId: "" });
+    const rotated = await db.transaction(async (tx) => {
+      const xidResult = await tx.execute(sql`SELECT txid_current()::text AS xid`);
+      const xid = (xidResult as unknown as { rows: Array<{ xid: string }> }).rows[0]?.xid;
+      if (!xid) throw new Error("Unable to bind session rotation to a PostgreSQL transaction");
+      const nonce = randomUUID();
+      const expiresAtMs = fresh.values.expiresAt.getTime();
+      const payload = `karixo.auth.session.rotate.v1|${xid}|${nonce}|${oldHash}|${fresh.values.id}|${fresh.values.tokenHash}|${expiresAtMs}`;
+      const signature = createHmac("sha256", Buffer.from(secret, "hex")).update(payload, "utf8").digest("hex");
+      const result = await tx.execute(sql`SELECT public.karixo_auth_rotate_session(
+        ${oldHash},${fresh.values.id},${fresh.values.tokenHash},${expiresAtMs},${fresh.values.ipAddress},
+        ${fresh.values.userAgent},${xid}::bigint,${nonce}::uuid,${signature}) AS rotated`);
+      return (result as unknown as { rows: Array<{ rotated: boolean }> }).rows[0]?.rotated === true;
+    });
+    return rotated ? { token: fresh.token, expiresAt: fresh.values.expiresAt } : null;
+  }
   return db.transaction(async (tx) => {
     // Only the request that consumes a still-valid source token can create a
     // successor. An insertion failure rolls back consumption of the old token.
     const now = new Date();
     const [old] = await tx.update(sessions).set({ revokedAt: now }).where(and(
-      eq(sessions.tokenHash, hashToken(oldToken)), isNull(sessions.revokedAt), gt(sessions.expiresAt, now),
+      eq(sessions.tokenHash, oldHash), isNull(sessions.revokedAt), gt(sessions.expiresAt, now),
       sql`exists (select 1 from ${users} where ${users.id} = ${sessions.userId}
         and ${users.isActive} and ${users.suspendedAt} is null and ${users.deletedAt} is null)`,
     )).returning({ userId: sessions.userId });
@@ -225,10 +278,9 @@ export async function rotateSession(
 
 /** Removes expired sessions (cleanup strategy — call periodically). */
 export async function cleanupExpiredSessions(): Promise<number> {
-  const result = await db
-    .delete(sessions)
-    .where(lt(sessions.expiresAt, new Date()));
-  return result.rowCount ?? 0;
+  const result = await db.execute(sql`SELECT public.karixo_cleanup_expired_sessions(now(),1000) AS deleted`);
+  const rows = (result as unknown as { rows: Array<{ deleted: number }> }).rows;
+  return Number(rows[0]?.deleted ?? 0);
 }
 
 /** Extracts the session token from the cookie ONLY. */

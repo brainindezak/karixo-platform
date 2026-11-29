@@ -155,6 +155,73 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       'a consumed recovery code cannot be replayed');
     await assert.rejects(runtime.query('SELECT public.karixo_cleanup_recovery_codes(1001)'),
       error => error.code==='22023','recovery cleanup is strictly batch bounded');
+    // Pre-session create/rotate/revoke functions are signed to the active xid;
+    // raw runtime SQL cannot insert sessions or read bearer-token hashes.
+    const { rows: [sessionAcl] } = await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.sessions','INSERT') AS direct_insert,
+      has_table_privilege('karixo_runtime','public.sessions','DELETE') AS direct_delete,
+      has_column_privilege('karixo_runtime','public.sessions','token_hash','SELECT') AS token_hash_read,
+      has_column_privilege('karixo_runtime','public.sessions','token_hash','UPDATE') AS token_hash_update`);
+    assert.deepEqual(sessionAcl,{direct_insert:false,direct_delete:false,token_hash_read:false,token_hash_update:false});
+    const signedCall = async (statement, payloadFactory) => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const xid = (await client.query('SELECT txid_current()::text AS xid')).rows[0].xid;
+        const nonce = crypto.randomUUID();
+        const payload = payloadFactory(xid,nonce);
+        const signature = signatureFor(payload);
+        const [query,values] = statement(xid,nonce,signature);
+        const result = await client.query(query,values);
+        await client.query('COMMIT');
+        return result;
+      } catch (error) { await client.query('ROLLBACK').catch(()=>{}); throw error; }
+      finally { client.release(); }
+    };
+    const signatureFor = payload => crypto.createHmac('sha256',secret).update(payload,'utf8').digest('hex');
+    const createSessionProof = async (id,owner,tokenHash,forged=false) => {
+      const expiresMs=Date.now()+60*60*1000;
+      const payloadFactory=(xid,nonce)=>`karixo.auth.session.create.v1|${xid}|${nonce}|${id}|${owner}|${tokenHash}|${expiresMs}`;
+      return signedCall((xid,nonce,sig)=>[
+        'SELECT public.karixo_auth_create_session($1,$2,$3,$4,$5,$6,$7::bigint,$8::uuid,$9)',
+        [id,owner,tokenHash,expiresMs,null,'integration-test',xid,nonce,forged?crypto.randomBytes(32).toString('hex'):sig],
+      ],payloadFactory);
+    };
+    const firstHash=crypto.randomBytes(32).toString('hex');
+    await createSessionProof('account-session-a',authA,firstHash);
+    await assert.rejects(createSessionProof('account-session-forged',authA,crypto.randomBytes(32).toString('hex'),true),
+      error=>error.code==='42501','an unsigned caller cannot mint a session');
+    await assert.rejects(runtime.query('INSERT INTO public.sessions(id,user_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval \'1 hour\')',
+      ['account-session-direct',authA,crypto.randomBytes(32).toString('hex')]),
+      error=>error.code==='42501','runtime has no direct session insert privilege');
+    const ownSessionRows=await withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>
+      tx.execute(sql`SELECT id FROM public.sessions WHERE id='account-session-a'`));
+    const foreignSessionRows=await withRlsUserTransaction(database,{kind:'user',subject:authB},tx=>
+      tx.execute(sql`SELECT id FROM public.sessions WHERE id='account-session-a'`));
+    assert.equal(ownSessionRows.rowCount,1,'a user can read its own session metadata');
+    assert.equal(foreignSessionRows.rowCount,0,'another account cannot discover that session');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>
+      tx.execute(sql`SELECT token_hash FROM public.sessions WHERE id='account-session-a'`)),
+      error=>error.cause?.code==='42501','even the owner cannot directly read a bearer-token hash');
+
+    const rotateProof=async (id,newHash)=>{
+      const expiresMs=Date.now()+60*60*1000;
+      const payloadFactory=(xid,nonce)=>`karixo.auth.session.rotate.v1|${xid}|${nonce}|${firstHash}|${id}|${newHash}|${expiresMs}`;
+      return signedCall((xid,nonce,sig)=>[
+        'SELECT public.karixo_auth_rotate_session($1,$2,$3,$4,$5,$6,$7::bigint,$8::uuid,$9) AS rotated',
+        [firstHash,id,newHash,expiresMs,null,'rotation-test',xid,nonce,sig],
+      ],payloadFactory);
+    };
+    const rotations=await Promise.all([
+      rotateProof('account-session-rotated-a',crypto.randomBytes(32).toString('hex')),
+      rotateProof('account-session-rotated-b',crypto.randomBytes(32).toString('hex')),
+    ]);
+    assert.deepEqual(rotations.map(result=>result.rows[0].rotated).sort(),[false,true],
+      'concurrent rotation consumes a source token exactly once');
+    assert.equal((await runtime.query('SELECT public.karixo_auth_revoke_session($1) AS revoked',[firstHash])).rows[0].revoked,false,
+      'a rotated bearer token cannot be replayed for revocation of a live session');
+    const createdByOwner=await admin.query('SELECT count(*)::int AS n FROM public.sessions WHERE user_id=$1',[authA]);
+    assert.equal(createdByOwner.rows[0].n,2,'the authenticated source and single winning successor are retained');
     await admin.query('DELETE FROM public.users WHERE id=ANY($1::text[])',[authFixtures]);
 
     // Rehearse the separate enrolled-Web capability group contract. The group
@@ -1135,6 +1202,22 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
         'cleanup never deletes unread notification rows');
       await admin.query("DELETE FROM public.users WHERE id='rls-notification-cleanup'");
     } finally { await Promise.all(workers.map(client => client.end())); }
+
+    // Exercise the application session manager under the actual restricted
+    // runtime DSN: signed creation works pre-auth, session lookup establishes
+    // identity, and logout revokes only the presented token.
+    process.env.DATABASE_URL=runtimeUrl;
+    process.env.DATABASE_SSL='disable';
+    process.env.DATABASE_RLS_CONTEXT_ENABLED='true';
+    process.env.DATABASE_RLS_CONTEXT_SECRET=secret.toString('hex');
+    const sessionManager=await import('../../src/app/api/_lib/session-manager.ts');
+    await admin.query("INSERT INTO public.users(id,phone,role,is_active) VALUES ('session-app-smoke','09990000998','client',true)");
+    const appSession=await sessionManager.createSession({userId:'session-app-smoke',ip:'127.0.0.1',userAgent:'rls-integration'});
+    const appAccount=await sessionManager.validateSessionAccount(appSession.token);
+    assert.equal(appAccount?.id,'session-app-smoke','app bootstrap resolves the newly signed session');
+    await sessionManager.revokeSession(appSession.token);
+    assert.equal(await sessionManager.validateSessionAccount(appSession.token),null,'app logout revokes the bearer credential');
+    await admin.query("DELETE FROM public.users WHERE id='session-app-smoke'");
   } finally {
     await runtime.query('DROP TABLE IF EXISTS public.rls_identity_fixture').catch(() => {});
     await admin.query('DELETE FROM karixo_private.rls_signing_key WHERE singleton=true').catch(() => {});

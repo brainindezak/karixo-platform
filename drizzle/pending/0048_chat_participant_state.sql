@@ -103,6 +103,14 @@ CREATE POLICY karixo_chat_presence_update ON public.chat_presence_leases FOR UPD
 CREATE POLICY karixo_chat_presence_delete ON public.chat_presence_leases FOR DELETE TO karixo_runtime
   USING (public.karixo_rls_chat_is_participant(conversation_id) AND EXISTS (SELECT 1 FROM public.sessions s
     WHERE s.id = session_id AND s.user_id = public.karixo_rls_user_id()));
+-- The presence UI needs only active peer session metadata (not token hashes).
+-- This row policy exposes a peer session only where the participant-pair
+-- presence predicate confirms both sides opted in.
+DROP POLICY IF EXISTS karixo_sessions_chat_presence_select ON public.sessions;
+CREATE POLICY karixo_sessions_chat_presence_select ON public.sessions FOR SELECT TO karixo_runtime
+  USING (EXISTS (SELECT 1 FROM public.chat_presence_leases lease
+    WHERE lease.session_id=sessions.id
+      AND public.karixo_rls_chat_presence_can_read(lease.conversation_id,lease.session_id)));
 REVOKE ALL ON public.chat_participant_state, public.chat_hidden_messages, public.chat_presence_leases FROM karixo_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.chat_participant_state TO karixo_runtime;
 GRANT SELECT, INSERT ON public.chat_hidden_messages TO karixo_runtime;
@@ -131,6 +139,8 @@ BEGIN
     EXECUTE 'CREATE POLICY karixo_chat_presence_insert_backend ON public.chat_presence_leases FOR INSERT TO karixo_backend_api WITH CHECK (public.karixo_rls_chat_presence_can_write(conversation_id,session_id))';
     EXECUTE 'CREATE POLICY karixo_chat_presence_update_backend ON public.chat_presence_leases FOR UPDATE TO karixo_backend_api USING (public.karixo_rls_chat_presence_can_write(conversation_id,session_id)) WITH CHECK (public.karixo_rls_chat_presence_can_write(conversation_id,session_id))';
     EXECUTE 'CREATE POLICY karixo_chat_presence_delete_backend ON public.chat_presence_leases FOR DELETE TO karixo_backend_api USING (public.karixo_rls_chat_is_participant(conversation_id) AND EXISTS (SELECT 1 FROM public.sessions s WHERE s.id=session_id AND s.user_id=public.karixo_rls_user_id()))';
+    EXECUTE 'DROP POLICY IF EXISTS karixo_sessions_chat_presence_select_backend ON public.sessions';
+    EXECUTE 'CREATE POLICY karixo_sessions_chat_presence_select_backend ON public.sessions FOR SELECT TO karixo_backend_api USING (EXISTS (SELECT 1 FROM public.chat_presence_leases lease WHERE lease.session_id=sessions.id AND public.karixo_rls_chat_presence_can_read(lease.conversation_id,lease.session_id)))';
     GRANT SELECT, INSERT, UPDATE ON public.chat_participant_state TO karixo_backend_api;
     GRANT SELECT, INSERT ON public.chat_hidden_messages TO karixo_backend_api;
     GRANT SELECT, INSERT, UPDATE, DELETE ON public.chat_presence_leases TO karixo_backend_api;
