@@ -41,9 +41,19 @@ export class ZibalProvider implements PaymentProvider {
 
   async createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult> {
     try {
-      // Zibal accepts Rials (1 Toman = 10 Rials)
+      // Zibal accepts Rials (1 Toman = 10 Rials). Reject values which would
+      // lose integer precision before serializing a monetary amount.
       const amountInRials = input.amount * 10;
-      const res = await fetch("https://gateway.zibal.ir/v1/request", {
+      if (!Number.isSafeInteger(input.amount) || input.amount <= 0 || !Number.isSafeInteger(amountInRials)) {
+        return {
+          success: false,
+          gatewayRef: "",
+          redirectUrl: "",
+          message: "مبلغ درخواست پرداخت معتبر نیست",
+          errorCode: "invalid_request",
+        };
+      }
+      const res = await fetch("https://gateway.zibal.ir/v1/request", {redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8_000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -55,12 +65,17 @@ export class ZibalProvider implements PaymentProvider {
         }),
       });
 
-      const json = await res.json();
-      if (json.result === 100 && json.trackId) {
+      const json: unknown = await res.json();
+      const body = json && typeof json === "object" && !Array.isArray(json)
+        ? json as Record<string, unknown>
+        : null;
+      const trackId = body?.trackId;
+      if (res.status === 200 && body?.result === 100 && typeof trackId === "number" &&
+          Number.isSafeInteger(trackId) && trackId > 0) {
         return {
           success: true,
-          gatewayRef: String(json.trackId),
-          redirectUrl: `https://gateway.zibal.ir/start/${json.trackId}`,
+          gatewayRef: String(trackId),
+          redirectUrl: `https://gateway.zibal.ir/start/${trackId}`,
           message: "هدایت به درگاه پرداخت زیبال",
           errorCode: "none",
         };
@@ -70,7 +85,7 @@ export class ZibalProvider implements PaymentProvider {
         success: false,
         gatewayRef: "",
         redirectUrl: "",
-        message: json.message || `خطای درگاه زیبال (کد ${json.result})`,
+          message: typeof body?.message === "string" ? body.message : `خطای درگاه زیبال (کد ${String(body?.result ?? "نامشخص")})`,
         errorCode: "provider_unavailable",
       };
     } catch {

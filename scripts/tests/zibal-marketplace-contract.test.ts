@@ -32,6 +32,34 @@ test("Marketplace Zibal Verify requires HTTP and correlated provider evidence", 
   } finally { globalThis.fetch = original; }
 });
 
+test("Zibal request rejects imprecise amounts and malformed or unsuccessful provider responses", async (t) => {
+  const provider = new ZibalProvider({ merchantKey: "fixture-only" });
+  const original = globalThis.fetch;
+  let calls = 0;
+  try {
+    globalThis.fetch = async (url, init) => {
+      calls++;
+      assert.equal(url, "https://gateway.zibal.ir/v1/request");
+      assert.equal(init?.redirect, "error");
+      const payload = JSON.parse(String(init?.body));
+      assert.equal(payload.amount, 12_340);
+      assert.equal(payload.merchant, "fixture-only");
+      return Response.json({ result: 100, trackId: 12345 });
+    };
+    const created = await provider.createPayment({ amount: 1234, requestId: "request-fixture" });
+    assert.equal(created.success, true);
+    assert.equal(created.gatewayRef, "12345");
+    assert.equal(created.redirectUrl, "https://gateway.zibal.ir/start/12345");
+    assert.equal((await provider.createPayment({ amount: Number.MAX_SAFE_INTEGER, requestId: "unsafe" })).errorCode, "invalid_request");
+    assert.equal(calls, 1, "unsafe money must not reach provider");
+
+    for (const [reply, status] of [[{ result: 100, trackId: "12345" }, 200], [{ result: 100, trackId: 0 }, 200], [{ result: 100, trackId: 12345 }, 503]] as const) {
+      globalThis.fetch = async () => Response.json(reply, { status });
+      assert.equal((await provider.createPayment({ amount: 1234, requestId: "request-fixture" })).success, false);
+    }
+  } finally { globalThis.fetch = original; }
+});
+
 // Response bounds, exact transport status, contradictory upstream status and
 // repeated verification of the *same* order without accepting partial evidence.
 test("Zibal Verify replay never upgrades missing, contradictory or unrepresentable proof", async (t) => {

@@ -152,9 +152,12 @@ export class ZarinPalProvider implements PaymentProvider {
       if (res.ok && (code === 100 || code === 101)) {
         return {
           success: true,
+          // The v4 verify request is bound to this authority and the expected
+          // amount. A successful verification response (100, or 101 for an
+          // already-verified payment) therefore proves the submitted amount;
+          // it is not an amount copied from callback input or response data.
+          paidAmount: input.amount,
           message: "درخواست تأیید پرداخت پذیرفته شد",
-          // Amount was supplied by us, not independently reported. Do not
-          // attribute it to the provider before sandbox contract validation.
           errorCode: "none",
         };
       }

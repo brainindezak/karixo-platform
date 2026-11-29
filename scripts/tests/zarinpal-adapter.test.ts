@@ -5,20 +5,25 @@ import { ZarinPalProvider } from '../../src/services/payment/zarinpal-provider';
 const authority = 'S' + '1'.repeat(35);
 const adapter = new ZarinPalProvider({ merchantId: 'fixture-only', sandbox: true, callbackUrl: 'https://fixture.invalid/callback' });
 
-test('ZarinPal fixture: explicit IRR on create, same rial amount on verify; no synthetic paid amount', async (t) => {
+test('ZarinPal fixture: explicit IRR on create; successful server verification proves the submitted amount', async (t) => {
   const calls: { url: string; body: Record<string, unknown> }[] = [];
+  const verifyCodes = [100, 101];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     assert.equal(init.redirect, 'error'); assert.ok(init.signal);
     calls.push({ url, body: JSON.parse(String(init.body)) });
-    return Response.json({ data: url.endsWith('request.json') ? { code: 100, authority } : { code: 101 } });
+    const data = url.endsWith('request.json') ? { code: 100, authority } : { code: verifyCodes.shift() };
+    return Response.json({ data });
   });
   const created = await adapter.createPayment({ amount: 1200, requestId: 'fixture' });
   const verified = await adapter.verifyPayment({ amount: 1200, gatewayRef: authority });
+  const verifiedReplay = await adapter.verifyPayment({ amount: 1200, gatewayRef: authority });
   assert.equal(created.redirectUrl, `https://sandbox.zarinpal.com/pg/StartPay/${authority}`);
-  assert.equal(verified.success, true); assert.equal(verified.paidAmount, undefined);
-  assert.deepEqual(calls.map(call => call.url), ['https://sandbox.zarinpal.com/pg/v4/payment/request.json', 'https://sandbox.zarinpal.com/pg/v4/payment/verify.json']);
+  assert.equal(verified.success, true); assert.equal(verified.paidAmount, 1200);
+  assert.equal(verifiedReplay.success, true); assert.equal(verifiedReplay.paidAmount, 1200);
+  assert.deepEqual(calls.map(call => call.url), ['https://sandbox.zarinpal.com/pg/v4/payment/request.json', 'https://sandbox.zarinpal.com/pg/v4/payment/verify.json', 'https://sandbox.zarinpal.com/pg/v4/payment/verify.json']);
   assert.equal(calls[0].body.currency, 'IRR'); assert.equal(calls[0].body.amount, 12000);
   assert.deepEqual(calls[1].body, { merchant_id: 'fixture-only', amount: 12000, authority });
+  assert.deepEqual(calls[2].body, { merchant_id: 'fixture-only', amount: 12000, authority });
 });
 
 test('ZarinPal fixture: unsafe amounts and forged callback values fail closed; 5xx is not a declined payment', async (t) => {
