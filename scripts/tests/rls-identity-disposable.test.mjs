@@ -72,10 +72,10 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const tokenHashA = crypto.createHash('sha256').update(rawTokenA).digest('hex');
     const tokenHashB = crypto.createHash('sha256').update(rawTokenB).digest('hex');
     const tokenHashExpired = crypto.createHash('sha256').update(crypto.randomBytes(32)).digest('hex');
-    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,password_hash,failed_login_attempts,locked_until,otp_code,otp_expires_at,refresh_token) VALUES
-      ('bootstrap-a','09990000001','client',true,'client-verifier',3,clock_timestamp()+interval '1 minute','123456',clock_timestamp()+interval '1 minute','refresh-secret'),
-      ('bootstrap-b','09990000002','client',false,'disabled-verifier',0,NULL,NULL,NULL,NULL),
-      ('bootstrap-staff','09990000003','admin',true,'staff-verifier',0,NULL,NULL,NULL,NULL)`);
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,password_hash,failed_login_attempts,locked_until) VALUES
+      ('bootstrap-a','09990000001','client',true,'client-verifier',3,clock_timestamp()+interval '1 minute'),
+      ('bootstrap-b','09990000002','client',false,'disabled-verifier',0,NULL),
+      ('bootstrap-staff','09990000003','admin',true,'staff-verifier',0,NULL)`);
     await admin.query(`INSERT INTO public.sessions(id,user_id,token_hash,expires_at) VALUES
       ('bootstrap-session-a','bootstrap-a',$1,clock_timestamp()+interval '1 hour'),
       ('bootstrap-session-b','bootstrap-b',$2,clock_timestamp()+interval '1 hour'),

@@ -103,7 +103,7 @@ function accountFromBootstrap(value: Record<string, unknown>): typeof users.$inf
   }
   // Keep the legacy account type compatible while ensuring session bootstrap
   // never hands credential/OTP/lockout material to ordinary callers.
-  for (const key of ["passwordHash", "passwordUpdatedAt", "failedLoginAttempts", "lockedUntil", "otpCode", "otpExpiresAt", "refreshToken"]) {
+  for (const key of ["passwordHash", "passwordUpdatedAt", "failedLoginAttempts", "lockedUntil"]) {
     account[key] = null;
   }
   return account as typeof users.$inferSelect;

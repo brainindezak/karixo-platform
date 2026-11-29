@@ -10,7 +10,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   users,
@@ -152,7 +152,9 @@ async function main() {
   check("request does not reveal registration state", reqBody.error !== "ALREADY_REGISTERED" && reqBody.error !== "REGISTRATION_REQUIRED");
 
   const [pending] = await db.select().from(users).where(eq(users.phone, livePhone)).limit(1);
-  check("request never writes plaintext OTP onto users", pending?.otpCode == null);
+  const { rows: legacyOtpColumns } = await db.execute(sql`SELECT column_name FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='users' AND column_name IN ('otp_code','otp_expires_at','refresh_token')`);
+  check("legacy OTP / refresh-token fields are absent from users", legacyOtpColumns.length === 0);
 
   const syntheticCode = pending ? getCode(livePhone) : "000000";
 

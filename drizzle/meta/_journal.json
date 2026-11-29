@@ -456,6 +456,13 @@
       "when": 1795796941922,
       "tag": "0074_account_session_secret_minimization",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1795796941923,
+      "tag": "0075_remove_legacy_user_tokens",
+      "breakpoints": true
     }
   ]
 }

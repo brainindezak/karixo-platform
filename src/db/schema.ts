@@ -307,9 +307,6 @@ export const users = pgTable(
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     phoneVerifiedAt: timestamp("phone_verified_at", { withTimezone: true }),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
-    otpCode: varchar("otp_code", { length: 10 }),
-    otpExpiresAt: timestamp("otp_expires_at", { withTimezone: true }),
-    refreshToken: text("refresh_token"),
     // ── Terms & Conditions acceptance (tracked per user, versioned) ──────
     acceptedTerms: boolean("accepted_terms").notNull().default(false),
     termsVersion: varchar("terms_version", { length: 20 }),

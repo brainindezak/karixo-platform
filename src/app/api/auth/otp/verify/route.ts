@@ -199,12 +199,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (otpUser && (otpUser.otpCode || otpUser.otpExpiresAt)) {
-      await db
-        .update(users)
-        .set({ otpCode: null, otpExpiresAt: null, phoneVerifiedAt: new Date(), updatedAt: new Date() })
-        .where(eq(users.id, otpUser.id));
-    } else if (otpUser) {
+    if (otpUser) {
       await db
         .update(users)
         .set({ phoneVerifiedAt: new Date(), updatedAt: new Date() })

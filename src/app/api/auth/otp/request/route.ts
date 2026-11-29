@@ -108,17 +108,10 @@ export async function POST(req: NextRequest) {
       await db.insert(users).values({
         id: `pending_${Date.now()}_${randomInt(1_000_000, 9_999_999)}`,
         phone: normalizedPhone,
-        otpCode: null,
-        otpExpiresAt: null,
         role: "client",
         isActive: true,
         isVerified: false,
       });
-    } else if (existingUser.otpCode || existingUser.otpExpiresAt) {
-      await db
-        .update(users)
-        .set({ otpCode: null, otpExpiresAt: null, updatedAt: new Date() })
-        .where(eq(users.id, existingUser.id));
     }
 
     const pilotLogin = existingUser && pilotUser(process.env,existingUser.id,existingUser.role);
