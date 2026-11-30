@@ -239,9 +239,12 @@ export async function POST(req: NextRequest) {
 
   const rules = await db.select().from(availabilityRules).where(eq(availabilityRules.specialistId, specialistId));
   const exceptions = await db.select().from(availabilityExceptions).where(eq(availabilityExceptions.specialistId, specialistId));
-  const existing = await db.select({ bookingDate: bookings.bookingDate, startTime: bookings.startTime, endTime: bookings.endTime, status: bookings.status })
-    .from(bookings)
-    .where(eq(bookings.specialistId, specialistId));
+  const existingSlots = await db.execute(sql`SELECT booking_date,start_time,end_time
+    FROM public.karixo_rls_booked_slot_availability(${specialistId},${bookingDate}::date,${bookingDate}::date)`);
+  const existing = existingSlots.rows.map((slot) => ({
+    bookingDate: String(slot.booking_date), startTime: String(slot.start_time),
+    endTime: String(slot.end_time), status: "confirmed" as const,
+  }));
 
   // P8: active slot leases hide the slot from OTHER clients (the caller's own
   // lease stays visible so they can complete their own booking).
@@ -433,14 +436,12 @@ export async function POST(req: NextRequest) {
       bookingMode: finalBookingMode as any,
       price: String(basePrice),
       depositAmount: String(depositCalc.depositAmount),
-      depositPaid: false,
       remainingAmount: String(depositCalc.remainingAmount),
       isDepositRequired: depositCalc.isDepositRequired,
       riskLevel: riskAssessment.overallRiskLevel as any,
       riskScore: riskAssessment.overallRiskScore,
       riskReasons: [...riskAssessment.customerReasons, ...riskAssessment.specialistReasons] as any,
       clientNotes: clientNotes || null,
-      isPaid: false,
     } as any).returning();
 
     const [bookingEvent] = await tx.insert(bookingEvents).values({

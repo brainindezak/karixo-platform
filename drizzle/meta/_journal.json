@@ -568,6 +568,13 @@
       "when": 1796050863229,
       "tag": "0090_booking_operational_data_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1796061813430,
+      "tag": "0091_booking_row_write_boundary",
+      "breakpoints": true
     }
   ]
 }
