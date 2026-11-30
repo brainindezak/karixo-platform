@@ -33,6 +33,7 @@ import { db } from "@/db";
 import {
   users,
   specialistProfiles,
+  specialistPrivateProfiles,
   specialistServices,
   verificationDocuments,
   verificationEvents,
@@ -696,6 +697,7 @@ async function cleanup() {
       await db.delete(verificationDocuments).where(eq(verificationDocuments.specialistId, id));
       await db.delete(verificationEvents).where(eq(verificationEvents.specialistId, id));
       await db.delete(specialistServices).where(eq(specialistServices.specialistId, id));
+      await db.delete(specialistPrivateProfiles).where(eq(specialistPrivateProfiles.specialistId, id));
       await db.delete(specialistProfiles).where(eq(specialistProfiles.id, id));
       await db.delete(users).where(eq(users.id, `usr_${id}`));
     } catch {}
@@ -744,6 +746,7 @@ async function insertPair() {
       provinceId: "tehran",
       cityId: "tehran-city-0",
     } as never);
+    await db.insert(specialistPrivateProfiles).values({ specialistId: id } as never).onConflictDoNothing();
   }
 }
 
@@ -890,25 +893,28 @@ async function main2Db() {
     .select({
       verificationStatus: specialistProfiles.verificationStatus,
       verificationLevel: specialistProfiles.verificationLevel,
-      profileCompletionScore: specialistProfiles.profileCompletionScore,
-      lastVerificationAt: specialistProfiles.lastVerificationAt,
     })
     .from(specialistProfiles)
     .where(eq(specialistProfiles.id, SPEC_A))
+    .limit(1);
+  const [privateAfter] = await db
+    .select({ profileCompletionScore: specialistPrivateProfiles.profileCompletionScore, lastVerificationAt: specialistPrivateProfiles.lastVerificationAt })
+    .from(specialistPrivateProfiles)
+    .where(eq(specialistPrivateProfiles.specialistId, SPEC_A))
     .limit(1);
   check(
     "3c the profile row carries status + level + lastVerificationAt",
     profileAfter?.verificationStatus === "approved" &&
       profileAfter?.verificationLevel === "VERIFIED" &&
-      profileAfter?.lastVerificationAt instanceof Date,
+      privateAfter?.lastVerificationAt instanceof Date,
     profileAfter
   );
   check(
     "3c the persisted completion score is the real 8-item value (identity now done)",
-    typeof profileAfter?.profileCompletionScore === "number" &&
-      profileAfter.profileCompletionScore > 0 &&
-      profileAfter.profileCompletionScore !== 70,
-    profileAfter?.profileCompletionScore
+    typeof privateAfter?.profileCompletionScore === "number" &&
+      privateAfter.profileCompletionScore > 0 &&
+      privateAfter.profileCompletionScore !== 70,
+    privateAfter?.profileCompletionScore
   );
 
   const events = await db

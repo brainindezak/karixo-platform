@@ -15,6 +15,8 @@ import {
   users,
 } from "@/db/schema";
 import { isIdentityApproved } from "@/core/trust/identityStatus";
+import { setRlsUserIdentity, type RlsUserIdentity } from "@/db/rls-identity";
+import { signedProfileTxCall } from "@/services/profile/signed-profile-db";
 import {
   computeProfileCompletion,
   type ProfileCompletion,
@@ -98,7 +100,7 @@ export async function resolveProfileCompletion(
 }
 
 /**
- * Recomputes AND persists `specialist_profiles.profile_completion_score`.
+ * Recomputes AND persists the owner-private `specialist_private_profiles.profile_completion_score`.
  *
  * Call this wherever the score's inputs change: profile PATCH, document review,
  * portfolio write. It replaces the hard-coded `profileCompletionScore: 70`
@@ -109,13 +111,19 @@ export async function resolveProfileCompletion(
  */
 export async function refreshProfileCompletionScore(
   db: Db,
-  specialistId: string
+  specialistId: string,
+  identity: RlsUserIdentity,
 ): Promise<number | null> {
   const resolved = await resolveProfileCompletion(db, specialistId);
   if (!resolved) return null;
-  await db
-    .update(specialistProfiles)
-    .set({ profileCompletionScore: resolved.score, updatedAt: new Date() })
-    .where(eq(specialistProfiles.id, specialistId));
+  const result = await db.transaction(async (tx) => {
+    await setRlsUserIdentity(tx, identity);
+    return signedProfileTxCall<{ rows: Array<{ karixo_profile_store_completion: boolean }> }>(
+      tx,
+      (xid, nonce) => `karixo.profile.completion.store.v1|${xid}|${nonce}|${specialistId}|${resolved.score}`,
+      (xid, nonce, signature) => sql`SELECT public.karixo_profile_store_completion(${specialistId},${resolved.score},${xid}::bigint,${nonce}::uuid,${signature})`,
+    );
+  });
+  if (result.rows[0]?.karixo_profile_store_completion !== true) throw new Error("PROFILE_COMPLETION_NOT_AUTHORIZED");
   return resolved.score;
 }

@@ -7,6 +7,7 @@ import {
   sessions,
   clientProfiles,
   specialistProfiles,
+  specialistPrivateProfiles,
   notifications,
   favorites,
   accountDeletions,
@@ -15,6 +16,7 @@ import {
 } from "@/db/schema";
 import { requireCallerUser } from "@/app/api/_lib/slice";
 import { logActivity } from "@/app/api/_lib/activity";
+import { withRlsUserTransaction } from "@/db/rls-identity";
 
 export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
@@ -25,8 +27,8 @@ export async function POST(req: NextRequest) {
     const reason = body.reason ? String(body.reason).trim().slice(0, 500) : null;
     const userId = auth.callerUser.user.id;
 
-    const result = await db.transaction(async (tx) => {
-      const [locked] = await tx.select().from(users).where(eq(users.id, userId)).for("update").limit(1);
+    const result = await withRlsUserTransaction(db, { kind: "user", subject: userId }, async (tx) => {
+      const [locked] = await tx.select({ id: users.id, deletedAt: users.deletedAt }).from(users).where(eq(users.id, userId)).for("update").limit(1);
       if (!locked) {
         return { status: "missing" as const };
       }
@@ -161,15 +163,12 @@ export async function POST(req: NextRequest) {
         })
         .where(eq(clientProfiles.userId, userId));
 
-      await tx
-        .update(specialistProfiles)
-        .set({
-          nationalCode: null,
-          address: null,
-          bio: null,
-          updatedAt: now,
-        })
+      await tx.update(specialistProfiles).set({ bio: null, updatedAt: now })
         .where(eq(specialistProfiles.userId, userId));
+      if (spec) {
+        await tx.update(specialistPrivateProfiles).set({ nationalCode: null, birthDate: null, address: null, updatedAt: now })
+          .where(eq(specialistPrivateProfiles.specialistId, spec.id));
+      }
 
       await tx
         .update(accountDeletions)

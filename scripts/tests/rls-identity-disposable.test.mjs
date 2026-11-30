@@ -10,7 +10,7 @@ const runtimeUrl = process.env.KARIXO_RLS_TEST_RUNTIME_DATABASE_URL;
 const secret = crypto.randomBytes(32);
 process.env.DATABASE_RLS_CONTEXT_SECRET = secret.toString('hex');
 process.env.DATABASE_RLS_CONTEXT_ENABLED = 'true';
-const [{ drizzle }, { sql }, { withRlsUserTransaction, signRlsUserIdentity, runWithRlsUserIdentity, enterRlsUserIdentity, installRlsPoolHooks }] = await Promise.all([
+const [{ drizzle }, { sql }, { withRlsUserTransaction, signRlsUserIdentity, signRlsDatabaseAction, runWithRlsUserIdentity, enterRlsUserIdentity, installRlsPoolHooks }] = await Promise.all([
   import('drizzle-orm/node-postgres'), import('drizzle-orm'), import('../../src/db/rls-identity.ts'),
 ]);
 const signature = (subject, issued, nonce, xid) => crypto.createHmac('sha256', secret)
@@ -134,6 +134,9 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const staffCipher = `ciphertext-${crypto.randomUUID()}`;
     await admin.query(`INSERT INTO public.users(id,phone,username,role,is_active) VALUES
       ($1,'09990000011',NULL,'client',true),($2,'09990000012',NULL,'client',true),($3,'09990000013','staff-auth-fixture','admin',true)`, authFixtures);
+    await admin.query(`INSERT INTO public.client_profiles(id,user_id,national_code,birth_date,postal_code,total_spent,address) VALUES
+      ($1,$2,'0000000001','1990-01-01','1234567890','999999','Owner A private address'),
+      ($3,$4,'0000000002','1991-01-01','0987654321','888888','Owner B private address')`, [`profile-${authA}`,authA,`profile-${authB}`,authB]);
     await admin.query(`INSERT INTO public.user_auth_credentials(user_id,password_hash) VALUES ($1,'fixture-verifier')`, [authStaff]);
     await admin.query(`INSERT INTO public.recovery_codes(user_id,code_hash) VALUES ($1,$3),($2,$4)`, [authA,authB,recoveryHashA,recoveryHashB]);
     await admin.query(`INSERT INTO public.totp_secrets(user_id,secret_encrypted,enabled_at) VALUES ($1,$2,now())`, [authStaff,staffCipher]);
@@ -152,6 +155,119 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       EXISTS(SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid='public.users'::regclass AND attname='password_hash' AND NOT attisdropped) AS legacy_hash`);
     assert.deepEqual(credentialAcl,{password_read:false,password_insert:false,password_update:false,otp_read:false,otp_insert:false,recovery_read:false,totp_read:false,
       backend_password_read:false,backend_otp_read:false,backend_recovery_read:false,backend_totp_read:false,legacy_hash:false});
+
+    const {rows:[profileAcl]}=await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.client_profiles','SELECT') AS table_select,
+      has_column_privilege('karixo_runtime','public.client_profiles','id','SELECT') AS id_select,
+      has_column_privilege('karixo_runtime','public.client_profiles','national_code','SELECT') AS national_code_select,
+      has_column_privilege('karixo_runtime','public.client_profiles','birth_date','SELECT') AS birth_date_select,
+      has_column_privilege('karixo_runtime','public.client_profiles','postal_code','SELECT') AS postal_code_select,
+      has_column_privilege('karixo_runtime','public.client_profiles','total_spent','SELECT') AS total_spent_select,
+      has_column_privilege('karixo_runtime','public.client_profiles','total_spent','UPDATE') AS total_spent_update,
+      has_column_privilege('karixo_runtime','public.client_profiles','national_code','UPDATE') AS national_code_update`);
+    assert.deepEqual(profileAcl,{table_select:false,id_select:true,national_code_select:false,birth_date_select:false,postal_code_select:false,
+      total_spent_select:false,total_spent_update:false,national_code_update:true},'client PII and financial aggregates are not directly readable; only safe columns and erasure-nullification can be used');
+    assert.equal((await runtime.query('SELECT id FROM public.client_profiles ORDER BY id')).rowCount,0,'an unscoped runtime connection cannot read another account profile');
+    await assert.rejects(runtime.query('SELECT national_code FROM public.client_profiles WHERE user_id=$1',[authA]),/permission denied/i);
+    const ownClientProfile=await withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`SELECT id,address FROM public.client_profiles ORDER BY id`));
+    assert.deepEqual(ownClientProfile.rows,[{id:`profile-${authA}`,address:'Owner A private address'}],'owner sees only its own safe profile fields');
+    const otherClientProfile=await withRlsUserTransaction(database,{kind:'user',subject:authB},tx=>tx.execute(sql`SELECT id,address FROM public.client_profiles ORDER BY id`));
+    assert.deepEqual(otherClientProfile.rows,[{id:`profile-${authB}`,address:'Owner B private address'}],'cross-user row reads are filtered by transaction-bound identity');
+
+    await withRlsUserTransaction(database,{kind:'user',subject:authA},async tx=>{
+      const changed=await tx.execute(sql`UPDATE public.client_profiles SET address='Updated owner A' WHERE user_id=${authB}`);
+      assert.equal(changed.rowCount,0,'cross-user profile updates affect no rows');
+      await assert.rejects(tx.execute(sql`UPDATE public.client_profiles SET national_code='0000000003' WHERE user_id=${authA}`),error=>/immutable through runtime SQL/i.test(error.cause?.message??error.message),
+        'runtime cannot overwrite protected national identity fields');
+    });
+    const specA=`specialist-${authA}`,specB=`specialist-${authB}`;
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES ($1,'09990000031','specialist',true),($2,'09990000032','specialist',true)`,[specA,specB]);
+    await admin.query(`INSERT INTO public.specialist_profiles(id,user_id,bio) VALUES ($1,$1,'Public specialist A'),($2,$2,'Public specialist B')`,[specA,specB]);
+    await admin.query(`INSERT INTO public.specialist_private_profiles(specialist_id,national_code,birth_date,address,commission_rate,trust_factors)
+      VALUES ($1,'0000000001','1990-01-01','Specialist A private address',10,'{"risk":1}'),
+             ($2,'0000000002','1991-01-01','Specialist B private address',20,'{"risk":2}')`,[specA,specB]);
+    const {rows:[specialistAcl]}=await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.specialist_profiles','SELECT') AS public_table_select,
+      has_table_privilege('karixo_runtime','public.specialist_profiles','INSERT') AS public_insert,
+      has_table_privilege('karixo_runtime','public.specialist_profiles','DELETE') AS public_delete,
+      has_column_privilege('karixo_runtime','public.specialist_profiles','id','SELECT') AS public_id_select,
+      has_column_privilege('karixo_runtime','public.specialist_profiles','bio','SELECT') AS public_bio_select,
+      has_column_privilege('karixo_runtime','public.specialist_profiles','verification_status','UPDATE') AS can_write_identity_state,
+      has_column_privilege('karixo_runtime','public.specialist_profiles','trust_score','UPDATE') AS can_write_trust_score,
+      has_table_privilege('karixo_runtime','public.specialist_private_profiles','SELECT') AS private_table_select,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','address','SELECT') AS private_address_select,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','national_code','SELECT') AS private_national_select,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','commission_rate','SELECT') AS private_finance_select,
+      has_function_privilege('karixo_runtime','public.karixo_profile_apply_identity_review(text,text,text,timestamptz,bigint,uuid,text)','EXECUTE') AS signed_review_exec,
+      has_function_privilege('karixo_runtime','public.karixo_profile_create_specialist(text,bigint,uuid,text)','EXECUTE') AS signed_create_exec`);
+    assert.deepEqual(specialistAcl,{public_table_select:false,public_insert:false,public_delete:false,public_id_select:true,public_bio_select:true,can_write_identity_state:false,
+      can_write_trust_score:false,private_table_select:false,private_address_select:true,private_national_select:false,private_finance_select:false,signed_review_exec:true,signed_create_exec:true},
+      'specialist privacy and server-managed profile writes are individually ACL scoped');
+    const {rows:[specialistDefiners]}=await admin.query(`WITH ops AS (
+      SELECT p.* FROM pg_catalog.pg_proc p WHERE p.oid=ANY(ARRAY[
+        'public.karixo_profile_create_specialist(text,bigint,uuid,text)'::regprocedure,
+        'public.karixo_profile_recompute_review_stats(text,bigint,uuid,text)'::regprocedure,
+        'public.karixo_profile_store_completion(text,integer,bigint,uuid,text)'::regprocedure,
+        'public.karixo_profile_apply_identity_review(text,text,text,timestamptz,bigint,uuid,text)'::regprocedure])
+    ) SELECT count(*)::int AS operation_count,bool_and(prosecdef) AS all_definer,
+      bool_and(coalesce(proconfig,'{}') @> ARRAY['search_path=pg_catalog, public, pg_temp']) AS fixed_search_path,
+      bool_and(NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(proacl,acldefault('f',proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE')) AS no_public_execute,
+      bool_and(NOT has_function_privilege('authenticated',ops.oid,'EXECUTE')) AS no_authenticated_execute,
+      bool_and(has_function_privilege('karixo_runtime',ops.oid,'EXECUTE')) AS runtime_only_via_grant FROM ops`);
+    assert.deepEqual(specialistDefiners,{operation_count:4,all_definer:true,fixed_search_path:true,no_public_execute:true,no_authenticated_execute:true,runtime_only_via_grant:true},
+      'profile SECURITY DEFINER operations are fixed-path, purpose-limited, and never PUBLIC/authenticated');
+    await assert.rejects(runtime.query('SELECT national_code FROM public.specialist_private_profiles'),/permission denied/i);
+    await assert.rejects(runtime.query(`INSERT INTO public.specialist_profiles(id,user_id) VALUES ('direct-profile-forbidden','${specA}')`),/permission denied/i,
+      'Runtime profile provisioning is restricted to the signed create workflow');
+    await withRlsUserTransaction(database,{kind:'user',subject:specA},async tx=>{
+      const xid=(await tx.execute(sql`SELECT txid_current()::text AS xid`)).rows[0].xid;
+      const nonce=crypto.randomUUID();
+      const payload=`karixo.profile.identity.review.v1|${xid}|${nonce}|${specA}|approved|VERIFIED|`;
+      const signature=signRlsDatabaseAction(payload);
+      await assert.rejects(tx.execute(sql`SELECT public.karixo_profile_apply_identity_review(${specA},'approved','VERIFIED',NULL,${xid}::bigint,${nonce}::uuid,${signature})`),
+        error=>/invalid specialist identity review proof/i.test(error.cause?.message??error.message),'specialist identity review is staff-only even with a valid signed operation');
+    });
+    const ownPrivate=await withRlsUserTransaction(database,{kind:'user',subject:specA},tx=>tx.execute(sql`SELECT specialist_id,address FROM public.specialist_private_profiles ORDER BY specialist_id`));
+    assert.deepEqual(ownPrivate.rows,[{specialist_id:specA,address:'Specialist A private address'}],'specialist can read only its own private identity/contact row');
+    const crossPrivate=await withRlsUserTransaction(database,{kind:'user',subject:specB},tx=>tx.execute(sql`SELECT specialist_id,address FROM public.specialist_private_profiles ORDER BY specialist_id`));
+    assert.deepEqual(crossPrivate.rows,[{specialist_id:specB,address:'Specialist B private address'}],'specialist private rows are isolated by ownership policy');
+    const staffPrivate=await withRlsUserTransaction(database,{kind:'user',subject:authStaff},tx=>tx.execute(sql`SELECT specialist_id,address FROM public.specialist_private_profiles ORDER BY specialist_id`));
+    assert.equal(staffPrivate.rowCount,0,'staff identity alone does not bypass owner-only access to specialist private PII');
+    const storeCompletion=async(subject,specialistId,score)=>withRlsUserTransaction(database,{kind:'user',subject},async tx=>{
+      const xid=(await tx.execute(sql`SELECT txid_current()::text AS xid`)).rows[0].xid;
+      const nonce=crypto.randomUUID();
+      const signature=signRlsDatabaseAction(`karixo.profile.completion.store.v1|${xid}|${nonce}|${specialistId}|${score}`);
+      const result=await tx.execute(sql`SELECT public.karixo_profile_store_completion(${specialistId},${score},${xid}::bigint,${nonce}::uuid,${signature}) AS stored`);
+      return result.rows[0].stored;
+    });
+    const parallelProfileWrites=await Promise.all([storeCompletion(specA,specA,61),storeCompletion(specB,specB,62)]);
+    assert.deepEqual(parallelProfileWrites,[true,true],'concurrent owner-bound profile operations commit independently without cross-row contamination');
+    const parallelScores=(await admin.query('SELECT specialist_id,profile_completion_score FROM public.specialist_private_profiles WHERE specialist_id=ANY($1::text[]) ORDER BY specialist_id',[[specA,specB]])).rows;
+    assert.deepEqual(parallelScores,[{specialist_id:specA,profile_completion_score:61},{specialist_id:specB,profile_completion_score:62}],
+      'parallel signed operations persist scores only to their intended specialist rows');
+    await withRlsUserTransaction(database,{kind:'user',subject:specA},async tx=>{
+      const xid=(await tx.execute(sql`SELECT txid_current()::text AS xid`)).rows[0].xid;
+      const nonce=crypto.randomUUID();
+      const payload=`karixo.profile.completion.store.v1|${xid}|${nonce}|${specA}|51`;
+      const sig=signRlsDatabaseAction(payload);
+      const own=await tx.execute(sql`SELECT public.karixo_profile_store_completion(${specA},51,${xid}::bigint,${nonce}::uuid,${sig}) AS stored`);
+      assert.equal(own.rows[0].stored,true,'the signed completion operation stores only for the transaction-bound owner');
+      const otherPayload=`karixo.profile.completion.store.v1|${xid}|${nonce}|${specB}|52`;
+      const otherSig=signRlsDatabaseAction(otherPayload);
+      const other=await tx.execute(sql`SELECT public.karixo_profile_store_completion(${specB},52,${xid}::bigint,${nonce}::uuid,${otherSig}) AS stored`);
+      assert.equal(other.rows[0].stored,false,'a valid application signature cannot update another specialist completion score');
+      const crossUpdate=await tx.execute(sql`UPDATE public.specialist_private_profiles SET address='stolen' WHERE specialist_id=${specB}`);
+      assert.equal(crossUpdate.rowCount,0,'cross-specialist private updates affect no rows');
+    });
+    await withRlsUserTransaction(database,{kind:'user',subject:specA},async tx=>{
+      await assert.rejects(tx.execute(sql`UPDATE public.specialist_private_profiles SET national_code='0000000003' WHERE specialist_id=${specA}`),
+        error=>/immutable through runtime SQL/i.test(error.cause?.message??error.message),'runtime cannot overwrite specialist identity data');
+    });
+    const specialistPrivateAfter=(await admin.query('SELECT profile_completion_score,national_code,address FROM public.specialist_private_profiles WHERE specialist_id=$1',[specA])).rows[0];
+    assert.deepEqual(specialistPrivateAfter,{profile_completion_score:51,national_code:'0000000001',address:'Specialist A private address'},
+      'restricted updates preserve identity and contact data while persisting the authorized score');
+    const staffClientProfiles=await withRlsUserTransaction(database,{kind:'user',subject:authStaff},tx=>tx.execute(sql`SELECT id FROM public.client_profiles ORDER BY id`));
+    assert.equal(staffClientProfiles.rowCount,2,'active staff can read profile rows only under an authenticated staff identity scope');
     const {rows:[staleFnAcl]}=await admin.query(`SELECT has_function_privilege('karixo_runtime','public.karixo_auth_totp_snapshot(text)','EXECUTE') AS runtime_totp_snapshot,
       has_function_privilege('karixo_backend_api','public.karixo_auth_totp_snapshot(text)','EXECUTE') AS backend_totp_snapshot,
       has_function_privilege('karixo_runtime','public.karixo_auth_claim_recovery_code(text,text)','EXECUTE') AS runtime_old_recovery,

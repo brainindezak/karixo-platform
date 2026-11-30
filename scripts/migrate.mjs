@@ -296,7 +296,7 @@ async function applyMigrations() {
         "0015_booking_hardening": `SELECT 1 FROM pg_enum e JOIN pg_type t ON t.oid=e.enumtypid WHERE t.typname='booking_status' AND e.enumlabel='waiting_settlement'`,
         "0016_booking_final_hardening": `SELECT 1 FROM information_schema.columns WHERE table_name='specialist_booking_stats' AND column_name='dispute_count'`,
         "0017_booking_trust_marketplace_safety": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='specialist_trust_badges'`,
-        "0018_trust_verification_reputation": `SELECT 1 FROM information_schema.columns WHERE table_name='specialist_profiles' AND column_name='trust_score_updated_at'`,
+        "0018_trust_verification_reputation": `SELECT 1 FROM information_schema.columns WHERE (table_name='specialist_profiles' AND column_name='trust_score_updated_at') OR (table_name='specialist_private_profiles' AND column_name='trust_score_updated_at')`,
         "0019_foreign_key_index_coverage": `SELECT 1 FROM pg_indexes WHERE schemaname='public' AND indexname='idx_requests_client_id'`,
         "0020_financial_architecture": `SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='ledger_entries'`,
         "0021_service_delivery_capabilities": `SELECT 1 FROM information_schema.columns WHERE table_name='service_booking_configs' AND column_name='delivery_modes'`,
@@ -313,7 +313,7 @@ async function applyMigrations() {
         // 0032 adds enum values, a column and a CHECK constraint. The column is
         // the marker: it is the only one of the three that is unambiguously
         // created by this migration and by nothing else.
-        "0032_specialist_capability_config": `SELECT 1 FROM information_schema.columns WHERE table_name='specialist_profiles' AND column_name='onboarding_state'`,
+        "0032_specialist_capability_config": `SELECT 1 FROM information_schema.columns WHERE (table_name='specialist_profiles' AND column_name='onboarding_state') OR (table_name='specialist_private_profiles' AND column_name='onboarding_state')`,
         // 0033 conditionally validates verification_documents_document_type_check
         // (the convalidated flag is the marker — it is unambiguous and the
         // migration is idempotent, so a database that applied 0033 in the past
@@ -393,7 +393,7 @@ async function applyMigrations() {
 
   const hasWorkflowColumns =
     (await client.query(
-      `SELECT 1 FROM information_schema.columns WHERE table_name='specialist_profiles' AND column_name='onboarding_state'`
+      `SELECT 1 FROM information_schema.columns WHERE table_name='specialist_private_profiles' AND column_name='onboarding_state'`
     )).rowCount > 0;
   if (!remote && applied.has("0032_specialist_capability_config") && hasWorkflowColumns) {
     console.log("[migrate] reconciling service_booking_configs with src/db/service-workflow.ts ...");

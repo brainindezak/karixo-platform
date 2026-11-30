@@ -484,6 +484,20 @@
       "when": 1795796941926,
       "tag": "0078_auth_credentials_runtime_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1795796941927,
+      "tag": "0079_client_profile_runtime_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1795796941928,
+      "tag": "0080_specialist_profile_private_boundary",
+      "breakpoints": true
     }
   ]
 }

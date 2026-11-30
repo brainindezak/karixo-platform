@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "FORBIDDEN", message: "مخصوص مشتریان" }, { status: 403 });
   }
 
-  const [clientProfile] = await db.select().from(clientProfiles).where(eq(clientProfiles.userId, auth.callerUser.user.id)).limit(1);
+  const [clientProfile] = await db.select({ id: clientProfiles.id }).from(clientProfiles).where(eq(clientProfiles.userId, auth.callerUser.user.id)).limit(1);
   if (!clientProfile) return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل یافت نشد" }, { status: 404 });
 
   let [stats] = await db.select().from(customerBookingStats).where(eq(customerBookingStats.clientId, clientProfile.id)).limit(1);

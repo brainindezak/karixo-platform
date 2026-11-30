@@ -3,6 +3,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   specialistProfiles,
+  specialistPrivateProfiles,
   specialistServices,
   verificationDocuments,
 } from "@/db/schema";
@@ -95,9 +96,9 @@ export async function GET(req: NextRequest) {
 
   const [stored, facts] = await Promise.all([
     db
-      .select({ onboardingState: specialistProfiles.onboardingState })
-      .from(specialistProfiles)
-      .where(eq(specialistProfiles.id, ctx.profile.id))
+      .select({ onboardingState: specialistPrivateProfiles.onboardingState })
+      .from(specialistPrivateProfiles)
+      .where(eq(specialistPrivateProfiles.specialistId, ctx.profile.id))
       .limit(1)
       .then((r) => r[0]),
     readFacts(ctx.profile.id),
@@ -155,9 +156,9 @@ export async function PATCH(req: NextRequest) {
   }
 
   const [current] = await db
-    .select({ onboardingState: specialistProfiles.onboardingState })
-    .from(specialistProfiles)
-    .where(eq(specialistProfiles.id, ctx.profile.id))
+    .select({ onboardingState: specialistPrivateProfiles.onboardingState })
+    .from(specialistPrivateProfiles)
+    .where(eq(specialistPrivateProfiles.specialistId, ctx.profile.id))
     .limit(1);
 
   const facts = await readFacts(ctx.profile.id);
@@ -174,9 +175,9 @@ export async function PATCH(req: NextRequest) {
   });
 
   await db
-    .update(specialistProfiles)
-    .set({ onboardingState: next, updatedAt: new Date() })
-    .where(eq(specialistProfiles.id, ctx.profile.id));
+    .insert(specialistPrivateProfiles)
+    .values({ specialistId: ctx.profile.id, onboardingState: next })
+    .onConflictDoUpdate({ target: specialistPrivateProfiles.specialistId, set: { onboardingState: next, updatedAt: new Date() } });
 
   return NextResponse.json({
     success: true,

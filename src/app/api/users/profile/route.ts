@@ -3,8 +3,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users, clientProfiles } from "@/db/schema";
-import { ensureClientProfile, requireCallerUser } from "../../_lib/slice";
+import { requireCallerUser } from "../../_lib/slice";
 import { logActivity } from "../../_lib/activity";
+import { withRlsUserTransaction } from "@/db/rls-identity";
 
 // ─── KARIXO USER PROFILE API (M14 hardening) ───────────────────────────────
 // PATCH /api/users/profile
@@ -37,16 +38,16 @@ export async function GET(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
 
-  const [user] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, auth.callerUser.user.id))
-    .limit(1);
-  const [profile] = await db
-    .select(profileFields)
-    .from(clientProfiles)
-    .where(eq(clientProfiles.userId, auth.callerUser.user.id))
-    .limit(1);
+  const snapshot = await withRlsUserTransaction(db, { kind: "user", subject: auth.callerUser.user.id }, async (tx) => {
+    const [user] = await tx.select({
+      id: users.id, phone: users.phone, firstName: users.firstName, lastName: users.lastName,
+      email: users.email, avatarUrl: users.avatarUrl,
+    }).from(users).where(eq(users.id, auth.callerUser.user.id)).limit(1);
+    const [profile] = await tx.select(profileFields).from(clientProfiles)
+      .where(eq(clientProfiles.userId, auth.callerUser.user.id)).limit(1);
+    return { user, profile };
+  });
+  const { user, profile } = snapshot;
 
   if (!user) {
     return NextResponse.json(
@@ -76,130 +77,98 @@ export async function PATCH(req: NextRequest) {
   if (!auth.ok) return auth.res;
 
   try {
-    const body = await req.json();
+    const body: unknown = await req.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "VALIDATION_ERROR", message: "بدنه درخواست معتبر نیست" }, { status: 400 });
+    }
+    const input = body as Record<string, unknown>;
+    const unknownFields = Object.keys(input).filter((key) => !(editableFields as readonly string[]).includes(key));
+    if (unknownFields.length > 0) {
+      return NextResponse.json({ error: "FORBIDDEN_FIELD", message: "تغییر این فیلد از مسیر پروفایل مجاز نیست" }, { status: 400 });
+    }
+    if (Object.keys(input).length === 0) {
+      return NextResponse.json({ error: "VALIDATION_ERROR", message: "هیچ تغییری ارسال نشده است" }, { status: 400 });
+    }
 
     const patch: Partial<typeof users.$inferInsert> = {};
-
-    if (body.firstName !== undefined) {
-      const firstName = String(body.firstName).trim().slice(0, MAX_NAME);
-      if (!firstName) {
-        return NextResponse.json(
-          { error: "VALIDATION_ERROR", message: "نام نمی‌تواند خالی باشد" },
-          { status: 400 }
-        );
-      }
+    if (input.firstName !== undefined) {
+      const firstName = String(input.firstName).trim().slice(0, MAX_NAME);
+      if (!firstName) return NextResponse.json({ error: "VALIDATION_ERROR", message: "نام نمی‌تواند خالی باشد" }, { status: 400 });
       patch.firstName = firstName;
     }
-    if (body.lastName !== undefined) {
-      const lastName = String(body.lastName).trim().slice(0, MAX_NAME);
-      if (!lastName) {
-        return NextResponse.json(
-          { error: "VALIDATION_ERROR", message: "نام خانوادگی نمی‌تواند خالی باشد" },
-          { status: 400 }
-        );
-      }
+    if (input.lastName !== undefined) {
+      const lastName = String(input.lastName).trim().slice(0, MAX_NAME);
+      if (!lastName) return NextResponse.json({ error: "VALIDATION_ERROR", message: "نام خانوادگی نمی‌تواند خالی باشد" }, { status: 400 });
       patch.lastName = lastName;
     }
-    if (body.email !== undefined) {
-      const email = String(body.email ?? "").trim().slice(0, MAX_EMAIL);
+    if (input.email !== undefined) {
+      const email = String(input.email ?? "").trim().slice(0, MAX_EMAIL);
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        return NextResponse.json(
-          { error: "VALIDATION_ERROR", message: "ایمیل معتبر نیست" },
-          { status: 400 }
-        );
+        return NextResponse.json({ error: "VALIDATION_ERROR", message: "ایمیل معتبر نیست" }, { status: 400 });
       }
       patch.email = email || null;
     }
-    if (body.avatarUrl !== undefined) {
-      if (body.avatarUrl === null) {
-        patch.avatarUrl = null;
-      } else if (
-        typeof body.avatarUrl === "string" &&
-        body.avatarUrl.length <= MAX_AVATAR &&
-        isSafeAvatarUrl(body.avatarUrl)
-      ) {
-        patch.avatarUrl = body.avatarUrl;
-      } else {
-        return NextResponse.json(
-          { error: "VALIDATION_ERROR", message: "آدرس تصویر پروفایل نامعتبر است" },
-          { status: 400 }
-        );
-      }
+    if (input.avatarUrl !== undefined) {
+      if (input.avatarUrl === null) patch.avatarUrl = null;
+      else if (typeof input.avatarUrl === "string" && input.avatarUrl.length <= MAX_AVATAR && isSafeAvatarUrl(input.avatarUrl)) patch.avatarUrl = input.avatarUrl;
+      else return NextResponse.json({ error: "VALIDATION_ERROR", message: "آدرس تصویر پروفایل نامعتبر است" }, { status: 400 });
     }
 
-    if (Object.keys(patch).length > 0) {
-      await db
-        .update(users)
-        .set({ ...patch, updatedAt: new Date() })
-        .where(eq(users.id, auth.callerUser.user.id));
-    }
+    const hasClientProfileChanges = ["address", "provinceId", "cityId"].some((key) => Object.hasOwn(input, key));
+    const now = new Date();
+    const updated = await withRlsUserTransaction(db, { kind: "user", subject: auth.callerUser.user.id }, async (tx) => {
+      const userId = auth.callerUser.user.id;
+      const [locked] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update").limit(1);
+      if (!locked) return null;
+      if (Object.keys(patch).length > 0) {
+        await tx.update(users).set({ ...patch, updatedAt: now }).where(eq(users.id, userId));
+      }
 
-    // Address and geography live on the (auto-created) client
-    // profile.
-    if (
-      body.address !== undefined ||
-      body.provinceId !== undefined ||
-      body.cityId !== undefined
-    ) {
-      const clientId = await ensureClientProfile(auth.callerUser.user.id);
+      if (hasClientProfileChanges) {
+        const [existing] = await tx.select({ id: clientProfiles.id }).from(clientProfiles)
+          .where(eq(clientProfiles.userId, userId)).for("update").limit(1);
+        const clientId = existing?.id ?? `cli_${userId}`;
+        if (!existing) await tx.insert(clientProfiles).values({ id: clientId, userId }).onConflictDoNothing();
+        const profilePatch: Partial<typeof clientProfiles.$inferInsert> = {};
+        if (input.address !== undefined) profilePatch.address = String(input.address ?? "").trim().slice(0, MAX_ADDRESS) || null;
+        if (input.provinceId !== undefined) profilePatch.provinceId = input.provinceId ? String(input.provinceId).slice(0, 100) : null;
+        if (input.cityId !== undefined) profilePatch.cityId = input.cityId ? String(input.cityId).slice(0, 100) : null;
+        if (Object.keys(profilePatch).length > 0) {
+          await tx.update(clientProfiles).set({ ...profilePatch, updatedAt: now }).where(eq(clientProfiles.userId, userId));
+        }
+      }
 
-      const profilePatch: Partial<typeof clientProfiles.$inferInsert> = {};
-      if (body.address !== undefined) {
-        profilePatch.address =
-          String(body.address ?? "").trim().slice(0, MAX_ADDRESS) || null;
-      }
-      if (body.provinceId !== undefined) {
-        profilePatch.provinceId = body.provinceId ? String(body.provinceId).slice(0, 100) : null;
-      }
-      if (body.cityId !== undefined) {
-        profilePatch.cityId = body.cityId ? String(body.cityId).slice(0, 100) : null;
-      }
-      if (Object.keys(profilePatch).length > 0) {
-        profilePatch.updatedAt = new Date();
-        await db
-          .update(clientProfiles)
-          .set(profilePatch)
-          .where(eq(clientProfiles.id, clientId));
-      }
-    }
+      const [freshUser] = await tx.select({
+        id: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, avatarUrl: users.avatarUrl,
+      }).from(users).where(eq(users.id, userId)).limit(1);
+      const [freshProfile] = await tx.select(profileFields).from(clientProfiles).where(eq(clientProfiles.userId, userId)).limit(1);
+      return { freshUser, freshProfile };
+    });
+    if (!updated) return NextResponse.json({ error: "NOT_FOUND", message: "کاربر یافت نشد" }, { status: 404 });
 
     await logActivity({
       userId: auth.callerUser.user.id,
       action: "profile_updated",
       entityType: "user",
       entityId: auth.callerUser.user.id,
-      metadata: { fields: editableFields.filter((key) => Object.hasOwn(body, key)) },
+      metadata: { fields: editableFields.filter((key) => Object.hasOwn(input, key)) },
     });
-
-    const [freshUser] = await db
-      .select()
-      .from(users)
-      .where(eq(users.id, auth.callerUser.user.id))
-      .limit(1);
-    const [freshProfile] = await db
-      .select(profileFields)
-      .from(clientProfiles)
-      .where(eq(clientProfiles.userId, auth.callerUser.user.id))
-      .limit(1);
 
     return NextResponse.json({
       success: true,
       message: "پروفایل با موفقیت به‌روزرسانی شد",
       data: {
-        id: freshUser?.id,
-        firstName: freshUser?.firstName ?? null,
-        lastName: freshUser?.lastName ?? null,
-        email: freshUser?.email ?? null,
-        avatarUrl: freshUser?.avatarUrl ?? null,
-        address: freshProfile?.address ?? null,
-        provinceId: freshProfile?.provinceId ?? null,
-        cityId: freshProfile?.cityId ?? null,
+        id: updated.freshUser?.id,
+        firstName: updated.freshUser?.firstName ?? null,
+        lastName: updated.freshUser?.lastName ?? null,
+        email: updated.freshUser?.email ?? null,
+        avatarUrl: updated.freshUser?.avatarUrl ?? null,
+        address: updated.freshProfile?.address ?? null,
+        provinceId: updated.freshProfile?.provinceId ?? null,
+        cityId: updated.freshProfile?.cityId ?? null,
       },
     });
   } catch {
-    return NextResponse.json(
-      { error: "VALIDATION_ERROR", message: "اطلاعات پروفایل معتبر نیست" },
-      { status: 400 }
-    );
+    return NextResponse.json({ error: "VALIDATION_ERROR", message: "اطلاعات پروفایل معتبر نیست" }, { status: 400 });
   }
 }

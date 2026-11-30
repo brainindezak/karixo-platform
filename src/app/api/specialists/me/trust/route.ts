@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { specialistProfiles, specialistBookingStats, verificationEvents, reputationEvents, specialistTrustBadges } from "@/db/schema";
+import { specialistPrivateProfiles, specialistBookingStats, verificationEvents, reputationEvents, specialistTrustBadges } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
 import { calculateTrustScore } from "@/core/trust/trustEngine";
@@ -20,7 +20,11 @@ export async function GET(req: NextRequest) {
   const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
   if (!profile) return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل یافت نشد" }, { status: 404 });
 
-  const [bookingStats] = await db.select().from(specialistBookingStats).where(eq(specialistBookingStats.specialistId, profile.id)).limit(1);
+  const [[bookingStats], [privateState]] = await Promise.all([
+    db.select().from(specialistBookingStats).where(eq(specialistBookingStats.specialistId, profile.id)).limit(1),
+    db.select({ lastVerificationAt: specialistPrivateProfiles.lastVerificationAt }).from(specialistPrivateProfiles)
+      .where(eq(specialistPrivateProfiles.specialistId, profile.id)).limit(1),
+  ]);
 
   // Profile completion — the SAME 8-item score the profile endpoint returns and
   // the booking ladder gates on. This used to be a separate 5-factor formula
@@ -37,7 +41,7 @@ export async function GET(req: NextRequest) {
   const cancellationRate = totalJobs > 0 ? Math.round(((profile.cancelledJobs || 0) / totalJobs) * 100) : 0;
 
   const trustCalc = calculateTrustScore({
-    verificationLevel: (profile as any).verificationLevel || "BASIC",
+    verificationLevel: profile.verificationLevel || "BASIC",
     verificationStatus: profile.verificationStatus,
     profileCompletionScore,
     accountAgeDays,
@@ -92,10 +96,10 @@ export async function GET(req: NextRequest) {
       trustLevel: trustCalc.level,
       trustLabelFa: trustCalc.labelFa,
       verificationStatus: profile.verificationStatus,
-      verificationLevel: (profile as any).verificationLevel || "BASIC",
+      verificationLevel: profile.verificationLevel || "BASIC",
       profileCompletionScore,
       accountAgeDays,
-      lastVerificationAt: (profile as any).lastVerificationAt || null,
+      lastVerificationAt: privateState?.lastVerificationAt ?? null,
       badges: badges.map(b => ({
         type: b.type,
         labelFa: b.labelFa,

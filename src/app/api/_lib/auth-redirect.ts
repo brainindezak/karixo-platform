@@ -8,7 +8,7 @@
 
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { specialistProfiles, specialistServices, verificationDocuments } from "@/db/schema";
+import { specialistProfiles, specialistPrivateProfiles, specialistServices, verificationDocuments } from "@/db/schema";
 import {
   normalizeOnboardingState,
   resolveOnboardingState,
@@ -32,13 +32,15 @@ export async function resolveSpecialistOnboardingComplete(
   userId: string
 ): Promise<boolean> {
   const [profile] = await db
-    .select({ id: specialistProfiles.id, verificationStatus: specialistProfiles.verificationStatus, onboardingState: specialistProfiles.onboardingState })
+    .select({ id: specialistProfiles.id, verificationStatus: specialistProfiles.verificationStatus })
     .from(specialistProfiles)
     .where(eq(specialistProfiles.userId, userId))
     .limit(1);
   if (!profile) return false;
+  const [privateState] = await db.select({ onboardingState: specialistPrivateProfiles.onboardingState })
+    .from(specialistPrivateProfiles).where(eq(specialistPrivateProfiles.specialistId, profile.id)).limit(1);
 
-  const stored = normalizeOnboardingState(profile.onboardingState);
+  const stored = normalizeOnboardingState(privateState?.onboardingState);
   if (stored.step === "complete") return true;
 
   // Never written (or dismissed only) → infer real facts, not the stored step.

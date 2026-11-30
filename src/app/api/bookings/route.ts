@@ -105,7 +105,7 @@ export async function POST(req: NextRequest) {
   }
 
   // ── Fetch client profile and customer stats (Phase 4) ──────────────────
-  const [clientProfile] = await db.select().from(clientProfiles).where(eq(clientProfiles.userId, auth.callerUser.user.id)).limit(1);
+  const [clientProfile] = await db.select({ id: clientProfiles.id }).from(clientProfiles).where(eq(clientProfiles.userId, auth.callerUser.user.id)).limit(1);
   if (!clientProfile) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل کارفرما یافت نشد" }, { status: 404 });
   }
@@ -174,7 +174,8 @@ export async function POST(req: NextRequest) {
   }
 
   // ── Specialist Permission Check (Phase 1) ───────────────────────────────
-  const [specialistProfile] = await db.select().from(specialistProfiles).where(eq(specialistProfiles.id, specialistId)).limit(1);
+  const [specialistProfile] = await db.select({ id: specialistProfiles.id, userId: specialistProfiles.userId, rating: specialistProfiles.rating, verificationStatus: specialistProfiles.verificationStatus })
+    .from(specialistProfiles).where(eq(specialistProfiles.id, specialistId)).limit(1);
   if (!specialistProfile) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" }, { status: 404 });
   }

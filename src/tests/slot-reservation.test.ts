@@ -89,7 +89,6 @@ async function main() {
       rating: "4.5",
       trustScore: 80,
       verificationLevel: "VERIFIED",
-      trustLevel: "TRUSTED",
       workHours: { days: ["saturday", "sunday"], start: "09:00", end: "18:00" },
     }).onConflictDoNothing();
     await db.insert(bookingSettings).values({

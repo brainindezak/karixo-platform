@@ -1,5 +1,5 @@
 // ─── ONBOARDING STATE (H-3) — resumable progress, UX ONLY ────────────────────
-// Backs `specialist_profiles.onboarding_state` (jsonb, added by migration 0032).
+// Backs `specialist_private_profiles.onboarding_state` (jsonb; moved by migration 0080).
 //
 // SECURITY CONTRACT — READ THIS BEFORE USING IT IN A GATE
 //   This column records where a specialist got to in onboarding so the UI can

@@ -10,7 +10,8 @@ import {
 } from "@/db/schema";
 import { getCaller } from "../_lib/session";
 import { notificationService } from "@/services/notification/notification-service";
-import { computeTrustScore } from "@/core/trust/marketplaceTrust";
+import { withRlsUserTransaction } from "@/db/rls-identity";
+import { signedProfileTxCall } from "@/services/profile/signed-profile-db";
 import { parsePage } from "../_lib/pagination";
 
 // Second join onto users for the reviewed specialist's display name.
@@ -166,7 +167,7 @@ export async function POST(req: NextRequest) {
   try {
     // Insert + recompute the specialist's rating/review count atomically.
     // The DB unique index (request, specialist) backstops duplicates.
-    const result = await db.transaction(async (tx) => {
+    const result = await withRlsUserTransaction(db, { kind: "user", subject: caller.id }, async (tx) => {
       const [existing] = await tx
         .select({ id: reviews.id })
         .from(reviews)
@@ -200,27 +201,13 @@ export async function POST(req: NextRequest) {
         .from(reviews)
         .where(eq(reviews.specialistId, selectedSpecialistId));
 
-      const [profile] = await tx
-        .select({ completedJobs: specialistProfiles.completedJobs })
-        .from(specialistProfiles)
-        .where(eq(specialistProfiles.id, selectedSpecialistId))
-        .limit(1);
-
-      const avgRating = Number(agg.avg ?? 0);
-      const total = Number(agg.total ?? 0);
-      // The persisted marketplace score — written here, so it MUST be the same
-      // formula every reader falls back to (`@/core/trust/marketplaceTrust`).
-      const trustScore = computeTrustScore(avgRating, profile?.completedJobs ?? 0, total);
-
-      await tx
-        .update(specialistProfiles)
-        .set({
-          rating: avgRating.toFixed(2),
-          totalReviews: total,
-          trustScore,
-          updatedAt: new Date(),
-        })
-        .where(eq(specialistProfiles.id, selectedSpecialistId));
+      const aggregate = await signedProfileTxCall<{ rows: Array<{ updated: boolean }> }>(
+        tx,
+        (xid, nonce) => `karixo.profile.review.aggregate.v1|${xid}|${nonce}|${selectedSpecialistId}|${caller.id}`,
+        (xid, nonce, signature) => sql`SELECT public.karixo_profile_recompute_review_stats(
+          ${selectedSpecialistId},${xid}::bigint,${nonce}::uuid,${signature}) AS updated`,
+      );
+      if (aggregate.rows[0]?.updated !== true) throw new Error("REVIEW_AGGREGATE_NOT_AUTHORIZED");
 
       return { kind: "ok" as const, inserted };
     });

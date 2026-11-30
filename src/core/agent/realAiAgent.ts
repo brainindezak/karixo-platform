@@ -113,8 +113,15 @@ export async function executeAgentTool(toolName: string, args: Record<string, an
 
     const rows = await db
       .select({
-        profile: specialistProfiles,
-        user: users,
+        profile: {
+          id: specialistProfiles.id,
+          rating: specialistProfiles.rating,
+          totalReviews: specialistProfiles.totalReviews,
+          completedJobs: specialistProfiles.completedJobs,
+          trustScore: specialistProfiles.trustScore,
+          skills: specialistProfiles.skills,
+        },
+        user: { id: users.id, firstName: users.firstName, lastName: users.lastName },
       })
       .from(specialistProfiles)
       .innerJoin(users, eq(specialistProfiles.userId, users.id))

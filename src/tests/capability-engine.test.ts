@@ -29,6 +29,7 @@ import { db } from "@/db";
 import {
   specialistBankCards,
   specialistProfiles,
+  specialistPrivateProfiles,
   specialistServiceQualifications,
   specialistServices,
   users,
@@ -883,10 +884,8 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
   check("6d. the onboarding column is declared in the schema with the migration's exact shape and default",
     (() => {
       const schema = readCode("src/db/schema.ts");
-      return /onboardingState: jsonb\("onboarding_state"\)/.test(schema) &&
-        /\.notNull\(\)\s*\n\s*\.default\(\{\}\)/.test(
-          schema.slice(schema.indexOf('onboardingState: jsonb("onboarding_state")'))
-        );
+      return /specialistPrivateProfiles\s*=\s*pgTable\("specialist_private_profiles"/.test(schema) &&
+        /onboardingState: jsonb\("onboarding_state"\)[\s\S]{0,500}?\.notNull\(\)\s*\.default\(\{\}\)/.test(schema);
     })());
 
   // The onboarding module's own contract.
@@ -1099,9 +1098,13 @@ async function dbChecks() {
   let syntheticProfileId: string | null = null;
   let syntheticUserId: string | null = null;
   try {
+    let anySpecialist = await db.select({ id: specialistProfiles.id }).from(specialistProfiles).limit(1);
+    if (anySpecialist[0]) {
+      await db.insert(specialistPrivateProfiles).values({ specialistId: anySpecialist[0].id }).onConflictDoNothing();
+    }
     let onboardingRow = await db
-      .select({ onboardingState: specialistProfiles.onboardingState })
-      .from(specialistProfiles)
+      .select({ onboardingState: specialistPrivateProfiles.onboardingState })
+      .from(specialistPrivateProfiles)
       .limit(1);
     if (onboardingRow.length === 0) {
       const stamp = Date.now();
@@ -1113,14 +1116,16 @@ async function dbChecks() {
         .onConflictDoNothing();
       await db
         .insert(specialistProfiles)
-        .values({ id: syntheticProfileId, userId: syntheticUserId, verificationStatus: "approved", onboardingState: {} })
+        .values({ id: syntheticProfileId, userId: syntheticUserId, verificationStatus: "approved" })
         .onConflictDoNothing();
+      await db.insert(specialistPrivateProfiles).values({ specialistId: syntheticProfileId, onboardingState: {} }).onConflictDoNothing();
       onboardingRow = await db
-        .select({ onboardingState: specialistProfiles.onboardingState })
-        .from(specialistProfiles)
+        .select({ onboardingState: specialistPrivateProfiles.onboardingState })
+        .from(specialistPrivateProfiles)
+        .where(eq(specialistPrivateProfiles.specialistId, syntheticProfileId))
         .limit(1);
     }
-    check("7j. specialist_profiles.onboarding_state is selectable through the schema and defaults to {}",
+    check("7j. specialist_profiles.private onboarding state is selectable through its protected table and defaults to {}",
       onboardingRow.length > 0 &&
       typeof onboardingRow[0].onboardingState === "object" &&
       onboardingRow[0].onboardingState !== null,

@@ -28,12 +28,46 @@ import { allowsBrowserMutation } from "./request-origin";
 import { isContactUnlocked } from "@/core/finance/contactUnlock";
 import { getContractByRequest } from "@/services/finance/contract-service";
 import { isStaffRole } from "@/core/security/accountStatus";
+import { signedProfileCall } from "@/services/profile/signed-profile-db";
 
 // Second join onto users for the request owner (customer) display name.
 const clientUsers = alias(users, "client_users");
 
 // Paid payments alias — the first paid payment anchors the project timeline.
 const paidPayments = alias(payments, "paid_payments");
+
+export type SpecialistRuntimeProfile = Omit<
+  typeof specialistProfiles.$inferSelect,
+  | "nationalCode" | "birthDate" | "address" | "commissionRate" | "trustFactors"
+  | "verificationLevelUpdatedAt" | "profileCompletionScore" | "onboardingState" | "accountAgeDays"
+  | "lastVerificationAt" | "trustLevel" | "trustScoreUpdatedAt"
+>;
+
+const specialistRuntimeProfileFields = {
+  id: specialistProfiles.id,
+  userId: specialistProfiles.userId,
+  provinceId: specialistProfiles.provinceId,
+  cityId: specialistProfiles.cityId,
+  bio: specialistProfiles.bio,
+  experienceYears: specialistProfiles.experienceYears,
+  skills: specialistProfiles.skills,
+  verificationStatus: specialistProfiles.verificationStatus,
+  rating: specialistProfiles.rating,
+  totalReviews: specialistProfiles.totalReviews,
+  completedJobs: specialistProfiles.completedJobs,
+  cancelledJobs: specialistProfiles.cancelledJobs,
+  responseTimeMinutes: specialistProfiles.responseTimeMinutes,
+  isAvailable: specialistProfiles.isAvailable,
+  maxTravelDistance: specialistProfiles.maxTravelDistance,
+  minProjectPrice: specialistProfiles.minProjectPrice,
+  hourlyRate: specialistProfiles.hourlyRate,
+  workHours: specialistProfiles.workHours,
+  workHistory: specialistProfiles.workHistory,
+  trustScore: specialistProfiles.trustScore,
+  verificationLevel: specialistProfiles.verificationLevel,
+  createdAt: specialistProfiles.createdAt,
+  updatedAt: specialistProfiles.updatedAt,
+};
 
 // ─── Caller resolution (DB-authoritative) ───────────────────────────────────
 
@@ -81,13 +115,13 @@ export async function requireCallerUser(
  */
 export async function createSpecialistProfileForUser(
   userId: string
-): Promise<(typeof specialistProfiles.$inferSelect) | null> {
-  await db
-    .insert(specialistProfiles)
-    .values({ id: `spc_${userId}`.slice(0, 255), userId })
-    .onConflictDoNothing();
+): Promise<SpecialistRuntimeProfile | null> {
+  await signedProfileCall(
+    (xid, nonce) => `karixo.profile.specialist.create.v1|${xid}|${nonce}|${userId}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_profile_create_specialist(${userId},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
   const [profile] = await db
-    .select()
+    .select(specialistRuntimeProfileFields)
     .from(specialistProfiles)
     .where(eq(specialistProfiles.userId, userId))
     .limit(1);
@@ -103,9 +137,9 @@ export async function createSpecialistProfileForUser(
  */
 export async function getSpecialistProfileForUser(
   userId: string
-): Promise<(typeof specialistProfiles.$inferSelect) | null> {
+): Promise<SpecialistRuntimeProfile | null> {
   const [profile] = await db
-    .select()
+    .select(specialistRuntimeProfileFields)
     .from(specialistProfiles)
     .where(eq(specialistProfiles.userId, userId))
     .limit(1);

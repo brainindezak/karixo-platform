@@ -1,6 +1,6 @@
 # طرح‌واره و روابط — ایستا
 
-82 تعریف pgTable و 157 ارجاع Drizzle استخراج شد؛ این‌ها سرشماری دیتابیس فعال نیستند. SQL و DDL زمان اجرا ممکن است تکراری یا pending باشند. جدول چرخه عمر/حذف در آزمون روی catalog واقعی تأیید شود.
+این فهرست ایستای تعریف‌های pgTable و ارجاع‌های Drizzle است؛ سرشماری دیتابیس فعال نیست. SQL و DDL زمان اجرا ممکن است تکراری یا pending باشند. جدول چرخه عمر/حذف در آزمون روی catalog واقعی تأیید شود.
 
 | شناسه TS | نام SQL | ستون TS | شاهد |
 |---|---|---|---|
@@ -9,7 +9,8 @@
 | `totpSecrets` | `totp_secrets` | `userId [PK], secretEncrypted, enabledAt, lastVerifiedAt` | `src/db/otp-schema.ts:75` |
 | `users` | `users` | `id [PK], phone, email, username, passwordHash, passwordUpdatedAt, failedLoginAttempts, lockedUntil, mustChangePassword, firstName, lastName, avatarUrl, role, isActive, isVerified, lastLoginAt, phoneVerifiedAt, emailVerifiedAt, otpCode, otpExpiresAt, refreshToken, acceptedTerms, termsVersion, termsAcceptedAt, deletedAt, suspendedAt, createdAt, updatedAt` | `src/db/schema.ts:270` |
 | `clientProfiles` | `client_profiles` | `id [PK], userId, nationalCode, birthDate, provinceId, cityId, address, postalCode, totalRequests, totalSpent, createdAt, updatedAt` | `src/db/schema.ts:335` |
-| `specialistProfiles` | `specialist_profiles` | `id [PK], userId, nationalCode, birthDate, provinceId, cityId, address, bio, experienceYears, skills, verificationStatus, rating, totalReviews, completedJobs, cancelledJobs, responseTimeMinutes, isAvailable, commissionRate, maxTravelDistance, minProjectPrice, hourlyRate, workHours, workHistory, trustScore, verificationLevel, verificationLevelUpdatedAt, profileCompletionScore, onboardingState, accountAgeDays, lastVerificationAt, trustLevel, trustScoreUpdatedAt, trustFactors, createdAt, updatedAt` | `src/db/schema.ts:366` |
+| `specialistProfiles` | `specialist_profiles` | `id [PK], userId, provinceId, cityId, bio, experienceYears, skills, verificationStatus, rating, totalReviews, completedJobs, cancelledJobs, responseTimeMinutes, isAvailable, maxTravelDistance, minProjectPrice, hourlyRate, workHours, workHistory, trustScore, verificationLevel, createdAt, updatedAt` | `src/db/schema.ts:366` |
+| `specialistPrivateProfiles` | `specialist_private_profiles` | `specialistId [PK/FK], nationalCode, birthDate, address, commissionRate, trustFactors, verificationLevelUpdatedAt, profileCompletionScore, onboardingState, accountAgeDays, lastVerificationAt, trustLevel, trustScoreUpdatedAt, updatedAt` | `src/db/schema.ts:421` |
 | `provinces` | `provinces` | `id [PK], name, slug, isActive, sortOrder, createdAt` | `src/db/schema.ts:446` |
 | `cities` | `cities` | `id [PK], provinceId, name, slug, isActive, sortOrder, createdAt` | `src/db/schema.ts:459` |
 | `categories` | `categories` | `id [PK], name, slug, description, icon, imageUrl, parentId, isActive, sortOrder, commissionRate, createdAt, updatedAt` | `src/db/schema.ts:479` |

@@ -1,8 +1,9 @@
 import { storedFileIdFromAccessPath } from "../../_lib/files";
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { users, specialistProfiles, cities, specialistServices } from "@/db/schema";
+import { withRlsUserTransaction } from "@/db/rls-identity";
+import { users, specialistProfiles, specialistPrivateProfiles, cities, specialistServices } from "@/db/schema";
 import { ALL_SPECIALTIES, serviceIdFromSlug } from "@/db/taxonomy";
 import { requireCallerUser } from "../../_lib/slice";
 import { ensureQualificationRows } from "@/core/trust/qualification-db";
@@ -85,7 +86,15 @@ export async function PATCH(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
+    const rawBody: unknown = await req.json();
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: "VALIDATION_ERROR", message: "بدنه درخواست معتبر نیست" }, { status: 400 });
+    }
+    const body = rawBody as Record<string, unknown>;
+    const allowedFields = new Set(["bio", "skills", "experienceYears", "minProjectPrice", "hourlyRate", "workHours", "workHistory", "isAvailable", "provinceId", "cityId", "address", "maxTravelDistance", "avatarUrl"]);
+    if (Object.keys(body).some((key) => !allowedFields.has(key))) {
+      return NextResponse.json({ error: "FORBIDDEN_FIELD", message: "تغییر این فیلد از مسیر پروفایل مجاز نیست" }, { status: 400 });
+    }
 
     // ── Whitelist of editable professional fields ─────────────────────────
     const patch: Partial<typeof specialistProfiles.$inferInsert> = {};
@@ -100,12 +109,11 @@ export async function PATCH(req: NextRequest) {
       "isAvailable",
       "provinceId",
       "cityId",
-      "address",
       "maxTravelDistance",
     ] as const;
 
     for (const field of allowed) {
-      if (body[field] !== undefined) patch[field] = body[field];
+      if (body[field] !== undefined) (patch as Record<string, unknown>)[field] = body[field];
     }
 
     // Field-level validation (server authority, mirrors the UI rules).
@@ -210,24 +218,27 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    let privateAddress: string | null | undefined;
+    if (body.address !== undefined) {
+      if (body.address !== null && typeof body.address !== "string") {
+        return NextResponse.json({ error: "VALIDATION_ERROR", message: "نشانی نامعتبر است" }, { status: 400 });
+      }
+      privateAddress = String(body.address ?? "").trim().slice(0, 500) || null;
+    }
+
     // ── Avatar handling (users table) ─────────────────────────────────────
     let avatarChanged = false;
+    let avatarValue: string | null | undefined;
     if (body.avatarUrl !== undefined) {
       if (body.avatarUrl === null) {
-        await db
-          .update(users)
-          .set({ avatarUrl: null })
-          .where(eq(users.id, auth.callerUser.user.id));
+        avatarValue = null;
         avatarChanged = true;
       } else if (
         typeof body.avatarUrl === "string" &&
         body.avatarUrl.length <= MAX_AVATAR_LENGTH &&
         isSafeAvatarUrl(body.avatarUrl)
       ) {
-        await db
-          .update(users)
-          .set({ avatarUrl: body.avatarUrl })
-          .where(eq(users.id, auth.callerUser.user.id));
+        avatarValue = body.avatarUrl;
         avatarChanged = true;
       } else {
         return NextResponse.json(
@@ -237,38 +248,32 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    // ── Trust score recompute (rating + jobs + reviews, same formula as
-    //    the public explore API) ───────────────────────────────────────────
-    const [freshProfile] = await db
-      .select()
-      .from(specialistProfiles)
-      .where(eq(specialistProfiles.id, ctx.profile.id))
-      .limit(1);
-    if (!freshProfile) {
-      return NextResponse.json(
-        { error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" },
-        { status: 404 }
-      );
-    }
-    patch.trustScore = computeTrustScore(
-      Number(freshProfile.rating),
-      freshProfile.completedJobs,
-      freshProfile.totalReviews
-    );
     patch.updatedAt = new Date();
 
-    await db
-      .update(specialistProfiles)
-      .set(patch)
-      .where(eq(specialistProfiles.id, ctx.profile.id));
+    const profileSaved = await withRlsUserTransaction(db, { kind: "user", subject: auth.callerUser.user.id }, async (tx) => {
+      const [locked] = await tx.select({ id: specialistProfiles.id }).from(specialistProfiles)
+        .where(and(eq(specialistProfiles.id, ctx.profile.id), eq(specialistProfiles.userId, auth.callerUser.user.id)))
+        .for("update").limit(1);
+      if (!locked) return false;
+      await tx.update(specialistProfiles).set(patch)
+        .where(and(eq(specialistProfiles.id, locked.id), eq(specialistProfiles.userId, auth.callerUser.user.id)));
+      if (privateAddress !== undefined) {
+        await tx.insert(specialistPrivateProfiles).values({ specialistId: locked.id, address: privateAddress })
+          .onConflictDoUpdate({ target: specialistPrivateProfiles.specialistId, set: { address: privateAddress, updatedAt: new Date() } });
+      }
+      if (avatarChanged) await tx.update(users).set({ avatarUrl: avatarValue!, updatedAt: new Date() })
+        .where(eq(users.id, auth.callerUser.user.id));
+      return true;
+    });
+    if (!profileSaved) return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" }, { status: 404 });
 
     // ── Persist the real completion score (H-4) ───────────────────────────
     // This PATCH is the main way bio / skills / pricing / work-hours / avatar
     // change, and those are five of the eight completion items. The column
-    // `specialist_profiles.profile_completion_score` gates the booking ladder,
+//     `specialist_private_profiles.profile_completion_score` gates the booking ladder,
     // but nothing in application code ever wrote it — it only ever held the
     // seeded value, while both booking gates passed a hard-coded 70.
-    await refreshProfileCompletionScore(db, ctx.profile.id);
+    await refreshProfileCompletionScore(db, ctx.profile.id, { kind: "user", subject: auth.callerUser.user.id });
 
     // ── Taxonomy sync (single source of truth) ────────────────────────────
     // Skills that match a taxonomy service name/slug are mirrored into
@@ -311,14 +316,9 @@ export async function PATCH(req: NextRequest) {
     });
 
     // Fresh context + serialized profile for the response.
-    const [user] = await db
-      .select()
-      .from(users)
-      .where(eq(users.id, auth.callerUser.user.id))
-      .limit(1);
     const fresh = await getSpecialistContext({
       caller: auth.callerUser.caller,
-      user: user ?? auth.callerUser.user,
+      user: avatarChanged ? { ...auth.callerUser.user, avatarUrl: avatarValue ?? null } : auth.callerUser.user,
     });
     const data = fresh ? await fetchSpecialistProfile(fresh) : null;
 

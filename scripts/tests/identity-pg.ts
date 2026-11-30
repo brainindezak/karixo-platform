@@ -82,13 +82,37 @@ test("Identity pilot on real isolated PostgreSQL after standard app migrations",
       assert.equal((await identity.GET(new NextRequest(path, { headers }))).status, 404);
       assert.equal((await identity.POST(body("/api/identity/me", { action: "verify", ...claim }, "POST", token))).status, 404);
       await pool.query("INSERT INTO client_profiles(id,user_id,national_code) VALUES($1,$1,$2)", [customer.id, "0000000001"]);
-      const read = await profile.GET(new NextRequest("https://example.invalid/api/users/profile", { headers }));
+      const read = await profile.GET(new NextRequest(`https://example.invalid/api/users/profile?userId=${race.id}`, { headers }));
       assert.equal(read.status, 200);
-      assert.equal(Object.hasOwn((await read.json()).data, "nationalCode"), false);
-      const update = await profile.PATCH(body("/api/users/profile", { address: "Fixture address", nationalCode: "0000000002" }, "PATCH", token));
+      const readJson = await read.json();
+      assert.equal(readJson.data.id, customer.id, "profile lookup is always bound to the authenticated session, never a query parameter");
+      assert.equal(readJson.data.phone, customer.phone);
+      assert.equal(Object.hasOwn(readJson.data, "nationalCode"), false);
+      for (const forbidden of ["passwordHash", "password_hash", "otp", "refreshToken", "sessionToken", "recoveryCodes", "secretEncrypted"]) {
+        assert.equal(Object.hasOwn(readJson.data, forbidden), false, `profile snapshot does not disclose ${forbidden}`);
+      }
+      const update = await profile.PATCH(body("/api/users/profile", { address: "Fixture address" }, "PATCH", token));
       assert.equal(update.status, 200);
       assert.equal(Object.hasOwn((await update.json()).data, "nationalCode"), false);
+      for (const protectedPayload of [
+        { userId: race.id, firstName: "Attacker" }, { role: "admin" }, { isActive: false },
+        { isVerified: true }, { phone: "09000000000" }, { nationalCode: "0000000002" },
+        { passwordHash: "stolen" }, { recoveryCodes: ["stolen"] },
+      ]) {
+        const refused = await profile.PATCH(body("/api/users/profile", protectedPayload, "PATCH", token));
+        assert.equal(refused.status, 400, `mass-assignment field rejected: ${Object.keys(protectedPayload).join()}`);
+      }
       assert.deepEqual((await pool.query("SELECT address,national_code FROM client_profiles WHERE user_id=$1", [customer.id])).rows[0], { address: "Fixture address", national_code: "0000000001" });
+      const [concurrentA, concurrentB] = await Promise.all([
+        profile.PATCH(body("/api/users/profile", { firstName: "Concurrent first" }, "PATCH", token)),
+        profile.PATCH(body("/api/users/profile", { lastName: "Concurrent last" }, "PATCH", token)),
+      ]);
+      assert.equal(concurrentA.status, 200);
+      assert.equal(concurrentB.status, 200);
+      const afterConcurrent = await profile.GET(new NextRequest("https://example.invalid/api/users/profile", { headers }));
+      const afterConcurrentJson = await afterConcurrent.json();
+      assert.equal(afterConcurrentJson.data.firstName, "Concurrent first");
+      assert.equal(afterConcurrentJson.data.lastName, "Concurrent last", "concurrent partial writes preserve both independently modified fields");
       assert.equal(dispatched, 0);
     });
     await t.test("Staff session is refused and legacy OTP timestamp without scoped proof is insufficient", async () => {

@@ -371,11 +371,8 @@ export const specialistProfiles = pgTable("specialist_profiles", {
     .notNull()
     .unique()
     .references(() => users.id, { onDelete: "cascade" }),
-  nationalCode: varchar("national_code", { length: 10 }),
-  birthDate: timestamp("birth_date", { withTimezone: true }),
   provinceId: text("province_id").references(() => provinces.id),
   cityId: text("city_id").references(() => cities.id),
-  address: text("address"),
   bio: text("bio"),
   experienceYears: integer("experience_years").notNull().default(0),
   skills: jsonb("skills").$type<string[]>().notNull().default([]),
@@ -388,7 +385,6 @@ export const specialistProfiles = pgTable("specialist_profiles", {
   cancelledJobs: integer("cancelled_jobs").notNull().default(0),
   responseTimeMinutes: integer("response_time_minutes"),
   isAvailable: boolean("is_available").notNull().default(true),
-  commissionRate: decimal("commission_rate", { precision: 5, scale: 2 }),
   maxTravelDistance: integer("max_travel_distance"),
   // Professional pricing (Toman).
   minProjectPrice: decimal("min_project_price", { precision: 15, scale: 2 }),
@@ -407,29 +403,6 @@ export const specialistProfiles = pgTable("specialist_profiles", {
   // Derived trust score (0-100), recomputed server-side on profile updates.
   trustScore: integer("trust_score").notNull().default(0),
   verificationLevel: verificationLevelEnum("verification_level").notNull().default("BASIC"),
-  verificationLevelUpdatedAt: timestamp("verification_level_updated_at", { withTimezone: true }),
-  profileCompletionScore: integer("profile_completion_score").notNull().default(0),
-  // Resumable onboarding progress (migration 0032, H-3). UX/PROGRESS ONLY —
-  // this is NEVER an authorization source: capabilities resolve from identity +
-  // service qualification + booking tier, so writing this column can grant
-  // nothing. `{}` means "never written", and the progress is then inferred from
-  // existing rows so legacy specialists are not sent back to step one.
-  // Normalized by @/core/specialist/onboardingState (declared structurally here
-  // to keep this file dependency-free).
-  onboardingState: jsonb("onboarding_state")
-    .$type<{
-      step?: "identity" | "services" | "documents" | "complete" | null;
-      completedSteps?: string[];
-      serviceSelectedAt?: string | null;
-      dismissedAt?: string | null;
-    }>()
-    .notNull()
-    .default({}),
-  accountAgeDays: integer("account_age_days").notNull().default(0),
-  lastVerificationAt: timestamp("last_verification_at", { withTimezone: true }),
-  trustLevel: trustLevelEnum("trust_level").notNull().default("NEW"),
-  trustScoreUpdatedAt: timestamp("trust_score_updated_at", { withTimezone: true }),
-  trustFactors: jsonb("trust_factors").$type<Record<string, any>>().default({}),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -442,6 +415,30 @@ export const specialistProfiles = pgTable("specialist_profiles", {
     index("idx_specialist_profiles_province_id").on(table.provinceId),
   ]
 );
+
+// Identity, contact, financial-policy, and operational state are separated
+// from the marketplace-readable specialist profile and protected by owner RLS.
+export const specialistPrivateProfiles = pgTable("specialist_private_profiles", {
+  specialistId: text("specialist_id").primaryKey().references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  nationalCode: varchar("national_code", { length: 10 }),
+  birthDate: timestamp("birth_date", { withTimezone: true }),
+  address: text("address"),
+  commissionRate: decimal("commission_rate", { precision: 5, scale: 2 }),
+  trustFactors: jsonb("trust_factors").$type<Record<string, unknown>>().default({}),
+  verificationLevelUpdatedAt: timestamp("verification_level_updated_at", { withTimezone: true }),
+  profileCompletionScore: integer("profile_completion_score").notNull().default(0),
+  onboardingState: jsonb("onboarding_state").$type<{
+    step?: "identity" | "services" | "documents" | "complete" | null;
+    completedSteps?: string[];
+    serviceSelectedAt?: string | null;
+    dismissedAt?: string | null;
+  }>().notNull().default({}),
+  accountAgeDays: integer("account_age_days").notNull().default(0),
+  lastVerificationAt: timestamp("last_verification_at", { withTimezone: true }),
+  trustLevel: trustLevelEnum("trust_level").notNull().default("NEW"),
+  trustScoreUpdatedAt: timestamp("trust_score_updated_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 // ─── PROVINCES ─────────────────────────────────────────────────────────────
 
