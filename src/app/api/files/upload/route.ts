@@ -20,6 +20,13 @@ import {
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+// Keep logical folders aligned with the canonical bucket mapping and database
+// RLS allowlist. Unknown client values fall back to the ordinary public folder.
+const UPLOAD_FOLDERS = new Set([
+  "general", "avatar", "avatars", "profile", "portfolio", "portfolios",
+  "request", "requests", "attachment", "attachments", "chat",
+  "verification", "documents", "document", "files",
+]);
 
 const MAX_MULTIPART_SIZE = MAX_FILE_SIZE + 128 * 1024;
 const MAX_ACTIVE_UPLOADS = 4;
@@ -74,7 +81,7 @@ export async function POST(req: NextRequest) {
     const file = formData.get("file");
     const field = formData.get("folder");
     const rawFolder = typeof field === "string" ? field.trim().toLowerCase() : "general";
-    const folder = /^[a-z0-9_-]{1,40}$/i.test(rawFolder) ? rawFolder : "general";
+    const folder = /^[a-z0-9_-]{1,40}$/i.test(rawFolder) && UPLOAD_FOLDERS.has(rawFolder) ? rawFolder : "general";
 
     if (!(file instanceof File) || formData.getAll("file").length !== 1 || formData.getAll("folder").length > 1 || (field !== null && typeof field !== "string")) {
       return NextResponse.json(

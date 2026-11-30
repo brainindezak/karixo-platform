@@ -8,6 +8,7 @@
 
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { specialistProfiles, specialistPrivateProfiles, specialistServices, verificationDocuments } from "@/db/schema";
 import {
   normalizeOnboardingState,
@@ -31,62 +32,64 @@ import type { Role } from "@/core/auth/rbac";
 export async function resolveSpecialistOnboardingComplete(
   userId: string
 ): Promise<boolean> {
-  const [profile] = await db
-    .select({ id: specialistProfiles.id, verificationStatus: specialistProfiles.verificationStatus })
-    .from(specialistProfiles)
-    .where(eq(specialistProfiles.userId, userId))
-    .limit(1);
-  if (!profile) return false;
-  const [privateState] = await db.select({ onboardingState: specialistPrivateProfiles.onboardingState })
-    .from(specialistPrivateProfiles).where(eq(specialistPrivateProfiles.specialistId, profile.id)).limit(1);
+  return runWithRlsUserIdentity({ kind: "user", subject: userId }, async () => {
+    const [profile] = await db
+      .select({ id: specialistProfiles.id, verificationStatus: specialistProfiles.verificationStatus })
+      .from(specialistProfiles)
+      .where(eq(specialistProfiles.userId, userId))
+      .limit(1);
+    if (!profile) return false;
+    const [privateState] = await db.select({ onboardingState: specialistPrivateProfiles.onboardingState })
+      .from(specialistPrivateProfiles).where(eq(specialistPrivateProfiles.specialistId, profile.id)).limit(1);
 
-  const stored = normalizeOnboardingState(privateState?.onboardingState);
-  if (stored.step === "complete") return true;
+    const stored = normalizeOnboardingState(privateState?.onboardingState);
+    if (stored.step === "complete") return true;
 
-  // Never written (or dismissed only) → infer real facts, not the stored step.
-  const [claimRow, docRow, approvedRow] = await Promise.all([
-    db
-      .select({ value: sql<number>`count(*)`.mapWith(Number) })
-      .from(specialistServices)
-      .where(
-        and(
-          eq(specialistServices.specialistId, profile.id),
-          eq(specialistServices.isActive, true)
-        )
-      )
-      .then((r) => r[0]),
-    db
-      .select({ value: sql<number>`count(*)`.mapWith(Number) })
-      .from(verificationDocuments)
-      .where(eq(verificationDocuments.specialistId, profile.id))
-      .then((r) => r[0]),
-    db
-      .select({ documentType: verificationDocuments.documentType })
-      .from(verificationDocuments)
-      .where(
-        and(
-          eq(verificationDocuments.specialistId, profile.id),
-          eq(verificationDocuments.status, "approved"),
-          inArray(
-            verificationDocuments.documentType,
-            IDENTITY_REQUIRED_DOCUMENT_TYPES as unknown as string[]
+    // Never written (or dismissed only) → infer real facts, not the stored step.
+    const [claimRow, docRow, approvedRow] = await Promise.all([
+      db
+        .select({ value: sql<number>`count(*)`.mapWith(Number) })
+        .from(specialistServices)
+        .where(
+          and(
+            eq(specialistServices.specialistId, profile.id),
+            eq(specialistServices.isActive, true)
           )
         )
+        .then((r) => r[0]),
+      db
+        .select({ value: sql<number>`count(*)`.mapWith(Number) })
+        .from(verificationDocuments)
+        .where(eq(verificationDocuments.specialistId, profile.id))
+        .then((r) => r[0]),
+      db
+        .select({ documentType: verificationDocuments.documentType })
+        .from(verificationDocuments)
+        .where(
+          and(
+            eq(verificationDocuments.specialistId, profile.id),
+            eq(verificationDocuments.status, "approved"),
+            inArray(
+              verificationDocuments.documentType,
+              IDENTITY_REQUIRED_DOCUMENT_TYPES as unknown as string[]
+            )
+          )
+        ),
+    ]);
+
+    const approvedTypes = new Set(approvedRow.map((r) => r.documentType));
+    const facts: OnboardingFacts = {
+      identityApproved: isIdentityApproved(profile.verificationStatus ?? null),
+      hasClaimedService: Number(claimRow?.value ?? 0) > 0,
+      hasSubmittedDocuments: Number(docRow?.value ?? 0) > 0,
+      identityDocumentsComplete: IDENTITY_REQUIRED_DOCUMENT_TYPES.every((t) =>
+        approvedTypes.has(t)
       ),
-  ]);
+    };
 
-  const approvedTypes = new Set(approvedRow.map((r) => r.documentType));
-  const facts: OnboardingFacts = {
-    identityApproved: isIdentityApproved(profile.verificationStatus ?? null),
-    hasClaimedService: Number(claimRow?.value ?? 0) > 0,
-    hasSubmittedDocuments: Number(docRow?.value ?? 0) > 0,
-    identityDocumentsComplete: IDENTITY_REQUIRED_DOCUMENT_TYPES.every((t) =>
-      approvedTypes.has(t)
-    ),
-  };
-
-  const { state } = resolveOnboardingState(stored, facts);
-  return state.step === "complete";
+    const { state } = resolveOnboardingState(stored, facts);
+    return state.step === "complete";
+  });
 }
 
 export interface AuthDestinationContext {

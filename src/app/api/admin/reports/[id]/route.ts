@@ -5,6 +5,7 @@ import { reports, users } from "@/db/schema";
 import { requireStaffAccess } from "../../../_lib/authorization";
 import { isUuid } from "@/core/validation/identifiers";
 import { logAdminAction, clientIp } from "../../../_lib/audit";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 
 // ─── KARIXO ADMIN REPORT DETAIL ────────────────────────────────────────────
 // GET  /api/admin/reports/[id] — full report detail
@@ -19,6 +20,7 @@ export async function GET(
   const { id } = await params;
   const staff = await requireStaffAccess(req, "reports.manage");
   if (!staff.ok) return staff.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, async () => {
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "گزارش یافت نشد" }, { status: 404 });
   }
@@ -104,6 +106,7 @@ export async function GET(
       createdAt: row.report.createdAt.toISOString(),
     },
   });
+  });
 }
 
 // ─── Take action on a report ────────────────────────────────────────────────
@@ -115,6 +118,7 @@ export async function POST(
   const { id } = await params;
   const staff = await requireStaffAccess(req, "reports.manage");
   if (!staff.ok) return staff.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, async () => {
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "گزارش یافت نشد" }, { status: 404 });
   }
@@ -206,5 +210,5 @@ export async function POST(
       { error: "ACTION_ERROR", message: "خطا در پردازش عملیات" },
       { status: 500 }
     );
-  }
+  }  });
 }

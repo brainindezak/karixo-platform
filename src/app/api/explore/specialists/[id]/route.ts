@@ -6,7 +6,6 @@ import {
   users,
   reviews,
   specialistPortfolio,
-  verificationDocuments,
   serviceBookingConfigs,
   specialistServices,
   services,
@@ -102,12 +101,11 @@ export async function GET(
     .where(eq(serviceBookingConfigs.specialistId, id));
   const delivery = publicCapabilitySummary(capabilityRows);
 
-  const [certCount] = await db
-    .select({ value: sql<number>`count(*)` })
-    .from(verificationDocuments)
-    .where(
-      sql`${verificationDocuments.specialistId} = ${id} and ${verificationDocuments.status} = 'approved' and ${verificationDocuments.documentType} in ('certificate', 'license')`
-    );
+  // Public surfaces receive only an aggregate trust signal. The database
+  // function intentionally does not return document IDs, private URLs or
+  // metadata, so the public query does not need row access to this table.
+  const certCountResult = await db.execute(sql`SELECT public.karixo_profile_public_certificate_count(${id}) AS value`);
+  const certCount = Number((certCountResult as unknown as { rows: Array<{ value: number | string }> }).rows[0]?.value ?? 0);
 
   const stats = await getRealReviewStats(id);
   const rating = stats.count > 0 ? stats.average : null;
@@ -201,7 +199,7 @@ export async function GET(
       startingPrice: row.minProjectPrice == null ? null : Number(row.minProjectPrice),
       hourlyRate: row.hourlyRate == null ? null : Number(row.hourlyRate),
       workHours: row.workHours,
-      certificationsCount: Number(certCount?.value ?? 0),
+      certificationsCount: certCount,
       portfolio: portfolioRows.map((p) => ({
         id: p.id,
         title: p.title,

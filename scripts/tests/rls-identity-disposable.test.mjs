@@ -42,6 +42,15 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
   try {
     const { rows: [local] } = await admin.query("SELECT inet_server_addr() IS NULL AS socket_only, current_setting('listen_addresses') = '' AS no_tcp");
     assert.deepEqual(local, { socket_only: true, no_tcp: true });
+    const runflareRoleContract=await admin.query(`SELECT r.rolinherit,
+      pg_has_role(r.oid,'karixo_backend_api','MEMBER') AS backend_member,
+      pg_has_role(r.oid,'karixo_worker','MEMBER') AS worker_member,
+      pg_has_role(r.oid,'karixo_migrator','MEMBER') AS migrator_member
+      FROM pg_roles r WHERE r.rolname='karixo_runtime'`);
+    assert.deepEqual(runflareRoleContract.rows[0],{rolinherit:false,backend_member:false,worker_member:false,migrator_member:false},
+      'Runflare runtime has NOINHERIT and no capability/worker/owner role membership');
+    await assert.rejects(runtime.query('SET ROLE karixo_backend_api'),error=>error.code==='42501',
+      'Runflare runtime cannot SET ROLE to the backend capability group');
     await admin.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
       ON CONFLICT(singleton) DO UPDATE SET secret=excluded.secret, updated_at=now()`, [secret]);
     const { rows: [acl] } = await admin.query(`SELECT
@@ -134,6 +143,60 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const staffCipher = `ciphertext-${crypto.randomUUID()}`;
     await admin.query(`INSERT INTO public.users(id,phone,username,role,is_active) VALUES
       ($1,'09990000011',NULL,'client',true),($2,'09990000012',NULL,'client',true),($3,'09990000013','staff-auth-fixture','admin',true)`, authFixtures);
+    const savedCardA=crypto.randomUUID(), savedCardB=crypto.randomUUID();
+    await admin.query(`INSERT INTO public.payment_methods(id,user_id,bank_name,card_holder_name,masked_pan,pan_hash,verification_status,is_default)
+      VALUES ($1,$2,'Bank A','Owner A','****0001','fixture-pan-hash-a','approved',true),
+        ($3,$4,'Bank B','Owner B','****0002','fixture-pan-hash-b','approved',true)`,[savedCardA,authA,savedCardB,authB]);
+    const uploadIntentA=crypto.randomUUID(), uploadIntentB=crypto.randomUUID();
+    await admin.query(`INSERT INTO public.direct_upload_intents(id,owner_user_id,folder,object_key,content_type,byte_size,sha256,expires_at)
+      VALUES ($1,$2,'avatars',$3,'image/png',100,repeat('a',64),clock_timestamp()+interval '3 minutes'),
+        ($4,$5,'avatars',$6,'image/png',100,repeat('b',64),clock_timestamp()+interval '3 minutes')`,
+      [uploadIntentA,authA,`avatars/fixture/${uploadIntentA}.png`,uploadIntentB,authB,`avatars/fixture/${uploadIntentB}.png`]);
+    const reportA=crypto.randomUUID(), reportB=crypto.randomUUID();
+    await admin.query(`INSERT INTO public.reports(id,reporter_id,entity_type,entity_id,reported_user_id,category,description,status)
+      VALUES ($1,$2,'user',$3,$3,'fraud','Private report A','pending'),($4,$5,'offer',$6,$2,'other','Private report B','pending')`,
+      [reportA,authA,authB,reportB,authB,'fixture-offer-report']);
+    const docOwnerA = `document_owner_a_${crypto.randomUUID()}`;
+    const docOwnerB = `document_owner_b_${crypto.randomUUID()}`;
+    const docUnrelatedSpecialist = `document_unrelated_specialist_${crypto.randomUUID()}`;
+    const docModerator = `document_moderator_${crypto.randomUUID()}`;
+    const docSupport = `document_support_${crypto.randomUUID()}`;
+    const docFinance = `document_finance_${crypto.randomUUID()}`;
+    await admin.query(`INSERT INTO public.users(id,phone,username,role,is_active) VALUES
+      ($1,'09990000021',NULL,'specialist',true),($2,'09990000022',NULL,'specialist',true),
+      ($3,'09990000025',NULL,'specialist',true),($4,'09990000023','document-moderator','moderator',true),
+      ($5,'09990000024','document-support','support_agent',true),($6,'09990000026','document-finance','financial_manager',true)`,
+      [docOwnerA,docOwnerB,docUnrelatedSpecialist,docModerator,docSupport,docFinance]);
+    await admin.query(`INSERT INTO public.specialist_profiles(id,user_id) VALUES
+      ($1,$2),($3,$4),($5,$6)`,[`doc-profile-${docOwnerA}`,docOwnerA,`doc-profile-${docOwnerB}`,docOwnerB,
+      `doc-profile-${docUnrelatedSpecialist}`,docUnrelatedSpecialist]);
+    const bankCardA=crypto.randomUUID(), bankCardB=crypto.randomUUID();
+    await admin.query(`INSERT INTO public.specialist_bank_cards(id,specialist_id,bank_name,card_holder_name,masked_pan,pan_hash,iban,verification_status,is_default)
+      VALUES ($1,$2,'Bank A','Specialist A','****1201','fixture-bank-hash-a','IR000000000000000000000000','approved',true),
+        ($3,$4,'Bank B','Specialist B','****1202','fixture-bank-hash-b','IR111111111111111111111111','approved',true)`,
+      [bankCardA,`doc-profile-${docOwnerA}`,bankCardB,`doc-profile-${docOwnerB}`]);
+    await admin.query("INSERT INTO public.client_profiles(id,user_id) VALUES ($1,$2)",[`file-client-${docOwnerB}`,docOwnerB]);
+    await admin.query("INSERT INTO public.categories(id,name,slug) VALUES ($1,'Stored file fixture',$2)",[`file-category-${docOwnerB}`,`file-category-${docOwnerB}`]);
+    const docA = crypto.randomUUID(), docB = crypto.randomUUID();
+    const favoriteA = crypto.randomUUID(), favoriteB = crypto.randomUUID();
+    await admin.query(`INSERT INTO public.favorites(id,user_id,specialist_id) VALUES
+      ($1,$2,$3),($4,$5,$6)`,[favoriteA,docOwnerA,`doc-profile-${docOwnerB}`,favoriteB,docOwnerB,`doc-profile-${docOwnerA}`]);
+    const fileA = crypto.randomUUID(), fileB = crypto.randomUUID(), fileUnlinked = crypto.randomUUID(), publicFileA = crypto.randomUUID(), publicRequestFile = crypto.randomUUID(), privateRequestFile = crypto.randomUUID();
+    await admin.query(`INSERT INTO public.stored_files(id,owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES ($1,$2,'documents','documents/private-a.pdf','documents','application/pdf',123,'private'),
+        ($3,$4,'documents','documents/private-b.pdf','documents','application/pdf',124,'private'),
+        ($5,$4,'documents','documents/unlinked.pdf','documents','application/pdf',126,'private'),
+        ($6,$2,'avatars','avatars/public-a.png','avatars','image/png',125,'public'),
+        ($7,$2,'attachments','requests/public-a.pdf','requests','application/pdf',127,'public'),
+        ($8,$2,'attachments','requests/private-a.pdf','requests','application/pdf',128,'private')`,
+      [fileA,docOwnerA,fileB,docOwnerB,fileUnlinked,publicFileA,publicRequestFile,privateRequestFile]);
+    await admin.query(`INSERT INTO public.requests(id,client_id,user_id,category_id,title,description,status,selected_specialist_id,attachments)
+      VALUES ($1,$2,$3,$4,'File visibility fixture','Request attachment visibility','specialist_selected',$5,jsonb_build_array($6::text))`,
+      [`file-request-${docOwnerB}`,`file-client-${docOwnerB}`,docOwnerB,`file-category-${docOwnerB}`,
+        `doc-profile-${docOwnerA}`,`/api/files/${privateRequestFile}`]);
+    await admin.query(`INSERT INTO public.verification_documents(id,specialist_id,document_type,file_url,status)
+      VALUES ($1,$2,'national_card',$3,'pending'),($4,$5,'license',$6,'approved')`,
+      [docA,`doc-profile-${docOwnerA}`,`/api/files/${fileA}`,docB,`doc-profile-${docOwnerB}`,`/api/files/${fileB}`]);
     await admin.query(`INSERT INTO public.client_profiles(id,user_id,national_code,birth_date,postal_code,total_spent,address) VALUES
       ($1,$2,'0000000001','1990-01-01','1234567890','999999','Owner A private address'),
       ($3,$4,'0000000002','1991-01-01','0987654321','888888','Owner B private address')`, [`profile-${authA}`,authA,`profile-${authB}`,authB]);
@@ -173,6 +236,245 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     assert.deepEqual(ownClientProfile.rows,[{id:`profile-${authA}`,address:'Owner A private address'}],'owner sees only its own safe profile fields');
     const otherClientProfile=await withRlsUserTransaction(database,{kind:'user',subject:authB},tx=>tx.execute(sql`SELECT id,address FROM public.client_profiles ORDER BY id`));
     assert.deepEqual(otherClientProfile.rows,[{id:`profile-${authB}`,address:'Owner B private address'}],'cross-user row reads are filtered by transaction-bound identity');
+
+    const {rows:[documentAcl]}=await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.verification_documents','SELECT') AS runtime_select,
+      has_table_privilege('karixo_runtime','public.verification_documents','DELETE') AS runtime_delete,
+      has_column_privilege('karixo_runtime','public.verification_documents','file_url','SELECT') AS runtime_file_url,
+      has_column_privilege('karixo_runtime','public.verification_documents','reviewed_by','UPDATE') AS runtime_review,
+      EXISTS(SELECT 1 FROM pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+        WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_exec,
+      has_function_privilege('authenticated','public.karixo_profile_public_certificate_count(text)','EXECUTE') AS authenticated_exec,
+      has_function_privilege('karixo_runtime','public.karixo_profile_public_certificate_count(text)','EXECUTE') AS runtime_exec
+      FROM pg_catalog.pg_proc p WHERE p.oid='public.karixo_profile_public_certificate_count(text)'::regprocedure`);
+    assert.deepEqual(documentAcl,{runtime_select:true,runtime_delete:false,runtime_file_url:true,runtime_review:true,public_exec:false,authenticated_exec:false,runtime_exec:true},
+      'document reads and review writes are gated by row policy while table deletes and anonymous raw function execution are denied');
+    assert.equal((await runtime.query('SELECT id FROM public.verification_documents')).rowCount,0,
+      'missing transaction identity cannot read private verification documents');
+    const {rows:[storedFileAcl]}=await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.stored_files','SELECT') AS can_select,
+      has_column_privilege('karixo_runtime','public.stored_files','owner_user_id','INSERT') AS can_insert,
+      has_table_privilege('karixo_runtime','public.stored_files','UPDATE') AS can_update,
+      has_table_privilege('karixo_runtime','public.stored_files','DELETE') AS can_delete,
+      has_function_privilege('authenticated','public.karixo_rls_stored_file_visible(uuid,text,text,text,text,text)','EXECUTE') AS browser_can_check`);
+    assert.deepEqual(storedFileAcl,{can_select:true,can_insert:true,can_update:false,can_delete:false,browser_can_check:false},
+      'object catalog allows only scoped read/creation and its policy helper is not exposed to browser roles');
+    const {rows:[favoriteAcl]}=await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.favorites','SELECT') AS can_select,
+      has_column_privilege('karixo_runtime','public.favorites','user_id','INSERT') AS can_insert,
+      has_table_privilege('karixo_runtime','public.favorites','UPDATE') AS can_update,
+      has_table_privilege('karixo_runtime','public.favorites','DELETE') AS can_delete`);
+    assert.deepEqual(favoriteAcl,{can_select:true,can_insert:true,can_update:false,can_delete:true},
+      'favorites allow owner-scoped create/remove only; updates and browser SQL are denied');
+    assert.equal((await runtime.query('SELECT id FROM public.favorites')).rowCount,0,
+      'missing identity cannot enumerate users’ favorites');
+    const ownerFavorites=await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`SELECT id,user_id,specialist_id FROM public.favorites ORDER BY id`));
+    assert.deepEqual(ownerFavorites.rows,[{id:favoriteA,user_id:docOwnerA,specialist_id:`doc-profile-${docOwnerB}`}],
+      'favorite owner can read only their own saved specialist');
+    const otherFavorites=await withRlsUserTransaction(database,{kind:'user',subject:docOwnerB},tx=>tx.execute(sql`SELECT id FROM public.favorites WHERE id=${favoriteA}`));
+    assert.equal(otherFavorites.rowCount,0,'cross-user favorite lookup is filtered by PostgreSQL');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`
+      INSERT INTO public.favorites(user_id,specialist_id) VALUES (${docOwnerB},${`doc-profile-${docOwnerA}`})`)),
+      error=>(error.cause?.code??error.code)==='42501','favorite owner cannot forge another user’s saved state');
+    const ownFavorite=await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`
+      INSERT INTO public.favorites(user_id,specialist_id) VALUES (${docOwnerA},${`doc-profile-${docUnrelatedSpecialist}`}) RETURNING id`));
+    assert.equal(ownFavorite.rowCount,1,'owner-scoped favorite creation is preserved');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`DELETE FROM public.favorites WHERE id=${favoriteA}`))).rowCount,1,
+      'owner can remove their saved specialist');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:docOwnerB},tx=>tx.execute(sql`DELETE FROM public.favorites WHERE id=${favoriteA}`))).rowCount,0,
+      'foreign favorite delete affects no rows');
+    const {rows:[paymentMethodAcl]}=await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.payment_methods','SELECT') AS can_select,
+      has_column_privilege('karixo_runtime','public.payment_methods','user_id','INSERT') AS can_insert,
+      has_column_privilege('karixo_runtime','public.payment_methods','is_default','UPDATE') AS can_set_default,
+      has_column_privilege('karixo_runtime','public.payment_methods','bank_name','UPDATE') AS can_edit_card,
+      has_table_privilege('karixo_runtime','public.payment_methods','DELETE') AS can_delete`);
+    assert.deepEqual(paymentMethodAcl,{can_select:true,can_insert:true,can_set_default:true,can_edit_card:false,can_delete:true},
+      'saved-card owner can create/read/remove and change only default state');
+    assert.equal((await runtime.query('SELECT id FROM public.payment_methods')).rowCount,0,
+      'missing identity cannot enumerate saved payment cards');
+    const ownCards=await withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`SELECT id,user_id,pan_hash FROM public.payment_methods ORDER BY id`));
+    assert.deepEqual(ownCards.rows,[{id:savedCardA,user_id:authA,pan_hash:'fixture-pan-hash-a'}],
+      'card owner reads their own saved payment method only');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:authB},tx=>tx.execute(sql`SELECT id FROM public.payment_methods WHERE id=${savedCardA}`))).rowCount,0,
+      'another user cannot read the saved payment method or its PAN hash');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:authB},tx=>tx.execute(sql`UPDATE public.payment_methods SET is_default=true WHERE id=${savedCardA}`))).rowCount,0,
+      'foreign default switch affects no payment method');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`
+      INSERT INTO public.payment_methods(user_id,bank_name,card_holder_name,masked_pan,pan_hash)
+      VALUES (${authB},'Forged bank','Forged owner','****9999','fixture-forged-hash')`)),
+      error=>(error.cause?.code??error.code)==='42501','card owner cannot insert saved payment data for another account');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`UPDATE public.payment_methods SET bank_name='Forged' WHERE id=${savedCardA}`)),
+      error=>(error.cause?.code??error.code)==='42501','saved card metadata cannot be altered through a direct update');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`UPDATE public.payment_methods SET is_default=false WHERE id=${savedCardA}`))).rowCount,1,
+      'owner may change only the is-default state');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`DELETE FROM public.payment_methods WHERE id=${savedCardA}`))).rowCount,1,
+      'owner may remove their saved card');
+    const {rows:[reportAcl]}=await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.reports','SELECT') AS can_select,
+      has_column_privilege('karixo_runtime','public.reports','reporter_id','INSERT') AS can_insert,
+      has_column_privilege('karixo_runtime','public.reports','status','UPDATE') AS can_review,
+      has_column_privilege('karixo_runtime','public.reports','created_at','INSERT') AS can_forge_timestamp,
+      has_table_privilege('karixo_runtime','public.reports','DELETE') AS can_delete`);
+    assert.deepEqual(reportAcl,{can_select:true,can_insert:true,can_review:true,can_forge_timestamp:false,can_delete:false},
+      'report rows allow owner submission and permission-gated staff review only');
+    assert.equal((await runtime.query('SELECT id FROM public.reports')).rowCount,0,
+      'missing identity cannot enumerate private abuse reports');
+    const ownReports=await withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`SELECT id,reporter_id,description FROM public.reports`));
+    assert.deepEqual(ownReports.rows,[{id:reportA,reporter_id:authA,description:'Private report A'}],
+      'reporter can read only their own abuse report');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:authB},tx=>tx.execute(sql`SELECT id FROM public.reports WHERE id=${reportA}`))).rowCount,0,
+      'reported user cannot see the reporter or report evidence');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:docSupport},tx=>tx.execute(sql`SELECT id FROM public.reports`))).rowCount,0,
+      'support without reports.manage cannot review reports');
+    const moderatorReports=await withRlsUserTransaction(database,{kind:'user',subject:docModerator},tx=>tx.execute(sql`SELECT id FROM public.reports ORDER BY id`));
+    assert.deepEqual(moderatorReports.rows.map(row=>row.id).sort(),[reportA,reportB].sort(),
+      'moderator permission grants the report-review lane');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`
+      INSERT INTO public.reports(reporter_id,entity_type,entity_id,reported_user_id,category,description,status)
+      VALUES (${authB},'user',${authA},${authA},'fraud','forged report','pending')`)),
+      error=>(error.cause?.code??error.code)==='42501','reporter cannot forge another user’s report ownership');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`
+      INSERT INTO public.reports(reporter_id,entity_type,entity_id,reported_user_id,category,description,status)
+      VALUES (${authA},'user',${authA},${authA},'fraud','self-target report','pending')`)),
+      error=>(error.cause?.code??error.code)==='42501','reporter cannot report themself');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`UPDATE public.reports SET status='resolved' WHERE id=${reportA}`))).rowCount,0,
+      'reporter cannot modify a report outcome');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:docModerator},tx=>tx.execute(sql`UPDATE public.reports SET status='resolved',reviewed_by=${docModerator},review_note='Reviewed',reviewed_at=clock_timestamp() WHERE id=${reportA}`))).rowCount,1,
+      'authorized moderator can update only report-review columns');
+    const {rows:[directIntentAcl]}=await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.direct_upload_intents','SELECT') AS can_select,
+      has_column_privilege('karixo_runtime','public.direct_upload_intents','owner_user_id','INSERT') AS can_insert,
+      has_column_privilege('karixo_runtime','public.direct_upload_intents','status','UPDATE') AS can_update_status,
+      has_column_privilege('karixo_runtime','public.direct_upload_intents','owner_user_id','UPDATE') AS can_reassign_owner,
+      has_table_privilege('karixo_runtime','public.direct_upload_intents','DELETE') AS can_delete`);
+    assert.deepEqual(directIntentAcl,{can_select:true,can_insert:true,can_update_status:true,can_reassign_owner:false,can_delete:false},
+      'direct upload intents allow scoped create/read/lifecycle updates only');
+    assert.equal((await runtime.query('SELECT id FROM public.direct_upload_intents')).rowCount,0,
+      'missing identity cannot enumerate staged object keys or hashes');
+    const ownerIntents=await withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`SELECT id,owner_user_id FROM public.direct_upload_intents`));
+    assert.deepEqual(ownerIntents.rows,[{id:uploadIntentA,owner_user_id:authA}],
+      'intent owner can see only their staged upload');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:authB},tx=>tx.execute(sql`SELECT id FROM public.direct_upload_intents WHERE id=${uploadIntentA}`))).rowCount,0,
+      'cross-user staged-upload lookup is filtered');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:authB},tx=>tx.execute(sql`UPDATE public.direct_upload_intents SET status='published' WHERE id=${uploadIntentA}`))).rowCount,0,
+      'foreign upload intent cannot be finalized');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`
+      INSERT INTO public.direct_upload_intents(owner_user_id,folder,object_key,content_type,byte_size,sha256,expires_at)
+      VALUES (${authB},'avatars',${`avatars/forged/${crypto.randomUUID()}.png`},'image/png',100,repeat('c',64),clock_timestamp()+interval '3 minutes')`)),
+      error=>(error.cause?.code??error.code)==='42501','caller cannot create an upload intent for another account');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`UPDATE public.direct_upload_intents SET status='processing' WHERE id=${uploadIntentA}`))).rowCount,1,
+      'owner can advance their direct upload lifecycle');
+    const anonymousFileRows=await runtime.query('SELECT id FROM public.stored_files ORDER BY id');
+    assert.deepEqual(anonymousFileRows.rows,[{id:publicRequestFile},{id:publicFileA}].sort((a,b)=>a.id.localeCompare(b.id)),
+      'an unscoped runtime query sees only explicitly public media, not any private object key');
+    const ownerFileRows=await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`SELECT id,object_key FROM public.stored_files ORDER BY id`));
+    assert.deepEqual(ownerFileRows.rows.sort((a,b)=>a.id.localeCompare(b.id)),[{id:fileA,object_key:'documents/private-a.pdf'},{id:publicFileA,object_key:'avatars/public-a.png'},{id:publicRequestFile,object_key:'requests/public-a.pdf'},{id:privateRequestFile,object_key:'requests/private-a.pdf'}].sort((a,b)=>a.id.localeCompare(b.id)),
+      'file owner sees their private document and public media, but not another specialist’s object key');
+    const supportFileRows=await withRlsUserTransaction(database,{kind:'user',subject:docSupport},tx=>tx.execute(sql`SELECT id FROM public.stored_files WHERE visibility='private'`));
+    assert.equal(supportFileRows.rowCount,0,'support without verification permission cannot enumerate private files');
+    const {rows:[bankCardAcl]}=await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.specialist_bank_cards','SELECT') AS can_select,
+      has_column_privilege('karixo_runtime','public.specialist_bank_cards','specialist_id','INSERT') AS can_insert,
+      has_column_privilege('karixo_runtime','public.specialist_bank_cards','is_default','UPDATE') AS can_set_default,
+      has_column_privilege('karixo_runtime','public.specialist_bank_cards','iban','UPDATE') AS can_change_iban,
+      has_table_privilege('karixo_runtime','public.specialist_bank_cards','DELETE') AS can_delete`);
+    assert.deepEqual(bankCardAcl,{can_select:true,can_insert:true,can_set_default:true,can_change_iban:false,can_delete:true},
+      'bank-card rows are readable only by owner or finance staff; owner writes cannot alter destination metadata');
+    assert.equal((await runtime.query('SELECT id FROM public.specialist_bank_cards')).rowCount,0,
+      'missing identity cannot enumerate bank destinations');
+    const ownerBankCards=await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`SELECT id,iban FROM public.specialist_bank_cards ORDER BY id`));
+    assert.deepEqual(ownerBankCards.rows,[{id:bankCardA,iban:'IR000000000000000000000000'}],
+      'specialist can read their own payout destination only');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:docOwnerB},tx=>tx.execute(sql`SELECT id FROM public.specialist_bank_cards WHERE id=${bankCardA}`))).rowCount,0,
+      'cross-specialist bank destination read is filtered');
+    const financeBankCards=await withRlsUserTransaction(database,{kind:'user',subject:docFinance},tx=>tx.execute(sql`SELECT id FROM public.specialist_bank_cards ORDER BY id`));
+    assert.deepEqual(financeBankCards.rows.map(row=>row.id).sort(),[bankCardA,bankCardB].sort(),
+      'finance staff retains the cross-user payout review lane');
+    const moderationBankCards=await withRlsUserTransaction(database,{kind:'user',subject:docModerator},tx=>tx.execute(sql`SELECT id FROM public.specialist_bank_cards`));
+    assert.equal(moderationBankCards.rowCount,0,'document reviewer permissions do not grant access to payout destinations');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`
+      INSERT INTO public.specialist_bank_cards(specialist_id,bank_name,card_holder_name,masked_pan,pan_hash,iban,verification_status)
+      VALUES (${`doc-profile-${docOwnerB}`},'Forged','Other','****9999','forged-bank-hash','IR222222222222222222222222','approved')`)),
+      error=>(error.cause?.code??error.code)==='42501','specialist cannot insert a payout destination for a different owner');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`UPDATE public.specialist_bank_cards SET iban='IR333333333333333333333333' WHERE id=${bankCardA}`)),
+      error=>(error.cause?.code??error.code)==='42501','specialist cannot rewrite payout destination data with direct SQL');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`UPDATE public.specialist_bank_cards SET is_default=false WHERE id=${bankCardA}`))).rowCount,1,
+      'owner may change their own default-card flag');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:docOwnerB},tx=>tx.execute(sql`DELETE FROM public.specialist_bank_cards WHERE id=${bankCardA}`))).rowCount,0,
+      'foreign owner cannot delete a bank destination');
+    const unrelatedRequestRows=await withRlsUserTransaction(database,{kind:'user',subject:docUnrelatedSpecialist},tx=>tx.execute(sql`SELECT id FROM public.stored_files WHERE id=${privateRequestFile}`));
+    assert.equal(unrelatedRequestRows.rowCount,0,'an unrelated specialist cannot enumerate another client’s private request attachment');
+    const reviewerFileRows=await withRlsUserTransaction(database,{kind:'user',subject:docModerator},tx=>tx.execute(sql`SELECT id FROM public.stored_files ORDER BY id`));
+    assert.deepEqual(reviewerFileRows.rows.map(row=>row.id).sort(),[fileA,fileB,publicFileA,publicRequestFile].sort(),
+      'document reviewer sees only submitted evidence files and public media, not unrelated private uploads');
+    const backendRoleExists=await admin.query("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='karixo_backend_api'");
+    if (backendRoleExists.rowCount) {
+      await admin.query('BEGIN');
+      try {
+        await admin.query('SET LOCAL ROLE karixo_backend_api');
+        const xid=(await admin.query('SELECT txid_current()::text AS xid')).rows[0].xid;
+        const proof=signRlsUserIdentity({kind:'user',subject:docOwnerA},xid);
+        await admin.query('SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)',
+          [proof.subject,proof.issuedAt,proof.nonce,proof.transactionId,proof.signature]);
+        const backendRows=await admin.query('SELECT id FROM public.stored_files ORDER BY id');
+        assert.deepEqual(backendRows.rows.map(row=>row.id).sort(),[fileA,publicFileA,publicRequestFile,privateRequestFile].sort(),
+          'independent backend role path accepts verified transaction identity and enforces file row policy');
+        await admin.query('COMMIT');
+      } catch (error) { await admin.query('ROLLBACK'); throw error; }
+    }
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`
+      INSERT INTO public.stored_files(owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES (${docOwnerB},'documents','documents/forged.pdf','documents','application/pdf',100,'private')`)),
+      error=>(error.cause?.code??error.code)==='42501','file owner cannot insert another user’s file metadata');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`
+      INSERT INTO public.stored_files(owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES (${docOwnerA},'documents','documents/public.pdf','documents','application/pdf',100,'public')`)),
+      error=>(error.cause?.code??error.code)==='42501','private document upload cannot be published through direct SQL');
+    const validPublicUpload=await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`
+      INSERT INTO public.stored_files(owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES (${docOwnerA},'attachments',${`general/${crypto.randomUUID()}.png`},'general','image/png',100,'public') RETURNING id`));
+    assert.equal(validPublicUpload.rowCount,1,'ordinary supported public image upload remains compatible with the owner-bound insert policy');
+    const validPrivateRequestUpload=await withRlsUserTransaction(database,{kind:'user',subject:docOwnerB},tx=>tx.execute(sql`
+      INSERT INTO public.stored_files(owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES (${docOwnerB},'attachments',${`requests/${crypto.randomUUID()}.pdf`},'requests','application/pdf',100,'private') RETURNING id`));
+    assert.equal(validPrivateRequestUpload.rowCount,1,'private request attachment registration remains compatible with the owner-bound insert policy');
+    await runtime.query('BEGIN');
+    await runtime.query("SELECT set_config('karixo.rls_identity',$1,true)",[`forged|${Math.floor(Date.now()/1000)}|${crypto.randomUUID()}|1|${'0'.repeat(64)}`]);
+    assert.equal((await runtime.query('SELECT id FROM public.verification_documents')).rowCount,0,
+      'a forged identity GUC does not grant access to verification documents');
+    await runtime.query('ROLLBACK');
+    const ownerDocs=await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`SELECT id,file_url FROM public.verification_documents ORDER BY id`));
+    assert.deepEqual(ownerDocs.rows,[{id:docA,file_url:`/api/files/${fileA}`}],
+      'specialist sees only their own verification file URL');
+    const foreignDoc=await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`SELECT id FROM public.verification_documents WHERE id=${docB}`));
+    assert.equal(foreignDoc.rowCount,0,'cross-specialist document lookup is filtered at PostgreSQL');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`
+      INSERT INTO public.verification_documents(specialist_id,document_type,file_url,status)
+      VALUES (${`doc-profile-${docOwnerB}`},'national_card','/forged','pending')`)),
+      error=>(error.cause?.code??error.code)==='42501','specialist cannot attach a document to another profile');
+    const ownerReviewWrite=await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`
+      UPDATE public.verification_documents SET reviewed_by=${docOwnerA} WHERE id=${docA}`));
+    assert.equal(ownerReviewWrite.rowCount,0,'specialist cannot write reviewer fields');
+    const noReviewPermission=await withRlsUserTransaction(database,{kind:'user',subject:docSupport},tx=>tx.execute(sql`SELECT id FROM public.verification_documents`));
+    assert.equal(noReviewPermission.rowCount,0,'support role without verification permission cannot inspect evidence');
+    const moderatorDocs=await withRlsUserTransaction(database,{kind:'user',subject:docModerator},tx=>tx.execute(sql`SELECT id FROM public.verification_documents ORDER BY id`));
+    assert.deepEqual(moderatorDocs.rows.map(row=>row.id).sort(),[docA,docB].sort(),
+      'moderator built-in admin.specialists.verify permission can review evidence');
+    const moderatorUpdate=await withRlsUserTransaction(database,{kind:'user',subject:docModerator},tx=>tx.execute(sql`
+      UPDATE public.verification_documents SET review_note='reviewed',reviewed_by=${docModerator},reviewed_at=clock_timestamp()
+      WHERE id=${docB}`));
+    assert.equal(moderatorUpdate.rowCount,1,'authorized reviewer can write only granted review columns');
+    const publicCertCount=await runtime.query('SELECT public.karixo_profile_public_certificate_count($1) AS value',
+      [`doc-profile-${docOwnerB}`]);
+    assert.equal(Number(publicCertCount.rows[0].value),1,'public trust signal returns an aggregate only, without a file reference');
+    process.env.DATABASE_URL = runtimeUrl;
+    process.env.DATABASE_SSL = 'false';
+    const { resolveSpecialistOnboardingComplete } = await import('../../src/app/api/_lib/auth-redirect.ts');
+    assert.equal(await resolveSpecialistOnboardingComplete(docOwnerA),false,
+      'login redirect reads the just-authenticated specialist’s verification data under the verified identity scope');
+    assert.equal(await resolveSpecialistOnboardingComplete(docOwnerB),false,
+      'login redirect on a second pooled identity cannot reuse the first specialist’s document visibility');
 
     await withRlsUserTransaction(database,{kind:'user',subject:authA},async tx=>{
       const changed=await tx.execute(sql`UPDATE public.client_profiles SET address='Updated owner A' WHERE user_id=${authB}`);
@@ -267,7 +569,7 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     assert.deepEqual(specialistPrivateAfter,{profile_completion_score:51,national_code:'0000000001',address:'Specialist A private address'},
       'restricted updates preserve identity and contact data while persisting the authorized score');
     const staffClientProfiles=await withRlsUserTransaction(database,{kind:'user',subject:authStaff},tx=>tx.execute(sql`SELECT id FROM public.client_profiles ORDER BY id`));
-    assert.equal(staffClientProfiles.rowCount,2,'active staff can read profile rows only under an authenticated staff identity scope');
+    assert.equal(staffClientProfiles.rowCount,3,'active staff can read profile rows only under an authenticated staff identity scope');
     const {rows:[staleFnAcl]}=await admin.query(`SELECT has_function_privilege('karixo_runtime','public.karixo_auth_totp_snapshot(text)','EXECUTE') AS runtime_totp_snapshot,
       has_function_privilege('karixo_backend_api','public.karixo_auth_totp_snapshot(text)','EXECUTE') AS backend_totp_snapshot,
       has_function_privilege('karixo_runtime','public.karixo_auth_claim_recovery_code(text,text)','EXECUTE') AS runtime_old_recovery,
@@ -442,6 +744,7 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       'a rotated bearer token cannot be replayed for revocation of a live session');
     const createdByOwner=await admin.query('SELECT count(*)::int AS n FROM public.sessions WHERE user_id=$1',[authA]);
     assert.equal(createdByOwner.rows[0].n,2,'the authenticated source and single winning successor are retained');
+    await admin.query('DELETE FROM public.direct_upload_intents WHERE owner_user_id=ANY($1::text[])',[authFixtures]);
     await admin.query('DELETE FROM public.users WHERE id=ANY($1::text[])',[authFixtures]);
 
     // Rehearse the separate enrolled-Web capability group contract. The group

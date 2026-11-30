@@ -28,6 +28,7 @@ const checks: Array<[string, boolean]> = [
   ["cross-user agent logs are restricted to platform admins", agentLogs.includes("requirePlatformAdminAccess(req)")],
   ["agent-log review mutation is restricted to platform admins", agentLogReview.includes("requirePlatformAdminAccess(req)")],
   ["cross-user report list uses its dedicated moderation permission", reportsList.includes('requireStaffAccess(req, "reports.manage")')],
+  ["staff report list and detail/action queries run under the verified staff RLS identity", reportsList.includes('runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }') && (reportDetail.match(/runWithRlsUserIdentity\(\{ kind: "user", subject: staff.ctx.user.id \}/g) || []).length === 2],
   ["report list query excludes phone, evidence, and detail-only audit fields", reportsList.includes("id: reports.id") && !reportsList.includes("report: reports") && !reportsList.includes("reporterPhone") && !reportsList.includes("evidence: reports.evidence") && !reportsList.includes("reviewNote: reports.reviewNote")],
   ["report detail and evidence actions use the dedicated moderation permission", (reportDetail.match(/requireStaffAccess\(req, "reports.manage"\)/g) || []).length === 2],
   ["report detail and action queries select only fields needed for their response/transition", reportDetail.includes("id: reports.id") && !/\.select\(\)\s*\.from\(reports\)/.test(reportDetail)],

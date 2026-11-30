@@ -3,6 +3,7 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { reports, users } from "@/db/schema";
 import { requireStaffAccess } from "../../_lib/authorization";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 
 // ─── KARIXO ADMIN REPORTS LIST ─────────────────────────────────────────────
 // GET /api/admin/reports — report list from PostgreSQL (staff-only).
@@ -13,6 +14,7 @@ export async function GET(req: NextRequest) {
   const staff = await requireStaffAccess(req, "reports.manage");
   if (!staff.ok) return staff.res;
 
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, async () => {
   const url = new URL(req.url);
   const status = url.searchParams.get("status");
 
@@ -74,5 +76,6 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     success: true,
     data: enriched,
+  });
   });
 }

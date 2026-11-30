@@ -498,6 +498,55 @@
       "when": 1795796941928,
       "tag": "0080_specialist_profile_private_boundary",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1796050863220,
+      "tag": "0081_verification_documents_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796050863221,
+      "tag": "0082_stored_files_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1796050863222,
+      "tag": "0083_favorites_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1796050863223,
+      "tag": "0084_payment_methods_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1796050863224,
+      "tag": "0085_direct_upload_intents_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1796050863225,
+      "tag": "0086_specialist_bank_cards_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796050863226,
+      "tag": "0087_reports_runtime_rls",
+      "breakpoints": true
     }
   ]
 }
