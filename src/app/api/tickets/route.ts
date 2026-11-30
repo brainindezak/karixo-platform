@@ -1,4 +1,4 @@
-import { readChatJson, requireChatCaller } from "../_lib/chat-access";
+import { readChatJson, withChatCaller } from "../_lib/chat-access";
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -79,9 +79,7 @@ async function canLinkRequest(
 // ─── GET ────────────────────────────────────────────────────────────────────
 
 export async function GET(req: NextRequest) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
-
+  return withChatCaller(req, async (auth) => {
   const viewer = { id: auth.callerUser.user.id, role: String(auth.callerUser.user.role) };
   try {
     const [rows, stats] = await Promise.all([
@@ -106,13 +104,13 @@ export async function GET(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }
 
 // ─── POST ───────────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
+  return withChatCaller(req, async (auth) => {
 
   const body = await readChatJson(req, 32 * 1024);
   if (!body) return NextResponse.json(
@@ -272,4 +270,5 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

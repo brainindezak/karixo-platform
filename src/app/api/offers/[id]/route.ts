@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { offers, requests } from "@/db/schema";
-import { getSpecialistProfileForUser, requireCallerUser } from "../../_lib/slice";
+import { getSpecialistProfileForUser, withCallerUser } from "../../_lib/slice";
 import { logActivity } from "../../_lib/activity";
 
 // ─── EDIT OFFER (SPECIALIST) ────────────────────────────────────────────────
@@ -16,9 +16,8 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  return withCallerUser(req, async (auth) => {
   const { id } = await params;
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
 
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json(
@@ -156,4 +155,5 @@ export async function PATCH(
       { status: 400 }
     );
   }
+  });
 }

@@ -5,7 +5,7 @@ import { requests, offers } from "@/db/schema";
 import {
   fetchRequestDetail,
   getSpecialistProfileForUser,
-  requireCallerUser,
+  withCallerUser,
   PUBLIC_MARKETPLACE_STATUSES,
 } from "../../_lib/slice";
 
@@ -13,9 +13,8 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  return withCallerUser(req, async (auth) => {
   const { id } = await params;
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
 
   const request = await fetchRequestDetail(id, auth.callerUser);
   if (!request) {
@@ -62,15 +61,15 @@ export async function GET(
   }
 
   return NextResponse.json({ success: true, data: request });
+  });
 }
 
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  return withCallerUser(req, async (auth) => {
   const { id } = await params;
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
 
   const body = await req.json();
 
@@ -126,5 +125,6 @@ export async function PATCH(
     success: true,
     message: "درخواست با موفقیت به‌روز شد",
     data: updated,
+  });
   });
 }

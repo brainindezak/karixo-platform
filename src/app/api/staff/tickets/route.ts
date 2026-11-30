@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaffAccess } from "@/app/api/_lib/authorization";
+import { withStaffAccess } from "@/app/api/_lib/authorization";
 import {
   isStaffViewer,
   listTickets,
@@ -30,9 +30,7 @@ function parseCsv(value: string | null): string[] | undefined {
 }
 
 export async function GET(req: NextRequest) {
-  const staff = await requireStaffAccess(req, "support.tickets.manage");
-  if (!staff.ok) return staff.res;
-
+  return withStaffAccess(req, "support.tickets.manage", async (staff) => {
   const viewer = { id: staff.ctx.user.id, role: String(staff.ctx.user.role) };
   if (!isStaffViewer(viewer.role)) {
     return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی غیرمجاز" }, { status: 403 });
@@ -93,4 +91,5 @@ export async function GET(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

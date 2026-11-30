@@ -1292,6 +1292,149 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       VALUES ('00000000-0000-4000-8000-000000000101','rls-chat-conv-a','rls-chat-a','A private message'),
         ('00000000-0000-4000-8000-000000000102','rls-chat-conv-c','rls-chat-c','C private message')`);
 
+    // Sensitive business records exercise Request/Offer, Booking, and Support RLS.
+    await admin.query("INSERT INTO public.services(id,category_id,name,slug) VALUES ('rls-chat-service','rls-chat-category','Fixture service','rls-chat-service')");
+    await admin.query(`INSERT INTO public.requests(id,client_id,user_id,category_id,service_id,title,description,address,status,selected_specialist_id,attachments)
+      VALUES ('rls-wf-request-open','rls-chat-client-a','rls-chat-a','rls-chat-category','rls-chat-service','Public title','Public body, private owner fields','Private address A','waiting_for_offers',NULL,'[\"/private/owner-a\"]'),
+        ('rls-wf-request-other','rls-chat-client-c','rls-chat-c','rls-chat-category','rls-chat-service','Other title','Other body','Private address C','waiting_for_offers',NULL,'[]'),
+        ('rls-wf-request-market','rls-chat-client-c','rls-chat-c','rls-chat-category','rls-chat-service','Market title','Market body','Private address C','offers_received',NULL,'[]'),
+        ('rls-wf-request-selected','rls-chat-client-c','rls-chat-c','rls-chat-category','rls-chat-service','Selected title','Selected body','Private address C','specialist_selected','rls-chat-specialist-b','[]')`);
+    await admin.query(`INSERT INTO public.offers(id,request_id,specialist_id,user_id,price,status)
+      VALUES ('rls-wf-offer-own','rls-wf-request-other','rls-chat-specialist-b','rls-chat-b',100,'pending'),
+        ('rls-wf-offer-owner','rls-wf-request-open','rls-chat-specialist-b','rls-chat-b',110,'pending')`);
+    await admin.query(`INSERT INTO public.bookings(id,specialist_id,client_id,user_id,service_id,booking_date,start_time,end_time,status,price,auto_release_at)
+      VALUES ('rls-wf-booking-a','rls-chat-specialist-b','rls-chat-client-a','rls-chat-a','rls-chat-service',current_date+10,'10:00','11:00','waiting_confirmation',100,clock_timestamp()-interval '1 hour'),
+        ('rls-wf-booking-c','rls-chat-specialist-b','rls-chat-client-c','rls-chat-c','rls-chat-service',current_date+11,'10:00','11:00','pending',120,NULL)`);
+    await admin.query("UPDATE public.requests SET created_at=clock_timestamp()-interval '40 days' WHERE id='rls-wf-request-market'");
+    await admin.query(`INSERT INTO public.booking_events(booking_id,actor_id,actor_role,to_status,action,description)
+      VALUES ('rls-wf-booking-a','rls-chat-a','client','pending','request','Owner event')`);
+    await admin.query(`INSERT INTO public.customer_booking_stats(id,client_id,user_id,total_bookings)
+      VALUES ('rls-wf-stats-a','rls-chat-client-a','rls-chat-a',1),('rls-wf-stats-c','rls-chat-client-c','rls-chat-c',1)`);
+    await admin.query(`INSERT INTO public.tickets(id,user_id,subject,description,status,team)
+      VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-a','Ticket A','Private support A','open','support'),
+        ('00000000-0000-4000-8000-000000000202','rls-chat-c','Ticket C','Private support C','open','support')`);
+    await admin.query(`INSERT INTO public.ticket_messages(id,ticket_id,sender_id,content,is_internal,author_role)
+      VALUES ('00000000-0000-4000-8000-000000000301','00000000-0000-4000-8000-000000000201','rls-chat-a','Public customer reply',false,'client'),
+        ('00000000-0000-4000-8000-000000000302','00000000-0000-4000-8000-000000000201','rls-chat-support','Internal agent note',true,'support_agent')`);
+    await admin.query(`INSERT INTO public.ticket_events(id,ticket_id,actor_id,actor_role,type,note,visibility)
+      VALUES ('00000000-0000-4000-8000-000000000401','00000000-0000-4000-8000-000000000201','rls-chat-a','client','created','Public event','public'),
+        ('00000000-0000-4000-8000-000000000402','00000000-0000-4000-8000-000000000201','rls-chat-support','support_agent','internal_note','Hidden event','staff')`);
+
+    assert.equal((await runtime.query("SELECT id FROM public.requests WHERE id LIKE 'rls-wf-%'")).rowCount,0,
+      'no RLS identity cannot read private request rows');
+    const publicProjection=await runtime.query("SELECT * FROM public.karixo_marketplace_requests WHERE id='rls-wf-request-market'");
+    assert.equal(publicProjection.rowCount,1,'anonymous marketplace read uses the curated safe view');
+    assert.equal(publicProjection.rows[0].live_offer_count,0);
+    assert.equal(Object.hasOwn(publicProjection.rows[0],'address') || Object.hasOwn(publicProjection.rows[0],'user_id'),false,
+      'marketplace projection contains no address or owner identity columns');
+    await admin.query('BEGIN');
+    try {
+      await admin.query('SET LOCAL ROLE karixo_worker');
+      assert.equal((await admin.query("SELECT id,status FROM public.requests WHERE id='rls-wf-request-market'")).rowCount,1,
+        'maintenance worker can read an expired request through its dedicated lane');
+      assert.equal((await admin.query("UPDATE public.requests SET status='cancelled',updated_at=clock_timestamp() WHERE id='rls-wf-request-market'")).rowCount,1,
+        'worker can only perform the expiry transition to cancelled');
+      await admin.query('SAVEPOINT worker_request_scope');
+      await assert.rejects(admin.query("SELECT description FROM public.requests WHERE id='rls-wf-request-other'"),/permission denied/i,
+        'worker cannot inspect request descriptions');
+      await admin.query('ROLLBACK TO SAVEPOINT worker_request_scope');
+      assert.equal((await admin.query("SELECT id,status,auto_release_at FROM public.bookings WHERE id='rls-wf-booking-a'")).rowCount,1,
+        'worker can inspect only due waiting-confirmation bookings');
+      assert.equal((await admin.query(`UPDATE public.bookings SET status='customer_confirmed',customer_confirmed_at=clock_timestamp(),auto_release_at=NULL,updated_at=clock_timestamp()
+        WHERE id='rls-wf-booking-a' AND status='waiting_confirmation'`)).rowCount,1,
+        'worker can perform the guarded automatic confirmation transition');
+      assert.equal((await admin.query(`INSERT INTO public.booking_events(booking_id,actor_id,actor_role,from_status,to_status,action)
+        VALUES ('rls-wf-booking-a',NULL,'system','waiting_confirmation','customer_confirmed','auto_release')`)).rowCount,1,
+        'worker can append only the corresponding system auto-release event');
+      await admin.query('SAVEPOINT worker_booking_scope');
+      await assert.rejects(admin.query("SELECT price FROM public.bookings WHERE id='rls-wf-booking-a'"),/permission denied/i,
+        'worker cannot inspect booking price');
+      await admin.query('ROLLBACK TO SAVEPOINT worker_booking_scope');
+      await assert.rejects(admin.query(`INSERT INTO public.booking_events(booking_id,actor_id,actor_role,from_status,to_status,action)
+        VALUES ('rls-wf-booking-c',NULL,'system','pending','customer_confirmed','auto_release')`),/row-level security/i,
+        'worker cannot fabricate auto-release history for an unrelated booking');
+    } finally { await admin.query('ROLLBACK'); }
+    const ownedRequest=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id,address,attachments FROM public.requests WHERE id='rls-wf-request-open'`));
+    assert.deepEqual(ownedRequest.rows[0],{id:'rls-wf-request-open',address:'Private address A',attachments:['/private/owner-a']},
+      'request owner retains private address and attachment access');
+    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.requests(id,client_id,user_id,category_id,title,description,status)
+      VALUES ('rls-wf-request-insert','rls-chat-client-a','rls-chat-a','rls-chat-category','Owner request','Valid owner body','waiting_for_offers')`));
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.requests(id,client_id,user_id,category_id,title,description,status)
+      VALUES ('rls-wf-request-forged','rls-chat-client-c','rls-chat-c','rls-chat-category','Forged request','Bad owner','waiting_for_offers')`)),
+      error=>(error.cause?.code??error.code)==='42501','request insert cannot forge another client');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-c'},tx=>tx.execute(sql`SELECT id FROM public.requests WHERE id='rls-wf-request-open'`))).rowCount,0,
+      'other customer cannot read private request row');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`SELECT id FROM public.requests WHERE id='rls-wf-request-market'`))).rowCount,0,
+      'unrelated specialist reaches open request only through the safe marketplace projection');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`SELECT id FROM public.requests WHERE id='rls-wf-request-selected'`))).rowCount,1,
+      'selected specialist retains access to the private project request');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`SELECT id FROM public.offers WHERE id='rls-wf-offer-own'`))).rowCount,1,
+      'specialist can read their own offer');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.offers WHERE id='rls-wf-offer-owner'`))).rowCount,1,
+      'request owner can read offers received on their own request');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.offers WHERE id='rls-wf-offer-own'`))).rowCount,0,
+      'request owner cannot inspect another customer’s offers');
+    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`
+      INSERT INTO public.offers(id,request_id,specialist_id,user_id,price,status)
+      VALUES ('rls-wf-offer-insert','rls-wf-request-market','rls-chat-specialist-b','rls-chat-b',90,'pending')`));
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.offers(id,request_id,specialist_id,user_id,price,status)
+      VALUES ('rls-wf-offer-forged','rls-wf-request-market','rls-chat-specialist-b','rls-chat-a',80,'pending')`)),
+      error=>(error.cause?.code??error.code)==='42501','offer submission binds specialist profile to the verified user');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.bookings WHERE id='rls-wf-booking-a'`))).rowCount,1,
+      'booking owner sees their booking');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`SELECT id FROM public.bookings WHERE id='rls-wf-booking-a'`))).rowCount,1,
+      'booked specialist sees the booking');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-c'},tx=>tx.execute(sql`SELECT id FROM public.bookings WHERE id='rls-wf-booking-a'`))).rowCount,0,
+      'unrelated user cannot read booking');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-c'},tx=>tx.execute(sql`SELECT id FROM public.booking_events WHERE booking_id='rls-wf-booking-a'`))).rowCount,0,
+      'booking audit events inherit participant visibility');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.bookings(id,specialist_id,client_id,user_id,service_id,booking_date,start_time,end_time,price)
+      VALUES ('rls-wf-forged-booking','rls-chat-specialist-b','rls-chat-client-c','rls-chat-c','rls-chat-service',current_date+12,'10:00','11:00',99)`)),
+      error=>(error.cause?.code??error.code)==='42501','client cannot forge another booking owner');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT user_id FROM public.customer_booking_stats WHERE user_id='rls-chat-c'`))).rowCount,0,
+      'customer reliability statistics are owner-private');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.tickets`))).rowCount,1,
+      'customer support list contains only own tickets');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.ticket_messages WHERE ticket_id='00000000-0000-4000-8000-000000000201'`))).rowCount,1,
+      'customer sees public replies but not internal messages');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.ticket_events WHERE ticket_id='00000000-0000-4000-8000-000000000201'`))).rowCount,1,
+      'customer sees only public ticket history');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-c'},tx=>tx.execute(sql`SELECT id FROM public.tickets WHERE id='00000000-0000-4000-8000-000000000201'`))).rowCount,0,
+      'other customer cannot read a support case');
+    const supportTicketRows=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`SELECT id FROM public.tickets ORDER BY id`));
+    assert.equal(supportTicketRows.rowCount,2,'authorized support staff see their queue');
+    const supportPrivateMessages=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`SELECT content FROM public.ticket_messages WHERE ticket_id='00000000-0000-4000-8000-000000000201' AND is_internal`));
+    assert.equal(supportPrivateMessages.rows[0]?.content,'Internal agent note','support staff can access internal ticket notes');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.ticket_messages(ticket_id,sender_id,content,is_internal,author_role)
+      VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-a','forged internal note',true,'client')`)),
+      error=>(error.cause?.code??error.code)==='42501','customer cannot create internal notes');
+    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`
+      INSERT INTO public.ticket_messages(ticket_id,sender_id,content,is_internal,author_role)
+      VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-support','agent reply',false,'support_agent')`));
+    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.ticket_messages(ticket_id,sender_id,content,is_internal,author_role)
+      VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-a','customer reply',false,'client')`));
+    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`
+      UPDATE public.tickets SET assigned_to='rls-chat-support',status='in_progress' WHERE id='00000000-0000-4000-8000-000000000201'`));
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-c'},tx=>tx.execute(sql`SELECT id FROM public.tickets WHERE id='00000000-0000-4000-8000-000000000201'`))).rowCount,0,
+      'staff assignment does not broaden ticket visibility to unrelated customers');
+    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},async tx=>{
+      await tx.execute(sql`SET LOCAL ROLE karixo_backend_api`);
+      assert.equal((await tx.execute(sql`SELECT id FROM public.requests WHERE id='rls-wf-request-open'`)).rowCount,1,
+        'independently selected backend role retains only the signed request owner scope');
+      assert.equal((await tx.execute(sql`SELECT id FROM public.requests WHERE id='rls-wf-request-other'`)).rowCount,0,
+        'backend capability membership cannot widen signed request access');
+      assert.equal((await tx.execute(sql`SELECT id FROM public.tickets WHERE id='00000000-0000-4000-8000-000000000201'`)).rowCount,1,
+        'backend role preserves support-ticket owner scope');
+      assert.equal((await tx.execute(sql`SELECT id FROM public.ticket_messages WHERE is_internal`)).rowCount,0,
+        'backend role does not expose internal support notes to a customer');
+    });
+
     // Exercise the actual Next.js conversation and message handlers under the
     // runtime role, including session bootstrap and the real RLS pool adapter.
     const apiToken = crypto.randomBytes(32).toString('hex');
@@ -1563,7 +1706,13 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     await assert.rejects(runWithRlsUserIdentity({ kind: 'user', subject: 'rls-chat-support' }, async () =>
       pool.query(`INSERT INTO public.messages(conversation_id,sender_id,content) VALUES ('rls-chat-conv-a','rls-chat-support','staff write denied')`)));
     await admin.query("DELETE FROM public.conversations WHERE customer_id LIKE 'rls-chat-%'");
+    await admin.query("DELETE FROM public.tickets WHERE user_id LIKE 'rls-chat-%'");
+    await admin.query("DELETE FROM public.bookings WHERE id LIKE 'rls-wf-booking-%'");
+    await admin.query("DELETE FROM public.offers WHERE id LIKE 'rls-wf-offer-%'");
+    await admin.query("DELETE FROM public.requests WHERE id LIKE 'rls-wf-request-%'");
     await admin.query("DELETE FROM public.requests WHERE id IN ('rls-chat-request-a','rls-chat-request-create','rls-chat-request-probe')");
+    await admin.query("DELETE FROM public.customer_booking_stats WHERE user_id LIKE 'rls-chat-%'");
+    await admin.query("DELETE FROM public.services WHERE id='rls-chat-service'");
     await admin.query("DELETE FROM public.users WHERE id LIKE 'rls-chat-%'");
     await admin.query("DELETE FROM public.categories WHERE id='rls-chat-category'");
 

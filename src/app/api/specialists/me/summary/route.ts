@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireCallerUser } from "../../../_lib/slice";
+import { withCallerUser } from "../../../_lib/slice";
 import {
   fetchSpecialistSummary,
   getSpecialistContext,
@@ -10,8 +10,7 @@ import {
 // All figures are derived from PostgreSQL (requests/offers/wallet/escrows).
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json(
@@ -30,4 +29,5 @@ export async function GET(req: NextRequest) {
 
   const data = await fetchSpecialistSummary(ctx);
   return NextResponse.json({ success: true, data });
+  });
 }

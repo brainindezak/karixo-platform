@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, count, eq, inArray, sum } from "drizzle-orm";
 import { db } from "@/db";
 import { users, requests, payments, specialistProfiles, clientProfiles } from "@/db/schema";
-import { requirePlatformAdminAccess } from "../../../_lib/authorization";
+import { withPlatformAdminAccess } from "../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../_lib/step-up";
 import { logAdminAction, clientIp } from "../../../_lib/audit";
 import { createSpecialistProfileForUser } from "../../../_lib/slice";
@@ -105,20 +105,18 @@ async function loadUser(id: string) {
 }
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requirePlatformAdminAccess(req);
-  if (!auth.ok) return auth.res;
-
+  return withPlatformAdminAccess(req, async (_auth) => {
   const { id } = await params;
   const user = await loadUser(id);
   if (!user) {
     return NextResponse.json({ error: "NOT_FOUND", message: "کاربر یافت نشد" }, { status: 404 });
   }
   return NextResponse.json({ success: true, data: user });
+  });
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requirePlatformAdminAccess(req);
-  if (!auth.ok) return auth.res;
+  return withPlatformAdminAccess(req, async (auth) => {
 
   // Same fresh-factor requirement as the staff panel: holding an admin session
   // is not, on its own, authority to change another account.
@@ -264,5 +262,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     success: true,
     message: "اطلاعات کاربر به‌روزرسانی شد",
     data: updated,
+  });
   });
 }

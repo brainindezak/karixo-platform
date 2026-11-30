@@ -15,6 +15,7 @@ import {
   clientProfiles,
   specialistProfiles,
   requests,
+  marketplaceRequests,
   offers,
   categories,
   provinces,
@@ -29,12 +30,22 @@ import { isContactUnlocked } from "@/core/finance/contactUnlock";
 import { getContractByRequest } from "@/services/finance/contract-service";
 import { isStaffRole } from "@/core/security/accountStatus";
 import { signedProfileCall } from "@/services/profile/signed-profile-db";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 
 // Second join onto users for the request owner (customer) display name.
 const clientUsers = alias(users, "client_users");
 
 // Paid payments alias — the first paid payment anchors the project timeline.
 const paidPayments = alias(payments, "paid_payments");
+const marketplaceRequestFields = {
+  id: marketplaceRequests.id, title: marketplaceRequests.title, description: marketplaceRequests.description,
+  categoryId: marketplaceRequests.categoryId, serviceId: marketplaceRequests.serviceId,
+  provinceId: marketplaceRequests.provinceId, cityId: marketplaceRequests.cityId,
+  budgetMin: marketplaceRequests.budgetMin, budgetMax: marketplaceRequests.budgetMax,
+  isUrgent: marketplaceRequests.isUrgent, offerCount: marketplaceRequests.offerCount,
+  liveOfferCount: marketplaceRequests.liveOfferCount, status: marketplaceRequests.status,
+  createdAt: marketplaceRequests.createdAt, preferredDate: marketplaceRequests.preferredDate,
+};
 
 export type SpecialistRuntimeProfile = Omit<
   typeof specialistProfiles.$inferSelect,
@@ -100,6 +111,16 @@ export async function requireCallerUser(
     { error: "UNAUTHORIZED", message: "لطفا وارد شوید" }, { status: 401 },
   ) };
   return { ok: true, callerUser: { caller: { id: user.id, role: user.role }, user } };
+}
+
+/** Run an authenticated route's database work under the verified session identity. */
+export async function withCallerUser<T>(
+  req: NextRequest,
+  work: (auth: { ok: true; callerUser: CallerUser }) => Promise<T>,
+): Promise<T | NextResponse> {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id }, () => work(auth));
 }
 
 /**
@@ -236,6 +257,21 @@ export async function fetchRequestDetail(
     .limit(1);
 
   const row = rows[0];
+  if (!row && viewer?.user.role === "specialist") {
+    const [publicRow] = await db.select({ request: marketplaceRequestFields, categoryName: categories.name,
+      provinceName: provinces.name, cityName: cities.name, serviceName: services.name })
+      .from(marketplaceRequests).leftJoin(categories,eq(marketplaceRequests.categoryId,categories.id))
+      .leftJoin(provinces,eq(marketplaceRequests.provinceId,provinces.id)).leftJoin(cities,eq(marketplaceRequests.cityId,cities.id))
+      .leftJoin(services,eq(marketplaceRequests.serviceId,services.id)).where(eq(marketplaceRequests.id,id)).limit(1);
+    if (!publicRow) return null;
+    const r=publicRow.request;
+    return { id:r.id,userId:null,clientId:null,title:r.title,description:r.description,categoryId:r.categoryId,
+      categoryName:publicRow.categoryName,serviceId:r.serviceId,serviceName:publicRow.serviceName,
+      provinceId:r.provinceId,provinceName:publicRow.provinceName,cityId:r.cityId,cityName:publicRow.cityName,
+      address:null,budgetMin:toNumber(r.budgetMin),budgetMax:toNumber(r.budgetMax),status:r.status,
+      offerCount:Number(r.liveOfferCount),isUrgent:r.isUrgent,attachments:[],createdAt:r.createdAt.toISOString(),
+      updatedAt:r.createdAt.toISOString(),preferredDate:r.preferredDate?.toISOString() };
+  }
   if (!row) return null;
 
   const r = row.request;
@@ -414,6 +450,42 @@ export async function fetchRequestsForCaller(
         conditions.push(matchesSkill);
       }
     }
+  }
+
+  if (callerUser.user.role === "specialist") {
+    const publicConditions = [inArray(marketplaceRequests.status, ["waiting_for_offers", "offers_received"] as never[])];
+    if (filters.status) publicConditions.push(eq(marketplaceRequests.status, filters.status as never));
+    if (filters.categoryId) publicConditions.push(eq(marketplaceRequests.categoryId, filters.categoryId));
+    if (filters.search) publicConditions.push(sql`(${marketplaceRequests.title} ilike ${`%${filters.search}%`} or ${marketplaceRequests.description} ilike ${`%${filters.search}%`})`);
+    if (filters.provinceId) publicConditions.push(eq(marketplaceRequests.provinceId, filters.provinceId));
+    if (filters.cityId) publicConditions.push(eq(marketplaceRequests.cityId, filters.cityId));
+    if (filters.budgetMin && Number.isFinite(Number(filters.budgetMin))) publicConditions.push(sql`(${marketplaceRequests.budgetMax} is null or ${marketplaceRequests.budgetMax}::numeric >= ${Number(filters.budgetMin)})`);
+    if (filters.budgetMax && Number.isFinite(Number(filters.budgetMax))) publicConditions.push(sql`(${marketplaceRequests.budgetMin} is null or ${marketplaceRequests.budgetMin}::numeric <= ${Number(filters.budgetMax)})`);
+    if (filters.isUrgent === "1") publicConditions.push(eq(marketplaceRequests.isUrgent, true));
+    if (filters.isUrgent === "0") publicConditions.push(eq(marketplaceRequests.isUrgent, false));
+    if (filters.requiredTime === "urgent") publicConditions.push(eq(marketplaceRequests.isUrgent, true));
+    if (filters.requiredTime === "multi_day") publicConditions.push(sql`(${marketplaceRequests.isUrgent}=false AND ${marketplaceRequests.preferredDate} IS NOT NULL AND ${marketplaceRequests.preferredDate} <= ${new Date(Date.now()+7*86400000)})`);
+    if (filters.requiredTime === "long_term") publicConditions.push(sql`(${marketplaceRequests.isUrgent}=false AND (${marketplaceRequests.preferredDate} IS NULL OR ${marketplaceRequests.preferredDate} > ${new Date(Date.now()+7*86400000)}))`);
+    if (filters.newOnly === "1") publicConditions.push(sql`${marketplaceRequests.createdAt} >= ${new Date(Date.now()-24*3600000)}`);
+    if (filters.recommended === "1") {
+      const profile = await getSpecialistProfileForUser(callerUser.user.id);
+      if (profile) {
+        const terms = (profile.skills ?? []).filter((skill) => skill.length >= 2).slice(0, 10).map((skill) => sql`${categories.name} ilike ${`%${skill}%`}`);
+        const matches = terms.length ? sql`(${terms.reduce((left,right) => sql`${left} or ${right}`)})` : sql`false`;
+        publicConditions.push(profile.provinceId ? sql`(${matches} or ${marketplaceRequests.provinceId}=${profile.provinceId})` : matches);
+      }
+    }
+    const rows = await db.select({ request: marketplaceRequestFields, categoryName: categories.name, provinceName: provinces.name, cityName: cities.name, serviceName: services.name })
+      .from(marketplaceRequests).leftJoin(categories,eq(marketplaceRequests.categoryId,categories.id))
+      .leftJoin(provinces,eq(marketplaceRequests.provinceId,provinces.id)).leftJoin(cities,eq(marketplaceRequests.cityId,cities.id))
+      .leftJoin(services,eq(marketplaceRequests.serviceId,services.id)).where(and(...publicConditions)).orderBy(desc(marketplaceRequests.createdAt));
+    return rows.map(({request:r,categoryName,provinceName,cityName,serviceName})=>({
+      id:r.id,userId:null,clientId:null,title:r.title,description:r.description,categoryId:r.categoryId,categoryName,
+      serviceId:r.serviceId,serviceName,provinceId:r.provinceId,provinceName,cityId:r.cityId,cityName,address:null,
+      budgetMin:toNumber(r.budgetMin),budgetMax:toNumber(r.budgetMax),status:r.status,offerCount:Number(r.offerCount),
+      isUrgent:r.isUrgent,attachments:[],createdAt:r.createdAt.toISOString(),updatedAt:r.createdAt.toISOString(),
+      preferredDate:r.preferredDate?.toISOString(),
+    }));
   }
 
   const rows = await db

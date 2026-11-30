@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { escrows, requests, specialistProfiles } from "@/db/schema";
-import { requireCallerUser } from "../../../_lib/slice";
+import { withCallerUser } from "../../../_lib/slice";
 
 // ─── ESCROW DETAIL (M14 hardening) ─────────────────────────────────────────
 // Financial data is ownership-scoped. Only these callers may read a
@@ -18,9 +18,8 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ requestId: string }> }
 ) {
+  return withCallerUser(req, async (auth) => {
   const { requestId } = await params;
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
 
   const [request] = await db
     .select()
@@ -78,5 +77,6 @@ export async function GET(
       settlementAmount: Number(escrow.settlementAmount),
       updatedAt: escrow.updatedAt.toISOString(),
     },
+  });
   });
 }

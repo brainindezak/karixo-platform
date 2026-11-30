@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireCallerUser } from "../../_lib/slice";
+import { withCallerUser } from "../../_lib/slice";
 import { createPaymentForRequest } from "../../_lib/payments";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   // Rate limit: 10 payment creations per hour per user
   const rateLimitResponse = await enforceRateLimit(
@@ -59,4 +58,5 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  });
 }

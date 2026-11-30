@@ -9,7 +9,7 @@ import {
   specialistProfiles,
   clientProfiles,
 } from "@/db/schema";
-import { requireStaffAccess } from "../../../_lib/authorization";
+import { withStaffAccess } from "../../../_lib/authorization";
 import { isUuid } from "@/core/validation/identifiers";
 
 // ─── KARIXO ADMIN DISPUTE DETAIL (stability pass) ───────────────────────────
@@ -21,9 +21,8 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  return withStaffAccess(req, "disputes.manage", async (_staff) => {
   const { id } = await params;
-  const staff = await requireStaffAccess(req, "disputes.manage");
-  if (!staff.ok) return staff.res;
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "اختلاف یافت نشد" }, { status: 404 });
   }
@@ -137,5 +136,6 @@ export async function GET(
       escrowAmount,
       escrowSettlement,
     },
+  });
   });
 }

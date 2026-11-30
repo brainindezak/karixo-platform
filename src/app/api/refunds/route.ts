@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { refunds, requests, specialistProfiles } from "@/db/schema";
-import { requireCallerUser } from "../_lib/slice";
+import { withCallerUser } from "../_lib/slice";
 
 // ─── KARIXO REFUNDS LIST (M14 hardening) ───────────────────────────────────
 // GET /api/refunds?requestId=…
@@ -13,8 +13,7 @@ import { requireCallerUser } from "../_lib/slice";
 //   - staff     → all refunds (optional requestId filter)
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   const url = new URL(req.url);
   const requestId = url.searchParams.get("requestId");
@@ -70,5 +69,6 @@ export async function GET(req: NextRequest) {
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
     })),
+  });
   });
 }

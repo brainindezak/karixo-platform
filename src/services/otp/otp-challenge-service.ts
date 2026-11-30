@@ -77,9 +77,9 @@ function calculateBackoff(attemptNumber: number): number {
   return BASE_LOCKOUT_MS * Math.pow(2, exponent - 1);
 }
 
-export async function cleanupExpiredOtpChallenges(limit?: number, _conn: MaintenanceConnection = db): Promise<number> {
+export async function cleanupExpiredOtpChallenges(limit?: number, conn: MaintenanceConnection = db): Promise<number> {
   const boundedLimit = Math.max(1, Math.min(1000, Math.trunc(limit ?? 1000)));
-  const result = await db.execute(sql`SELECT public.karixo_auth_otp_cleanup(${boundedLimit}) AS deleted`);
+  const result = await conn.execute(sql`SELECT public.karixo_auth_otp_cleanup(${boundedLimit}) AS deleted`);
   const rows = (result as unknown as { rows: Array<{ deleted: number }> }).rows;
   return Number(rows[0]?.deleted ?? 0);
 }

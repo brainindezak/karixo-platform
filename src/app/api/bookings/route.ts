@@ -16,7 +16,7 @@ import {
   bookingRiskAssessments,
 } from "@/db/schema";
 import { eq, and, desc, count, sql } from "drizzle-orm";
-import { requireCallerUser, getSpecialistProfileForUser } from "../_lib/slice";
+import { requireCallerUser, getSpecialistProfileForUser, withCallerUser } from "../_lib/slice";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { generateAvailableSlots } from "@/core/booking/availabilityEngine";
 import {
@@ -49,8 +49,7 @@ function generateBookingId(): string {
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   const url = new URL(req.url);
   const status = url.searchParams.get("status");
@@ -76,6 +75,7 @@ export async function GET(req: NextRequest) {
     .limit(50);
 
   return NextResponse.json({ success: true, data: rows });
+  });
 }
 
 export async function POST(req: NextRequest) {

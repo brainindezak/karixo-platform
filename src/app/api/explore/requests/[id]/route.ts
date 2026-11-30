@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, count, eq, notInArray } from "drizzle-orm";
+import { and, eq, notInArray } from "drizzle-orm";
 import { db } from "@/db";
-import { requests, offers, categories, provinces, cities } from "@/db/schema";
-import { DEVELOPMENT_ONLY_REQUEST_IDS, DEVELOPMENT_ONLY_USER_IDS } from "@/core/dev/testData";
+import { marketplaceRequests, categories, provinces, cities } from "@/db/schema";
+import { DEVELOPMENT_ONLY_REQUEST_IDS } from "@/core/dev/testData";
 
 // ─── KARIXO PUBLIC REQUEST DETAIL ─────────────────────────────────────────
 // Public marketplace view of a single open request. Returns ONLY public
@@ -19,29 +19,29 @@ export async function GET(
 
   const [row] = await db
     .select({
-      id: requests.id,
-      title: requests.title,
-      description: requests.description,
-      categoryId: requests.categoryId,
+      id: marketplaceRequests.id,
+      title: marketplaceRequests.title,
+      description: marketplaceRequests.description,
+      categoryId: marketplaceRequests.categoryId,
       categoryName: categories.name,
       provinceName: provinces.name,
       cityName: cities.name,
-      budgetMin: requests.budgetMin,
-      budgetMax: requests.budgetMax,
-      isUrgent: requests.isUrgent,
-      offerCount: requests.offerCount,
-      status: requests.status,
-      createdAt: requests.createdAt,
-      preferredDate: requests.preferredDate,
+      budgetMin: marketplaceRequests.budgetMin,
+      budgetMax: marketplaceRequests.budgetMax,
+      isUrgent: marketplaceRequests.isUrgent,
+      offerCount: marketplaceRequests.offerCount,
+      liveOfferCount: marketplaceRequests.liveOfferCount,
+      status: marketplaceRequests.status,
+      createdAt: marketplaceRequests.createdAt,
+      preferredDate: marketplaceRequests.preferredDate,
     })
-    .from(requests)
-    .leftJoin(categories, eq(requests.categoryId, categories.id))
-    .leftJoin(provinces, eq(requests.provinceId, provinces.id))
-    .leftJoin(cities, eq(requests.cityId, cities.id))
+    .from(marketplaceRequests)
+    .leftJoin(categories, eq(marketplaceRequests.categoryId, categories.id))
+    .leftJoin(provinces, eq(marketplaceRequests.provinceId, provinces.id))
+    .leftJoin(cities, eq(marketplaceRequests.cityId, cities.id))
     .where(and(
-      eq(requests.id, id),
-      notInArray(requests.id, [...DEVELOPMENT_ONLY_REQUEST_IDS]),
-      notInArray(requests.userId, [...DEVELOPMENT_ONLY_USER_IDS])
+      eq(marketplaceRequests.id, id),
+      notInArray(marketplaceRequests.id, [...DEVELOPMENT_ONLY_REQUEST_IDS]),
     ))
     .limit(1);
 
@@ -60,12 +60,7 @@ export async function GET(
     );
   }
 
-  // Live offer count (authoritative from the offers table).
-  const [offerCountRow] = await db
-    .select({ value: count() })
-    .from(offers)
-    .where(eq(offers.requestId, id));
-
+  // The security-barrier projection computes the count without exposing offers.
   return NextResponse.json({
     success: true,
     data: {
@@ -81,7 +76,7 @@ export async function GET(
       budgetMin: row.budgetMin == null ? null : Number(row.budgetMin),
       budgetMax: row.budgetMax == null ? null : Number(row.budgetMax),
       isUrgent: row.isUrgent,
-      offerCount: Number(offerCountRow?.value ?? 0),
+      offerCount: Number(row.liveOfferCount),
       status: row.status,
       createdAt: row.createdAt.toISOString(),
       preferredDate: row.preferredDate?.toISOString() ?? null,

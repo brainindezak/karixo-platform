@@ -5,7 +5,7 @@ import { requests, escrows } from "@/db/schema";
 import { analyticsService } from "@/core/services/analyticsService";
 import { transitionRequest, type RequestAction, type RequestStatus } from "@/core/workflows/requestStateMachine";
 import { transitionEscrow } from "@/core/workflows/escrowStateMachine";
-import { getSpecialistProfileForUser, requireCallerUser } from "../../_lib/slice";
+import { getSpecialistProfileForUser, withCallerUser } from "../../_lib/slice";
 import { requireCapability } from "../../_lib/capability";
 import { notificationService } from "@/services/notification/notification-service";
 import { getContractByRequest } from "@/services/finance/contract-service";
@@ -24,9 +24,8 @@ import { logActivity } from "../../_lib/activity";
 //      remembers "admin X changed request Y from state A to state B").
 
 export async function POST(req: NextRequest) {
+  return withCallerUser(req, async (auth) => {
   try {
-    const auth = await requireCallerUser(req);
-    if (!auth.ok) return auth.res;
 
     const body = await req.json();
     const currentStatus = body.currentStatus as RequestStatus;
@@ -298,4 +297,5 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

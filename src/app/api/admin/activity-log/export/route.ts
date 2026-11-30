@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaffAccess } from "../../../_lib/authorization";
+import { withStaffAccess } from "../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../_lib/step-up";
 import { desc } from "drizzle-orm";
 import { db } from "@/db";
@@ -19,9 +19,8 @@ const MODULE_LABELS: Record<string, string> = {
 };
 
 /** Streams the staff activity log as a Persian-friendly CSV (Excel-safe). */
-export async function GET(req: NextRequest, ) {
-  const auth = await requireStaffAccess(req, "audit.view");
-  if (!auth.ok) return auth.res;
+export async function GET(req: NextRequest) {
+  return withStaffAccess(req, "audit.view", async (auth) => {
   const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
   if (!stepUp.ok) return stepUp.res;
 
@@ -61,5 +60,6 @@ export async function GET(req: NextRequest, ) {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="karixo-activity-${Date.now()}.csv"`,
     },
+  });
   });
 }

@@ -2,15 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { bookings, bookingEvents, specialistBookingStats, systemSettings } from "@/db/schema";
 import { eq, and, sql } from "drizzle-orm";
-import { requireCallerUser, getSpecialistProfileForUser } from "../../_lib/slice";
+import { getSpecialistProfileForUser, withCallerUser } from "../../_lib/slice";
 import { requireCapability } from "../../_lib/capability";
 import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMachine";
 import { bookingPaymentBoundary } from "@/core/booking/booking-payment-boundary";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  return withCallerUser(req, async (auth) => {
   const { id } = await params;
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
 
   const [booking] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
   if (!booking) return NextResponse.json({ error: "NOT_FOUND", message: "رزرو یافت نشد" }, { status: 404 });
@@ -36,12 +35,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
   const events = await db.select().from(bookingEvents).where(eq(bookingEvents.bookingId, id)).orderBy(bookingEvents.createdAt as any);
   return NextResponse.json({ success: true, data: { booking, events } });
+  });
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  return withCallerUser(req, async (auth) => {
   const { id } = await params;
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
 
   const [booking] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
   if (!booking) return NextResponse.json({ error: "NOT_FOUND", message: "رزرو یافت نشد" }, { status: 404 });
@@ -284,4 +283,5 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   return NextResponse.json({ success: true, data: txResult.updated, message: result.message });
+  });
 }

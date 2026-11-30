@@ -26,6 +26,33 @@ GRANT SELECT(id,status,auto_release_at) ON public.bookings TO karixo_worker;
 GRANT SELECT(id,status,created_at,selected_offer_id,selected_specialist_id) ON public.requests TO karixo_worker;
 GRANT UPDATE(status,customer_confirmed_at,auto_release_at,updated_at) ON public.bookings TO karixo_worker;
 GRANT UPDATE(status,updated_at) ON public.requests TO karixo_worker;
+-- These relations were moved behind RLS after the original worker grants were
+-- installed. Keep the worker lane available even when karixo_worker is
+-- enrolled after the application migrations have already run.
+DROP POLICY IF EXISTS karixo_requests_worker_select ON public.requests;
+CREATE POLICY karixo_requests_worker_select ON public.requests FOR SELECT TO karixo_worker
+  USING (status::text IN ('created','waiting_for_offers','offers_received','cancelled'));
+DROP POLICY IF EXISTS karixo_requests_worker_update ON public.requests;
+CREATE POLICY karixo_requests_worker_update ON public.requests FOR UPDATE TO karixo_worker
+  USING (status::text IN ('created','waiting_for_offers','offers_received'))
+  WITH CHECK (status::text='cancelled');
+DROP POLICY IF EXISTS karixo_offers_worker_select ON public.offers;
+CREATE POLICY karixo_offers_worker_select ON public.offers FOR SELECT TO karixo_worker
+  USING (status::text IN ('pending','accepted'));
+DROP POLICY IF EXISTS karixo_bookings_worker_select ON public.bookings;
+CREATE POLICY karixo_bookings_worker_select ON public.bookings FOR SELECT TO karixo_worker
+  USING ((status::text='waiting_confirmation' AND auto_release_at<=statement_timestamp())
+    OR (status::text='customer_confirmed' AND auto_release_at IS NULL));
+DROP POLICY IF EXISTS karixo_bookings_worker_update ON public.bookings;
+CREATE POLICY karixo_bookings_worker_update ON public.bookings FOR UPDATE TO karixo_worker
+  USING (status::text='waiting_confirmation' AND auto_release_at<=statement_timestamp())
+  WITH CHECK (status::text='customer_confirmed' AND customer_confirmed_at IS NOT NULL AND auto_release_at IS NULL);
+DROP POLICY IF EXISTS karixo_booking_events_worker_insert ON public.booking_events;
+CREATE POLICY karixo_booking_events_worker_insert ON public.booking_events FOR INSERT TO karixo_worker
+  WITH CHECK (actor_id IS NULL AND actor_role='system' AND from_status::text='waiting_confirmation'
+    AND to_status::text='customer_confirmed' AND action='auto_release'
+    AND EXISTS(SELECT 1 FROM public.bookings b WHERE b.id=booking_id
+      AND b.status::text='customer_confirmed' AND b.auto_release_at IS NULL));
 GRANT DELETE ON public.otp_challenges, public.slot_reservations, public.sessions,
   public.user_activity_logs, public.admin_activity_logs, public.agent_audit_logs TO karixo_worker;
 GRANT SELECT(id,created_at) ON public.otp_challenges,public.user_activity_logs,public.admin_activity_logs,public.agent_audit_logs TO karixo_worker;
@@ -34,5 +61,10 @@ GRANT SELECT(id,status,created_at,expires_at) ON public.slot_reservations TO kar
 REVOKE ALL ON public.notifications FROM karixo_worker;
 REVOKE SELECT(id,is_read,created_at) ON public.notifications FROM karixo_worker;
 GRANT EXECUTE ON FUNCTION public.karixo_rls_prune_read_notifications(integer) TO karixo_worker;
+-- Bounded, retention-only maintenance functions are dedicated worker capabilities.
+GRANT EXECUTE ON FUNCTION public.karixo_cleanup_expired_sessions(timestamptz,integer) TO karixo_worker;
+-- Bounded SECURITY DEFINER cleanup is the only supported OTP-table mutation;
+-- do not grant direct access to hashes or the whole otp_challenges relation.
+GRANT EXECUTE ON FUNCTION public.karixo_auth_otp_cleanup(integer) TO karixo_worker;
 -- The Worker may prune old read rows through the fixed bounded operation only.
 COMMIT;

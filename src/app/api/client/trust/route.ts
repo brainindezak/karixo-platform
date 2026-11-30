@@ -2,14 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { customerBookingStats, clientProfiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { requireCallerUser } from "../../_lib/slice";
+import { withCallerUser } from "../../_lib/slice";
 import { calculateCustomerReliability } from "@/core/booking/customerReliability";
 
 // ─── CUSTOMER TRUST CENTER — SERVER-SIDE, NO INTERNAL RISK EXPOSED ────────
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
   if (auth.callerUser.user.role !== "client" && auth.callerUser.user.role !== "admin" && auth.callerUser.user.role !== "super_admin") {
     return NextResponse.json({ error: "FORBIDDEN", message: "مخصوص مشتریان" }, { status: 403 });
   }
@@ -75,5 +74,6 @@ export async function GET(req: NextRequest) {
       },
       // DO NOT expose: internal fraud score, rule IDs, hidden thresholds, IP/device, fraud signals
     }
+  });
   });
 }

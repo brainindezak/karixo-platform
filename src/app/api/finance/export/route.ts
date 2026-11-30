@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { payments, requests, users } from "@/db/schema";
-import { requireStaffAccess } from "../../_lib/authorization";
+import { withStaffAccess } from "../../_lib/authorization";
 import { requireRecentStepUp } from "../../_lib/step-up";
 
 function csvText(value: unknown): string {
@@ -19,8 +19,7 @@ function csvText(value: unknown): string {
 // complete, deterministic snapshot of the payments table.
 
 export async function GET(req: NextRequest) {
-  const staff = await requireStaffAccess(req, "finance.transactions.view");
-  if (!staff.ok) return staff.res;
+  return withStaffAccess(req, "finance.transactions.view", async (staff) => {
   const stepUp = await requireRecentStepUp(req, staff.ctx.user.id);
   if (!stepUp.ok) return stepUp.res;
 
@@ -62,5 +61,6 @@ export async function GET(req: NextRequest) {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="karixo-transactions-${Date.now()}.csv"`,
     },
+  });
   });
 }

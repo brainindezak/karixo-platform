@@ -159,9 +159,9 @@ for (const [route, budget] of [
 {
   const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
   const GUARD = new Set([
-    "requireChatCaller", "withChatCaller", "changeChatBlock", "chatMembership", "requireCallerUser", "getCaller", "requireCaller",
+    "requireChatCaller", "withChatCaller", "withStaffAccess", "withCallerUser", "changeChatBlock", "chatMembership", "requireCallerUser", "getCaller", "requireCaller",
     "guardAdminDashboard", "guardStaffDashboard", "guardSystemStatus", "requireStaffAccess",
-    "requirePlatformAdminAccess", "requireAdmin", "requireSpecialist", "requireCaseOwner",
+    "requirePlatformAdminAccess", "withPlatformAdminAccess", "requireAdmin", "requireSpecialist", "requireCaseOwner",
     "checkRateLimit", "enforceRateLimit", "consumeRateLimit", "validateSession", "verifyCallback", "verifyWebhookSignature",
     "identityCaller", "identityStaff", "caller", "getSessionToken", "validateSessionAccount", "isAuthEntryKey",
     "verifyOtpChallenge", "authenticateStaff", "requireStaffTotp", "requireCapability", "requireRecentStepUp",

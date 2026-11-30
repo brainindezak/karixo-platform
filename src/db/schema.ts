@@ -1,5 +1,6 @@
 import {
   pgTable,
+  pgView,
   pgEnum,
   uuid,
   varchar,
@@ -652,6 +653,25 @@ export const requests = pgTable("requests", {
     index("idx_requests_created_at").on(table.createdAt),
   ]
 );
+
+/** Safe public marketplace projection; direct access to private request rows is owner/participant scoped. */
+export const marketplaceRequests = pgView("karixo_marketplace_requests", {
+  id: text("id").notNull(),
+  title: varchar("title", { length: 500 }).notNull(),
+  description: text("description").notNull(),
+  categoryId: text("category_id").notNull(),
+  serviceId: text("service_id"),
+  provinceId: text("province_id"),
+  cityId: text("city_id"),
+  budgetMin: decimal("budget_min", { precision: 15, scale: 2 }),
+  budgetMax: decimal("budget_max", { precision: 15, scale: 2 }),
+  isUrgent: boolean("is_urgent").notNull(),
+  offerCount: integer("offer_count").notNull(),
+  liveOfferCount: integer("live_offer_count").notNull(),
+  status: requestStatusEnum("status").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  preferredDate: timestamp("preferred_date", { withTimezone: true }),
+}).existing();
 
 // ─── OFFERS ─────────────────────────────────────────────────────────────────
 

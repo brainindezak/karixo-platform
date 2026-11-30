@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { payments, requests, escrows, refunds } from "@/db/schema";
-import { requireCallerUser } from "../_lib/slice";
+import { withCallerUser } from "../_lib/slice";
 
 // ─── KARIXO PAYMENT HISTORY (final completion) ──────────────────────────────
 // GET /api/payments
@@ -11,8 +11,7 @@ import { requireCallerUser } from "../_lib/slice";
 // Real data from PostgreSQL — no mock transactions.
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   const url = new URL(req.url);
   const requestId = url.searchParams.get("requestId");
@@ -81,5 +80,6 @@ export async function GET(req: NextRequest) {
         refundStatus: latestRefund?.status ?? null,
       };
     }),
+  });
   });
 }

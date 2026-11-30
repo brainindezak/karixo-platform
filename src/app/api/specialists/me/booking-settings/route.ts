@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { bookingSettings } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
+import { withCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
 import { requireCapability } from "../../../_lib/capability";
 import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 
@@ -10,8 +10,7 @@ import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 // Manages if specialist accepts online booking and global working hours.
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json({ error: "FORBIDDEN", message: "مخصوص متخصصین" }, { status: 403 });
   }
@@ -38,11 +37,11 @@ export async function GET(req: NextRequest) {
       timezone: "Asia/Tehran",
     },
   });
+  });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json({ error: "FORBIDDEN", message: "مخصوص متخصصین" }, { status: 403 });
   }
@@ -151,6 +150,7 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json({ success: true, data: result, message: "تنظیمات رزرو ذخیره شد" });
+  });
 }
 
 export async function PUT(req: NextRequest) {

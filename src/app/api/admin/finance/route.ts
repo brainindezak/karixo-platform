@@ -13,7 +13,7 @@ import {
   specialistProfiles,
   ledgerEntries,
 } from "@/db/schema";
-import { requireStaffAccess } from "../../_lib/authorization";
+import { withStaffAccess } from "../../_lib/authorization";
 
 const clientUsers = alias(users, "client_users");
 const specUsers = alias(users, "spec_users");
@@ -29,8 +29,7 @@ const specUsers = alias(users, "spec_users");
 // No mock figures anywhere.
 
 export async function GET(req: NextRequest) {
-  const staff = await requireStaffAccess(req, "finance.transactions.view");
-  if (!staff.ok) return staff.res;
+  return withStaffAccess(req, "finance.transactions.view", async (staff) => {
 
   const [kpi] = await db
     .select({
@@ -196,5 +195,6 @@ export async function GET(req: NextRequest) {
         createdAt: r.settlement.createdAt.toISOString(),
       })),
     },
+  });
   });
 }

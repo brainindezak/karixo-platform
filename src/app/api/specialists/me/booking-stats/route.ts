@@ -2,12 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { specialistBookingStats, bookings } from "@/db/schema";
 import { eq, count, and, sql } from "drizzle-orm";
-import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
+import { withCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
 import { calculateReliability, getTrustLevel } from "@/core/booking/bookingReliability";
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json({ error: "FORBIDDEN", message: "مخصوص متخصصین" }, { status: 403 });
   }
@@ -76,5 +75,6 @@ export async function GET(req: NextRequest) {
       reliability,
       trustLevel: trust,
     }
+  });
   });
 }

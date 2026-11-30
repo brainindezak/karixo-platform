@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { requests } from "@/db/schema";
-import { requireCallerUser } from "../../_lib/slice";
+import { withCallerUser } from "../../_lib/slice";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { karixoAgent } from "@/core/agent/KarixoAgentCore";
@@ -17,8 +17,7 @@ import { karixoAgent } from "@/core/agent/KarixoAgentCore";
 //      pump thousands of notifications to specialists by matchmake-ing
 //      many random requestIds. Now capped at 10/min per user.
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   const limited = await enforceRateLimit(
     req,
@@ -73,4 +72,5 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaffAccess } from "@/app/api/_lib/authorization";
+import { withStaffAccess } from "@/app/api/_lib/authorization";
 import { loadTicketOversight } from "@/services/tickets/ticket-oversight";
 
 // ─── TICKET OVERSIGHT (SUPERVISOR VIEW) ─────────────────────────────────────
@@ -18,8 +18,7 @@ export const dynamic = "force-dynamic";
 const SUPERVISOR_ROLES = ["admin", "super_admin"];
 
 export async function GET(req: NextRequest) {
-  const staff = await requireStaffAccess(req, "support.tickets.manage");
-  if (!staff.ok) return staff.res;
+  return withStaffAccess(req, "support.tickets.manage", async (staff) => {
 
   const role = String(staff.ctx.user.role);
   if (!SUPERVISOR_ROLES.includes(role)) {
@@ -51,4 +50,5 @@ export async function GET(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { refunds, payments, escrows, requests } from "@/db/schema";
-import { requireCallerUser } from "../../_lib/slice";
+import { withCallerUser } from "../../_lib/slice";
 import { toMinorAllowZero } from "@/core/finance/money";
 import { refundWouldExceedPaid } from "@/core/finance/refundBounds";
 import { createNotification } from "../../_lib/notify";
@@ -28,10 +28,8 @@ const ELIGIBLE_REQUEST_STATUSES = [
 ];
 
 export async function POST(req: NextRequest) {
+  return withCallerUser(req, async (auth) => {
   try {
-    const auth = await requireCallerUser(req);
-    if (!auth.ok) return auth.res;
-
     const { requestId, reason, description } = await req.json();
 
     if (!requestId || !reason) {
@@ -191,4 +189,5 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

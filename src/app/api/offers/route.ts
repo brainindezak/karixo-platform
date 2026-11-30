@@ -9,12 +9,11 @@ import { checkServiceEligibility } from "@/core/trust/qualification-db";
 import { requireCapability } from "../_lib/capability";
 import {
   fetchOffersForCaller,
-  requireCallerUser,
+  withCallerUser,
 } from "../_lib/slice";
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   const url = new URL(req.url);
   const result = await fetchOffersForCaller(auth.callerUser, {
@@ -31,11 +30,11 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json({ success: true, data: { offers: result.offers } });
+  });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   // ── Central capability gate (F-1 remediation) ─────────────────────────
   // The gate is the OUTER authorization check and runs BEFORE the request
@@ -230,4 +229,5 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  });
 }

@@ -4,17 +4,13 @@ import { db } from "@/db";
 import { bookings, services } from "@/db/schema";
 import { quoteForOffer } from "@/services/finance/contract-service";
 import { buildPaymentIntentPreview, readBookingPrincipal } from "@/core/finance/payment-intent-preview";
-import { requireCallerUser } from "../../../_lib/slice";
+import { withCallerUser } from "../../../_lib/slice";
 
 const headers = { "Cache-Control": "private, no-store" };
 
 /** No contract, money, or booking state is created or changed by this read. */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) {
-    auth.res.headers.set("Cache-Control", headers["Cache-Control"]);
-    return auth.res;
-  }
+  return withCallerUser(req, async (auth) => {
   const { id } = await params;
   const conflict = (error: string) => NextResponse.json({ error, chargeAuthorized: false }, { status: 409, headers });
   // Even staff cannot use this customer quote endpoint to discover bookings.
@@ -39,4 +35,5 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   } catch {
     return conflict("BOOKING_PAYMENT_POLICY_UNAVAILABLE");
   }
+  });
 }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readChatJson, requireChatCaller } from "../../_lib/chat-access";
+import { readChatJson, withChatCaller } from "../../_lib/chat-access";
 import { getTicketDetail, addTicketMessage } from "@/services/tickets/ticket-service";
 import { isUuid } from "@/core/validation/identifiers";
 
@@ -14,9 +14,7 @@ import { isUuid } from "@/core/validation/identifiers";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
-
+  return withChatCaller(req, async (auth) => {
   const { id } = await params;
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "تیکت یافت نشد" }, { status: 404 });
@@ -45,12 +43,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       { status: 500 }
     );
   }
+  });
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
-
+  return withChatCaller(req, async (auth) => {
   const { id } = await params;
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "تیکت یافت نشد" }, { status: 404 });
@@ -94,4 +91,5 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       { status: 500 }
     );
   }
+  });
 }

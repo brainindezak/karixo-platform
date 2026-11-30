@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import {
   serviceBookingConfigs,
   specialistServices,
@@ -96,6 +97,7 @@ async function requireSpecialist(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const staff = await requireSpecialist(req);
   if (!staff.ok) return staff.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.userId }, async () => {
 
   const rows = await db
     .select({
@@ -163,11 +165,13 @@ export async function GET(req: NextRequest) {
       },
     },
   });
+  });
 }
 
 export async function POST(req: NextRequest) {
   const staff = await requireSpecialist(req);
   if (!staff.ok) return staff.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.userId }, async () => {
 
   // Capability gate (§I.3.1 / §I.3.4). `services` is a BASELINE capability —
   // enabled at registration, because claiming a service is the first rung of the
@@ -376,6 +380,7 @@ export async function POST(req: NextRequest) {
       categoryId: service.categoryId,
       categoryName: category?.name ?? null,
     }),
+  });
   });
 }
 

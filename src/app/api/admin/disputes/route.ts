@@ -2,15 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { disputes, requests, users } from "@/db/schema";
-import { requireStaffAccess } from "../../_lib/authorization";
+import { withStaffAccess } from "../../_lib/authorization";
 
 // ─── KARIXO ADMIN DISPUTES (final completion) ───────────────────────────────
 // GET /api/admin/disputes — real dispute list from PostgreSQL (staff-only).
 // Honest empty state when no disputes exist yet.
 
 export async function GET(req: NextRequest) {
-  const staff = await requireStaffAccess(req, "disputes.manage");
-  if (!staff.ok) return staff.res;
+  return withStaffAccess(req, "disputes.manage", async (_staff) => {
 
   const rows = await db
     .select({
@@ -51,5 +50,6 @@ export async function GET(req: NextRequest) {
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
     })),
+  });
   });
 }
