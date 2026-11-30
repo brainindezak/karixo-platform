@@ -1880,15 +1880,27 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     // remain bound to the specialist's signed identity.
     const scheduleOwner = `rls-calendar-owner-${crypto.randomUUID()}`;
     const scheduleHidden = `rls-calendar-hidden-${crypto.randomUUID()}`;
+    const scheduleClient = `rls-calendar-client-${crypto.randomUUID()}`;
+    const scheduleOtherClient = `rls-calendar-client-${crypto.randomUUID()}`;
     const scheduleOwnerProfile = `rls-calendar-profile-${crypto.randomUUID()}`;
     const scheduleHiddenProfile = `rls-calendar-profile-${crypto.randomUUID()}`;
+    const scheduleClientProfile = `rls-calendar-client-profile-${crypto.randomUUID()}`;
+    const scheduleOtherClientProfile = `rls-calendar-client-profile-${crypto.randomUUID()}`;
     const scheduleCategory = `rls-calendar-category-${crypto.randomUUID()}`;
     const scheduleService = `rls-calendar-service-${crypto.randomUUID()}`;
+    const scheduleBooking = `bk_rls_${crypto.randomUUID()}`;
+    const scheduleOtherBooking = `bk_rls_${crypto.randomUUID()}`;
+    const slotLeaseOther = crypto.randomUUID();
+    const slotLeaseExpired = crypto.randomUUID();
     await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
-      ($1,'09990000971','specialist',true),($2,'09990000972','specialist',true)`, [scheduleOwner, scheduleHidden]);
+      ($1,'09990000971','specialist',true),($2,'09990000972','specialist',true),
+      ($3,'09990000973','client',true),($4,'09990000974','client',true)`,
+      [scheduleOwner,scheduleHidden,scheduleClient,scheduleOtherClient]);
     await admin.query(`INSERT INTO public.specialist_profiles(id,user_id,verification_status,is_available) VALUES
       ($1,$2,'approved',true),($3,$4,'approved',false)`,
       [scheduleOwnerProfile,scheduleOwner,scheduleHiddenProfile,scheduleHidden]);
+    await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES ($1,$2),($3,$4)`,
+      [scheduleClientProfile,scheduleClient,scheduleOtherClientProfile,scheduleOtherClient]);
     await admin.query(`INSERT INTO public.categories(id,name,slug) VALUES ($1,'RLS calendar fixture',$2)`,
       [scheduleCategory, scheduleCategory]);
     await admin.query(`INSERT INTO public.services(id,category_id,name,slug) VALUES ($1,$2,'RLS calendar service',$3)`,
@@ -1901,6 +1913,11 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       ($1,$3,true),($2,$3,false)`, [scheduleOwnerProfile,scheduleHiddenProfile,scheduleService]);
     await admin.query(`INSERT INTO public.specialist_services(specialist_id,service_id,is_active) VALUES
       ($1,$3,true),($2,$3,false)`, [scheduleOwnerProfile,scheduleHiddenProfile,scheduleService]);
+    await admin.query(`INSERT INTO public.bookings(id,specialist_id,client_id,user_id,service_id,booking_date,start_time,end_time,status,price)
+      VALUES ($1,$2,$3,$4,$5,current_date+10,'10:00','11:00','confirmed',100),
+        ($6,$7,$8,$9,$5,current_date+11,'10:00','11:00','confirmed',100)`,
+      [scheduleBooking,scheduleOwnerProfile,scheduleClientProfile,scheduleClient,scheduleService,
+        scheduleOtherBooking,scheduleHiddenProfile,scheduleOtherClientProfile,scheduleOtherClient]);
     const calendarAcl = (await admin.query(`SELECT
       has_table_privilege('karixo_runtime','public.booking_settings','DELETE') AS can_delete_settings,
       has_column_privilege('karixo_runtime','public.booking_settings','id','INSERT') AS can_choose_settings_id,
@@ -1937,7 +1954,93 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     assert.equal(calendarAsOwner.ownUpdate,1,'signed specialist retains own calendar management');
     assert.equal(calendarAsOwner.ownInsert,1,'signed specialist retains own calendar exception creation');
     assert.equal(calendarAsOwner.forgedInsertRejected,true,'signed specialist cannot create a calendar for a different specialist');
-    await admin.query('DELETE FROM public.users WHERE id=ANY($1::text[])',[ [scheduleOwner,scheduleHidden] ]);
+
+    const bookingActorResult = await runWithRlsUserIdentity({kind:'user',subject:scheduleClient}, () => database.transaction(async tx => {
+      await tx.execute(sql`INSERT INTO public.booking_risk_assessments(booking_id,specialist_id,client_id,
+        customer_risk_score,specialist_risk_score,overall_risk_level,customer_reasons,specialist_reasons,action_taken)
+        VALUES (${scheduleBooking},${scheduleOwnerProfile},${scheduleClientProfile},10,5,'LOW','[]'::jsonb,'[]'::jsonb,'allow')`);
+      const [event] = (await tx.execute(sql`INSERT INTO public.booking_events(booking_id,actor_id,actor_role,from_status,to_status,action)
+        VALUES (${scheduleBooking},${scheduleClient},'client',NULL,'confirmed','request') RETURNING id`)).rows;
+      const applied = (await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${event.id}::uuid) AS applied`)).rows[0].applied;
+      const replayed = (await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${event.id}::uuid) AS applied`)).rows[0].applied;
+      const stats = (await tx.execute(sql`SELECT total_bookings,active_bookings_count FROM public.specialist_booking_stats
+        WHERE specialist_id=${scheduleOwnerProfile}`)).rows[0];
+      let forgedRiskRejected=false, forgedEventRejected=false, forgedStatsRejected=false, directStatsUpdateRejected=false, riskReadDenied=false;
+      try { await tx.transaction(sp => sp.execute(sql`INSERT INTO public.booking_risk_assessments(booking_id,specialist_id,client_id,
+        customer_risk_score,specialist_risk_score,overall_risk_level,customer_reasons,specialist_reasons,action_taken)
+        VALUES (${scheduleOtherBooking},${scheduleHiddenProfile},${scheduleOtherClientProfile},10,5,'LOW','[]'::jsonb,'[]'::jsonb,'allow')`)); }
+      catch { forgedRiskRejected=true; }
+      try { await tx.transaction(sp => sp.execute(sql`INSERT INTO public.booking_events(booking_id,actor_id,actor_role,from_status,to_status,action)
+        VALUES (${scheduleBooking},${scheduleClient},'client','confirmed','no_show','mark_no_show')`)); }
+      catch { forgedEventRejected=true; }
+      try { await tx.transaction(sp => sp.execute(sql`INSERT INTO public.specialist_booking_stats(id,specialist_id,total_bookings)
+        VALUES (${scheduleHiddenProfile},${scheduleHiddenProfile},0)`)); }
+      catch { forgedStatsRejected=true; }
+      try { await tx.transaction(sp => sp.execute(sql`UPDATE public.specialist_booking_stats SET total_bookings=999
+        WHERE specialist_id=${scheduleOwnerProfile}`)); }
+      catch { directStatsUpdateRejected=true; }
+      try { await tx.transaction(sp => sp.execute(sql`SELECT * FROM public.booking_risk_assessments WHERE booking_id=${scheduleBooking}`)); }
+      catch { riskReadDenied=true; }
+      const hiddenStats = await tx.execute(sql`SELECT specialist_id FROM public.specialist_booking_stats WHERE specialist_id=${scheduleHiddenProfile}`);
+      return {applied,replayed,stats,forgedRiskRejected,forgedEventRejected,forgedStatsRejected,directStatsUpdateRejected,riskReadDenied,
+        hiddenStats:hiddenStats.rowCount};
+    }));
+    assert.deepEqual(bookingActorResult,{applied:true,replayed:false,stats:{total_bookings:1,active_bookings_count:1},
+      forgedRiskRejected:true,forgedEventRejected:true,forgedStatsRejected:true,directStatsUpdateRejected:true,riskReadDenied:true,hiddenStats:0},
+      'booking risk inserts are linked to the signed booking owner, audit events are transition-bound, and only the event consumer mutates stats');
+
+    const noShowResult = await runWithRlsUserIdentity({kind:'user',subject:scheduleOwner}, () => database.transaction(async tx => {
+      await tx.execute(sql`UPDATE public.bookings SET status='no_show',updated_at=clock_timestamp() WHERE id=${scheduleBooking}`);
+      const [event] = (await tx.execute(sql`INSERT INTO public.booking_events(booking_id,actor_id,actor_role,from_status,to_status,action)
+        VALUES (${scheduleBooking},${scheduleOwner},'specialist','confirmed','no_show','mark_no_show') RETURNING id`)).rows;
+      await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${event.id}::uuid)`);
+      return (await tx.execute(sql`SELECT total_bookings,completed_bookings,no_show_count,active_bookings_count
+        FROM public.specialist_booking_stats WHERE specialist_id=${scheduleOwnerProfile}`)).rows[0];
+    }));
+    assert.deepEqual(noShowResult,{total_bookings:1,completed_bookings:0,no_show_count:1,active_bookings_count:0},
+      'valid specialist no-show transition updates derived counters atomically');
+
+    await admin.query(`INSERT INTO public.slot_reservations(id,specialist_id,booking_date,start_time,reserved_by,expires_at)
+      VALUES ($1,$2,current_date+12,'11:00',$3,clock_timestamp()+interval '5 minutes'),
+        ($4,$2,current_date+13,'13:00',$5,clock_timestamp()-interval '1 second')`,
+      [slotLeaseOther,scheduleOwnerProfile,scheduleOtherClient,slotLeaseExpired,scheduleClient]);
+    const slotActorResult = await runWithRlsUserIdentity({kind:'user',subject:scheduleClient}, () => database.transaction(async tx => {
+      const [own] = (await tx.execute(sql`INSERT INTO public.slot_reservations(specialist_id,booking_date,start_time,reserved_by,expires_at)
+        VALUES (${scheduleOwnerProfile},current_date+10,'09:00',${scheduleClient},clock_timestamp()+interval '5 minutes')
+        RETURNING id,reserved_by`)).rows;
+      const ownRows = await tx.execute(sql`SELECT id FROM public.slot_reservations ORDER BY id`);
+      const projection = await tx.execute(sql`SELECT * FROM public.karixo_rls_active_slot_reservations(${scheduleOwnerProfile},NULL::date[])`);
+      let forgedLeaseRejected=false, crossLeaseUpdate=0, deleteDenied=false, purgeLimitRejected=false;
+      try { await tx.transaction(sp => sp.execute(sql`INSERT INTO public.slot_reservations(specialist_id,booking_date,start_time,reserved_by,expires_at)
+        VALUES (${scheduleOwnerProfile},current_date+10,'14:00',${scheduleOtherClient},clock_timestamp()+interval '5 minutes')`)); }
+      catch { forgedLeaseRejected=true; }
+      crossLeaseUpdate=(await tx.execute(sql`UPDATE public.slot_reservations SET status='released' WHERE id=${slotLeaseOther} RETURNING id`)).rowCount;
+      try { await tx.transaction(sp => sp.execute(sql`DELETE FROM public.slot_reservations WHERE id=${own.id}`)); }
+      catch { deleteDenied=true; }
+      try { await tx.transaction(sp => sp.execute(sql`SELECT public.karixo_rls_purge_slot_reservations(5001)`)); }
+      catch { purgeLimitRejected=true; }
+      const purged = (await tx.execute(sql`SELECT public.karixo_rls_purge_slot_reservations(20) AS deleted`)).rows[0].deleted;
+      return {own,ownRows:ownRows.rows,projection:projection.rows,forgedLeaseRejected,crossLeaseUpdate,deleteDenied,purgeLimitRejected,purged};
+    }));
+    assert.equal(slotActorResult.own.reserved_by,scheduleClient);
+    assert.equal(slotActorResult.ownRows.length,2,'a holder sees only its own lease row');
+    assert.deepEqual(Object.keys(slotActorResult.projection[0]).sort(),['booking_date','held_by_caller','start_time'],
+      'availability projection reveals no lease id or user id');
+    assert.equal(slotActorResult.projection.length,2,'active unexpired leases hide their slots');
+    assert.equal(slotActorResult.projection.filter(row=>row.held_by_caller).length,1,'projection identifies only whether a lease belongs to this caller');
+    assert.equal(slotActorResult.forgedLeaseRejected,true);
+    assert.equal(slotActorResult.crossLeaseUpdate,0);
+    assert.equal(slotActorResult.deleteDenied,true);
+    assert.equal(slotActorResult.purgeLimitRejected,true);
+    assert.ok(Number(slotActorResult.purged)>=1,'bounded privileged cleanup removes expired leases');
+    const slotAcl=(await admin.query(`SELECT has_table_privilege('karixo_worker','public.slot_reservations','DELETE') AS worker_delete,
+      has_function_privilege('karixo_worker','public.karixo_rls_purge_slot_reservations(integer)','EXECUTE') AS worker_purge,
+      (SELECT relrowsecurity FROM pg_class WHERE oid='public.slot_reservations'::regclass) AS slot_rls,
+      (SELECT relrowsecurity FROM pg_class WHERE oid='public.specialist_booking_stats'::regclass) AS stats_rls,
+      (SELECT relrowsecurity FROM pg_class WHERE oid='public.booking_risk_assessments'::regclass) AS risk_rls`)).rows[0];
+    assert.deepEqual(slotAcl,{worker_delete:false,worker_purge:true,slot_rls:true,stats_rls:true,risk_rls:true});
+
+    await admin.query('DELETE FROM public.users WHERE id=ANY($1::text[])',[[scheduleOwner,scheduleHidden,scheduleClient,scheduleOtherClient]]);
     await admin.query('DELETE FROM public.categories WHERE id=$1',[scheduleCategory]);
 
     // Exercise the application session manager under the actual restricted

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { bookings, bookingEvents, specialistBookingStats, systemSettings } from "@/db/schema";
+import { bookings, bookingEvents, systemSettings } from "@/db/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { getSpecialistProfileForUser, withCallerUser } from "../../_lib/slice";
 import { requireCapability } from "../../_lib/capability";
@@ -174,7 +174,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!updated) return { conflict: true as const };
 
   // Event log — mandatory
-  await tx.insert(bookingEvents).values({
+  const [bookingEvent] = await tx.insert(bookingEvents).values({
     bookingId: id,
     actorId: auth.callerUser.user.id,
     actorRole: role,
@@ -190,87 +190,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       autoReleaseAt: updates.autoReleaseAt,
       ip: req.headers.get("x-forwarded-for") || null,
     },
-  } as any);
-
-  // Update reliability stats. Locked with FOR UPDATE because the score below
-  // is derived from the counters -- a plain read-modify-write would let a
-  // concurrent transition overwrite both the counters and the score.
-  const [stats] = await tx
-    .select()
-    .from(specialistBookingStats)
-    .where(eq(specialistBookingStats.specialistId, booking.specialistId))
-    .for("update")
-    .limit(1);
-
-  if (stats) {
-    let statsUpdate: any = { updatedAt: new Date() };
-    if (result.nextStatus === "completed" || result.nextStatus === "waiting_confirmation") {
-      // completed by specialist counts as completed for now, but final settlement needs customer confirmation
-      // We increment completed only after customer confirmed
-    }
-    if (result.nextStatus === "customer_confirmed") {
-      statsUpdate.completedBookings = stats.completedBookings + 1;
-      statsUpdate.activeBookingsCount = Math.max(0, stats.activeBookingsCount - 1);
-    }
-    if (result.nextStatus === "cancelled") {
-      const isSpecialistCancel = action === "cancel_by_specialist";
-      statsUpdate.cancelledBySpecialist = isSpecialistCancel ? stats.cancelledBySpecialist + 1 : stats.cancelledBySpecialist;
-      statsUpdate.cancelledByClient = !isSpecialistCancel ? stats.cancelledByClient + 1 : stats.cancelledByClient;
-      statsUpdate.activeBookingsCount = Math.max(0, stats.activeBookingsCount - 1);
-    }
-    if (result.nextStatus === "no_show") {
-      statsUpdate.noShowCount = stats.noShowCount + 1;
-      statsUpdate.lastNoShowAt = new Date();
-      statsUpdate.activeBookingsCount = Math.max(0, stats.activeBookingsCount - 1);
-      // Phase 8 No Show System: 1 warning, 3 limited, 5 disable
-      const newNoShowCount = stats.noShowCount + 1;
-      if (newNoShowCount >= 5) {
-        statsUpdate.isBookingDisabled = true;
-        statsUpdate.isBookingLimited = true;
-        statsUpdate.limitedReason = "5 No Show — رزرو غیرفعال شد";
-      } else if (newNoShowCount >= 3) {
-        statsUpdate.isBookingLimited = true;
-        statsUpdate.limitedReason = "3 No Show — ظرفیت محدود شد";
-      }
-    }
-    if (result.nextStatus === "disputed") {
-      statsUpdate.disputeCount = (stats.disputeCount || 0) + 1;
-    }
-    if (action === "start_service") {
-      // Check delay: if start is after scheduled time
-      try {
-        const scheduled = new Date(`${booking.bookingDate}T${booking.startTime}:00`);
-        const now = new Date();
-        if (now.getTime() - scheduled.getTime() > 15 * 60 * 1000) {
-          statsUpdate.delayedStartCount = (stats.delayedStartCount || 0) + 1;
-        }
-      } catch {}
-    }
-    // Recalculate reliability score
-    const total = stats.totalBookings || 1;
-    const completed = statsUpdate.completedBookings ?? stats.completedBookings;
-    const cancelledBySpec = statsUpdate.cancelledBySpecialist ?? stats.cancelledBySpecialist;
-    const noShow = statsUpdate.noShowCount ?? stats.noShowCount;
-    const avgResponse = stats.avgResponseMinutes || 30;
-    const completionRate = Math.round((completed / total) * 100);
-    const onTimeRate = Math.max(0, 100 - ((cancelledBySpec + noShow) / total) * 100);
-    let responseRate = 100;
-    if (avgResponse > 15) responseRate = 90;
-    if (avgResponse > 30) responseRate = 75;
-    if (avgResponse > 60) responseRate = 50;
-    if (avgResponse > 120) responseRate = 25;
-    const reliability = Math.round(0.4 * completionRate + 0.3 * onTimeRate + 0.2 * responseRate + 0.1 * (100 - noShow * 2));
-    statsUpdate.bookingReliabilityScore = Math.min(100, Math.max(0, reliability));
-    // Trust level
-    if (reliability >= 90) statsUpdate.trustLevel = "trusted";
-    else if (reliability >= 75) statsUpdate.trustLevel = "reliable";
-    else if (reliability >= 50) statsUpdate.trustLevel = "normal";
-    else statsUpdate.trustLevel = "limited";
-
-    if (Object.keys(statsUpdate).length > 1) {
-      await tx.update(specialistBookingStats).set(statsUpdate).where(eq(specialistBookingStats.specialistId, booking.specialistId));
-    }
-  }
+  } as any).returning({ id: bookingEvents.id });
+  await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${bookingEvent.id}::uuid)`);
 
   return { conflict: false as const, updated };
   });

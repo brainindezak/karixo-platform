@@ -17,7 +17,7 @@
 import { db } from "@/db";
 import type { MaintenanceConnection } from "@/db/maintenance-connection";
 import { bookings, bookingEvents, systemSettings } from "@/db/schema";
-import { eq, and, lte, asc } from "drizzle-orm";
+import { eq, and, lte, asc, sql } from "drizzle-orm";
 
 export async function autoReleaseExpiredConfirmations(conn: MaintenanceConnection = db, callerOwnsTransaction = false): Promise<{ processed: number; bookings: string[] }> {
   // Get safety window hours from system settings
@@ -51,7 +51,7 @@ export async function autoReleaseExpiredConfirmations(conn: MaintenanceConnectio
       if (flipped.length === 0) continue;
 
       // Status and audit event commit or roll back together; no money moves here.
-      await tx.insert(bookingEvents).values({
+      const [event] = await tx.insert(bookingEvents).values({
         bookingId: booking.id,
         actorId: null,
         actorRole: "system",
@@ -60,7 +60,8 @@ export async function autoReleaseExpiredConfirmations(conn: MaintenanceConnectio
         action: "auto_release",
         description: `تایید خودکار پس از Safety Window ${safetyHours} ساعت — مشتری در مهلت اعتراض نکرد`,
         metadata: { safetyHours, autoReleaseAt: booking.autoReleaseAt },
-      });
+      }).returning({ id: bookingEvents.id });
+      await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${event.id}::uuid)`);
       processedIds.push(booking.id);
     }
     return { processed: processedIds.length, bookings: processedIds };

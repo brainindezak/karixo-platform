@@ -6,7 +6,6 @@ import {
   bookingSettings,
   availabilityRules,
   availabilityExceptions,
-  specialistBookingStats,
   customerBookingStats,
   clientProfiles,
   services,
@@ -247,9 +246,8 @@ export async function POST(req: NextRequest) {
   // P8: active slot leases hide the slot from OTHER clients (the caller's own
   // lease stays visible so they can complete their own booking).
   const activeLeases = await getActiveReservationsForSpecialist(specialistId);
-  const callerId = auth.callerUser.user.id;
   const otherReservations = activeLeases
-    .filter((r) => r.reservedBy !== callerId)
+    .filter((r) => !r.heldByCaller)
     .map((r) => ({ bookingDate: r.bookingDate, startTime: r.startTime }));
 
   const slots = generateAvailableSlots({
@@ -331,20 +329,6 @@ export async function POST(req: NextRequest) {
 
   // If HIGH risk, block or require review
   if (riskAssessment.overallRiskLevel === "HIGH") {
-    // Log risk assessment
-    try {
-      await db.insert(bookingRiskAssessments).values({
-        bookingId: `temp_${Date.now()}`,
-        specialistId,
-        clientId: clientProfile.id,
-        customerRiskScore: riskAssessment.customerRiskScore,
-        specialistRiskScore: riskAssessment.specialistRiskScore,
-        overallRiskLevel: riskAssessment.overallRiskLevel,
-        customerReasons: riskAssessment.customerReasons as any,
-        specialistReasons: riskAssessment.specialistReasons as any,
-        actionTaken: riskAssessment.actionTaken,
-      } as any);
-    } catch {}
     return NextResponse.json({
       error: "HIGH_RISK",
       message: riskAssessment.messageFa,
@@ -459,7 +443,7 @@ export async function POST(req: NextRequest) {
       isPaid: false,
     } as any).returning();
 
-    await tx.insert(bookingEvents).values({
+    const [bookingEvent] = await tx.insert(bookingEvents).values({
       bookingId: id,
       actorId: auth.callerUser.user.id,
       actorRole: auth.callerUser.user.role,
@@ -477,7 +461,8 @@ export async function POST(req: NextRequest) {
         risk: riskAssessment,
         ip: req.headers.get("x-forwarded-for") || null,
       },
-    } as any);
+    } as any).returning({ id: bookingEvents.id });
+    await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${bookingEvent.id}::uuid)`);
 
     // P8: consume the caller's slot lease inside the SAME transaction so the
     // lease can never be reused after a successful booking. Best-effort — the
@@ -522,38 +507,6 @@ export async function POST(req: NextRequest) {
       });
     } catch (e) {
       console.warn("Failed to create booking conversation", e);
-    }
-
-    // Update stats
-    // Counters are incremented in SQL, not read-modify-written in JS. The old
-    // `value + 1` form read a value that was already stale by the time the
-    // UPDATE landed, so concurrent bookings silently overwrote each other:
-    // measured against Postgres, 50 concurrent bookings recorded 4. Because
-    // activeBookingsCount feeds the anti-abuse booking limit above, an
-    // undercount also quietly raised every customer's effective ceiling.
-    if (!specStats) {
-      await tx.insert(specialistBookingStats).values({
-        id: specialistId,
-        specialistId,
-        totalBookings: 1,
-        activeBookingsCount: 1,
-        lastBookingAt: new Date(),
-      } as any).onConflictDoUpdate({
-        target: specialistBookingStats.specialistId,
-        set: {
-          totalBookings: sql`${specialistBookingStats.totalBookings} + 1`,
-          activeBookingsCount: sql`coalesce(${specialistBookingStats.activeBookingsCount}, 0) + 1`,
-          lastBookingAt: new Date(),
-          updatedAt: new Date(),
-        },
-      });
-    } else {
-      await tx.update(specialistBookingStats).set({
-        totalBookings: sql`${specialistBookingStats.totalBookings} + 1`,
-        activeBookingsCount: sql`coalesce(${specialistBookingStats.activeBookingsCount}, 0) + 1`,
-        lastBookingAt: new Date(),
-        updatedAt: new Date(),
-      }).where(eq(specialistBookingStats.specialistId, specialistId));
     }
 
     await tx.update(customerBookingStats).set({

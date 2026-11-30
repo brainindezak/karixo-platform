@@ -14,7 +14,7 @@
 //   - Expired leases are filtered at read time and purged by the scheduled
 //     cleanup job (idempotent DELETE).
 
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import type { MaintenanceConnection } from "@/db/maintenance-connection";
 import { slotReservations } from "@/db/schema";
@@ -37,6 +37,15 @@ export interface ActiveSlotReservation {
   reservedBy: string;
   expiresAt: Date;
   status: string;
+}
+
+/** Availability projection intentionally excludes lease IDs and user IDs. */
+export interface AvailabilitySlotReservation {
+  specialistId: string;
+  bookingDate: string;
+  startTime: string;
+  heldByCaller: boolean;
+  status: "active";
 }
 
 /**
@@ -157,37 +166,32 @@ export async function consumeSlotReservations(
 export async function getActiveReservations(
   specialistId: string,
   dates: string[]
-): Promise<ActiveSlotReservation[]> {
+): Promise<AvailabilitySlotReservation[]> {
   if (dates.length === 0) return [];
-  const rows = await db
-    .select()
-    .from(slotReservations)
-    .where(
-      and(
-        eq(slotReservations.specialistId, specialistId),
-        inArray(slotReservations.bookingDate, dates),
-        eq(slotReservations.status, "active"),
-        gt(slotReservations.expiresAt, new Date())
-      )
-    );
-  return rows as unknown as ActiveSlotReservation[];
+  const result = await db.execute(sql`SELECT booking_date,start_time,held_by_caller
+    FROM public.karixo_rls_active_slot_reservations(${specialistId},${dates}::date[])`);
+  return result.rows.map((row) => ({
+    specialistId,
+    bookingDate: String(row.booking_date),
+    startTime: String(row.start_time),
+    heldByCaller: Boolean(row.held_by_caller),
+    status: "active",
+  })) as AvailabilitySlotReservation[];
 }
 
 /** All active leases (for slot generation on arbitrary ranges). */
 export async function getActiveReservationsForSpecialist(
   specialistId: string
-): Promise<ActiveSlotReservation[]> {
-  const rows = await db
-    .select()
-    .from(slotReservations)
-    .where(
-      and(
-        eq(slotReservations.specialistId, specialistId),
-        eq(slotReservations.status, "active"),
-        gt(slotReservations.expiresAt, new Date())
-      )
-    );
-  return rows as unknown as ActiveSlotReservation[];
+): Promise<AvailabilitySlotReservation[]> {
+  const result = await db.execute(sql`SELECT booking_date,start_time,held_by_caller
+    FROM public.karixo_rls_active_slot_reservations(${specialistId},NULL::date[])`);
+  return result.rows.map((row) => ({
+    specialistId,
+    bookingDate: String(row.booking_date),
+    startTime: String(row.start_time),
+    heldByCaller: Boolean(row.held_by_caller),
+    status: "active",
+  })) as AvailabilitySlotReservation[];
 }
 
 /**
@@ -197,17 +201,6 @@ export async function getActiveReservationsForSpecialist(
  * from the scheduled cleanup job.
  */
 export async function purgeExpiredSlotReservations(limit = 500, conn: MaintenanceConnection = db): Promise<number> {
-  const now = new Date();
-  const terminalCutoff = new Date(now.getTime() - SLOT_RESERVATION_TTL_MS).toISOString();
-  // Expired active leases + non-active terminal rows older than the TTL.
-  const result = await conn.execute(sql`
-    WITH batch AS (
-      SELECT id FROM slot_reservations
-      WHERE (status = 'active' AND expires_at < now())
-         OR (status <> 'active' AND created_at < ${terminalCutoff}::timestamptz)
-      LIMIT ${limit}
-    )
-    DELETE FROM slot_reservations WHERE id IN (SELECT id FROM batch)
-  `);
-  return Number(result.rowCount ?? 0);
+  const result = await conn.execute(sql`SELECT public.karixo_rls_purge_slot_reservations(${limit}) AS deleted`);
+  return Number((result.rows[0] as { deleted?: number | string } | undefined)?.deleted ?? 0);
 }

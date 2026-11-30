@@ -119,12 +119,14 @@ async function main() {
   );
 
   const patchHits = (patchRoute.match(lostUpdate) ?? []).filter((m) => !m.includes("sql`"));
-  // The transition route derives a reliability score from the counters, so it
-  // reads them — but only under FOR UPDATE, which serialises the whole
-  // read-modify-write. Assert that lock is present rather than banning reads.
+  // Derived counters are serialized in the narrowly granted database event
+  // consumer; route code must never perform a stale read-modify-write.
   check(
-    "booking transition locks the stats row it derives its score from",
-    /\.for\("update"\)/.test(patchRoute),
+    "booking transition applies its event to database-serialized stats",
+    /karixo_rls_apply_booking_stats_event/.test(patchRoute) &&
+      /FROM public\.specialist_booking_stats WHERE specialist_id=b\.specialist_id FOR UPDATE/.test(
+        read("drizzle/0090_booking_operational_data_rls.sql")
+      ),
     patchHits
   );
 
