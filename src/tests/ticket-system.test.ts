@@ -308,7 +308,7 @@ async function main() {
   check(
     "every staff ticket route is behind the staff permission gate",
     [staffQueueSrc, staffDetailSrc, staffMessagesSrc, rebalanceSrc].every(
-      (s) => s.includes("requireStaffAccess(") && s.includes("support.tickets.manage")
+      (s) => s.includes('withStaffAccess(req, "support.tickets.manage"')
     )
   );
   check(
@@ -356,7 +356,7 @@ async function main() {
     "the oversight endpoint is restricted to supervisors (admin / super_admin)",
     ticketOversightSrc.includes("SUPERVISOR_ROLES") &&
       ticketOversightSrc.includes('"super_admin"') &&
-      ticketOversightSrc.includes("requireStaffAccess(")
+      ticketOversightSrc.includes('withStaffAccess(req, "support.tickets.manage"')
   );
   check(
     "the ticket history is written by the service, not the UI",

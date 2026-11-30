@@ -554,6 +554,13 @@
       "when": 1796050863227,
       "tag": "0088_request_booking_support_runtime_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1796050863228,
+      "tag": "0089_specialist_booking_configuration_rls",
+      "breakpoints": true
     }
   ]
 }

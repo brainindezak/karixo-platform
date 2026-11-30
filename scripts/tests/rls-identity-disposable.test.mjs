@@ -1875,6 +1875,71 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       await admin.query("DELETE FROM public.users WHERE id='rls-notification-cleanup'");
     } finally { await Promise.all(workers.map(client => client.end())); }
 
+    // Calendar and service configuration are public only for enabled,
+    // marketplace-visible specialists; hidden/disabled rows and every write
+    // remain bound to the specialist's signed identity.
+    const scheduleOwner = `rls-calendar-owner-${crypto.randomUUID()}`;
+    const scheduleHidden = `rls-calendar-hidden-${crypto.randomUUID()}`;
+    const scheduleOwnerProfile = `rls-calendar-profile-${crypto.randomUUID()}`;
+    const scheduleHiddenProfile = `rls-calendar-profile-${crypto.randomUUID()}`;
+    const scheduleCategory = `rls-calendar-category-${crypto.randomUUID()}`;
+    const scheduleService = `rls-calendar-service-${crypto.randomUUID()}`;
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
+      ($1,'09990000971','specialist',true),($2,'09990000972','specialist',true)`, [scheduleOwner, scheduleHidden]);
+    await admin.query(`INSERT INTO public.specialist_profiles(id,user_id,verification_status,is_available) VALUES
+      ($1,$2,'approved',true),($3,$4,'approved',false)`,
+      [scheduleOwnerProfile,scheduleOwner,scheduleHiddenProfile,scheduleHidden]);
+    await admin.query(`INSERT INTO public.categories(id,name,slug) VALUES ($1,'RLS calendar fixture',$2)`,
+      [scheduleCategory, scheduleCategory]);
+    await admin.query(`INSERT INTO public.services(id,category_id,name,slug) VALUES ($1,$2,'RLS calendar service',$3)`,
+      [scheduleService, scheduleCategory, scheduleService]);
+    await admin.query(`INSERT INTO public.booking_settings(specialist_id,is_booking_enabled) VALUES ($1,true),($2,false)`,
+      [scheduleOwnerProfile,scheduleHiddenProfile]);
+    await admin.query(`INSERT INTO public.availability_rules(specialist_id,day_of_week,start_time,end_time) VALUES
+      ($1,'monday','09:00','10:00'),($2,'monday','10:00','11:00')`, [scheduleOwnerProfile,scheduleHiddenProfile]);
+    await admin.query(`INSERT INTO public.service_booking_configs(specialist_id,service_id,is_active) VALUES
+      ($1,$3,true),($2,$3,false)`, [scheduleOwnerProfile,scheduleHiddenProfile,scheduleService]);
+    await admin.query(`INSERT INTO public.specialist_services(specialist_id,service_id,is_active) VALUES
+      ($1,$3,true),($2,$3,false)`, [scheduleOwnerProfile,scheduleHiddenProfile,scheduleService]);
+    const calendarAcl = (await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.booking_settings','DELETE') AS can_delete_settings,
+      has_column_privilege('karixo_runtime','public.booking_settings','id','INSERT') AS can_choose_settings_id,
+      has_table_privilege('karixo_runtime','public.specialist_services','DELETE') AS can_delete_claims,
+      (SELECT relrowsecurity FROM pg_class WHERE oid='public.booking_settings'::regclass) AS settings_rls,
+      (SELECT relrowsecurity FROM pg_class WHERE oid='public.specialist_services'::regclass) AS claims_rls`)).rows[0];
+    assert.deepEqual(calendarAcl, { can_delete_settings:false, can_choose_settings_id:false,
+      can_delete_claims:false, settings_rls:true, claims_rls:true });
+    assert.deepEqual((await runtime.query(`SELECT specialist_id FROM public.booking_settings ORDER BY specialist_id`)).rows,
+      [{specialist_id:scheduleOwnerProfile}], 'public runtime reads only enabled schedules for approved, available profiles');
+    const calendarAsOwner = await runWithRlsUserIdentity({kind:'user',subject:scheduleOwner}, () => database.transaction(async tx => {
+      const settings = await tx.execute(sql`SELECT specialist_id FROM public.booking_settings ORDER BY specialist_id`);
+      const hiddenRules = await tx.execute(sql`SELECT id FROM public.availability_rules WHERE specialist_id=${scheduleHiddenProfile}`);
+      const hiddenConfig = await tx.execute(sql`SELECT id FROM public.service_booking_configs WHERE specialist_id=${scheduleHiddenProfile}`);
+      const hiddenClaim = await tx.execute(sql`SELECT id FROM public.specialist_services WHERE specialist_id=${scheduleHiddenProfile}`);
+      const crossUpdate = await tx.execute(sql`UPDATE public.booking_settings SET daily_capacity=99 WHERE specialist_id=${scheduleHiddenProfile} RETURNING id`);
+      const ownUpdate = await tx.execute(sql`UPDATE public.booking_settings SET daily_capacity=9 WHERE specialist_id=${scheduleOwnerProfile} RETURNING id`);
+      const ownInsert = await tx.execute(sql`INSERT INTO public.availability_exceptions(specialist_id,exception_date,reason)
+        VALUES (${scheduleOwnerProfile},'2099-01-01','owner fixture') RETURNING id`);
+      let forgedInsertRejected = false;
+      try {
+        await tx.transaction(savepoint => savepoint.execute(sql`INSERT INTO public.booking_settings(specialist_id)
+          VALUES (${scheduleHiddenProfile})`));
+      } catch { forgedInsertRejected = true; }
+      return { settings:settings.rows, hiddenRules:hiddenRules.rowCount, hiddenConfig:hiddenConfig.rowCount,
+        hiddenClaim:hiddenClaim.rowCount, crossUpdate:crossUpdate.rowCount, ownUpdate:ownUpdate.rowCount,
+        ownInsert:ownInsert.rowCount, forgedInsertRejected };
+    }));
+    assert.deepEqual(calendarAsOwner.settings,[{specialist_id:scheduleOwnerProfile}]);
+    assert.equal(calendarAsOwner.hiddenRules,0);
+    assert.equal(calendarAsOwner.hiddenConfig,0);
+    assert.equal(calendarAsOwner.hiddenClaim,0);
+    assert.equal(calendarAsOwner.crossUpdate,0,'owner cannot mutate another specialist calendar');
+    assert.equal(calendarAsOwner.ownUpdate,1,'signed specialist retains own calendar management');
+    assert.equal(calendarAsOwner.ownInsert,1,'signed specialist retains own calendar exception creation');
+    assert.equal(calendarAsOwner.forgedInsertRejected,true,'signed specialist cannot create a calendar for a different specialist');
+    await admin.query('DELETE FROM public.users WHERE id=ANY($1::text[])',[ [scheduleOwner,scheduleHidden] ]);
+    await admin.query('DELETE FROM public.categories WHERE id=$1',[scheduleCategory]);
+
     // Exercise the application session manager under the actual restricted
     // runtime DSN: signed creation works pre-auth, session lookup establishes
     // identity, and logout revokes only the presented token.
