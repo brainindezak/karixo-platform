@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { customerBookingStats, clientProfiles } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { withCallerUser } from "../../_lib/slice";
 import { calculateCustomerReliability } from "@/core/booking/customerReliability";
 
@@ -16,17 +16,9 @@ export async function GET(req: NextRequest) {
   const [clientProfile] = await db.select({ id: clientProfiles.id }).from(clientProfiles).where(eq(clientProfiles.userId, auth.callerUser.user.id)).limit(1);
   if (!clientProfile) return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل یافت نشد" }, { status: 404 });
 
-  let [stats] = await db.select().from(customerBookingStats).where(eq(customerBookingStats.clientId, clientProfile.id)).limit(1);
-  if (!stats) {
-    const [inserted] = await db.insert(customerBookingStats).values({
-      id: `cbs_${clientProfile.id}`,
-      clientId: clientProfile.id,
-      userId: auth.callerUser.user.id,
-      totalBookings: 0,
-      reliabilityScore: 85,
-    } as any).returning();
-    stats = inserted as any;
-  }
+  await db.execute(sql`SELECT public.karixo_rls_ensure_customer_booking_stats(${clientProfile.id})`);
+  const [stats] = await db.select().from(customerBookingStats)
+    .where(eq(customerBookingStats.clientId, clientProfile.id)).limit(1);
 
   const reliability = calculateCustomerReliability({
     totalBookings: stats.totalBookings,

@@ -395,6 +395,11 @@ async function main() {
     "account delete inspects specialist-owned bookings",
     deleteSrc.includes("eq(bookings.specialistId")
   );
+  check(
+    "account deletion blocks unresolved booking confirmation and settlement states",
+    deleteSrc.includes('"waiting_confirmation"') && deleteSrc.includes('"customer_confirmed"') &&
+      deleteSrc.includes('"waiting_settlement"')
+  );
 
   // ── 13. OG prerender must not hit Google Fonts / dingbat fallbacks ──────
   const ogSrc = read("src/app/opengraph-image.tsx");

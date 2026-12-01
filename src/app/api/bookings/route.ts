@@ -109,18 +109,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل کارفرما یافت نشد" }, { status: 404 });
   }
 
-  let [customerStats] = await db.select().from(customerBookingStats).where(eq(customerBookingStats.clientId, clientProfile.id)).limit(1);
-  if (!customerStats) {
-    // Create default
-    const [inserted] = await db.insert(customerBookingStats).values({
-      id: `cbs_${clientProfile.id}`,
-      clientId: clientProfile.id,
-      userId: auth.callerUser.user.id,
-      totalBookings: 0,
-      reliabilityScore: 85,
-    } as any).returning();
-    customerStats = inserted as any;
-  }
+  await db.execute(sql`SELECT public.karixo_rls_ensure_customer_booking_stats(${clientProfile.id})`);
+  const [customerStats] = await db.select().from(customerBookingStats)
+    .where(eq(customerBookingStats.clientId, clientProfile.id)).limit(1);
 
   // Check if customer blocked
   if (customerStats.isBlocked) {
@@ -510,13 +501,8 @@ export async function POST(req: NextRequest) {
       console.warn("Failed to create booking conversation", e);
     }
 
-    await tx.update(customerBookingStats).set({
-      totalBookings: sql`${customerBookingStats.totalBookings} + 1`,
-      activeBookingsCount: sql`coalesce(${customerBookingStats.activeBookingsCount}, 0) + 1`,
-      lastBookingAt: new Date(),
-      updatedAt: new Date(),
-    }).where(eq(customerBookingStats.clientId, clientProfile.id));
-
+    // Customer booking counters are updated by the private event-receipt trigger
+    // in the same transaction; application SQL cannot self-edit trust counters.
     return inserted;
     });
 

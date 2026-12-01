@@ -1393,6 +1393,8 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       'unrelated user cannot read booking');
     assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-c'},tx=>tx.execute(sql`UPDATE public.bookings SET status='cancelled' WHERE id='rls-wf-booking-a' RETURNING id`))).rowCount,0,
       'unrelated user cannot mutate another participant’s booking');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`DELETE FROM public.bookings WHERE id='rls-wf-booking-a'`)),
+      error=>(error.cause?.code??error.code)==='42501','even a booking participant has no direct DELETE capability');
     assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-c'},tx=>tx.execute(sql`SELECT id FROM public.booking_events WHERE booking_id='rls-wf-booking-a'`))).rowCount,0,
       'booking audit events inherit participant visibility');
     await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
@@ -1401,6 +1403,13 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       error=>(error.cause?.code??error.code)==='42501','client cannot forge another booking owner');
     assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT user_id FROM public.customer_booking_stats WHERE user_id='rls-chat-c'`))).rowCount,0,
       'customer reliability statistics are owner-private');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      UPDATE public.customer_booking_stats SET is_blocked=true,total_bookings=999 WHERE user_id='rls-chat-a'`)),
+      error=>(error.cause?.code??error.code)==='42501','customer cannot self-adjust trust restrictions or booking counters');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.customer_booking_stats(id,client_id,user_id,is_blocked,total_bookings)
+      VALUES ('rls-forged-stats','rls-chat-client-a','rls-chat-a',false,0)`)),
+      error=>(error.cause?.code??error.code)==='42501','customer cannot mint a replacement stats row with attacker-chosen trust fields');
     assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.tickets`))).rowCount,1,
       'customer support list contains only own tickets');
     assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.ticket_messages WHERE ticket_id='00000000-0000-4000-8000-000000000201'`))).rowCount,1,
@@ -1975,12 +1984,20 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
 
     await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:scheduleClient},tx=>tx.execute(sql`
       UPDATE public.bookings SET status='cancelled',updated_at=clock_timestamp() WHERE id=${scheduleBooking}`)),
-      error=>(error.cause?.code??error.code)==='23514',
+      error=>['42501','23514'].includes(error.cause?.code??error.code),
       'a participant cannot commit a direct status rewrite without its state-machine event and stats receipt');
     await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:scheduleClient},tx=>tx.execute(sql`
       UPDATE public.bookings SET is_paid=true WHERE id=${scheduleBooking}`)),
       error=>(error.cause?.code??error.code)==='42501',
       'booking participants have no direct privilege to forge paid state');
+    await assert.rejects(runWithRlsUserIdentity({kind:'user',subject:scheduleClient},()=>database.transaction(async tx=>{
+      await tx.execute(sql`UPDATE public.bookings SET check_in_at=clock_timestamp(),auto_release_at=clock_timestamp()+interval '30 days',
+        updated_at=clock_timestamp() WHERE id=${scheduleBooking}`);
+      const [event]=(await tx.execute(sql`INSERT INTO public.booking_events(booking_id,actor_id,actor_role,from_status,to_status,action)
+        VALUES (${scheduleBooking},${scheduleClient},'client','confirmed','confirmed','check_in') RETURNING id`)).rows;
+      await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${event.id}::uuid)`);
+    })),error=>(error.cause?.code??error.code)==='42501',
+      'a valid check-in event cannot authorize unrelated deadline changes on the same booking row');
 
     const createdBooking = await runWithRlsUserIdentity({kind:'user',subject:scheduleClient}, () => database.transaction(async tx => {
       const [booking] = (await tx.execute(sql`INSERT INTO public.bookings(id,specialist_id,client_id,user_id,service_id,
@@ -1998,6 +2015,13 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       return booking.id;
     }));
     assert.equal(createdBooking,scheduleCreatedBooking,'a signed client can create a priced, risk-logged booking with its event in one transaction');
+    const customerStatsAfterRequest=await withRlsUserTransaction(database,{kind:'user',subject:scheduleClient},tx=>tx.execute(sql`
+      SELECT total_bookings,active_bookings_count,is_blocked FROM public.customer_booking_stats WHERE user_id=${scheduleClient}`));
+    assert.deepEqual(customerStatsAfterRequest.rows,[{total_bookings:1,active_bookings_count:1,is_blocked:false}],
+      'booking request event receipt updates customer counters exactly once and initializes server-owned trust state');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:scheduleClient},tx=>tx.execute(sql`
+      SELECT public.karixo_rls_ensure_customer_booking_stats(${scheduleOtherClientProfile})`)),
+      error=>(error.cause?.code??error.code)==='42501','stats initialization helper cannot cross-bind another users client profile');
     await admin.query(`INSERT INTO public.bookings(id,specialist_id,client_id,user_id,service_id,booking_date,start_time,end_time,status,price,auto_release_at)
       VALUES ($1,$2,$3,$4,$5,current_date+16,'09:00','10:00','waiting_confirmation',100,clock_timestamp()-interval '1 minute')`,
       [scheduleAutoReleaseBooking,scheduleOwnerProfile,scheduleClientProfile,scheduleClient,scheduleService]);
@@ -2062,6 +2086,10 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     }));
     assert.deepEqual(noShowResult,{total_bookings:2,completed_bookings:0,no_show_count:1,active_bookings_count:1},
       'valid specialist no-show transition updates derived counters atomically');
+    const customerStatsAfterNoShow=await withRlsUserTransaction(database,{kind:'user',subject:scheduleClient},tx=>tx.execute(sql`
+      SELECT total_bookings,active_bookings_count,no_show_count FROM public.customer_booking_stats WHERE user_id=${scheduleClient}`));
+    assert.deepEqual(customerStatsAfterNoShow.rows,[{total_bookings:2,active_bookings_count:1,no_show_count:1}],
+      'validated no-show receipt decrements the customers active count and increments no-shows exactly once');
 
     await admin.query(`INSERT INTO public.slot_reservations(id,specialist_id,booking_date,start_time,reserved_by,expires_at)
       VALUES ($1,$2,current_date+12,'11:00',$3,clock_timestamp()+interval '5 minutes'),

@@ -74,6 +74,9 @@ export async function POST(req: NextRequest) {
         "payment_pending",
         "paid",
         "in_progress",
+        "waiting_confirmation",
+        "customer_confirmed",
+        "waiting_settlement",
         "disputed",
       ];
       const [activeBooking] = await tx

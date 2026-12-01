@@ -131,12 +131,15 @@ async function main() {
   );
 
   // ── 3. Multi-table booking writes must be one unit of work ───────────────
+  const customerStatsMigration = read("drizzle/0092_customer_booking_stats_trust_boundary.sql");
   check(
-    "booking creation writes booking + event + risk log + stats in one transaction",
+    "booking creation writes booking + event + risk log + customer stats in one transaction",
     /db\.transaction\(/.test(createRoute) &&
       /tx\.insert\(bookingEvents\)/.test(createRoute) &&
       /tx\.insert\(bookingRiskAssessments\)/.test(createRoute) &&
-      /tx\.update\(customerBookingStats\)/.test(createRoute)
+      /karixo_rls_apply_booking_stats_event/.test(createRoute) &&
+      /AFTER INSERT ON public\.booking_stats_event_receipts/.test(customerStatsMigration) &&
+      !/tx\.update\(customerBookingStats\)/.test(createRoute)
   );
 
   check(
