@@ -20,21 +20,29 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     "no production/service file may issue direct DELETE users");
 });
 
-test("high-risk whole-row account reads remain visible for the pre-auth refactor", () => {
+test("product queries never return complete user rows", () => {
   const wildcard = inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.wildcardProjection)
     .map(entry => `${entry.file}:${entry.line}`);
-  assert.deepEqual(wildcard, [
-    "src/app/api/auth/otp/request/route.ts:84",
-    "src/app/api/auth/otp/verify/route.ts:171",
-    "src/app/api/auth/otp/verify/route.ts:288",
-    "src/app/api/auth/otp/verify/route.ts:309",
-    "src/app/api/auth/otp/verify/route.ts:323",
-    "src/app/api/auth/recovery/verify/route.ts:106",
-    "src/app/api/auth/webauthn/login/verify/route.ts:119",
-    "src/services/auth/staff-provisioning.ts:153",
-    "src/services/auth/super-admin-bootstrap.ts:107",
-    "src/services/auth/super-admin-bootstrap.ts:118",
-  ]);
+  assert.deepEqual(wildcard, [], "use reviewed column projections, especially before authentication");
+});
+
+test("pre-auth and privileged bootstrap user reads expose only their reviewed fields", () => {
+  const product = inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "from");
+  const preAuthPaths = [
+    "src/app/api/auth/otp/request/route.ts",
+    "src/app/api/auth/otp/verify/route.ts",
+    "src/app/api/auth/recovery/verify/route.ts",
+    "src/app/api/auth/webauthn/login/verify/route.ts",
+    "src/services/auth/staff-provisioning.ts",
+    "src/services/auth/super-admin-bootstrap.ts",
+  ];
+  const reads = product.filter(entry => preAuthPaths.includes(entry.file));
+  assert.ok(reads.length >= preAuthPaths.length, "each reviewed authentication/bootstrap path remains inventoried");
+  for (const entry of reads) {
+    assert.equal(entry.wildcardProjection, false, `${entry.file}:${entry.line}`);
+    assert.ok(!entry.referencedColumns.some(column => ["avatarUrl", "lastLoginAt", "otpCode", "refreshToken"].includes(column)),
+      `${entry.file}:${entry.line} must not select unrelated contact, profile or credential fields`);
+  }
 });
 
 test("the checked-in JSON inventory matches the current source scan", () => {

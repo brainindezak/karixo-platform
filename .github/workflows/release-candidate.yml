@@ -31,7 +31,7 @@ jobs:
       - name: Focused contracts
         shell: bash
         run: |
-          mapfile -t tests < <(find scripts/tests -maxdepth 1 -name '*.test.*' ! -name '*-disposable.test.ts' | sort)
+          mapfile -t tests < <(find scripts/tests -maxdepth 1 -name '*.test.*' ! -name '*-disposable.test.*' | sort)
           node --import tsx --test "${tests[@]}"
       - run: npm audit --omit=dev --audit-level=high
       - name: Offline hosted Netlify-shaped build without test auth

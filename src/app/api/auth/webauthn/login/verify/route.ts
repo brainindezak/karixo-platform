@@ -116,11 +116,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const [user] = await db
-      .select()
-      .from(users)
-      .where(eq(users.id, credentialRow.userId))
-      .limit(1);
+    const [user] = await db.select({
+      id: users.id,
+      phone: users.phone,
+      firstName: users.firstName,
+      lastName: users.lastName,
+      role: users.role,
+      isActive: users.isActive,
+      isVerified: users.isVerified,
+      deletedAt: users.deletedAt,
+      suspendedAt: users.suspendedAt,
+      acceptedTerms: users.acceptedTerms,
+      termsVersion: users.termsVersion,
+    }).from(users).where(eq(users.id, credentialRow.userId)).limit(1);
     if (!user || !isAccountUsable(user) || !isWebAuthnEligibleRole(user.role)) {
       return NextResponse.json(
         { error: "INVALID_CREDENTIAL", message: "ورود با کلید عبور ناموفق بود" },

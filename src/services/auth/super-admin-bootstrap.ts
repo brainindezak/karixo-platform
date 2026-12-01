@@ -105,7 +105,7 @@ async function runBootstrap(): Promise<BootstrapOutcome> {
     const now = new Date();
 
     const [byUsername] = await tx
-      .select()
+      .select({ id: users.id, firstName: users.firstName, lastName: users.lastName })
       .from(users)
       .where(eq(users.username, config.username))
       .limit(1);
@@ -116,7 +116,7 @@ async function runBootstrap(): Promise<BootstrapOutcome> {
       // Adopt the oldest existing super_admin row (legacy bootstrap / manual
       // creation) instead of creating a second privileged identity.
       const [oldest] = await tx
-        .select()
+        .select({ id: users.id, firstName: users.firstName, lastName: users.lastName })
         .from(users)
         .where(eq(users.role, "super_admin"))
         .orderBy(users.createdAt)

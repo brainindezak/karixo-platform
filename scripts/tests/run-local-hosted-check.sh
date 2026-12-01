@@ -23,7 +23,7 @@ password=$(clean node -e 'console.log(require("node:crypto").randomBytes(32).toS
 id=$(clean node -e 'console.log(require("node:crypto").randomUUID())')
 other_id=$(clean node -e 'console.log(require("node:crypto").randomUUID())')
 clean openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
-  -addext subjectAltName=IP:127.0.0.1 -keyout "$work/key.pem" -out "$work/cert.pem" > /dev/null 2>&1
+  -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -keyout "$work/key.pem" -out "$work/cert.pem" > /dev/null 2>&1
 clean "$bin/initdb" -D "$work/data" -U karixo_release_admin --auth-local=trust --auth-host=scram-sha-256 --no-locale --encoding=UTF8 > /dev/null
 cat > "$work/data/pg_hba.conf" <<'CONF'
 local all karixo_release_admin trust

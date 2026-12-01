@@ -17,17 +17,17 @@
 
 این‌ها **call site** هستند، نه query یکتا: یک query ممکن است هم `.from(users)` داشته باشد و هم `.join(users, ...)`. به همین دلیل عدد ۶۹ خواندن قبلی را نباید با تعداد query واقعی یکی دانست. آزمون snapshot تغییر عمدی این فهرست را مجبور به review می‌کند.
 
-اسکن در ۵۵ فایل محصولی که حداقل یک call site مستقیم Drizzle دارند، ۱۰ projection تمام‌ستونی `.select()` را ثبت می‌کند؛ ۷ مورد در مسیرهای ورود/OTP/recovery/WebAuthn و ۳ مورد در provisioning/bootstrap کارکنان‌اند. همچنین ۳۲ خط SQL محصولی با الگوی `FROM/JOIN/UPDATE/INSERT users` شناسایی شده‌اند. تطبیق SQL regex ممکن است false positive داشته باشد و SQL ساخته‌شدهٔ dynamic را کامل پوشش نمی‌دهد.
+بازبینی این inventory باعث شد هر ۱۰ projection تمام‌ستونی Drizzle در مسیرهای pre-auth و provisioning/bootstrap با projectionهای صریح جایگزین شوند؛ مسیرهای محصولی اکنون صفر `.select()` تمام‌ستونی دارند. این تغییر فقط overfetch را کم می‌کند و مجوز SQL را محدود نمی‌سازد. اسکن همچنین ۳۲ خط SQL محصولی با الگوی `FROM/JOIN/UPDATE/INSERT users` شناسایی می‌کند. تطبیق SQL regex ممکن است false positive داشته باشد و SQL ساخته‌شدهٔ dynamic را کامل پوشش نمی‌دهد.
 
 ## گروه‌بندی مسیرها و حداقل دادهٔ مشاهده‌شده
 
 | Call chain / خانواده | فایل‌ها و عملیات شاخص | ستون/عملیات مشاهده‌شده | هویت و ریسک |
 |---|---|---|---|
-| OTP درخواست | `src/app/api/auth/otp/request/route.ts` | lookup با `phone` و `SELECT *`; درج `id, phone, role, is_active, is_verified` | بدون session؛ نیازمند lookup/ثبت‌نام امضاشده و پاسخ ضد-enumeration |
-| OTP تأیید و ثبت‌نام | `src/app/api/auth/otp/verify/route.ts` | چند `SELECT *` با phone/id؛ درج حساب؛ تغییر phone verification، نام، role، terms، login time | بدون session تا اعتبار OTP؛ بدنهٔ role نباید مجوز تعیین نقش privileged باشد |
-| بازیابی حساب | `src/app/api/auth/recovery/verify/route.ts` | `SELECT *` با phone و تغییر `last_login_at` | pre-auth؛ باید به function محدود با OTP/recovery proof منتقل شود |
-| ورود WebAuthn کارکنان | `src/app/api/auth/webauthn/login/verify/route.ts` | یک `SELECT *` و به‌روزرسانی `last_login_at` | قبل از session، وابسته به challenge و credential معتبر |
-| Provisioning/bootstrap کارکنان | `src/services/auth/staff-provisioning.ts`, `staff-auth-service.ts`, `super-admin-bootstrap.ts`, `src/app/api/admin/system-users/...` | username/phone lookup؛ درج/تغییر role، نام، email، active/deleted، username و password-change flag؛ دو `SELECT *` در bootstrap | setup/admin/worker context؛ patchهای پویا باید فیلدبه‌فیلد بررسی شوند |
+| OTP درخواست | `src/app/api/auth/otp/request/route.ts` | lookup با `phone`; projection فقط `id, role, is_active, is_verified, deleted_at, suspended_at`; درج `id, phone, role, is_active, is_verified` | بدون session؛ نیازمند lookup/ثبت‌نام امضاشده و پاسخ ضد-enumeration |
+| OTP تأیید و ثبت‌نام | `src/app/api/auth/otp/verify/route.ts` | lookup محدود با `phone/id`; projection `id, phone, first_name, last_name, role, active/verified, deleted/suspended, accepted_terms, terms_version`; تغییر phone verification، نام، role، terms و login time | بدون session تا اعتبار OTP؛ بدنهٔ role نباید مجوز تعیین نقش privileged باشد |
+| بازیابی حساب | `src/app/api/auth/recovery/verify/route.ts` | projection محدود به فیلدهای auth/profile بازگشتی با `phone`; تغییر `last_login_at` | pre-auth؛ هنوز باید به function محدود با OTP/recovery proof منتقل شود |
+| ورود WebAuthn کارکنان | `src/app/api/auth/webauthn/login/verify/route.ts` | projection محدود account/auth با id متصل به credential؛ به‌روزرسانی `last_login_at` | قبل از session، وابسته به challenge و credential معتبر |
+| Provisioning/bootstrap کارکنان | `src/services/auth/staff-provisioning.ts`, `staff-auth-service.ts`, `super-admin-bootstrap.ts`, `src/app/api/admin/system-users/...` | lookup موجود با projectionهای محدود (staff provisioning: `id, role, username, email`; bootstrap: `id, first_name, last_name`); درج/تغییر role، نام، email، active/deleted، username و password-change flag | setup/admin/worker context؛ patchهای پویا باید فیلدبه‌فیلد بررسی شوند |
 | مالک: پروفایل و حذف حساب | `src/app/api/users/profile/route.ts`, `profile/delete/route.ts`, `src/app/api/specialists/me/route.ts` | نام، phone/email، avatar و owner-row lock؛ تغییر پروفایل/soft-delete و anonymization | بخشی در transaction با هویت امضاشده؛ حذف حساب **hard delete نیست** |
 | صفحه و session context | `src/app/api/_lib/page-guard.ts`, `session-manager.ts`, `_lib/slice.ts` | `must_change_password`, role، profile/session projection؛ session manager تمام ستون‌های فعلی user را از function یا legacy join می‌سازد | پس از verify session؛ bootstrap یک مسیر جدا و pre-auth است |
 | جست‌وجوی عمومی/SEO | `services/search/specialistSearch.ts`, `/api/specialists`, `/api/explore/specialists`, `services/seo/serviceSeo.ts` | join به users؛ public projection از `id, first_name, last_name, avatar_url`; predicates فعال، role، حذف/تعلیق | باید از projection/view عمومی با ستون‌های کم استفاده کند؛ contact نباید در این projection باشد |
@@ -38,7 +38,7 @@
 
 مراجع Drizzle مستقیم روی ستون‌های `id, phone, email, username, first_name, last_name, avatar_url, role, is_active, is_verified, must_change_password, last_login_at, phone_verified_at, email_verified_at, accepted_terms, terms_version, terms_accepted_at, deleted_at, suspended_at, created_at, updated_at` دیده می‌شوند. ستون SQL-only `identity_role_epoch` در migration `0060_identity_dispatch_fence.sql` و worker identity استفاده می‌شود، اما تا زمان این audit در Drizzle `users` schema ثبت نشده بود؛ schema هم‌تراز شد. Credential hash قبلاً از `users` جدا و در `user_auth_credentials` قرار گرفته است؛ این کار را این مرحله تکرار نمی‌کند.
 
-`SELECT *` شامل تمام ستون‌های فعلی ردیف است؛ این projection صرفاً همان فیلدهای پرمصرف را نمی‌خواند. AST resolver projectionهای ثابت و predicateهای ذخیره‌شده مانند `SEARCH_SELECT`/`PUBLIC_SPECIALIST_CONDITIONS` را resolve می‌کند، ولی aliasهای پیچیده و dynamic SQL نیازمند review دستی‌اند.
+همهٔ ۱۰ projection تمام‌ستونی Drizzle که در inventory اولیه مشخص شده بود، اکنون به انتخاب ستون‌های مشخص تبدیل شده‌اند؛ آزمون inventory نبود هرگونه `select()` تمام‌ستونی در کد محصول را الزام می‌کند. این کار overfetch را رفع می‌کند، اما privilege سطح SQL را تغییر نمی‌دهد و functionهای pre-auth را جایگزین نمی‌کند. AST resolver projectionهای ثابت و predicateهای ذخیره‌شده مانند `SEARCH_SELECT`/`PUBLIC_SPECIALIST_CONDITIONS` را resolve می‌کند، ولی aliasهای پیچیده و dynamic SQL نیازمند review دستی‌اند.
 
 ## وابستگی‌های دیتابیس و pool
 

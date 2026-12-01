@@ -648,16 +648,22 @@
       "category": "pre-authentication",
       "function": "POST",
       "referencedColumns": [
-        "phone"
+        "deletedAt",
+        "id",
+        "isActive",
+        "isVerified",
+        "phone",
+        "role",
+        "suspendedAt"
       ],
-      "wildcardProjection": true,
+      "wildcardProjection": false,
       "writeProjections": [],
       "identityHints": []
     },
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/request/route.ts",
-      "line": 108,
+      "line": 115,
       "operation": "insert",
       "category": "pre-authentication",
       "function": "POST",
@@ -682,21 +688,31 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 171,
+      "line": 184,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
       "referencedColumns": [
-        "phone"
+        "acceptedTerms",
+        "deletedAt",
+        "firstName",
+        "id",
+        "isActive",
+        "isVerified",
+        "lastName",
+        "phone",
+        "role",
+        "suspendedAt",
+        "termsVersion"
       ],
-      "wildcardProjection": true,
+      "wildcardProjection": false,
       "writeProjections": [],
       "identityHints": []
     },
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 203,
+      "line": 216,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -720,7 +736,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 271,
+      "line": 284,
       "operation": "insert",
       "category": "pre-authentication",
       "function": "POST",
@@ -751,21 +767,31 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 288,
+      "line": 301,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
       "referencedColumns": [
-        "phone"
+        "acceptedTerms",
+        "deletedAt",
+        "firstName",
+        "id",
+        "isActive",
+        "isVerified",
+        "lastName",
+        "phone",
+        "role",
+        "suspendedAt",
+        "termsVersion"
       ],
-      "wildcardProjection": true,
+      "wildcardProjection": false,
       "writeProjections": [],
       "identityHints": []
     },
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 296,
+      "line": 309,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -795,21 +821,31 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 309,
+      "line": 322,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
       "referencedColumns": [
-        "id"
+        "acceptedTerms",
+        "deletedAt",
+        "firstName",
+        "id",
+        "isActive",
+        "isVerified",
+        "lastName",
+        "phone",
+        "role",
+        "suspendedAt",
+        "termsVersion"
       ],
-      "wildcardProjection": true,
+      "wildcardProjection": false,
       "writeProjections": [],
       "identityHints": []
     },
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 312,
+      "line": 325,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -837,21 +873,31 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 323,
+      "line": 336,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
       "referencedColumns": [
-        "id"
+        "acceptedTerms",
+        "deletedAt",
+        "firstName",
+        "id",
+        "isActive",
+        "isVerified",
+        "lastName",
+        "phone",
+        "role",
+        "suspendedAt",
+        "termsVersion"
       ],
-      "wildcardProjection": true,
+      "wildcardProjection": false,
       "writeProjections": [],
       "identityHints": []
     },
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 394,
+      "line": 407,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -880,16 +926,26 @@
       "category": "pre-authentication",
       "function": "POST",
       "referencedColumns": [
-        "phone"
+        "acceptedTerms",
+        "deletedAt",
+        "firstName",
+        "id",
+        "isActive",
+        "isVerified",
+        "lastName",
+        "phone",
+        "role",
+        "suspendedAt",
+        "termsVersion"
       ],
-      "wildcardProjection": true,
+      "wildcardProjection": false,
       "writeProjections": [],
       "identityHints": []
     },
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/recovery/verify/route.ts",
-      "line": 161,
+      "line": 173,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -942,16 +998,26 @@
       "category": "pre-authentication",
       "function": "POST",
       "referencedColumns": [
-        "id"
+        "acceptedTerms",
+        "deletedAt",
+        "firstName",
+        "id",
+        "isActive",
+        "isVerified",
+        "lastName",
+        "phone",
+        "role",
+        "suspendedAt",
+        "termsVersion"
       ],
-      "wildcardProjection": true,
+      "wildcardProjection": false,
       "writeProjections": [],
       "identityHints": []
     },
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/webauthn/login/verify/route.ts",
-      "line": 203,
+      "line": 211,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -1528,9 +1594,13 @@
       "category": "staff-or-administration",
       "function": "<anonymous>",
       "referencedColumns": [
-        "phone"
+        "email",
+        "id",
+        "phone",
+        "role",
+        "username"
       ],
-      "wildcardProjection": true,
+      "wildcardProjection": false,
       "writeProjections": [],
       "identityHints": []
     },
@@ -1720,9 +1790,12 @@
       "category": "staff-or-administration",
       "function": "<anonymous>",
       "referencedColumns": [
+        "firstName",
+        "id",
+        "lastName",
         "username"
       ],
-      "wildcardProjection": true,
+      "wildcardProjection": false,
       "writeProjections": [],
       "identityHints": []
     },
@@ -1735,9 +1808,12 @@
       "function": "<anonymous>",
       "referencedColumns": [
         "createdAt",
+        "firstName",
+        "id",
+        "lastName",
         "role"
       ],
-      "wildcardProjection": true,
+      "wildcardProjection": false,
       "writeProjections": [],
       "identityHints": []
     },

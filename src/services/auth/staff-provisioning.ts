@@ -151,7 +151,7 @@ export async function createStaffMember(
       // Phone reuse rules. `users.phone` is unique, and a public account must
       // never be silently turned into a staff identity.
       const [existingIdentity] = await tx
-        .select()
+        .select({ id: users.id, role: users.role, username: users.username, email: users.email })
         .from(users)
         .where(eq(users.phone, phone))
         .limit(1);

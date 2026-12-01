@@ -81,7 +81,14 @@ export async function POST(req: NextRequest) {
     }
 
     await ensureAuthSchema();
-    const [existingUser] = await db.select().from(users).where(eq(users.phone, normalizedPhone)).limit(1);
+    const [existingUser] = await db.select({
+      id: users.id,
+      role: users.role,
+      isActive: users.isActive,
+      isVerified: users.isVerified,
+      deletedAt: users.deletedAt,
+      suspendedAt: users.suspendedAt,
+    }).from(users).where(eq(users.phone, normalizedPhone)).limit(1);
 
     // Enumeration-safe: blocked / deleted / suspended accounts get the same
     // 200 as everyone else, but no SMS and no usable challenge.
