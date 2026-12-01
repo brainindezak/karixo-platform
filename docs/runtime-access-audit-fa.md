@@ -4,12 +4,13 @@
 
 ## ماتریس مجوز دیتابیس
 
-Migration `0062_realtime_runtime_roles.sql` برای ۸۹ جدول فهرست‌شده grant پایه می‌دهد؛ migrations امنیتی بعدی مجوزهای جدول‌های مشخص را محدودتر می‌کنند. ledger migration و جدول state مدیریت‌شده خارج از فهرست‌اند. همهٔ جدول‌های عادی برنامه `SELECT/INSERT/UPDATE/DELETE` دارند، به‌جز:
+Migration `0062_realtime_runtime_roles.sql` برای ۸۹ جدول فهرست‌شده grant پایه می‌دهد؛ migrations امنیتی بعدی مجوزهای جدول‌های مشخص را محدودتر می‌کنند. Migration `0096_users_runtime_delete_boundary.sql` hard-delete مستقیم `users` را برای Runtime، backend API و identity job می‌بندد؛ adoption script نیز همین مرز را برای دیتابیس‌های موجود اعمال می‌کند. ledger migration و جدول state مدیریت‌شده خارج از فهرست‌اند. همهٔ جدول‌های عادی برنامه `SELECT/INSERT/UPDATE/DELETE` دارند، به‌جز:
 
 | جدول | مجوز runtime | دلیل |
 |---|---|---|
 | `ledger_entries` | `SELECT`, `INSERT` | دفتر append-only؛ نوشتن فقط append، تغییر/حذف از DB رد می‌شود. |
 | `financial_audit_logs` | `SELECT`, `INSERT` | شواهد مالی append-only؛ حذف/تغییر از DB رد می‌شود. |
+| `users` | `SELECT`, `INSERT`, `UPDATE`؛ بدون hard-delete Runtime | migration 0096: حذف حساب محصولی با anonymizing update انجام می‌شود؛ Runtime و jobها اجازهٔ حذف ردیف و cascade ندارند. خواندن و تغییر هنوز در مرحلهٔ سازگاریِ موقت broad است. |
 | `notifications` | `SELECT`, `UPDATE(is_read, read_at)`؛ درج فقط از تابع امضاشده؛ بدون حذف مستقیم | migration 0066: RLS مالک گیرنده، Realtime بر اساس JWT subject، و cleanup محدودِ جداگانه. |
 | `staff_notifications` | `SELECT`, `UPDATE(is_read)` | migration 0066: RLS بر اساس نقش فعال کارکنان؛ `super_admin` استثنای مشخص دارد. |
 | خانوادهٔ جدول‌های chat | ستون‌ها و عملیات محدودشدهٔ migration 0065 | RLS مالک/participant و grants حداقلی چت. |
@@ -46,6 +47,6 @@ Migration `0062_realtime_runtime_roles.sql` برای ۸۹ جدول فهرست‌
 
 - برای اجرای واقعی تست PostgreSQL RLS و grants در یک cluster disposable و Unix socket-only (بدون اتکا به DSN اپراتور): `bash scripts/tests/run-local-acceptance.sh node_modules/@embedded-postgres/linux-x64/native/bin rls`. این runner DB موقت `karixo_security_test` را با roleهای مقید می‌سازد، همه migrationها را با `karixo_migrator` اجرا می‌کند، و تستی را که در اجرای عمومی opt-in است بدون skip اجرا می‌کند.
 - `scripts/migrate.mjs --remote` هویت role migration را کنترل می‌کند: نام دقیق `karixo_migrator`، بدون superuser/CREATEDB/CREATEROLE/BYPASSRLS/inheritance/membership و مالک DB و schema عمومی.
-- `scripts/adopt-runflare-postgres.mjs` برای دیتابیس موجود فقط با DBA superuser، تطبیق دقیق DB name، legacy role غیراداری و schema inventory دقیق اجرا می‌شود. پیش‌نیاز: `karixo_migrator` اگر از قبل وجود دارد باید `NOLOGIN` باشد؛ وضعیت `LOGIN` نقش موجود `karixo_runtime` حفظ می‌شود تا اتصال فعال قطع نشود، اما نقش باید فاقد عضویت و اختیارات مدیریتی باشد. هیچ ردیفی را تغییر/حذف نمی‌کند؛ ownership را object-by-object با lock و statement timeout کوتاه منتقل می‌کند، ACL پل legacy و policy موقت RLS برای role قدیمی را نگه می‌دارد، مجوز runtime را از allowlist دوباره می‌سازد و تغییر ledgerهای مالی را می‌بندد. در صورت contention می‌ایستد و قابل تکرار است؛ legacy credential تا cutover کار می‌کند.
+- `scripts/adopt-runflare-postgres.mjs` برای دیتابیس موجود فقط با DBA superuser، تطبیق دقیق DB name، legacy role غیراداری و schema inventory دقیق اجرا می‌شود. پیش‌نیاز: `karixo_migrator` اگر از قبل وجود دارد باید `NOLOGIN` باشد؛ وضعیت `LOGIN` نقش موجود `karixo_runtime` حفظ می‌شود تا اتصال فعال قطع نشود، اما نقش باید فاقد عضویت و اختیارات مدیریتی باشد. هیچ ردیفی را تغییر/حذف نمی‌کند؛ ownership را object-by-object با lock و statement timeout کوتاه منتقل می‌کند، ACL پل legacy و policy موقت RLS برای role قدیمی را نگه می‌دارد، مجوز runtime را از allowlist دوباره می‌سازد، hard-delete `users` و تغییر ledgerهای مالی را می‌بندد. در صورت contention می‌ایستد و قابل تکرار است؛ legacy credential تا cutover کار می‌کند.
 - پیش از cutover: passwordها را بیرون از command-line تنظیم کنید؛ پس از adoption موفق، `LOGIN` را برای migrator و runtime فعال کنید، migration/release را اجرا کنید، نقش Runtime را با smoke/API suite بررسی کنید و فقط سپس `DATABASE_URL` را تغییر دهید. اگر این توالی در topology فعلی باعث قطعی می‌شود، متوقف شوید و برنامهٔ cutover/rollback هماهنگ با provider بسازید. legacy login و policy موقت را پس از دورهٔ rollback جداگانه و با تأیید DBA غیرفعال/پاک کنید.
 - adoption برای دیتابیسی که نقش app قدیمی آن superuser/CREATEROLE/BYPASSRLS است، schema inventory متفاوت دارد، RLS اجباری یا restrictive روی جدول‌های owned قدیمی دارد، یا مجوز DBA کافی برای مالکیت ندارد عمداً fail-closed است؛ ابتدا باید مسیر اختصاصی DBA بازبینی شود.

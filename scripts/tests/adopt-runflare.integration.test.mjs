@@ -83,7 +83,7 @@ test("existing single-owner PostgreSQL adoption is resumable and preserves servi
       cwd: root, env: { PATH: process.env.PATH, NODE_ENV: "test", DATABASE_URL: legacyUrl },
     });
     assert.equal(result.status, 0, result.stderr || result.stdout.slice(-6000));
-    assert.match(result.stdout, /applied 56 migration\(s\) successfully/);
+    assert.match(result.stdout, /applied 87 migration\(s\) successfully/);
 
     legacy = new pg.Client(legacyUrl);
     await legacy.connect();
@@ -202,13 +202,19 @@ test("existing single-owner PostgreSQL adoption is resumable and preserves servi
     runtime = new pg.Client(runtimeUrl);
     await runtime.connect();
     assert.equal((await runtime.query("SELECT id FROM public.users WHERE id='adopt_customer'")).rowCount, 1);
+    assert.equal((await runtime.query("SELECT has_table_privilege(current_user,'public.users','DELETE') AS allowed")).rows[0].allowed, false,
+      'adopted runtime excludes direct users hard-delete');
+    await assert.rejects(runtime.query("DELETE FROM public.users WHERE id='adopt_customer'"), e => e.code === "42501");
+    assert.equal((await runtime.query("SELECT id FROM public.users WHERE id='adopt_customer'")).rowCount, 1,
+      'denied user deletion preserves the row');
     await assert.rejects(runtime.query("CREATE TABLE public.adopt_probe(id int)"), e => e.code === "42501");
     await assert.rejects(runtime.query("CREATE ROLE adopt_probe"), e => e.code === "42501");
     await assert.rejects(runtime.query("SELECT * FROM public._karixo_migrations"), e => e.code === "42501");
     await assert.rejects(runtime.query("UPDATE public.ledger_entries SET amount_minor=amount_minor WHERE false"), e => e.code === "42501");
     await assert.rejects(runtime.query("DELETE FROM public.financial_audit_logs WHERE false"), e => e.code === "42501");
-    assert.equal((await runtime.query("INSERT INTO public.notifications(user_id,title) VALUES ('adopt_customer','runtime-adopt')")).rowCount, 1);
-    assert.equal((await runtime.query("DELETE FROM public.notifications WHERE user_id='adopt_customer' AND title='runtime-adopt'")).rowCount, 1);
+    assert.equal((await runtime.query(`INSERT INTO public.user_activity_logs(user_id,action,entity_type)
+      VALUES ('adopt_customer','runtime-adopt','fixture')`)).rowCount, 1,
+      'runtime continues an allowed application write while notifications remain signed-function-only');
     await runtime.end();
     runtime = null;
 
@@ -217,13 +223,15 @@ test("existing single-owner PostgreSQL adoption is resumable and preserves servi
     legacy = new pg.Client(legacyUrl);
     await legacy.connect();
     assert.equal((await legacy.query("SELECT count(*)::int FROM public.messages")).rows[0].count, 2);
-    assert.equal((await legacy.query("INSERT INTO public.notifications(user_id,title) VALUES ('adopt_customer','legacy-adopt')")).rowCount, 1);
+    assert.equal((await legacy.query(`INSERT INTO public.user_activity_logs(user_id,action,entity_type)
+      VALUES ('adopt_customer','legacy-adopt','fixture')`)).rowCount, 1,
+      'legacy login keeps bridge DML on a relation that is not protected by signed notification operations');
     const after = (await legacy.query(`SELECT
       (SELECT count(*)::int FROM users) AS users,
       (SELECT count(*)::int FROM conversations) AS conversations,
       (SELECT count(*)::int FROM messages) AS messages,
       (SELECT count(*)::int FROM notifications) AS notifications`)).rows[0];
-    assert.deepEqual(after, { ...before, notifications: before.notifications + 1 });
+    assert.deepEqual(after, before, 'the adoption rehearsal does not use a raw notification write that the signed database boundary intentionally forbids');
     await legacy.end();
     legacy = null;
 
@@ -232,7 +240,8 @@ test("existing single-owner PostgreSQL adoption is resumable and preserves servi
     await authenticated.query("SET SESSION AUTHORIZATION authenticated");
     await authenticated.query("SELECT set_config('request.jwt.claims',$1,false)", [JSON.stringify({ sub: "adopt_customer", role: "authenticated" })]);
     assert.deepEqual((await authenticated.query("SELECT content FROM public.messages ORDER BY content")).rows.map(r => r.content), ["customer"]);
-    assert.deepEqual((await authenticated.query("SELECT title FROM public.notifications ORDER BY title")).rows.map(r => r.title), ["customer", "legacy-adopt"]);
+    assert.deepEqual((await authenticated.query("SELECT title FROM public.notifications ORDER BY title")).rows.map(r => r.title), ["customer"],
+      'raw legacy writes cannot bypass the signed notification database boundary');
     await assert.rejects(authenticated.query("SELECT * FROM public.conversations"), e => e.code === "42501");
     await authenticated.end();
     authenticated = null;

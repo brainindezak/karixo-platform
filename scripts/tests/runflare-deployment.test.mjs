@@ -222,7 +222,7 @@ test("Realtime migrations isolate lookup privileges and refuse broad authenticat
   const baseMigration = read("drizzle/0029_realtime_rls.sql");
   const securityMigration = read("drizzle/0062_realtime_runtime_roles.sql");
   assert.match(guide, /verification blocker هنوز باز است/);
-  assert.match(guide, /Realtime روی Runflare\/PostgreSQL خام را فعال نکنید/);
+  assert.match(guide, /Realtime روی Runflare\/PostgreSQL خام را production-ready تلقی نکنید/);
   assert.match(baseMigration, /CREATE ROLE authenticated NOLOGIN/);
   assert.match(securityMigration, /required NOLOGIN role authenticated must be provisioned by DBA/);
   assert.match(securityMigration, /SECURITY DEFINER/);
@@ -236,6 +236,16 @@ test("Realtime migrations isolate lookup privileges and refuse broad authenticat
   assert.equal(grantedTables.length, 89);
   assert.equal(new Set(grantedTables).size, 89, "the reviewed runtime allowlist must contain 89 unique relations");
   assert.ok(securityMigration.includes("REVOKE UPDATE, DELETE ON TABLE public.ledger_entries, public.financial_audit_logs FROM karixo_runtime"));
+  const usersBoundary = read("drizzle/0096_users_runtime_delete_boundary.sql");
+  assert.match(usersBoundary, /REVOKE DELETE ON TABLE public\.users FROM PUBLIC,authenticated,karixo_runtime/);
+  assert.match(usersBoundary, /REVOKE DELETE ON TABLE public\.users FROM karixo_backend_api/);
+  assert.match(usersBoundary, /REVOKE DELETE ON TABLE public\.users FROM karixo_identity_job/);
+  const adoptionSource = read("scripts/adopt-runflare-postgres.mjs");
+  assert.match(adoptionSource, /REVOKE DELETE ON TABLE public\.users FROM karixo_runtime/);
+  assert.match(adoptionSource, /acl\.relname !== "users"/);
+  for (const protectedRelation of ["booking_stats_event_receipts", "specialist_private_profiles", "user_auth_credentials", "karixo_marketplace_requests"]) {
+    assert.ok(adoptionSource.includes(protectedRelation), `adoption schema inventory explicitly reviews ${protectedRelation}`);
+  }
   const audit = read("docs/runtime-access-audit-fa.md");
   const inventory = audit.split("### Inventory فهرست ۸۹ رابطه")[1]?.split("## جداسازی کاربر")[0] ?? "";
   const documentedTables = [...inventory.matchAll(/`([a-z][a-z0-9_]*)`/g)].map((match) => match[1]).sort();
@@ -259,7 +269,7 @@ test("Realtime migrations isolate lookup privileges and refuse broad authenticat
   assert.match(migrationRunner, /r\.rolname = 'karixo_migrator'/);
   assert.match(migrationRunner, /d\.datdba = r\.oid AND n\.nspowner = r\.oid/);
   assert.match(read("src/db/ensure-auth-schema.ts"), /NODE_ENV === "production"\) return/);
-  assert.match(read("src/db/ensure-ticket-schema.ts"), /NODE_ENV === "production"\) return Promise\.resolve\(\)/);
+  assert.match(read("src/db/ensure-ticket-schema.ts"), /NODE_ENV === "production" \|\| process\.env\.DATABASE_RLS_CONTEXT_ENABLED === "true"/);
 });
 
 test("the production adoption plan is rollback-aware and explicitly gates provider-only proof", () => {

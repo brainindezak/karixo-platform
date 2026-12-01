@@ -117,7 +117,16 @@ async function main() {
     "SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=$1 LIMIT 1", [legacy.oid],
   );
   if (membership.rowCount) throw new Error("LEGACY_ROLE_MUST_HAVE_NO_ROLE_MEMBERSHIPS");
-  const expected = new Set([...appTables, "_karixo_migrations", "_karixo_managed_migration_state"]);
+  // Reviewed objects created after the original 0062 allowlist. These are
+  // function/RLS-only data stores and must not inherit the runtime table ACL.
+  const protectedTables = new Set([
+    "booking_stats_event_receipts",
+    "specialist_private_profiles",
+    "user_auth_credentials",
+  ]);
+  const approvedViews = new Set(["karixo_marketplace_requests"]);
+  const expected = new Set([...appTables, ...protectedTables, ...approvedViews,
+    "_karixo_migrations", "_karixo_managed_migration_state"]);
   const { rows: relations } = await client.query(`
     SELECT c.relname, c.relkind, c.relowner, c.relrowsecurity, c.relforcerowsecurity
     FROM pg_catalog.pg_class c
@@ -128,7 +137,8 @@ async function main() {
   const actualTables = new Set(relations.filter(r => ["r", "p"].includes(r.relkind)).map(r => r.relname));
   const missing = [...appTables].filter(name => !actualTables.has(name));
   const unexpectedTables = [...actualTables].filter(name => !expected.has(name));
-  const unsupportedRelations = relations.filter(r => !["r", "p", "S"].includes(r.relkind));
+  const unsupportedRelations = relations.filter(r =>
+    !["r", "p", "S"].includes(r.relkind) && !(r.relkind === "v" && approvedViews.has(r.relname)));
   if (missing.length || unexpectedTables.length || unsupportedRelations.length) {
     throw new Error(`SCHEMA_INVENTORY_DRIFT:missing=${missing.length}:unexpected=${unexpectedTables.length}:unsupported=${unsupportedRelations.length}`);
   }
@@ -236,9 +246,10 @@ async function main() {
 
   let changed = 0;
   for (const relation of relations.filter(r => r.relkind !== "S" && r.relowner !== migrator.oid)) {
-    const kind = relation.relkind === "r" || relation.relkind === "p" ? "TABLE" : "";
+    const kind = relation.relkind === "r" || relation.relkind === "p" ? "TABLE"
+      : relation.relkind === "v" && approvedViews.has(relation.relname) ? "VIEW" : "";
     if (!kind) throw new Error(`UNSUPPORTED_RELATION_KIND:${relation.relkind}`);
-    await oneObject(`ALTER TABLE public.${quoteIdent(relation.relname)} OWNER TO karixo_migrator`);
+    await oneObject(`ALTER ${kind} public.${quoteIdent(relation.relname)} OWNER TO karixo_migrator`);
     changed++;
   }
 
@@ -318,6 +329,9 @@ async function main() {
     await client.query("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM karixo_runtime");
     const grantList = appTables.map(name => `public.${quoteIdent(name)}`).join(", ");
     await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ${grantList} TO karixo_runtime`);
+    // Public account hard-delete is not used by product flows (account closure
+    // is an explicit anonymizing update). Keep it out of the runtime allowlist.
+    await client.query("REVOKE DELETE ON TABLE public.users FROM karixo_runtime");
     await client.query("REVOKE UPDATE, DELETE ON TABLE public.ledger_entries, public.financial_audit_logs FROM karixo_runtime");
     await client.query("COMMIT");
   } catch (error) {
@@ -356,7 +370,7 @@ async function main() {
       can_select: allowlisted,
       can_insert: allowlisted,
       can_update: allowlisted && !appendOnly,
-      can_delete: allowlisted && !appendOnly,
+      can_delete: allowlisted && !appendOnly && acl.relname !== "users",
     };
     if (Object.keys(expected).some(key => acl[key] !== expected[key])) {
       throw new Error(`RUNTIME_ACL_OUTSIDE_ALLOWLIST:${acl.relname}`);

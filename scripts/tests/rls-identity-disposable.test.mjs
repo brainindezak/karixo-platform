@@ -64,6 +64,16 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       runtime_verifier_exec: false, runtime_setter_exec: true, runtime_ready_exec: true });
     await assert.rejects(runtime.query('SELECT secret FROM karixo_private.rls_signing_key'), /permission denied/i);
     assert.equal((await runtime.query('SELECT public.karixo_rls_context_ready() AS ready')).rows[0].ready, true);
+    const { rows: [userDeleteAcl] } = await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.users','DELETE') AS runtime_delete,
+      has_table_privilege('karixo_backend_api','public.users','DELETE') AS backend_delete,
+      has_table_privilege('karixo_identity_job','public.users','DELETE') AS identity_job_delete,
+      has_table_privilege('karixo_runtime','public.users','SELECT') AS runtime_select,
+      has_table_privilege('karixo_runtime','public.users','INSERT') AS runtime_insert,
+      has_table_privilege('karixo_runtime','public.users','UPDATE') AS runtime_update`);
+    assert.deepEqual(userDeleteAcl, { runtime_delete: false, backend_delete: false, identity_job_delete: false,
+      runtime_select: true, runtime_insert: true, runtime_update: true },
+      'users hard-delete is absent from application and identity-worker roles while staged compatibility grants remain explicit');
     const startup = spawnSync(process.execPath, ['scripts/startup-check.mjs'], {
       cwd: process.cwd(), encoding: 'utf8', timeout: 15_000,
       env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test',
@@ -98,6 +108,17 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       ('bootstrap-staff','09990000003','admin',true)`);
     await admin.query(`INSERT INTO public.user_auth_credentials(user_id,password_hash,failed_login_attempts,locked_until)
       VALUES ('bootstrap-a','client-verifier',3,clock_timestamp()+interval '1 minute'),('bootstrap-b','disabled-verifier',0,NULL),('bootstrap-staff','staff-verifier',0,NULL)`);
+    await assert.rejects(runtime.query("DELETE FROM public.users WHERE id='bootstrap-a'"),
+      error => error.code === '42501', 'runtime cannot hard-delete an account or trigger its FK cascades');
+    assert.equal((await admin.query("SELECT id FROM public.users WHERE id='bootstrap-a'")).rowCount, 1,
+      'denied runtime delete leaves account and dependent auth/session records intact');
+    for (const role of ['karixo_backend_api','karixo_identity_job']) {
+      await admin.query(`SET ROLE ${role}`);
+      try {
+        await assert.rejects(admin.query("DELETE FROM public.users WHERE id='bootstrap-a'"),
+          error => error.code === '42501', `${role} cannot hard-delete accounts`);
+      } finally { await admin.query('RESET ROLE'); }
+    }
     await admin.query(`INSERT INTO public.sessions(id,user_id,token_hash,expires_at) VALUES
       ('bootstrap-session-a','bootstrap-a',$1,clock_timestamp()+interval '1 hour'),
       ('bootstrap-session-b','bootstrap-b',$2,clock_timestamp()+interval '1 hour'),
@@ -1431,11 +1452,11 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       has_table_privilege('karixo_runtime','public.users','UPDATE') AS can_update,
       has_table_privilege('karixo_runtime','public.users','DELETE') AS can_delete
       FROM pg_class c WHERE c.oid='public.users'::regclass`);
-    assert.deepEqual(usersAclAudit.rows[0],{rls:false,can_select:true,can_insert:true,can_update:true,can_delete:true},
-      'audit finding: baseline users grant remains table-wide without RLS and needs a separately staged compatibility review');
+    assert.deepEqual(usersAclAudit.rows[0],{rls:false,can_select:true,can_insert:true,can_update:true,can_delete:false},
+      'stage 1 removes table-wide users hard-delete but SELECT/INSERT/UPDATE remain broad until the read/write compatibility migration');
     assert.equal((await runtime.query('SELECT id FROM public.users LIMIT 1')).rowCount,1,
-      'audit finding: unscoped runtime SQL can enumerate account IDs before an application identity is bound');
-    console.warn('[database-authorization-audit] users remains a table-wide runtime DML grant with no RLS; follow-up priority: high');
+      'audit finding: unscoped runtime SQL can still enumerate account IDs before an application identity is bound');
+    console.warn('[database-authorization-audit] users SELECT/INSERT/UPDATE remain table-wide without RLS; hard-delete is revoked; follow-up priority: high');
     const appealAcl=await admin.query(`SELECT c.relrowsecurity AS rls,
       has_table_privilege('karixo_runtime','public.appeals','SELECT') AS table_select,
       has_table_privilege('karixo_runtime','public.appeals','INSERT') AS table_insert,
