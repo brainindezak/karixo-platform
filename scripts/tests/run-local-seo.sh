@@ -37,6 +37,16 @@ clean "$bin/initdb" -D "$work/db" -U seo_test --auth=trust --no-locale --encodin
 clean "$bin/pg_ctl" -D "$work/db" -l "$work/pg.log" -w -t 20 \
   -o "-c listen_addresses='' -c unix_socket_directories=$work/sock -c unix_socket_permissions=0700" start >/dev/null
 dsn="postgresql://seo_test@localhost/postgres?host=$work/sock"
+# Migration 0062 refuses to run without the least-privilege runtime login that
+# a deployment provisions out of band. This private cluster owns that role.
+clean PGHOST="$work/sock" node --input-type=module <<'JS'
+import pg from 'pg';
+const db = new pg.Client({ user: 'seo_test', database: 'postgres' });
+await db.connect();
+try {
+  await db.query("CREATE ROLE karixo_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
+} finally { await db.end(); }
+JS
 clean DATABASE_URL="$dsn" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -30 "$work/migrate.log"; exit 1; }
 clean DATABASE_URL="$dsn" node --input-type=module <<'JS'
 import pg from 'pg';

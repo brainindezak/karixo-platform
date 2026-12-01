@@ -44,6 +44,16 @@ archive_mode = on
 archive_command = 'test ! -f $work/archive/%f && cp %p $work/archive/%f'
 CONF
 start source src-sock
+# Migration 0062 refuses to run without the least-privilege runtime login that
+# a deployment provisions out of band. This private cluster owns that role.
+clean PGHOST="$work/src-sock" node --input-type=module <<'JS'
+import pg from 'pg';
+const db = new pg.Client({ user: 'karixo_recovery', database: 'postgres' });
+await db.connect();
+try {
+  await db.query("CREATE ROLE karixo_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
+} finally { await db.end(); }
+JS
 clean DATABASE_URL="postgresql://karixo_recovery@localhost/postgres?host=$work/src-sock" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -12 "$work/migrate.log" >&2; exit 1; }
 stop "$work/source"
 tar -C "$work/source" -cf "$work/bundle/base.tar" .

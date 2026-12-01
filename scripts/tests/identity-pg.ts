@@ -234,8 +234,11 @@ test("Identity pilot on real isolated PostgreSQL after standard app migrations",
         const {secret}=await enrollTotp(staff.id,"fixture");
         const code=await generate({secret});
         assert.equal(await verifyTotpCode(staff.id,code),true);
-        assert.equal((await verify(staff.token,{token:code},"https://other.invalid")).status,403);
-        assert.equal((await verify(staff.token,{token:code})).status,200);
+        // TOTP is single-use per time step: the login check above consumed this
+        // step, so the step-up proof must come from the following step.
+        const stepUpCode=await generate({secret,epoch:Math.floor(Date.now()/30_000)*30+30});
+        assert.equal((await verify(staff.token,{token:stepUpCode},"https://other.invalid")).status,403);
+        assert.equal((await verify(staff.token,{token:stepUpCode})).status,200);
         assert.equal(await fresh(staff.token),true);
         assert.equal(await fresh(tokenB),false);
         assert.equal((await verify(tokenB,{token:code,intent:{type:"case-read",id:randomUUID()}})).status,400);

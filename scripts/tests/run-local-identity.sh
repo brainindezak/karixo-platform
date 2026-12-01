@@ -27,9 +27,31 @@ clean "$bin/initdb" -D "$work/db" -U identity_test --auth-local=trust --auth-hos
 clean "$bin/pg_ctl" -D "$work/db" -l "$work/pg.log" -w -t 20 \
   -o "-c listen_addresses='' -c unix_socket_directories=$work/sock -c unix_socket_permissions=0700" start > /dev/null
 dsn="postgresql://identity_test@localhost/postgres?host=$work/sock"
+# Migration 0062 refuses to run without the least-privilege runtime login that
+# a deployment provisions out of band. This private cluster owns that role.
+clean PGHOST="$work/sock" node --input-type=module <<'JS'
+import pg from 'pg';
+const db = new pg.Client({ user: 'identity_test', database: 'postgres' });
+await db.connect();
+try {
+  await db.query("CREATE ROLE karixo_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
+} finally { await db.end(); }
+JS
 clean DATABASE_URL="$dsn" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -30 "$work/migrate.log" >&2; exit 1; }
-clean NODE_ENV=test DATABASE_URL="$dsn" node --import tsx --test src/tests/identity-pilot.test.ts src/tests/identity-assurance.test.ts
-clean NODE_ENV=test DATABASE_URL="$dsn" IDENTITY_FIXTURE_SOCKET="$work/sock" node --import tsx --test scripts/tests/identity-pg.ts
+# Signed auth/identity database operations need the same 256-bit context key a
+# deployment provisions out of band; this key exists only in this cluster.
+rls_secret=$(openssl rand -hex 32)
+clean DATABASE_URL="$dsn" KARIXO_TEST_RLS_SECRET="$rls_secret" node --input-type=module <<'JS'
+import pg from 'pg';
+const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+await db.connect();
+try {
+  await db.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
+    ON CONFLICT(singleton) DO UPDATE SET secret=excluded.secret,updated_at=now()`, [Buffer.from(process.env.KARIXO_TEST_RLS_SECRET,'hex')]);
+} finally { await db.end(); }
+JS
+clean NODE_ENV=test DATABASE_URL="$dsn" DATABASE_RLS_CONTEXT_ENABLED=true DATABASE_RLS_CONTEXT_SECRET="$rls_secret" node --import tsx --test src/tests/identity-pilot.test.ts src/tests/identity-assurance.test.ts
+clean NODE_ENV=test DATABASE_URL="$dsn" DATABASE_RLS_CONTEXT_ENABLED=true DATABASE_RLS_CONTEXT_SECRET="$rls_secret" IDENTITY_FIXTURE_SOCKET="$work/sock" node --import tsx --test scripts/tests/identity-pg.ts
 if [[ $# -eq 2 ]]; then
   clean openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
     -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \

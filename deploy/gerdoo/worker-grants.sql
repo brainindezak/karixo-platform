@@ -61,6 +61,11 @@ GRANT SELECT(id,status,created_at,expires_at) ON public.slot_reservations TO kar
 REVOKE ALL ON public.notifications FROM karixo_worker;
 REVOKE SELECT(id,is_read,created_at) ON public.notifications FROM karixo_worker;
 GRANT EXECUTE ON FUNCTION public.karixo_rls_prune_read_notifications(integer) TO karixo_worker;
+-- Slot-lease cleanup moved behind a bounded SECURITY DEFINER purge (0090), and
+-- that migration can only grant it when karixo_worker already exists. Enrolling
+-- the worker group after the migrations — the documented order — must still
+-- leave the hourly slot_reservation_cleanup job runnable.
+GRANT EXECUTE ON FUNCTION public.karixo_rls_purge_slot_reservations(integer) TO karixo_worker;
 -- Bounded, retention-only maintenance functions are dedicated worker capabilities.
 GRANT EXECUTE ON FUNCTION public.karixo_cleanup_expired_sessions(timestamptz,integer) TO karixo_worker;
 -- Bounded SECURITY DEFINER cleanup is the only supported OTP-table mutation;

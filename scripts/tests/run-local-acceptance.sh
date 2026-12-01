@@ -156,8 +156,16 @@ if [[ "$mode" == browser && ( "$project" == webkit || "$project" == firefox || "
   clean openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
     -addext subjectAltName=DNS:localhost -keyout "$work/browser-key.pem" -out "$work/browser-cert.pem" > /dev/null 2>&1
 fi
+# The browser fixture runs the real Web configuration, and production startup
+# refuses to serve the payment/chat/notification RLS migrations without the
+# transaction-bound identity adapter. Without this flag the browser run would
+# exercise unsigned fallback paths the deployed app cannot use (and its
+# identity-bound writes, e.g. chat inbox notifications, would fail closed).
+rls_context=()
+if [[ "$mode" == browser ]]; then rls_context=(DATABASE_RLS_CONTEXT_ENABLED=true); fi
 base() {
   clean DATABASE_URL="$(url postgres)" DATABASE_SSL=false DATABASE_RLS_CONTEXT_SECRET="$rls_secret" NEXT_TELEMETRY_DISABLED=1 \
+    ${rls_context[@]+"${rls_context[@]}"} \
     NEXT_PUBLIC_SITE_URL="$site_url" NEXT_PUBLIC_API_URL=/api NEXT_PUBLIC_USE_MOCK_API=true \
     OTP_PROVIDER=melipayamak PAYMENT_GATEWAY=mock STORAGE_PROVIDER=mock BANK_PROVIDER=mock \
     NOTIFICATION_CHANNELS=in_app RATE_LIMIT_BACKEND=postgres DATABASE_POOL_MAX="${KARIXO_FIXTURE_POOL_MAX:-10}" "$@"

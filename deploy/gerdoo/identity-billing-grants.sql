@@ -18,6 +18,14 @@ GRANT SELECT(id,phone,role,identity_role_epoch,is_active,is_verified,deleted_at,
 -- PostgreSQL requires UPDATE permission on at least one column for FOR UPDATE.
 GRANT UPDATE(id) ON users TO karixo_identity_job;
 GRANT SELECT(id,user_id,token_hash,revoked_at,expires_at) ON sessions TO karixo_identity_job;
+-- 0077 enables row security on sessions for runtime/backend only. The private
+-- job must still verify that the invoice's session is a live session of the
+-- subject; without this policy the column grant above silently matches no row.
+-- Only unexpired, unrevoked sessions are visible, and the column grant keeps
+-- every other session field unreadable.
+DROP POLICY IF EXISTS karixo_sessions_identity_job_select ON public.sessions;
+CREATE POLICY karixo_sessions_identity_job_select ON public.sessions FOR SELECT TO karixo_identity_job
+  USING (revoked_at IS NULL AND expires_at > clock_timestamp());
 GRANT SELECT ON identity_otp_session_proofs TO karixo_identity_job;
 GRANT SELECT,INSERT,UPDATE ON identity_profiles,identity_verification_cases,identity_verification_steps TO karixo_identity_job;
 GRANT SELECT,INSERT,DELETE ON identity_attempt_budget TO karixo_identity_job;
@@ -28,4 +36,10 @@ GRANT SELECT ON identity_invoices,identity_invoice_items TO karixo_identity_job;
 GRANT UPDATE(status,payload,case_id,changed_at,finished_at) ON identity_invoices TO karixo_identity_job;
 GRANT UPDATE(status,dispatched_at,completed_at,actual_cost,refund_status) ON identity_invoice_items TO karixo_identity_job;
 GRANT INSERT(actor_id,action,entity_type,entity_id,currency,amount_minor,metadata) ON financial_audit_logs TO karixo_identity_job;
+-- 0067 attaches the matching RLS INSERT policy only when this group already
+-- exists, so the documented late-enrollment order must create it here; the
+-- column grant alone would be refused by row-level security.
+DROP POLICY IF EXISTS karixo_financial_audit_identity_job_insert ON public.financial_audit_logs;
+CREATE POLICY karixo_financial_audit_identity_job_insert ON public.financial_audit_logs
+  FOR INSERT TO karixo_identity_job WITH CHECK (entity_type='identity_billing');
 COMMIT;
