@@ -2,6 +2,7 @@ import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { runtimePgConfig, databasePoolMax } from "../../scripts/managed-postgres.mjs";
+import { installRlsPoolHooks } from "./rls-identity";
 
 const rawDatabaseUrl = process.env.DATABASE_URL;
 
@@ -40,6 +41,10 @@ export const pool =
     statement_timeout: 15_000,
     query_timeout: 20_000,
   });
+
+// Install before the pool creates connections. The adapter is inert until the
+// transaction-bound RLS rollout is explicitly enabled in the environment.
+installRlsPoolHooks(pool);
 
 if (process.env.NODE_ENV !== "production") {
   globalForDb.__arenaNextJsPostgresqlPool = pool;

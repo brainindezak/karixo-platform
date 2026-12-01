@@ -75,8 +75,13 @@ try {
     KARIXO_BACKUP_RCLONE_CONFIG: e.KARIXO_BACKUP_RCLONE_CONFIG, KARIXO_BACKUP_DESTINATION: e.KARIXO_BACKUP_DESTINATION,
     KARIXO_BACKUP_AGE_RECIPIENT: e.KARIXO_BACKUP_AGE_RECIPIENT,
   }, 25 * 60_000);
-} catch {
-  console.error(JSON.stringify({ component: 'backup', state: 'failed', phase }));
+} catch (error) {
+  // The phase says where it stopped and the code says why; neither can carry a
+  // secret, and the message text stays out of operator-visible output. Node's
+  // TLS/socket codes are longer than a SQLSTATE, so this keeps the uppercase
+  // shape rather than libpq's 24-character limit.
+  const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,40}$/.test(error.code) ? error.code : 'unavailable';
+  console.error(JSON.stringify({ component: 'backup', state: 'failed', phase, code }));
   process.exitCode = 1;
 } finally {
   await client?.end().catch(() => undefined);

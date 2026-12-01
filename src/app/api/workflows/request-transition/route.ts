@@ -5,7 +5,7 @@ import { requests, escrows } from "@/db/schema";
 import { analyticsService } from "@/core/services/analyticsService";
 import { transitionRequest, type RequestAction, type RequestStatus } from "@/core/workflows/requestStateMachine";
 import { transitionEscrow } from "@/core/workflows/escrowStateMachine";
-import { getSpecialistProfileForUser, requireCallerUser } from "../../_lib/slice";
+import { getSpecialistProfileForUser, withCallerUser } from "../../_lib/slice";
 import { requireCapability } from "../../_lib/capability";
 import { notificationService } from "@/services/notification/notification-service";
 import { getContractByRequest } from "@/services/finance/contract-service";
@@ -24,9 +24,8 @@ import { logActivity } from "../../_lib/activity";
 //      remembers "admin X changed request Y from state A to state B").
 
 export async function POST(req: NextRequest) {
+  return withCallerUser(req, async (auth) => {
   try {
-    const auth = await requireCallerUser(req);
-    if (!auth.ok) return auth.res;
 
     const body = await req.json();
     const currentStatus = body.currentStatus as RequestStatus;
@@ -226,6 +225,8 @@ export async function POST(req: NextRequest) {
     if (action === "start_service") {
       await notificationService.send({
         userId: request.userId,
+        actorUserId: auth.callerUser.user.id,
+        operation: "request_lifecycle",
         type: "request",
         title: "پروژه شما آغاز شد",
         body: "متخصص کار روی پروژه شما را شروع کرد",
@@ -235,6 +236,8 @@ export async function POST(req: NextRequest) {
     if (action === "complete_service") {
       await notificationService.send({
         userId: request.userId,
+        actorUserId: auth.callerUser.user.id,
+        operation: "request_lifecycle",
         type: "request",
         title: "پروژه تکمیل شد",
         body: completionNote
@@ -258,6 +261,8 @@ export async function POST(req: NextRequest) {
           if (profile) {
             await notificationService.send({
               userId: profile.userId,
+              actorUserId: auth.callerUser.user.id,
+              operation: "request_lifecycle",
               type: "request",
               title: "پایان کار تایید شد",
               body: "مشتری پایان کار را تایید کرد. پروژه آماده تسویه است.",
@@ -271,6 +276,8 @@ export async function POST(req: NextRequest) {
       // Also notify customer that review is now available
       await notificationService.send({
         userId: request.userId,
+        actorUserId: auth.callerUser.user.id,
+        operation: "request_lifecycle",
         type: "request",
         title: "امکان ثبت نظر",
         body: "پایان کار تایید شد — اکنون می‌توانید امتیاز و نظر خود را ثبت کنید.",
@@ -290,4 +297,5 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

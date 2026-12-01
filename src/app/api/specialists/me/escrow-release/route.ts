@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { escrows, requests, disputes } from "@/db/schema";
-import { requireCallerUser } from "../../../_lib/slice";
+import { withCallerUser } from "../../../_lib/slice";
 import { getSpecialistContext } from "../../../_lib/specialist";
 import { transitionEscrow } from "@/core/workflows/escrowStateMachine";
 import { transitionRequest } from "@/core/workflows/requestStateMachine";
@@ -17,8 +17,7 @@ import { requireCapability } from "../../../_lib/capability";
 // side; the persisted rows are updated atomically.
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json(
@@ -177,4 +176,5 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  });
 }

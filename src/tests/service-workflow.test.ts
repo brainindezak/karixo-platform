@@ -597,7 +597,7 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
     migrate.includes('"0030_dispute_one_open_per_request"') &&
     migrate.includes('"0032_specialist_capability_config"') &&
     migrate.includes('"0033_document_type_check_validate"') &&
-    /0032_specialist_capability_config"\s*:\s*`SELECT 1 FROM information_schema\.columns WHERE table_name='specialist_profiles' AND column_name='onboarding_state'`/.test(migrate) &&
+    /0032_specialist_capability_config"\s*:\s*`SELECT 1 FROM information_schema\.columns WHERE \(table_name='specialist_profiles' AND column_name='onboarding_state'\) OR \(table_name='specialist_private_profiles' AND column_name='onboarding_state'\)`/.test(migrate) &&
     /0033_document_type_check_validate"\s*:\s*`SELECT 1 FROM pg_constraint WHERE conrelid = 'verification_documents'::regclass AND conname = 'verification_documents_document_type_check' AND convalidated = true`/.test(migrate));
 
   // The derived backfill is NOT in SQL — re-implementing the derivation there
@@ -786,10 +786,10 @@ async function dbChecks() {
   const colRes = await db.execute<{ data_type: string; is_nullable: string; column_default: string | null }>(sql`
     SELECT data_type, is_nullable, column_default
       FROM information_schema.columns
-     WHERE table_name = 'specialist_profiles' AND column_name = 'onboarding_state'
+     WHERE table_name = 'specialist_private_profiles' AND column_name = 'onboarding_state'
   `);
   const colRow = colRes.rows[0];
-  check("7a. specialist_profiles.onboarding_state exists as NOT NULL jsonb defaulting to '{}'",
+  check("7a. specialist_private_profiles.onboarding_state exists as NOT NULL jsonb defaulting to '{}'",
     colRes.rows.length === 1 &&
     colRow?.data_type === "jsonb" &&
     colRow?.is_nullable === "NO" &&

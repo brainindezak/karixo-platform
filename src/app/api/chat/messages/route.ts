@@ -5,10 +5,11 @@ import { bookings, chatSecurityLogs, conversations, messages, notifications, req
 import { chatAttachmentPath, resolveChatFile } from "../../_lib/chat-attachments";
 import { accessUrlForFile } from "../../_lib/files";
 import { enforceRateLimit } from "../../_lib/rate-limit";
-import { CHAT_PRIVATE, chatBlockExists, chatError, chatMembership, chatNotFound, isChatId, lockChatPair, readChatJson, requireChatCaller } from "../../_lib/chat-access";
+import { CHAT_PRIVATE, chatBlockExists, chatError, chatMembership, chatNotFound, isChatId, lockChatPair, readChatJson, withChatCaller } from "../../_lib/chat-access";
 import { chatParticipantStateEnabled, chatPrivacyFiltersEnabled, visibleChatMessage } from "../../_lib/chat-personal";
 import { isUuid } from "@/core/validation/identifiers";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
+import { createNotification } from "../../_lib/notify";
 import { detectCircumvention, isConversationBeforeContract } from "@/core/booking/antiCircumvention";
 
 const PAGE_SIZE = 50;
@@ -31,8 +32,7 @@ function json(data: unknown, extra?: object) {
 function invalid() { return chatError(400, "VALIDATION_ERROR", "اطلاعات پیام معتبر نیست"); }
 
 export async function GET(req: NextRequest) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
+  return withChatCaller(req, async (auth) => {
   const { searchParams } = new URL(req.url);
   const conversationId = searchParams.get("conversationId");
   const before = searchParams.get("before");
@@ -57,12 +57,12 @@ export async function GET(req: NextRequest) {
   )).orderBy(desc(messages.createdAt), desc(messages.id)).limit(PAGE_SIZE + 1);
   const page = rows.slice(0, PAGE_SIZE);
   return json(page.map(serialize).reverse(), { nextCursor: rows.length > PAGE_SIZE ? page.at(-1)?.id : null });
+  });
 }
 
 /** Mark only displayed incoming messages; listing and searching are read-only. */
 export async function PATCH(req: NextRequest) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
+  return withChatCaller(req, async (auth) => {
   const user = auth.callerUser.user;
   const body = await readChatJson(req);
   if (!body || !isChatId(body.conversationId) || !Array.isArray(body.messageIds) ||
@@ -97,11 +97,11 @@ export async function PATCH(req: NextRequest) {
     return incoming.length;
   });
   return updated === null ? chatNotFound() : json({ updated });
+  });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
+  return withChatCaller(req, async (auth) => {
   const user = auth.callerUser.user;
   const body = await readChatJson(req);
   if (!body || !isChatId(body.conversationId) || (body.content != null && typeof body.content !== "string") ||
@@ -159,8 +159,9 @@ export async function POST(req: NextRequest) {
       const preview = attachmentUrl ? (attachmentType?.startsWith("image/") ? "[تصویر]" : "[فایل]") : content.slice(0, 120);
       await tx.update(conversations).set({ lastMessagePreview: preview, lastMessageAt: sql`(select created_at from messages where id = ${message.id})`, updatedAt: sql`clock_timestamp()` }).where(eq(conversations.id, conv.id));
       // Inbox and message commit together; notifications never export message text.
-      await tx.insert(notifications).values({ userId: counterpart, type: "chat", title: "پیام جدید دارید",
-        link: `/chat?conversation=${encodeURIComponent(conv.id)}`, metadata: { messageId: message.id } });
+      await createNotification({ userId: counterpart, actorUserId: user.id, operation: "chat_message",
+        type: "chat", title: "پیام جدید دارید", link: `/chat?conversation=${encodeURIComponent(conv.id)}`,
+        metadata: { messageId: message.id } }, tx);
       await tx.transaction(async (logging) => {
         await logging.insert(userActivityLogs).values({ userId: user.id, action: "message_sent",
           entityType: "conversation", entityId: conversationId, metadata: { attachment: Boolean(attachmentUrl) } });
@@ -174,4 +175,5 @@ export async function POST(req: NextRequest) {
     console.warn("Chat send unavailable", { code: safeServiceErrorCode(error) });
     return chatError(503, "MESSAGE_ERROR", "ارسال پیام تأیید نشد؛ دوباره تلاش کنید");
   }
+  });
 }

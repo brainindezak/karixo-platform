@@ -49,7 +49,7 @@ async function main() {
   check("system status distinguishes healthy, configured, simulated, and unconfigured providers", systemStatus.includes('"healthy" | "configured" | "simulated" | "unconfigured"') && systemStatus.includes('state: "simulated"'));
   check("admin dashboard query errors are not returned as successful zero-valued KPIs", adminDashboard.includes('success: false') && adminDashboard.includes('status: 503') && !adminDashboard.includes("totalUsers: 0"));
   check("global admin dashboard access is limited to admin and super_admin roles", authorization.includes('auth.ctx.user.role !== "admin" && auth.ctx.user.role !== "super_admin"') && adminDashboard.includes("guardAdminDashboard(req)"));
-  check("global analytics uses the same platform-admin-only guard", adminAnalytics.includes("requirePlatformAdminAccess(req)"));
+  check("global analytics uses the platform-admin-only guard", /withPlatformAdminAccess\(req,/.test(adminAnalytics) && authorization.includes("export async function withPlatformAdminAccess"));
 }
 
 main().then(() => process.exit(0)).catch((error) => {

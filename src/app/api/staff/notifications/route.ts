@@ -3,6 +3,7 @@ import { requireStaffAccess } from "../../_lib/authorization";
 import { and, count, desc, eq, notInArray } from "drizzle-orm";
 import { db } from "@/db";
 import { staffNotifications } from "@/db/schema";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 
 // Legacy rows inserted by the old demo bootstrap have no provenance column.
 // Exclude their exact bodies so a previously initialized database never
@@ -29,6 +30,7 @@ export async function GET(req: NextRequest) {
   const auth = await requireStaffAccess(req, "system.status.view");
   if (!auth.ok) return auth.res;
 
+  return runWithRlsUserIdentity({ kind: "user", subject: auth.ctx.user.id }, async () => {
   const url = new URL(req.url);
   const roleKey = url.searchParams.get("role");
 
@@ -66,12 +68,14 @@ export async function GET(req: NextRequest) {
       unreadCount: Number(unread?.value ?? 0),
     },
   });
+  });
 }
 
 export async function PATCH(req: NextRequest) {
   const auth = await requireStaffAccess(req, "system.status.view");
   if (!auth.ok) return auth.res;
 
+  return runWithRlsUserIdentity({ kind: "user", subject: auth.ctx.user.id }, async () => {
   try {
     const { id, markAll, roleKey } = await req.json();
 
@@ -112,4 +116,5 @@ export async function PATCH(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

@@ -248,7 +248,9 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
       const {secret}=await enrollTotp(first.id,"identity fixture");
       const token=await generate({secret});
       assert.equal(await verifyTotpCode(first.id,token),true);
-      assert.equal((await totp.POST(asReviewer("/api/auth/stepup/totp/verify",{token,intent:decision}))).status,200);
+      // The activation/login check consumed this time step; step-up needs the next.
+      const stepUpToken=await generate({secret,epoch:Math.floor(Date.now()/30_000)*30+30});
+      assert.equal((await totp.POST(asReviewer("/api/auth/stepup/totp/verify",{token:stepUpToken,intent:decision}))).status,200);
       assert.equal((await callDecision(decision,siblingToken)).status,403);
       assert.equal((await callDecision({...decision,id:randomUUID()})).status,403);
       assert.equal((await callDecision({...decision,action:"REJECT"})).status,403);

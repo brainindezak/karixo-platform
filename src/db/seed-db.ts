@@ -185,11 +185,11 @@ async function main() {
       "@/core/specialist/profileCompletion-db"
     );
     const allProfiles = await db
-      .select({ id: specialistProfiles.id })
+      .select({ id: specialistProfiles.id, userId: specialistProfiles.userId })
       .from(specialistProfiles);
     let refreshed = 0;
     for (const row of allProfiles) {
-      const score = await refreshProfileCompletionScore(db, row.id);
+      const score = await refreshProfileCompletionScore(db, row.id, { kind: "user", subject: row.userId });
       if (score !== null) refreshed++;
     }
     console.log(

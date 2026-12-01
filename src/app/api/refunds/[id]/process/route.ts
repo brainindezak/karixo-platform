@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { runWithRlsUserIdentity, withRlsUserTransaction } from "@/db/rls-identity";
 import { refunds, escrows, payments, transactions } from "@/db/schema";
 import { requireStaffAccess } from "../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../_lib/step-up";
@@ -8,7 +9,8 @@ import { type CapturedPayable, walletService } from "@/services/wallet/wallet-se
 import { paymentGatewayService } from "@/services/payment/payment-service";
 import { createNotification } from "../../../_lib/notify";
 import { logActivity } from "../../../_lib/activity";
-import { postLedgerEntry, writeFinancialAudit } from "@/services/finance/ledger-service";
+import { writeFinancialAudit } from "@/services/finance/ledger-service";
+import { authorizePaymentMutation } from "@/services/finance/payment-mutation";
 import { isUuid } from "@/core/validation/identifiers";
 import { addMinor, toMinorAllowZero, PLATFORM_CURRENCY } from "@/core/finance/money";
 import { readEscrowCapturedPayable } from "@/services/finance/escrow-capture-binding";
@@ -40,6 +42,7 @@ export async function POST(
   if (!staff.ok) return staff.res;
   const stepUp = await requireRecentStepUp(req, staff.ctx.user.id);
   if (!stepUp.ok) return stepUp.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, async () => {
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "درخواست بازپرداخت یافت نشد" }, { status: 404 });
   }
@@ -63,7 +66,7 @@ export async function POST(
       // Claim the refund and freeze the escrow before touching a provider. If a
       // provider call times out, the row remains processing for reconciliation
       // and cannot be blindly submitted a second time.
-      const claim = await db.transaction(async (tx) => {
+      const claim = await withRlsUserTransaction(db, { kind: "user", subject: staff.ctx.user.id }, async (tx) => {
         const [refund] = await tx.select().from(refunds).where(eq(refunds.id, id)).for("update").limit(1);
         if (!refund) return { kind: "not_found" as const };
         if (refund.status !== "approved") return { kind: "state_conflict" as const };
@@ -115,6 +118,7 @@ export async function POST(
 
         await tx.update(refunds).set({ status: "processing", updatedAt: new Date() }).where(eq(refunds.id, refund.id));
         await tx.update(escrows).set({ status: "refund_processing", updatedAt: new Date() }).where(eq(escrows.id, escrow.id));
+        await authorizePaymentMutation(tx, payment.id, "refund_start", staff.ctx.user.id);
         await tx.update(payments).set({ status: "refund_processing", updatedAt: new Date() }).where(eq(payments.id, payment.id));
         return { kind: "claimed" as const, refund, escrow, payment, capture };
       });
@@ -172,7 +176,7 @@ export async function POST(
       }
     }
 
-    const result = await db.transaction(async (tx) => {
+    const result = await withRlsUserTransaction(db, { kind: "user", subject: staff.ctx.user.id }, async (tx) => {
       const [refund] = await tx
         .select()
         .from(refunds)
@@ -243,30 +247,12 @@ export async function POST(
           return { kind: "wallet_error" as const };
         }
 
-        // Reverse the recorded platform fee as well as the specialist payable.
-        // Both entries carry the refund id so reconciliation can trace them.
-        const platformFeeMinor = toMinorAllowZero(Number(paid?.platformFeeAmount ?? paid?.commissionAmount ?? 0));
-        if (platformFeeMinor > 0n) {
-          await postLedgerEntry(tx, {
-            requestId: refund.requestId,
-            paymentId: refund.paymentId,
-            refundId: refund.id,
-            actorId: refund.customerId,
-            entryType: "refund_completed",
-            amountMinor: platformFeeMinor,
-            currency: paid?.currency ?? "TOMAN",
-            direction: "debit",
-            account: "platform_revenue",
-            reference: refund.id,
-            status: "posted",
-          });
-        }
-
         await tx
           .update(escrows)
           .set({ status: "refunded", updatedAt: now })
           .where(eq(escrows.id, escrow.id));
 
+        await authorizePaymentMutation(tx, refund.paymentId ?? "", "refund_finish", staff.ctx.user.id);
         await tx
           .update(payments)
           .set({ status: "refunded", updatedAt: now })
@@ -355,6 +341,8 @@ export async function POST(
       case "ok":
         await createNotification({
           userId: result.customerId,
+          actorUserId: staff.ctx.user.id,
+          operation: "payment_event",
           type: "payment",
           title:
             result.status === "completed"
@@ -408,4 +396,5 @@ export async function POST(
       { status: 500 }
     );
   }
+  });
 }

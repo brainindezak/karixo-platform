@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireCallerUser } from "../../_lib/slice";
+import { withCallerUser } from "../../_lib/slice";
 import { buildQuoteForRequest } from "../../_lib/payments";
 import { DEFAULT_PAYMENT_POLICY, disputePolicySummary, refundPolicySummary } from "@/core/finance/paymentPolicy";
 import { buildPaymentIntentPreview } from "@/core/finance/payment-intent-preview";
 import { minorToNumber } from "@/core/finance/money";
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   const requestId = new URL(req.url).searchParams.get("requestId") ?? "";
   if (!requestId) {
@@ -66,4 +65,5 @@ export async function GET(req: NextRequest) {
       disputePolicySummary: disputePolicySummary(policy.disputeWindowHours),
     },
   }, { headers: { "Cache-Control": "private, no-store" } });
+  });
 }

@@ -47,8 +47,9 @@ check("shared public specialist predicate has demo exclusions", /DEVELOPMENT_ONL
 check("explore specialist API uses shared active/verified/demo predicate", /PUBLIC_SPECIALIST_CONDITIONS/.test(exploreSpecialists));
 check("general specialist API excludes demo IDs", /DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS/.test(specialists));
 check("public profile fetcher gates on active/verified/available and demo IDs", /PUBLIC_SPECIALIST_CONDITIONS/.test(publicProfile) && /\.where\(and\(eq\(specialistProfiles.id, id\), \.\.\.PUBLIC_SPECIALIST_CONDITIONS/.test(publicProfile));
-check("public request list excludes demo request and user IDs", /DEVELOPMENT_ONLY_REQUEST_IDS/.test(requestList) && /DEVELOPMENT_ONLY_USER_IDS/.test(requestList));
-check("public request detail excludes demo request and user IDs", /DEVELOPMENT_ONLY_REQUEST_IDS/.test(requestDetail) && /DEVELOPMENT_ONLY_USER_IDS/.test(requestDetail));
+const requestRls = source("drizzle/0088_request_booking_support_runtime_rls.sql");
+check("public request list uses the safe marketplace projection and excludes demo IDs", /\.from\(marketplaceRequests\)/.test(requestList) && /DEVELOPMENT_ONLY_REQUEST_IDS/.test(requestList) && /r\.id <> 'req_001'/.test(requestRls) && /'usr_customer_dev'/.test(requestRls));
+check("public request detail uses the safe marketplace projection and excludes demo IDs", /\.from\(marketplaceRequests\)/.test(requestDetail) && /DEVELOPMENT_ONLY_REQUEST_IDS/.test(requestDetail) && /r\.id <> 'req_001'/.test(requestRls) && /'usr_customer_dev'/.test(requestRls));
 check("category counts exclude demo requests", /DEVELOPMENT_ONLY_REQUEST_IDS/.test(requestCategories) && /DEVELOPMENT_ONLY_USER_IDS/.test(requestCategories));
 
 const seed = source("src/db/seed-db.ts");

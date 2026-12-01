@@ -37,6 +37,17 @@ phase=postgres_start
 clean "$bin/pg_ctl" -D "$work/db" -l "$work/postgres.log" -w -t 20 \
   -o "-c listen_addresses=127.0.0.1 -c port=$pgport -c unix_socket_directories=$work/sock -c unix_socket_permissions=0700 -c ssl=on -c ssl_cert_file=$work/cert.pem -c ssl_key_file=$work/key.pem" start >/dev/null
 phase=postgres_migrations
+# Migration 0062 refuses to run without the least-privilege runtime login that
+# a deployment provisions out of band. This private cluster owns that role.
+clean PGHOST="$work/sock" PGPORT="$pgport" node --input-type=module <<'JS'
+import pg from 'pg';
+// This cluster listens on a random port, so the socket name is not the default.
+const db = new pg.Client({ user: 'fixture_owner', database: 'postgres', port: Number(process.env.PGPORT) });
+await db.connect();
+try {
+  await db.query("CREATE ROLE karixo_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
+} finally { await db.end(); }
+JS
 clean DATABASE_URL="postgresql://fixture_owner@localhost:$pgport/postgres?host=$work/sock&sslmode=disable" PGPORT="$pgport" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -25 "$work/migrate.log"; exit 1; }
 phase=postgres_fixture_grants
 clean FIXTURE_DIR="$work" FIXTURE_PORT="$pgport" FIXTURE_WEB="$webpass" FIXTURE_WORKER="$workerpass" FIXTURE_MARKER="$marker" node --input-type=module <<'JS'

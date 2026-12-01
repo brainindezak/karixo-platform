@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaffAccess } from "@/app/api/_lib/authorization";
+import { withStaffAccess } from "@/app/api/_lib/authorization";
 import { getTicketDetail, updateTicket, type TicketAction } from "@/services/tickets/ticket-service";
 import { assignTicket, loadAgentWorkload } from "@/services/tickets/ticket-routing";
 import { isUuid } from "@/core/validation/identifiers";
@@ -27,9 +27,7 @@ async function readJson(req: NextRequest): Promise<Record<string, unknown> | nul
 }
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const staff = await requireStaffAccess(req, "support.tickets.manage");
-  if (!staff.ok) return staff.res;
-
+  return withStaffAccess(req, "support.tickets.manage", async (staff) => {
   const { id } = await params;
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "تیکت یافت نشد" }, { status: 404 });
@@ -54,12 +52,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       { status: 500 }
     );
   }
+  });
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const staff = await requireStaffAccess(req, "support.tickets.manage");
-  if (!staff.ok) return staff.res;
-
+  return withStaffAccess(req, "support.tickets.manage", async (staff) => {
   const { id } = await params;
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "تیکت یافت نشد" }, { status: 404 });
@@ -164,4 +161,5 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       { status: 500 }
     );
   }
+  });
 }

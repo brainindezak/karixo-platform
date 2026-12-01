@@ -1,7 +1,7 @@
-import { eq } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { payments } from "@/db/schema";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { paymentGatewayService } from "@/services/payment/payment-service";
 import { confirmPaymentForRequest } from "../../_lib/payments";
 
@@ -34,11 +34,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "UNKNOWN_REFERENCE" }, { status: 400 });
   }
 
-  const [payment] = await db
-    .select()
-    .from(payments)
-    .where(eq(payments.gatewayRef, parsed.gatewayRef))
-    .limit(1);
+  const lookup = await db.execute(sql`SELECT * FROM public.karixo_rls_payment_by_gateway_ref(${parsed.gatewayRef})`);
+  const payment = lookup.rows[0] as { id: string; user_id: string; request_id: string; provider: string | null;
+    currency: string; gateway_ref: string | null; status: string } | undefined;
 
   const callbackPaymentId = req.nextUrl.searchParams.get("paymentId");
   if (
@@ -52,20 +50,22 @@ export async function GET(req: NextRequest) {
   // A cancellation/failure callback is not proof of a terminal provider state.
   // Leave the payment retryable/reconcilable; do not mutate a financial status.
   if (!parsed.success) {
-    return NextResponse.redirect(clientReturnUrl(req, payment.requestId, "failed"));
+    return NextResponse.redirect(clientReturnUrl(req, payment.request_id, "failed"));
   }
 
-  const result = await confirmPaymentForRequest(
-    {
-      caller: { id: payment.userId, role: "client" },
-      user: { id: payment.userId, role: "client" } as never,
-    },
-    payment.id,
-    parsed.gatewayRef,
-    { provider, currency: payment.currency }
+  const result = await runWithRlsUserIdentity({ kind: "user", subject: payment.user_id }, () =>
+    confirmPaymentForRequest(
+      {
+        caller: { id: payment.user_id, role: "client" },
+        user: { id: payment.user_id, role: "client" } as never,
+      },
+      payment.id,
+      parsed.gatewayRef,
+      { provider, currency: payment.currency }
+    )
   );
 
   return NextResponse.redirect(
-    clientReturnUrl(req, payment.requestId, result.ok ? "success" : "failed")
+    clientReturnUrl(req, payment.request_id, result.ok ? "success" : "failed")
   );
 }

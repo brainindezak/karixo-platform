@@ -36,7 +36,8 @@ export interface Discrepancy {
     | "missing_transaction"
     | "uncertain_provider_outcome"
     | "stuck_refund"
-    | "unreconciled_payout";
+    | "unreconciled_payout"
+    | "wallet_cache_mismatch";
   severity: "low" | "medium" | "high" | "critical";
   entityType: string;
   entityId: string;
@@ -274,6 +275,57 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
     });
   }
 
+  // ── Check 9: Payable wallet cache must equal the append-only ledger ───
+  // The cache is a read model only. Never repair it here; report missing rows,
+  // invalid source entries, unit drift, and either settled/pending sum mismatch.
+  const { rows: cacheMismatches } = await db.execute(sql`
+    WITH payable AS (
+      SELECT actor_id,
+        coalesce(sum(CASE WHEN direction='credit' THEN amount_minor::numeric ELSE -amount_minor::numeric END)
+          FILTER (WHERE account='specialist_payable_settled'),0) AS settled,
+        coalesce(sum(CASE WHEN direction='credit' THEN amount_minor::numeric ELSE -amount_minor::numeric END)
+          FILTER (WHERE account='specialist_payable_pending'),0) AS pending,
+        coalesce(bool_or(currency<>'TOMAN' OR amount_minor<=0 OR amount<>amount_minor),false) AS invalid
+      FROM public.ledger_entries
+      WHERE status='posted' AND account IN ('specialist_payable_settled','specialist_payable_pending')
+      GROUP BY actor_id
+    )
+    SELECT sp.user_id, w.id AS wallet_id,
+      w.available_balance::text AS available_balance, w.locked_balance::text AS locked_balance,
+      coalesce(p.settled,0)::text AS ledger_settled, coalesce(p.pending,0)::text AS ledger_pending,
+      coalesce(p.invalid,false) AS invalid_ledger
+    FROM public.specialist_profiles sp
+    LEFT JOIN public.wallets w ON w.user_id=sp.user_id
+    LEFT JOIN payable p ON p.actor_id=sp.user_id
+    WHERE (p.actor_id IS NOT NULL OR coalesce(w.available_balance,0)<>0 OR coalesce(w.locked_balance,0)<>0)
+      AND (w.id IS NULL OR w.currency IS DISTINCT FROM 'TOMAN' OR coalesce(p.invalid,false)
+        OR w.available_balance IS DISTINCT FROM coalesce(p.settled,0)
+        OR w.locked_balance IS DISTINCT FROM coalesce(p.pending,0))
+    ORDER BY sp.user_id LIMIT 500
+  `);
+  for (const mismatch of cacheMismatches as Array<{
+    user_id: string; wallet_id: string | null; available_balance: string | null; locked_balance: string | null;
+    ledger_settled: string; ledger_pending: string; invalid_ledger: boolean;
+  }>) {
+    discrepancies.push({
+      type: "wallet_cache_mismatch",
+      severity: "high",
+      entityType: "wallet",
+      entityId: mismatch.user_id,
+      details: mismatch.invalid_ledger
+        ? "Posted payable ledger contains an invalid unit or amount"
+        : mismatch.wallet_id === null
+          ? "Specialist payable ledger has no corresponding wallet cache row"
+          : "Wallet cache balances differ from the append-only payable ledger",
+      metadata: {
+        availableBalance: mismatch.available_balance,
+        lockedBalance: mismatch.locked_balance,
+        ledgerSettled: mismatch.ledger_settled,
+        ledgerPending: mismatch.ledger_pending,
+      },
+    });
+  }
+
   // ── Summary ───────────────────────────────────────────────────────────
   const summary = {
     critical: discrepancies.filter((d) => d.severity === "critical").length,
@@ -284,7 +336,7 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
 
   return {
     runAt: new Date().toISOString(),
-    totalChecks: 8,
+    totalChecks: 9,
     discrepancies,
     summary,
   };

@@ -10,7 +10,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   users,
@@ -125,8 +125,8 @@ async function main() {
   const code = "654321";
   const created = await createOtpChallenge({ phone, code, purpose: "login" });
   const [row] = await db.select().from(otpChallenges).where(eq(otpChallenges.id, created.id)).limit(1);
-  check("stored digest is not the plaintext OTP", row?.codeHash !== code && row?.code !== code, row?.codeHash);
-  check("legacy code column is empty for new challenges", row?.code == null);
+  check("stored digest is not the plaintext OTP", row?.codeHash !== code && /^[a-f0-9]{64}$/.test(row?.codeHash ?? ""), row?.codeHash);
+  check("plaintext OTP column is absent from the runtime schema", !("code" in (row ?? {})));
 
   const first = await verifyOtpChallenge({ phone, code, purpose: "login" });
   const second = await verifyOtpChallenge({ phone, code, purpose: "login" });
@@ -152,7 +152,9 @@ async function main() {
   check("request does not reveal registration state", reqBody.error !== "ALREADY_REGISTERED" && reqBody.error !== "REGISTRATION_REQUIRED");
 
   const [pending] = await db.select().from(users).where(eq(users.phone, livePhone)).limit(1);
-  check("request never writes plaintext OTP onto users", pending?.otpCode == null);
+  const { rows: legacyOtpColumns } = await db.execute(sql`SELECT column_name FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='users' AND column_name IN ('otp_code','otp_expires_at','refresh_token')`);
+  check("legacy OTP / refresh-token fields are absent from users", legacyOtpColumns.length === 0);
 
   const syntheticCode = pending ? getCode(livePhone) : "000000";
 
@@ -392,6 +394,34 @@ async function main() {
   check(
     "account delete inspects specialist-owned bookings",
     deleteSrc.includes("eq(bookings.specialistId")
+  );
+  check(
+    "account deletion blocks unresolved booking confirmation and settlement states",
+    deleteSrc.includes('"waiting_confirmation"') && deleteSrc.includes('"customer_confirmed"') &&
+      deleteSrc.includes('"waiting_settlement"')
+  );
+  const bookingCollectionSrc = read("src/app/api/bookings/route.ts");
+  const bookingDetailSrc = read("src/app/api/bookings/[id]/route.ts");
+  const paymentPreviewSrc = read("src/app/api/bookings/[id]/payment-preview/route.ts");
+  const bookingAclMigration = read("drizzle/0093_booking_column_and_deletion_race_boundary.sql");
+  check(
+    "booking responses never serialize internal risk scores or reasons",
+    !/risk:\s*riskAssessment/.test(bookingCollectionSrc) &&
+      !/riskLevel:\s*bookings\.riskLevel|riskScore:\s*bookings\.riskScore|riskReasons:\s*bookings\.riskReasons/.test(bookingDetailSrc)
+  );
+  check(
+    "runtime booking ACL excludes risk, payment, marketplace, and settlement fields",
+    /REVOKE SELECT\(risk_level,risk_score,risk_reasons,request_id,offer_id,transaction_id,payment_id,escrow_id,\s*commission_amount,settlement_amount,is_paid,deposit_paid,deposit_paid_at/.test(bookingAclMigration)
+  );
+  check(
+    "booking mutations and payment preview use scoped server-side financial boundaries",
+    bookingDetailSrc.includes("karixo_rls_booking_payment_boundary") &&
+      paymentPreviewSrc.includes("karixo_rls_booking_payment_preview_boundary")
+  );
+  check(
+    "booking history endpoint omits event metadata payloads",
+    !/db\.select\(\)\.from\(bookingEvents\)/.test(bookingDetailSrc) &&
+      !/metadata:\s*bookingEvents\.metadata/.test(bookingDetailSrc)
   );
 
   // ── 13. OG prerender must not hit Google Fonts / dingbat fallbacks ──────

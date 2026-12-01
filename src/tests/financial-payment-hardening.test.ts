@@ -71,6 +71,15 @@ const tests: Array<{ name: string; test: () => Promise<boolean> | boolean }> = [
     },
   },
   {
+    name: "Verification requires an explicit bounded gateway reference instead of inventing a fallback",
+    test: () => {
+      const route = source("src/app/api/payments/verify/route.ts");
+      return route.includes('typeof body.gatewayRef === "string" ? body.gatewayRef.trim() : ""') &&
+        route.includes("!paymentId || !gatewayRef || gatewayRef.length > 255") &&
+        !route.includes("GW_${Date.now()}");
+    },
+  },
+  {
     name: "Gateway return is only a trigger; server-side confirmation remains mandatory",
     test: () => {
       const route = source("src/app/api/payments/callback/route.ts");
@@ -93,7 +102,8 @@ const tests: Array<{ name: string; test: () => Promise<boolean> | boolean }> = [
     name: "Read-only reconciliation surfaces stale payment, refund and payout outcomes",
     test: () => {
       const service = source("src/services/finance/reconciliation-service.ts");
-      return service.includes("uncertain_provider_outcome") && service.includes("stuck_refund") && service.includes("unreconciled_payout") && service.includes("totalChecks: 8");
+      return service.includes("uncertain_provider_outcome") && service.includes("stuck_refund") && service.includes("unreconciled_payout") &&
+        service.includes("wallet_cache_mismatch") && service.includes("totalChecks: 9");
     },
   },
 
@@ -105,10 +115,12 @@ const tests: Array<{ name: string; test: () => Promise<boolean> | boolean }> = [
     },
   },
   {
-    name: "Withdrawal rejection restores payable within the same transaction before state updates",
+    name: "Withdrawal rejection posts an evidence-bound compensating credit with its state transition",
     test: () => {
       const route = source("src/app/api/finance/withdrawals/[id]/process/route.ts");
-      return route.indexOf("walletService.credit(profile.userId") >= 0 && route.indexOf("walletService.credit(profile.userId") < route.indexOf(".update(settlements)");
+      const state = route.indexOf(".update(settlements)");
+      const reversal = route.indexOf("walletService.reverseWithdrawal(settlement.id, profile.userId, tx)");
+      return state >= 0 && reversal > state && source("drizzle/0072_wallet_ledger_runtime_security.sql").includes("karixo_ledger_reverse_withdrawal");
     },
   },
   {

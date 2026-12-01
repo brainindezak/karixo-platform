@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
+import { runWithRlsUserIdentity, withRlsUserTransaction } from "@/db/rls-identity";
 import { escrows, requests, specialistProfiles, users, transactions, disputes } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../../_lib/step-up";
-import { walletService } from "@/services/wallet/wallet-service";
+import { lockPayableAccount, walletService } from "@/services/wallet/wallet-service";
 import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
 import { writeFinancialAudit } from "@/services/finance/ledger-service";
@@ -30,6 +31,7 @@ export async function POST(
   if (!staff.ok) return staff.res;
   const stepUp = await requireRecentStepUp(req, staff.ctx.user.id);
   if (!stepUp.ok) return stepUp.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, async () => {
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "تراکنش امانی یافت نشد" }, { status: 404 });
   }
@@ -44,7 +46,7 @@ export async function POST(
       );
     }
 
-    const result = await db.transaction(async (tx) => {
+    const result = await withRlsUserTransaction(db, { kind: "user", subject: staff.ctx.user.id }, async (tx) => {
       // Resolve the parent without locking the escrow, then lock request →
       // escrow, the same order used when a specialist requests settlement.
       const [locator] = await tx.select({ requestId: escrows.requestId }).from(escrows)
@@ -84,9 +86,11 @@ export async function POST(
       if (openDispute) return { kind: "disputed" as const };
 
       if (action === "approve") {
-        // Escrow → available balance (paired with a ledger row).
+        // Lock and validate the authoritative capture before changing escrow state.
         const capture = await readEscrowCapturedPayable(tx, escrow, { allowedPaymentStates: ["paid", "held_in_escrow"] });
-        if (!capture || !(await walletService.release(capture, tx))) return { kind: "payable_unavailable" as const };
+        if (!capture) return { kind: "payable_unavailable" as const };
+        await lockPayableAccount(tx, profile.userId);
+        if (!(await walletService.hasCapturedPayable(capture, tx))) return { kind: "payable_unavailable" as const };
 
         await tx
           .update(escrows)
@@ -103,6 +107,7 @@ export async function POST(
           .values({
             userId: profile.userId,
             requestId: escrow.requestId,
+            paymentId: capture.paymentId,
             // `amount` = money actually moved to the specialist (net of the
             // platform fee). The gross face value and fee stay in the
             // commission/settlement columns so the row is fully reconcilable,
@@ -118,6 +123,10 @@ export async function POST(
             description: "تسویه پروژه طبق سیاست قرارداد",
           })
           .returning();
+
+        if (!(await walletService.release(capture, escrow.id, ledger.id, tx))) {
+          throw new Error("PAYABLE_RELEASE_POST_FAILED");
+        }
 
         if (captureShadowEnabled("mock")) {
           await postShadowOutcome(tx, escrow.id, { kind: "payable_release", id: ledger.id });
@@ -191,6 +200,8 @@ export async function POST(
 
         await createNotification({
           userId: result.specialistUserId,
+          actorUserId: staff.ctx.user.id,
+          operation: "payment_event",
           type: "payment",
           title: action === "approve" ? "تسویه پروژه انجام شد" : "درخواست تسویه رد شد",
           body:
@@ -245,4 +256,5 @@ export async function POST(
       { status: 500 }
     );
   }
+  });
 }

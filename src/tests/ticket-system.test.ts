@@ -308,7 +308,7 @@ async function main() {
   check(
     "every staff ticket route is behind the staff permission gate",
     [staffQueueSrc, staffDetailSrc, staffMessagesSrc, rebalanceSrc].every(
-      (s) => s.includes("requireStaffAccess(") && s.includes("support.tickets.manage")
+      (s) => s.includes('withStaffAccess(req, "support.tickets.manage"')
     )
   );
   check(
@@ -356,7 +356,7 @@ async function main() {
     "the oversight endpoint is restricted to supervisors (admin / super_admin)",
     ticketOversightSrc.includes("SUPERVISOR_ROLES") &&
       ticketOversightSrc.includes('"super_admin"') &&
-      ticketOversightSrc.includes("requireStaffAccess(")
+      ticketOversightSrc.includes('withStaffAccess(req, "support.tickets.manage"')
   );
   check(
     "the ticket history is written by the service, not the UI",
@@ -367,6 +367,14 @@ async function main() {
     "an internal note is recorded as staff-only history",
     src("services", "tickets", "ticket-events.ts").includes('case "internal_note":') &&
       src("services", "tickets", "ticket-events.ts").includes("return \"staff\"")
+  );
+  const agentTicketSource = src("core", "agent", "realAiAgent.ts");
+  check(
+    "the AI support-ticket tool validates the taxonomy and commits its creation event",
+    agentTicketSource.includes("validateTicketDraft(") &&
+      agentTicketSource.includes("recordTicketEvent({") &&
+      agentTicketSource.includes("autoAssignTicket({") &&
+      src("services", "tickets", "ticket-routing.ts").includes("karixo_rls_ticket_least_loaded_agent")
   );
 
   // ── Part B. Live behaviour against the database ────────────────────────

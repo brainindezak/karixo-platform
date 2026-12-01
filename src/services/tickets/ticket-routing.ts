@@ -24,8 +24,10 @@
 //
 // Node runtime only (imports the DB).
 
+import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { signRlsDatabaseAction } from "@/db/rls-identity";
 import { tickets, users } from "@/db/schema";
 import { ensureTicketSchema } from "@/db/ensure-ticket-schema";
 import { logActivity } from "@/app/api/_lib/activity";
@@ -116,6 +118,7 @@ export async function loadAgentWorkload(team?: TicketTeam): Promise<AgentLoad[]>
     WHERE u.role::text = ANY(${sql.raw(`ARRAY[${roles.map((r) => `'${r}'`).join(",")}]::text[]`)})
       AND u.is_active = true
       AND u.deleted_at IS NULL
+      AND u.suspended_at IS NULL
     GROUP BY u.id, u.first_name, u.last_name, u.role
   `);
 
@@ -183,17 +186,82 @@ export async function assignTicket(input: {
     };
   }
 
-  const now = new Date();
-  await db
-    .update(tickets)
-    .set({
+  const mutation = await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(tickets).where(eq(tickets.id, ticket.id)).for("update").limit(1);
+    if (!locked) return { applied: false, assignedTo: null as string | null };
+    if (locked.assignedTo === input.agentId) return { applied: false, assignedTo: locked.assignedTo };
+
+    if (input.actorId === "auto") {
+      // Local owner-role fixtures intentionally bypass the runtime RLS role and
+      // therefore have no signed user identity. Preserve their existing routing
+      // behavior only for non-runtime SQL roles; production runtime roles always
+      // require the transaction-bound signed database function.
+      const roleResult = await tx.execute(sql`SELECT coalesce(nullif(current_setting('role',true),'none'),session_user) AS role`);
+      const effectiveRole = (roleResult as unknown as { rows: Array<{ role: string }> }).rows[0]?.role;
+      if (effectiveRole !== "karixo_runtime" && effectiveRole !== "karixo_backend_api") {
+        const now = new Date();
+        await tx.update(tickets).set({ assignedTo: input.agentId, assignedAt: now, status: "in_progress", updatedAt: now })
+          .where(eq(tickets.id, locked.id));
+        await recordTicketEvent({
+          ticketId: locked.id,
+          type: "assigned",
+          fromValue: locked.assignedTo,
+          toValue: input.agentId,
+          visibility: "staff",
+          note: "ارجاع خودکار بر اساس بار کاری کارشناسان",
+        }, tx);
+        return { applied: true, assignedTo: input.agentId };
+      }
+      const xidResult = await tx.execute(sql`SELECT txid_current()::text AS xid`);
+      const xid = (xidResult as unknown as { rows: Array<{ xid: string }> }).rows[0]?.xid;
+      if (!xid) throw new Error("Ticket routing transaction ID unavailable");
+      const nonce = randomUUID();
+      const payload = `karixo-ticket-auto-assign|${ticket.id}|${input.agentId ?? ""}|${xid}|${nonce}`;
+      const signature = signRlsDatabaseAction(payload);
+      const routed = await tx.execute(sql`
+        SELECT * FROM public.karixo_rls_ticket_auto_assign(
+          ${ticket.id}::uuid, ${input.agentId}, ${xid}::bigint, ${nonce}::uuid, ${signature}
+        )
+      `);
+      const rows = (routed as unknown as { rows: Array<{ assigned_to: string | null }> }).rows;
+      return { applied: rows.length > 0, assignedTo: rows[0]?.assigned_to ?? null };
+    }
+
+    const [actor] = await tx.select({ role: users.role }).from(users).where(eq(users.id, input.actorId)).limit(1);
+    if (!actor) throw new Error("Ticket assignment actor is unavailable");
+    const now = new Date();
+    const nextStatus = input.agentId ? (locked.status === "open" ? "in_progress" : locked.status) : "open";
+    await recordTicketEvent({
+      ticketId: locked.id,
+      actorId: input.actorId,
+      actorRole: String(actor.role),
+      type: input.agentId ? "assigned" : "released",
+      fromValue: locked.assignedTo,
+      toValue: input.agentId,
+      visibility: "staff",
+    }, tx);
+    if (nextStatus !== locked.status) {
+      await recordTicketEvent({
+        ticketId: locked.id,
+        actorId: input.actorId,
+        actorRole: String(actor.role),
+        type: "status",
+        fromValue: locked.status,
+        toValue: nextStatus,
+        visibility: "public",
+      }, tx);
+    }
+    await tx.update(tickets).set({
       assignedTo: input.agentId,
       assignedAt: input.agentId ? now : null,
-      // Taking a ticket moves it out of the "untouched" bucket.
-      status: input.agentId ? "in_progress" : "open",
+      status: nextStatus,
       updatedAt: now,
-    })
-    .where(eq(tickets.id, ticket.id));
+    }).where(eq(tickets.id, locked.id));
+    return { applied: true, assignedTo: input.agentId };
+  });
+  if (!mutation.applied) {
+    return { assigned: Boolean(mutation.assignedTo), agentId: mutation.assignedTo, agentName: null, reason: "already_assigned" };
+  }
 
   const [agent] = input.agentId
     ? await db
@@ -215,27 +283,12 @@ export async function assignTicket(input: {
     },
   });
 
-  // History: automatic routing is a system decision, a manual hand-over is a
-  // person's decision — both are staff-only rows (the customer never learns
-  // which colleague holds the ticket or how it was routed).
-  await recordTicketEvent({
-    ticketId: ticket.id,
-    actorId: input.actorId === "auto" ? null : input.actorId,
-    actorRole: input.actorId === "auto" ? null : undefined,
-    type: input.agentId ? "assigned" : "released",
-    fromValue: ticket.assignedTo,
-    toValue: input.agentId ?? null,
-    visibility: "staff",
-    note:
-      input.reason === "auto_route" || input.actorId === "auto"
-        ? "ارجاع خودکار بر اساس بار کاری کارشناسان"
-        : null,
-  });
-
   // Tell the owner (never the customer) that a ticket landed on their desk.
   if (input.agentId && input.agentId !== input.actorId) {
     await createNotification({
       userId: input.agentId,
+      ...(input.actorId === "auto" ? {} : { actorUserId: input.actorId }),
+      operation: input.actorId === "auto" ? "ticket_routing_system" : "ticket_event",
       type: "info",
       title: "تیکت جدید به شما تخصیص یافت",
       body: ticket.subject,
@@ -262,10 +315,23 @@ export async function autoAssignTicket(input: {
   team?: unknown;
 }): Promise<AssignmentResult> {
   const team = ticketTeam(input.team).id;
-  const workload = await loadAgentWorkload(team);
-  const agent = pickLeastLoaded(workload, { priority: normalizeTicketPriority(input.priority) });
+  let agentId: string | null;
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+    // Customer RLS correctly hides other owners' tickets, so an application
+    // aggregate would see every agent as idle. Ask the DB's narrow projection
+    // to return only the best eligible agent, not their workload or ticket data.
+    const selected = await db.execute(sql`
+      SELECT public.karixo_rls_ticket_least_loaded_agent(${input.ticketId}::uuid) AS agent_id
+    `);
+    const rows = (selected as unknown as { rows: Array<{ agent_id: string | null }> }).rows;
+    agentId = rows[0]?.agent_id ?? null;
+  } else {
+    // Non-RLS local/unit-test databases retain the application-side picker.
+    const workload = await loadAgentWorkload(team);
+    agentId = pickLeastLoaded(workload, { priority: normalizeTicketPriority(input.priority) })?.userId ?? null;
+  }
 
-  if (!agent) {
+  if (!agentId) {
     // No eligible agent: keep it in the shared queue. This is a valid state,
     // not an error — a lone super admin will claim it from the desk.
     await logActivity({
@@ -280,7 +346,7 @@ export async function autoAssignTicket(input: {
 
   return assignTicket({
     ticketId: input.ticketId,
-    agentId: agent.userId,
+    agentId,
     actorId: "auto",
     reason: "auto_route",
   });

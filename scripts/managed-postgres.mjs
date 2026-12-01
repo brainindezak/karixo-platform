@@ -1,8 +1,19 @@
-import { checkServerIdentity } from "node:tls";
-
 // Shared by the explicit managed migration and its workflow backfill.
 // For managed operations use a direct,
 // certificate-verified PG connection (add a trusted CA via NODE_EXTRA_CA_CERTS).
+//
+// TLS contract (fail-closed):
+//   • The server certificate must chain to a trusted CA
+//     (`rejectUnauthorized: true`, CA via NODE_EXTRA_CA_CERTS or the system
+//     store) — verification is never disabled, here or by an env flag.
+//   • `sslmode=verify-full` is the only accepted mode.
+//   • Hostname verification is delegated to the driver's default check against
+//     the host actually connected to. The previous implementation forced the
+//     check against the *configured* hostname, which breaks any topology where
+//     the certificate is issued for the Service/DNS name while the pod
+//     connects to a resolved IP (Kubernetes), and it replaced the driver's
+//     verification with a re-implementation. Both are removed deliberately:
+//     do not reintroduce a custom `checkServerIdentity` here.
 export function managedPgConfig(databaseUrl) {
   let url;
   try {
@@ -34,7 +45,8 @@ export function managedPgConfig(databaseUrl) {
     host, port, database, user,
     password: decodeURIComponent(url.password) || undefined,
     application_name: url.searchParams.get("application_name") ?? undefined,
-    ssl: { rejectUnauthorized: true, checkServerIdentity: (_tlsHost, cert) => checkServerIdentity(host, cert) },
+    // CA-trusted connection; hostname verification stays the driver default.
+    ssl: { rejectUnauthorized: true },
     connectionTimeoutMillis: 10_000,
   };
 }

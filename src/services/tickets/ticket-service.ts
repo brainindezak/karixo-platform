@@ -529,19 +529,28 @@ export async function addTicketMessage(input: {
     return { ok: false, status: 409, message: "این تیکت بسته شده است؛ برای پیگیری تیکت جدید ثبت کنید" };
   }
 
-  const now = new Date();
   const attachments = (input.attachments ?? []).map((a) => String(a)).slice(0, 10);
 
   const result = await db.transaction(async (tx) => {
+    const [currentTicket] = await tx.select().from(tickets).where(eq(tickets.id, ticket.id)).for("update").limit(1);
+    if (!currentTicket) return { ok: false as const, status: 404, message: "تیکت یافت نشد" };
+    if (!staff && currentTicket.userId !== input.author.id) {
+      return { ok: false as const, status: 403, message: "دسترسی به این تیکت مجاز نیست" };
+    }
+    if (!staff && currentTicket.status === "closed") {
+      return { ok: false as const, status: 409, message: "این تیکت بسته شده است؛ برای پیگیری تیکت جدید ثبت کنید" };
+    }
+    const now = new Date(Math.max(Date.now(), (currentTicket.lastMessageAt?.getTime() ?? 0) + 1));
     const [message] = await tx
       .insert(ticketMessages)
       .values({
-        ticketId: ticket.id,
+        ticketId: currentTicket.id,
         senderId: input.author.id,
         content,
         attachments,
         isInternal: internal,
         authorRole: String(input.author.role).slice(0, 20),
+        createdAt: now,
       })
       .returning();
 
@@ -553,73 +562,79 @@ export async function addTicketMessage(input: {
     if (staff && !internal) {
       patch.lastStaffMessageAt = now;
       // The clock stops at the first public staff answer.
-      if (!ticket.firstResponseAt) patch.firstResponseAt = now;
+      if (!currentTicket.firstResponseAt) patch.firstResponseAt = now;
       // Answering a customer means we now wait for them.
-      if (ticket.status !== "closed") patch.status = "waiting_user";
+      if (currentTicket.status !== "closed") patch.status = "waiting_user";
     } else if (!staff) {
       patch.lastCustomerMessageAt = now;
-      if (ticket.status === "waiting_user" || ticket.status === "resolved" || ticket.status === "closed") {
-        patch.status = statusAfterCustomerReply(ticket.status);
-        // Re-opened work is no longer "resolved": keep the timestamps honest.
-        if (ticket.status === "resolved") patch.resolvedAt = null;
-        if (ticket.status === "closed") patch.closedAt = null;
+      if (currentTicket.status === "waiting_user" || currentTicket.status === "resolved" || currentTicket.status === "closed") {
+        patch.status = statusAfterCustomerReply(currentTicket.status);
+        if (currentTicket.status === "resolved") patch.resolvedAt = null;
+        if (currentTicket.status === "closed") patch.closedAt = null;
       }
     }
 
-    await tx.update(tickets).set(patch).where(eq(tickets.id, ticket.id));
-    return message;
+    await recordTicketEvent({
+      ticketId: currentTicket.id,
+      actorId: input.author.id,
+      actorRole: String(input.author.role),
+      type: internal ? "internal_note" : "reply",
+      fromValue: currentTicket.status,
+      toValue: staff && !internal ? "waiting_user" : currentTicket.status,
+      visibility: internal ? "staff" : "public",
+      note: internal ? content : null,
+      createdAt: now,
+    }, tx);
+    if (!staff && ["resolved", "closed", "waiting_user"].includes(currentTicket.status)) {
+      await recordTicketEvent({
+        ticketId: currentTicket.id,
+        actorId: input.author.id,
+        actorRole: String(input.author.role),
+        type: "reopened",
+        fromValue: currentTicket.status,
+        toValue: "open",
+        visibility: "public",
+        createdAt: now,
+      }, tx);
+    }
+
+    await tx.update(tickets).set(patch).where(eq(tickets.id, currentTicket.id));
+    return { ok: true as const, data: { message, ticket: currentTicket } };
   });
+  if (result.ok === false) return result;
+  const { message, ticket: currentTicket } = result.data;
 
   await logActivity({
     userId: input.author.id,
     action: internal ? "ticket_internal_note" : "ticket_replied",
     entityType: "ticket",
-    entityId: ticket.id,
+    entityId: currentTicket.id,
     metadata: { internal, staff },
   });
-
-  // History: one row on the customer-visible timeline, or a staff-only note.
-  await recordTicketEvent({
-    ticketId: ticket.id,
-    actorId: input.author.id,
-    actorRole: String(input.author.role),
-    type: internal ? "internal_note" : "reply",
-    fromValue: ticket.status,
-    toValue: staff && !internal ? "waiting_user" : ticket.status,
-    visibility: internal ? "staff" : "public",
-    note: internal ? content : null,
-  });
-  if (!staff && (ticket.status === "resolved" || ticket.status === "closed" || ticket.status === "waiting_user")) {
-    await recordTicketEvent({
-      ticketId: ticket.id,
-      actorId: input.author.id,
-      actorRole: String(input.author.role),
-      type: "reopened",
-      fromValue: ticket.status,
-      toValue: "open",
-      visibility: "public",
-    });
-  }
 
   // Notify the person who is waiting — never for an internal note.
   if (!internal) {
     if (staff) {
       await createNotification({
-        userId: ticket.userId,
+        userId: currentTicket.userId,
+        actorUserId: input.author.id,
+        operation: "ticket_event",
         type: "info",
         title: "پاسخ پشتیبانی به تیکت شما",
-        body: ticket.subject,
-        link: `/support/${ticket.id}`,
-        metadata: { ticketId: ticket.id },
+        body: currentTicket.subject,
+        link: `/support/${currentTicket.id}`,
+        metadata: { ticketId: currentTicket.id },
       }).catch(() => null);
-    } else if (ticket.assignedTo) {
+    } else if (currentTicket.assignedTo) {
       await createNotification({
-        userId: ticket.assignedTo,
+        userId: currentTicket.assignedTo,
+        actorUserId: input.author.id,
+        operation: "ticket_event",
         type: "info",
         title: "پیام جدید کاربر در تیکت",
-        body: ticket.subject,
-        link: `/support/desk/tickets?ticket=${ticket.id}`,
-        metadata: { ticketId: ticket.id },
+        body: currentTicket.subject,
+        link: `/support/desk/tickets?ticket=${currentTicket.id}`,
+        metadata: { ticketId: currentTicket.id },
       }).catch(() => null);
     }
   }
@@ -627,14 +642,14 @@ export async function addTicketMessage(input: {
   return {
     ok: true,
     message: {
-      id: result.id,
-      senderId: result.senderId,
+      id: message.id,
+      senderId: message.senderId,
       senderName: null,
-      senderRole: result.authorRole ?? null,
-      isInternal: result.isInternal,
-      content: result.content,
-      attachments: result.attachments ?? [],
-      createdAt: result.createdAt.toISOString(),
+      senderRole: message.authorRole ?? null,
+      isInternal: message.isInternal,
+      content: message.content,
+      attachments: message.attachments ?? [],
+      createdAt: message.createdAt.toISOString(),
     },
   };
 }
@@ -776,11 +791,68 @@ export async function updateTicket(input: {
       return { ok: false, status: 400, message: "عملیات نامعتبر است" };
   }
 
-  const [updated] = await db
-    .update(tickets)
-    .set(patch)
-    .where(eq(tickets.id, ticket.id))
-    .returning();
+  const historyEvent = (() => {
+    switch (input.action.type) {
+      case "claim":
+        return { type: "claimed" as const, from: ticket.assignedTo, to: input.actor.id, visibility: "staff" as const };
+      case "assign":
+        return input.action.agentId
+          ? { type: "assigned" as const, from: ticket.assignedTo, to: input.action.agentId, visibility: "staff" as const }
+          : { type: "released" as const, from: ticket.assignedTo, to: null, visibility: "staff" as const };
+      case "status":
+        return { type: "status" as const, from: ticket.status, to: input.action.status, visibility: "public" as const };
+      case "priority":
+        return { type: "priority" as const, from: ticket.priority, to: patch.priority ?? ticket.priority, visibility: "public" as const };
+      case "category":
+        return { type: "category" as const, from: ticket.category, to: patch.category ?? ticket.category, visibility: "public" as const };
+      case "team":
+        return { type: "team" as const, from: ticket.team, to: patch.team ?? ticket.team, visibility: "staff" as const };
+    }
+  })();
+
+  let updated: TicketRow;
+  try {
+    updated = await db.transaction(async (tx) => {
+      const [locked] = await tx.select().from(tickets).where(eq(tickets.id, ticket.id)).for("update").limit(1);
+      if (!locked || locked.updatedAt.getTime() !== ticket.updatedAt.getTime() ||
+        locked.status !== ticket.status || locked.assignedTo !== ticket.assignedTo ||
+        locked.priority !== ticket.priority || locked.category !== ticket.category || locked.team !== ticket.team ||
+        locked.lastMessageAt?.getTime() !== ticket.lastMessageAt?.getTime() ||
+        locked.firstResponseAt?.getTime() !== ticket.firstResponseAt?.getTime() ||
+        locked.resolvedAt?.getTime() !== ticket.resolvedAt?.getTime() ||
+        locked.closedAt?.getTime() !== ticket.closedAt?.getTime()) {
+        throw Object.assign(new Error("ticket changed concurrently"), { code: "TICKET_CONCURRENT_MODIFICATION" });
+      }
+      await recordTicketEvent({
+        ticketId: ticket.id,
+        actorId: input.actor.id,
+        actorRole: String(input.actor.role),
+        type: historyEvent.type,
+        fromValue: historyEvent.from == null ? null : String(historyEvent.from),
+        toValue: historyEvent.to == null ? null : String(historyEvent.to),
+        visibility: historyEvent.visibility,
+      }, tx);
+      if ((input.action.type === "claim" || input.action.type === "assign") && patch.status && patch.status !== ticket.status) {
+        await recordTicketEvent({
+          ticketId: ticket.id,
+          actorId: input.actor.id,
+          actorRole: String(input.actor.role),
+          type: "status",
+          fromValue: ticket.status,
+          toValue: patch.status,
+          visibility: "public",
+        }, tx);
+      }
+      const [row] = await tx.update(tickets).set(patch).where(eq(tickets.id, ticket.id)).returning();
+      if (!row) throw Object.assign(new Error("ticket update lost"), { code: "TICKET_CONCURRENT_MODIFICATION" });
+      return row;
+    });
+  } catch (error) {
+    if ((error as { code?: string })?.code === "TICKET_CONCURRENT_MODIFICATION") {
+      return { ok: false, status: 409, message: "تیکت هم‌زمان تغییر کرد؛ دوباره تلاش کنید" };
+    }
+    throw error;
+  }
 
   await logActivity({
     userId: input.actor.id,
@@ -790,44 +862,6 @@ export async function updateTicket(input: {
     metadata: { ...input.action } as Record<string, unknown>,
   });
 
-  // History: one row per queue mutation. Ownership changes are staff-only
-  // (the customer must not learn which colleague handed the ticket over), the
-  // substantive state changes are shown to the customer as well.
-  const historyEvent = (() => {
-    switch (input.action.type) {
-      case "claim":
-        return { type: "claimed" as const, from: null, to: updated.assignedTo, visibility: "staff" as const };
-      case "assign":
-        // The assignee's display name is resolved below; store the id here so
-        // the history row never depends on a later query.
-        return updated.assignedTo
-          ? { type: "assigned" as const, from: ticket.assignedTo, to: updated.assignedTo, visibility: "staff" as const }
-          : { type: "released" as const, from: ticket.assignedTo, to: null, visibility: "staff" as const };
-      case "status":
-        return { type: "status" as const, from: ticket.status, to: updated.status, visibility: "public" as const };
-      case "priority":
-        return { type: "priority" as const, from: ticket.priority, to: updated.priority, visibility: "public" as const };
-      case "category":
-        return { type: "category" as const, from: ticket.category, to: updated.category, visibility: "public" as const };
-      case "team":
-        return { type: "team" as const, from: ticket.team, to: updated.team, visibility: "staff" as const };
-      default:
-        return null;
-    }
-  })();
-
-  if (historyEvent) {
-    await recordTicketEvent({
-      ticketId: ticket.id,
-      actorId: input.actor.id,
-      actorRole: String(input.actor.role),
-      type: historyEvent.type,
-      fromValue: historyEvent.from === null || historyEvent.from === undefined ? null : String(historyEvent.from),
-      toValue: historyEvent.to === null || historyEvent.to === undefined ? null : String(historyEvent.to),
-      visibility: historyEvent.visibility,
-    });
-  }
-
   // A reassignment should reach the new owner, not the customer.
   if (
     (input.action.type === "assign" || input.action.type === "claim") &&
@@ -836,6 +870,8 @@ export async function updateTicket(input: {
   ) {
     await createNotification({
       userId: updated.assignedTo,
+      actorUserId: input.actor.id,
+      operation: "ticket_event",
       type: "info",
       title: "تیکتی به شما ارجاع شد",
       body: updated.subject,
@@ -848,6 +884,8 @@ export async function updateTicket(input: {
   if (input.action.type === "status" && (updated.status === "resolved" || updated.status === "closed")) {
     await createNotification({
       userId: updated.userId,
+      actorUserId: input.actor.id,
+      operation: "ticket_event",
       type: updated.status === "resolved" ? "success" : "info",
       title: updated.status === "resolved" ? "تیکت شما حل شد" : "تیکت شما بسته شد",
       body: updated.subject,

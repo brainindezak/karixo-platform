@@ -7,6 +7,7 @@ import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { logActivity } from "@/app/api/_lib/activity";
 import { createNotification } from "@/app/api/_lib/notify";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 
 // ─── KARIXO REPORT SYSTEM ──────────────────────────────────────────────────
 // Users can report other users, messages, reviews, or offers.
@@ -32,6 +33,7 @@ const VALID_ENTITY_TYPES = ["user", "message", "review", "offer"] as const;
 export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id }, async () => {
 
   // Rate limit: 10 reports per hour per user
   const rateLimitResponse = await enforceRateLimit(
@@ -181,4 +183,5 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

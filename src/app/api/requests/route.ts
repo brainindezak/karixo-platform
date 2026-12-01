@@ -15,12 +15,11 @@ import {
 import {
   ensureClientProfile,
   fetchRequestsForCaller,
-  requireCallerUser,
+  withCallerUser,
 } from "../_lib/slice";
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   const url = new URL(req.url);
   const result = await fetchRequestsForCaller(auth.callerUser, {
@@ -42,11 +41,11 @@ export async function GET(req: NextRequest) {
     success: true,
     data: { requests: result, total: result.length },
   });
+  });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   // Role guard (M14 hardening): only customers (and platform admins) may
   // create service requests. Specialists and internal staff are blocked at
@@ -217,4 +216,5 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  });
 }

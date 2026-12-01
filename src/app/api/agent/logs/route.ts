@@ -2,12 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { desc, eq, and, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { agentAuditLogs, users } from "@/db/schema";
-import { requireAdmin } from "../../_lib/authorization";
+import { requirePlatformAdminAccess } from "../../_lib/authorization";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { parseLimit } from "../../_lib/pagination";
 
 export async function GET(req: NextRequest) {
-  const staff = await requireAdmin(req, "system.status.view");
+  const staff = await requirePlatformAdminAccess(req);
   if (!staff.ok) return staff.res;
 
   try {

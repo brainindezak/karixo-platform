@@ -466,6 +466,12 @@ function testSpecialistSelfViewSourceLevel() {
     check("4b self API never returns document file URLs (no fileUrl select)", !src.includes("verificationDocuments.fileUrl"));
     check("4b self API exposes a next-action hint", src.includes("nextActionFa"));
   }
+  const publicSpecialistRoute = readFileSync(
+    join(process.cwd(), "src", "app", "api", "explore", "specialists", "[id]", "route.ts"),
+    "utf8"
+  );
+  check("4b public profile obtains only the database-approved certificate aggregate",
+    publicSpecialistRoute.includes("karixo_profile_public_certificate_count") && !publicSpecialistRoute.includes("verificationDocuments"));
 
   // Identity review must be applied by ONE shared writer wired into BOTH admin
   // document-review endpoints, so (a) a pending LOW claim becomes approved

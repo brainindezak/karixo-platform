@@ -30,6 +30,19 @@ import {
 } from "@/core/auth/entries";
 
 const ALLOWED_REGISTER_ROLES = ["client", "specialist"] as const;
+const authUserProjection = {
+  id: users.id,
+  phone: users.phone,
+  firstName: users.firstName,
+  lastName: users.lastName,
+  role: users.role,
+  isActive: users.isActive,
+  isVerified: users.isVerified,
+  deletedAt: users.deletedAt,
+  suspendedAt: users.suspendedAt,
+  acceptedTerms: users.acceptedTerms,
+  termsVersion: users.termsVersion,
+};
 
 const INVALID_OTP = {
   error: "INVALID_OTP",
@@ -168,7 +181,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(INVALID_OTP, { status: 400 });
     }
 
-    const [otpUser] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
+    const [otpUser] = await db.select(authUserProjection).from(users).where(eq(users.phone, cleanedPhone)).limit(1);
     const isExplicitRegistration = body.register === true;
 
     if (otpUser && !isAccountUsable(otpUser)) {
@@ -199,12 +212,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (otpUser && (otpUser.otpCode || otpUser.otpExpiresAt)) {
-      await db
-        .update(users)
-        .set({ otpCode: null, otpExpiresAt: null, phoneVerifiedAt: new Date(), updatedAt: new Date() })
-        .where(eq(users.id, otpUser.id));
-    } else if (otpUser) {
+    if (otpUser) {
       await db
         .update(users)
         .set({ phoneVerifiedAt: new Date(), updatedAt: new Date() })
@@ -290,7 +298,7 @@ export async function POST(req: NextRequest) {
         })
         .onConflictDoNothing();
 
-      [user] = await db.select().from(users).where(eq(users.phone, cleanedPhone)).limit(1);
+      [user] = await db.select(authUserProjection).from(users).where(eq(users.phone, cleanedPhone)).limit(1);
     } else if (!existingUser.isVerified) {
       if (!isExplicitRegistration) {
         return NextResponse.json(
@@ -311,7 +319,7 @@ export async function POST(req: NextRequest) {
           updatedAt: new Date(),
         })
         .where(eq(users.id, existingUser.id));
-      [user] = await db.select().from(users).where(eq(users.id, existingUser.id)).limit(1);
+      [user] = await db.select(authUserProjection).from(users).where(eq(users.id, existingUser.id)).limit(1);
     } else if (body.acceptedTerms === true && body.termsVersion === CURRENT_TERMS_VERSION) {
       if (!user.acceptedTerms || user.termsVersion !== CURRENT_TERMS_VERSION) {
         await db
@@ -325,7 +333,7 @@ export async function POST(req: NextRequest) {
             ...(body.lastName?.trim() ? { lastName: body.lastName.trim().slice(0, 100) } : {}),
           })
           .where(eq(users.id, user.id));
-        [user] = await db.select().from(users).where(eq(users.id, user.id)).limit(1);
+        [user] = await db.select(authUserProjection).from(users).where(eq(users.id, user.id)).limit(1);
       }
     }
 

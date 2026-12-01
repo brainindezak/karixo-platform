@@ -1,5 +1,5 @@
 // ─── PROFILE COMPLETION — the single 8-item formula ────────────────────────
-// `specialist_profiles.profile_completion_score` gates the booking ladder
+// `specialist_private_profiles.profile_completion_score` gates the booking ladder
 // (`getSpecialistPermissionLevel` requires ≥ 60 for the "verified" tier), so
 // it must be ONE number computed ONE way.
 //

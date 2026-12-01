@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { APPROVED_PAYOUT_BANK_CARD } from "@/core/finance/bank-card-status";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { runWithRlsUserIdentity, withRlsUserTransaction } from "@/db/rls-identity";
 import { settlements, transactions, specialistProfiles, specialistBankCards, users } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../../_lib/step-up";
@@ -33,6 +34,7 @@ export async function POST(
   if (!staff.ok) return staff.res;
   const stepUp = await requireRecentStepUp(req, staff.ctx.user.id);
   if (!stepUp.ok) return stepUp.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, async () => {
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "درخواست برداشت یافت نشد" }, { status: 404 });
   }
@@ -55,7 +57,7 @@ export async function POST(
       );
     }
 
-    const result = await db.transaction(async (tx) => {
+    const result = await withRlsUserTransaction(db, { kind: "user", subject: staff.ctx.user.id }, async (tx) => {
       const [settlement] = await tx
         .select()
         .from(settlements)
@@ -124,12 +126,7 @@ export async function POST(
         if (duplicate) return { kind: "duplicate_reference" as const };
       }
 
-      // Return the payable before changing settlement/transaction state; because
-      // all operations share this transaction, a later failure rolls both back.
-      if (action === "reject") {
-        await walletService.credit(profile.userId, Number(settlement.amount), tx);
-      }
-
+      // State and ledger reversal are committed together below.
       const now = new Date();
       const settledStatus = action === "approve" ? "processing" : action === "complete" ? "completed" : "failed";
 
@@ -160,6 +157,8 @@ export async function POST(
         })
         .where(eq(transactions.id, settlement.transactionId))
         .returning();
+
+      if (action === "reject") await walletService.reverseWithdrawal(settlement.id, profile.userId, tx);
 
       if (captureShadowEnabled("mock")) await postShadowPayoutAction(tx, id, staff.ctx.user.id, action);
       return { kind: "ok" as const, settlement, profile, ledger, processedAt: action === "approve" ? null : now };
@@ -195,6 +194,8 @@ export async function POST(
         const amount = Number(result.settlement.amount);
         await createNotification({
           userId: result.profile.userId,
+          actorUserId: staff.ctx.user.id,
+          operation: "payment_event",
           type: "payment",
           title:
             action === "complete" ? "انتقال برداشت ثبت شد"
@@ -254,4 +255,5 @@ export async function POST(
       { status: 500 }
     );
   }
+  });
 }

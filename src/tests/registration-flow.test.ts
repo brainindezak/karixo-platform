@@ -8,7 +8,7 @@ import { db } from "@/db";
 import { users, sessions } from "@/db/schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { otpChallenges } from "@/db/otp-schema";
 import { injectSyntheticOtp, restoreSyntheticOtp, syntheticPhone } from "./helpers/synthetic-otp";
 
@@ -50,7 +50,9 @@ async function main() {
 
   const [pending] = await db.select().from(users).where(eq(users.phone, PHONE)).limit(1);
   check("pending row created before verify", !!pending);
-  check("pending row does not store a plaintext OTP", pending?.otpCode == null, pending?.otpCode);
+  const { rows: legacyOtpColumns } = await db.execute(sql`SELECT column_name FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='users' AND column_name IN ('otp_code','otp_expires_at','refresh_token')`);
+  check("users table has no legacy OTP or refresh-token storage", legacyOtpColumns.length === 0, legacyOtpColumns);
 
   const code = getCode(PHONE);
   check("synthetic provider issued a one-shot 6-digit code", typeof code === "string" && code.length === 6, code);

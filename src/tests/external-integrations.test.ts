@@ -152,6 +152,8 @@ const tests: TestCase[] = [
       const channel = new InAppNotificationChannel();
       const result = await channel.deliver({
         userId: "usr_client_1",
+        actorUserId: "usr_client_1",
+        operation: "payment_event",
         type: "payment",
         title: "پرداخت تایید شد",
       });
@@ -164,8 +166,8 @@ const tests: TestCase[] = [
       const sms = new SmsNotificationChannel();
       const email = new EmailNotificationChannel();
       const [smsRes, emailRes] = await Promise.all([
-        sms.deliver({ userId: "usr_client_1", type: "system", title: "تست پیامک" }),
-        email.deliver({ userId: "usr_client_1", type: "system", title: "تست ایمیل" }),
+        sms.deliver({ userId: "usr_client_1", actorUserId: "usr_client_1", operation: "request_lifecycle", type: "system", title: "تست پیامک" }),
+        email.deliver({ userId: "usr_client_1", actorUserId: "usr_client_1", operation: "request_lifecycle", type: "system", title: "تست ایمیل" }),
       ]);
       return typeof smsRes.delivered === "boolean" && typeof emailRes.delivered === "boolean";
     },

@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, gte, lte, sql, inArray, notInArray } from "drizzle-orm";
 import { db } from "@/db";
-import { requests, offers, categories, cities, provinces } from "@/db/schema";
+import { marketplaceRequests, offers, categories, cities, provinces } from "@/db/schema";
 import { parseLimit, parsePage } from "../../_lib/pagination";
-import { DEVELOPMENT_ONLY_REQUEST_IDS, DEVELOPMENT_ONLY_USER_IDS } from "@/core/dev/testData";
+import { DEVELOPMENT_ONLY_REQUEST_IDS } from "@/core/dev/testData";
 
 // ─── KARIXO EXPLORE REQUESTS (PUBLIC MARKETPLACE) ─────────────────────────
-// Public discovery of open requests. ONLY marketplace-eligible requests are
+// Public discovery of open marketplace requests. ONLY marketplace-eligible requests are
 // exposed (waiting_for_offers / offers_received). Private data (address,
 // contact info, owner identity, full description) is never returned.
 
@@ -28,57 +28,56 @@ export async function GET(req: NextRequest) {
   const sort = url.searchParams.get("sort") || "newest";
 
   const conditions = [
-    inArray(requests.status, [...PUBLIC_REQUEST_STATUSES]),
-    notInArray(requests.id, [...DEVELOPMENT_ONLY_REQUEST_IDS]),
-    notInArray(requests.userId, [...DEVELOPMENT_ONLY_USER_IDS]),
+    inArray(marketplaceRequests.status, [...PUBLIC_REQUEST_STATUSES]),
+    notInArray(marketplaceRequests.id, [...DEVELOPMENT_ONLY_REQUEST_IDS]),
   ];
-  if (category) conditions.push(eq(requests.categoryId, category));
-  if (province) conditions.push(eq(requests.provinceId, province));
-  if (city) conditions.push(eq(requests.cityId, city));
-  if (minBudget > 0) conditions.push(gte(requests.budgetMax ?? sql`0`, String(minBudget)));
-  if (maxBudget > 0) conditions.push(lte(requests.budgetMin ?? sql`0`, String(maxBudget)));
-  if (urgent === "true") conditions.push(eq(requests.isUrgent, true));
+  if (category) conditions.push(eq(marketplaceRequests.categoryId, category));
+  if (province) conditions.push(eq(marketplaceRequests.provinceId, province));
+  if (city) conditions.push(eq(marketplaceRequests.cityId, city));
+  if (minBudget > 0) conditions.push(gte(marketplaceRequests.budgetMax ?? sql`0`, String(minBudget)));
+  if (maxBudget > 0) conditions.push(lte(marketplaceRequests.budgetMin ?? sql`0`, String(maxBudget)));
+  if (urgent === "true") conditions.push(eq(marketplaceRequests.isUrgent, true));
   if (PUBLIC_REQUEST_STATUSES.includes(status as never)) {
-    conditions.push(eq(requests.status, status as never));
+    conditions.push(eq(marketplaceRequests.status, status as never));
   }
   if (search) {
     conditions.push(
-      sql`(${requests.title} ilike ${`%${search}%`} or ${requests.description} ilike ${`%${search}%`})`
+      sql`(${marketplaceRequests.title} ilike ${`%${search}%`} or ${marketplaceRequests.description} ilike ${`%${search}%`})`
     );
   }
 
   const orderBy =
     sort === "budget"
-      ? desc(requests.budgetMax)
+      ? desc(marketplaceRequests.budgetMax)
       : sort === "offers"
-      ? desc(requests.offerCount)
-      : desc(requests.createdAt);
+      ? desc(marketplaceRequests.offerCount)
+      : desc(marketplaceRequests.createdAt);
 
   const totalRows = await db
     .select({ value: sql<number>`count(*)` })
-    .from(requests)
+    .from(marketplaceRequests)
     .where(and(...conditions));
 
   const rows = await db
     .select({
-      id: requests.id,
-      title: requests.title,
-      description: requests.description,
-      categoryId: requests.categoryId,
+      id: marketplaceRequests.id,
+      title: marketplaceRequests.title,
+      description: marketplaceRequests.description,
+      categoryId: marketplaceRequests.categoryId,
       categoryName: categories.name,
       provinceName: provinces.name,
       cityName: cities.name,
-      budgetMin: requests.budgetMin,
-      budgetMax: requests.budgetMax,
-      isUrgent: requests.isUrgent,
-      offerCount: requests.offerCount,
-      status: requests.status,
-      createdAt: requests.createdAt,
+      budgetMin: marketplaceRequests.budgetMin,
+      budgetMax: marketplaceRequests.budgetMax,
+      isUrgent: marketplaceRequests.isUrgent,
+      offerCount: marketplaceRequests.offerCount,
+      status: marketplaceRequests.status,
+      createdAt: marketplaceRequests.createdAt,
     })
-    .from(requests)
-    .leftJoin(categories, eq(requests.categoryId, categories.id))
-    .leftJoin(provinces, eq(requests.provinceId, provinces.id))
-    .leftJoin(cities, eq(requests.cityId, cities.id))
+    .from(marketplaceRequests)
+    .leftJoin(categories, eq(marketplaceRequests.categoryId, categories.id))
+    .leftJoin(provinces, eq(marketplaceRequests.provinceId, provinces.id))
+    .leftJoin(cities, eq(marketplaceRequests.cityId, cities.id))
     .where(and(...conditions))
     .orderBy(orderBy)
     .limit(limit)

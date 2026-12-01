@@ -37,6 +37,8 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
   const { GET: chatDownload } = await import("../../src/app/api/chat/attachments/[id]/route");
   const { resolveOwnedPrivateDocumentUrl } = await import("../../src/app/api/_lib/files");
   const { confirmPaymentForRequest } = await import("../../src/app/api/_lib/payments");
+  const { GET: paymentCallback } = await import("../../src/app/api/payments/callback/route");
+  const { POST: paymentVerify } = await import("../../src/app/api/payments/verify/route");
   const { paymentGatewayService } = await import("../../src/services/payment/payment-service");
   const { MockPaymentProvider } = await import("../../src/services/payment/payment-provider");
 
@@ -232,6 +234,10 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     // receipt ownership, notification consistency and same-timestamp pages.
     const requestBody = (path: string, user: string, body: object, method = "POST") =>
       req(path, user, { method, body: JSON.stringify(body) });
+    const invalidPaymentVerification = await paymentVerify(requestBody("/api/payments/verify", "client", {
+      paymentId: "unrelated-test-payment",
+    }));
+    assert.equal(invalidPaymentVerification.status, 400, "verification without a provider-issued reference is rejected before lookup");
     const history = (user: string, suffix = "") => chatGet(req(`/api/chat/messages?conversationId=thread${suffix}`, user));
     const read = (user: string, messageIds: string[]) => chatRead(requestBody("/api/chat/messages", user, { conversationId: "thread", messageIds }, "PATCH"));
     assert.equal((await history("support")).status, 404);
@@ -316,8 +322,10 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal((await unblock(requestBody("/api/chat/unblock", "specialist", { conversationId: "thread" }))).status, 200);
     assert.equal((await requestThread()).counterpartPhone, "00000000002");
     await db.delete(schema.serviceContracts).where(eq(schema.serviceContracts.id, "contract"));
-    await db.update(schema.requests).set({ status: "waiting_payment", selectedSpecialistId: null }).where(eq(schema.requests.id, "request"));
-    await db.insert(schema.payments).values({ id: "payment", requestId: "request", userId: "client", amount: "10000", customerFeeAmount: "500", provider: "zibal", gatewayRef: "fixture-ref" });
+    await db.update(schema.requests).set({ status: "waiting_payment", selectedSpecialistId: "sp" }).where(eq(schema.requests.id, "request"));
+    await db.insert(schema.payments).values({ id: "payment", requestId: "request", userId: "client", amount: "10000",
+      amountMinor: 10000, commissionAmount: "1000", settlementAmount: "9000", customerFeeAmount: "500",
+      specialistFeeAmount: "1000", platformFeeAmount: "1500", provider: "zibal", gatewayRef: "fixture-ref" });
     const user = identities.find((row) => row.id === "client")!;
     const confirm = (provider?: string) => confirmPaymentForRequest({ user, caller: { id: user.id, role: user.role } }, "payment", "fixture-ref", { provider });
     let count = 0;
@@ -344,11 +352,49 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal((await db.select().from(schema.ledgerEntries)).length, 0);
     observed = 10_500;
     const parallel = await Promise.all([confirm("zibal"), confirm("zibal")]);
-    assert.ok(parallel.every((item) => item.ok));
+    assert.ok(parallel.every((item) => item.ok), JSON.stringify(parallel));
     assert.equal(parallel.filter((item) => item.ok && item.idempotent).length, 1);
     assert.equal(count, 4);
     assert.equal((await db.select().from(schema.transactions)).length, 1);
-    assert.equal((await db.select().from(schema.ledgerEntries)).length, 1, "no duplicate side effect; legacy ledger is not a double-entry acceptance test");
+    assert.equal((await db.select().from(schema.ledgerEntries)).length, 3, "capture posts customer, platform-fee and specialist-payable evidence exactly once");
+
+    await db.insert(schema.requests).values({ id: "callback-request", clientId: "cp", userId: "client", categoryId: "category",
+      title: "Callback fixture", description: "Callback fixture", status: "waiting_payment", selectedSpecialistId: "sp", selectedOfferId: "callback-offer" });
+    await db.insert(schema.offers).values({ id: "callback-offer", requestId: "callback-request", specialistId: "sp", userId: "specialist",
+      price: "10000", status: "accepted" });
+    await db.insert(schema.payments).values({ id: "callback-payment", requestId: "callback-request", userId: "client",
+      amount: "10000", commissionAmount: "1000", settlementAmount: "9000", customerFeeAmount: "500",
+      specialistFeeAmount: "1000", platformFeeAmount: "1500", provider: "mock", gatewayRef: "callback-ref",
+      amountMinor: 10000, currency: "TOMAN", status: "created" });
+    let verifiedCallbackAmount: number | undefined;
+    stub.parseCallback = async (payload) => ({ gatewayRef: String(payload.txn ?? ""), success: true });
+    stub.verifyPayment = async () => ({ success: true, message: "fixture", paidAmount: verifiedCallbackAmount });
+    const browserReturn = () => paymentCallback(new NextRequest(
+      "https://fixture.invalid/api/payments/callback?provider=mock&txn=callback-ref&paymentId=callback-payment"));
+    verifiedCallbackAmount = undefined;
+    const unverifiedReturn = await browserReturn();
+    assert.equal(unverifiedReturn.status, 307);
+    assert.equal((await db.select().from(schema.payments).where(eq(schema.payments.id, "callback-payment")))[0].status, "created",
+      "a success-looking browser callback does not change payment state without server verification");
+    assert.equal((await db.select().from(schema.transactions).where(eq(schema.transactions.paymentId, "callback-payment"))).length, 0);
+    verifiedCallbackAmount = 10500;
+    const verifiedReturn = await browserReturn();
+    assert.equal(verifiedReturn.status, 307);
+    assert.equal(new URL(verifiedReturn.headers.get("location")!).searchParams.get("payment"), "success");
+    assert.equal((await db.select().from(schema.payments).where(eq(schema.payments.id, "callback-payment")))[0].status, "paid");
+    assert.equal((await db.select().from(schema.transactions).where(eq(schema.transactions.paymentId, "callback-payment"))).length, 1);
+    const verifyCallsBeforeDuplicate = count;
+    const duplicateReturn = await browserReturn();
+    assert.equal(new URL(duplicateReturn.headers.get("location")!).searchParams.get("payment"), "success");
+    assert.equal((await db.select().from(schema.transactions).where(eq(schema.transactions.paymentId, "callback-payment"))).length, 1,
+      "duplicate provider callback cannot duplicate capture transaction");
+    assert.equal(count, verifyCallsBeforeDuplicate, "idempotent callback does not query provider again after final capture");
+    stub.parseCallback = async () => ({ gatewayRef: "", success: false, errorCode: "signature_invalid" });
+    const badSignature = await paymentCallback(new NextRequest(
+      "https://fixture.invalid/api/payments/callback?provider=mock&txn=callback-ref&paymentId=callback-payment"));
+    assert.equal(badSignature.status, 400, "provider parser rejection stops callback before payment lookup or state changes");
+    assert.equal((await db.select().from(schema.payments).where(eq(schema.payments.id, "callback-payment")))[0].status, "paid");
+
     for (const tag of ["0047_chat_history_indexes", "0048_chat_participant_state"]) {
       const statements = readFileSync(`drizzle/pending/${tag}.sql`, "utf8").split("--> statement-breakpoint");
       for (let pass = 0; pass < 2; pass++) for (const statement of statements) await pool.query(statement);
@@ -379,8 +425,13 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     const rls = await pool.connect();
     try {
       await rls.query("BEGIN");
-      await rls.query("GRANT SELECT ON messages, conversations, specialist_profiles TO authenticated");
       await rls.query("SET LOCAL ROLE authenticated");
+      await rls.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: "client" })]);
+      await rls.query("SAVEPOINT dependency_table_reads");
+      await assert.rejects(rls.query("SELECT * FROM public.conversations"), (error: { code?: string }) => error.code === "42501");
+      await rls.query("ROLLBACK TO SAVEPOINT dependency_table_reads");
+      await assert.rejects(rls.query("SELECT * FROM public.specialist_profiles"), (error: { code?: string }) => error.code === "42501");
+      await rls.query("ROLLBACK TO SAVEPOINT dependency_table_reads");
       for (const [sub, expected] of [["client", 0], ["specialist", 1], ["support", 0]]) {
         await rls.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub })]);
         assert.equal((await rls.query("SELECT id FROM messages WHERE id = $1", [message.id])).rowCount, expected);

@@ -195,12 +195,13 @@ test("mock refund and internal release share a single append-only outcome", { sk
     await pool.query(`UPDATE ledger_entries SET payment_id=NULL, request_id=NULL, transaction_id=gen_random_uuid()
       WHERE payment_id='legacy-without-link' AND account='specialist_payable_pending'`);
     await pool.query(`UPDATE transactions SET gateway_ref='other-reference' WHERE id=$1`, [wrong.escrow.transactionId]);
-    await pool.query(`INSERT INTO ledger_entries (transaction_id,request_id,payment_id,actor_id,entry_type,amount,amount_minor,direction,account)
+    await assert.rejects(pool.query(`INSERT INTO ledger_entries (transaction_id,request_id,payment_id,actor_id,entry_type,amount,amount_minor,direction,account)
       SELECT transaction_id,request_id,payment_id,actor_id,entry_type,amount,amount_minor,direction,account FROM ledger_entries
-      WHERE payment_id='duplicate-capture' AND account='specialist_payable_pending'`);
+      WHERE payment_id='duplicate-capture' AND account='specialist_payable_pending'`), { code: "23505" },
+      "the unique operation index prevents a duplicate capture payable");
     assert.ok((await walletService.getBalance("s")).lockedBalance >= 9_000);
     const snapshot = (await db.select().from(schema.wallets))[0];
-    for (const blocked of [legacy, wrong, duplicate]) {
+    for (const blocked of [legacy, wrong]) {
       for (const response of [await release(blocked.escrow.id), await refund(blocked.r.id)]) {
         assert.equal(response.status, 409);
         assert.equal((await response.json()).error, "PAYABLE_REVIEW_REQUIRED");
@@ -214,7 +215,7 @@ test("mock refund and internal release share a single append-only outcome", { sk
       FROM ledger_entries WHERE payment_id IN ('release','refund') AND account IN
       ('specialist_payable_pending','specialist_payable_settled') GROUP BY payment_id ORDER BY payment_id`);
     assert.deepEqual(posted, [
-      { payment_id: "refund", n: 2, groups: 2, requests: 1 },
+      { payment_id: "refund", n: 2, groups: 1, requests: 1 },
       { payment_id: "release", n: 3, groups: 2, requests: 1 },
     ]);
     const mismatch = await seed("mismatched-ledger-line");
@@ -240,7 +241,7 @@ test("mock refund and internal release share a single append-only outcome", { sk
         { slot: 0, findings: ["escrow_missing"] },
         { slot: 1, findings: ["nonclosed_dispute", "active_refund_case", "capture_line_missing"] },
         { slot: 2, findings: ["active_refund_case", "capture_lineage_unverified"] },
-        { slot: 3, findings: ["active_refund_case", "capture_lines_conflict"] },
+        { slot: 3, findings: ["active_refund_case", "aggregate_invalid"] },
         { slot: 4, findings: ["active_refund_case", "capture_line_mismatch"] },
         { slot: 5, findings: ["outside_pending_review"] },
         { slot: 6, findings: ["refund_processing_reconcile"] },

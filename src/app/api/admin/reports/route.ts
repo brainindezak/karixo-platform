@@ -3,15 +3,18 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { reports, users } from "@/db/schema";
 import { requireStaffAccess } from "../../_lib/authorization";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 
 // ─── KARIXO ADMIN REPORTS LIST ─────────────────────────────────────────────
 // GET /api/admin/reports — report list from PostgreSQL (staff-only).
-// Requires "admin.users.view" permission (moderator/support/admin/super_admin).
+// Requires the dedicated moderation permission. Support agents do not receive
+// the cross-user reporter/evidence directory.
 
 export async function GET(req: NextRequest) {
-  const staff = await requireStaffAccess(req, "admin.users.view");
+  const staff = await requireStaffAccess(req, "reports.manage");
   if (!staff.ok) return staff.res;
 
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, async () => {
   const url = new URL(req.url);
   const status = url.searchParams.get("status");
 
@@ -24,10 +27,16 @@ export async function GET(req: NextRequest) {
 
   const rows = await db
     .select({
-      report: reports,
+      id: reports.id,
+      reporterId: reports.reporterId,
+      reportedUserId: reports.reportedUserId,
+      entityType: reports.entityType,
+      category: reports.category,
+      description: reports.description,
+      status: reports.status,
+      createdAt: reports.createdAt,
       reporterFirstName: users.firstName,
       reporterLastName: users.lastName,
-      reporterPhone: users.phone,
     })
     .from(reports)
     .leftJoin(users, eq(reports.reporterId, users.id))
@@ -39,11 +48,11 @@ export async function GET(req: NextRequest) {
   const enriched = await Promise.all(
     rows.map(async (r) => {
       let reportedUserName: string | null = null;
-      if (r.report.reportedUserId) {
+      if (r.reportedUserId) {
         const [reported] = await db
           .select({ firstName: users.firstName, lastName: users.lastName })
           .from(users)
-          .where(eq(users.id, r.report.reportedUserId))
+          .where(eq(users.id, r.reportedUserId))
           .limit(1);
         if (reported) {
           reportedUserName =
@@ -51,23 +60,15 @@ export async function GET(req: NextRequest) {
         }
       }
       return {
-        id: r.report.id,
-        reporterId: r.report.reporterId,
+        id: r.id,
         reporterName:
           `${r.reporterFirstName ?? ""} ${r.reporterLastName ?? ""}`.trim() || null,
-        reporterPhone: r.reporterPhone,
-        entityType: r.report.entityType,
-        entityId: r.report.entityId,
-        reportedUserId: r.report.reportedUserId,
+        entityType: r.entityType,
         reportedUserName,
-        category: r.report.category,
-        description: r.report.description,
-        evidence: r.report.evidence,
-        status: r.report.status,
-        reviewedBy: r.report.reviewedBy,
-        reviewNote: r.report.reviewNote,
-        reviewedAt: r.report.reviewedAt?.toISOString() ?? null,
-        createdAt: r.report.createdAt.toISOString(),
+        category: r.category,
+        description: r.description,
+        status: r.status,
+        createdAt: r.createdAt.toISOString(),
       };
     })
   );
@@ -75,5 +76,6 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     success: true,
     data: enriched,
+  });
   });
 }

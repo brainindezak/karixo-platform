@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { conversations, specialistProfiles, userBlocks } from "@/db/schema";
 import { allowsBrowserMutation } from "./request-origin";
 import { requireCallerUser } from "./slice";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 
 export type ChatTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type ChatCaller = { id: string; role: string };
@@ -30,6 +31,13 @@ export async function requireChatCaller(req: NextRequest) {
     }
   }
   return auth;
+}
+
+/** Wrap route work after verification; ALS.enterWith inside auth cannot affect a caller's pre-existing async context. */
+export async function withChatCaller<T>(req: NextRequest, work: (auth: Extract<Awaited<ReturnType<typeof requireChatCaller>>, { ok: true }>) => Promise<T>): Promise<T | NextResponse> {
+  const auth = await requireChatCaller(req);
+  if (!auth.ok) return auth.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id }, () => work(auth));
 }
 
 /** Authoritative relational membership, not the legacy participantIds JSON. */

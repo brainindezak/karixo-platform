@@ -9,7 +9,7 @@ import {
   specialistProfiles,
   clientProfiles,
 } from "@/db/schema";
-import { requireStaffAccess } from "../../../_lib/authorization";
+import { withStaffAccess } from "../../../_lib/authorization";
 import { isUuid } from "@/core/validation/identifiers";
 
 // ─── KARIXO ADMIN DISPUTE DETAIL (stability pass) ───────────────────────────
@@ -21,16 +21,30 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  return withStaffAccess(req, "disputes.manage", async (_staff) => {
   const { id } = await params;
-  const staff = await requireStaffAccess(req, "disputes.manage");
-  if (!staff.ok) return staff.res;
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "اختلاف یافت نشد" }, { status: 404 });
   }
 
   const [row] = await db
     .select({
-      dispute: disputes,
+      dispute: {
+        id: disputes.id,
+        requestId: disputes.requestId,
+        filedById: disputes.filedById,
+        filedByRole: disputes.filedByRole,
+        reason: disputes.reason,
+        description: disputes.description,
+        evidence: disputes.evidence,
+        status: disputes.status,
+        decision: disputes.decision,
+        resolution: disputes.resolution,
+        decidedBy: disputes.decidedBy,
+        decidedAt: disputes.decidedAt,
+        createdAt: disputes.createdAt,
+        updatedAt: disputes.updatedAt,
+      },
       requestTitle: requests.title,
       requestStatus: requests.status,
       filerFirstName: users.firstName,
@@ -58,7 +72,7 @@ export async function GET(
 
   if (row.dispute.requestId) {
     const [requestRow] = await db
-      .select()
+      .select({ clientId: requests.clientId, selectedSpecialistId: requests.selectedSpecialistId })
       .from(requests)
       .where(eq(requests.id, row.dispute.requestId))
       .limit(1);
@@ -84,7 +98,7 @@ export async function GET(
     }
 
     const [escrow] = await db
-      .select()
+      .select({ status: escrows.status, amount: escrows.amount, settlementAmount: escrows.settlementAmount })
       .from(escrows)
       .where(eq(escrows.requestId, row.dispute.requestId))
       .limit(1);
@@ -122,5 +136,6 @@ export async function GET(
       escrowAmount,
       escrowSettlement,
     },
+  });
   });
 }

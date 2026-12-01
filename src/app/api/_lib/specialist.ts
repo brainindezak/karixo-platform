@@ -14,6 +14,7 @@ import { db } from "@/db";
 import {
   users,
   specialistProfiles,
+  specialistPrivateProfiles,
   requests,
   offers,
   escrows,
@@ -39,7 +40,7 @@ import {
   type VerificationPolicySnapshot,
 } from "@/core/trust/verificationPolicy";
 import type { CallerUser } from "./slice";
-import { getSpecialistProfileForUser } from "./slice";
+import { getSpecialistProfileForUser, type SpecialistRuntimeProfile } from "./slice";
 
 // ─── Trust score ────────────────────────────────────────────────────────────
 
@@ -103,7 +104,7 @@ export function computeVerificationLevel(input: {
 // ─── Context resolution ─────────────────────────────────────────────────────
 
 export interface SpecialistContext {
-  profile: typeof specialistProfiles.$inferSelect;
+  profile: SpecialistRuntimeProfile;
   user: typeof users.$inferSelect;
 }
 
@@ -237,6 +238,9 @@ export async function fetchSpecialistProfile(
 ): Promise<SpecialistProfileOutput> {
   const { profile, user } = ctx;
 
+  const [privateProfile] = await db.select({ address: specialistPrivateProfiles.address })
+    .from(specialistPrivateProfiles).where(eq(specialistPrivateProfiles.specialistId, profile.id)).limit(1);
+
   const [geo] = await db
     .select({
       provinceName: provinces.name,
@@ -251,7 +255,15 @@ export async function fetchSpecialistProfile(
   const [portfolioRows, docRows, cardRows] = await Promise.all([
     db
       .select({
-        item: specialistPortfolio,
+        item: {
+          id: specialistPortfolio.id,
+          title: specialistPortfolio.title,
+          description: specialistPortfolio.description,
+          categoryId: specialistPortfolio.categoryId,
+          imageUrl: specialistPortfolio.imageUrl,
+          projectDate: specialistPortfolio.projectDate,
+          createdAt: specialistPortfolio.createdAt,
+        },
         categoryName: categories.name,
       })
       .from(specialistPortfolio)
@@ -259,12 +271,29 @@ export async function fetchSpecialistProfile(
       .where(eq(specialistPortfolio.specialistId, profile.id))
       .orderBy(desc(specialistPortfolio.createdAt)),
     db
-      .select()
+      .select({
+        id: verificationDocuments.id,
+        documentType: verificationDocuments.documentType,
+        fileUrl: verificationDocuments.fileUrl,
+        status: verificationDocuments.status,
+        reviewNote: verificationDocuments.reviewNote,
+        createdAt: verificationDocuments.createdAt,
+      })
       .from(verificationDocuments)
       .where(eq(verificationDocuments.specialistId, profile.id))
       .orderBy(desc(verificationDocuments.createdAt)),
     db
-      .select()
+      .select({
+        id: specialistBankCards.id,
+        bankName: specialistBankCards.bankName,
+        cardHolderName: specialistBankCards.cardHolderName,
+        maskedPan: specialistBankCards.maskedPan,
+        iban: specialistBankCards.iban,
+        verificationStatus: specialistBankCards.verificationStatus,
+        isDefault: specialistBankCards.isDefault,
+        verifiedAt: specialistBankCards.verifiedAt,
+        createdAt: specialistBankCards.createdAt,
+      })
       .from(specialistBankCards)
       .where(eq(specialistBankCards.specialistId, profile.id))
       .orderBy(desc(specialistBankCards.isDefault), desc(specialistBankCards.createdAt)),
@@ -359,7 +388,7 @@ export async function fetchSpecialistProfile(
     provinceName: geo?.provinceName ?? null,
     cityId: profile.cityId,
     cityName: geo?.cityName ?? null,
-    address: profile.address,
+    address: privateProfile?.address ?? null,
     maxTravelDistance: profile.maxTravelDistance,
     createdAt: profile.createdAt.toISOString(),
     stats: {
@@ -409,7 +438,7 @@ export async function fetchSpecialistProfile(
 // the existing registry, and the page only renders the returned policy.
 
 export async function buildVerificationPolicy(
-  profile: typeof specialistProfiles.$inferSelect
+  profile: SpecialistRuntimeProfile
 ): Promise<VerificationPolicy> {
   const [claims, docRows, qualificationRows, portfolioCountRow] = await Promise.all([
     db

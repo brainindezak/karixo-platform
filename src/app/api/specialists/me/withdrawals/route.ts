@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { APPROVED_PAYOUT_BANK_CARD } from "@/core/finance/bank-card-status";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
+import { runWithRlsUserIdentity, withRlsUserTransaction } from "@/db/rls-identity";
 import { settlements, transactions, specialistBankCards } from "@/db/schema";
 import { requireCallerUser } from "../../../_lib/slice";
 import { getSpecialistContext } from "../../../_lib/specialist";
@@ -37,6 +38,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  return runWithRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id }, async () => {
   const ctx = await getSpecialistContext(auth.callerUser);
   if (!ctx) {
     return NextResponse.json(
@@ -62,6 +64,7 @@ export async function GET(req: NextRequest) {
       createdAt: s.createdAt.toISOString(),
     })),
   });
+  });
 }
 
 const MIN_WITHDRAWAL = 50000;
@@ -78,6 +81,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  return runWithRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id }, async () => {
   // Capability gate (§I.3.1 / §I.3.4): re-resolved on EVERY call and never
   // cached, so an account suspended mid-flight loses this action at the next
   // request rather than at the next page load. `hidden` is refused exactly
@@ -150,7 +154,7 @@ export async function POST(req: NextRequest) {
     // Atomic: debit the available balance + create the settlement record +
     // create the ledger row. Insufficient balance → nothing is written.
     try {
-      const result = await db.transaction(async (tx) => {
+      const result = await withRlsUserTransaction(db, { kind: "user", subject: auth.callerUser.user.id }, async (tx) => {
         // The shadow budget and legacy debit must see the same serialized state.
         await lockPayableAccount(tx, ctx.user.id);
 
@@ -164,8 +168,7 @@ export async function POST(req: NextRequest) {
         if (captureShadowEnabled("mock") && !(await hasShadowPayoutBudget(tx, ctx.user.id, amountMinor))) {
           return { kind: "insufficient" as const };
         }
-        const snapshot = await walletService.debit(ctx.user.id, amount, tx);
-        if (!snapshot) {
+        if (!(await walletService.hasAvailableBalance(ctx.user.id, amount, tx))) {
           return { kind: "insufficient" as const };
         }
 
@@ -203,6 +206,9 @@ export async function POST(req: NextRequest) {
           })
           .returning();
 
+        if (!(await walletService.reserveWithdrawal(settlement.id, ctx.user.id, tx))) {
+          throw new Error("PAYABLE_WITHDRAWAL_RESERVE_FAILED");
+        }
         if (captureShadowEnabled("mock")) await postShadowPayoutReservation(tx, settlement.id, destination.iban);
         return { kind: "ok" as const, settlement, amount };
       });
@@ -240,6 +246,8 @@ export async function POST(req: NextRequest) {
       // Notify finance staff (role-targeted) + the specialist.
       await createNotification({
         userId: ctx.user.id,
+        actorUserId: ctx.user.id,
+        operation: "withdrawal_event",
         type: "payment",
         title: "درخواست برداشت ثبت شد",
         body: `مبلغ ${result.amount.toLocaleString("fa-IR")} تومان در انتظار پردازش است`,
@@ -268,4 +276,5 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  });
 }

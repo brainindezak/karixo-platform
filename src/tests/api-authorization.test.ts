@@ -16,6 +16,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { checkRateLimit, resetRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
+import * as ts from "typescript";
 
 let passed = 0;
 let failed = 0;
@@ -156,31 +157,110 @@ for (const [route, budget] of [
 // ─── 4. Standing invariant: every mutating route is guarded ─────────────────
 
 {
-  const MUTATING = /export\s+async\s+function\s+(POST|PUT|PATCH|DELETE)/;
-  const GUARD =
-    /requireChatCaller|changeChatBlock|requireCallerUser|getCaller|requireCaller|guardAdmin|guardStaff|guardSystem|requireStaffAccess|requirePlatformAdminAccess|requireAdmin|checkRateLimit|enforceRateLimit|consumeRateLimit/;
+  const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+  const GUARD = new Set([
+    "requireChatCaller", "withChatCaller", "withStaffAccess", "withCallerUser", "changeChatBlock", "chatMembership", "requireCallerUser", "getCaller", "requireCaller",
+    "guardAdminDashboard", "guardStaffDashboard", "guardSystemStatus", "requireStaffAccess",
+    "requirePlatformAdminAccess", "withPlatformAdminAccess", "requireAdmin", "requireSpecialist", "requireCaseOwner",
+    "checkRateLimit", "enforceRateLimit", "consumeRateLimit", "validateSession", "verifyCallback", "verifyWebhookSignature",
+    "identityCaller", "identityStaff", "caller", "getSessionToken", "validateSessionAccount", "isAuthEntryKey",
+    "verifyOtpChallenge", "authenticateStaff", "requireStaffTotp", "requireCapability", "requireRecentStepUp",
+    "isSameOriginKivMutation", "bearerMatches", "timingSafeEqual", "handleBillingCallback", "confirmPaymentForRequest",
+    "identityTargetAttested", "pilotUser", "isLocalDevelopmentRuntime", "isDevelopmentOnlySpecialistId",
+    "isWebAuthnEligibleRole", "verifyTotpCode", "createSession", "revokeSession", "revokeAllUserSessions",
+  ]);
+  const ALLOWED_UNGUARDED = new Set([
+    "/auth/logout#POST", // clears only the caller's cookie, including an expired session
+    "/auth/super-admin/bootstrap#POST", // retired endpoint: 410, no writes
+    "/auth/sessions#POST", // deliberate 405 compatibility response
+  ]);
+  const GUARDED_DELEGATIONS = new Map([
+    ["/specialists/me/booking-settings#PUT", "POST"],
+    ["/specialists/me/service-booking-configs#PUT", "POST"],
+  ]);
+  // Public reads and deliberate no-state handlers are individually reviewed
+  // exceptions. Adding a new handler with no recognized auth/control call must
+  // update this list only after its data exposure has been reviewed.
+  const PUBLIC_OR_NO_STATE = new Set([
+    "/auth/sessions#POST", // compatibility 405
+    "/auth/super-admin/bootstrap#POST", // retired 410, no writes
+    "/categories#GET", "/explore/categories#GET", "/explore/requests#GET",
+    "/explore/requests/[id]#GET", "/explore/specialists#GET", "/explore/specialists/[id]#GET",
+    "/health#GET", "/health/dependencies#GET", "/live#GET", "/locations#GET",
+    "/payments/rules#GET", "/reviews#GET", "/specialists#GET", "/specialists/[id]/availability#GET",
+  ]);
+  const unguarded: string[] = [];
+  const unclassified: string[] = [];
+  let handlerCount = 0;
 
-  // Logging out deliberately needs no valid session: a user with an expired or
-  // malformed cookie must still be able to clear it.
-  //
-  // The former super-admin bootstrap endpoint is retired: it now answers 410
-  // and mints nothing (the super admin comes from the environment), so it has
-  // no session, no credentials and nothing to guard.
-  const ALLOWED_UNGUARDED = new Set(["/auth/logout", "/auth/super-admin/bootstrap"]);
+  for (const file of routes) {
+    const source = readFileSync(file, "utf8");
+    const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const route = file.slice(API_ROOT.length).replace(/\/route\.ts$/, "");
+    const exportedHandlers = new Map(
+      ast.statements
+        .filter((node): node is ts.FunctionDeclaration =>
+          ts.isFunctionDeclaration(node) && !!node.name && !!node.body &&
+          !!node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+        )
+        .map((node) => [node.name!.text, node])
+    );
+    const handlerHasGuard = (handler: ts.FunctionDeclaration, seen = new Set<string>()): boolean => {
+      const name = handler.name?.text ?? "";
+      if (!name || seen.has(name) || !handler.body) return false;
+      seen.add(name);
+      const delegatedName = GUARDED_DELEGATIONS.get(`${route}#${name}`);
+      if (delegatedName && handler.body.statements.length === 1) {
+        const [onlyStatement] = handler.body.statements;
+        const delegatedCall = ts.isReturnStatement(onlyStatement) ? onlyStatement.expression : undefined;
+        const delegated = exportedHandlers.get(delegatedName);
+        if (delegatedCall && ts.isCallExpression(delegatedCall) &&
+            ts.isIdentifier(delegatedCall.expression) && delegatedCall.expression.text === delegatedName &&
+            delegated && handlerHasGuard(delegated, seen)) return true;
+      }
+      let guarded = false;
+      const visit = (node: ts.Node) => {
+        if (guarded) return;
+        if (ts.isCallExpression(node)) {
+          const expression = node.expression;
+          const calledName = ts.isIdentifier(expression) ? expression.text : ts.isPropertyAccessExpression(expression) ? expression.name.text : "";
+          if (GUARD.has(calledName)) {
+            guarded = true;
+            return;
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(handler.body);
+      return guarded;
+    };
+    for (const statement of ast.statements) {
+      if (!ts.isFunctionDeclaration(statement) || !statement.name || !statement.body ||
+          !statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ||
+          !/^(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)$/.test(statement.name.text)) continue;
+      handlerCount++;
+      const key = `${route}#${statement.name.text}`;
+      const guarded = handlerHasGuard(statement);
+      if (!guarded && !PUBLIC_OR_NO_STATE.has(key)) unclassified.push(key);
+      if (!MUTATING.has(statement.name.text) || ALLOWED_UNGUARDED.has(key)) continue;
+      if (!guarded) unguarded.push(key);
+    }
+  }
 
-  const unguarded = routes
-    .filter((file) => {
-      const src = readFileSync(file, "utf8");
-      return MUTATING.test(src) && !GUARD.test(src);
-    })
-    .map((file) => file.slice(API_ROOT.length).replace(/\/route\.ts$/, "").replace(/\\/g, "/"))
-    .filter((route) => !ALLOWED_UNGUARDED.has(route));
-
+  check("route census matches the reviewed API surface", routes.length === 165 && handlerCount === 215, { routeFiles: routes.length, handlers: handlerCount });
+  check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
+    const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
+    const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");
+    const authIndex = auth.lastIndexOf("enterRlsUserIdentity");
+    return authIndex > auth.indexOf("if (!user || !isAccountUsable(user.account)) return null;") && auth.includes("subject: user.account.id") && auth.includes('DATABASE_RLS_CONTEXT_ENABLED === "true"') && pool.includes("installRlsPoolHooks(pool)");
+  })());
+  check("every handler is guard-classified or appears in the reviewed public/no-state exception list", unclassified.length === 0, unclassified);
   check(
-    "every mutating API route has an authorization or rate-limit guard",
+    "every mutating API handler has a recognized authorization or abuse-control call (logout/bootstrap are explicit no-state exceptions)",
     unguarded.length === 0,
     unguarded
   );
+  console.log(`API route inventory: ${routes.length} route files, ${handlerCount} exported HTTP handlers`);
 }
 
 // ─── 5. Private pages are bounced at the edge ───────────────────────────────

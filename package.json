@@ -11,6 +11,7 @@
     "start": "next start",
     "lint": "eslint .",
     "test": "node --env-file-if-exists=.env.local --import tsx src/tests/run-all.ts",
+    "test:disposable": "node scripts/tests/run-full-suite-disposable.mjs",
     "seed": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/db/seed-db.ts",
     "seo:report": "node --env-file-if-exists=.env.local --import tsx src/services/seo/generateOpportunityReport.ts",
     "build:e2e": "CONTEXT=deploy-preview NEXT_PUBLIC_USE_MOCK_API=true next build",
@@ -21,6 +22,9 @@
     "migrate": "node scripts/migrate.mjs",
     "migrate:gerdoo:check": "node scripts/migrate.mjs --gerdoo-check",
     "migrate:gerdoo": "node scripts/migrate.mjs --gerdoo-apply",
+    "db:sync-reference": "node scripts/.build/reference-data.cjs",
+    "db:sync-reference:check": "node scripts/.build/reference-data.cjs --check",
+    "db:sync-reference:src": "node --import tsx src/db/sync-reference-data.ts",
     "check:auth:gerdoo": "node scripts/check-managed-auth.mjs",
     "maintenance": "tsx scripts/run-maintenance.ts",
     "worker": "node scripts/run-worker.mjs",
@@ -30,7 +34,10 @@
     "test:staff-auth": "node --env-file=.env.local node_modules/tsx/dist/cli.mjs src/tests/staff-password-auth.test.ts",
     "hash-password": "node scripts/hash-password.mjs",
     "identity:worker": "node --import tsx scripts/run-identity-worker.ts",
-    "build:worker": "esbuild scripts/gerdoo-maintenance-handler.ts --bundle --platform=node --packages=external --target=node22 --format=cjs --outfile=worker-build/maintenance.cjs"
+    "build:worker": "esbuild scripts/gerdoo-maintenance-handler.ts --bundle --platform=node --packages=external --target=node22 --format=cjs --outfile=worker-build/maintenance.cjs",
+    "build:reference": "node scripts/build-reference-data.mjs",
+    "release": "node scripts/release-runflare.mjs",
+    "start:runflare": "sh deploy/runflare/web-start.sh"
   },
   "dependencies": {
     "@fontsource/vazirmatn": "^5.3.0",

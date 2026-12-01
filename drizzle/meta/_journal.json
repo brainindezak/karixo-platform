@@ -365,6 +365,258 @@
       "when": 1795367632852,
       "tag": "0061_schema_health_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1795796941910,
+      "tag": "0062_realtime_runtime_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1795796941911,
+      "tag": "0063_transaction_bound_rls_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1795796941912,
+      "tag": "0064_auth_session_bootstrap",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1795796941913,
+      "tag": "0065_chat_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1795796941914,
+      "tag": "0066_notifications_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1795796941915,
+      "tag": "0067_financial_audit_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1795796941916,
+      "tag": "0068_payment_transaction_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1795796941917,
+      "tag": "0069_escrow_refund_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1795796941918,
+      "tag": "0070_transaction_insert_integrity",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1795796941919,
+      "tag": "0071_withdrawal_settlement_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1795796941920,
+      "tag": "0072_wallet_ledger_runtime_security",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1795796941921,
+      "tag": "0073_wallet_ledger_settlement_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1795796941922,
+      "tag": "0074_account_session_secret_minimization",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1795796941923,
+      "tag": "0075_remove_legacy_user_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1795796941924,
+      "tag": "0076_account_otp_credentials_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1795796941925,
+      "tag": "0077_sessions_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1795796941926,
+      "tag": "0078_auth_credentials_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1795796941927,
+      "tag": "0079_client_profile_runtime_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1795796941928,
+      "tag": "0080_specialist_profile_private_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1796050863220,
+      "tag": "0081_verification_documents_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796050863221,
+      "tag": "0082_stored_files_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1796050863222,
+      "tag": "0083_favorites_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1796050863223,
+      "tag": "0084_payment_methods_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1796050863224,
+      "tag": "0085_direct_upload_intents_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1796050863225,
+      "tag": "0086_specialist_bank_cards_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796050863226,
+      "tag": "0087_reports_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1796050863227,
+      "tag": "0088_request_booking_support_runtime_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1796050863228,
+      "tag": "0089_specialist_booking_configuration_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1796050863229,
+      "tag": "0090_booking_operational_data_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1796061813430,
+      "tag": "0091_booking_row_write_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1796061813431,
+      "tag": "0092_customer_booking_stats_trust_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1796061813432,
+      "tag": "0093_booking_column_and_deletion_race_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1796061813433,
+      "tag": "0094_support_ticket_authorization_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1796061813434,
+      "tag": "0095_user_appeals_rls_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1796145333320,
+      "tag": "0096_users_runtime_delete_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1796150000000,
+      "tag": "0097_booking_payment_race_recheck",
+      "breakpoints": true
     }
   ]
 }

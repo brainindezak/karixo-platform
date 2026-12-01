@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { disputes, escrows, ledgerEntries, payments, refunds, requests, transactions } from "@/db/schema";
-import { requireStaffAccess } from "../../../../_lib/authorization";
+import { withStaffAccess } from "../../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../../_lib/step-up";
 import { logActivity } from "../../../../_lib/activity";
 import { isUuid } from "@/core/validation/identifiers";
@@ -12,9 +12,8 @@ const closableDisputeStates = new Set(["opened", "under_review", "waiting_eviden
 
 /** Administrative closure only. A verdict is not evidence of refund or release. */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  return withStaffAccess(req, "disputes.manage", async (staff) => {
   const { id } = await params;
-  const staff = await requireStaffAccess(req, "disputes.manage");
-  if (!staff.ok) return staff.res;
   const stepUp = await requireRecentStepUp(req, staff.ctx.user.id);
   if (!stepUp.ok) return stepUp.res;
   if (!isUuid(id)) return NextResponse.json({ error: "NOT_FOUND", message: "اختلاف یافت نشد" }, { status: 404 });
@@ -71,4 +70,5 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   } catch {
     return NextResponse.json({ error: "DECISION_ERROR", message: "خطا در ثبت تصمیم" }, { status: 500 });
   }
+  });
 }

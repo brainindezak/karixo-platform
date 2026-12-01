@@ -56,12 +56,15 @@ async function main() {
     );
     if (!specialist) {
       await pool.query(
-        `INSERT INTO specialist_profiles (id, user_id, bio, experience_years, skills, verification_status, onboarding_state, is_available, province_id, city_id, created_at, updated_at)
-         VALUES ('spc_e2e_specialist_dev', 'usr_e2e_specialist_dev', 'پروفایل منحصربه‌فرد E2E ایزوله', 5, $1, 'approved', '{"step":"complete"}'::jsonb, true, 'tehran', 'tehran-city-0', now(), now())
+        `INSERT INTO specialist_profiles (id, user_id, bio, experience_years, skills, verification_status, is_available, province_id, city_id, created_at, updated_at)
+         VALUES ('spc_e2e_specialist_dev', 'usr_e2e_specialist_dev', 'پروفایل منحصربه‌فرد E2E ایزوله', 5, $1, 'approved', true, 'tehran', 'tehran-city-0', now(), now())
          ON CONFLICT (id) DO NOTHING`,
         [JSON.stringify(["تعمیر کولر گازی"])]
       );
     }
+    await pool.query(`INSERT INTO specialist_private_profiles(specialist_id,onboarding_state)
+      VALUES ('spc_e2e_specialist_dev','{"step":"complete"}'::jsonb)
+      ON CONFLICT(specialist_id) DO UPDATE SET onboarding_state=excluded.onboarding_state`);
     await pool.query(
       `INSERT INTO specialist_services (specialist_id, service_id, is_active, created_at)
        VALUES ('spc_e2e_specialist_dev', 'svc_ac_repair', true, now())

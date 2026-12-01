@@ -2,13 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { isUuid } from "@/core/validation/identifiers";
-import { CHAT_PRIVATE, chatError, chatMembership, chatNotFound, isChatId, lockChatPair, readChatJson, requireChatCaller } from "../../../../_lib/chat-access";
+import { CHAT_PRIVATE, chatError, chatMembership, chatNotFound, isChatId, lockChatPair, readChatJson, withChatCaller } from "../../../../_lib/chat-access";
 import { chatParticipantStateEnabled } from "../../../../_lib/chat-personal";
 import { enforceRateLimit } from "../../../../_lib/rate-limit";
 
 export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
+  return withChatCaller(req, async (auth) => {
   const user = auth.callerUser.user;
   const { id } = await context.params;
   const body = await readChatJson(req);
@@ -61,4 +60,5 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     return updated ?? 0;
   });
   return changed === null ? chatNotFound() : NextResponse.json({ success: true, data: { changed: changed > 0 } }, { headers: CHAT_PRIVATE });
+  });
 }

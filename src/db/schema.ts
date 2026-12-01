@@ -1,5 +1,6 @@
 import {
   pgTable,
+  pgView,
   pgEnum,
   uuid,
   varchar,
@@ -285,17 +286,6 @@ export const users = pgTable(
      * plain indexed equality match.
      */
     username: varchar("username", { length: 32 }),
-    /**
-     * scrypt verifier — see `src/core/security/password.ts`. Never a plaintext
-     * or reversible value. Format: `scrypt$1$N$r$p$salt$key`.
-     */
-    passwordHash: varchar("password_hash", { length: 255 }),
-    /** When the password was last changed (drives forced rotation policies). */
-    passwordUpdatedAt: timestamp("password_updated_at", { withTimezone: true }),
-    /** Consecutive failed password logins — drives the per-account lockout. */
-    failedLoginAttempts: integer("failed_login_attempts").notNull().default(0),
-    /** Hard lockout window: no password login is accepted before this instant. */
-    lockedUntil: timestamp("locked_until", { withTimezone: true }),
     /** Staff must pick a new password on the next successful login. */
     mustChangePassword: boolean("must_change_password").notNull().default(false),
     firstName: varchar("first_name", { length: 100 }),
@@ -304,12 +294,11 @@ export const users = pgTable(
     role: userRoleEnum("role").notNull().default("client"),
     isActive: boolean("is_active").notNull().default(true),
     isVerified: boolean("is_verified").notNull().default(false),
+    /** Incremented by the DB trigger whenever the platform role changes. */
+    identityRoleEpoch: integer("identity_role_epoch").notNull().default(0),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     phoneVerifiedAt: timestamp("phone_verified_at", { withTimezone: true }),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
-    otpCode: varchar("otp_code", { length: 10 }),
-    otpExpiresAt: timestamp("otp_expires_at", { withTimezone: true }),
-    refreshToken: text("refresh_token"),
     // ── Terms & Conditions acceptance (tracked per user, versioned) ──────
     acceptedTerms: boolean("accepted_terms").notNull().default(false),
     termsVersion: varchar("terms_version", { length: 20 }),
@@ -334,6 +323,17 @@ export const users = pgTable(
     index("idx_users_suspended_at").on(table.suspendedAt),
   ]
 );
+
+// Credential verifier and lockout fields live in a separate, function-only
+// PostgreSQL table rather than the general account row.
+export const userAuthCredentials = pgTable("user_auth_credentials", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  passwordHash: varchar("password_hash", { length: 255 }),
+  passwordUpdatedAt: timestamp("password_updated_at", { withTimezone: true }),
+  failedLoginAttempts: integer("failed_login_attempts").notNull().default(0),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 // ─── CLIENT PROFILES ────────────────────────────────────────────────────────
 
@@ -374,11 +374,8 @@ export const specialistProfiles = pgTable("specialist_profiles", {
     .notNull()
     .unique()
     .references(() => users.id, { onDelete: "cascade" }),
-  nationalCode: varchar("national_code", { length: 10 }),
-  birthDate: timestamp("birth_date", { withTimezone: true }),
   provinceId: text("province_id").references(() => provinces.id),
   cityId: text("city_id").references(() => cities.id),
-  address: text("address"),
   bio: text("bio"),
   experienceYears: integer("experience_years").notNull().default(0),
   skills: jsonb("skills").$type<string[]>().notNull().default([]),
@@ -391,7 +388,6 @@ export const specialistProfiles = pgTable("specialist_profiles", {
   cancelledJobs: integer("cancelled_jobs").notNull().default(0),
   responseTimeMinutes: integer("response_time_minutes"),
   isAvailable: boolean("is_available").notNull().default(true),
-  commissionRate: decimal("commission_rate", { precision: 5, scale: 2 }),
   maxTravelDistance: integer("max_travel_distance"),
   // Professional pricing (Toman).
   minProjectPrice: decimal("min_project_price", { precision: 15, scale: 2 }),
@@ -410,29 +406,6 @@ export const specialistProfiles = pgTable("specialist_profiles", {
   // Derived trust score (0-100), recomputed server-side on profile updates.
   trustScore: integer("trust_score").notNull().default(0),
   verificationLevel: verificationLevelEnum("verification_level").notNull().default("BASIC"),
-  verificationLevelUpdatedAt: timestamp("verification_level_updated_at", { withTimezone: true }),
-  profileCompletionScore: integer("profile_completion_score").notNull().default(0),
-  // Resumable onboarding progress (migration 0032, H-3). UX/PROGRESS ONLY —
-  // this is NEVER an authorization source: capabilities resolve from identity +
-  // service qualification + booking tier, so writing this column can grant
-  // nothing. `{}` means "never written", and the progress is then inferred from
-  // existing rows so legacy specialists are not sent back to step one.
-  // Normalized by @/core/specialist/onboardingState (declared structurally here
-  // to keep this file dependency-free).
-  onboardingState: jsonb("onboarding_state")
-    .$type<{
-      step?: "identity" | "services" | "documents" | "complete" | null;
-      completedSteps?: string[];
-      serviceSelectedAt?: string | null;
-      dismissedAt?: string | null;
-    }>()
-    .notNull()
-    .default({}),
-  accountAgeDays: integer("account_age_days").notNull().default(0),
-  lastVerificationAt: timestamp("last_verification_at", { withTimezone: true }),
-  trustLevel: trustLevelEnum("trust_level").notNull().default("NEW"),
-  trustScoreUpdatedAt: timestamp("trust_score_updated_at", { withTimezone: true }),
-  trustFactors: jsonb("trust_factors").$type<Record<string, any>>().default({}),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -445,6 +418,30 @@ export const specialistProfiles = pgTable("specialist_profiles", {
     index("idx_specialist_profiles_province_id").on(table.provinceId),
   ]
 );
+
+// Identity, contact, financial-policy, and operational state are separated
+// from the marketplace-readable specialist profile and protected by owner RLS.
+export const specialistPrivateProfiles = pgTable("specialist_private_profiles", {
+  specialistId: text("specialist_id").primaryKey().references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  nationalCode: varchar("national_code", { length: 10 }),
+  birthDate: timestamp("birth_date", { withTimezone: true }),
+  address: text("address"),
+  commissionRate: decimal("commission_rate", { precision: 5, scale: 2 }),
+  trustFactors: jsonb("trust_factors").$type<Record<string, unknown>>().default({}),
+  verificationLevelUpdatedAt: timestamp("verification_level_updated_at", { withTimezone: true }),
+  profileCompletionScore: integer("profile_completion_score").notNull().default(0),
+  onboardingState: jsonb("onboarding_state").$type<{
+    step?: "identity" | "services" | "documents" | "complete" | null;
+    completedSteps?: string[];
+    serviceSelectedAt?: string | null;
+    dismissedAt?: string | null;
+  }>().notNull().default({}),
+  accountAgeDays: integer("account_age_days").notNull().default(0),
+  lastVerificationAt: timestamp("last_verification_at", { withTimezone: true }),
+  trustLevel: trustLevelEnum("trust_level").notNull().default("NEW"),
+  trustScoreUpdatedAt: timestamp("trust_score_updated_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 // ─── PROVINCES ─────────────────────────────────────────────────────────────
 
@@ -658,6 +655,25 @@ export const requests = pgTable("requests", {
     index("idx_requests_created_at").on(table.createdAt),
   ]
 );
+
+/** Safe public marketplace projection; direct access to private request rows is owner/participant scoped. */
+export const marketplaceRequests = pgView("karixo_marketplace_requests", {
+  id: text("id").notNull(),
+  title: varchar("title", { length: 500 }).notNull(),
+  description: text("description").notNull(),
+  categoryId: text("category_id").notNull(),
+  serviceId: text("service_id"),
+  provinceId: text("province_id"),
+  cityId: text("city_id"),
+  budgetMin: decimal("budget_min", { precision: 15, scale: 2 }),
+  budgetMax: decimal("budget_max", { precision: 15, scale: 2 }),
+  isUrgent: boolean("is_urgent").notNull(),
+  offerCount: integer("offer_count").notNull(),
+  liveOfferCount: integer("live_offer_count").notNull(),
+  status: requestStatusEnum("status").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  preferredDate: timestamp("preferred_date", { withTimezone: true }),
+}).existing();
 
 // ─── OFFERS ─────────────────────────────────────────────────────────────────
 
@@ -1208,6 +1224,8 @@ export const ledgerEntries = pgTable(
     index("idx_ledger_entries_actor_id").on(table.actorId),
     index("idx_ledger_entries_entry_type").on(table.entryType),
     index("idx_ledger_entries_account").on(table.account),
+    uniqueIndex("idx_ledger_settlement_transfer_unique").on(table.transactionId, table.account)
+      .where(sql`${table.entryType} = 'settlement_completed'`),
   ]
 );
 
@@ -2879,7 +2897,6 @@ export const systemUsers = pgTable("system_users", {
   email: varchar("email", { length: 255 }),
   firstName: varchar("first_name", { length: 100 }).notNull(),
   lastName: varchar("last_name", { length: 100 }).notNull(),
-  passwordHash: varchar("password_hash", { length: 255 }),
   roleId: uuid("role_id")
     .notNull()
     .references(() => roles.id),

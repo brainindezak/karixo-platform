@@ -14,10 +14,10 @@ import { RATE_LIMITS } from "@/core/security/rateLimiter";
 // Covers the locally-verifiable parts of the P1 spike:
 //   1. Supabase-compatible JWT mint/verify (jose HS256, role/sub/exp).
 //   2. Postgres Changes → wsService event mapping (pure).
-//   3. RLS policies (migration 0029) — the real authorization contract:
-//      participants see only their conversations; notifications are
-//      owner-scoped; the app pool role bypasses RLS (no FORCE); no claims →
-//      no rows (fail-closed).
+//   3. RLS policies (migrations 0029 + 0062) — participants see only their
+//      messages/notifications, cannot read dependency tables directly, and
+//      missing claims fail closed. Live database checks use a local DBA test
+//      connection and never add broad test-only grants.
 //   4. Token endpoint source contract + rate limit.
 //
 // Live-Supabase behaviors (WAL delivery, publication membership, tier
@@ -140,8 +140,10 @@ async function main() {
       REALTIME_TABLE_EVENT.notifications === "notification:new"
   );
 
-  // ── 3. RLS policies (migration 0029) against the real DB ────────────────
-  const DB_URL = process.env.DATABASE_URL || "postgresql://postgres:postgres@127.0.0.1:5433/postgres";
+  // ── 3. RLS policies (migrations 0029 + 0062) against a local test DB ────
+  // Prefer a dedicated superuser/admin fixture URL. DATABASE_URL fallback is
+  // only for local tests and must not be a production/runtime credential.
+  const DB_URL = process.env.KARIXO_RLS_TEST_ADMIN_DATABASE_URL || process.env.DATABASE_URL || "postgresql://postgres:postgres@127.0.0.1:5433/postgres";
   const admin = new pg.Client({ connectionString: DB_URL });
   const ro = new pg.Client({ connectionString: DB_URL });
   await admin.connect();
@@ -191,13 +193,14 @@ async function main() {
     );
 
     const allMsg = await admin.query(`SELECT content FROM messages WHERE conversation_id IN ($1, $2)`, [convA, convB]);
-    check("app pool role bypasses RLS (sees all rows)", allMsg.rowCount === 3, allMsg.rowCount);
+    check("DBA fixture can inspect all fixture rows", allMsg.rowCount === 3, allMsg.rowCount);
 
     const force = await admin.query(`SELECT relforcerowsecurity FROM pg_class WHERE relname = 'messages'`);
     check("messages RLS is not FORCEd", force.rows[0].relforcerowsecurity === false);
 
-    await admin.query(`GRANT SELECT ON messages, conversations, specialist_profiles, notifications TO authenticated`);
-    await ro.query(`SET ROLE authenticated`);
+    // Simulate the NOLOGIN role used by Realtime without granting it access to
+    // conversations or specialist_profiles. This requires a local DBA fixture.
+    await ro.query(`SET SESSION AUTHORIZATION authenticated`);
 
     await ro.query(`SELECT set_config('request.jwt.claims', $1, false)`, [CLAIM_A]);
     const asA = await ro.query(`SELECT content FROM messages WHERE conversation_id IN ($1, $2) ORDER BY content`, [convA, convB]);
@@ -207,6 +210,12 @@ async function main() {
       asA.rowCount === 2 && contentsA.includes("msgA1") && contentsA.includes("msgA2") && !contentsA.includes("msgB"),
       contentsA
     );
+    let conversationsDenied = false;
+    let profilesDenied = false;
+    try { await ro.query(`SELECT * FROM conversations`); } catch (error) { conversationsDenied = (error as { code?: string }).code === "42501"; }
+    try { await ro.query(`SELECT * FROM specialist_profiles`); } catch (error) { profilesDenied = (error as { code?: string }).code === "42501"; }
+    check("authenticated cannot read conversations directly", conversationsDenied);
+    check("authenticated cannot read specialist_profiles directly", profilesDenied);
 
     await ro.query(`SELECT set_config('request.jwt.claims', $1, false)`, [CLAIM_B]);
     const asB = await ro.query(`SELECT content FROM messages WHERE conversation_id IN ($1, $2) ORDER BY content`, [convA, convB]);
@@ -224,11 +233,7 @@ async function main() {
     const none = await ro.query(`SELECT content FROM messages WHERE conversation_id IN ($1, $2)`, [convA, convB]);
     check("no claims → no rows (RLS fail-closed)", none.rowCount === 0, none.rowCount);
   } finally {
-    await ro.query(`RESET ROLE`).catch(() => undefined);
     await ro.end();
-    await admin
-      .query(`REVOKE SELECT ON messages, conversations, specialist_profiles, notifications FROM authenticated`)
-      .catch(() => undefined);
     await admin.query(`DELETE FROM messages WHERE conversation_id IN ($1, $2)`, [convA, convB]).catch(() => undefined);
     await admin.query(`DELETE FROM conversations WHERE id IN ($1, $2)`, [convA, convB]).catch(() => undefined);
     await admin

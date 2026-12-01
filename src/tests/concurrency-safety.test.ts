@@ -119,22 +119,27 @@ async function main() {
   );
 
   const patchHits = (patchRoute.match(lostUpdate) ?? []).filter((m) => !m.includes("sql`"));
-  // The transition route derives a reliability score from the counters, so it
-  // reads them — but only under FOR UPDATE, which serialises the whole
-  // read-modify-write. Assert that lock is present rather than banning reads.
+  // Derived counters are serialized in the narrowly granted database event
+  // consumer; route code must never perform a stale read-modify-write.
   check(
-    "booking transition locks the stats row it derives its score from",
-    /\.for\("update"\)/.test(patchRoute),
+    "booking transition applies its event to database-serialized stats",
+    /karixo_rls_apply_booking_stats_event/.test(patchRoute) &&
+      /FROM public\.specialist_booking_stats WHERE specialist_id=b\.specialist_id FOR UPDATE/.test(
+        read("drizzle/0090_booking_operational_data_rls.sql")
+      ),
     patchHits
   );
 
   // ── 3. Multi-table booking writes must be one unit of work ───────────────
+  const customerStatsMigration = read("drizzle/0092_customer_booking_stats_trust_boundary.sql");
   check(
-    "booking creation writes booking + event + risk log + stats in one transaction",
+    "booking creation writes booking + event + risk log + customer stats in one transaction",
     /db\.transaction\(/.test(createRoute) &&
       /tx\.insert\(bookingEvents\)/.test(createRoute) &&
       /tx\.insert\(bookingRiskAssessments\)/.test(createRoute) &&
-      /tx\.update\(customerBookingStats\)/.test(createRoute)
+      /karixo_rls_apply_booking_stats_event/.test(createRoute) &&
+      /AFTER INSERT ON public\.booking_stats_event_receipts/.test(customerStatsMigration) &&
+      !/tx\.update\(customerBookingStats\)/.test(createRoute)
   );
 
   check(
@@ -198,13 +203,15 @@ async function main() {
     "src/app/api/specialists/me/withdrawals/route.ts",
   ];
   const payableService = read("src/services/wallet/wallet-service.ts");
-  const walletLockImplemented = /lockPayableAccount[\s\S]*?lockExistingPayableAccount\(tx, userId\)/.test(payableService) &&
-    /function lockExistingPayableAccount[\s\S]*?\.from\(wallets\)[\s\S]*?\.for\("update"\)/.test(payableService);
+  const ledgerSecurityMigration = read("drizzle/0072_wallet_ledger_runtime_security.sql");
+  const walletLockImplemented = payableService.includes("karixo_lock_payable_account") &&
+    ledgerSecurityMigration.includes("FROM public.wallets WHERE user_id=p_user_id FOR UPDATE");
   const unlocked = moneyRoutes.filter((f) => {
     const src = read(f);
     const usesSharedLock = f === "src/app/api/specialists/me/withdrawals/route.ts" && walletLockImplemented &&
       /await lockPayableAccount\(tx, ctx\.user\.id\)/.test(src);
-    return !(/db\.transaction\(/.test(src) && (/\.for\("update"\)/.test(src) || usesSharedLock));
+    const usesAtomicTransaction = /db\.transaction\(|withRlsUserTransaction\(/.test(src);
+    return !(usesAtomicTransaction && (/\.for\("update"\)/.test(src) || usesSharedLock));
   });
   check(
     "every money-moving path runs in a transaction with SELECT ... FOR UPDATE",

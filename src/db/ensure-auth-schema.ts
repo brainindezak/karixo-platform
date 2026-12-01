@@ -1,27 +1,9 @@
-// ─── KARIXO AUTH SCHEMA SELF-HEAL ──────────────────────────────────────────
-// Production incident (Aug 2026): the production database was migrated on
-// Aug 11 with migrations 0000..0011 only. Migrations 0012+ (terms columns on
-// users) were added to the repo later, and the Netlify build never ran them.
-// Result: every `select().from(users)` referenced `accepted_terms` etc. and
-// threw `column does not exist` → HTTP 500 on /api/auth/otp/request BEFORE
-// the SMS provider was ever called.
-//
-// A second failure mode surfaced with managed Postgres (Supabase): if the
-// deploy-time migration runner (scripts/migrate.mjs) never runs — e.g.
-// DATABASE_URL was only set as a *runtime* env var, not a *build* one, so
-// migrate.mjs silently skipped — then `users`/`sessions` don't exist at all
-// and registration "succeeds" in the UI while nothing is ever persisted.
-//
-// This module makes the auth path fully drift-proof: before touching the
-// users/sessions tables, it applies the exact, idempotent DDL for the
-// auth-critical objects (user_role enum, users table, sessions table, and the
-// terms columns). Every statement is a no-op when the object already exists.
-// It runs at most once per server instance and NEVER throws: if self-heal
-// fails, the original query error surfaces as before (visible, not silent).
-//
-// The full migration set is still applied at deploy time by
-// scripts/migrate.mjs (see netlify.toml); this is the runtime belt-and-
-// suspenders for auth specifically.
+// ─── LOCAL/TEST AUTH SCHEMA REPAIR ─────────────────────────────────────────
+// The historical idempotent repair below remains available to local and test
+// runs that exercise an incompletely migrated fixture. Production deliberately
+// returns before executing any DDL: schema changes are release-only and use
+// MIGRATION_DATABASE_URL, never the web process's DATABASE_URL. Production
+// must fail visibly on schema drift rather than silently elevating runtime.
 
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -47,7 +29,6 @@ async function ensureUsersTable(): Promise<void> {
       "id" text PRIMARY KEY NOT NULL,
       "phone" varchar(15) NOT NULL,
       "email" varchar(255),
-      "password_hash" varchar(255),
       "first_name" varchar(100),
       "last_name" varchar(100),
       "avatar_url" text,
@@ -57,9 +38,6 @@ async function ensureUsersTable(): Promise<void> {
       "last_login_at" timestamp with time zone,
       "phone_verified_at" timestamp with time zone,
       "email_verified_at" timestamp with time zone,
-      "otp_code" varchar(10),
-      "otp_expires_at" timestamp with time zone,
-      "refresh_token" text,
       "accepted_terms" boolean DEFAULT false NOT NULL,
       "terms_version" varchar(20),
       "terms_accepted_at" timestamp with time zone,
@@ -129,15 +107,6 @@ async function ensureAccountLifecycleColumns(): Promise<void> {
 async function ensureStaffCredentialColumns(): Promise<void> {
   await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "username" varchar(32)`);
   await db.execute(
-    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "password_updated_at" timestamp with time zone`
-  );
-  await db.execute(
-    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "failed_login_attempts" integer NOT NULL DEFAULT 0`
-  );
-  await db.execute(
-    sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "locked_until" timestamp with time zone`
-  );
-  await db.execute(
     sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "must_change_password" boolean NOT NULL DEFAULT false`
   );
   await db.execute(
@@ -171,7 +140,6 @@ async function ensureOtpChallengesTable(): Promise<void> {
     CREATE TABLE IF NOT EXISTS "otp_challenges" (
       "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       "phone" varchar(15) NOT NULL,
-      "code" varchar(10),
       "code_hash" varchar(64) NOT NULL,
       "purpose" varchar(30) NOT NULL DEFAULT 'login',
       "expires_at" timestamp with time zone NOT NULL,
@@ -183,7 +151,10 @@ async function ensureOtpChallengesTable(): Promise<void> {
     )
   `);
   await db.execute(sql`ALTER TABLE "otp_challenges" ADD COLUMN IF NOT EXISTS "code_hash" varchar(64)`);
-  await db.execute(sql`ALTER TABLE "otp_challenges" ALTER COLUMN "code" DROP NOT NULL`);
+  await db.execute(sql`DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='otp_challenges' AND column_name='code') THEN
+    UPDATE public.otp_challenges SET consumed_at=COALESCE(consumed_at,now()) WHERE code IS NOT NULL;
+    ALTER TABLE public.otp_challenges DROP COLUMN code;
+  END IF; END $$`);
   await db.execute(sql`
     UPDATE "otp_challenges"
     SET consumed_at = COALESCE(consumed_at, now()),
@@ -206,6 +177,14 @@ async function ensureOtpChallengesTable(): Promise<void> {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_otp_challenges_phone" ON "otp_challenges" ("phone")`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_otp_challenges_expires_at" ON "otp_challenges" ("expires_at")`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS "idx_otp_challenges_phone_active" ON "otp_challenges" ("phone", "expires_at")`);
+}
+
+async function ensureUserAuthCredentialsTable(): Promise<void> {
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS public.user_auth_credentials (
+    user_id text PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
+    password_hash varchar(255), password_updated_at timestamptz,
+    failed_login_attempts integer NOT NULL DEFAULT 0, locked_until timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now())`);
 }
 
 async function ensureStoredFilesTable(): Promise<void> {
@@ -325,6 +304,7 @@ async function applyAuthSchema(): Promise<void> {
   await ensureSessionsTable();
   await ensureTermsColumns();
   await ensureStaffCredentialColumns();
+  await ensureUserAuthCredentialsTable();
   await ensureAgentAuditLogsTable();
   await ensureWebAuthnTables();
   await ensureStepUpTable();
@@ -336,6 +316,9 @@ async function applyAuthSchema(): Promise<void> {
  * fails. Never throws.
  */
 export async function ensureAuthSchema(): Promise<void> {
+  // Production schema changes belong to the separately credentialed release
+  // migration. Never let an auth request run DDL under DATABASE_URL.
+  if (process.env.NODE_ENV === "production") return;
   // Gerdoo release is an independently checked catalog. The runtime role
   // must not be able to repair or lock the schema on an auth request.
   if (process.env.KARIXO_GERDOO === "true") return;

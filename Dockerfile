@@ -23,6 +23,10 @@ RUN npm ci --no-audit --no-fund
 
 FROM deps AS build
 COPY . .
+# The reference-data bundle (scripts/.build/) is git-ignored and docker-ignored,
+# so it is always generated here, from this exact commit, for the same node 22
+# runtime the image runs. Nothing is generated at container start.
+RUN npm run build:reference
 COPY --from=release-meta /release-sha /tmp/karixo-release-sha
 ARG NEXT_PUBLIC_SITE_URL=https://karixo.ir
 ARG NEXT_PUBLIC_SENTRY_DSN
@@ -49,6 +53,18 @@ ENV NODE_ENV=production CONTEXT=production KARIXO_GERDOO=true NEXT_TELEMETRY_DIS
 COPY --from=production-deps /app/node_modules ./node_modules
 COPY --from=deps /app/package.json ./package.json
 COPY scripts/managed-postgres.mjs scripts/managed-target.mjs scripts/release-jobs.mjs scripts/run-worker.mjs ./scripts/
+# ── Release surface (Runflare deploy command runs INSIDE this image) ─────────
+# `scripts/release-runflare.mjs` (migrate --remote → reference data → workflow
+# mirror) is executed as the platform's deploy command, after the image is
+# built and before the service takes traffic. It therefore has to be present in
+# the runtime layer, together with the drizzle journal and SQL, and the
+# build-time bundle. Node only: nothing here needs a dev dependency.
+COPY --from=build --chown=node:node /app/scripts/.build ./scripts/.build
+COPY drizzle ./drizzle
+COPY --chown=node:node scripts/release-runflare.mjs scripts/migrate.mjs scripts/managed-postgres.mjs \
+     scripts/managed-target.mjs scripts/managed-migration-state.mjs scripts/managed-workflow-sync.mjs \
+     scripts/workflow-profile-source.mjs scripts/sql-statements.mjs scripts/sync-workflow-mirror.mjs \
+     ./scripts/
 USER node
 
 FROM deps AS worker-build
@@ -62,6 +78,12 @@ CMD ["node", "scripts/run-worker.mjs"]
 
 FROM runtime AS web
 COPY --from=build --chown=node:node /app/.next ./.next
+# Runflare target entrypoint (preflight + `next start` on 0.0.0.0). It never
+# migrates: the deploy command does, so a slow database cannot become a restart
+# loop. `KARIXO_ENTRYPOINT` on the runtime layer selects it, so the Gerdoo `web`
+# target keeps its existing command and its CI boot guard unchanged.
+COPY --chown=node:node deploy/runflare/web-start.sh ./deploy/runflare/web-start.sh
+COPY --chown=node:node scripts/startup-check.mjs ./scripts/startup-check.mjs
 COPY --from=build /app/public ./public
 COPY --from=build /app/next.config.ts ./next.config.ts
 # Next reloads its source config at start; keep its local imports in the image.
@@ -75,10 +97,19 @@ ARG NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN
 ENV PORT=8080 NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL SEO_CANONICAL_ORIGIN=$NEXT_PUBLIC_SITE_URL NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN=$NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN=$NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN
 COPY deploy/gerdoo/web-start.sh ./deploy/gerdoo/web-start.sh
 COPY scripts/check-managed-auth.mjs ./scripts/check-managed-auth.mjs
-EXPOSE 8080
+EXPOSE 8080 3000
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/api/live',{signal:AbortSignal.timeout(3500)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 CMD ["sh", "deploy/gerdoo/web-start.sh"]
+
+# ── Runflare web target ─────────────────────────────────────────────────────
+# Same application image as `web`, with the Runflare entrypoint and the port
+# Runflare's default Next.js preset expects. Use this target when the platform
+# lets you choose one (see docs/RUNFLARE-DEPLOY-FA.md); the default target below
+# is already this image.
+FROM web AS runflare-web
+ENV PORT=3000 KARIXO_ENTRYPOINT=runflare
+CMD ["sh", "deploy/runflare/web-start.sh"]
 
 # Job only. Do not attach to public ingress. Inject migration privileges only here.
 FROM deps AS release
@@ -109,4 +140,4 @@ ENTRYPOINT ["node", "scripts/capture-postgres-backup.mjs"]
 
 # Default target for PaaS builders that do not expose a Docker target selector.
 # A normal build must produce the public Web service, never the private backup job.
-FROM web AS default
+FROM runflare-web AS default

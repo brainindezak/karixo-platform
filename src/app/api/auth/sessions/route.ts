@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { sessions } from "@/db/schema";
 import { requireCallerUser } from "../../_lib/slice";
@@ -14,6 +14,8 @@ export async function GET(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
 
+  const currentToken = getSessionToken(req);
+  const currentHash = currentToken ? hashToken(currentToken) : null;
   const rows = await db
     .select({
       id: sessions.id,
@@ -23,15 +25,14 @@ export async function GET(req: NextRequest) {
       revokedAt: sessions.revokedAt,
       ipAddress: sessions.ipAddress,
       userAgent: sessions.userAgent,
-      tokenHash: sessions.tokenHash,
+      isCurrent: process.env.DATABASE_RLS_CONTEXT_ENABLED === "true"
+        ? sql<boolean>`coalesce(public.karixo_rls_session_matches_token(${sessions.id},${currentHash}),false)`
+        : sql<boolean>`coalesce(${sessions.tokenHash}=${currentHash},false)`,
     })
     .from(sessions)
     .where(eq(sessions.userId, auth.callerUser.user.id))
     .orderBy(desc(sessions.lastUsedAt))
     .limit(50);
-
-  const currentToken = getSessionToken(req);
-  const currentHash = currentToken ? hashToken(currentToken) : null;
 
   return NextResponse.json({
     success: true,
@@ -43,7 +44,7 @@ export async function GET(req: NextRequest) {
       revokedAt: s.revokedAt,
       ipAddress: s.ipAddress,
       userAgent: s.userAgent,
-      isCurrent: currentHash !== null && s.tokenHash === currentHash,
+      isCurrent: s.isCurrent,
     })),
   });
 }

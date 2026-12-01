@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { refunds, payments, escrows, requests } from "@/db/schema";
-import { requireCallerUser } from "../../_lib/slice";
+import { withCallerUser } from "../../_lib/slice";
 import { toMinorAllowZero } from "@/core/finance/money";
 import { refundWouldExceedPaid } from "@/core/finance/refundBounds";
 import { createNotification } from "../../_lib/notify";
@@ -28,10 +28,8 @@ const ELIGIBLE_REQUEST_STATUSES = [
 ];
 
 export async function POST(req: NextRequest) {
+  return withCallerUser(req, async (auth) => {
   try {
-    const auth = await requireCallerUser(req);
-    if (!auth.ok) return auth.res;
-
     const { requestId, reason, description } = await req.json();
 
     if (!requestId || !reason) {
@@ -59,10 +57,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Ownership: only the request owner (or platform admins) may request a
-    // refund.
-    const isStaff = ["admin", "super_admin"].includes(auth.callerUser.user.role);
-    if (!isStaff && request.userId !== auth.callerUser.user.id) {
+    // Refund requests are owner-originated only; staff may review them but
+    // cannot create a request on a customer's behalf.
+    if (request.userId !== auth.callerUser.user.id) {
       return NextResponse.json(
         { error: "FORBIDDEN", message: "این درخواست متعلق به شما نیست" },
         { status: 403 }
@@ -155,6 +152,8 @@ export async function POST(req: NextRequest) {
 
       await createNotification({
         userId: auth.callerUser.user.id,
+        actorUserId: auth.callerUser.user.id,
+        operation: "payment_event",
         type: "payment",
         title: "درخواست بازگشت وجه ثبت شد",
         body: `مبلغ ${amount.toLocaleString("fa-IR")} تومان پس از بررسی تیم مالی بازگردانده می‌شود`,
@@ -190,4 +189,5 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

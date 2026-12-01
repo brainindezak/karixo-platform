@@ -1,18 +1,8 @@
-// ─── KARIXO TICKET SCHEMA SELF-HEAL ────────────────────────────────────────
-// The support queue is a production-critical surface: when the ticket columns
-// are missing, the whole `/support` page and the staff desk answer 500. This
-// module applies the exact additive DDL of `drizzle/0037_ticket_workspace.sql`
-// before the ticket services touch the tables.
-//
-// Properties (identical contract to `ensure-auth-schema.ts`):
-//   • every statement is `IF NOT EXISTS` / conditional → a no-op on a healthy
-//     database, safe to run concurrently from many instances
-//   • runs at most once per server instance
-//   • never throws: a failure leaves the original query error visible instead
-//     of masking it
-//
-// `scripts/migrate.mjs` still applies the same migration at deploy time; this
-// is the runtime belt-and-suspenders for installations that boot without it.
+// ─── LOCAL/TEST TICKET SCHEMA REPAIR ──────────────────────────────────────
+// This additive repair is retained for local/test fixtures. Production returns
+// before issuing DDL; schema changes run only in release using the separate
+// MIGRATION_DATABASE_URL. A production schema mismatch must surface as an
+// application error rather than elevate the web runtime credential.
 
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -127,6 +117,11 @@ async function apply(): Promise<void> {
  * healthy database in a single round-trip.
  */
 export function ensureTicketSchema(): Promise<void> {
+  // Schema changes run only through the separately credentialed release
+  // migration. An RLS-scoped runtime/test connection never self-heals with DDL.
+  if (process.env.NODE_ENV === "production" || process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+    return Promise.resolve();
+  }
   if (!ensured) {
     ensured = apply().catch((err) => {
       // Allow a retry on the next request and keep the failure observable.

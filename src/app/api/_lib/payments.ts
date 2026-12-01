@@ -7,6 +7,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { db } from "@/db";
+import { setRlsUserIdentity, withRlsUserTransaction } from "@/db/rls-identity";
 import {
   payments,
   transactions,
@@ -40,7 +41,8 @@ import {
   quoteForOffer,
 } from "@/services/finance/contract-service";
 import { allocateCapture, captureShadowEnabled, postShadowCapture } from "@/services/finance/capture-shadow-journal";
-import { postLedgerEntry, writeFinancialAudit } from "@/services/finance/ledger-service";
+import { writeFinancialAudit } from "@/services/finance/ledger-service";
+import { authorizePaymentMutation } from "@/services/finance/payment-mutation";
 import { fromDbPaymentStatus, transitionPayment } from "@/core/finance/paymentStateMachine";
 
 export interface PaymentOutput {
@@ -229,6 +231,7 @@ async function persistPayment(
   // external provider. Concurrent requests therefore reuse the same attempt
   // instead of creating two live gateway sessions.
   const reservation = await db.transaction(async (tx) => {
+    await setRlsUserIdentity(tx, { kind: "user", subject: callerUser.user.id });
     const [lockedRequest] = await tx
       .select({ id: requests.id, owner: requests.userId, selectedOffer: requests.selectedOfferId, status: requests.status })
       .from(requests)
@@ -342,9 +345,11 @@ async function persistPayment(
     // until the attempt is resolved by callback or reconciliation.
     const definitive = providerName === "fail_closed" || gateway.errorCode === "invalid_request";
     if (definitive) {
-      await db.update(payments)
-        .set({ status: "failed", updatedAt: new Date() })
-        .where(eq(payments.id, reservation.payment.id));
+      await db.transaction(async (tx) => {
+        await authorizePaymentMutation(tx, reservation.payment.id, "provider_outcome", callerUser.user.id);
+        await tx.update(payments).set({ status: "failed", updatedAt: new Date() })
+          .where(eq(payments.id, reservation.payment.id));
+      });
     }
     await writeFinancialAudit({
       actorId: callerUser.user.id,
@@ -365,16 +370,13 @@ async function persistPayment(
     };
   }
 
-  const [payment] = await db.update(payments)
-    .set({
-      status: "created",
-      gatewayRef: gateway.gatewayRef,
-      gatewayUrl: gateway.redirectUrl,
-      provider: providerName,
-      updatedAt: new Date(),
-    })
-    .where(eq(payments.id, reservation.payment.id))
-    .returning();
+  const [payment] = await db.transaction(async (tx) => {
+    await authorizePaymentMutation(tx, reservation.payment.id, "provider_outcome", callerUser.user.id);
+    return tx.update(payments)
+      .set({ status: "created", gatewayRef: gateway.gatewayRef, gatewayUrl: gateway.redirectUrl,
+        provider: providerName, updatedAt: new Date() })
+      .where(eq(payments.id, reservation.payment.id)).returning();
+  });
 
   return { ok: true as const, payment: serializePayment(payment), gatewayUrl: gateway.redirectUrl };
 }
@@ -397,7 +399,7 @@ export async function confirmPaymentForRequest(
   | { ok: false; status: number; error: string; message: string }
 > {
   try {
-    return await db.transaction(async (tx) => {
+    return await withRlsUserTransaction(db, { kind: "user", subject: callerUser.user.id }, async (tx) => {
       const [payment] = await tx.select().from(payments).where(eq(payments.id, paymentId)).for("update").limit(1);
       if (!payment) {
         return { ok: false, status: 404, error: "NOT_FOUND", message: "پرداخت یافت نشد" };
@@ -520,6 +522,7 @@ export async function confirmPaymentForRequest(
       }
 
       const now = new Date();
+      await authorizePaymentMutation(tx, paymentId, "capture", callerUser.user.id);
       await tx
         .update(payments)
         .set({ status: "paid", gatewayRef, paidAt: now, updatedAt: now })
@@ -544,38 +547,7 @@ export async function confirmPaymentForRequest(
         })
         .returning();
 
-      const groupId = txn.id;
-      await postLedgerEntry(tx as never, {
-        transactionId: groupId,
-        contractId: payment.contractId,
-        requestId: payment.requestId,
-        paymentId: payment.id,
-        actorId: payment.userId,
-        entryType: "payment_succeeded",
-        amountMinor: expectedMinor,
-        currency,
-        direction: "credit",
-        account: "customer_payment",
-        providerReference: gatewayRef,
-        status: "posted",
-      });
       const feeMinor = toMinorAllowZero(Number(payment.platformFeeAmount ?? payment.commissionAmount));
-      if (feeMinor > 0n) {
-        await postLedgerEntry(tx as never, {
-          transactionId: groupId,
-          contractId: payment.contractId,
-          requestId: payment.requestId,
-          paymentId: payment.id,
-          actorId: payment.userId,
-          entryType: "platform_fee",
-          amountMinor: feeMinor,
-          currency,
-          direction: "credit",
-          account: "platform_revenue",
-          providerReference: gatewayRef,
-          status: "posted",
-        });
-      }
 
       const [clientProfile] = await tx
         .select({ id: clientProfiles.id })
@@ -622,11 +594,10 @@ export async function confirmPaymentForRequest(
           .onConflictDoNothing();
       }
 
-      if (specialistProfile) {
-        await walletService.recordCapture({ userId: specialistProfile.userId, requestId: request.id,
-          paymentId: payment.id, captureTransactionId: txn.id, amountMinor: toMinor(payment.settlementAmount),
-        }, tx);
-      }
+      if (!specialistProfile) throw new Error("CAPTURE_SPECIALIST_MISSING");
+      await walletService.recordCapture({ userId: specialistProfile.userId, requestId: request.id,
+        paymentId: payment.id, captureTransactionId: txn.id, amountMinor: toMinor(payment.settlementAmount),
+      }, tx);
 
       const [contract] = payment.contractId
         ? await tx.select().from(serviceContracts).where(eq(serviceContracts.id, payment.contractId)).limit(1)
@@ -686,6 +657,7 @@ export async function confirmPaymentForRequest(
 }
 
 export async function notifyPaymentConfirmed(input: {
+  actorUserId: string;
   paymentId: string;
   customerUserId: string;
   specialistUserId: string | null;
@@ -694,6 +666,8 @@ export async function notifyPaymentConfirmed(input: {
 }) {
   await createNotification({
     userId: input.customerUserId,
+    actorUserId: input.actorUserId,
+    operation: "payment_event",
     type: "payment",
     title: "پرداخت با موفقیت انجام شد",
     body: `پرداخت محافظت‌شده برای درخواست «${input.requestTitle}» ثبت شد`,
@@ -702,6 +676,8 @@ export async function notifyPaymentConfirmed(input: {
   if (input.specialistUserId) {
     await createNotification({
       userId: input.specialistUserId,
+      actorUserId: input.actorUserId,
+      operation: "payment_event",
       type: "payment",
       title: "پرداخت مشتری تایید شد",
       body: "پرداخت مشتری ثبت شد. پروژه طبق قرارداد فعال است.",

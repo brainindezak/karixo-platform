@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePlatformAdminAccess } from "../../_lib/authorization";
+import { withPlatformAdminAccess } from "../../_lib/authorization";
 import { db } from "@/db";
 import { and, count, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { payments, requests, categories, offers, users, specialistProfiles } from "@/db/schema";
@@ -11,9 +11,7 @@ const CAPTURED_PAYMENT_STATUSES = [
 ] as const;
 
 export async function GET(req: NextRequest) {
-  const auth = await requirePlatformAdminAccess(req);
-  if (!auth.ok) return auth.res;
-
+  return withPlatformAdminAccess(req, async (_auth) => {
   try {
     const now = new Date();
     // Last 7 days
@@ -131,4 +129,5 @@ export async function GET(req: NextRequest) {
       message: "گزارش تحلیلی موقتاً در دسترس نیست",
     });
   }
+  });
 }

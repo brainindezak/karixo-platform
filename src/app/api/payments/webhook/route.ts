@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { payments } from "@/db/schema";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { paymentGatewayService } from "@/services/payment/payment-service";
 import { allowMockPaymentProvider } from "@/services/payment/payment-provider";
 import { confirmPaymentForRequest } from "../../_lib/payments";
@@ -12,9 +12,11 @@ import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { extractIp } from "@/core/utils/userAgent";
 
 /**
- * Provider webhook. Authenticity is delegated to PaymentProvider.parseCallback
- * (signature_invalid on failure). Duplicate deliveries are harmless because
- * confirmPaymentForRequest is idempotent on gateway_ref / paid status.
+ * Provider webhook. The optional shared-secret header authenticates this
+ * endpoint's configured sender; provider payload parsing itself is only an
+ * untrusted signal. A persisted gateway reference and server-to-server
+ * verification are still required before capture. Duplicate deliveries are
+ * harmless because confirmPaymentForRequest is idempotent on gateway_ref / paid status.
  *
  * SECURITY HARDENING (production fail-closed):
  *   In production, PAYMENT_WEBHOOK_SECRET is REQUIRED. If it is not configured,
@@ -86,7 +88,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "UNKNOWN_REF", message: "شناسه درگاه یافت نشد" }, { status: 400 });
   }
 
-  const [payment] = await db.select().from(payments).where(eq(payments.gatewayRef, parsed.gatewayRef)).limit(1);
+  const lookup = await db.execute(sql`SELECT * FROM public.karixo_rls_payment_by_gateway_ref(${parsed.gatewayRef})`);
+  const payment = lookup.rows[0] as { id: string; user_id: string; request_id: string; provider: string | null;
+    currency: string; gateway_ref: string | null; status: string } | undefined;
   if (!payment || (requestedProvider && payment.provider !== requestedProvider)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پرداخت متناظر یافت نشد" }, { status: 404 });
   }
@@ -95,7 +99,7 @@ export async function POST(req: NextRequest) {
     // Provider callback state is not terminal evidence. Keep the attempt pending
     // and let a later authenticated provider verification/reconciliation decide.
     await writeFinancialAudit({
-      actorId: payment.userId,
+      actorId: payment.user_id,
       action: "webhook_payment_failed",
       entityType: "payment",
       entityId: payment.id,
@@ -104,22 +108,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true, data: { status: "failed", idempotent: true } });
   }
 
-  const result = await confirmPaymentForRequest(
-    {
-      caller: { id: payment.userId, role: "client" },
-      user: { id: payment.userId, role: "client" } as never,
-    },
-    payment.id,
-    parsed.gatewayRef,
-    {
-      provider: requestedProvider,
-      currency: PLATFORM_CURRENCY,
-    }
+  const result = await runWithRlsUserIdentity({ kind: "user", subject: payment.user_id }, () =>
+    confirmPaymentForRequest(
+      {
+        caller: { id: payment.user_id, role: "client" },
+        user: { id: payment.user_id, role: "client" } as never,
+      },
+      payment.id,
+      parsed.gatewayRef,
+      { provider: requestedProvider, currency: PLATFORM_CURRENCY }
+    )
   );
 
   if (!result.ok) {
     await writeFinancialAudit({
-      actorId: payment.userId,
+      actorId: payment.user_id,
       action: "webhook_rejected",
       entityType: "payment",
       entityId: payment.id,

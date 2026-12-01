@@ -6,6 +6,7 @@ import { createContractFromAcceptance } from "@/services/finance/contract-servic
 import { createNotification } from "../../../_lib/notify";
 import { logActivity } from "../../../_lib/activity";
 import { requireCallerUser } from "../../../_lib/slice";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 
 export async function POST(
   req: NextRequest,
@@ -15,6 +16,7 @@ export async function POST(
 
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id }, async () => {
 
   // Specialists can never accept offers (M4 guarantee).
   if (auth.callerUser.user.role === "specialist") {
@@ -184,6 +186,8 @@ export async function POST(
         if (specProfile) {
           await createNotification({
             userId: specProfile.userId,
+            actorUserId: auth.callerUser.user.id,
+            operation: "offer_event",
             type: "offer",
             title: "پیشنهاد شما پذیرفته شد",
             body: "مشتری پیشنهاد شما را پذیرفت. قرارداد خدمت ثبت شد.",
@@ -208,4 +212,5 @@ export async function POST(
       { status: 500 }
     );
   }
+  });
 }

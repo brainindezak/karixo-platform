@@ -118,9 +118,12 @@ async function main() {
     const gateWrong = await requireStaffTotp({ id: adminId, role: "admin" }, "000000");
     check("enrolled staff with a WRONG code is denied", gateWrong.allowed === false, gateWrong);
 
-    const goodToken = await generate({ secret });
+    const replayGate = await requireStaffTotp({ id: adminId, role: "admin" }, token);
+    check("a previously consumed TOTP step cannot be replayed", replayGate.allowed === false, replayGate);
+    const nextStep = Math.floor(Date.now() / 30_000) * 30 + 30;
+    const goodToken = await generate({ secret, epoch: nextStep });
     const gateWith = await requireStaffTotp({ id: adminId, role: "admin" }, goodToken);
-    check("enrolled staff WITH a valid code is allowed", gateWith.allowed === true, gateWith);
+    check("enrolled staff WITH a fresh valid code is allowed", gateWith.allowed === true, gateWith);
 
     // ── 5. Non-staff never blocked; staff role detection ──────────────────
     check("client (non-staff) passes the gate unconditionally", (await requireStaffTotp({ id: clientId, role: "client" })).allowed === true);

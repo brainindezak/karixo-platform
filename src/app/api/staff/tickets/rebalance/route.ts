@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaffAccess } from "@/app/api/_lib/authorization";
+import { withStaffAccess } from "@/app/api/_lib/authorization";
 import { rebalanceQueue } from "@/services/tickets/ticket-routing";
 import { isTicketTeam } from "@/core/tickets/taxonomy";
 
@@ -14,8 +14,7 @@ import { isTicketTeam } from "@/core/tickets/taxonomy";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
-  const staff = await requireStaffAccess(req, "support.tickets.manage");
-  if (!staff.ok) return staff.res;
+  return withStaffAccess(req, "support.tickets.manage", async (staff) => {
 
   const role = String(staff.ctx.user.role);
   if (role !== "admin" && role !== "super_admin") {
@@ -53,4 +52,5 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

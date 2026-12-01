@@ -6,7 +6,6 @@ import {
   bookingSettings,
   availabilityRules,
   availabilityExceptions,
-  specialistBookingStats,
   customerBookingStats,
   clientProfiles,
   services,
@@ -16,7 +15,8 @@ import {
   bookingRiskAssessments,
 } from "@/db/schema";
 import { eq, and, desc, count, sql } from "drizzle-orm";
-import { requireCallerUser, getSpecialistProfileForUser } from "../_lib/slice";
+import { requireCallerUser, getSpecialistProfileForUser, withCallerUser } from "../_lib/slice";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { generateAvailableSlots } from "@/core/booking/availabilityEngine";
 import {
   getActiveReservationsForSpecialist,
@@ -48,8 +48,7 @@ function generateBookingId(): string {
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   const url = new URL(req.url);
   const status = url.searchParams.get("status");
@@ -69,18 +68,23 @@ export async function GET(req: NextRequest) {
 
   if (status) conditions.push(eq(bookings.status, status as any));
 
-  const rows = await db.select().from(bookings)
+  const rows = await db.select({
+    id:bookings.id,specialistId:bookings.specialistId,clientId:bookings.clientId,serviceId:bookings.serviceId,
+    bookingDate:bookings.bookingDate,startTime:bookings.startTime,endTime:bookings.endTime,status:bookings.status,
+    price:bookings.price,clientNotes:bookings.clientNotes,createdAt:bookings.createdAt,
+  }).from(bookings)
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(desc(bookings.createdAt))
     .limit(50);
 
   return NextResponse.json({ success: true, data: rows });
+  });
 }
 
 export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
-
+  return runWithRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id }, async () => {
   if (auth.callerUser.user.role !== "client" && auth.callerUser.user.role !== "admin" && auth.callerUser.user.role !== "super_admin") {
     return NextResponse.json({ error: "FORBIDDEN", message: "فقط مشتری می‌تواند رزرو ثبت کند" }, { status: 403 });
   }
@@ -104,23 +108,14 @@ export async function POST(req: NextRequest) {
   }
 
   // ── Fetch client profile and customer stats (Phase 4) ──────────────────
-  const [clientProfile] = await db.select().from(clientProfiles).where(eq(clientProfiles.userId, auth.callerUser.user.id)).limit(1);
+  const [clientProfile] = await db.select({ id: clientProfiles.id }).from(clientProfiles).where(eq(clientProfiles.userId, auth.callerUser.user.id)).limit(1);
   if (!clientProfile) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل کارفرما یافت نشد" }, { status: 404 });
   }
 
-  let [customerStats] = await db.select().from(customerBookingStats).where(eq(customerBookingStats.clientId, clientProfile.id)).limit(1);
-  if (!customerStats) {
-    // Create default
-    const [inserted] = await db.insert(customerBookingStats).values({
-      id: `cbs_${clientProfile.id}`,
-      clientId: clientProfile.id,
-      userId: auth.callerUser.user.id,
-      totalBookings: 0,
-      reliabilityScore: 85,
-    } as any).returning();
-    customerStats = inserted as any;
-  }
+  await db.execute(sql`SELECT public.karixo_rls_ensure_customer_booking_stats(${clientProfile.id})`);
+  const [customerStats] = await db.select().from(customerBookingStats)
+    .where(eq(customerBookingStats.clientId, clientProfile.id)).limit(1);
 
   // Check if customer blocked
   if (customerStats.isBlocked) {
@@ -173,7 +168,8 @@ export async function POST(req: NextRequest) {
   }
 
   // ── Specialist Permission Check (Phase 1) ───────────────────────────────
-  const [specialistProfile] = await db.select().from(specialistProfiles).where(eq(specialistProfiles.id, specialistId)).limit(1);
+  const [specialistProfile] = await db.select({ id: specialistProfiles.id, userId: specialistProfiles.userId, rating: specialistProfiles.rating, verificationStatus: specialistProfiles.verificationStatus })
+    .from(specialistProfiles).where(eq(specialistProfiles.id, specialistId)).limit(1);
   if (!specialistProfile) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" }, { status: 404 });
   }
@@ -238,16 +234,18 @@ export async function POST(req: NextRequest) {
 
   const rules = await db.select().from(availabilityRules).where(eq(availabilityRules.specialistId, specialistId));
   const exceptions = await db.select().from(availabilityExceptions).where(eq(availabilityExceptions.specialistId, specialistId));
-  const existing = await db.select({ bookingDate: bookings.bookingDate, startTime: bookings.startTime, endTime: bookings.endTime, status: bookings.status })
-    .from(bookings)
-    .where(eq(bookings.specialistId, specialistId));
+  const existingSlots = await db.execute(sql`SELECT booking_date,start_time,end_time
+    FROM public.karixo_rls_booked_slot_availability(${specialistId},${bookingDate}::date,${bookingDate}::date)`);
+  const existing = existingSlots.rows.map((slot) => ({
+    bookingDate: String(slot.booking_date), startTime: String(slot.start_time),
+    endTime: String(slot.end_time), status: "confirmed" as const,
+  }));
 
   // P8: active slot leases hide the slot from OTHER clients (the caller's own
   // lease stays visible so they can complete their own booking).
   const activeLeases = await getActiveReservationsForSpecialist(specialistId);
-  const callerId = auth.callerUser.user.id;
   const otherReservations = activeLeases
-    .filter((r) => r.reservedBy !== callerId)
+    .filter((r) => !r.heldByCaller)
     .map((r) => ({ bookingDate: r.bookingDate, startTime: r.startTime }));
 
   const slots = generateAvailableSlots({
@@ -329,24 +327,9 @@ export async function POST(req: NextRequest) {
 
   // If HIGH risk, block or require review
   if (riskAssessment.overallRiskLevel === "HIGH") {
-    // Log risk assessment
-    try {
-      await db.insert(bookingRiskAssessments).values({
-        bookingId: `temp_${Date.now()}`,
-        specialistId,
-        clientId: clientProfile.id,
-        customerRiskScore: riskAssessment.customerRiskScore,
-        specialistRiskScore: riskAssessment.specialistRiskScore,
-        overallRiskLevel: riskAssessment.overallRiskLevel,
-        customerReasons: riskAssessment.customerReasons as any,
-        specialistReasons: riskAssessment.specialistReasons as any,
-        actionTaken: riskAssessment.actionTaken,
-      } as any);
-    } catch {}
     return NextResponse.json({
       error: "HIGH_RISK",
-      message: riskAssessment.messageFa,
-      risk: riskAssessment,
+      message: "این درخواست برای بررسی بیشتر ثبت نشد. لطفاً با پشتیبانی تماس بگیرید.",
     }, { status: 403 });
   }
 
@@ -447,17 +430,22 @@ export async function POST(req: NextRequest) {
       bookingMode: finalBookingMode as any,
       price: String(basePrice),
       depositAmount: String(depositCalc.depositAmount),
-      depositPaid: false,
       remainingAmount: String(depositCalc.remainingAmount),
       isDepositRequired: depositCalc.isDepositRequired,
       riskLevel: riskAssessment.overallRiskLevel as any,
       riskScore: riskAssessment.overallRiskScore,
       riskReasons: [...riskAssessment.customerReasons, ...riskAssessment.specialistReasons] as any,
       clientNotes: clientNotes || null,
-      isPaid: false,
-    } as any).returning();
+    } as any).returning({
+      id:bookings.id,specialistId:bookings.specialistId,clientId:bookings.clientId,userId:bookings.userId,
+      serviceId:bookings.serviceId,bookingDate:bookings.bookingDate,startTime:bookings.startTime,endTime:bookings.endTime,
+      status:bookings.status,bookingType:bookings.bookingType,price:bookings.price,clientNotes:bookings.clientNotes,
+      serviceCategory:bookings.serviceCategory,bookingMode:bookings.bookingMode,depositAmount:bookings.depositAmount,
+      remainingAmount:bookings.remainingAmount,isDepositRequired:bookings.isDepositRequired,
+      createdAt:bookings.createdAt,updatedAt:bookings.updatedAt,
+    });
 
-    await tx.insert(bookingEvents).values({
+    const [bookingEvent] = await tx.insert(bookingEvents).values({
       bookingId: id,
       actorId: auth.callerUser.user.id,
       actorRole: auth.callerUser.user.role,
@@ -472,10 +460,10 @@ export async function POST(req: NextRequest) {
         serviceCategory: serviceCat,
         bookingMode: finalBookingMode,
         deposit: depositCalc,
-        risk: riskAssessment,
         ip: req.headers.get("x-forwarded-for") || null,
       },
-    } as any);
+    } as any).returning({ id: bookingEvents.id });
+    await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${bookingEvent.id}::uuid)`);
 
     // P8: consume the caller's slot lease inside the SAME transaction so the
     // lease can never be reused after a successful booking. Best-effort — the
@@ -522,45 +510,8 @@ export async function POST(req: NextRequest) {
       console.warn("Failed to create booking conversation", e);
     }
 
-    // Update stats
-    // Counters are incremented in SQL, not read-modify-written in JS. The old
-    // `value + 1` form read a value that was already stale by the time the
-    // UPDATE landed, so concurrent bookings silently overwrote each other:
-    // measured against Postgres, 50 concurrent bookings recorded 4. Because
-    // activeBookingsCount feeds the anti-abuse booking limit above, an
-    // undercount also quietly raised every customer's effective ceiling.
-    if (!specStats) {
-      await tx.insert(specialistBookingStats).values({
-        id: specialistId,
-        specialistId,
-        totalBookings: 1,
-        activeBookingsCount: 1,
-        lastBookingAt: new Date(),
-      } as any).onConflictDoUpdate({
-        target: specialistBookingStats.specialistId,
-        set: {
-          totalBookings: sql`${specialistBookingStats.totalBookings} + 1`,
-          activeBookingsCount: sql`coalesce(${specialistBookingStats.activeBookingsCount}, 0) + 1`,
-          lastBookingAt: new Date(),
-          updatedAt: new Date(),
-        },
-      });
-    } else {
-      await tx.update(specialistBookingStats).set({
-        totalBookings: sql`${specialistBookingStats.totalBookings} + 1`,
-        activeBookingsCount: sql`coalesce(${specialistBookingStats.activeBookingsCount}, 0) + 1`,
-        lastBookingAt: new Date(),
-        updatedAt: new Date(),
-      }).where(eq(specialistBookingStats.specialistId, specialistId));
-    }
-
-    await tx.update(customerBookingStats).set({
-      totalBookings: sql`${customerBookingStats.totalBookings} + 1`,
-      activeBookingsCount: sql`coalesce(${customerBookingStats.activeBookingsCount}, 0) + 1`,
-      lastBookingAt: new Date(),
-      updatedAt: new Date(),
-    }).where(eq(customerBookingStats.clientId, clientProfile.id));
-
+    // Customer booking counters are updated by the private event-receipt trigger
+    // in the same transaction; application SQL cannot self-edit trust counters.
     return inserted;
     });
 
@@ -569,7 +520,6 @@ export async function POST(req: NextRequest) {
       data: {
         ...inserted,
         deposit: depositCalc,
-        risk: riskAssessment,
         permission,
       },
       message: finalBookingType === "direct" ? "رزرو با موفقیت ثبت و تایید شد" : "درخواست رزرو ثبت شد و در انتظار تایید متخصص است",
@@ -587,4 +537,5 @@ export async function POST(req: NextRequest) {
     console.error("Booking creation error:", e);
     return NextResponse.json({ error: "INTERNAL", message: "خطا در ثبت رزرو" }, { status: 500 });
   }
+  });
 }

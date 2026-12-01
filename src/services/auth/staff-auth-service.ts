@@ -25,9 +25,10 @@
 //
 // ⚠️  Node runtime only (`node:crypto`). Never import from `src/proxy.ts`.
 
-import { eq } from "drizzle-orm";
 import { db } from "@/db";
+import { eq, sql } from "drizzle-orm";
 import { users } from "@/db/schema";
+import { signedAuthCall } from "./signed-auth-db";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { isAccountUsable, isStaffRole } from "@/core/security/accountStatus";
 import {
@@ -94,18 +95,29 @@ function lookupableUsername(raw: unknown): string | null {
   return normalized;
 }
 
-async function findStaffByUsername(username: string) {
+type StaffLookupRow = {
+  user_id: string; username: string | null; role: string; first_name: string | null; last_name: string | null;
+  phone: string; is_active: boolean; is_verified: boolean; must_change_password: boolean; password_hash: string | null;
+  password_updated_at: Date | null; failed_login_attempts: number; locked_until: Date | null;
+  deleted_at: Date | null; suspended_at: Date | null;
+};
+
+async function findStaffByUsername(username: string): Promise<StaffLookupRow | null> {
   await ensureAuthSchema();
-  const [row] = await db.select().from(users).where(eq(users.username, username)).limit(1);
-  return row ?? null;
+  const result = await signedAuthCall<{ rows: StaffLookupRow[] }>(
+    (xid, nonce) => `karixo.auth.staff.lookup.v1|${xid}|${nonce}|${username}`,
+    (xid, nonce, signature) => sql`SELECT * FROM public.karixo_auth_staff_lookup(${username},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
+  return result.rows[0] ?? null;
 }
 
-/**
- * Verify a username + password pair.
- *
- * The caller MUST have already applied its network-level rate limit; this
- * function adds the durable account lockout on top.
- */
+async function registerFailure(username: string): Promise<void> {
+  await signedAuthCall(
+    (xid, nonce) => `karixo.auth.staff.failure.v1|${xid}|${nonce}|${username}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_auth_staff_failure(${username},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
+}
+
 export async function authenticateStaff(input: {
   username: unknown;
   password: unknown;
@@ -114,111 +126,69 @@ export async function authenticateStaff(input: {
   const password = typeof input.password === "string" ? input.password : "";
 
   if (!username || password.length === 0 || password.length > 512) {
-    // Same work as a real attempt: no timing signal for malformed input.
     await verifyPasswordWithDummyWork(password);
     return { ok: false, reason: "invalid_credentials" };
   }
 
   const row = await findStaffByUsername(username);
-
   if (!row) {
     await verifyPasswordWithDummyWork(password);
     return { ok: false, reason: "invalid_credentials" };
   }
 
-  // Lockout is checked BEFORE the password is verified: a locked account cannot
-  // be used as an oracle, and the lock cannot be reset by guessing correctly.
-  if (row.lockedUntil && row.lockedUntil.getTime() > Date.now()) {
+  if (row.locked_until && row.locked_until.getTime() > Date.now()) {
     await verifyPasswordWithDummyWork(password);
-    return {
-      ok: false,
-      reason: "locked",
-      retryAfterMs: Math.max(0, row.lockedUntil.getTime() - Date.now()),
-    };
+    return { ok: false, reason: "locked", retryAfterMs: Math.max(0, row.locked_until.getTime() - Date.now()) };
   }
-
-  // Only organizational roles may use this credential path. A public account
-  // (client/specialist) that somehow has a username is rejected — it must use
-  // phone + OTP, and that separation is enforced here as well as in the route.
   if (!isStaffRole(row.role)) {
     await verifyPasswordWithDummyWork(password);
     return { ok: false, reason: "not_staff" };
   }
 
-  const passwordOk = await verifyPassword(password, row.passwordHash);
-
+  const passwordOk = await verifyPassword(password, row.password_hash);
   if (!passwordOk) {
-    await registerFailure(row.id, row.failedLoginAttempts ?? 0);
+    await registerFailure(username);
     return { ok: false, reason: "invalid_credentials" };
   }
 
-  // ── Password is correct — now apply the account-state rules ───────────────
-  // Deliberately AFTER the password check so an attacker cannot use the login
-  // form to learn whether an account is suspended/disabled.
-  if (!isAccountUsable(row)) {
-    await registerFailure(row.id, row.failedLoginAttempts ?? 0);
+  const account = { isActive: row.is_active, deletedAt: row.deleted_at, suspendedAt: row.suspended_at };
+  if (!isAccountUsable(account)) {
+    await registerFailure(username);
     return { ok: false, reason: "account_unusable" };
   }
+  if (!row.password_hash) return { ok: false, reason: "invalid_credentials" };
 
-  if (!row.passwordHash) {
-    // Unreachable in practice (verifyPassword fails on a missing verifier).
-    return { ok: false, reason: "invalid_credentials" };
-  }
-
-  const now = new Date();
-  const shouldRehash = passwordNeedsRehash(row.passwordHash);
+  const shouldRehash = passwordNeedsRehash(row.password_hash);
   const upgraded = shouldRehash ? await hashPassword(password) : null;
-
-  await db
-    .update(users)
-    .set({
-      failedLoginAttempts: 0,
-      lockedUntil: null,
-      lastLoginAt: now,
-      updatedAt: now,
-      ...(upgraded ? { passwordHash: upgraded, passwordUpdatedAt: now } : {}),
-    })
-    .where(eq(users.id, row.id));
+  const success = await signedAuthCall<{ rows: Array<{ accepted: boolean }> }>(
+    (xid, nonce) => `karixo.auth.staff.success.v1|${xid}|${nonce}|${username}|${row.password_hash}|${upgraded ?? ""}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_auth_staff_success(${username},${row.password_hash},${upgraded},${xid}::bigint,${nonce}::uuid,${signature}) AS accepted`,
+  );
+  if (success.rows[0]?.accepted !== true) return { ok: false, reason: "account_unusable" };
 
   return {
     ok: true,
     rehashed: !!upgraded,
     user: {
-      id: row.id,
+      id: row.user_id,
       username: row.username ?? username,
       role: row.role,
-      firstName: row.firstName,
-      lastName: row.lastName,
+      firstName: row.first_name,
+      lastName: row.last_name,
       phone: row.phone,
-      isActive: row.isActive,
-      isVerified: row.isVerified,
-      mustChangePassword: row.mustChangePassword,
+      isActive: row.is_active,
+      isVerified: row.is_verified,
+      mustChangePassword: row.must_change_password,
     },
   };
 }
 
-/** Increment the failure ledger and lock the account when the threshold is hit. */
-async function registerFailure(userId: string, currentAttempts: number): Promise<void> {
-  const attempts = (currentAttempts ?? 0) + 1;
-  const now = new Date();
-  const lock = attempts >= LOCKOUT_THRESHOLD;
-  await db
-    .update(users)
-    .set({
-      failedLoginAttempts: lock ? 0 : attempts,
-      lockedUntil: lock ? new Date(now.getTime() + LOCKOUT_MS) : null,
-      updatedAt: now,
-    })
-    .where(eq(users.id, userId))
-    .catch(() => undefined);
-}
-
-/** Clear a lockout (used by the super-admin panel, audited by the route). */
+/** Clear a lockout only through a signed, fixed-purpose database operation. */
 export async function unlockStaffAccount(userId: string): Promise<void> {
-  await db
-    .update(users)
-    .set({ failedLoginAttempts: 0, lockedUntil: null, updatedAt: new Date() })
-    .where(eq(users.id, userId));
+  await signedAuthCall(
+    (xid, nonce) => `karixo.auth.staff.unlock.v1|${xid}|${nonce}|${userId}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_auth_staff_unlock(${userId},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
 }
 
 export interface CredentialInput {

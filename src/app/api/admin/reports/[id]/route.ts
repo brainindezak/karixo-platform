@@ -5,27 +5,43 @@ import { reports, users } from "@/db/schema";
 import { requireStaffAccess } from "../../../_lib/authorization";
 import { isUuid } from "@/core/validation/identifiers";
 import { logAdminAction, clientIp } from "../../../_lib/audit";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 
 // ─── KARIXO ADMIN REPORT DETAIL ────────────────────────────────────────────
 // GET  /api/admin/reports/[id] — full report detail
 // POST /api/admin/reports/[id] — take action (review/resolve/dismiss)
 //
-// Staff-only (admin.users.view for GET, admin.users.manage for POST).
+// Dedicated report-moderation permission for both reads and decisions.
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const staff = await requireStaffAccess(req, "admin.users.view");
+  const staff = await requireStaffAccess(req, "reports.manage");
   if (!staff.ok) return staff.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, async () => {
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "گزارش یافت نشد" }, { status: 404 });
   }
 
   const [row] = await db
     .select({
-      report: reports,
+      report: {
+        id: reports.id,
+        reporterId: reports.reporterId,
+        entityType: reports.entityType,
+        entityId: reports.entityId,
+        reportedUserId: reports.reportedUserId,
+        category: reports.category,
+        description: reports.description,
+        evidence: reports.evidence,
+        status: reports.status,
+        reviewedBy: reports.reviewedBy,
+        reviewNote: reports.reviewNote,
+        reviewedAt: reports.reviewedAt,
+        createdAt: reports.createdAt,
+      },
       reporterFirstName: users.firstName,
       reporterLastName: users.lastName,
       reporterPhone: users.phone,
@@ -90,6 +106,7 @@ export async function GET(
       createdAt: row.report.createdAt.toISOString(),
     },
   });
+  });
 }
 
 // ─── Take action on a report ────────────────────────────────────────────────
@@ -99,8 +116,9 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const staff = await requireStaffAccess(req, "admin.users.manage");
+  const staff = await requireStaffAccess(req, "reports.manage");
   if (!staff.ok) return staff.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, async () => {
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "گزارش یافت نشد" }, { status: 404 });
   }
@@ -118,7 +136,11 @@ export async function POST(
     }
 
     const [report] = await db
-      .select()
+      .select({
+        status: reports.status,
+        reportedUserId: reports.reportedUserId,
+        category: reports.category,
+      })
       .from(reports)
       .where(eq(reports.id, id))
       .limit(1);
@@ -188,5 +210,5 @@ export async function POST(
       { error: "ACTION_ERROR", message: "خطا در پردازش عملیات" },
       { status: 500 }
     );
-  }
+  }  });
 }

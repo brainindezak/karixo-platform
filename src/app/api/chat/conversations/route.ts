@@ -5,7 +5,7 @@ import { decodeChatCursor } from "@/core/chat-cursor";
 import { db } from "@/db";
 import { conversations, messages, requests, specialistProfiles, users, userBlocks, serviceContracts } from "@/db/schema";
 import { isContactUnlocked } from "@/core/finance/contactUnlock";
-import { CHAT_PRIVATE, chatError, chatMembership, chatNotFound, isChatId, readChatJson, requireChatCaller } from "../../_lib/chat-access";
+import { CHAT_PRIVATE, chatError, chatMembership, chatNotFound, isChatId, readChatJson, withChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 
@@ -199,8 +199,7 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
+  return withChatCaller(req, async (auth) => {
   const user = auth.callerUser.user;
   const limited = await enforceRateLimit(req, "chat:inbox", { max: 180, windowMs: 60_000 }, user.id);
   if (limited) return limited;
@@ -227,11 +226,11 @@ export async function GET(req: NextRequest) {
   const result = await getConversationsForCaller(user.id, user.role, privacy, selector, selector ? null : cursor, selector ? "" : q, selector ? 1 : 30, p.get("archived") === "1");
   if (selector && !result.data.length) return chatNotFound();
   return NextResponse.json({ success: true, ...result, personalState: chatParticipantStateEnabled(), personalPrivacy: privacy }, { headers: CHAT_PRIVATE });
+  });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
+  return withChatCaller(req, async (auth) => {
   const user = auth.callerUser.user;
   const body = await readChatJson(req);
   if (!body || !isChatId(body.requestId)) return chatError(400, "VALIDATION_ERROR", "شناسه درخواست الزامی است");
@@ -249,17 +248,23 @@ export async function POST(req: NextRequest) {
       if (request.userId !== user.id && !(user.role === "specialist" && specialist?.userId === user.id)) return chatNotFound();
       if (!request.selectedSpecialistId || !specialist) return chatError(409, "REQUEST_STATE_CONFLICT", "هنوز متخصصی انتخاب نشده است");
       if (specialist.userId === request.userId) return chatError(409, "REQUEST_STATE_CONFLICT", "طرف مقابل معتبر نیست");
-      const [created] = await tx.insert(conversations).values({ id: `conv_${requestId}`, requestId,
-        customerId: request.userId, specialistId: request.selectedSpecialistId, status: "active",
-        participantIds: [request.userId, specialist.userId] }).onConflictDoNothing().returning({ id: conversations.id });
-      const [existing] = created ? [] : await tx.select({ id: conversations.id }).from(conversations)
+      // RETURNING is intentionally avoided here: PostgreSQL applies the
+      // SELECT policy to INSERT .. RETURNING as well. A second, participant-
+      // scoped SELECT below preserves RLS semantics and distinguishes creates.
+      const inserted = await tx.execute(sql`INSERT INTO public.conversations
+        (id, request_id, customer_id, specialist_id, status, participant_ids)
+        VALUES (${`conv_${requestId}`}, ${requestId}, ${request.userId}, ${request.selectedSpecialistId}, 'active',
+          ${JSON.stringify([request.userId, specialist.userId])}::jsonb)
+        ON CONFLICT DO NOTHING`);
+      const [existing] = await tx.select({ id: conversations.id }).from(conversations)
         .where(eq(conversations.requestId, requestId)).limit(1);
-      const id = created?.id ?? existing?.id;
+      const id = existing?.id;
       if (!id || !await chatMembership(id, user, tx)) return chatNotFound();
-      return NextResponse.json({ success: true, data: { id } }, { status: created ? 201 : 200, headers: CHAT_PRIVATE });
+      return NextResponse.json({ success: true, data: { id } }, { status: inserted.rowCount ? 201 : 200, headers: CHAT_PRIVATE });
     });
   } catch (error) {
     console.warn("Chat open unavailable", { code: safeServiceErrorCode(error) });
     return chatError(503, "CHAT_UNAVAILABLE", "گفتگو فعلاً در دسترس نیست");
   }
+  });
 }

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { adminActivityLogs, roles, sessions, specialistProfiles, systemUsers, users } from "@/db/schema";
+import { adminActivityLogs, roles, sessions, specialistProfiles, systemUsers, userAuthCredentials, users } from "@/db/schema";
 import { otpChallenges } from "@/db/otp-schema";
 import { authStepUps } from "@/db/stepup-schema";
 import { createSession, hashToken, validateSession } from "@/app/api/_lib/session-manager";
@@ -133,7 +133,7 @@ async function main() {
       assert.equal(manageable.ok, false);
       const response = await patchStaff(req({ password: "Blue-Otter-Sings-42!", mustChangePassword: false }, adminSession.token), params(driftProfile.id));
       assert.ok([403, 409].includes(response.status), `unexpected status ${response.status}`);
-      assert.equal((await roleById(driftId)).passwordHash, null);
+      assert.equal((await db.select({ hash: userAuthCredentials.passwordHash }).from(userAuthCredentials).where(eq(userAuthCredentials.userId, driftId)))[0]?.hash ?? null, null);
     });
 
     await check("a rejected combined staff update leaves both roles and the existing session intact", async () => {

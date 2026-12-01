@@ -23,6 +23,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { roles, permissions, rolePermissions, userRoles } from "@/db/schema";
 import { requireCallerUser, type CallerUser } from "./slice";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 
 export interface StaffPermission {
   /** Route-level permission key (e.g. "admin.users.view"). */
@@ -60,6 +61,7 @@ const ROLE_BUILTIN_PERMISSIONS: Record<string, string[]> = {
     "admin.specialists.verify",
     "requests.view",
     "disputes.manage",
+    "reports.manage",
     "reviews.moderate",
     "system.status.view",
   ],
@@ -116,7 +118,10 @@ export async function resolvePermissionsForUser(
       permRows.forEach((p) => granted.add(p.key));
     }
   } catch {
-    // Non-fatal: fall through to built-in role permissions.
+    // A failed RBAC read is not equivalent to an absent user_roles row. Fail
+    // closed so a transient permissions-table/query failure cannot silently
+    // restore built-in staff access or wildcard admin permissions.
+    return [];
   }
 
   // 2) Built-in permission set for staff enum roles.
@@ -196,6 +201,28 @@ export async function requireStaffAccess(
 /** Global business analytics include cross-user and financial aggregates; only
  * the platform admin roles may read them, even if another staff permission is
  * granted elsewhere. */
+/** Execute staff route work inside the verified database identity scope.
+ * Authentication/permission lookup happens first; only successful route work
+ * receives the identity-bound context consumed by the RLS pool adapter. */
+export async function withStaffAccess<T>(
+  req: NextRequest,
+  permissionKey: string,
+  work: (staff: { ok: true; ctx: AuthorizationContext }) => Promise<T>,
+): Promise<T | NextResponse> {
+  const staff = await requireStaffAccess(req, permissionKey);
+  if (!staff.ok) return staff.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, () => work(staff));
+}
+
+export async function withPlatformAdminAccess<T>(
+  req: NextRequest,
+  work: (staff: { ok: true; ctx: AuthorizationContext }) => Promise<T>,
+): Promise<T | NextResponse> {
+  const staff = await requirePlatformAdminAccess(req);
+  if (!staff.ok) return staff.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, () => work(staff));
+}
+
 export async function requirePlatformAdminAccess(
   req: NextRequest
 ): Promise<{ ok: true; ctx: AuthorizationContext } | { ok: false; res: NextResponse }> {

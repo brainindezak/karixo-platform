@@ -2,7 +2,7 @@ import { isS3WriteProvider } from "@/services/storage/arvan-s3";
 import { sniffMime, extFromMime, validateFileFormat } from "@/services/storage/file-signature";
 import { NextRequest, NextResponse } from "next/server";
 import { registerReservedChatUpload, releaseRejectedChatUpload, reserveChatUpload } from "../../_lib/chat-upload-quota";
-import { requireChatCaller } from "../../_lib/chat-access";
+import { withChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { scanUpload } from "@/services/storage/upload-scan";
@@ -20,6 +20,13 @@ import {
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+// Keep logical folders aligned with the canonical bucket mapping and database
+// RLS allowlist. Unknown client values fall back to the ordinary public folder.
+const UPLOAD_FOLDERS = new Set([
+  "general", "avatar", "avatars", "profile", "portfolio", "portfolios",
+  "request", "requests", "attachment", "attachments", "chat",
+  "verification", "documents", "document", "files",
+]);
 
 const MAX_MULTIPART_SIZE = MAX_FILE_SIZE + 128 * 1024;
 const MAX_ACTIVE_UPLOADS = 4;
@@ -51,8 +58,7 @@ async function readBoundedForm(req: NextRequest): Promise<FormData> {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireChatCaller(req);
-  if (!auth.ok) return auth.res;
+  return withChatCaller(req, async (auth) => {
 
   const rateLimitResponse = await enforceRateLimit(
     req,
@@ -75,7 +81,7 @@ export async function POST(req: NextRequest) {
     const file = formData.get("file");
     const field = formData.get("folder");
     const rawFolder = typeof field === "string" ? field.trim().toLowerCase() : "general";
-    const folder = /^[a-z0-9_-]{1,40}$/i.test(rawFolder) ? rawFolder : "general";
+    const folder = /^[a-z0-9_-]{1,40}$/i.test(rawFolder) && UPLOAD_FOLDERS.has(rawFolder) ? rawFolder : "general";
 
     if (!(file instanceof File) || formData.getAll("file").length !== 1 || formData.getAll("folder").length > 1 || (field !== null && typeof field !== "string")) {
       return NextResponse.json(
@@ -213,4 +219,5 @@ export async function POST(req: NextRequest) {
   } finally {
     activeUploads--;
   }
+  });
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, count, eq, sql } from "drizzle-orm";
-import { requireStaffAccess } from "../../_lib/authorization";
+import { withStaffAccess } from "../../_lib/authorization";
 import { guardStaffDashboard } from "../../_lib/guards";
 import { pool, db } from "@/db";
 import {
@@ -197,8 +197,7 @@ async function kpisForRole(
  * trusted (a support agent could otherwise see the admin KPI set).
  */
 export async function GET(req: NextRequest) {
-  const auth = await requireStaffAccess(req, "system.status.view");
-  if (!auth.ok) return auth.res;
+  return withStaffAccess(req, "system.status.view", async (auth) => {
 
   const guard = await guardStaffDashboard(req);
   if (!guard.ok) return guard.res;
@@ -235,4 +234,5 @@ export async function GET(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

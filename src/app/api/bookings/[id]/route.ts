@@ -1,18 +1,36 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { bookings, bookingEvents, specialistBookingStats, systemSettings } from "@/db/schema";
+import { bookings, bookingEvents, systemSettings } from "@/db/schema";
 import { eq, and, sql } from "drizzle-orm";
-import { requireCallerUser, getSpecialistProfileForUser } from "../../_lib/slice";
+import { getSpecialistProfileForUser, withCallerUser } from "../../_lib/slice";
 import { requireCapability } from "../../_lib/capability";
 import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMachine";
-import { bookingPaymentBoundary } from "@/core/booking/booking-payment-boundary";
+import { withRlsUserTransaction } from "@/db/rls-identity";
+
+/** Internal: a payment landed while this transition waited for the row lock. */
+class BookingPaymentRaceError extends Error {
+  constructor() { super("BOOKING_PAYMENT_REVIEW_REQUIRED"); this.name = "BookingPaymentRaceError"; }
+}
+
+const bookingResponseFields = {
+  id:bookings.id,specialistId:bookings.specialistId,clientId:bookings.clientId,serviceId:bookings.serviceId,
+  bookingDate:bookings.bookingDate,startTime:bookings.startTime,endTime:bookings.endTime,status:bookings.status,
+  bookingType:bookings.bookingType,serviceCategory:bookings.serviceCategory,bookingMode:bookings.bookingMode,
+  price:bookings.price,depositAmount:bookings.depositAmount,remainingAmount:bookings.remainingAmount,
+  isDepositRequired:bookings.isDepositRequired,clientNotes:bookings.clientNotes,
+  confirmationDeadline:bookings.confirmationDeadline,autoReleaseAt:bookings.autoReleaseAt,
+  customerConfirmedAt:bookings.customerConfirmedAt,checkInAt:bookings.checkInAt,
+  confirmedAt:bookings.confirmedAt,completedAt:bookings.completedAt,cancelledAt:bookings.cancelledAt,
+  createdAt:bookings.createdAt,updatedAt:bookings.updatedAt,
+};
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  return withCallerUser(req, async (auth) => {
   const { id } = await params;
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
 
-  const [booking] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
+  const [booking] = await db.select({
+    ...bookingResponseFields,userId:bookings.userId,
+  }).from(bookings).where(eq(bookings.id, id)).limit(1);
   if (!booking) return NextResponse.json({ error: "NOT_FOUND", message: "رزرو یافت نشد" }, { status: 404 });
 
   if (auth.callerUser.user.role === "client" && booking.userId !== auth.callerUser.user.id) {
@@ -34,16 +52,24 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی غیرمجاز" }, { status: 403 });
   }
 
-  const events = await db.select().from(bookingEvents).where(eq(bookingEvents.bookingId, id)).orderBy(bookingEvents.createdAt as any);
-  return NextResponse.json({ success: true, data: { booking, events } });
+  const { userId: _ownerId, ...publicBooking } = booking;
+  const events = await db.select({
+    id:bookingEvents.id,bookingId:bookingEvents.bookingId,actorId:bookingEvents.actorId,
+    actorRole:bookingEvents.actorRole,fromStatus:bookingEvents.fromStatus,toStatus:bookingEvents.toStatus,
+    action:bookingEvents.action,description:bookingEvents.description,createdAt:bookingEvents.createdAt,
+  }).from(bookingEvents).where(eq(bookingEvents.bookingId, id)).orderBy(bookingEvents.createdAt as any);
+  return NextResponse.json({ success: true, data: { booking:publicBooking, events } });
+  });
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  return withCallerUser(req, async (auth) => {
   const { id } = await params;
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
 
-  const [booking] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
+  const [booking] = await db.select({
+    id:bookings.id,specialistId:bookings.specialistId,userId:bookings.userId,status:bookings.status,
+    isDepositRequired:bookings.isDepositRequired,depositAmount:bookings.depositAmount,
+  }).from(bookings).where(eq(bookings.id, id)).limit(1);
   if (!booking) return NextResponse.json({ error: "NOT_FOUND", message: "رزرو یافت نشد" }, { status: 404 });
 
   const callerRole = auth.callerUser.user.role;
@@ -85,7 +111,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json({ error: "VALIDATION", message: "اطلاعات عملیات نامعتبر است" }, { status: 400 });
   }
 
-  const moneyBoundary = bookingPaymentBoundary(action, booking);
+  const moneyBoundary = await withRlsUserTransaction(db,
+    { kind:"user",subject:auth.callerUser.user.id },
+    async tx => (await tx.execute(sql`SELECT public.karixo_rls_booking_payment_boundary(${id},${action}) AS boundary`))
+      .rows[0]?.boundary as "SERVER_OWNED_ACTION" | "BOOKING_PAYMENT_REVIEW_REQUIRED" | null | undefined,
+  );
   if (moneyBoundary) return NextResponse.json({
     error: moneyBoundary, message: "این عملیات به مسیر مالی جداگانه و بررسی پرداخت نیاز دارد",
   }, { status: 409 });
@@ -157,124 +187,57 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // compare-and-swap: it only matches while the row still holds the status we
   // validated against. If another request won the race it matches nothing and
   // we report 409 instead of silently applying a transition from stale state.
-  const txResult = await db.transaction(async (tx) => {
-  const [updated] = await tx
-    .update(bookings)
-    .set(updates)
-    .where(and(eq(bookings.id, id), eq(bookings.status, booking.status as any),
-      eq(bookings.isPaid, booking.isPaid), eq(bookings.depositPaid, booking.depositPaid),
-      eq(bookings.isDepositRequired, booking.isDepositRequired),
-      sql`${bookings.paymentId} IS NOT DISTINCT FROM ${booking.paymentId}`,
-      sql`${bookings.transactionId} IS NOT DISTINCT FROM ${booking.transactionId}::uuid`,
-      sql`${bookings.escrowId} IS NOT DISTINCT FROM ${booking.escrowId}::uuid`,
-      sql`${bookings.requestId} IS NOT DISTINCT FROM ${booking.requestId}`,
-      sql`${bookings.offerId} IS NOT DISTINCT FROM ${booking.offerId}`,
-      eq(bookings.depositAmount, booking.depositAmount),
-    ))
-    .returning();
-  if (!updated) return { conflict: true as const };
+  let txResult: { conflict: true } | { conflict: false; updated: { id: string; status: string; updatedAt: Date } };
+  try {
+    txResult = await db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(bookings)
+      .set(updates)
+      .where(and(eq(bookings.id, id), eq(bookings.status, booking.status as any),
+        eq(bookings.isDepositRequired, booking.isDepositRequired),
+        eq(bookings.depositAmount, booking.depositAmount),
+      ))
+      .returning({id:bookings.id,status:bookings.status,updatedAt:bookings.updatedAt});
+    if (!updated) return { conflict: true as const };
 
-  // Event log — mandatory
-  await tx.insert(bookingEvents).values({
-    bookingId: id,
-    actorId: auth.callerUser.user.id,
-    actorRole: role,
-    fromStatus: booking.status as any,
-    toStatus: updated.status,
-    action,
-    description: result.message,
-    metadata: {
-      reason,
-      location,
-      qrCode,
-      confirmationDeadline: updates.confirmationDeadline,
-      autoReleaseAt: updates.autoReleaseAt,
-      ip: req.headers.get("x-forwarded-for") || null,
-    },
-  } as any);
+    // The runtime role cannot read the booking's payment columns (0093), so the
+    // compare-and-swap above cannot include them: a payment may have committed
+    // while this statement waited for the row lock. Re-read the money state from
+    // the row just locked and refuse the transition instead of cancelling a paid
+    // booking. The throw rolls back the status change, the event and its stats.
+    const [money] = (await tx.execute(sql`SELECT public.karixo_rls_booking_payment_dirty(${id}) AS dirty`))
+      .rows as Array<{ dirty?: boolean }>;
+    if (money?.dirty !== false) throw new BookingPaymentRaceError();
 
-  // Update reliability stats. Locked with FOR UPDATE because the score below
-  // is derived from the counters -- a plain read-modify-write would let a
-  // concurrent transition overwrite both the counters and the score.
-  const [stats] = await tx
-    .select()
-    .from(specialistBookingStats)
-    .where(eq(specialistBookingStats.specialistId, booking.specialistId))
-    .for("update")
-    .limit(1);
+    // Event log — mandatory
+    const [bookingEvent] = await tx.insert(bookingEvents).values({
+      bookingId: id,
+      actorId: auth.callerUser.user.id,
+      actorRole: role,
+      fromStatus: booking.status as any,
+      toStatus: updated.status,
+      action,
+      description: result.message,
+      metadata: {
+        reason,
+        location,
+        qrCode,
+        confirmationDeadline: updates.confirmationDeadline,
+        autoReleaseAt: updates.autoReleaseAt,
+        ip: req.headers.get("x-forwarded-for") || null,
+      },
+    } as any).returning({ id: bookingEvents.id });
+    await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${bookingEvent.id}::uuid)`);
 
-  if (stats) {
-    let statsUpdate: any = { updatedAt: new Date() };
-    if (result.nextStatus === "completed" || result.nextStatus === "waiting_confirmation") {
-      // completed by specialist counts as completed for now, but final settlement needs customer confirmation
-      // We increment completed only after customer confirmed
-    }
-    if (result.nextStatus === "customer_confirmed") {
-      statsUpdate.completedBookings = stats.completedBookings + 1;
-      statsUpdate.activeBookingsCount = Math.max(0, stats.activeBookingsCount - 1);
-    }
-    if (result.nextStatus === "cancelled") {
-      const isSpecialistCancel = action === "cancel_by_specialist";
-      statsUpdate.cancelledBySpecialist = isSpecialistCancel ? stats.cancelledBySpecialist + 1 : stats.cancelledBySpecialist;
-      statsUpdate.cancelledByClient = !isSpecialistCancel ? stats.cancelledByClient + 1 : stats.cancelledByClient;
-      statsUpdate.activeBookingsCount = Math.max(0, stats.activeBookingsCount - 1);
-    }
-    if (result.nextStatus === "no_show") {
-      statsUpdate.noShowCount = stats.noShowCount + 1;
-      statsUpdate.lastNoShowAt = new Date();
-      statsUpdate.activeBookingsCount = Math.max(0, stats.activeBookingsCount - 1);
-      // Phase 8 No Show System: 1 warning, 3 limited, 5 disable
-      const newNoShowCount = stats.noShowCount + 1;
-      if (newNoShowCount >= 5) {
-        statsUpdate.isBookingDisabled = true;
-        statsUpdate.isBookingLimited = true;
-        statsUpdate.limitedReason = "5 No Show — رزرو غیرفعال شد";
-      } else if (newNoShowCount >= 3) {
-        statsUpdate.isBookingLimited = true;
-        statsUpdate.limitedReason = "3 No Show — ظرفیت محدود شد";
-      }
-    }
-    if (result.nextStatus === "disputed") {
-      statsUpdate.disputeCount = (stats.disputeCount || 0) + 1;
-    }
-    if (action === "start_service") {
-      // Check delay: if start is after scheduled time
-      try {
-        const scheduled = new Date(`${booking.bookingDate}T${booking.startTime}:00`);
-        const now = new Date();
-        if (now.getTime() - scheduled.getTime() > 15 * 60 * 1000) {
-          statsUpdate.delayedStartCount = (stats.delayedStartCount || 0) + 1;
-        }
-      } catch {}
-    }
-    // Recalculate reliability score
-    const total = stats.totalBookings || 1;
-    const completed = statsUpdate.completedBookings ?? stats.completedBookings;
-    const cancelledBySpec = statsUpdate.cancelledBySpecialist ?? stats.cancelledBySpecialist;
-    const noShow = statsUpdate.noShowCount ?? stats.noShowCount;
-    const avgResponse = stats.avgResponseMinutes || 30;
-    const completionRate = Math.round((completed / total) * 100);
-    const onTimeRate = Math.max(0, 100 - ((cancelledBySpec + noShow) / total) * 100);
-    let responseRate = 100;
-    if (avgResponse > 15) responseRate = 90;
-    if (avgResponse > 30) responseRate = 75;
-    if (avgResponse > 60) responseRate = 50;
-    if (avgResponse > 120) responseRate = 25;
-    const reliability = Math.round(0.4 * completionRate + 0.3 * onTimeRate + 0.2 * responseRate + 0.1 * (100 - noShow * 2));
-    statsUpdate.bookingReliabilityScore = Math.min(100, Math.max(0, reliability));
-    // Trust level
-    if (reliability >= 90) statsUpdate.trustLevel = "trusted";
-    else if (reliability >= 75) statsUpdate.trustLevel = "reliable";
-    else if (reliability >= 50) statsUpdate.trustLevel = "normal";
-    else statsUpdate.trustLevel = "limited";
-
-    if (Object.keys(statsUpdate).length > 1) {
-      await tx.update(specialistBookingStats).set(statsUpdate).where(eq(specialistBookingStats.specialistId, booking.specialistId));
-    }
+    return { conflict: false as const, updated };
+    });
+  } catch (error) {
+    if (!(error instanceof BookingPaymentRaceError)) throw error;
+    return NextResponse.json({
+      error: "BOOKING_PAYMENT_REVIEW_REQUIRED",
+      message: "این عملیات به مسیر مالی جداگانه و بررسی پرداخت نیاز دارد",
+    }, { status: 409 });
   }
-
-  return { conflict: false as const, updated };
-  });
 
   if (txResult.conflict) {
     return NextResponse.json(
@@ -284,4 +247,5 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   return NextResponse.json({ success: true, data: txResult.updated, message: result.message });
+  });
 }

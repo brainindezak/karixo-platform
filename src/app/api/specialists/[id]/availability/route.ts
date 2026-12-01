@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, gte, lte } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   availabilityExceptions,
   availabilityRules,
   bookingSettings,
-  bookings,
   serviceBookingConfigs,
   specialistProfiles,
   users,
@@ -99,16 +98,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const [rules, exceptions, existing] = await Promise.all([
     db.select().from(availabilityRules).where(eq(availabilityRules.specialistId, specialistId)),
     db.select().from(availabilityExceptions).where(eq(availabilityExceptions.specialistId, specialistId)),
-    db.select({
-      bookingDate: bookings.bookingDate,
-      startTime: bookings.startTime,
-      endTime: bookings.endTime,
-      status: bookings.status,
-    }).from(bookings).where(and(
-      eq(bookings.specialistId, specialistId),
-      gte(bookings.bookingDate, from as never),
-      lte(bookings.bookingDate, to as never),
-    )),
+    db.execute(sql`SELECT booking_date,start_time,end_time
+      FROM public.karixo_rls_booked_slot_availability(${specialistId},${from}::date,${to}::date)`),
   ]);
 
   // Active leases keep a concurrently selected slot unavailable.
@@ -142,11 +133,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       customEnd: exception.customEnd,
       reason: exception.reason,
     })),
-    existingBookings: existing.map((booking) => ({
-      bookingDate: booking.bookingDate as string,
-      startTime: booking.startTime,
-      endTime: booking.endTime,
-      status: booking.status,
+    existingBookings: existing.rows.map((booking) => ({
+      bookingDate: String(booking.booking_date),
+      startTime: String(booking.start_time),
+      endTime: String(booking.end_time),
+      status: "confirmed",
     })),
     activeReservations: activeLeases.map((reservation) => ({
       bookingDate: reservation.bookingDate,

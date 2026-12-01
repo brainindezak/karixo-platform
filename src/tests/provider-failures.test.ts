@@ -8,9 +8,6 @@ import { paymentGatewayService } from "@/services/payment/payment-service";
 import { storageService } from "@/services/storage/storage-service";
 import { notificationService } from "@/services/notification/notification-service";
 import { walletService } from "@/services/wallet/wallet-service";
-import { db } from "@/db";
-import { users } from "@/db/schema";
-import { eq } from "drizzle-orm";
 
 interface TestCase {
   name: string;
@@ -85,6 +82,8 @@ const tests: TestCase[] = [
     test: async () => {
       const results = await notificationService.send({
         userId: "usr_client_1",
+        actorUserId: "usr_client_1",
+        operation: "request_lifecycle",
         type: "info",
         title: "تست",
       });
@@ -92,23 +91,9 @@ const tests: TestCase[] = [
     },
   },
   {
-    name: "Wallet negative-balance guard → debit rejected",
-    test: async () => {
-      const tempId = `usr_wallet_test_${Date.now()}`;
-      await db
-        .insert(users)
-        .values({
-          id: tempId,
-          phone: `0911${String(Date.now()).slice(-8)}`,
-          firstName: "تست کیف پول",
-          role: "client",
-        })
-        .onConflictDoNothing();
-
-      const result = await walletService.debit(tempId, 999999999);
-      await db.delete(users).where(eq(users.id, tempId));
-      return result === null;
-    },
+    name: "Wallet service exposes no arbitrary debit/credit operation",
+    test: async () => !("debit" in walletService) && !("credit" in walletService) &&
+      typeof walletService.reserveWithdrawal === "function" && typeof walletService.reverseWithdrawal === "function",
   },
 ];
 

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { offers } from "@/db/schema";
-import { getSpecialistProfileForUser, requireCallerUser } from "../../../_lib/slice";
+import { getSpecialistProfileForUser, withCallerUser } from "../../../_lib/slice";
 import { logActivity } from "../../../_lib/activity";
 
 // ─── CANCEL / WITHDRAW OFFER (SPECIALIST) ───────────────────────────────────
@@ -25,9 +25,8 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  return withCallerUser(req, async (auth) => {
   const { id } = await params;
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
 
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json(
@@ -105,5 +104,6 @@ export async function POST(
       status: updated.status,
       updatedAt: updated.updatedAt.toISOString(),
     },
+  });
   });
 }

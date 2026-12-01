@@ -27,7 +27,16 @@ export async function GET(req: NextRequest) {
 
   const rows = await db
     .select({
-      profile: specialistProfiles,
+      profile: {
+        id: specialistProfiles.id,
+        bio: specialistProfiles.bio,
+        rating: specialistProfiles.rating,
+        completedJobs: specialistProfiles.completedJobs,
+        verificationStatus: specialistProfiles.verificationStatus,
+        isAvailable: specialistProfiles.isAvailable,
+        skills: specialistProfiles.skills,
+        createdAt: specialistProfiles.createdAt,
+      },
       firstName: users.firstName,
       lastName: users.lastName,
       phone: users.phone,

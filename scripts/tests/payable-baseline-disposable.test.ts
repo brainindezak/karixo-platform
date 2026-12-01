@@ -18,6 +18,7 @@ test("payable baseline only classifies scoped ledger/cache differences; it canno
   process.env.DATABASE_SSL = "false";
   const { pool } = await import("../../src/db");
   const { reviewPayableBaseline } = await import("../../src/services/finance/payable-baseline-review");
+  const { runReconciliation } = await import("../../src/services/finance/reconciliation-service");
   t.mock.method(globalThis, "fetch", async () => { throw new Error("unexpected network access"); });
   try {
     const { rows: [identity] } = await pool.query(`SELECT current_database() AS db, current_user AS role,
@@ -64,9 +65,17 @@ test("payable baseline only classifies scoped ledger/cache differences; it canno
       { slot: 5, findings: ["ledger_amount_invalid", "cache_amount_invalid"] },
       { slot: 6, findings: ["cache_missing"] },
     ]);
+    const reconciliation = await runReconciliation();
+    assert.equal(reconciliation.totalChecks, 9);
+    const cacheFindings = reconciliation.discrepancies.filter((item) => item.type === "wallet_cache_mismatch");
+    const findingIds = new Set(cacheFindings.map((item) => item.entityId));
+    for (const id of ["cache_private", "negative_private", "legacy_currency_private", "bad_amount_private", "missing_cache_private", "out_of_scope"]) {
+      assert.ok(findingIds.has(id), `read-only reconciliation detects cache/ledger drift for ${id}`);
+    }
+    assert.equal(findingIds.has("match_private"), false, "matching balance cache is not reported as a discrepancy");
     const serialized = JSON.stringify(result);
     assert.doesNotMatch(serialized, /private|98765|out_of_scope/);
-    assert.deepEqual((await snapshot()).rows, before);
+    assert.deepEqual((await snapshot()).rows, before, "baseline and reconciliation are read-only; neither repairs or rewrites history");
   } finally {
     await pool.end();
   }

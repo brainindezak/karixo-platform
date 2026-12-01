@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { sessions } from "@/db/schema";
 import { requireCallerUser } from "../../../../_lib/slice";
-import { getSessionToken, hashToken } from "../../../../_lib/session-manager";
+import { getSessionToken, hashToken, isCurrentSession } from "../../../../_lib/session-manager";
 import { logActivity } from "../../../../_lib/activity";
 
 // ─── SESSION REVOKE (P10) ───────────────────────────────────────────────────
@@ -23,7 +23,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   const [session] = await db
-    .select()
+    .select({ id: sessions.id, userId: sessions.userId, revokedAt: sessions.revokedAt, ipAddress: sessions.ipAddress })
     .from(sessions)
     .where(and(eq(sessions.id, id), eq(sessions.userId, auth.callerUser.user.id)))
     .limit(1);
@@ -35,7 +35,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   // Never allow self-revoke of the current session without re-auth.
   const currentToken = getSessionToken(req);
   const currentHash = currentToken ? hashToken(currentToken) : null;
-  if (currentHash !== null && session.tokenHash === currentHash) {
+  if (await isCurrentSession(session.id, auth.callerUser.user.id, currentHash)) {
     return NextResponse.json(
       { error: "CANNOT_REVOKE_CURRENT", message: "نشست فعلی را نمی‌توانید از اینجا قطع کنید — از خروج استفاده کنید" },
       { status: 400 }
@@ -49,7 +49,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   await db
     .update(sessions)
     .set({ revokedAt: new Date() })
-    .where(eq(sessions.id, session.id));
+    .where(and(eq(sessions.id, session.id), eq(sessions.userId, auth.callerUser.user.id)));
 
   await logActivity({
     userId: auth.callerUser.user.id,

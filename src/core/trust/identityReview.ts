@@ -6,7 +6,7 @@
 //   2. `specialist_profiles.verification_level`   (read by the trust engine,
 //                                                 weight 15/100)
 //   3. `verification_events`                      (the audit trail)
-//   4. `specialist_profiles.profile_completion_score` (the "verification"
+//   4. `specialist_private_profiles.profile_completion_score` (the "verification"
 //                                                 completion item just changed)
 //   5. `reconcileQualificationsOnIdentityApproval` (LOW-risk service claims
 //                                                 auto-promote once identity is
@@ -25,7 +25,7 @@
 // This module is now the single implementation; both routes call it. Adding a
 // third review surface means calling this function, not re-deriving the rules.
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   specialistProfiles,
@@ -36,6 +36,8 @@ import { deriveIdentityLevel, isIdentityApproved } from "./qualification";
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "./identityStatus";
 import { reconcileQualificationsOnIdentityApproval } from "./qualification-db";
 import { refreshProfileCompletionScore } from "@/core/specialist/profileCompletion-db";
+import { setRlsUserIdentity } from "@/db/rls-identity";
+import { signedProfileTxCall } from "@/services/profile/signed-profile-db";
 
 type Db = NodePgDatabase;
 
@@ -169,16 +171,16 @@ export async function applyIdentityReviewOutcome(
   const approvedDocumentCount = [...statusByType.values()].filter((s) => s === "approved").length;
   const now = new Date();
 
-  await db
-    .update(specialistProfiles)
-    .set({
-      verificationStatus: verificationStatus as never,
-      verificationLevel: verificationLevel as never,
-      verificationLevelUpdatedAt: now,
-      lastVerificationAt: requiredApproved ? now : null,
-      updatedAt: now,
-    })
-    .where(eq(specialistProfiles.id, specialistId));
+  const lastVerificationAt = requiredApproved ? now : null;
+  await db.transaction(async (tx) => {
+    await setRlsUserIdentity(tx, { kind: "user", subject: actor.id });
+    await signedProfileTxCall(
+      tx,
+      (xid, nonce) => `karixo.profile.identity.review.v1|${xid}|${nonce}|${specialistId}|${verificationStatus}|${verificationLevel}|${lastVerificationAt?.getTime() ?? ""}`,
+      (xid, nonce, signature) => sql`SELECT public.karixo_profile_apply_identity_review(
+        ${specialistId},${verificationStatus},${verificationLevel},${lastVerificationAt},${xid}::bigint,${nonce}::uuid,${signature})`,
+    );
+  });
 
   // Audit trail — written by EVERY review path now, including the canonical
   // admin document review, which previously persisted no event at all.
@@ -215,7 +217,7 @@ export async function applyIdentityReviewOutcome(
 
   // The "verification" completion item just changed → recompute and persist the
   // score the booking ladder reads (H-4).
-  const profileCompletionScore = await refreshProfileCompletionScore(db, specialistId);
+  const profileCompletionScore = await refreshProfileCompletionScore(db, specialistId, { kind: "user", subject: actor.id });
 
   return {
     specialistId,

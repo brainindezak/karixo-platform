@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireCallerUser } from "../../../_lib/slice";
+import { withCallerUser } from "../../../_lib/slice";
 import { enforceRateLimit } from "../../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { createSlotReservation, SLOT_RESERVATION_TTL_MS } from "@/core/booking/slotReservation";
@@ -13,8 +13,7 @@ import { createSlotReservation, SLOT_RESERVATION_TTL_MS } from "@/core/booking/s
 // user's lease on the same slot → 409 (the caller should re-render slots).
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   if (auth.callerUser.user.role !== "client") {
     return NextResponse.json(
@@ -70,5 +69,6 @@ export async function POST(req: NextRequest) {
       expiresAt: reservation.expiresAt.toISOString(),
       ttlMs: SLOT_RESERVATION_TTL_MS,
     },
+  });
   });
 }

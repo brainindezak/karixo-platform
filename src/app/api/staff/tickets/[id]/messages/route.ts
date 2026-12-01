@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaffAccess } from "@/app/api/_lib/authorization";
+import { withStaffAccess } from "@/app/api/_lib/authorization";
 import { addTicketMessage } from "@/services/tickets/ticket-service";
 import { isUuid } from "@/core/validation/identifiers";
 
@@ -18,8 +18,7 @@ export const dynamic = "force-dynamic";
 const MAX_BODY_BYTES = 16 * 1024;
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const staff = await requireStaffAccess(req, "support.tickets.manage");
-  if (!staff.ok) return staff.res;
+  return withStaffAccess(req, "support.tickets.manage", async (staff) => {
 
   const { id } = await params;
   if (!isUuid(id)) {
@@ -80,4 +79,5 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       { status: 500 }
     );
   }
+  });
 }

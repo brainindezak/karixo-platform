@@ -44,6 +44,10 @@ const key = "b7".repeat(32);
 const staff = "identity-browser-staff-fixture", staffToken = `${randomUUID()}-${randomUUID()}`;
 const caseId = randomUUID();
 const otpKey = "identity-browser-disposable-hmac-only-not-live";
+// Staff enrollment and step-up go through signed auth functions in this build;
+// the fixture and the Web process it launches must present the same context key.
+const contextSecret = process.env.DATABASE_RLS_CONTEXT_SECRET;
+if (!contextSecret || !/^[a-fA-F0-9]{64}$/.test(contextSecret)) throw new Error("ISOLATED_RLS_CONTEXT_SECRET_REQUIRED");
 try {
   await pool.query(readFileSync("drizzle/pending/0053_identity_pilot.sql", "utf8"));
   await pool.query(readFileSync("drizzle/pending/0054_identity_assurance.sql", "utf8"));
@@ -64,7 +68,8 @@ try {
   assert.equal(await verifyTotpCode(staff,await generate({secret})),true);
   const proc = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(address.port)], {
     stdio: "inherit", env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: "production", CONTEXT: "deploy-preview", NEXT_TELEMETRY_DISABLED: "1",
-      DATABASE_URL: dsn, DATABASE_SSL: "false", WEB_AUTHN_ORIGIN:origin, OTP_HMAC_SECRET:otpKey, IDENTITY_STAGING_REVIEWER_IDS:staff, KARIXO_IDENTITY_PILOT: "isolated-staging", IDENTITY_STAGING_USER_IDS: `${user},${customer}`, IDENTITY_HMAC_KEY: key },
+      DATABASE_URL: dsn, DATABASE_SSL: "false", WEB_AUTHN_ORIGIN:origin, OTP_HMAC_SECRET:otpKey,
+      DATABASE_RLS_CONTEXT_SECRET: contextSecret, IDENTITY_STAGING_REVIEWER_IDS:staff, KARIXO_IDENTITY_PILOT: "isolated-staging", IDENTITY_STAGING_USER_IDS: `${user},${customer}`, IDENTITY_HMAC_KEY: key },
   });
   try {
     let ready = false;
@@ -123,7 +128,9 @@ try {
       await page.getByRole("button",{name:"انصراف"}).click();
       assert.equal(await page.getByRole("heading",{name:"جزئیات پرونده"}).count(),0);
       await page.getByRole("button",{name:"احراز مجدد برای مشاهدهٔ جزئیات"}).click();
-      await page.getByRole("textbox",{name:"کد امنیتی تازه"}).fill(await generate({secret}));
+      // The enrollment check consumed this time step; a single-use code must come
+      // from the following step (the same rule the API enforces).
+      await page.getByRole("textbox",{name:"کد امنیتی تازه"}).fill(await generate({secret,epoch:Math.floor(Date.now()/30_000)*30+30}));
       const failed: string[]=[];
       page.on("requestfailed",r=>{if(new URL(r.url()).pathname.startsWith("/api/")) failed.push(`${new URL(r.url()).pathname}: ${r.failure()?.errorText??"unknown"}`);});
       const verified=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/auth/stepup/totp/verify",{timeout:10_000});

@@ -9,12 +9,11 @@ import { checkServiceEligibility } from "@/core/trust/qualification-db";
 import { requireCapability } from "../_lib/capability";
 import {
   fetchOffersForCaller,
-  requireCallerUser,
+  withCallerUser,
 } from "../_lib/slice";
 
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   const url = new URL(req.url);
   const result = await fetchOffersForCaller(auth.callerUser, {
@@ -31,11 +30,11 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json({ success: true, data: { offers: result.offers } });
+  });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async (auth) => {
 
   // ── Central capability gate (F-1 remediation) ─────────────────────────
   // The gate is the OUTER authorization check and runs BEFORE the request
@@ -186,6 +185,8 @@ export async function POST(req: NextRequest) {
       // Notify the request owner that a new offer arrived.
       await createNotification({
         userId: request.userId,
+        actorUserId: auth.callerUser.user.id,
+        operation: "offer_event",
         type: "offer",
         title: "پیشنهاد جدید دریافت شد",
         body: `متخصص ${auth.callerUser.user.firstName ?? ""} ${auth.callerUser.user.lastName ?? ""} برای درخواست «${request.title}» پیشنهاد ارسال کرد`,
@@ -228,4 +229,5 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  });
 }
