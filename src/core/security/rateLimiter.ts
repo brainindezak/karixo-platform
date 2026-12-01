@@ -206,6 +206,7 @@ export const RATE_LIMITS = {
   requestCreate: { max: 20, windowMs: 3_600_000 },
   offerCreate: { max: 30, windowMs: 3_600_000 },
   reviewCreate: { max: 10, windowMs: 3_600_000 },
+  appealCreate: { max: 5, windowMs: 3_600_000 },
   messageSend: { max: 100, windowMs: 3_600_000 },
   fileUpload: { max: 30, windowMs: 3_600_000 },
   fileAccess: { max: 60, windowMs: 60_000 },

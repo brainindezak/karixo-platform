@@ -1,59 +1,99 @@
 import { NextRequest, NextResponse } from "next/server";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { appeals } from "@/db/schema";
-import { eq, desc } from "drizzle-orm";
-import { requireCallerUser } from "../_lib/slice";
+import { withCallerUser } from "../_lib/slice";
+import { readChatJson } from "../_lib/chat-access";
+import { enforceRateLimit } from "../_lib/rate-limit";
+import { RATE_LIMITS } from "@/core/security/rateLimiter";
 
-// ─── APPEAL SYSTEM — Trust without Appeal is incomplete ───────────────────
+const PRIVATE = { "Cache-Control": "private, no-store" };
+const APPEAL_TARGET_TYPES = new Set(["booking", "bookingId", "verification", "verificationId", "restriction", "accountRestriction"]);
 
+// Appeals may contain account restrictions, identity context, and private evidence.
+// All database work runs with the verified caller identity; RLS remains authoritative.
 export async function GET(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async ({ callerUser }) => {
+    const url = new URL(req.url);
+    const relatedId = url.searchParams.get("relatedId");
+    const isAdmin = callerUser.user.role === "admin" || callerUser.user.role === "super_admin";
+    const conditions = isAdmin
+      ? (relatedId ? [eq(appeals.relatedId, relatedId)] : [])
+      : [eq(appeals.userId, callerUser.user.id)];
 
-  const url = new URL(req.url);
-  const relatedId = url.searchParams.get("relatedId");
+    const rows = await db.select().from(appeals)
+      .where(conditions.length ? and(...conditions) : undefined)
+      .orderBy(desc(appeals.createdAt))
+      .limit(50);
 
-  let conditions: any[] = [eq(appeals.userId, auth.callerUser.user.id)];
-  if (auth.callerUser.user.role === "admin" || auth.callerUser.user.role === "super_admin") {
-    conditions = [];
-    if (relatedId) conditions.push(eq(appeals.relatedId, relatedId));
-  }
-
-  const rows = await db.select().from(appeals)
-    .where(conditions.length ? (conditions[0] as any) : undefined)
-    .orderBy(desc(appeals.createdAt))
-    .limit(50);
-
-  return NextResponse.json({ success: true, data: rows });
+    return NextResponse.json({ success: true, data: rows }, { headers: PRIVATE });
+  });
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async ({ callerUser }) => {
+    const limited = await enforceRateLimit(req, "appeals:create", RATE_LIMITS.appealCreate, callerUser.user.id);
+    if (limited) return limited;
 
-  const body = await req.json().catch(() => ({}));
-  const { relatedId, relatedType, reason, evidence } = body;
+    const body = await readChatJson(req, 16_384);
+    if (!body) return NextResponse.json(
+      { error: "VALIDATION", message: "اطلاعات درخواست تجدیدنظر معتبر نیست" },
+      { status: 400, headers: PRIVATE },
+    );
+    const { relatedId, relatedType, reason } = body;
+    const evidence = body.evidence === undefined ? [] : body.evidence;
+    if (typeof relatedId !== "string" || relatedId.length < 1 || relatedId.length > 255 || relatedId.includes("\0") ||
+      typeof relatedType !== "string" || !APPEAL_TARGET_TYPES.has(relatedType) ||
+      typeof reason !== "string" || reason.trim().length < 10 || reason.trim().length > 5000 ||
+      !Array.isArray(evidence) || evidence.length > 10 || evidence.some((item) =>
+        typeof item !== "string" || item.trim().length < 1 || item.trim().length > 1000 || item.includes("\0"))) {
+      return NextResponse.json(
+        { error: "VALIDATION", message: "شناسه، نوع، دلیل یا مستندات درخواست تجدیدنظر معتبر نیست" },
+        { status: 400, headers: PRIVATE },
+      );
+    }
 
-  if (!relatedId || !relatedType || !reason) {
-    return NextResponse.json({ error: "VALIDATION", message: "relatedId, relatedType, reason الزامی است" }, { status: 400 });
-  }
+    const target = await db.execute(sql`
+      SELECT public.karixo_rls_appeal_target_visible(${relatedType},${relatedId},${callerUser.user.id}) AS visible
+    `);
+    const targetVisible = (target as unknown as { rows: Array<{ visible: boolean }> }).rows[0]?.visible === true;
+    if (!targetVisible) return NextResponse.json(
+      { error: "NOT_FOUND", message: "مورد قابل تجدیدنظر برای حساب شما یافت نشد" },
+      { status: 404, headers: PRIVATE },
+    );
 
-  // Check existing pending appeal for same relatedId
-  const [existing] = await db.select().from(appeals)
-    .where(eq(appeals.relatedId, relatedId))
-    .limit(1);
-  if (existing && existing.status === "PENDING") {
-    return NextResponse.json({ error: "DUPLICATE", message: "برای این مورد قبلاً درخواست تجدیدنظر ثبت شده است" }, { status: 400 });
-  }
+    const [existing] = await db.select({ id: appeals.id }).from(appeals)
+      .where(and(
+        eq(appeals.userId, callerUser.user.id),
+        eq(appeals.relatedId, relatedId),
+        eq(appeals.relatedType, relatedType),
+        inArray(appeals.status, ["PENDING", "UNDER_REVIEW"]),
+      ))
+      .limit(1);
+    if (existing) return NextResponse.json(
+      { error: "DUPLICATE", message: "برای این مورد درخواست تجدیدنظرِ باز وجود دارد" },
+      { status: 409, headers: PRIVATE },
+    );
 
-  const [inserted] = await db.insert(appeals).values({
-    userId: auth.callerUser.user.id,
-    relatedId,
-    relatedType,
-    reason,
-    evidence: Array.isArray(evidence) ? evidence : [],
-    status: "PENDING" as any,
-  } as any).returning();
-
-  return NextResponse.json({ success: true, data: inserted, message: "درخواست تجدیدنظر ثبت شد — وضعیت فعلی محدودیت حذف نمی‌شود تا بررسی شود" }, { status: 201 });
+    try {
+      const [inserted] = await db.insert(appeals).values({
+        userId: callerUser.user.id,
+        relatedId,
+        relatedType,
+        reason: reason.trim(),
+        evidence: evidence.map((item: string) => item.trim()),
+        status: "PENDING",
+      }).returning();
+      return NextResponse.json(
+        { success: true, data: inserted, message: "درخواست تجدیدنظر ثبت شد — وضعیت فعلی محدودیت حذف نمی‌شود تا بررسی شود" },
+        { status: 201, headers: PRIVATE },
+      );
+    } catch (error) {
+      if ((error as { code?: string })?.code === "23505") return NextResponse.json(
+        { error: "DUPLICATE", message: "برای این مورد درخواست تجدیدنظرِ باز وجود دارد" },
+        { status: 409, headers: PRIVATE },
+      );
+      throw error;
+    }
+  });
 }

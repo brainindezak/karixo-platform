@@ -596,6 +596,13 @@
       "when": 1796061813433,
       "tag": "0094_support_ticket_authorization_boundary",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1796061813434,
+      "tag": "0095_user_appeals_rls_boundary",
+      "breakpoints": true
     }
   ]
 }

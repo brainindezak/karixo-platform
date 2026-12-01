@@ -1425,6 +1425,56 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       'other customer cannot read a support case');
     const supportTicketRows=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`SELECT id FROM public.tickets ORDER BY id`));
     assert.equal(supportTicketRows.rowCount,3,'authorized support staff see their queue');
+    const usersAclAudit=await admin.query(`SELECT c.relrowsecurity AS rls,
+      has_table_privilege('karixo_runtime','public.users','SELECT') AS can_select,
+      has_table_privilege('karixo_runtime','public.users','INSERT') AS can_insert,
+      has_table_privilege('karixo_runtime','public.users','UPDATE') AS can_update,
+      has_table_privilege('karixo_runtime','public.users','DELETE') AS can_delete
+      FROM pg_class c WHERE c.oid='public.users'::regclass`);
+    assert.deepEqual(usersAclAudit.rows[0],{rls:false,can_select:true,can_insert:true,can_update:true,can_delete:true},
+      'audit finding: baseline users grant remains table-wide without RLS and needs a separately staged compatibility review');
+    assert.equal((await runtime.query('SELECT id FROM public.users LIMIT 1')).rowCount,1,
+      'audit finding: unscoped runtime SQL can enumerate account IDs before an application identity is bound');
+    console.warn('[database-authorization-audit] users remains a table-wide runtime DML grant with no RLS; follow-up priority: high');
+    const appealAcl=await admin.query(`SELECT c.relrowsecurity AS rls,
+      has_table_privilege('karixo_runtime','public.appeals','SELECT') AS table_select,
+      has_table_privilege('karixo_runtime','public.appeals','INSERT') AS table_insert,
+      has_table_privilege('karixo_runtime','public.appeals','UPDATE') AS table_update,
+      has_table_privilege('karixo_runtime','public.appeals','DELETE') AS table_delete,
+      has_column_privilege('karixo_runtime','public.appeals','status','INSERT') AS status_insert,
+      has_column_privilege('karixo_runtime','public.appeals','reviewed_by','INSERT') AS reviewer_insert
+      FROM pg_class c WHERE c.oid='public.appeals'::regclass`);
+    assert.deepEqual(appealAcl.rows[0],{rls:true,table_select:true,table_insert:false,table_update:false,table_delete:false,
+      status_insert:true,reviewer_insert:true},'appeal relation is RLS-enabled with owner-scoped reads, column-scoped insert only, and a trigger-enforced null reviewer state');
+    const appeal=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},async tx=>{
+      const inserted=await tx.execute(sql`INSERT INTO public.appeals(user_id,related_id,related_type,reason,evidence,status)
+        VALUES ('rls-chat-a','rls-chat-a','restriction','I want this account restriction reviewed.','["supporting detail"]'::jsonb,'PENDING') RETURNING id`);
+      return inserted.rows[0].id;
+    });
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.appeals WHERE id=${appeal}`))).rowCount,1,
+      'appeal owner can read their own submission');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`SELECT id FROM public.appeals WHERE id=${appeal}`))).rowCount,0,
+      'another customer cannot read private appeal details');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`SELECT id FROM public.appeals WHERE id=${appeal}`))).rowCount,0,
+      'support staff with user-view permission cannot read private appeals');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-admin'},tx=>tx.execute(sql`SELECT id FROM public.appeals WHERE id=${appeal}`))).rowCount,1,
+      'admin can review appeals');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.appeals(user_id,related_id,related_type,reason,evidence,status)
+      VALUES ('rls-chat-b','rls-chat-b','restriction','Forged owner appeal body.','[]'::jsonb,'PENDING')`)),
+      error=>['42501','23514'].includes(error.cause?.code??error.code),'customer cannot create an appeal for another account');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.appeals(user_id,related_id,related_type,reason,evidence,status)
+      VALUES ('rls-chat-a','rls-chat-b','restriction','Foreign account restriction.','[]'::jsonb,'PENDING')`)),
+      error=>(error.cause?.code??error.code)==='42501','customer cannot appeal a restriction on another account');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`UPDATE public.appeals SET status='APPROVED' WHERE id=${appeal}`)),
+      error=>/permission denied|row-level security/i.test(error.cause?.message??error.message),'applicant cannot decide or rewrite an appeal');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`DELETE FROM public.appeals WHERE id=${appeal}`)),
+      error=>/permission denied|row-level security/i.test(error.cause?.message??error.message),'applicant cannot delete appeal evidence/history');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.appeals(user_id,related_id,related_type,reason,evidence,status)
+      VALUES ('rls-chat-a','rls-chat-a','restriction','Concurrent duplicate appeal.','[]'::jsonb,'PENDING')`)),
+      error=>(error.cause?.code??error.code)==='23505','duplicate open appeal is rejected by the database even when bypassing the API');
     const selectedAgent=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
       SELECT public.karixo_rls_ticket_least_loaded_agent('00000000-0000-4000-8000-000000000203') AS agent_id`));
     assert.ok(selectedAgent.rows[0].agent_id,'ticket owner can request only a best-agent projection for their own unassigned ticket');
@@ -1566,17 +1616,44 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const apiToken = crypto.randomBytes(32).toString('hex');
     const apiTokenB = crypto.randomBytes(32).toString('hex');
     const apiTokenSupport = crypto.randomBytes(32).toString('hex');
+    const apiTokenAdmin = crypto.randomBytes(32).toString('hex');
     await admin.query(`INSERT INTO public.sessions(id,user_id,token_hash,expires_at) VALUES
       ('rls-chat-api-session','rls-chat-a',$1,clock_timestamp()+interval '1 hour'),
       ('rls-chat-api-session-b','rls-chat-b',$2,clock_timestamp()+interval '1 hour'),
-      ('rls-chat-api-session-support','rls-chat-support',$3,clock_timestamp()+interval '1 hour')`,
+      ('rls-chat-api-session-support','rls-chat-support',$3,clock_timestamp()+interval '1 hour'),
+      ('rls-chat-api-session-admin','rls-chat-admin',$4,clock_timestamp()+interval '1 hour')`,
     [crypto.createHash('sha256').update(apiToken).digest('hex'), crypto.createHash('sha256').update(apiTokenB).digest('hex'),
-      crypto.createHash('sha256').update(apiTokenSupport).digest('hex')]);
+      crypto.createHash('sha256').update(apiTokenSupport).digest('hex'), crypto.createHash('sha256').update(apiTokenAdmin).digest('hex')]);
     process.env.DATABASE_URL = runtimeUrl;
     process.env.DATABASE_SSL = 'disable';
     process.env.NODE_ENV = 'test';
     process.env.NEXT_PUBLIC_SITE_URL = 'http://localhost:3000';
     process.env.CHAT_PARTICIPANT_STATE = 'true';
+    const { NextRequest } = await import('next/server');
+    const { GET: listAppeals, POST: createAppeal } = await import('../../src/app/api/appeals/route.ts');
+    const appealResponse=await createAppeal(new NextRequest('http://localhost/api/appeals',{
+      method:'POST',headers:{cookie:`karixo_session=${apiToken}`,'content-type':'application/json'},
+      body:JSON.stringify({relatedId:'rls-chat-a',relatedType:'accountRestriction',reason:'Please review the restriction on my account.',evidence:['appeal evidence']}),
+    }));
+    assert.equal(appealResponse.status,201,'actual appeals API inserts an owner-bound appeal under RLS');
+    const appealApiId=(await appealResponse.json()).data.id;
+    const duplicateAppealResponse=await createAppeal(new NextRequest('http://localhost/api/appeals',{
+      method:'POST',headers:{cookie:`karixo_session=${apiToken}`,'content-type':'application/json'},
+      body:JSON.stringify({relatedId:'rls-chat-a',relatedType:'accountRestriction',reason:'Please review this restriction again.',evidence:[]}),
+    }));
+    assert.equal(duplicateAppealResponse.status,409,'actual API returns a conflict for duplicate open appeals');
+    const ownerAppeals=await listAppeals(new NextRequest('http://localhost/api/appeals',{
+      headers:{cookie:`karixo_session=${apiToken}`},
+    }));
+    assert.ok((await ownerAppeals.json()).data.some(row=>row.id===appealApiId),'actual appeals API lists the verified owner’s appeal');
+    const otherAppeals=await listAppeals(new NextRequest('http://localhost/api/appeals',{
+      headers:{cookie:`karixo_session=${apiTokenB}`},
+    }));
+    assert.equal((await otherAppeals.json()).data.length,0,'actual appeals API cannot disclose another owner’s appeal');
+    const adminAppeals=await listAppeals(new NextRequest('http://localhost/api/appeals',{
+      headers:{cookie:`karixo_session=${apiTokenAdmin}`},
+    }));
+    assert.ok((await adminAppeals.json()).data.some(row=>row.id===appealApiId),'actual admin appeals API can review the queue');
     const { executeAgentTool } = await import('../../src/core/agent/realAiAgent.ts');
     const aiTicket = await runWithRlsUserIdentity({ kind:'user', subject:'rls-chat-a' }, () => executeAgentTool(
       'create_support_ticket',
@@ -1588,7 +1665,6 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       SELECT t.id,e.type FROM public.tickets t JOIN public.ticket_events e ON e.ticket_id=t.id
       WHERE t.id=${aiTicket.ticketId} AND e.type='created'`));
     assert.equal(aiTicketRows.rowCount,1,'AI-created ticket commits its creation event');
-    const { NextRequest } = await import('next/server');
     const { POST: createSupportTicket } = await import('../../src/app/api/tickets/route.ts');
     const ticketResponse=await createSupportTicket(new NextRequest('http://localhost/api/tickets',{
       method:'POST',headers:{cookie:`karixo_session=${apiToken}`,'content-type':'application/json'},
@@ -1877,6 +1953,7 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     await assert.rejects(runWithRlsUserIdentity({ kind: 'user', subject: 'rls-chat-support' }, async () =>
       pool.query(`INSERT INTO public.messages(conversation_id,sender_id,content) VALUES ('rls-chat-conv-a','rls-chat-support','staff write denied')`)));
     await admin.query("DELETE FROM public.conversations WHERE customer_id LIKE 'rls-chat-%'");
+    await admin.query("DELETE FROM public.appeals WHERE user_id LIKE 'rls-chat-%'");
     await admin.query("DELETE FROM public.tickets WHERE user_id LIKE 'rls-chat-%'");
     await admin.query("DELETE FROM public.bookings WHERE id LIKE 'rls-wf-booking-%'");
     await admin.query("DELETE FROM public.offers WHERE id LIKE 'rls-wf-offer-%'");
