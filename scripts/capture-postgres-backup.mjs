@@ -5,7 +5,7 @@ import { chmod, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
-import { managedPgConfig } from './managed-postgres.mjs';
+import { managedPgConfig, safePgCode } from './managed-postgres.mjs';
 import { managedTargetQuery, matchesManagedEndpoint, parseManagedTargetId } from './managed-target.mjs';
 
 function run(command, args, env, timeout, verifyList = false) {
@@ -75,8 +75,10 @@ try {
     KARIXO_BACKUP_RCLONE_CONFIG: e.KARIXO_BACKUP_RCLONE_CONFIG, KARIXO_BACKUP_DESTINATION: e.KARIXO_BACKUP_DESTINATION,
     KARIXO_BACKUP_AGE_RECIPIENT: e.KARIXO_BACKUP_AGE_RECIPIENT,
   }, 25 * 60_000);
-} catch {
-  console.error(JSON.stringify({ component: 'backup', state: 'failed', phase }));
+} catch (error) {
+  // The phase says where it stopped and the code says why; neither can carry a
+  // secret, and the message text stays out of operator-visible output.
+  console.error(JSON.stringify({ component: 'backup', state: 'failed', phase, code: safePgCode(error) }));
   process.exitCode = 1;
 } finally {
   await client?.end().catch(() => undefined);
