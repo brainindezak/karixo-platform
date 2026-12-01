@@ -39,9 +39,10 @@ clean "$bin/pg_ctl" -D "$work/db" -l "$work/postgres.log" -w -t 20 \
 phase=postgres_migrations
 # Migration 0062 refuses to run without the least-privilege runtime login that
 # a deployment provisions out of band. This private cluster owns that role.
-clean PGHOST="$work/sock" node --input-type=module <<'JS'
+clean PGHOST="$work/sock" PGPORT="$pgport" node --input-type=module <<'JS'
 import pg from 'pg';
-const db = new pg.Client({ user: 'fixture_owner', database: 'postgres' });
+// This cluster listens on a random port, so the socket name is not the default.
+const db = new pg.Client({ user: 'fixture_owner', database: 'postgres', port: Number(process.env.PGPORT) });
 await db.connect();
 try {
   await db.query("CREATE ROLE karixo_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT");
