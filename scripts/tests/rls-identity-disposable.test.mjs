@@ -1895,10 +1895,17 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const scheduleHidden = `rls-calendar-hidden-${crypto.randomUUID()}`;
     const scheduleClient = `rls-calendar-client-${crypto.randomUUID()}`;
     const scheduleOtherClient = `rls-calendar-client-${crypto.randomUUID()}`;
+    const raceClientCreate = `rls-booking-race-client-${crypto.randomUUID()}`;
+    const raceClientDelete = `rls-booking-race-client-${crypto.randomUUID()}`;
+    const raceClientSettlement = `rls-booking-race-client-${crypto.randomUUID()}`;
     const scheduleOwnerProfile = `rls-calendar-profile-${crypto.randomUUID()}`;
     const scheduleHiddenProfile = `rls-calendar-profile-${crypto.randomUUID()}`;
     const scheduleClientProfile = `rls-calendar-client-profile-${crypto.randomUUID()}`;
     const scheduleOtherClientProfile = `rls-calendar-client-profile-${crypto.randomUUID()}`;
+    const raceClientCreateProfile = `rls-booking-race-profile-${crypto.randomUUID()}`;
+    const raceClientDeleteProfile = `rls-booking-race-profile-${crypto.randomUUID()}`;
+    const raceClientSettlementProfile = `rls-booking-race-profile-${crypto.randomUUID()}`;
+    const raceSettlementBooking = `bk_rls_${crypto.randomUUID()}`;
     const scheduleCategory = `rls-calendar-category-${crypto.randomUUID()}`;
     const scheduleService = `rls-calendar-service-${crypto.randomUUID()}`;
     const scheduleBooking = `bk_rls_${crypto.randomUUID()}`;
@@ -1909,13 +1916,17 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const slotLeaseExpired = crypto.randomUUID();
     await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
       ($1,'09990000971','specialist',true),($2,'09990000972','specialist',true),
-      ($3,'09990000973','client',true),($4,'09990000974','client',true)`,
-      [scheduleOwner,scheduleHidden,scheduleClient,scheduleOtherClient]);
+      ($3,'09990000973','client',true),($4,'09990000974','client',true),
+      ($5,'09990000975','client',true),($6,'09990000976','client',true),($7,'09990000977','client',true)`,
+      [scheduleOwner,scheduleHidden,scheduleClient,scheduleOtherClient,raceClientCreate,raceClientDelete,raceClientSettlement]);
     await admin.query(`INSERT INTO public.specialist_profiles(id,user_id,verification_status,is_available) VALUES
       ($1,$2,'approved',true),($3,$4,'approved',false)`,
       [scheduleOwnerProfile,scheduleOwner,scheduleHiddenProfile,scheduleHidden]);
-    await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES ($1,$2),($3,$4)`,
-      [scheduleClientProfile,scheduleClient,scheduleOtherClientProfile,scheduleOtherClient]);
+    await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES
+      ($1,$2),($3,$4),($5,$6),($7,$8),($9,$10)`,
+      [scheduleClientProfile,scheduleClient,scheduleOtherClientProfile,scheduleOtherClient,
+        raceClientCreateProfile,raceClientCreate,raceClientDeleteProfile,raceClientDelete,
+        raceClientSettlementProfile,raceClientSettlement]);
     await admin.query(`INSERT INTO public.categories(id,name,slug) VALUES ($1,'RLS calendar fixture',$2)`,
       [scheduleCategory, scheduleCategory]);
     await admin.query(`INSERT INTO public.services(id,category_id,name,slug,min_price) VALUES ($1,$2,'RLS calendar service',$3,100)`,
@@ -1933,8 +1944,148 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
         ($6,$7,$8,$9,$5,current_date+11,'10:00','11:00','confirmed',100)`,
       [scheduleBooking,scheduleOwnerProfile,scheduleClientProfile,scheduleClient,scheduleService,
         scheduleOtherBooking,scheduleHiddenProfile,scheduleOtherClientProfile,scheduleOtherClient]);
+    await admin.query(`INSERT INTO public.bookings(id,specialist_id,client_id,user_id,service_id,booking_date,start_time,end_time,status,price)
+      VALUES ($1,$2,$3,$4,$5,current_date+17,'15:00','16:00','customer_confirmed',100)`,
+      [raceSettlementBooking,scheduleOwnerProfile,raceClientSettlementProfile,raceClientSettlement,scheduleService]);
+    const sensitiveBookingAcl=(await admin.query(`SELECT
+      has_column_privilege('karixo_runtime','public.bookings','risk_level','SELECT') AS runtime_risk_level,
+      has_column_privilege('karixo_runtime','public.bookings','risk_score','SELECT') AS runtime_risk_score,
+      has_column_privilege('karixo_runtime','public.bookings','risk_reasons','SELECT') AS runtime_risk_reasons,
+      has_column_privilege('karixo_backend_api','public.bookings','risk_reasons','SELECT') AS backend_risk_reasons,
+      has_column_privilege('karixo_backend_api','public.bookings','payment_id','SELECT') AS backend_payment_ref,
+      has_column_privilege('karixo_backend_api','public.bookings','request_id','SELECT') AS backend_request_ref,
+      has_column_privilege('karixo_backend_api','public.booking_events','metadata','SELECT') AS backend_event_metadata,
+      has_column_privilege('karixo_runtime','public.bookings','payment_id','SELECT') AS runtime_payment_ref,
+      has_column_privilege('karixo_runtime','public.bookings','request_id','SELECT') AS runtime_request_ref,
+      has_column_privilege('karixo_runtime','public.bookings','commission_amount','SELECT') AS runtime_financial,
+      has_column_privilege('karixo_runtime','public.bookings','is_paid','SELECT') AS runtime_paid_flag,
+      has_column_privilege('karixo_runtime','public.bookings','check_in_location','SELECT') AS runtime_location,
+      has_column_privilege('karixo_runtime','public.bookings','qr_code','SELECT') AS runtime_qr,
+      has_column_privilege('karixo_runtime','public.booking_events','metadata','SELECT') AS runtime_event_metadata,
+      has_column_privilege('karixo_worker','public.bookings','id','SELECT') AS worker_id,
+      has_column_privilege('karixo_worker','public.bookings','status','SELECT') AS worker_status,
+      has_column_privilege('karixo_worker','public.bookings','risk_reasons','SELECT') AS worker_risk`)).rows[0];
+    assert.deepEqual(sensitiveBookingAcl,{runtime_risk_level:false,runtime_risk_score:false,runtime_risk_reasons:false,
+      backend_risk_reasons:false,backend_payment_ref:false,backend_request_ref:false,backend_event_metadata:false,
+      runtime_payment_ref:false,runtime_request_ref:false,runtime_financial:false,runtime_paid_flag:false,
+      runtime_location:false,runtime_qr:false,runtime_event_metadata:false,worker_id:true,worker_status:true,worker_risk:false},
+      'runtime and worker column grants exclude risk/payload data while the worker retains only its documented lookup fields');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:scheduleClient},tx=>tx.execute(sql`
+      SELECT risk_score FROM public.bookings WHERE id=${scheduleBooking}`)),
+      error=>(error.cause?.code??error.code)==='42501','signed participants cannot query internal booking risk columns directly');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:scheduleClient},tx=>tx.execute(sql`
+      SELECT metadata FROM public.booking_events WHERE booking_id=${scheduleBooking}`)),
+      error=>(error.cause?.code??error.code)==='42501','signed participants cannot query event payloads containing historical risk/IP/check-in data');
     assert.equal((await runtime.query(`SELECT id FROM public.bookings WHERE id=$1`,[scheduleBooking])).rowCount,0,
       'runtime without a signed user identity sees no booking rows');
+
+    const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
+    const pause=()=>new Promise(resolve=>setTimeout(resolve,100));
+    const withRuntimeIdentity=async(client,subject,work)=>{
+      await client.query('BEGIN');
+      try {
+        const xid=(await client.query('SELECT txid_current()::text AS xid')).rows[0].xid;
+        const nonce=crypto.randomUUID(),issued=Math.floor(Date.now()/1000),sig=signature(subject,issued,nonce,xid);
+        await client.query('SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)',
+          [subject,issued,nonce,xid,sig]);
+        const result=await work(client);
+        await client.query('COMMIT');
+        return result;
+      } catch(error) { await client.query('ROLLBACK').catch(()=>{}); throw error; }
+    };
+    const createValidBookingRaw=async(client,userId,clientId,bookingId,dateOffset)=>{
+      await client.query(`INSERT INTO public.bookings(id,specialist_id,client_id,user_id,service_id,booking_date,start_time,end_time,
+        status,booking_type,booking_mode,service_category,price,deposit_amount,remaining_amount,is_deposit_required,
+        risk_level,risk_score,risk_reasons)
+        VALUES ($1,$2,$3,$4,$5,current_date+$6::integer,'15:00','16:00','confirmed','direct','direct_booking','appointment',
+          100,0,100,false,'LOW',10,'[]'::jsonb)`,
+        [bookingId,scheduleOwnerProfile,clientId,userId,scheduleService,dateOffset]);
+      const event=(await client.query(`INSERT INTO public.booking_events(booking_id,actor_id,actor_role,from_status,to_status,action)
+        VALUES ($1,$2,'client',NULL,'confirmed','request') RETURNING id`,[bookingId,userId])).rows[0];
+      await client.query('SELECT public.karixo_rls_apply_booking_stats_event($1::uuid)',[event.id]);
+      await client.query(`INSERT INTO public.booking_risk_assessments(booking_id,specialist_id,client_id,
+        customer_risk_score,specialist_risk_score,overall_risk_level,customer_reasons,specialist_reasons,action_taken)
+        VALUES ($1,$2,$3,10,5,'LOW','[]'::jsonb,'[]'::jsonb,'allow')`,
+        [bookingId,scheduleOwnerProfile,clientId]);
+    };
+    const activeBookingFor=async(client,userId)=>(await client.query(`SELECT id FROM public.bookings WHERE user_id=$1
+      AND status IN ('pending','confirmed','payment_pending','paid','in_progress','waiting_confirmation','customer_confirmed','waiting_settlement','disputed') LIMIT 1`,[userId])).rowCount>0;
+
+    // Deletion obtains the owner row first: a concurrent booking INSERT must
+    // wait on its FOR KEY SHARE check, then fail after the account is inactive.
+    const deleteLock=deferred(),releaseDelete=deferred(),insertAttempt=deferred();
+    const deleteFirst=withRuntimeIdentity(runtime,raceClientDelete,async client=>{
+      await client.query('SELECT id FROM public.users WHERE id=$1 FOR UPDATE',[raceClientDelete]);
+      deleteLock.resolve(); await releaseDelete.promise;
+      if(await activeBookingFor(client,raceClientDelete)) return {deleted:false,active:true};
+      await client.query('UPDATE public.users SET is_active=false,deleted_at=clock_timestamp() WHERE id=$1',[raceClientDelete]);
+      return {deleted:true,active:false};
+    });
+    await deleteLock.promise;
+    let insertFirstFinished=false,insertFirstResult;
+    const insertAfterDelete=withRuntimeIdentity(otherRuntime,raceClientDelete,async client=>{
+      insertAttempt.resolve(); await createValidBookingRaw(client,raceClientDelete,raceClientDeleteProfile,`bk_rls_${crypto.randomUUID()}`,18);
+    }).then(()=>({ok:true}),error=>({ok:false,code:error.code,message:error.message})).then(result=>{insertFirstFinished=true;insertFirstResult=result;return result;});
+    await insertAttempt.promise; await pause();
+    assert.equal(insertFirstFinished,false,`booking insert waits behind account deletion row lock: ${JSON.stringify(insertFirstResult)}`);
+    releaseDelete.resolve();
+    const deleteFirstResult=await deleteFirst; const rejectedConcurrentInsert=await insertAfterDelete;
+    assert.deepEqual(deleteFirstResult,{deleted:true,active:false});
+    assert.equal(rejectedConcurrentInsert.ok,false,'account deletion wins and concurrent booking cannot commit');
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM public.bookings WHERE user_id=$1`,[raceClientDelete])).rows[0].n,0,
+      'no orphan/residual booking exists after deletion wins the race');
+
+    // Booking INSERT obtains FOR KEY SHARE first. Deletion must wait, then see
+    // the newly committed active booking and preserve the account and booking.
+    const createLock=deferred(),releaseCreate=deferred(),deleteAttempt=deferred();
+    const createFirst=withRuntimeIdentity(runtime,raceClientCreate,async client=>{
+      await createValidBookingRaw(client,raceClientCreate,raceClientCreateProfile,`bk_rls_${crypto.randomUUID()}`,19);
+      createLock.resolve(); await releaseCreate.promise;
+    });
+    await createLock.promise;
+    let deleteAfterCreateFinished=false;
+    const deleteAfterCreate=withRuntimeIdentity(otherRuntime,raceClientCreate,async client=>{
+      deleteAttempt.resolve();
+      await client.query('SELECT id FROM public.users WHERE id=$1 FOR UPDATE',[raceClientCreate]);
+      if(await activeBookingFor(client,raceClientCreate)) return {deleted:false,active:true};
+      await client.query('UPDATE public.users SET is_active=false,deleted_at=clock_timestamp() WHERE id=$1',[raceClientCreate]);
+      return {deleted:true,active:false};
+    }).then(result=>{deleteAfterCreateFinished=true;return result;});
+    await deleteAttempt.promise; await pause();
+    assert.equal(deleteAfterCreateFinished,false,'account deletion waits behind in-flight booking transaction');
+    releaseCreate.resolve(); await createFirst;
+    assert.deepEqual(await deleteAfterCreate,{deleted:false,active:true},
+      'deletion rechecks and refuses after a concurrently committed active booking');
+    assert.equal((await admin.query(`SELECT is_active,deleted_at FROM public.users WHERE id=$1`,[raceClientCreate])).rows[0].is_active,true);
+    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM public.bookings WHERE user_id=$1`,[raceClientCreate])).rows[0].n,1);
+
+    // The same owner-row lock on UPDATE protects a transition into the
+    // settlement lifecycle from racing an account deletion.
+    const settlementLock=deferred(),releaseSettlement=deferred(),deleteSettlementAttempt=deferred();
+    const requestSettlement=withRuntimeIdentity(runtime,scheduleOwner,async client=>{
+      await client.query(`UPDATE public.bookings SET status='waiting_settlement',updated_at=clock_timestamp()
+        WHERE id=$1 AND status='customer_confirmed'`,[raceSettlementBooking]);
+      const event=(await client.query(`INSERT INTO public.booking_events(booking_id,actor_id,actor_role,from_status,to_status,action)
+        VALUES ($1,$2,'specialist','customer_confirmed','waiting_settlement','request_settlement') RETURNING id`,
+        [raceSettlementBooking,scheduleOwner])).rows[0];
+      await client.query('SELECT public.karixo_rls_apply_booking_stats_event($1::uuid)',[event.id]);
+      settlementLock.resolve(); await releaseSettlement.promise;
+    });
+    await settlementLock.promise;
+    let deleteSettlementFinished=false;
+    const deleteDuringSettlement=withRuntimeIdentity(otherRuntime,raceClientSettlement,async client=>{
+      deleteSettlementAttempt.resolve();
+      await client.query('SELECT id FROM public.users WHERE id=$1 FOR UPDATE',[raceClientSettlement]);
+      if(await activeBookingFor(client,raceClientSettlement)) return {deleted:false,active:true};
+      await client.query('UPDATE public.users SET is_active=false,deleted_at=clock_timestamp() WHERE id=$1',[raceClientSettlement]);
+      return {deleted:true,active:false};
+    }).then(result=>{deleteSettlementFinished=true;return result;});
+    await deleteSettlementAttempt.promise; await pause();
+    assert.equal(deleteSettlementFinished,false,'account deletion waits on a booking entering settlement');
+    releaseSettlement.resolve(); await requestSettlement;
+    assert.deepEqual(await deleteDuringSettlement,{deleted:false,active:true});
+    assert.equal((await admin.query(`SELECT status FROM public.bookings WHERE id=$1`,[raceSettlementBooking])).rows[0].status,'waiting_settlement');
+    assert.equal((await admin.query(`SELECT is_active FROM public.users WHERE id=$1`,[raceClientSettlement])).rows[0].is_active,true);
     const occupiedDate=(await admin.query(`SELECT (current_date+10)::text AS date`)).rows[0].date;
     const publicOccupied=await runtime.query(`SELECT booking_date,start_time,end_time
       FROM public.karixo_rls_booked_slot_availability($1,$2::date,$2::date)`,[scheduleOwnerProfile,occupiedDate]);
@@ -2072,7 +2223,7 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       return {applied,replayed,stats,forgedRiskRejected,forgedEventRejected,forgedStatsRejected,directStatsUpdateRejected,riskReadDenied,
         hiddenStats:hiddenStats.rowCount,checkInApplied};
     }));
-    assert.deepEqual(bookingActorResult,{applied:true,replayed:false,stats:{total_bookings:2,active_bookings_count:2},
+    assert.deepEqual(bookingActorResult,{applied:true,replayed:false,stats:{total_bookings:3,active_bookings_count:3},
       forgedRiskRejected:true,forgedEventRejected:true,forgedStatsRejected:true,directStatsUpdateRejected:true,riskReadDenied:true,hiddenStats:0,checkInApplied:true},
       'booking risk inserts are linked to the signed booking owner, audit events are transition-bound, and only the event consumer mutates stats');
 
@@ -2084,7 +2235,7 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       return (await tx.execute(sql`SELECT total_bookings,completed_bookings,no_show_count,active_bookings_count
         FROM public.specialist_booking_stats WHERE specialist_id=${scheduleOwnerProfile}`)).rows[0];
     }));
-    assert.deepEqual(noShowResult,{total_bookings:2,completed_bookings:0,no_show_count:1,active_bookings_count:1},
+    assert.deepEqual(noShowResult,{total_bookings:3,completed_bookings:0,no_show_count:1,active_bookings_count:2},
       'valid specialist no-show transition updates derived counters atomically');
     const customerStatsAfterNoShow=await withRlsUserTransaction(database,{kind:'user',subject:scheduleClient},tx=>tx.execute(sql`
       SELECT total_bookings,active_bookings_count,no_show_count FROM public.customer_booking_stats WHERE user_id=${scheduleClient}`));

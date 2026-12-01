@@ -582,6 +582,13 @@
       "when": 1796061813431,
       "tag": "0092_customer_booking_stats_trust_boundary",
       "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1796061813432,
+      "tag": "0093_booking_column_and_deletion_race_boundary",
+      "breakpoints": true
     }
   ]
 }

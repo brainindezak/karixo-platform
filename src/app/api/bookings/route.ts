@@ -68,7 +68,11 @@ export async function GET(req: NextRequest) {
 
   if (status) conditions.push(eq(bookings.status, status as any));
 
-  const rows = await db.select().from(bookings)
+  const rows = await db.select({
+    id:bookings.id,specialistId:bookings.specialistId,clientId:bookings.clientId,serviceId:bookings.serviceId,
+    bookingDate:bookings.bookingDate,startTime:bookings.startTime,endTime:bookings.endTime,status:bookings.status,
+    price:bookings.price,clientNotes:bookings.clientNotes,createdAt:bookings.createdAt,
+  }).from(bookings)
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(desc(bookings.createdAt))
     .limit(50);
@@ -325,8 +329,7 @@ export async function POST(req: NextRequest) {
   if (riskAssessment.overallRiskLevel === "HIGH") {
     return NextResponse.json({
       error: "HIGH_RISK",
-      message: riskAssessment.messageFa,
-      risk: riskAssessment,
+      message: "این درخواست برای بررسی بیشتر ثبت نشد. لطفاً با پشتیبانی تماس بگیرید.",
     }, { status: 403 });
   }
 
@@ -433,7 +436,14 @@ export async function POST(req: NextRequest) {
       riskScore: riskAssessment.overallRiskScore,
       riskReasons: [...riskAssessment.customerReasons, ...riskAssessment.specialistReasons] as any,
       clientNotes: clientNotes || null,
-    } as any).returning();
+    } as any).returning({
+      id:bookings.id,specialistId:bookings.specialistId,clientId:bookings.clientId,userId:bookings.userId,
+      serviceId:bookings.serviceId,bookingDate:bookings.bookingDate,startTime:bookings.startTime,endTime:bookings.endTime,
+      status:bookings.status,bookingType:bookings.bookingType,price:bookings.price,clientNotes:bookings.clientNotes,
+      serviceCategory:bookings.serviceCategory,bookingMode:bookings.bookingMode,depositAmount:bookings.depositAmount,
+      remainingAmount:bookings.remainingAmount,isDepositRequired:bookings.isDepositRequired,
+      createdAt:bookings.createdAt,updatedAt:bookings.updatedAt,
+    });
 
     const [bookingEvent] = await tx.insert(bookingEvents).values({
       bookingId: id,
@@ -450,7 +460,6 @@ export async function POST(req: NextRequest) {
         serviceCategory: serviceCat,
         bookingMode: finalBookingMode,
         deposit: depositCalc,
-        risk: riskAssessment,
         ip: req.headers.get("x-forwarded-for") || null,
       },
     } as any).returning({ id: bookingEvents.id });
@@ -511,7 +520,6 @@ export async function POST(req: NextRequest) {
       data: {
         ...inserted,
         deposit: depositCalc,
-        risk: riskAssessment,
         permission,
       },
       message: finalBookingType === "direct" ? "رزرو با موفقیت ثبت و تایید شد" : "درخواست رزرو ثبت شد و در انتظار تایید متخصص است",

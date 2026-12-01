@@ -400,6 +400,29 @@ async function main() {
     deleteSrc.includes('"waiting_confirmation"') && deleteSrc.includes('"customer_confirmed"') &&
       deleteSrc.includes('"waiting_settlement"')
   );
+  const bookingCollectionSrc = read("src/app/api/bookings/route.ts");
+  const bookingDetailSrc = read("src/app/api/bookings/[id]/route.ts");
+  const paymentPreviewSrc = read("src/app/api/bookings/[id]/payment-preview/route.ts");
+  const bookingAclMigration = read("drizzle/0093_booking_column_and_deletion_race_boundary.sql");
+  check(
+    "booking responses never serialize internal risk scores or reasons",
+    !/risk:\s*riskAssessment/.test(bookingCollectionSrc) &&
+      !/riskLevel:\s*bookings\.riskLevel|riskScore:\s*bookings\.riskScore|riskReasons:\s*bookings\.riskReasons/.test(bookingDetailSrc)
+  );
+  check(
+    "runtime booking ACL excludes risk, payment, marketplace, and settlement fields",
+    /REVOKE SELECT\(risk_level,risk_score,risk_reasons,request_id,offer_id,transaction_id,payment_id,escrow_id,\s*commission_amount,settlement_amount,is_paid,deposit_paid,deposit_paid_at/.test(bookingAclMigration)
+  );
+  check(
+    "booking mutations and payment preview use scoped server-side financial boundaries",
+    bookingDetailSrc.includes("karixo_rls_booking_payment_boundary") &&
+      paymentPreviewSrc.includes("karixo_rls_booking_payment_preview_boundary")
+  );
+  check(
+    "booking history endpoint omits event metadata payloads",
+    !/db\.select\(\)\.from\(bookingEvents\)/.test(bookingDetailSrc) &&
+      !/metadata:\s*bookingEvents\.metadata/.test(bookingDetailSrc)
+  );
 
   // ── 13. OG prerender must not hit Google Fonts / dingbat fallbacks ──────
   const ogSrc = read("src/app/opengraph-image.tsx");

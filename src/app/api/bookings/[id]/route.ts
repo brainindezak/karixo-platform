@@ -5,13 +5,27 @@ import { eq, and, sql } from "drizzle-orm";
 import { getSpecialistProfileForUser, withCallerUser } from "../../_lib/slice";
 import { requireCapability } from "../../_lib/capability";
 import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMachine";
-import { bookingPaymentBoundary } from "@/core/booking/booking-payment-boundary";
+import { withRlsUserTransaction } from "@/db/rls-identity";
+
+const bookingResponseFields = {
+  id:bookings.id,specialistId:bookings.specialistId,clientId:bookings.clientId,serviceId:bookings.serviceId,
+  bookingDate:bookings.bookingDate,startTime:bookings.startTime,endTime:bookings.endTime,status:bookings.status,
+  bookingType:bookings.bookingType,serviceCategory:bookings.serviceCategory,bookingMode:bookings.bookingMode,
+  price:bookings.price,depositAmount:bookings.depositAmount,remainingAmount:bookings.remainingAmount,
+  isDepositRequired:bookings.isDepositRequired,clientNotes:bookings.clientNotes,
+  confirmationDeadline:bookings.confirmationDeadline,autoReleaseAt:bookings.autoReleaseAt,
+  customerConfirmedAt:bookings.customerConfirmedAt,checkInAt:bookings.checkInAt,
+  confirmedAt:bookings.confirmedAt,completedAt:bookings.completedAt,cancelledAt:bookings.cancelledAt,
+  createdAt:bookings.createdAt,updatedAt:bookings.updatedAt,
+};
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   return withCallerUser(req, async (auth) => {
   const { id } = await params;
 
-  const [booking] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
+  const [booking] = await db.select({
+    ...bookingResponseFields,userId:bookings.userId,
+  }).from(bookings).where(eq(bookings.id, id)).limit(1);
   if (!booking) return NextResponse.json({ error: "NOT_FOUND", message: "رزرو یافت نشد" }, { status: 404 });
 
   if (auth.callerUser.user.role === "client" && booking.userId !== auth.callerUser.user.id) {
@@ -33,8 +47,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی غیرمجاز" }, { status: 403 });
   }
 
-  const events = await db.select().from(bookingEvents).where(eq(bookingEvents.bookingId, id)).orderBy(bookingEvents.createdAt as any);
-  return NextResponse.json({ success: true, data: { booking, events } });
+  const { userId: _ownerId, ...publicBooking } = booking;
+  const events = await db.select({
+    id:bookingEvents.id,bookingId:bookingEvents.bookingId,actorId:bookingEvents.actorId,
+    actorRole:bookingEvents.actorRole,fromStatus:bookingEvents.fromStatus,toStatus:bookingEvents.toStatus,
+    action:bookingEvents.action,description:bookingEvents.description,createdAt:bookingEvents.createdAt,
+  }).from(bookingEvents).where(eq(bookingEvents.bookingId, id)).orderBy(bookingEvents.createdAt as any);
+  return NextResponse.json({ success: true, data: { booking:publicBooking, events } });
   });
 }
 
@@ -42,7 +61,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   return withCallerUser(req, async (auth) => {
   const { id } = await params;
 
-  const [booking] = await db.select().from(bookings).where(eq(bookings.id, id)).limit(1);
+  const [booking] = await db.select({
+    id:bookings.id,specialistId:bookings.specialistId,userId:bookings.userId,status:bookings.status,
+    isDepositRequired:bookings.isDepositRequired,depositAmount:bookings.depositAmount,
+  }).from(bookings).where(eq(bookings.id, id)).limit(1);
   if (!booking) return NextResponse.json({ error: "NOT_FOUND", message: "رزرو یافت نشد" }, { status: 404 });
 
   const callerRole = auth.callerUser.user.role;
@@ -84,7 +106,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json({ error: "VALIDATION", message: "اطلاعات عملیات نامعتبر است" }, { status: 400 });
   }
 
-  const moneyBoundary = bookingPaymentBoundary(action, booking);
+  const moneyBoundary = await withRlsUserTransaction(db,
+    { kind:"user",subject:auth.callerUser.user.id },
+    async tx => (await tx.execute(sql`SELECT public.karixo_rls_booking_payment_boundary(${id},${action}) AS boundary`))
+      .rows[0]?.boundary as "SERVER_OWNED_ACTION" | "BOOKING_PAYMENT_REVIEW_REQUIRED" | null | undefined,
+  );
   if (moneyBoundary) return NextResponse.json({
     error: moneyBoundary, message: "این عملیات به مسیر مالی جداگانه و بررسی پرداخت نیاز دارد",
   }, { status: 409 });
@@ -161,16 +187,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     .update(bookings)
     .set(updates)
     .where(and(eq(bookings.id, id), eq(bookings.status, booking.status as any),
-      eq(bookings.isPaid, booking.isPaid), eq(bookings.depositPaid, booking.depositPaid),
       eq(bookings.isDepositRequired, booking.isDepositRequired),
-      sql`${bookings.paymentId} IS NOT DISTINCT FROM ${booking.paymentId}`,
-      sql`${bookings.transactionId} IS NOT DISTINCT FROM ${booking.transactionId}::uuid`,
-      sql`${bookings.escrowId} IS NOT DISTINCT FROM ${booking.escrowId}::uuid`,
-      sql`${bookings.requestId} IS NOT DISTINCT FROM ${booking.requestId}`,
-      sql`${bookings.offerId} IS NOT DISTINCT FROM ${booking.offerId}`,
       eq(bookings.depositAmount, booking.depositAmount),
     ))
-    .returning();
+    .returning({id:bookings.id,status:bookings.status,updatedAt:bookings.updatedAt});
   if (!updated) return { conflict: true as const };
 
   // Event log — mandatory
