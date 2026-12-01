@@ -7,6 +7,11 @@ import { requireCapability } from "../../_lib/capability";
 import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMachine";
 import { withRlsUserTransaction } from "@/db/rls-identity";
 
+/** Internal: a payment landed while this transition waited for the row lock. */
+class BookingPaymentRaceError extends Error {
+  constructor() { super("BOOKING_PAYMENT_REVIEW_REQUIRED"); this.name = "BookingPaymentRaceError"; }
+}
+
 const bookingResponseFields = {
   id:bookings.id,specialistId:bookings.specialistId,clientId:bookings.clientId,serviceId:bookings.serviceId,
   bookingDate:bookings.bookingDate,startTime:bookings.startTime,endTime:bookings.endTime,status:bookings.status,
@@ -182,39 +187,57 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // compare-and-swap: it only matches while the row still holds the status we
   // validated against. If another request won the race it matches nothing and
   // we report 409 instead of silently applying a transition from stale state.
-  const txResult = await db.transaction(async (tx) => {
-  const [updated] = await tx
-    .update(bookings)
-    .set(updates)
-    .where(and(eq(bookings.id, id), eq(bookings.status, booking.status as any),
-      eq(bookings.isDepositRequired, booking.isDepositRequired),
-      eq(bookings.depositAmount, booking.depositAmount),
-    ))
-    .returning({id:bookings.id,status:bookings.status,updatedAt:bookings.updatedAt});
-  if (!updated) return { conflict: true as const };
+  let txResult: { conflict: true } | { conflict: false; updated: { id: string; status: string; updatedAt: Date } };
+  try {
+    txResult = await db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(bookings)
+      .set(updates)
+      .where(and(eq(bookings.id, id), eq(bookings.status, booking.status as any),
+        eq(bookings.isDepositRequired, booking.isDepositRequired),
+        eq(bookings.depositAmount, booking.depositAmount),
+      ))
+      .returning({id:bookings.id,status:bookings.status,updatedAt:bookings.updatedAt});
+    if (!updated) return { conflict: true as const };
 
-  // Event log — mandatory
-  const [bookingEvent] = await tx.insert(bookingEvents).values({
-    bookingId: id,
-    actorId: auth.callerUser.user.id,
-    actorRole: role,
-    fromStatus: booking.status as any,
-    toStatus: updated.status,
-    action,
-    description: result.message,
-    metadata: {
-      reason,
-      location,
-      qrCode,
-      confirmationDeadline: updates.confirmationDeadline,
-      autoReleaseAt: updates.autoReleaseAt,
-      ip: req.headers.get("x-forwarded-for") || null,
-    },
-  } as any).returning({ id: bookingEvents.id });
-  await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${bookingEvent.id}::uuid)`);
+    // The runtime role cannot read the booking's payment columns (0093), so the
+    // compare-and-swap above cannot include them: a payment may have committed
+    // while this statement waited for the row lock. Re-read the money state from
+    // the row just locked and refuse the transition instead of cancelling a paid
+    // booking. The throw rolls back the status change, the event and its stats.
+    const [money] = (await tx.execute(sql`SELECT public.karixo_rls_booking_payment_dirty(${id}) AS dirty`))
+      .rows as Array<{ dirty?: boolean }>;
+    if (money?.dirty !== false) throw new BookingPaymentRaceError();
 
-  return { conflict: false as const, updated };
-  });
+    // Event log — mandatory
+    const [bookingEvent] = await tx.insert(bookingEvents).values({
+      bookingId: id,
+      actorId: auth.callerUser.user.id,
+      actorRole: role,
+      fromStatus: booking.status as any,
+      toStatus: updated.status,
+      action,
+      description: result.message,
+      metadata: {
+        reason,
+        location,
+        qrCode,
+        confirmationDeadline: updates.confirmationDeadline,
+        autoReleaseAt: updates.autoReleaseAt,
+        ip: req.headers.get("x-forwarded-for") || null,
+      },
+    } as any).returning({ id: bookingEvents.id });
+    await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${bookingEvent.id}::uuid)`);
+
+    return { conflict: false as const, updated };
+    });
+  } catch (error) {
+    if (!(error instanceof BookingPaymentRaceError)) throw error;
+    return NextResponse.json({
+      error: "BOOKING_PAYMENT_REVIEW_REQUIRED",
+      message: "این عملیات به مسیر مالی جداگانه و بررسی پرداخت نیاز دارد",
+    }, { status: 409 });
+  }
 
   if (txResult.conflict) {
     return NextResponse.json(

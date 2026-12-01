@@ -14,6 +14,7 @@ import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import pg from "pg";
+import { activeMigrationCount } from "./active-migration-count.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const platform = process.platform === "linux" ? `linux-${process.arch}` : process.platform === "darwin" ? `darwin-${process.arch}` : "";
@@ -83,7 +84,7 @@ test("existing single-owner PostgreSQL adoption is resumable and preserves servi
       cwd: root, env: { PATH: process.env.PATH, NODE_ENV: "test", DATABASE_URL: legacyUrl },
     });
     assert.equal(result.status, 0, result.stderr || result.stdout.slice(-6000));
-    assert.match(result.stdout, /applied 87 migration\(s\) successfully/);
+    assert.match(result.stdout, new RegExp(`applied ${activeMigrationCount} migration\\(s\\) successfully`));
 
     legacy = new pg.Client(legacyUrl);
     await legacy.connect();

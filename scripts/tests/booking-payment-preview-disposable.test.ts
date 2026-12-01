@@ -55,7 +55,9 @@ test("owner-scoped previews and booking status guards do not create payment stat
     await seedBooking("direct", "2099-03-01");
     await seedBooking("deposit", "2099-03-02", { isDepositRequired: true, depositAmount: "30000", remainingAmount: "90000" });
     await seedBooking("linked", "2099-03-03", { requestId: "request" });
-    await seedBooking("unsupported", "2099-03-04", { price: "120000.01" });
+    // Sole reason for refusal is sub-toman precision: keep the money fields
+    // mutually consistent so the boundary does not classify it as a deposit.
+    await seedBooking("unsupported", "2099-03-04", { price: "120000.01", remainingAmount: "120000.01" });
     await seedBooking("pending-money", "2099-03-05", { status: "payment_pending" });
     await seedBooking("ready-settlement", "2099-03-06", { status: "customer_confirmed" });
     await seedBooking("waiting-customer", "2099-03-07", { status: "waiting_confirmation" });

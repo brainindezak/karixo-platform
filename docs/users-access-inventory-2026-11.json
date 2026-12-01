@@ -4286,49 +4286,49 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 90,
+      "line": 91,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 99,
+      "line": 100,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 130,
+      "line": 131,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 204,
+      "line": 205,
       "sqlVerb": "FROM",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 207,
-      "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
       "line": 208,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/adopt-runflare.integration.test.mjs",
+      "line": 209,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 230,
+      "line": 231,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
@@ -4398,13 +4398,6 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-assurance-pg.ts",
-      "line": 272,
-      "sqlVerb": "UPDATE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/identity-assurance-pg.ts",
       "line": 274,
       "sqlVerb": "UPDATE",
       "category": "test-only"
@@ -4412,7 +4405,14 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-assurance-pg.ts",
-      "line": 313,
+      "line": 276,
+      "sqlVerb": "UPDATE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/identity-assurance-pg.ts",
+      "line": 315,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
@@ -4517,13 +4517,6 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-pg.ts",
-      "line": 242,
-      "sqlVerb": "UPDATE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/identity-pg.ts",
       "line": 245,
       "sqlVerb": "UPDATE",
       "category": "test-only"
@@ -4531,28 +4524,35 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-pg.ts",
-      "line": 262,
+      "line": 248,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-pg.ts",
-      "line": 271,
+      "line": 265,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-pg.ts",
-      "line": 276,
+      "line": 274,
+      "sqlVerb": "UPDATE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/identity-pg.ts",
+      "line": 279,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-pg.ts",
-      "line": 280,
+      "line": 283,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
