@@ -294,6 +294,8 @@ export const users = pgTable(
     role: userRoleEnum("role").notNull().default("client"),
     isActive: boolean("is_active").notNull().default(true),
     isVerified: boolean("is_verified").notNull().default(false),
+    /** Incremented by the DB trigger whenever the platform role changes. */
+    identityRoleEpoch: integer("identity_role_epoch").notNull().default(0),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     phoneVerifiedAt: timestamp("phone_verified_at", { withTimezone: true }),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
