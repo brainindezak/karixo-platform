@@ -10,7 +10,11 @@ cleanup() { stop "$work/restore"; stop "$work/source"; rm -rf -- "$work"; }
 trap cleanup EXIT
 mkdir "$work/source-socket" "$work/restore-socket" "$work/remote"
 initdb -D "$work/source" --auth-local=trust --auth-host=scram-sha-256 >/dev/null
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+# Both loopback identities: the capture connects to 127.0.0.1, and Node can
+# derive "localhost" as the TLS identity name, so the fixture certificate must
+# cover the IP and that name instead of accepting whichever one it compares.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
+  -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
   -keyout "$work/tls.key" -out "$work/tls.crt" >/dev/null 2>&1
 pg_ctl -D "$work/source" -l "$work/source.log" -w -o "-c listen_addresses=127.0.0.1 -c unix_socket_directories=$work/source-socket -c ssl=on -c ssl_cert_file=$work/tls.crt -c ssl_key_file=$work/tls.key" start >/dev/null
 psql -X -v ON_ERROR_STOP=1 -h "$work/source-socket" -d postgres <<'SQL' >/dev/null
