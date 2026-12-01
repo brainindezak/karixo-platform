@@ -368,6 +368,14 @@ async function main() {
     src("services", "tickets", "ticket-events.ts").includes('case "internal_note":') &&
       src("services", "tickets", "ticket-events.ts").includes("return \"staff\"")
   );
+  const agentTicketSource = src("core", "agent", "realAiAgent.ts");
+  check(
+    "the AI support-ticket tool validates the taxonomy and commits its creation event",
+    agentTicketSource.includes("validateTicketDraft(") &&
+      agentTicketSource.includes("recordTicketEvent({") &&
+      agentTicketSource.includes("autoAssignTicket({") &&
+      src("services", "tickets", "ticket-routing.ts").includes("karixo_rls_ticket_least_loaded_agent")
+  );
 
   // ── Part B. Live behaviour against the database ────────────────────────
   if (!process.env.DATABASE_URL) {

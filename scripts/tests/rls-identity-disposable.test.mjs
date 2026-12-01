@@ -1312,7 +1312,12 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       VALUES ('rls-wf-stats-a','rls-chat-client-a','rls-chat-a',1),('rls-wf-stats-c','rls-chat-client-c','rls-chat-c',1)`);
     await admin.query(`INSERT INTO public.tickets(id,user_id,subject,description,status,team)
       VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-a','Ticket A','Private support A','open','support'),
-        ('00000000-0000-4000-8000-000000000202','rls-chat-c','Ticket C','Private support C','open','support')`);
+        ('00000000-0000-4000-8000-000000000202','rls-chat-c','Ticket C','Private support C','open','support'),
+        ('00000000-0000-4000-8000-000000000203','rls-chat-a','Routing fixture','Signed routing test','open','support')`);
+    const ticketAttachmentId=crypto.randomUUID();
+    await admin.query(`INSERT INTO public.stored_files(id,owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES ($1,'rls-chat-a','attachments',$2,'general','application/pdf',321,'private')`,
+      [ticketAttachmentId,`attachments/tickets/${ticketAttachmentId}.pdf`]);
     await admin.query(`INSERT INTO public.ticket_messages(id,ticket_id,sender_id,content,is_internal,author_role)
       VALUES ('00000000-0000-4000-8000-000000000301','00000000-0000-4000-8000-000000000201','rls-chat-a','Public customer reply',false,'client'),
         ('00000000-0000-4000-8000-000000000302','00000000-0000-4000-8000-000000000201','rls-chat-support','Internal agent note',true,'support_agent')`);
@@ -1410,7 +1415,7 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       INSERT INTO public.customer_booking_stats(id,client_id,user_id,is_blocked,total_bookings)
       VALUES ('rls-forged-stats','rls-chat-client-a','rls-chat-a',false,0)`)),
       error=>(error.cause?.code??error.code)==='42501','customer cannot mint a replacement stats row with attacker-chosen trust fields');
-    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.tickets`))).rowCount,1,
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.tickets`))).rowCount,2,
       'customer support list contains only own tickets');
     assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.ticket_messages WHERE ticket_id='00000000-0000-4000-8000-000000000201'`))).rowCount,1,
       'customer sees public replies but not internal messages');
@@ -1419,21 +1424,129 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-c'},tx=>tx.execute(sql`SELECT id FROM public.tickets WHERE id='00000000-0000-4000-8000-000000000201'`))).rowCount,0,
       'other customer cannot read a support case');
     const supportTicketRows=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`SELECT id FROM public.tickets ORDER BY id`));
-    assert.equal(supportTicketRows.rowCount,2,'authorized support staff see their queue');
+    assert.equal(supportTicketRows.rowCount,3,'authorized support staff see their queue');
+    const selectedAgent=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      SELECT public.karixo_rls_ticket_least_loaded_agent('00000000-0000-4000-8000-000000000203') AS agent_id`));
+    assert.ok(selectedAgent.rows[0].agent_id,'ticket owner can request only a best-agent projection for their own unassigned ticket');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-c'},tx=>tx.execute(sql`
+      SELECT public.karixo_rls_ticket_least_loaded_agent('00000000-0000-4000-8000-000000000203') AS agent_id`))).rows[0].agent_id,null,
+      'unrelated customers cannot inspect or route another owner ticket');
+    const createdTicket = await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},async tx=>{
+      const inserted=await tx.execute(sql`INSERT INTO public.tickets(user_id,subject,description,status,priority,category,team)
+        VALUES ('rls-chat-a','Authorized insert','Created by verified customer','open','normal','technical','support') RETURNING id`);
+      const id=inserted.rows[0].id;
+      await tx.execute(sql`INSERT INTO public.ticket_events(ticket_id,actor_id,actor_role,type,to_value,visibility)
+        VALUES (${id},'rls-chat-a','client','created','technical','public')`);
+      return id;
+    });
+    assert.ok(createdTicket,'ticket owner may create an initial valid ticket only with its public creation event');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.tickets(user_id,subject,description,status,priority,category,team)
+      VALUES ('rls-chat-a','Missing event','This ticket must not commit without its creation event','open','normal','technical','support')`)),
+      error=>(error.cause?.code??error.code)==='23514','ticket insertion without its creation-ledger event is rolled back');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.tickets(user_id,subject,description,status,priority,category,team)
+      VALUES ('rls-chat-c','Forged ticket','Another user','open','normal','technical','support')`)),
+      error=>['42501','23514'].includes(error.cause?.code??error.code),'customer cannot create a ticket for another account');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.disputes(request_id,filed_by_id,filed_by_role,reason,description,evidence,status)
+      VALUES ('rls-chat-request-create','rls-chat-a','client','Unpaired dispute','Missing support ticket','[]'::jsonb,'opened')`)),
+      error=>(error.cause?.code??error.code)==='23514','a participant cannot commit an arbitration case without its linked support ticket');
+    const dispute = await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},async tx=>{
+      const ticket=await tx.execute(sql`INSERT INTO public.tickets(user_id,subject,description,status,priority,category,team,related_request_id)
+        VALUES ('rls-chat-a','Fixture dispute ticket','Participant filed','open','high','dispute','moderation','rls-chat-request-a') RETURNING id`);
+      const created=await tx.execute(sql`INSERT INTO public.disputes(request_id,filed_by_id,filed_by_role,reason,description,evidence,status)
+        VALUES ('rls-chat-request-a','rls-chat-a','client','Fixture dispute','Participant filed','[]'::jsonb,'opened') RETURNING id`);
+      await tx.execute(sql`INSERT INTO public.ticket_events(ticket_id,actor_id,actor_role,type,to_value,note,visibility)
+        VALUES (${ticket.rows[0].id},'rls-chat-a','client','created','dispute','پرونده داوری مرتبط نیز ایجاد شد','public')`);
+      return created;
+    });
+    assert.equal(dispute.rowCount,1,'request participant may create a scoped arbitration case only atomically with its ticket');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`SELECT id FROM public.disputes WHERE id=${dispute.rows[0].id}`))).rowCount,1,
+      'selected specialist may see the linked dispute as a request participant');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-c'},tx=>tx.execute(sql`SELECT id FROM public.disputes WHERE id=${dispute.rows[0].id}`))).rowCount,0,
+      'unrelated customer cannot inspect arbitration evidence');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-finance'},tx=>tx.execute(sql`
+      INSERT INTO public.disputes(request_id,filed_by_id,filed_by_role,reason,description,evidence,status)
+      VALUES ('rls-chat-request-a','rls-chat-finance','financial_manager','Forged dispute','Not a participant','[]'::jsonb,'opened')`)),
+      error=>['42501','23514'].includes(error.cause?.code??error.code),'finance staff cannot forge a customer-filed dispute');
+    const routed = await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},async tx=>{
+      const xid=(await tx.execute(sql`SELECT txid_current()::text AS xid`)).rows[0].xid;
+      const nonce=crypto.randomUUID();
+      const payload=`karixo-ticket-auto-assign|00000000-0000-4000-8000-000000000203|rls-chat-support|${xid}|${nonce}`;
+      const signature=signRlsDatabaseAction(payload);
+      return tx.execute(sql`SELECT * FROM public.karixo_rls_ticket_auto_assign(
+        '00000000-0000-4000-8000-000000000203'::uuid,'rls-chat-support',${xid}::bigint,${nonce}::uuid,${signature})`);
+    });
+    assert.equal(routed.rows[0]?.assigned_to,'rls-chat-support','only the signed, transaction-bound server router can perform automatic ticket assignment');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},async tx=>{
+      const xid=(await tx.execute(sql`SELECT txid_current()::text AS xid`)).rows[0].xid;
+      const nonce=crypto.randomUUID();
+      return tx.execute(sql`SELECT * FROM public.karixo_rls_ticket_auto_assign(
+        '00000000-0000-4000-8000-000000000203'::uuid,'rls-chat-support',${xid}::bigint,${nonce}::uuid,${'0'.repeat(64)})`);
+    }),error=>(error.cause?.code??error.code)==='42501','automatic assignment rejects a forged HMAC proof');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      UPDATE public.tickets SET assigned_to='rls-chat-support',assigned_at=clock_timestamp() WHERE id='00000000-0000-4000-8000-000000000201' RETURNING id`)),
+      error=>(error.cause?.code??error.code)==='42501','ticket owner cannot self-assign through a direct update');
+    const financeMutation=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-finance'},tx=>tx.execute(sql`
+      UPDATE public.tickets SET status='closed' WHERE id='00000000-0000-4000-8000-000000000201' RETURNING id`));
+    assert.equal(financeMutation.rowCount,0,'staff without support permission cannot mutate the staff queue');
     const supportPrivateMessages=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`SELECT content FROM public.ticket_messages WHERE ticket_id='00000000-0000-4000-8000-000000000201' AND is_internal`));
     assert.equal(supportPrivateMessages.rows[0]?.content,'Internal agent note','support staff can access internal ticket notes');
     await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
       INSERT INTO public.ticket_messages(ticket_id,sender_id,content,is_internal,author_role)
       VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-a','forged internal note',true,'client')`)),
       error=>(error.cause?.code??error.code)==='42501','customer cannot create internal notes');
-    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
       INSERT INTO public.ticket_messages(ticket_id,sender_id,content,is_internal,author_role)
-      VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-support','agent reply',false,'support_agent')`));
-    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-b','forged sender identity',false,'specialist')`)),
+      error=>(error.cause?.code??error.code)==='42501','customer cannot forge another message sender');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-finance'},tx=>tx.execute(sql`
       INSERT INTO public.ticket_messages(ticket_id,sender_id,content,is_internal,author_role)
-      VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-a','customer reply',false,'client')`));
-    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`
-      UPDATE public.tickets SET assigned_to='rls-chat-support',status='in_progress' WHERE id='00000000-0000-4000-8000-000000000201'`));
+      VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-finance','unauthorized staff reply',false,'financial_manager')`)),
+      error=>['42501','23514'].includes(error.cause?.code??error.code),'staff without support permission cannot read or write ticket content');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.ticket_events(ticket_id,actor_id,actor_role,type,visibility)
+      VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-b','specialist','created','public')`)),
+      error=>(error.cause?.code??error.code)==='42501','customer cannot forge a ticket history actor');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`
+      UPDATE public.ticket_messages SET content='rewritten history' WHERE id='00000000-0000-4000-8000-000000000301'`)),
+      error=>(error.cause?.code??error.code)==='42501','support cannot rewrite append-only conversation history');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`
+      DELETE FROM public.ticket_events WHERE id='00000000-0000-4000-8000-000000000401'`)),
+      error=>(error.cause?.code??error.code)==='42501','support cannot delete append-only ticket history');
+    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},async tx=>{
+      const timestamp = (await tx.execute(sql`SELECT GREATEST(clock_timestamp(),COALESCE((SELECT last_message_at FROM public.tickets WHERE id='00000000-0000-4000-8000-000000000201'),'-infinity'::timestamptz)+interval '1 millisecond') AS at`)).rows[0].at;
+      await tx.execute(sql`INSERT INTO public.ticket_messages(ticket_id,sender_id,content,is_internal,author_role,created_at)
+        VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-support','agent reply',false,'support_agent',${timestamp})`);
+      await tx.execute(sql`INSERT INTO public.ticket_events(ticket_id,actor_id,actor_role,type,from_value,to_value,visibility,created_at)
+        VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-support','support_agent','reply','open','waiting_user','public',${timestamp})`);
+      await tx.execute(sql`UPDATE public.tickets SET status='waiting_user',last_message_at=${timestamp},last_staff_message_at=${timestamp},
+        first_response_at=${timestamp},updated_at=${timestamp} WHERE id='00000000-0000-4000-8000-000000000201'`);
+    });
+    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},async tx=>{
+      const timestamp = (await tx.execute(sql`SELECT GREATEST(clock_timestamp(),COALESCE((SELECT last_message_at FROM public.tickets WHERE id='00000000-0000-4000-8000-000000000201'),'-infinity'::timestamptz)+interval '1 millisecond') AS at`)).rows[0].at;
+      await tx.execute(sql`INSERT INTO public.ticket_messages(ticket_id,sender_id,content,attachments,is_internal,author_role,created_at)
+        VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-a','customer reply',jsonb_build_array(${`/api/files/${ticketAttachmentId}`}::text),false,'client',${timestamp})`);
+      await tx.execute(sql`INSERT INTO public.ticket_events(ticket_id,actor_id,actor_role,type,from_value,to_value,visibility,created_at)
+        VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-a','client','reply','waiting_user','waiting_user','public',${timestamp}),
+          ('00000000-0000-4000-8000-000000000201','rls-chat-a','client','reopened','waiting_user','open','public',${timestamp})`);
+      await tx.execute(sql`UPDATE public.tickets SET status='open',last_message_at=${timestamp},last_customer_message_at=${timestamp},
+        updated_at=${timestamp} WHERE id='00000000-0000-4000-8000-000000000201'`);
+    });
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`SELECT id FROM public.stored_files WHERE id=${ticketAttachmentId}`))).rowCount,1,
+      'ticket owner can read a private file only after it is linked to a visible message');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-c'},tx=>tx.execute(sql`SELECT id FROM public.stored_files WHERE id=${ticketAttachmentId}`))).rowCount,0,
+      'unrelated customer cannot read another ticket attachment');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`SELECT id FROM public.stored_files WHERE id=${ticketAttachmentId}`))).rowCount,1,
+      'authorized support staff can read attachments linked to the ticket');
+    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},async tx=>{
+      await tx.execute(sql`INSERT INTO public.ticket_events(ticket_id,actor_id,actor_role,type,from_value,to_value,visibility)
+        VALUES ('00000000-0000-4000-8000-000000000201','rls-chat-support','support_agent','assigned',NULL,'rls-chat-support','staff'),
+          ('00000000-0000-4000-8000-000000000201','rls-chat-support','support_agent','status','open','in_progress','public')`);
+      await tx.execute(sql`UPDATE public.tickets SET assigned_to='rls-chat-support',assigned_at=clock_timestamp(),status='in_progress',updated_at=clock_timestamp()
+        WHERE id='00000000-0000-4000-8000-000000000201'`);
+    });
     assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-c'},tx=>tx.execute(sql`SELECT id FROM public.tickets WHERE id='00000000-0000-4000-8000-000000000201'`))).rowCount,0,
       'staff assignment does not broaden ticket visibility to unrelated customers');
     await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},async tx=>{
@@ -1452,16 +1565,61 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     // runtime role, including session bootstrap and the real RLS pool adapter.
     const apiToken = crypto.randomBytes(32).toString('hex');
     const apiTokenB = crypto.randomBytes(32).toString('hex');
+    const apiTokenSupport = crypto.randomBytes(32).toString('hex');
     await admin.query(`INSERT INTO public.sessions(id,user_id,token_hash,expires_at) VALUES
       ('rls-chat-api-session','rls-chat-a',$1,clock_timestamp()+interval '1 hour'),
-      ('rls-chat-api-session-b','rls-chat-b',$2,clock_timestamp()+interval '1 hour')`,
-    [crypto.createHash('sha256').update(apiToken).digest('hex'), crypto.createHash('sha256').update(apiTokenB).digest('hex')]);
+      ('rls-chat-api-session-b','rls-chat-b',$2,clock_timestamp()+interval '1 hour'),
+      ('rls-chat-api-session-support','rls-chat-support',$3,clock_timestamp()+interval '1 hour')`,
+    [crypto.createHash('sha256').update(apiToken).digest('hex'), crypto.createHash('sha256').update(apiTokenB).digest('hex'),
+      crypto.createHash('sha256').update(apiTokenSupport).digest('hex')]);
     process.env.DATABASE_URL = runtimeUrl;
     process.env.DATABASE_SSL = 'disable';
     process.env.NODE_ENV = 'test';
     process.env.NEXT_PUBLIC_SITE_URL = 'http://localhost:3000';
     process.env.CHAT_PARTICIPANT_STATE = 'true';
+    const { executeAgentTool } = await import('../../src/core/agent/realAiAgent.ts');
+    const aiTicket = await runWithRlsUserIdentity({ kind:'user', subject:'rls-chat-a' }, () => executeAgentTool(
+      'create_support_ticket',
+      { subject:'AI support fixture', description:'A sufficiently detailed support request from the assistant.', category:'technical' },
+      'rls-chat-a',
+    ));
+    assert.equal(aiTicket.status,'created','AI ticket tool uses the same authenticated ticket creation boundary');
+    const aiTicketRows=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      SELECT t.id,e.type FROM public.tickets t JOIN public.ticket_events e ON e.ticket_id=t.id
+      WHERE t.id=${aiTicket.ticketId} AND e.type='created'`));
+    assert.equal(aiTicketRows.rowCount,1,'AI-created ticket commits its creation event');
     const { NextRequest } = await import('next/server');
+    const { POST: createSupportTicket } = await import('../../src/app/api/tickets/route.ts');
+    const ticketResponse=await createSupportTicket(new NextRequest('http://localhost/api/tickets',{
+      method:'POST',headers:{cookie:`karixo_session=${apiToken}`,'content-type':'application/json'},
+      body:JSON.stringify({subject:'Ticket API RLS fixture',description:'Create a support ticket through the authenticated runtime API path.',category:'technical',priority:'normal'}),
+    }));
+    assert.equal(ticketResponse.status,201,'real customer ticket API creates through the runtime RLS role');
+    const apiTicketId=(await ticketResponse.json()).data.id;
+    assert.ok(apiTicketId);
+    const apiTicketLedger=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      SELECT e.id FROM public.ticket_events e JOIN public.tickets t ON t.id=e.ticket_id
+      WHERE t.id=${apiTicketId} AND e.type='created' AND e.actor_id='rls-chat-a'`));
+    assert.equal(apiTicketLedger.rowCount,1,'real ticket API transaction commits the owner-bound creation event');
+    const { POST: customerTicketReply } = await import('../../src/app/api/tickets/[id]/route.ts');
+    const customerReplyResponse=await customerTicketReply(new NextRequest(`http://localhost/api/tickets/${apiTicketId}`,{
+      method:'POST',headers:{cookie:`karixo_session=${apiToken}`,'content-type':'application/json'},
+      body:JSON.stringify({content:'Customer reply through the authenticated ticket route.'}),
+    }),{params:Promise.resolve({id:apiTicketId})});
+    assert.equal(customerReplyResponse.status,200,'customer can reply to their own auto-routed in-progress ticket');
+    const ticketAfterCustomerReply=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      SELECT status FROM public.tickets WHERE id=${apiTicketId}`));
+    assert.equal(ticketAfterCustomerReply.rows[0].status,'in_progress','customer reply does not disturb work already in progress');
+    const { POST: staffTicketMessage } = await import('../../src/app/api/staff/tickets/[id]/messages/route.ts');
+    const internalNoteResponse=await staffTicketMessage(new NextRequest(`http://localhost/api/staff/tickets/${apiTicketId}/messages`,{
+      method:'POST',headers:{cookie:`karixo_session=${apiTokenSupport}`,'content-type':'application/json'},
+      body:JSON.stringify({content:'Private staff note through the actual route.',internal:true}),
+    }),{params:Promise.resolve({id:apiTicketId})});
+    assert.equal(internalNoteResponse.status,200,'authorized staff can append an internal note through its real API route');
+    const visibleMessages=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      SELECT content FROM public.ticket_messages WHERE ticket_id=${apiTicketId}`));
+    assert.equal(visibleMessages.rows.some(row=>row.content==='Private staff note through the actual route.'),false,
+      'customer cannot read an internal note written through the staff API');
     const { POST: openConversation } = await import('../../src/app/api/chat/conversations/route.ts');
     const { GET: readMessages, PATCH: markMessagesRead, POST: sendMessage } = await import('../../src/app/api/chat/messages/route.ts');
     const cookie = `karixo_session=${apiToken}`;
@@ -1722,6 +1880,7 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     await admin.query("DELETE FROM public.tickets WHERE user_id LIKE 'rls-chat-%'");
     await admin.query("DELETE FROM public.bookings WHERE id LIKE 'rls-wf-booking-%'");
     await admin.query("DELETE FROM public.offers WHERE id LIKE 'rls-wf-offer-%'");
+    await admin.query("DELETE FROM public.disputes WHERE request_id LIKE 'rls-chat-%'");
     await admin.query("DELETE FROM public.requests WHERE id LIKE 'rls-wf-request-%'");
     await admin.query("DELETE FROM public.requests WHERE id IN ('rls-chat-request-a','rls-chat-request-create','rls-chat-request-probe')");
     await admin.query("DELETE FROM public.customer_booking_stats WHERE user_id LIKE 'rls-chat-%'");

@@ -9,11 +9,15 @@
 
 import { db } from "@/db";
 import { specialistProfiles, specialistServices, users, tickets } from "@/db/schema";
-import { and, desc, eq, exists, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNull } from "drizzle-orm";
 import { CATEGORY_BY_SLUG, serviceIdsForCategorySlug } from "@/db/taxonomy";
 import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { PROVINCES } from "@/db/geography";
 import { karixoAgent } from "./KarixoAgentCore";
+import { ensureTicketSchema } from "@/db/ensure-ticket-schema";
+import { validateTicketDraft } from "@/core/tickets/taxonomy";
+import { recordTicketEvent } from "@/services/tickets/ticket-events";
+import { autoAssignTicket } from "@/services/tickets/ticket-routing";
 
 export interface AgentToolCall {
   name: string;
@@ -71,13 +75,13 @@ export const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "create_support_ticket",
-      description: "ثبت تیکت رسمی پشتیبانی برای مواردی که نیاز به پیگیری کارشناس دارد",
+      description: "ثبت تیکت رسمی پشتیبانی برای مواردی که نیاز به پیگیری کارشناس دارد؛ پرونده داوری باید از صفحه سفارش مرتبط ثبت شود",
       parameters: {
         type: "object",
         properties: {
           subject: { type: "string" },
           description: { type: "string" },
-          category: { type: "string", enum: ["technical", "financial", "dispute", "verification", "other"] },
+          category: { type: "string", enum: ["technical", "financial", "verification", "other"] },
         },
         required: ["subject", "description", "category"],
       },
@@ -155,23 +159,50 @@ export async function executeAgentTool(toolName: string, args: Record<string, an
   }
 
   if (toolName === "create_support_ticket" && userId) {
-    const [ticket] = await db
-      .insert(tickets)
-      .values({
-        id: sql`gen_random_uuid()`,
-        userId,
-        subject: args.subject,
-        description: args.description,
-        category: args.category,
+    const validated = validateTicketDraft({
+      subject: args.subject,
+      description: args.description,
+      category: args.category,
+      priority: "normal",
+    });
+    if (!validated.ok) {
+      return { error: "Invalid ticket details", message: Object.values(validated.errors)[0] ?? "اطلاعات تیکت معتبر نیست" };
+    }
+
+    await ensureTicketSchema();
+    const [author] = await db.select({ id: users.id, role: users.role }).from(users).where(and(
+      eq(users.id, userId), eq(users.isActive, true), isNull(users.deletedAt), isNull(users.suspendedAt),
+    )).limit(1);
+    if (!author || !["client", "specialist"].includes(String(author.role))) {
+      return { error: "Verified customer identity required" };
+    }
+
+    const ticket = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(tickets).values({
+        userId: author.id,
+        subject: validated.draft.subject,
+        description: validated.draft.description,
+        category: validated.draft.category,
+        priority: validated.draft.priority,
+        team: validated.draft.team,
+        relatedRequestId: validated.draft.relatedRequestId,
         status: "open",
-        priority: "normal",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .returning();
+      }).returning();
+      if (!created) throw new Error("Agent ticket creation returned no row");
+      await recordTicketEvent({
+        ticketId: created.id,
+        actorId: author.id,
+        actorRole: String(author.role),
+        type: "created",
+        toValue: created.category,
+        visibility: "public",
+      }, tx);
+      return created;
+    });
+    await autoAssignTicket({ ticketId: ticket.id, priority: ticket.priority, team: ticket.team }).catch(() => null);
 
     return {
-      ticketId: ticket?.id,
+      ticketId: ticket.id,
       status: "created",
       message: "تیکت با موفقیت برای تیم پشتیبانی ثبت شد",
     };

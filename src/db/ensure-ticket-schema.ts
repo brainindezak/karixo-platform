@@ -117,9 +117,11 @@ async function apply(): Promise<void> {
  * healthy database in a single round-trip.
  */
 export function ensureTicketSchema(): Promise<void> {
-  // Production schema changes run only through the separately credentialed
-  // release migration; a request must never self-heal with runtime privileges.
-  if (process.env.NODE_ENV === "production") return Promise.resolve();
+  // Schema changes run only through the separately credentialed release
+  // migration. An RLS-scoped runtime/test connection never self-heals with DDL.
+  if (process.env.NODE_ENV === "production" || process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+    return Promise.resolve();
+  }
   if (!ensured) {
     ensured = apply().catch((err) => {
       // Allow a retry on the next request and keep the failure observable.

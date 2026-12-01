@@ -144,6 +144,9 @@ export async function POST(req: NextRequest) {
   try {
     await ensureTicketSchema();
     // ── Dispute promotion: ticket (support desk) + arbitration case (escrow hold) ──
+    if (draft.category === "dispute" && STAFF_ROLES.includes(String(auth.callerUser.user.role))) {
+      return NextResponse.json({ error: "FORBIDDEN", message: "پرونده اختلاف باید توسط مشتری یا متخصصِ طرف سفارش ثبت شود" }, { status: 403 });
+    }
     if (draft.relatedRequestId) {
       const permission = await canLinkRequest(draft.relatedRequestId, auth.callerUser);
       if (!permission.ok) {
@@ -190,21 +193,20 @@ export async function POST(req: NextRequest) {
         }).onConflictDoNothing({ target: disputes.requestId, where: sql`"status" <> 'closed'` }).returning({ id: disputes.id });
         disputeId = dispute?.id ?? null;
       }
+      await recordTicketEvent({
+        ticketId: ticket.id,
+        actorId: auth.callerUser.user.id,
+        actorRole: String(auth.callerUser.user.role),
+        type: "created",
+        toValue: draft.category,
+        visibility: "public",
+        note: disputeId ? "پرونده داوری مرتبط نیز ایجاد شد" : null,
+      }, tx);
       return { ticket, disputeId };
     });
 
-    // History: the creation record is the first row of the ticket's own
-    // timeline, and the only one that is always public (the customer sees it
-    // immediately on `/support/[id]`, even before any agent replies).
-    await recordTicketEvent({
-      ticketId: created.ticket.id,
-      actorId: auth.callerUser.user.id,
-      actorRole: String(auth.callerUser.user.role),
-      type: "created",
-      toValue: draft.category,
-      visibility: "public",
-      note: created.disputeId ? "پرونده داوری مرتبط نیز ایجاد شد" : null,
-    });
+    // The initial record is committed atomically with the ticket and any
+    // linked arbitration case; no successful ticket can lack its creation event.
 
     // Hand the ticket to the least-loaded agent. A failure here must never lose
     // the ticket: it stays in the shared queue and the desk picks it up.

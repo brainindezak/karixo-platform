@@ -63,14 +63,19 @@ export interface TicketEventRow {
 export interface RecordTicketEventInput {
   ticketId: string;
   type: TicketEventType;
-  /** NULL for system events. */
+  /** NULL for the signed automatic router only. */
   actorId?: string | null;
   actorRole?: string | null;
   fromValue?: string | null;
   toValue?: string | null;
   note?: string | null;
   visibility?: TicketEventVisibility;
+  /** Share the exact message timestamp when the event is part of a reply transaction. */
+  createdAt?: Date;
 }
+
+type TicketTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type TicketConnection = typeof db | TicketTransaction;
 
 /** Default audience per event type — the internal ones are the exception. */
 function defaultVisibility(type: TicketEventType): TicketEventVisibility {
@@ -150,10 +155,10 @@ export function describeTicketEvent(input: {
  * healed on the way in, so a fresh database records history from the very
  * first ticket instead of silently dropping it until the next deploy.
  */
-export async function recordTicketEvent(input: RecordTicketEventInput): Promise<void> {
+export async function recordTicketEvent(input: RecordTicketEventInput, connection: TicketConnection = db): Promise<void> {
+  await ensureTicketSchema();
   try {
-    await ensureTicketSchema();
-    await db.insert(ticketEvents).values({
+    await connection.insert(ticketEvents).values({
       ticketId: input.ticketId,
       actorId: input.actorId ?? null,
       actorRole: clean(input.actorRole, 20),
@@ -162,8 +167,10 @@ export async function recordTicketEvent(input: RecordTicketEventInput): Promise<
       toValue: clean(input.toValue),
       note: clean(input.note, 2000),
       visibility: input.visibility ?? defaultVisibility(input.type),
+      ...(input.createdAt ? { createdAt: input.createdAt } : {}),
     });
   } catch (err) {
+    if (connection !== db) throw err;
     console.warn(
       "[tickets] history write skipped:",
       err instanceof Error ? err.message : err
