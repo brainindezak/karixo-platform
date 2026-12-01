@@ -195,9 +195,15 @@ jobs:
           test "$(docker image inspect --format '{{len .Config.ExposedPorts}}' karixo-worker:ci)" = '0'
 
       - name: Native encrypted capture and isolated logical restore
+        shell: bash
         run: |
-          docker run --rm --network none --mount "type=bind,source=$PWD/scripts/tests/run-native-backup-fixture.sh,target=/tmp/restore-fixture.sh,readonly" \
-            --entrypoint bash karixo-backup:ci /tmp/restore-fixture.sh
+          set -o pipefail
+          if docker run --rm --network none --mount "type=bind,source=$PWD/scripts/tests/run-native-backup-fixture.sh,target=/tmp/restore-fixture.sh,readonly" \
+               --entrypoint bash karixo-backup:ci /tmp/restore-fixture.sh 2>&1 | tee "$RUNNER_TEMP/native-fixture.log"; then
+            exit 0
+          fi
+          tail -n 8 "$RUNNER_TEMP/native-fixture.log" | tr -d '\r' | sed -e 's/%/%25/g' | while IFS= read -r line; do printf '::error title=Native fixture::%s\n' "$line"; done
+          exit 1
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -205,6 +211,12 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Run Web and real Worker images on isolated verified-TLS PostgreSQL
+        shell: bash
         run: |
+          set -o pipefail
           B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
-          LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-gerdoo-container-fixture.sh "$B/bin"
+          if LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-gerdoo-container-fixture.sh "$B/bin" 2>&1 | tee "$RUNNER_TEMP/gerdoo-container.log"; then
+            exit 0
+          fi
+          tail -n 12 "$RUNNER_TEMP/gerdoo-container.log" | tr -d '\r' | sed -e 's/%/%25/g' | while IFS= read -r line; do printf '::error title=Gerdoo container fixture::%s\n' "$line"; done
+          exit 1
