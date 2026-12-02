@@ -20,6 +20,17 @@ set -eu
 # Never pass it to the web process (including NEXT's child environment).
 unset MIGRATION_DATABASE_URL || true
 
+# Carry the image's verified build identity into the runtime environment. The
+# file is written by the release-meta build stage and enforced to be 40-hex at
+# image build time; the preflight (scripts/startup-check.mjs) refuses to boot
+# in production when it is missing or malformed. A value supplied by the
+# platform is never trusted here — only the image is authoritative.
+image_release_sha="$(cat /app/image-release-sha 2>/dev/null || true)"
+if [ -n "$image_release_sha" ]; then
+  KARIXO_RELEASE_SHA="$image_release_sha"
+  export KARIXO_RELEASE_SHA
+fi
+
 PORT="${PORT:-3000}"
 HOSTNAME="${HOSTNAME:-0.0.0.0}"
 export PORT HOSTNAME

@@ -26,7 +26,7 @@ secret() { clean node -e 'console.log(require("node:crypto").randomBytes(32).toS
 webpass=$(secret); workerpass=$(secret)
 marker=$(clean node -e 'console.log(require("node:crypto").randomUUID())')
 clean openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=pg.fixture.invalid \
-  -addext subjectAltName=DNS:pg.fixture.invalid -keyout "$work/key.pem" -out "$work/cert.pem" >/dev/null 2>&1
+  -addext basicConstraints=critical,CA:TRUE -addext subjectAltName=DNS:pg.fixture.invalid -keyout "$work/key.pem" -out "$work/cert.pem" >/dev/null 2>&1
 chmod 644 "$work/cert.pem"
 clean "$bin/initdb" -D "$work/db" -U fixture_owner --auth-local=trust --auth-host=scram-sha-256 --no-locale --encoding=UTF8 >/dev/null
 cat > "$work/db/pg_hba.conf" <<'CONF'
@@ -61,7 +61,9 @@ await db.connect();
 try {
   assert.equal((await db.query('SELECT inet_server_addr() IS NULL AS isolated')).rows[0].isolated,true);
   await db.query(`CREATE ROLE karixo_worker NOLOGIN; CREATE ROLE fixture_worker LOGIN PASSWORD '${FIXTURE_WORKER}' IN ROLE karixo_worker;
-    CREATE ROLE fixture_web LOGIN PASSWORD '${FIXTURE_WEB}'; CREATE SCHEMA karixo_ops;
+    -- The Web boots as karixo_runtime in production (see postgres-roles.sql and
+    -- 0062's runtime allowlist); the fixture must grant the same privileges.
+    CREATE ROLE fixture_web LOGIN PASSWORD '${FIXTURE_WEB}' IN ROLE karixo_runtime; CREATE SCHEMA karixo_ops;
     CREATE TABLE karixo_ops.managed_target(singleton bool,target_id uuid,database_oid oid);
     GRANT USAGE ON SCHEMA karixo_ops TO fixture_web;
     GRANT SELECT ON karixo_ops.managed_target, public.users, public.sessions, public.rate_limit_buckets,

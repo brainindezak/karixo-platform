@@ -199,11 +199,13 @@ curl -fsS https://<دامنه>/api/categories | head -c 200
 for p in / /services /specialists; do curl -s -o /dev/null -w "%{http_code} $p\n" "https://<دامنه>$p"; done
 ```
 
+مقدار `release` توسط `web-start.sh` از فایل `/app/image-release-sha` (ساختِ release-meta، با SHA کامل commit) خوانده و export می‌شود؛ اگر نباشد preflight در Production رد می‌شود. رویداد `rls_context_not_enabled` (اطلاع‌رسانی، نه خطا) یعنی rollout هویت RLS هنوز خاموش است و فقط preflight مهاجرت بررسی شد:
+
 در لاگ سرویس باید این ترتیب را ببینید:
 
 ```json
 {"component":"web","event":"starting","port":"3000","node":"v22..."}
-{"component":"startup","event":"config_ok","origin":"https://<دامنه>","release":null}
+{"component":"startup","event":"config_ok","origin":"https://<دامنه>","release":"<40hex>"}
 {"component":"startup","event":"database_ready","attempts":1}
 {"component":"startup","event":"reference_data","categories":125,"services":901,"provinces":31,"roles":5,"incomplete":[]}
 ▲ Next.js 16.x  ✓ Ready
@@ -223,6 +225,9 @@ for p in / /services /specialists; do curl -s -o /dev/null -w "%{http_code} $p\n
 | `site_url_must_be_bare_origin` | path/query/credential دارد | فقط `https://host[:port]` |
 | `site_url_must_be_hostname` | به‌جای دامنه، IP است | نام دامنه بدهید |
 | `database_url_missing` | `DATABASE_URL` ست نشده | Connection سرویس دیتابیس را کپی کنید |
+| `image_release_sha_missing` | در production هویت build ایمیج (`KARIXO_RELEASE_SHA`) خالی است | ایمیج را از Dockerfile این commit بسازید؛ مقدار دستی env را ست نکنید — مقدار معتبر فقط از `/app/image-release-sha` می‌آید |
+| `image_release_sha_invalid` | مقدار ۴۰ کاراکتر hex نیست | `RELEASE_SHA` (یا `GITHUB_SHA`) را در build بررسی کنید؛ ایمیج را دوباره بسازید |
+| `payment_rls_migration_missing` | migrationهای RLS پرداخت (۰۰۶۸–۰۰۷۱) یا privilegeهای `karixo_runtime` اعمال نشده | `node scripts/release-runflare.mjs` (یا `migrate:managed`) را اجرا کنید؛ grant گسترده ندهید |
 | `database_tls_must_be_verify_full` | `DATABASE_SSL` غیر از `verify-full` | مقدار را درست کنید؛ TLS را پایین نیاورید |
 | `node_tls_verification_disabled` | `NODE_TLS_REJECT_UNAUTHORIZED=0` | حذف کنید |
 | `staff_pepper_unconfigured` | `AUTH_PASSWORD_PEPPER` کوتاه/خالی | ≥۱۶ کاراکتر تصادفی |

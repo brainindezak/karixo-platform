@@ -13,7 +13,13 @@
 //   2. Optionally proves database reachability and the applied schema
 //      (KARIXO_STARTUP_DB_CHECK, default on): bounded retries while the
 //      database is still starting, an immediate stop when the schema was
-//      never migrated (retrying cannot fix that).
+//      never migrated (retrying cannot fix that). The payment RLS migration
+//      is required on every boot; the transaction-bound RLS identity
+//      (DATABASE_RLS_CONTEXT_ENABLED=true, an operator opt-in rollout) is
+//      additionally proven only when that rollout is switched on.
+//   3. Requires the image build identity (KARIXO_RELEASE_SHA, 40-hex, injected
+//      by the container from /app/image-release-sha) in production, because the
+//      managed-runtime readiness gate cannot pass without it.
 //   3. Optionally reports reference-data completeness read-only
 //      (KARIXO_STARTUP_REFERENCE_CHECK, default on). A fresh database without
 //      categories/cities/roles is *reported*, never silently "fixed" here —
@@ -97,6 +103,13 @@ function validateSiteUrl() {
 }
 
 function validateConfig() {
+  // The image carries a 40-hex build identity; the managed-runtime readiness
+  // gate refuses to serve without it, so fail here with a stable reason code.
+  if (env("NODE_ENV") === "production") {
+    const sha = env("KARIXO_RELEASE_SHA");
+    if (!sha) fail("image_release_sha_missing");
+    if (!/^[a-f0-9]{40}$/.test(sha)) fail("image_release_sha_invalid");
+  }
   const origin = validateSiteUrl();
   if (!env("DATABASE_URL")) fail("database_url_missing");
   if (env("DATABASE_RLS_CONTEXT_ENABLED") === "true") {
@@ -127,7 +140,8 @@ function validateConfig() {
   return { origin, production };
 }
 
-async function verifyRlsContext(client) {
+/** Payment RLS migration presence: grants, guards, indexes and table RLS. */
+async function verifyPaymentRls(client) {
   const { rows: [paymentRls] } = await client.query(`SELECT
     to_regprocedure('public.karixo_rls_authorize_payment_mutation(text,text,bigint,uuid,text)') IS NOT NULL
     AND to_regprocedure('public.karixo_rls_guard_escrow_write()') IS NOT NULL
@@ -152,10 +166,10 @@ async function verifyRlsContext(client) {
   if (!paymentRls?.enabled) {
     throw Object.assign(new Error("payment RLS migration is missing"), { code: "KARIXO_PAYMENT_RLS_MIGRATION_MISSING" });
   }
-  if (env("DATABASE_RLS_CONTEXT_ENABLED") !== "true") {
-    throw Object.assign(new Error("payment RLS requires verified transaction identity"), { code: "KARIXO_PAYMENT_RLS_DISABLED" });
-  }
-  if (env("DATABASE_RLS_CONTEXT_ENABLED") !== "true") return;
+}
+
+/** Transactional RLS identity: only when DATABASE_RLS_CONTEXT_ENABLED=true. */
+async function verifyRlsIdentity(client) {
   const { rows: [ready] } = await client.query(`SELECT public.karixo_rls_context_ready() AS ready,
     has_function_privilege(current_user,'public.karixo_rls_set_user_identity(text,bigint,uuid,bigint,text)','EXECUTE') AS can_set,
     has_function_privilege(current_user,'public.karixo_rls_user_id()','EXECUTE') AS can_read_subject`);
@@ -201,7 +215,12 @@ async function probeDatabase() {
                public.system_settings, public.roles
          LIMIT 0
       `);
-      await verifyRlsContext(client);
+      await verifyPaymentRls(client);
+      if (env("DATABASE_RLS_CONTEXT_ENABLED") === "true") {
+        await verifyRlsIdentity(client);
+      } else {
+        log("rls_context_not_enabled");
+      }
       await client.end().catch(() => {});
       return { ok: true, attempts };
     } catch (error) {
@@ -209,7 +228,6 @@ async function probeDatabase() {
       const code = safeCode(error);
       const rlsFailureReasons = {
         KARIXO_PAYMENT_RLS_MIGRATION_MISSING: "payment_rls_migration_missing",
-        KARIXO_PAYMENT_RLS_DISABLED: "payment_rls_requires_transaction_identity",
         KARIXO_RLS_KEY_MISSING: "rls_context_key_not_provisioned",
         KARIXO_RLS_PRIVILEGES: "rls_context_runtime_privileges_invalid",
         KARIXO_RLS_KEY_MISMATCH: "rls_context_key_mismatch",
