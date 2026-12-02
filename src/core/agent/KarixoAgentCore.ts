@@ -20,7 +20,7 @@ import {
 } from "@/db/schema";
 import { and, desc, eq, exists, inArray, sql } from "drizzle-orm";
 import { PROVINCES } from "@/db/geography";
-import { CATEGORIES, serviceIdsForCategorySlug } from "@/db/taxonomy";
+import { activeServiceIdsForCategorySlug, fetchCatalogTree } from "@/db/catalog";
 import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { isDevelopmentOnlyRequestId, isDevelopmentOnlyUserId } from "@/core/dev/testData";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
@@ -108,7 +108,7 @@ export class KarixoAgentCore {
       return { intent: null, specialists: [], categories: [], services: [] };
     }
 
-    const intent = this.extractEntities(raw);
+    const intent = await this.extractEntities(raw);
 
     const conditions = [...PUBLIC_SPECIALIST_CONDITIONS];
     if (intent.provinceSlug) {
@@ -118,7 +118,7 @@ export class KarixoAgentCore {
       conditions.push(eq(specialistProfiles.cityId, intent.citySlug));
     }
     if (intent.categorySlug) {
-      const serviceIds = serviceIdsForCategorySlug(intent.categorySlug);
+      const serviceIds = await activeServiceIdsForCategorySlug(db, intent.categorySlug);
       conditions.push(serviceIds.length > 0
         ? exists(db.select({ id: specialistServices.id })
             .from(specialistServices)
@@ -177,13 +177,16 @@ export class KarixoAgentCore {
     return {
       intent,
       specialists,
-      suggestedCategories: intent.categorySlug
-        ? CATEGORIES.filter((c) => c.slug === intent.categorySlug)
-        : CATEGORIES.slice(0, 4),
+      // DB-sourced suggestions: { slug, name, icon } — a compact picker
+      // payload, never the seed tree.
+      suggestedCategories: (await fetchCatalogTree(db, { activeOnly: true })).categories
+        .filter((c) => !intent.categorySlug || c.slug === intent.categorySlug)
+        .slice(0, 4)
+        .map((c) => ({ slug: c.slug, name: c.name, icon: c.icon })),
     };
   }
 
-  private extractEntities(raw: string) {
+  private async extractEntities(raw: string) {
     const intent: {
       rawQuery: string;
       categorySlug?: string;
@@ -219,7 +222,13 @@ export class KarixoAgentCore {
       if (intent.provinceSlug) break;
     }
 
-    for (const c of CATEGORIES) {
+    // Category vocabulary from the live catalog (active rows only) — admin
+    // renames/deactivations are honored, admin-created subcategories match.
+    const catalogTree = await fetchCatalogTree(db, { activeOnly: true });
+    const categoryVocab = catalogTree.categories.flatMap((c) => [
+      { slug: c.slug, name: c.name, subcategories: c.subcategories, icon: c.icon },
+    ]);
+    for (const c of categoryVocab) {
       if (raw.includes(c.name)) {
         intent.categorySlug = c.slug;
         intent.categoryName = c.name;
@@ -271,7 +280,6 @@ export class KarixoAgentCore {
     history?: Array<{ sender: "user" | "agent"; text: string }>;
   }): Promise<DeepSupportResponse> {
     const raw = (input.message || "").trim();
-    const entities = this.extractEntities(raw);
 
     // If an external LLM API key is configured in env (e.g. OpenAI / OpenRouter / Groq), call the real neural model!
     const apiKey = process.env.OPENAI_API_KEY || process.env.AI_API_KEY || process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY;
@@ -367,6 +375,7 @@ export class KarixoAgentCore {
         diagnosticReply = `علائم اعلام‌شده بررسی شد. با توجه به نوع نقص فنی، نیازمند عیب‌یابی حضوری توسط تکنسین دارای تجهیزات اندازه‌گیری است.`;
       }
 
+      const entities = await this.extractEntities(raw);
       const response: DeepSupportResponse = {
         reply: `${diagnosticReply}
 
@@ -395,6 +404,7 @@ export class KarixoAgentCore {
     }
 
     if (/چقدر میشه|هزینه|قیمت|تعرفه|نرخ|دست‌مزد|اجرت|حدوداً چنده/i.test(raw)) {
+      const entities = await this.extractEntities(raw);
       const categorySlug = entities.categorySlug;
       const response: DeepSupportResponse = {
         reply: "برای این خدمت، فعلاً دادهٔ کافی و تأییدشده از پروژه‌های واقعیِ تکمیل‌شده برای اعلام بازهٔ قیمت در دسترس نیست. مبلغ نهایی را از پیشنهادهای متخصصان و شرایط قرارداد بررسی کنید؛ کاریکسو قیمت یا نتیجه را تضمین نمی‌کند.",
@@ -538,7 +548,9 @@ export class KarixoAgentCore {
 
       const serviceIds = req.serviceId
         ? [req.serviceId]
-        : serviceIdsForCategorySlug(req.categoryId);
+        : req.categoryId
+          ? await activeServiceIdsForCategorySlug(db, req.categoryId)
+          : [];
       if (serviceIds.length === 0) return { matchedCount: 0, specialistIds: [] };
 
       const conditions = [...PUBLIC_SPECIALIST_CONDITIONS];

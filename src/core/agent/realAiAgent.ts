@@ -1,3 +1,5 @@
+// Seeded taxonomy — catalog vocabulary for prompt guidance and category-slug validation.
+// NOT a catalog source of truth; the DB owns what actually exists.
 // ─── KARIXO REAL FRONTIER AI AGENT ENGINE ─────────────────────────────────
 // Native connection to top-tier frontier LLM providers (Groq, OpenRouter,
 // OpenAI, DeepSeek, Anthropic) with Tool Calling & Autonomous Execution.
@@ -10,7 +12,7 @@
 import { db } from "@/db";
 import { specialistProfiles, specialistServices, users, tickets } from "@/db/schema";
 import { and, desc, eq, exists, inArray, isNull } from "drizzle-orm";
-import { CATEGORY_BY_SLUG, serviceIdsForCategorySlug } from "@/db/taxonomy";
+import { activeServiceIdsForCategorySlug, fetchCatalogTree } from "@/db/catalog";
 import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { PROVINCES } from "@/db/geography";
 import { karixoAgent } from "./KarixoAgentCore";
@@ -92,7 +94,7 @@ export const AGENT_TOOLS = [
 export async function executeAgentTool(toolName: string, args: Record<string, any>, userId?: string | null) {
   if (toolName === "search_specialists") {
     const serviceIds = typeof args.categorySlug === "string"
-      ? serviceIdsForCategorySlug(args.categorySlug)
+      ? await activeServiceIdsForCategorySlug(db, args.categorySlug)
       : [];
     if (serviceIds.length === 0) return { found: 0, specialists: [], reason: "unknown_or_empty_category" };
 
@@ -150,7 +152,11 @@ export async function executeAgentTool(toolName: string, args: Record<string, an
   }
 
   if (toolName === "estimate_project_cost") {
-    const knownCategory = typeof args.categorySlug === "string" && CATEGORY_BY_SLUG.has(args.categorySlug);
+    const knownCategory =
+      typeof args.categorySlug === "string" &&
+      (await fetchCatalogTree(db, { activeOnly: true })).categories.some(
+        (c) => c.slug === args.categorySlug
+      );
     return {
       available: false,
       reason: knownCategory ? "insufficient_verified_market_data" : "unknown_category",

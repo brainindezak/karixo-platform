@@ -14,6 +14,15 @@
 // exports nothing that cannot be recomputed from them.
 //
 // Pure: no DB, no I/O, no client input. Deterministic module-load-time work.
+//
+// TEMPORARY COMPATIBILITY (documented, with a removal path): the aggregates
+// below (allowedBookingModes union, supportsMilestones/requiresScheduling/
+// supportsDeposit ANY, and the `serviceCount` taxonomy count) describe the
+// workflow MODEL, not any specialist — enforcement lives in the DB-aware
+// booking resolver and the capability resolver (both seed-free). The
+// `serviceCount` number is the TAXONOMY count, shown as «خدمت در کاتالوگ»;
+// removal path: serve per-category DB counts from /api/catalog/active (or
+// drop the number from the panel) and delete WORKFLOW_STATS from here.
 
 import {
   SERVICE_BOOKING_MODES,
@@ -37,7 +46,8 @@ export interface WorkflowCategoryFacts {
   category: ServiceWorkflowCategory;
   /** From `workflowLabelFa` — never restated here. */
   labelFa: string;
-  /** How many taxonomy services fall in this category (`WORKFLOW_STATS`). */
+  /** Taxonomy (seed) count of services in this category — display copy,
+   *  NOT the DB catalog count. See the module header for the removal path. */
   serviceCount: number;
   /**
    * True when at least one service in this category is deliverable/phased work.

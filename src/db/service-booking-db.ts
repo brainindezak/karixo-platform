@@ -27,16 +27,11 @@ import {
 import { riskRank, type ServiceRiskLevel } from "@/db/service-risk";
 import { resolveRiskProfiles } from "@/db/catalog";
 import { DEFAULT_DEPOSIT_PERCENTAGE } from "@/db/service-deposit";
+import { DEPOSIT_REQUIRED_CATEGORY_SLUGS } from "@/db/deposit-policy";
 
 type Db = NodePgDatabase;
 
-/** Top-level categories whose services reserve a date/venue (deposit default). */
-const DEPOSIT_REQUIRED_CATEGORY_SLUGS = new Set([
-  "events",
-  "photography",
-  "tourism",
-  "entertainment",
-]);
+const DEPOSIT_CATEGORY_SET: ReadonlySet<string> = new Set(DEPOSIT_REQUIRED_CATEGORY_SLUGS);
 
 const REASON_FA: Record<ServiceWorkflowCategory, string> = {
   appointment: "خدمت وقت‌محور — رزرو در بازه زمانی مشخص",
@@ -170,7 +165,7 @@ export async function resolveServiceBookingProfile(
   } as unknown as FlatSpecialty);
 
   const depositRequired =
-    DEPOSIT_REQUIRED_CATEGORY_SLUGS.has(topSlug) || rank >= riskRank("HIGH");
+    DEPOSIT_CATEGORY_SET.has(topSlug) || rank >= riskRank("HIGH");
 
   const profile: ServiceWorkflowProfile = {
     slug: row.slug,

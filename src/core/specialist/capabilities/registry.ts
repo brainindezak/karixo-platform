@@ -17,8 +17,8 @@
 //     identity        → deriveIdentityState / isIdentityApproved  (core/trust/identityStatus)
 //     eligibility     → getServiceEligibility                     (core/trust/qualification)
 //     booking tier    → getSpecialistPermissionLevel              (core/booking/permissionSystem)
-//     prerequisites   → getServiceRequirements / evaluateRequirements (db/service-requirements)
-//     workflow scope  → deriveWorkflowProfile                     (db/service-workflow)
+//     prerequisites   → getServiceRequirementsWithRisk / evaluateRequirements (db/service-requirements; risk from DB)
+//     workflow scope  → persisted service_booking_configs (DB; gap-filled from DB rows)
 //     rollout         → evaluateFeatureFlag                       (core/config/feature-flags)
 //
 // WHY CODE, NOT A DB TABLE (§H-12)

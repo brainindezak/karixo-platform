@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { eq, inArray } from "drizzle-orm";
+import { db } from "@/db";
+import { categories, services } from "@/db/schema";
 import {
   CATEGORIES,
   ALL_SPECIALTIES,
@@ -125,6 +128,61 @@ export async function GET(req: NextRequest) {
         subtitle: breadcrumb,
         icon: specialty.categoryIcon,
         href: `/specialists?specialty=${specialty.slug}`,
+      });
+    }
+  }
+
+  // DB-native specialties — admin-created services exist nowhere in the seed,
+  // so without this branch they would be undiscoverable from day one. The
+  // seeded index above stays the primary (Persian-robust) matcher; this adds
+  // exactly the rows the seed cannot know about, matched on name only.
+  const seededIds = new Set(ALL_SPECIALTIES.map((s) => serviceIdFromSlug(s.slug)));
+  const nativeRows = await db
+    .select({
+      id: services.id,
+      slug: services.slug,
+      name: services.name,
+      categoryId: services.categoryId,
+    })
+    .from(services)
+    .where(eq(services.isActive, true));
+  const nativeExtra = nativeRows.filter((row) => !seededIds.has(row.id));
+  if (nativeExtra.length > 0) {
+    const subIds = [...new Set(nativeExtra.map((row) => row.categoryId))];
+    const subs = await db
+      .select({
+        id: categories.id,
+        slug: categories.slug,
+        name: categories.name,
+        parentId: categories.parentId,
+        isActive: categories.isActive,
+      })
+      .from(categories)
+      .where(inArray(categories.id, subIds));
+    const topIds = [
+      ...new Set(subs.map((r) => r.parentId).filter((v): v is string => Boolean(v))),
+    ];
+    const tops = topIds.length
+      ? await db
+          .select({ id: categories.id, name: categories.name, icon: categories.icon, isActive: categories.isActive })
+          .from(categories)
+          .where(inArray(categories.id, topIds))
+      : [];
+    const subById = new Map(subs.map((r) => [r.id, r]));
+    const topById = new Map(tops.map((r) => [r.id, r]));
+    for (const row of nativeExtra) {
+      if (!matchesQuerySmart(row.name, query)) continue;
+      const sub = subById.get(row.categoryId);
+      if (!sub?.isActive) continue; // subtree deactivated → hidden
+      const top = sub.parentId ? topById.get(sub.parentId) : undefined;
+      if (top && !top.isActive) continue;
+      pushResult({
+        id: row.id,
+        type: "service",
+        title: row.name,
+        subtitle: `${top?.name ?? sub.name} › ${sub.name}`,
+        icon: top?.icon ?? "🛠️",
+        href: `/specialists?specialty=${row.slug}`,
       });
     }
   }

@@ -381,6 +381,11 @@ function evidenceRequirements(
  * @returns `null` for a slug the canonical taxonomy does not contain — callers
  *   must fail closed rather than present an empty requirement list.
  */
+// NOTE (runtime authority): runtime decision paths must call
+// getServiceRequirementsWithRisk() with the DB-resolved profile (override →
+// seeded rule → fail closed). This seeded-lookup entry point remains for the
+// seed-time derivation and for shape tests; it is not consulted by any
+// runtime gate.
 export function getServiceRequirements(slugOrServiceId: string | null | undefined): Requirement[] | null {
   if (!slugOrServiceId) return null;
   const slug = serviceSlugFromId(slugOrServiceId) ?? slugOrServiceId;

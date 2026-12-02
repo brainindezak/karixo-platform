@@ -66,7 +66,7 @@ function Affordances({ group }: { group: WorkflowGroup }) {
       )}
       <Badge variant="default" size="sm">
         <span className="num-tabular" dir="ltr">
-          {facts.serviceCount.toLocaleString("fa-IR")} خدمت در کاتالوگ
+          {facts.serviceCount.toLocaleString("fa-IR")} خدمت در کاتالوگ مرجع
         </span>
       </Badge>
     </div>

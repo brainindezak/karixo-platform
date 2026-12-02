@@ -131,6 +131,22 @@ export async function resolveRiskProfiles(
   return out;
 }
 
+/**
+ * DB-authoritative: ids of ACTIVE services under a TOP-LEVEL category slug.
+ * Replaces the seeded `serviceIdsForCategorySlug()` at runtime — an admin-created
+ * service is found by this and missed by the seed. Returns [] for an unknown
+ * or deactivated category (callers must handle the empty case).
+ */
+export async function activeServiceIdsForCategorySlug(
+  db: Db,
+  categorySlug: string
+): Promise<string[]> {
+  const tree = await fetchCatalogTree(db, { activeOnly: true });
+  const cat = tree.categories.find((c) => c.slug === categorySlug);
+  if (!cat) return [];
+  return cat.subcategories.flatMap((sub) => sub.specialties.map((s) => s.id));
+}
+
 // ─── Catalog tree ───────────────────────────────────────────────────────────
 
 /**

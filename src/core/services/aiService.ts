@@ -1,3 +1,5 @@
+// Seeded taxonomy — catalog vocabulary for prompt guidance and category-slug validation.
+// NOT a catalog source of truth; the DB owns what actually exists.
 // ─── KARIXO AI-READY SERVICE ──────────────────────────────────────────────
 // Provider-independent interface for future AI features with complete 25-category coverage.
 //
