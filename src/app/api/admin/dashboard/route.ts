@@ -63,6 +63,12 @@ export async function GET(req: NextRequest) {
       .select({ value: count() })
       .from(verificationDocuments)
       .where(eq(verificationDocuments.status, "pending"));
+    // Approved-but-expired evidence is invisible to the pending queue — count
+    // it explicitly so moderators can chase re-uploads.
+    const [expiredVerifications] = await db
+      .select({ value: count() })
+      .from(verificationDocuments)
+      .where(sql`${verificationDocuments.status}='approved' AND ${verificationDocuments.expiresAt} <= now()`);
     const [unansweredTickets] = await db
       .select({ value: count() })
       .from(tickets)
@@ -76,6 +82,7 @@ export async function GET(req: NextRequest) {
     const pendingSettlementsCount = Number(pendingSettlements?.value ?? 0);
     const openDisputesCount = Number(openDisputes?.value ?? 0);
     const pendingVerificationsCount = Number(pendingVerifications?.value ?? 0);
+    const expiredVerificationsCount = Number(expiredVerifications?.value ?? 0);
     const unansweredTicketsCount = Number(unansweredTickets?.value ?? 0);
 
     // Charts — real last 6 months aggregated from payments/requests
@@ -176,6 +183,7 @@ export async function GET(req: NextRequest) {
           pendingSettlements: pendingSettlementsCount,
           openDisputes: openDisputesCount,
           pendingVerifications: pendingVerificationsCount,
+          expiredVerifications: expiredVerificationsCount,
         },
         charts: {
           revenueTrend,
@@ -186,6 +194,7 @@ export async function GET(req: NextRequest) {
         recentActivity,
         urgentActions: {
           pendingVerifications: pendingVerificationsCount,
+          expiredVerifications: expiredVerificationsCount,
           openDisputes: openDisputesCount,
           pendingSettlements: pendingSettlementsCount,
           unansweredTickets: unansweredTicketsCount,
