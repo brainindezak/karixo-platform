@@ -153,13 +153,35 @@ export class IdentityAssurance {
       let iban: string | null = null;
       let scope: string;
       if (input.kind === "PROFESSIONAL") {
-        const risk = getServiceRiskProfile(input.service);
-        if (!risk || (input.credential === "DOCUMENT" && !input.documentId)) throw new AssuranceError("SCOPE_INVALID");
+        // DB-authoritative service scope check (seeded OR admin-created):
+        // the service row must exist, the whole tree must be active, and the
+        // service must be risk-classified (seeded rule or an explicit admin
+        // override — the same precedence as the catalog everywhere else).
+        const svcRows = await c.query<{ id: string; slug: string }>(
+          `SELECT s.id, s.slug FROM services s
+           JOIN categories sub ON sub.id = s.category_id
+           LEFT JOIN categories top ON top.id = sub.parent_id
+           WHERE (s.slug = $1 OR s.id = $1) AND s.is_active AND sub.is_active AND (top.id IS NULL OR top.is_active)
+           LIMIT 1`,
+          [input.service]
+        );
+        const svc = svcRows.rows[0];
+        const classified =
+          !!svc &&
+          (Boolean(getServiceRiskProfile(svc.slug)) ||
+            Boolean(
+              (await c.query(`SELECT 1 FROM service_risk_overrides WHERE service_id = $1 LIMIT 1`, [svc.id])).rowCount
+            ));
+        if (!svc || !classified || (input.credential === "DOCUMENT" && !input.documentId)) throw new AssuranceError("SCOPE_INVALID");
         const specialist = (await c.query("SELECT 1 FROM specialist_profiles WHERE user_id=$1", [actor.id])).rowCount;
         if (!specialist) throw new AssuranceError("SCOPE_INVALID");
+        // The document must be evidence that can actually support the claim:
+        // approved and unexpired — the same rule the reviewer applies when
+        // deciding ACCEPT_DOCUMENT (see review.ts), so a case can never be
+        // opened against evidence that is dead on arrival.
         if (input.documentId && !(await c.query(`SELECT 1 FROM verification_documents d JOIN specialist_profiles p ON d.specialist_id=p.id
            JOIN stored_files f ON d.file_url='/api/files/'||f.id::text AND f.owner_user_id=p.user_id AND f.visibility='private' AND f.bucket='documents'
-           WHERE d.id=$1 AND p.user_id=$2 AND d.document_type IN ('license','certificate','business','portfolio')`, [input.documentId, actor.id])).rowCount) throw new AssuranceError("NOT_FOUND");
+           WHERE d.id=$1 AND p.user_id=$2 AND d.status='approved' AND (d.expires_at IS NULL OR d.expires_at>now()) AND d.document_type IN ('license','certificate','business','portfolio')`, [input.documentId, actor.id])).rowCount) throw new AssuranceError("NOT_FOUND");
         scope = identityFingerprint(this.key, "scope", JSON.stringify([input.service, input.credential, input.code ?? null, input.documentId ?? null]));
       } else if (input.kind === "BUSINESS") {
         scope = identityFingerprint(this.key, "scope", `${input.company}:${input.purpose}`);
@@ -245,12 +267,20 @@ export class IdentityAssurance {
   }
   async choices(actor: PilotActor) {
     const { rows: [choice] } = await this.pool.query(`SELECT
-      (SELECT coalesce(jsonb_agg(x),'[]') FROM (SELECT d.id,d.document_type,d.status FROM verification_documents d
+      (SELECT coalesce(jsonb_agg(x),'[]') FROM (SELECT d.id,d.document_type,
+        -- Effective status: an expired license/certificate is NOT a usable
+        -- document, even if the stored status still reads approved. Mirrors
+        -- src/core/trust/documentValidity.ts (approved && expires_at > now).
+        CASE WHEN d.status='approved' AND d.expires_at IS NOT NULL AND d.expires_at <= now() THEN 'expired' ELSE d.status END AS status,
+        d.expires_at
+        FROM verification_documents d
         JOIN stored_files f ON f.owner_user_id=p.user_id AND f.bucket='documents' AND f.visibility='private' AND d.file_url='/api/files/'||f.id::text
         WHERE d.specialist_id=p.id AND d.document_type IN ('license','certificate','business','portfolio') ORDER BY d.submitted_at DESC LIMIT 30) x) documents,
-      (SELECT coalesce(jsonb_agg(x),'[]') FROM (SELECT b.id,b.bank_name,b.masked_pan FROM specialist_bank_cards b WHERE b.specialist_id=p.id ORDER BY b.created_at DESC LIMIT 20) x) cards
+      (SELECT coalesce(jsonb_agg(x),'[]') FROM (SELECT b.id,b.bank_name,b.masked_pan FROM specialist_bank_cards b WHERE b.specialist_id=p.id ORDER BY b.created_at DESC LIMIT 20) x) cards,
+      (SELECT coalesce(jsonb_agg(x),'[]') FROM (SELECT s.id,s.slug,s.name FROM specialist_services ss JOIN services s ON s.id=ss.service_id
+        WHERE ss.specialist_id=p.id AND ss.is_active=true AND s.is_active ORDER BY s.name) x) services
       FROM specialist_profiles p WHERE p.user_id=$1`,[actor.id]);
-    return choice ?? { documents:[],cards:[] };
+    return choice ?? { documents:[],cards:[],services:[] };
   }
   async list(actor: PilotActor) {
     const { rows } = await this.pool.query(`SELECT v.id,v.kind,v.created_at,v.valid_until,pc.service_slug,pc.credential_type,

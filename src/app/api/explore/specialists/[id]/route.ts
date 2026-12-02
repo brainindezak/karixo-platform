@@ -13,7 +13,7 @@ import {
 } from "@/db/schema";
 import { publicCapabilitySummary } from "@/core/specialist/deliveryCapabilities";
 import { isIdentityApproved, buildPublicQualificationSummary } from "@/core/trust/qualification";
-import { getServiceRiskProfile } from "@/db/service-risk";
+import { resolveRiskProfiles } from "@/db/catalog";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
 import { getRealReviewStats, PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 
@@ -138,8 +138,14 @@ export async function GET(
     .where(eq(specialistServices.specialistId, id))
     .orderBy(services.name);
 
+  // DB-authoritative risk per claimed service (override → seeded rule →
+  // fail closed), so an admin-created specialty shows its real tier here.
+  const riskMap = await resolveRiskProfiles(
+    db,
+    claimRows.map((c) => ({ id: c.serviceId, slug: c.serviceSlug, name: c.serviceName }))
+  );
   const qualificationEntries = claimRows.flatMap((c) => {
-    const risk = getServiceRiskProfile(c.serviceSlug);
+    const risk = riskMap.get(c.serviceId)?.profile ?? null;
     if (!risk) return [];
     const summary = buildPublicQualificationSummary({
       serviceSlug: c.serviceSlug,

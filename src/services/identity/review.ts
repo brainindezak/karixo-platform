@@ -11,6 +11,45 @@ export type ReviewActor = PilotActor & { role: string };
 export async function lockReviewer(c: PoolClient, actor: ReviewActor, action: ReviewAction) {
   if (!(await consumeReviewStepUp(c, actor, action))) throw new AssuranceError("STEP_UP_REQUIRED");
 }
+// DB-authoritative risk resolution for a service slug (override → seeded →
+// fail closed). Raw-SQL twin of resolveRiskProfiles() in src/db/catalog.ts,
+// for this raw-pool module. Returns null when the service cannot be resolved
+// or classified — callers treat null as not-approvable.
+async function resolveRiskForSlug(
+  c: Pick<Pool | PoolClient, "query">,
+  slug: string
+): Promise<{ risk: string; requiresLicense: boolean; allowExperiential: boolean } | null> {
+  const svc = (
+    await c.query<{ id: string; slug: string }>(
+      `SELECT id, slug FROM services WHERE slug = $1 OR id = $1 LIMIT 1`,
+      [slug]
+    )
+  ).rows[0];
+  if (svc) {
+    const o = (
+      await c.query<{ risk_level: string; requires_license: boolean }>(
+        `SELECT risk_level, requires_license FROM service_risk_overrides WHERE service_id = $1 LIMIT 1`,
+        [svc.id]
+      )
+    ).rows[0];
+    if (o) {
+      return {
+        risk: o.risk_level,
+        requiresLicense: o.requires_license,
+        allowExperiential: !o.requires_license && o.risk_level !== "CRITICAL",
+      };
+    }
+    const seeded = getServiceRiskProfile(svc.slug);
+    return seeded
+      ? { risk: seeded.risk, requiresLicense: seeded.requiresLicense, allowExperiential: seeded.allowExperiential }
+      : null;
+  }
+  const seeded = getServiceRiskProfile(slug);
+  return seeded
+    ? { risk: seeded.risk, requiresLicense: seeded.requiresLicense, allowExperiential: seeded.allowExperiential }
+    : null;
+}
+
 export async function decideAssurance(pool: Pool, actor: ReviewActor, id: string, decision: "ACCEPT_DOCUMENT" | "REJECT" | "REFER" | "SUSPEND", reason: ReviewReason) {
   return identityTransaction(pool, async (c) => {
     await lockReviewer(c, actor, {type:"case",id,action:decision,reason});
@@ -28,7 +67,7 @@ export async function decideAssurance(pool: Pool, actor: ReviewActor, id: string
         FROM professional_credentials d JOIN verification_documents doc ON doc.id=d.document_id JOIN specialist_profiles s ON s.id=doc.specialist_id AND s.user_id=$2
         LEFT JOIN stored_files f ON f.owner_user_id=s.user_id AND f.bucket='documents' AND f.visibility='private' AND doc.file_url='/api/files/'||f.id::text
         WHERE d.case_id=$1 AND d.credential_type='DOCUMENT'`, [id, row.user_id]);
-      const risk = doc && getServiceRiskProfile(doc.slug);
+      const risk = doc && (await resolveRiskForSlug(c, doc.slug));
       if (doc && (await c.query("SELECT 1 FROM verification_policy_rules WHERE service_slug=$1", [doc.slug])).rowCount) throw new AssuranceError("STATE_CONFLICT");
       if (row.kind !== "PROFESSIONAL" || row.status !== "MANUAL_REVIEW" || !doc?.valid || !risk || risk.requiresLicense || !risk.allowExperiential || risk.risk === "HIGH" || risk.risk === "CRITICAL") throw new AssuranceError("STATE_CONFLICT");
     }
@@ -41,7 +80,10 @@ export async function decideAssurance(pool: Pool, actor: ReviewActor, id: string
   });
 }
 export async function setStricterPolicy(pool: Pool, actor: ReviewActor, slug: string, reason: "REGULATORY" | "FRAUD_RISK" | "SAFETY") {
-  if (actor.role !== "super_admin" || !getServiceRiskProfile(slug)) throw new AssuranceError("SCOPE_INVALID");
+  // The stricter-policy rule is keyed by service slug, so the slug must be a
+  // real catalog service — seeded OR admin-created (DB-native rows always
+  // carry an override or resolve via the seeded rule).
+  if (actor.role !== "super_admin" || !(await resolveRiskForSlug(pool, slug))) throw new AssuranceError("SCOPE_INVALID");
   return identityTransaction(pool, async (c) => {
     await lockReviewer(c, actor, {type:"policy",slug,reason});
     // Only takes away acceptance, never loosens the canonical taxonomy. No

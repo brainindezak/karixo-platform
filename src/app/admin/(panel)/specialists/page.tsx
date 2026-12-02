@@ -33,7 +33,7 @@ interface AdminSpecialist {
   verificationStatus: string;
   isAvailable: boolean;
   skills: string[];
-  documents: Array<{ documentType: string; status: string }>;
+  documents: Array<{ documentType: string; status: string; expiresAt?: string | null }>;
   qualifications: {
     approved: number;
     pending: number;
@@ -75,6 +75,7 @@ const statusMeta: Record<string, { label: string; variant: "success" | "warning"
   rejected: { label: "رد شده", variant: "danger" },
   review_required: { label: "نیازمند بازبینی", variant: "warning" },
   suspended: { label: "معلق", variant: "danger" },
+  expired: { label: "منقضی شده", variant: "danger" },
 };
 
 const RISK_LABEL_FA: Record<string, string> = {
@@ -358,6 +359,11 @@ export default function AdminSpecialistsPage() {
                       <span className="font-bold text-white text-xs">{DOC_LABELS[doc.documentType] || doc.documentType}</span>
                       <Badge variant={meta.variant} size="sm">{meta.label}</Badge>
                     </div>
+                    {doc.expiresAt && (
+                      <span className="text-[9px] text-zinc-500 tabular-nums">
+                        اعتبار تا {new Date(doc.expiresAt).toLocaleDateString("fa-IR")}
+                      </span>
+                    )}
                     {doc.status === "pending" && (
                       <div className="flex items-center gap-2">
                         <Button size="sm" variant="success" className="text-xs font-bold" loading={busyId === `${doc.documentType}:approve`} onClick={() => void reviewDocument(doc.documentType, "approve")}>

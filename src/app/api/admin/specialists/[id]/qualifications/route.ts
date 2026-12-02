@@ -4,8 +4,8 @@ import { db } from "@/db";
 import { specialistServiceQualifications, services, specialistProfiles } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
 import { isIdentityApproved, qualificationPathLabelFa, qualificationStatusLabelFa } from "@/core/trust/qualification";
-import { slugFromServiceId } from "@/core/trust/qualification-db";
-import { getServiceRiskProfile, riskLabelFa } from "@/db/service-risk";
+import { riskLabelFa } from "@/db/service-risk";
+import { resolveRiskProfiles } from "@/db/catalog";
 
 // ─── ADMIN: PER-SPECIALIST SERVICE QUALIFICATIONS ──────────────────────────
 // GET /api/admin/specialists/[id]/qualifications
@@ -57,6 +57,13 @@ export async function GET(
 
   const identityApproved = isIdentityApproved(profile.verificationStatus);
 
+  // DB-authoritative risk per service (override → seeded rule → fail-closed);
+  // an admin-created specialty always carries its override here.
+  const riskMap = await resolveRiskProfiles(
+    db,
+    rows.map((r) => ({ id: r.serviceId, slug: r.serviceSlug, name: r.serviceName }))
+  );
+
   return NextResponse.json({
     success: true,
     data: {
@@ -64,7 +71,8 @@ export async function GET(
       identityVerified: identityApproved,
       identityStatus: profile.verificationStatus,
       qualifications: rows.map((r) => {
-        const risk = getServiceRiskProfile(slugFromServiceId(r.serviceId));
+        const resolved = riskMap.get(r.serviceId);
+        const risk = resolved?.profile ?? null;
         return {
           id: r.id,
           serviceId: r.serviceId,
