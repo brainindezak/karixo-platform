@@ -57,6 +57,17 @@ if (appTables.length !== 89) {
   process.exit(2);
 }
 
+// Reviewed tables created AFTER the frozen 0062 baseline whose own migrations
+// grant runtime DML directly (0098). Unlike the function/RLS-only protected
+// stores below, these belong in the runtime allowlist: the adoption re-grant
+// must re-apply their privileges or every request touching them fails closed
+// after cutover. Privilege sets mirror exactly what those migrations grant.
+const postBaselineAppTables = [
+  { name: "service_risk_overrides", privileges: "SELECT, INSERT, UPDATE, DELETE" },
+  { name: "specialist_skills_unmapped", privileges: "SELECT, INSERT, UPDATE" },
+];
+const postBaselineNames = new Set(postBaselineAppTables.map((t) => t.name));
+
 async function oneObject(statement) {
   await client.query("BEGIN");
   try {
@@ -125,7 +136,7 @@ async function main() {
     "user_auth_credentials",
   ]);
   const approvedViews = new Set(["karixo_marketplace_requests"]);
-  const expected = new Set([...appTables, ...protectedTables, ...approvedViews,
+  const expected = new Set([...appTables, ...postBaselineNames, ...protectedTables, ...approvedViews,
     "_karixo_migrations", "_karixo_managed_migration_state"]);
   const { rows: relations } = await client.query(`
     SELECT c.relname, c.relkind, c.relowner, c.relrowsecurity, c.relforcerowsecurity
@@ -329,6 +340,9 @@ async function main() {
     await client.query("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM karixo_runtime");
     const grantList = appTables.map(name => `public.${quoteIdent(name)}`).join(", ");
     await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ${grantList} TO karixo_runtime`);
+    for (const table of postBaselineAppTables) {
+      await client.query(`GRANT ${table.privileges} ON TABLE public.${quoteIdent(table.name)} TO karixo_runtime`);
+    }
     // Public account hard-delete is not used by product flows (account closure
     // is an explicit anonymizing update). Keep it out of the runtime allowlist.
     await client.query("REVOKE DELETE ON TABLE public.users FROM karixo_runtime");
@@ -363,15 +377,24 @@ async function main() {
     FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname='public' AND c.relkind IN ('r','p')
   `);
+  const postBaselinePrivileges = new Map(postBaselineAppTables.map((t) => [t.name, t.privileges]));
   for (const acl of effectiveAcl) {
     const allowlisted = appTables.includes(acl.relname);
+    const postBaseline = postBaselinePrivileges.get(acl.relname);
     const appendOnly = ["ledger_entries", "financial_audit_logs"].includes(acl.relname);
-    const expected = {
-      can_select: allowlisted,
-      can_insert: allowlisted,
-      can_update: allowlisted && !appendOnly,
-      can_delete: allowlisted && !appendOnly && acl.relname !== "users",
-    };
+    const expected = postBaseline
+      ? {
+          can_select: /SELECT/.test(postBaseline),
+          can_insert: /INSERT/.test(postBaseline),
+          can_update: /UPDATE/.test(postBaseline),
+          can_delete: /DELETE/.test(postBaseline),
+        }
+      : {
+          can_select: allowlisted,
+          can_insert: allowlisted,
+          can_update: allowlisted && !appendOnly,
+          can_delete: allowlisted && !appendOnly && acl.relname !== "users",
+        };
     if (Object.keys(expected).some(key => acl[key] !== expected[key])) {
       throw new Error(`RUNTIME_ACL_OUTSIDE_ALLOWLIST:${acl.relname}`);
     }
@@ -392,7 +415,7 @@ async function main() {
     migratorRole: "karixo_migrator",
     runtimeRole: "karixo_runtime",
     changedObjects: changed,
-    applicationRelations: appTables.length,
+    applicationRelations: appTables.length + postBaselineAppTables.length,
     legacyDmlBridgeRetained: true,
     credentials: "set externally before release/cutover",
     next: "set role passwords; run release with MIGRATION_DATABASE_URL; verify karixo_runtime; then switch DATABASE_URL",

@@ -46,6 +46,13 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
       VALUES($1,'VERIFIED',$2,$3,$4,$5,now(),now()+interval '1 day')`,[p.id,identityFingerprint(key,"national",`test-unique-${p.id}`),identityFingerprint(key,"phone",p.phone),identityClaimFingerprint(key,{...claim,mobile:p.phone}),IDENTITY_POLICY]);
   }
   await pool.query("INSERT INTO specialist_profiles(id,user_id) VALUES('identity-settler',$1),('identity-professional',$2)",[settler.id,pro.id]);
+  // Catalog fixture: the runtime scope check is DB-authoritative (an ACTIVE
+  // service row whose risk is classified by the seeded rule or an override).
+  // Seed one LOW-risk category tree so PROFESSIONAL scope checks exercise the
+  // real DB path instead of failing on an empty services table.
+  await pool.query("INSERT INTO categories(id,name,slug,is_active,sort_order) VALUES('fixture-catalog-top','فیکسچر','fixture-catalog-top',true,900) ON CONFLICT(id) DO NOTHING");
+  await pool.query("INSERT INTO categories(id,name,slug,is_active,sort_order,parent_id) VALUES('fixture-catalog-sub','فیکسچر زیردسته','fixture-catalog-sub',true,900,'fixture-catalog-top') ON CONFLICT(id) DO NOTHING");
+  await pool.query("INSERT INTO services(id,category_id,name,slug,is_active,sort_order) VALUES('svc_home_cleaning','fixture-catalog-sub','نظافت منزل','home-cleaning',true,900) ON CONFLICT(id) DO NOTHING");
   const card=randomUUID(), card2=randomUUID();
   const makeIban=(tail:string)=>Array.from({length:98},(_,i)=>`IR${String(i).padStart(2,"0")}${"0".repeat(19)}${tail}`).find(canonicalIban)!;
   const iban=makeIban("009"), otherIban=makeIban("021");
