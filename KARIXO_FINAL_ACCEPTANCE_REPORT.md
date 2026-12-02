@@ -1,25 +1,26 @@
 # گزارش نهایی پذیرش Karixo — انتشار روی Runflare
 
-**تاریخ:** ۲۰۲۶-۱۲-۰۲ · **شاخه:** `arena/d011a715-karixo-platform` · **HEAD:** `cf752e128829c3c5617e8733489c4b85117e8395`
-کار مبنا: گزارش قبلی (CI شش job سبز، contract 112/112، هویت 41/41، disposable 76/76، migration `0097`) نقطه شروع بود؛ این گزارش وضعیت واقعی پس از اجرای مستقل و پاک‌سازی زیر را ثبت می‌کند.
+**تاریخ:** ۲۰۲۶-۱۲-۰۲ · **شاخه:** `arena/d011a715-karixo-platform` · **HEAD:** `264c7d5a1131819aa4c36830e1680ddb4c2f9a09`
+کار مبنا: گزارش قبلی (CI شش job سبز، contract 112/112، هویت 41/41، disposable 76/76، migration `0097`) نقطه شروع بود؛ این گزارش وضعیت واقعی پس از اجرای مستقل، پاک‌سازی و — برخلاف گزارش قبلی — **CI سبز واقعی روی همین SHA** را ثبت می‌کند.
 
 ## ۱. حکم نهایی: **NO-GO برای انتشار عمومی Production** ⚠️ مشروط
 
 این شاخه اکنون یک حالت خودسازگار، تست‌شده و متمرکز بر **Runflare** دارد؛ اما GO فقط با شواهد زیر مجاز است که هنوز در دسترس نیستند:
 
-1. اجرای واقعی CI روی این SHA و سبزش (workflow روی push این شاخه اجرا می‌شود).
-2. ساخت Docker و boot guard چهار image در محیطی که Docker دارد (در این محیط هیچ Dockerای نبود).
-3. مانور backup/restore واقعی روی مقصد مستقل + اندازه‌گیری RPO/RTO (فقط fixtureهای ایزوله و CI هستند).
-4. staging واقعی روی Runflare (DB/secrets/DNS/TLS) و پذیرش مالک.
-5. اثبات ظرفیت/SLA در staging (ارقام localhost ≠ SLA تولید).
-6. تصمیم RLS در سطح برنامه (کلید `DATABASE_RLS_CONTEXT_*` در هیچ محیطی provision نشده؛ جداسازی چند-کاربرهٔ کل برنامه ادعا نمی‌شود).
+1. staging واقعی روی Runflare (DB/secrets/DNS/TLS) و پذیرش مالک.
+2. مانور backup/restore واقعی روی مقصد مستقل + اندازه‌گیری RPO/RTO (مکانیزم آن در CI سبز است؛ محیط staging/مقصد مستقل اجرا نشده).
+3. اثبات ظرفیت/SLA در staging (ارقام localhost ≠ SLA تولید).
+4. تصمیم RLS در سطح برنامه (کلید `DATABASE_RLS_CONTEXT_*` در هیچ محیطی provision نشده؛ جداسازی چند-کاربرهٔ کل برنامه ادعا نمی‌شود).
+5. merge با تأیید مالک (CI این SHA سبز است؛ merge خودکار انجام نشده).
 
 تا آن زمان: **NO-GO**. هیچ‌یک از این موارد را نمی‌توان با تست مصنوعی جایگزین کرد و نتیجهٔ سبزِ دروغین پذیرفتنی نیست.
 
-## ۲. هش‌ها و وضعیت worktree
-- Commit این تحویل: `cf752e128829c3c5617e8733489c4b85117e8395` (149 فایل، +384/−1146). Base: `699b951` (merge PR #46).
-- `git status` پس از commit: **تمیز** (۰ فایل تغییرنیافته). Build artifacts و `scripts/.build/` git-ignore هستند.
-- Pushed: `origin/arena/d011a715-karixo-platform` (branch جدید).
+## ۲. هش‌ها، CI و وضعیت worktree
+- Commitهای این تحویل: `cf752e1` (پاک‌سازی) → `16d3f06` (fix مسیر بوت web: نقش fixture، RLS opt-in، تزریق KARIXO_RELEASE_SHA) → `264c7d5` (fix اتصال HOSTNAME) + این commit (گزارش). Base: `699b951` (merge PR #46).
+- **CI روی `264c7d5`: هر ۶ job سبز** (Release candidate، run 46865871236 پس از rerun): Runflare image build and boot guard · Isolated database and recovery · Contracts and offline hosted build · Browser chromium/firefox/webkit (هر کدام ۳۹ passed).
+- Chromium در یک run با `ECONNRESET` گذرا شکست و در rerun سبز شد؛ این flakiness در ریسک‌ها ثبت می‌شود و نباید نادیده گرفته شود.
+- `git status` پس از commitها: **تمیز**. Build artifacts و `scripts/.build/` git-ignore هستند.
+- Pushed: `origin/arena/d011a715-karixo-platform`.
 
 ## ۳. اصلاحات کلیدی این تحویل (Netlify/Gerdoo → Runflare)
 **حذف کامل Netlify:** `netlify.toml`، `netlify/functions/*` (background worker و schedulerهای hourly/daily)، وابستگی `@netlify/plugin-nextjs` (۲ پکیج از lockfile)، مسیر standalone بسته‌بندی (`NEXT_PRIVATE_STANDALONE`/`NEXT_DEPLOYMENT_ID`)، `frame-src https://app.netlify.com` از CSP، و `KARIXO_MAINTENANCE_SECRET`/endpoint HTTP نگهداری. نگهداری حالا فقط Docker worker (`scripts/run-worker.mjs` + `maintenance-handler.ts`) است؛ gating با نقش PG کم‌اختیار + قفل advisory + صف، نه shared secret.
@@ -56,10 +57,12 @@
 | hosted preview build (`CONTEXT=deploy-preview`) | ✅ exit 0 — **228/228 صفحه**، `BUILD_ID` موجود |
 | SEO/GEO HTTP smoke (build واقعی) | ✅ ۷۵ مسیر، ۴۴ صفحهٔ ایندکس‌پذیر |
 | `run-local-hosted-check.sh` (TLS/target/backup-refusal) | ✅ هر دو gate سبز |
-| inventory `users`-access | ✅ بازتولید و committed (فقط line-number drift) |
-| Docker build ۴ image + boot guard | ❌ **اجرا نشد** (Docker در این محیط نیست؛ فقط CI) |
-| Playwright chromium/firefox/webkit | ❌ **اجرا نشد** (browserها دانلود نشده‌اند؛ فقط CI) |
-| Backup/restore واقعی | ❌ **اجرا نشد** (age/rclone/pg_dump و Docker موجود نیست؛ fixture فقط syntax/YAML-check شد؛ CI این را اجرا می‌کند) |
+| inventory `users`-access | ✅ بازتولید و committed (فقط line-number drift؛ دوباره پس از fixهای آخر اعمال شد) |
+| Docker build ۴ image + boot guard | ✅ **CI سبز**: `Runflare image build and boot guard` — ساخت `web`/`worker`/`release`/`backup`، default=web با EXPOSE 8080، refusalهای boot، fixture کامل کانتینر روی PG ایزولهٔ verified-TLS (liveness/readiness/worker effects/restart/graceful stop) |
+| Backup fixture بومی (encrypted capture + isolated logical restore) | ✅ **CI سبز** (هر دو job؛ native fixture) |
+| Playwright chromium/firefox/webkit | ✅ **CI سبز** (۳۹ passed هر کدام + reviewer MFA/evidence؛ یک ECONNRESET گذرا در chromium که در rerun سبزش است) |
+| Restore drill روی staging/مقصد مستقل | ❌ **اجرا نشد** (نیازمند محیط staging واقعی) |
+| Backup end-to-end روی دادهٔ واقعی | ❌ **اجرا نشد** (نیازمند مقصد مستقل و pg_dump/age/rclone محیط واقعی) |
 | `npm test` بدون DB | اجرا نشد برای DB-backed suites (دیتابیس محلی ماندگار وجود ندارد) |
 
 ## ۷. وضعیت cleanup و بهداشت کد
@@ -72,7 +75,8 @@
 ## ۸. مهاجرت Netlify/Gerdoo → Runflare: وضعیت حذف
 - هیچ وابستگی اجرایی/بیلد/CI به Netlify یا Gerdoo باقی نمانده (grep کامل: فقط banner تاریخی گزارش‌ها، قاعدهٔ guard روی `netlify.toml`، و `@sentry/vercel-edge` به‌عنوان peer optional ترانزیتی Sentry — مستقیم نیست و قابل حذف نیست).
 - `package.json`: هیچ `@netlify/*`؛ اسکریپت‌ها با نام managed.
-- CI branch `arena/**` روی این commit اجرا می‌شود؛ **نتیجهٔ آن را مالک/منظر باید تأیید کند**؛ تا سبز نشدن، این SHA release candidate نیست.
+- CI branch `arena/**` روی `264c7d5` **سبز است**؛ merge همچنان نیازمند تأیید مالک است و این SHA بدون آن release نهایی نیست.
+- نکتهٔ مهم: CI دو باگ واقعی در مسیر بوت وب پیدا کرد که هیچ تست محلی‌ای نمی‌گرفت: (۱) fixture نقش web را مثل production (`karixo_runtime`) نمی‌ساخت → preflight هرگز بالغ نمی‌شد؛ (۲) `web-start.sh` مقدار `HOSTNAME` تزریق‌شده توسط docker را مبنای bind می‌گرفت → وب بالا می‌آمد ولی روی ‎127.0.0.1 شنیده نمی‌شد (local sim آن مسیر را دور می‌زد؛ CI آن را گرفت). هر دو اصلاح و ثبت شد.
 
 ## ۹. آمادگی Runflare
 - `Dockerfile` (Node 22 bookworm-slim، ۴ target)، `deploy/runflare/web-start.sh` (preflight `startup-check.mjs` → `next start` روی 0.0.0.0:$PORT)، healthcheck `/api/live`، SIGTERM، `USER node/postgres`، `.dockerignore` صحیح.
@@ -82,30 +86,29 @@
 - Worker بدون ingress؛ در صورت رد سرویس بدون پورت، cron خصوصی با همان SHA و env جایگزین شود (مستند در RUNFLARE-DEPLOY-FA.md).
 
 ## ۱۰. بکاپ/بازیابی، ظرفیت و پایداری
-- **بکاپ:** `capture-postgres-backup.mjs` (snapshot repeatable-read RO → `pg_dump --format=custom` → `pg_restore --list` + decode کامل به /dev/null → age+rclone publish با `--immutable` و SHA read-back) از نظر gateها در `run-local-hosted-check.sh` تأیید شد؛ مانور end-to-end (decrypt + restore به DB تازه + بازشمارش rows/ACL) فقط در fixture CI است. **هیچ شاهدی روی محیط واقعی/مقصد مستقل وجود ندارد. RPO≤۵min/RTO≤۱h اثبات نشده‌اند.**
+- **بکاپ:** `capture-postgres-backup.mjs` (snapshot repeatable-read RO → `pg_dump --format=custom` → `pg_restore --list` + decode کامل به /dev/null → age+rclone publish با `--immutable` و SHA read-back) از نظر gateها در `run-local-hosted-check.sh` تأیید شد؛ مانور end-to-end (decrypt + restore به DB تازه + بازشمارش rows/ACL) در **fixture native CI سبز است** (encrypted capture + isolated logical restore). **هیچ شاهدی روی محیط واقعی/مقصد مستقل وجود ندارد. RPO≤۵min/RTO≤۱h هنوز با اجرای واقعی اندازه‌گیری نشده‌اند.**
 - **ظرفیت:** آخرین ارقام تاریخی محلی (۵۰ session، ۱۵۰ req، P95≈۵۷۵–۶۲۷ms؛ chat history ۲۴ هم‌زمان P95>۱s؛ pool=10 پایدارتر از 16) — محلی و تاریخی‌اند، نه SLA تولید.
 - **پایداری:** SIGTERM/restart، worker heartbeat، retry/dead-letter صف در تست‌های ایزوله سبز؛ هیچ load test staging انجام نشده.
 
 ## ۱۱. محدودیت‌های واقعی این محیط (آنچه من نمی‌توانم اثبات کنم)
-1. Docker daemon در دسترس نبود → imageها build نشدند؛ CMD/EXPOSE فقط استاتیک و طبق تست contract بازبینی شدند.
-2. Playwright browsers نصب نبود → هیچ آزمون UI واقعی (chromium/firefox/webkit) اجرا نشد.
-3. ابزارهای backup (`age`, `rclone`, `pg_dump`) و محیط مقصد وجود نداشتند → هیچ backup واقعاً ساخته/بازیابی نشد.
+1. Docker daemon در دسترس نبود → imageها **محلی** ساخته نشدند؛ ساخت و boot guardها در CI انجام و سبز شدند. هیچ‌کدام به‌عنوان اثبات staging/تولید تلقی نمی‌شوند.
+2. Playwright browsers محلی نصب نبود → آزمون‌های UI فقط در CI اجرا شد (۳ مرورگر × ۳۹ سناریو، سبز؛ یک ECONNRESET گذرا).
+3. ابزارهای backup و محیط مقصد وجود نداشتند → مانور end-to-end فقط روی fixture ایزولهٔ CI؛ روی دادهٔ واقعی هیچ backup/restore اجرا نشد.
 4. هیچ دسترسی به Runflare/PG تولید، secrets، DNS یا S3 وجود نداشت/استفاده نشد.
 5. LLM/PSP sandbox/OTP واقعی فراخوانی نشد (همه fixture/test-double).
 
 ## ۱۲. ریسک‌های باقی‌مانده
-- **بالا:** عدم restore واقعی + عدم staging — ممکن است خرابی داده در بازیابی کشف شود؛ RLS سراسری اثبات‌نشده؛ CI این SHA هنوز سبز تأیید نشده.
+- **بالا:** عدم restore drill روی staging → ممکن است خرابی داده فقط در بازیابی واقعی کشف شود؛ RLS سراسری اثبات‌نشده؛ merge هنوز با تأیید مالک انجام نشده؛ flakiness CI مرورگر (ECONNRESET یکباره) — با retry سبز شد ولی ریشه‌یابی نشده.
 - **متوسط:** P95 چت > آستانهٔ ۵۰۰ms؛ 0097 cancel برای bookings لینک‌شده ۴۰۹ می‌دهد (در جهت امن) ولی جریان مالی برای آن‌ها باید عملیاتی باشد؛ `drizzle/pending` (0043...) خارج journal است؛ drift شاخص‌ها طبق reportهای قبلی.
 - **پایین:** bannerهای تاریخی در اسناد؛ آمار تاریخی در READMEها.
 
 ## ۱۳. آنچه برای GO لازم است (به ترتیب)
-1. تأیید سبز CI (`Release candidate`) روی `cf752e1` + merge طبق فرآیند.
-2. `docker build` چهار target در محیط دارای Docker + boot guardها (محتویات workflow آماده است).
-3. staging Runflare: سرویس release با `release-runflare.mjs --check` → migrate؛ web/worker بالا؛ smoke روی `/api/live` و یک مسیر read-only.
-4. restore drill واقعی: backup از staging → restore به DB جدا → verify ledger/ACL/آخرین تراکنش → ثبت RPO/RTO اندازه‌گیری‌شده.
-5. load test staging با چند حساب مستقل؛ هدف P95<۵۰۰ms یا ثبت رسمی ریسک.
-6. تصمیم مالک دربارهٔ فعال‌سازی RLS سراسری (provision کلید + FORCE + پوشش جدول‌ها) یا سند ریسک امضاشده.
-7. تأیید TLS/DNS/CDN/WAF و monitoring بیرونی؛ فقط پس از آن cutover طبق `docs/FINAL-PRODUCTION-HANDOFF-FA.md` §۱۳.
+1. تأیید و merge توسط مالک (CI روی `264c7d5` سبز است) طبق فرآیند PR.
+2. staging Runflare: سرویس release با `release-runflare.mjs --check` → migrate؛ web/worker بالا؛ smoke روی `/api/live` و یک مسیر read-only (boot path و readiness روی CI و شبیه‌سازی محلی verified شده).
+3. restore drill واقعی: backup از staging → restore به DB جدا → verify ledger/ACL/آخرین تراکنش → ثبت RPO/RTO اندازه‌گیری‌شده.
+4. load test staging با چند حساب مستقل؛ هدف P95<۵۰۰ms یا ثبت رسمی ریسک.
+5. تصمیم مالک دربارهٔ فعال‌سازی RLS سراسری (provision کلید + FORCE + پوشش جدول‌ها) یا سند ریسک امضاشده.
+6. تأیید TLS/DNS/CDN/WAF و monitoring بیرونی؛ فقط پس از آن cutover طبق `docs/FINAL-PRODUCTION-HANDOFF-FA.md` §۱۳.
 
 ## ۱۴. جمع‌بندی
-آنچه این تحویل ثابت کرد: انسجام مخزن، typecheck/lint/تست‌های محلی (۲۳۲۹ بررسی + build واقعی + SEO) سبز است؛ رقابت payment/cancel با شواهد واقعی بسته شد؛ وابستگی Netlify/Gerdoo کاملاً حذف و مسیر Runflare یکپارچه شد. آنچه هنوز ثابت نشده: هر چیز بیرون از مخزن — imageهای واقعی، staging، restore واقعی، SLA، RLS سراسری. تا تکمیل §۱۳، **NO-GO** است و هیچ ادعای readiness تولیدی پذیرفتنی نیست.
+آنچه این تحویل ثابت کرد: انسجام مخزن، typecheck/lint/تست‌های محلی (۲۳۲۹ بررسی + build واقعی + SEO) سبز است؛ رقابت payment/cancel با شواهد واقعی بسته شد؛ وابستگی Netlify/Gerdoo کاملاً حذف و مسیر Runflare یکپارچه شد؛ **و CI هر ۶ job روی این SHA سبزه** — از جمله build چهار image، boot guard واقعی روی PG ایزولهٔ TLS، fixture backup/restore بومی، و سه مرورگر. آنچه هنوز ثابت نشده: staging واقعی، restore روی دادهٔ واقعی، SLA، RLS سراسری، و merge با تأیید مالک. تا تکمیل §۱۳، **NO-GO** است و هیچ ادعای readiness تولیدی پذیرفتنی نیست.
