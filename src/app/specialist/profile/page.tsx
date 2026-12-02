@@ -11,7 +11,6 @@ import {
   CheckCircle,
   Edit,
   Plus,
-  X,
   Save,
   Camera,
   MessageSquare,
@@ -31,10 +30,10 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { LocationPicker } from "@/components/ui/LocationPicker";
+import { SpecialtySelector } from "@/components/specialist/SpecialtySelector";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { showToast } from "@/components/ui/Toast";
 import { PROVINCE_BY_SLUG, CITY_BY_SLUG } from "@/db/geography";
-import { CATEGORIES, getSubcategorySpecialties } from "@/db/taxonomy";
 import { isIdentityApproved } from "@/core/trust/identityStatus";
 import { useCurrentUser, broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
@@ -50,7 +49,6 @@ interface SpecialistProfile {
   avatarUrl: string | null;
   phone: string | null;
   bio: string | null;
-  skills: string[];
   experienceYears: number;
   minProjectPrice: number | null;
   hourlyRate: number | null;
@@ -133,12 +131,6 @@ export default function SpecialistProfilePage() {
 
   // Form state.
   const [bio, setBio] = useState("");
-  const [skills, setSkills] = useState<string[]>([]);
-  const [newSkill, setNewSkill] = useState("");
-  // Taxonomy picker (single source of truth): دسته → زیردسته → خدمت
-  const [pickerCategory, setPickerCategory] = useState("");
-  const [pickerSubcategory, setPickerSubcategory] = useState("");
-  const [pickerSpecialty, setPickerSpecialty] = useState("");
   const [experienceYears, setExperienceYears] = useState(0);
   const [minProjectPrice, setMinProjectPrice] = useState("");
   const [hourlyRate, setHourlyRate] = useState("");
@@ -174,7 +166,6 @@ export default function SpecialistProfilePage() {
         setProfile(p);
         setAvatar(p.avatarUrl);
         setBio(p.bio ?? "");
-        setSkills(p.skills);
         setExperienceYears(p.experienceYears);
         setMinProjectPrice(p.minProjectPrice != null ? String(p.minProjectPrice) : "");
         setHourlyRate(p.hourlyRate != null ? String(p.hourlyRate) : "");
@@ -271,20 +262,6 @@ export default function SpecialistProfilePage() {
     } catch {
       showToast("error", "خطا در ارتباط با سرور");
     }
-  };
-
-  const addSkill = () => {
-    const skill = newSkill.trim();
-    if (skill && !skills.includes(skill)) {
-      playClickTick();
-      setSkills([...skills, skill]);
-      setNewSkill("");
-    }
-  };
-
-  const removeSkill = (s: string) => {
-    playClickTick();
-    setSkills(skills.filter((k) => k !== s));
   };
 
   const addHistory = () => {
@@ -395,7 +372,6 @@ export default function SpecialistProfilePage() {
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({
           bio,
-          skills,
           experienceYears,
           minProjectPrice: minProjectPrice ? Number(minProjectPrice) : undefined,
           hourlyRate: hourlyRate ? Number(hourlyRate) : undefined,
@@ -649,116 +625,12 @@ export default function SpecialistProfilePage() {
           )}
         </div>
 
-        {/* Skills */}
+        {/* Specialty selection — the ONLY write path is the structured selector */}
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div className="flex items-center justify-between mb-4">
             <h3 className="font-bold text-sm text-zinc-200">مهارت‌ها و تخصص‌های شما</h3>
-            <span className="text-xs text-zinc-400">{skills.length.toLocaleString("fa-IR")} مهارت</span>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {skills.map((skill) => (
-              <div key={skill} className="inline-flex items-center gap-2 px-3 py-1.5 bg-blue-500/10 text-blue-300 rounded-full text-xs font-medium border border-blue-500/20">
-                {skill}
-                {editing && (
-                  <button onClick={() => removeSkill(skill)} className="hover:text-red-400 cursor-pointer" aria-label={`حذف ${skill}`}>
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-          {editing && (
-            <div className="mt-4 flex gap-2">
-              <input
-                value={newSkill}
-                onChange={(e) => setNewSkill(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addSkill())}
-                placeholder="افزودن مهارت جدید..."
-                className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 text-xs text-white outline-none focus:border-blue-500"
-              aria-label="افزودن مهارت جدید" />
-              <Button size="sm" onClick={addSkill} className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">
-                <Plus size={14} className="ml-1" />
-                افزودن
-              </Button>
-            </div>
-          )}
-
-          {editing && (
-            <div className="mt-5 pt-5 border-t border-zinc-800/70">
-              <p className="text-[11px] text-zinc-400 mb-3">
-                افزودن از فهرست رسمی خدمات کاریکسو (دسته‌بندی واحد پلتفرم):
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <select
-                  value={pickerCategory}
-                  onChange={(e) => {
-                    setPickerCategory(e.target.value);
-                    setPickerSubcategory("");
-                    setPickerSpecialty("");
-                  }}
-                  aria-label="دسته‌بندی"
-                  className="bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-blue-500"
-                >
-                  <option value="">دسته‌بندی</option>
-                  {CATEGORIES.map((c) => (
-                    <option key={c.slug} value={c.slug}>{c.name}</option>
-                  ))}
-                </select>
-                <select
-                  value={pickerSubcategory}
-                  onChange={(e) => {
-                    setPickerSubcategory(e.target.value);
-                    setPickerSpecialty("");
-                  }}
-                  aria-label="زیردسته"
-                  disabled={!pickerCategory}
-                  className="bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-blue-500 disabled:opacity-40"
-                >
-                  <option value="">زیردسته</option>
-                  {CATEGORIES.find((c) => c.slug === pickerCategory)?.subcategories.map((sub) => (
-                    <option key={sub.slug} value={sub.slug}>{sub.name}</option>
-                  ))}
-                </select>
-                <select
-                  value={pickerSpecialty}
-                  onChange={(e) => setPickerSpecialty(e.target.value)}
-                  aria-label="خدمت"
-                  disabled={!pickerSubcategory}
-                  className="bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-blue-500 disabled:opacity-40"
-                >
-                  <option value="">خدمت / تخصص</option>
-                  {CATEGORIES.find((c) => c.slug === pickerCategory)
-                    ?.subcategories.find((s) => s.slug === pickerSubcategory)
-                    ? getSubcategorySpecialties(
-                        CATEGORIES.find((c) => c.slug === pickerCategory)!.subcategories.find((s) => s.slug === pickerSubcategory)!
-                      ).map((sp) => <option key={sp.slug} value={sp.slug}>{sp.name}</option>)
-                    : null}
-                </select>
-              </div>
-              <Button
-                size="sm"
-                className="mt-3 bg-zinc-800 hover:bg-zinc-700 text-xs font-bold rounded-xl"
-                disabled={!pickerSpecialty}
-                onClick={() => {
-                  const category = CATEGORIES.find((c) => c.slug === pickerCategory);
-                  const sub = category?.subcategories.find((s) => s.slug === pickerSubcategory);
-                  const specialty = sub
-                    ? getSubcategorySpecialties(sub).find((sp) => sp.slug === pickerSpecialty)
-                    : undefined;
-                  if (specialty && !skills.includes(specialty.name)) {
-                    playClickTick();
-                    setSkills([...skills, specialty.name]);
-                  }
-                  setPickerCategory("");
-                  setPickerSubcategory("");
-                  setPickerSpecialty("");
-                }}
-              >
-                <Plus size={14} className="ml-1" />
-                افزودن خدمت رسمی
-              </Button>
-            </div>
-          )}
+          <SpecialtySelector onSaved={loadProfile} />
         </div>
 
         {/* Portfolio */}
