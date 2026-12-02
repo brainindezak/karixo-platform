@@ -82,9 +82,11 @@ test("the container start path never migrates or seeds", () => {
   assert.doesNotMatch(entrypoint, /migrate|db:sync-reference|release-runflare/, "starting a container must not mutate the database");
   assert.match(entrypoint, /unset MIGRATION_DATABASE_URL/, "the deploy-only DSN must not reach the web process");
   assert.match(entrypoint, /node scripts\/startup-check\.mjs/, "preflight must run before Next");
-  assert.match(entrypoint, /exec node node_modules\/next\/dist\/bin\/next start --hostname "\$HOSTNAME" --port "\$PORT"/);
-  // 0.0.0.0 is what makes the platform's proxy reachable.
-  assert.match(entrypoint, /HOSTNAME="\$\{HOSTNAME:-0\.0\.0\.0\}"/);
+  assert.match(entrypoint, /exec node node_modules\/next\/dist\/bin\/next start --hostname "\$KARIXO_WEB_HOST" --port "\$PORT"/);
+  // 0.0.0.0 is what makes the platform's proxy reachable; Docker injects
+  // HOSTNAME=<container id>, which must never become the bind address.
+  assert.match(entrypoint, /KARIXO_WEB_HOST="\$\{KARIXO_WEB_HOST:-0\.0\.0\.0\}"/);
+  assert.doesNotMatch(entrypoint, /HOSTNAME="\$\{HOSTNAME/, "the docker-injected HOSTNAME must not choose the bind address");
 });
 
 test("the web image contains everything the release command needs", () => {
