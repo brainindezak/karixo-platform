@@ -617,6 +617,13 @@
       "when": 1796150000000,
       "tag": "0097_booking_payment_race_recheck",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1796230000000,
+      "tag": "0098_catalog_admin_and_risk_overrides",
+      "breakpoints": true
     }
   ]
 }

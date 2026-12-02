@@ -601,6 +601,72 @@ export const specialistServiceQualifications = pgTable(
   ]
 );
 
+// ─── SERVICE RISK OVERRIDES — the ONLY admin decision point for risk ──────
+// For the selection + admin path, PostgreSQL is the source of truth of the
+// catalog. Seeded taxonomy services keep the deterministic classifier in
+// src/db/service-risk.ts unless an override row exists; services created via
+// the admin API REQUIRE such a row (enforced in the create endpoint's
+// transaction), so a new specialty can never enter the system with a guessed
+// risk level. Overrides govern future evaluations and display only — past
+// qualification decisions are never rewritten.
+export const serviceRiskOverrides = pgTable(
+  "service_risk_overrides",
+  {
+    serviceId: text("service_id")
+      .primaryKey()
+      .references(() => services.id, { onDelete: "cascade" }),
+    riskLevel: varchar("risk_level", { length: 10 }).notNull(),
+    requiresLicense: boolean("requires_license").notNull().default(false),
+    reasonFa: text("reason_fa").notNull(),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_service_risk_overrides_risk_level").on(table.riskLevel),
+    index("idx_service_risk_overrides_created_by").on(table.createdBy),
+  ]
+);
+
+// ─── SKILLS UNMAPPED — preservation for legacy free-text skills ───────────
+// Free-text `specialist_profiles.skills` entries are not selectable anymore;
+// the deterministic migration maps what it can and preserves the rest here.
+// Nothing is deleted and nothing is guessed; an admin maps or discards each
+// row explicitly.
+export const specialistSkillsUnmapped = pgTable(
+  "specialist_skills_unmapped",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    specialistId: text("specialist_id")
+      .notNull()
+      .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+    rawSkill: text("raw_skill").notNull(),
+    status: varchar("status", { length: 20 }).notNull().default("unmapped"),
+    mappedServiceId: text("mapped_service_id").references(() => services.id, {
+      onDelete: "set null",
+    }),
+    reviewNote: text("review_note"),
+    reviewedBy: text("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_specialist_skills_unmapped_unique").on(
+      table.specialistId,
+      table.rawSkill
+    ),
+    index("idx_specialist_skills_unmapped_status").on(table.status),
+    index("idx_specialist_skills_unmapped_mapped_service_id").on(table.mappedServiceId),
+    index("idx_specialist_skills_unmapped_reviewed_by").on(table.reviewedBy),
+  ]
+);
+
 // ─── REQUESTS ───────────────────────────────────────────────────────────────
 
 export const requests = pgTable("requests", {
