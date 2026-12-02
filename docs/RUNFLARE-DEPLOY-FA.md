@@ -317,7 +317,7 @@ docker build --target backup -t karixo-backup .
 - [ ] Deploy command = `node scripts/release-runflare.mjs` و موفق بوده
 - [ ] سرویس وب: پورت 3000، healthcheck `/api/live`، healthy
 - [ ] `/api/health` کد 200 می‌دهد
-- [ ] `/api/categories` ۱۲۵ دسته برمی‌گرداند
+- [ ] `/api/categories` ۲۵ دستهٔ سطح‌بالا و ۹۰۱ خدمت از دیتابیس (نه seed ثابت) برمی‌گرداند
 - [ ] ورود `/super-admin/login` با رمز انجام شد و 2FA/Step-up بررسی شد
 - [ ] دامنه و HTTPS و canonical درست است
 - [ ] Backup اولیه گرفته شد
