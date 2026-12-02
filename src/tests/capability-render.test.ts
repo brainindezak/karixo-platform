@@ -43,6 +43,7 @@ import {
 } from "@/components/specialist/capability/modules";
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
 import { serviceIdFromSlug } from "@/db/taxonomy";
+import { getServiceRiskProfile } from "@/db/service-risk";
 
 let passed = 0;
 let failed = 0;
@@ -84,6 +85,11 @@ function fullCtx(overrides: Partial<CapabilityContext> = {}): CapabilityContext 
       avatar: true, bio: true, skills: true, portfolio: true, pricing: true, workHours: true,
     },
     claimedServiceIds: [APPOINTMENT_ID, PROJECT_ID],
+    // The production context builder always carries the DB-resolved risk map.
+    riskByServiceId: {
+      [APPOINTMENT_ID]: getServiceRiskProfile("ac-repair")!,
+      [PROJECT_ID]: getServiceRiskProfile("demolition")!,
+    },
     qualificationsByService: {
       [APPOINTMENT_ID]: { status: "approved", path: "documented" },
       [PROJECT_ID]: { status: "approved", path: "documented" },

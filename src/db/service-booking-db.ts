@@ -18,7 +18,6 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { services, categories } from "@/db/schema";
 import { serviceIdFromSlug, type FlatSpecialty } from "@/db/taxonomy";
 import {
-  WORKFLOW_BY_SLUG,
   classifyServiceWorkflow,
   bookingTypeForMode,
   type ServiceBookingMode,
@@ -154,21 +153,21 @@ export async function resolveServiceBookingProfile(
   const riskMap = await resolveRiskProfiles(db, [{ id: row.id, slug: row.slug, name: row.name }]);
   const resolved = riskMap.get(row.id);
   const risk = resolved?.risk ?? null;
-  const seeded = WORKFLOW_BY_SLUG.get(row.slug);
 
   // Fail-closed: an unclassifiable service is treated as MEDIUM for booking
   // purposes — allowed to be booked ONLY with approval, never direct.
   const effectiveRisk: ServiceRiskLevel = risk ?? "MEDIUM";
   const rank = riskRank(effectiveRisk);
   const defaultBookingMode: ServiceBookingMode = effectiveRisk === "LOW" ? "direct_booking" : "approval_required";
-  const defaultServiceCategory: ServiceWorkflowCategory =
-    seeded?.defaultServiceCategory ??
-    classifyServiceWorkflow({
-      slug: row.slug,
-      name: row.name,
-      categorySlug: topSlug,
-      subcategorySlug: sub?.slug ?? "",
-    } as unknown as FlatSpecialty);
+  // The workflow classification is derived from the DB row itself (name +
+  // category tree) — never from the static seed, so an admin edit to a
+  // service's name or category reclassifies it here without a redeploy.
+  const defaultServiceCategory: ServiceWorkflowCategory = classifyServiceWorkflow({
+    slug: row.slug,
+    name: row.name,
+    categorySlug: topSlug,
+    subcategorySlug: sub?.slug ?? "",
+  } as unknown as FlatSpecialty);
 
   const depositRequired =
     DEPOSIT_REQUIRED_CATEGORY_SLUGS.has(topSlug) || rank >= riskRank("HIGH");
@@ -186,7 +185,7 @@ export async function resolveServiceBookingProfile(
     supportsDeposit: depositRequired,
     supportsMilestones: defaultServiceCategory === "project" || defaultServiceCategory === "multi_day",
     requiresScheduling: defaultServiceCategory !== "project" && defaultServiceCategory !== "multi_day",
-    reasonFa: seeded?.reasonFa ?? REASON_FA[defaultServiceCategory],
+    reasonFa: REASON_FA[defaultServiceCategory],
   };
 
   return {

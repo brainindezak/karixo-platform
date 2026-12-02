@@ -43,22 +43,19 @@ import {
 import {
   evaluateRequirements,
   getIdentityRequirements,
-  getServiceRequirements,
   getServiceRequirementsWithRisk,
   type Requirement,
   type RequirementSnapshot,
 } from "@/db/service-requirements";
-import {
-  deriveWorkflowProfile,
-  type ServiceWorkflowCategory,
+import type {
+  ServiceWorkflowCategory,
 } from "@/db/service-workflow";
 import {
   getServiceEligibility,
   type EligibilityCode,
   type QualificationRowLike,
 } from "@/core/trust/qualification";
-import { getServiceRiskProfile, type ServiceRiskProfile } from "@/db/service-risk";
-import { serviceSlugFromId } from "@/db/taxonomy";
+import type { ServiceRiskProfile } from "@/db/service-risk";
 import { MIN_TRUST_SCORE_FOR_VERIFIED_TIER } from "@/core/booking/permissionSystem";
 import { MIN_COMPLETION_FOR_BOOKING_TIER } from "@/core/specialist/profileCompletion";
 
@@ -107,8 +104,11 @@ export interface CapabilityContext {
   qualificationsByService: Record<string, QualificationRowLike | null>;
   /**
    * Server-resolved risk profile per service id (admin override → seeded
-   * classifier). Optional so hand-built test contexts stay valid; when absent
-   * the pure seeded-taxonomy classifier is used.
+   * classifier → fail closed). Optional in the TYPE for hand-built fixtures,
+   * but when absent (or a service is missing from the map) every risk-gated
+   * decision FAILS CLOSED — the pure resolver never consults the static
+   * taxonomy at runtime. The context builder always sets it: it maps each
+   * claimed service id to its DB-resolved profile (or null).
    */
   riskByServiceId?: Record<string, ServiceRiskProfile | null>;
   /** serviceId → persisted workflow category (server-derived in Phase 1). */
@@ -253,15 +253,16 @@ function state(
 }
 
 /**
- * The workflow category a claimed service actually uses: the persisted config
- * when present (it is server-derived — Phase 1 made it non-client-supplied),
- * otherwise re-derived from the taxonomy so a service claimed before the
- * backfill still scopes correctly.
+ * The workflow category a claimed service actually uses: ONLY the persisted,
+ * server-derived value from `service_booking_configs`. The context builder
+ * (context.ts) fills this map for every claimed service — from the persisted
+ * config when present, otherwise from the DB row the claim joins against — so
+ * this never consults the static seed at runtime. A service with no category
+ * (its row vanished) scopes to nothing: workflow-gated capabilities hide
+ * rather than guess.
  */
 function workflowOf(ctx: CapabilityContext, serviceId: string): ServiceWorkflowCategory | null {
-  const persisted = ctx.serviceCategoriesByService[serviceId];
-  if (persisted) return persisted;
-  return deriveWorkflowProfile(serviceId)?.defaultServiceCategory ?? null;
+  return ctx.serviceCategoriesByService[serviceId] ?? null;
 }
 
 // ─── The resolver ───────────────────────────────────────────────────────────
@@ -345,11 +346,10 @@ export function resolveCapability(
     let bestRank = -1;
     let anyOk = false;
     for (const id of ids) {
-      const slug = serviceSlugFromId(id) ?? id;
-      const risk =
-        ctx.riskByServiceId !== undefined
-          ? ctx.riskByServiceId[id] ?? null
-          : getServiceRiskProfile(slug) ?? null;
+      // Risk comes exclusively from the context's DB-resolved map
+      // (service_risk_overrides → seeded classifier → fail closed), assembled
+      // by the context builder. No static fallback at runtime.
+      const risk = ctx.riskByServiceId?.[id] ?? null;
       if (!risk) {
         // Unclassifiable service: fail CLOSED. It cannot confer eligibility, and
         // it never becomes the reported focus (a lock the specialist cannot act
@@ -388,16 +388,14 @@ export function resolveCapability(
       // Report the per-service requirement checklist for the focus service, so
       // the specialist sees the concrete evidence still missing for a service
       // they actually claimed — not a generic "not qualified".
-      const slug = focusServiceId ? (serviceSlugFromId(focusServiceId) ?? focusServiceId) : null;
       const focusProfile =
-        focusServiceId && ctx.riskByServiceId !== undefined
-          ? ctx.riskByServiceId[focusServiceId] ?? null
+        focusServiceId ? ctx.riskByServiceId?.[focusServiceId] ?? null : null;
+      // Requirements exist only for a service whose risk the DB could
+      // classify — never from the static taxonomy.
+      const reqs =
+        focusServiceId && focusProfile
+          ? getServiceRequirementsWithRisk(focusServiceId, focusProfile)
           : null;
-      const reqs = slug
-        ? focusProfile && ctx.riskByServiceId !== undefined
-          ? getServiceRequirementsWithRisk(focusServiceId!, focusProfile)
-          : getServiceRequirements(slug)
-        : null;
       const prereqs = [
         ...identityPrereqs,
         ...(reqs

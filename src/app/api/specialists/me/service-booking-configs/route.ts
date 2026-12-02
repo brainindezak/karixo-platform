@@ -24,8 +24,6 @@ import { ensureQualificationRows } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import {
   bookingTypeForMode,
-  deriveWorkflowProfile,
-  isAllowedBookingMode,
   workflowLabelFa,
   type ServiceBookingMode,
 } from "@/db/service-workflow";

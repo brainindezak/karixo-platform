@@ -15,7 +15,6 @@
 // client can never self-verify or forge a badge.
 
 import {
-  getServiceRiskProfile,
   riskLabelFa,
   type ServiceRiskLevel,
   type ServiceRiskProfile,
@@ -600,9 +599,4 @@ export function buildPublicQualificationSummary(opts: {
     evidenceHints: risk.evidenceHints,
     needsReview: !eligibility.allowed,
   };
-}
-
-/** Convenience: risk profile lookup with a safe fallback for unknown slugs. */
-export function getRiskProfileForService(slug: string): ServiceRiskProfile | null {
-  return getServiceRiskProfile(slug) ?? null;
 }

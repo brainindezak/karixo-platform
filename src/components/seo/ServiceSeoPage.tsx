@@ -308,7 +308,7 @@ export function ServiceSeoPageBody({ data }: { data: ServiceSeoData }) {
         <Availability title={`عرضهٔ ${specialty.name} در کاریکسو`} count={data.supplyCount}
           href={`/specialists?specialty=${specialty.slug}`} />
         <ServiceBuyingGuide slug={specialty.slug} name={specialty.name} />
-        <TrustSignals signals={serviceTrustSignals(specialty)} />
+        <TrustSignals signals={serviceTrustSignals(specialty, data.risk)} />
         <HowItWorks />
         <CitiesBlock
           serviceSlug={specialty.slug}
@@ -385,7 +385,7 @@ export function ServiceLocationSeoPageBody({ data }: { data: ServiceLocationSeoD
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-12 px-4 py-12 sm:px-6">
         <Availability title={`عرضهٔ ${specialty.name} در ${province.name}`} count={count}
           href={`/specialists?specialty=${specialty.slug}&province=${province.slug}`} />
-        <TrustSignals signals={serviceTrustSignals(specialty)} />
+        <TrustSignals signals={serviceTrustSignals(specialty, data.risk)} />
         <HowItWorks />
         <CitiesBlock
           serviceSlug={specialty.slug}
@@ -477,7 +477,7 @@ export function ServiceCitySeoPageBody({ data }: { data: ServiceCitySeoData }) {
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-12 px-4 py-12 sm:px-6">
         <Availability title={`عرضهٔ ${specialty.name} در ${city.name}`} count={count}
           href={`/specialists?specialty=${specialty.slug}&province=${province.slug}`} />
-        <TrustSignals signals={serviceTrustSignals(specialty)} />
+        <TrustSignals signals={serviceTrustSignals(specialty, data.risk)} />
         <HowItWorks />
         <CitiesBlock
           serviceSlug={specialty.slug}

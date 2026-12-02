@@ -414,6 +414,7 @@ function testF1CrossServiceSlip() {
     profileFields: { avatar: true, bio: true, skills: true, portfolio: true, pricing: true, workHours: true },
     claimedServiceIds: [LOW_ID],
     qualificationsByService: { [LOW_ID]: { status: "approved", path: "auto" } },
+    riskByServiceId: { [LOW_ID]: getServiceRiskProfile("home-cleaning")! },
     serviceCategoriesByService: { [LOW_ID]: "appointment" },
     approvedBankCards: 1,
     bookingDisabledBySystem: false,

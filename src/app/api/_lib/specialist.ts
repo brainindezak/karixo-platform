@@ -33,7 +33,7 @@ import {
 import { walletService } from "@/services/wallet/wallet-service";
 import { deriveIdentityLevel, isIdentityApproved } from "@/core/trust/qualification";
 import { resolveRiskProfiles } from "@/db/catalog";
-import { getServiceRequirements, getServiceRequirementsWithRisk } from "@/db/service-requirements";
+import { getServiceRequirementsWithRisk } from "@/db/service-requirements";
 import { latestEffectiveByType } from "@/core/trust/documentValidity";
 import {
   resolveVerificationPolicy,
@@ -533,10 +533,10 @@ export async function buildVerificationPolicy(
     claims.map((claim) => {
       const resolved = riskMap.get(claim.serviceId);
       const riskProfile = resolved?.profile ?? null;
+      // Requirements follow the DB-resolved profile (override or seeded rule)
+      // — identical output for a seeded service, correct for an admin-created one.
       const requirements = riskProfile
-        ? resolved?.riskSource === "override"
-          ? getServiceRequirementsWithRisk(claim.serviceId, riskProfile)
-          : (getServiceRequirements(claim.serviceSlug) ?? [])
+        ? getServiceRequirementsWithRisk(claim.serviceId, riskProfile)
         : [];
       return {
         serviceId: claim.serviceId,

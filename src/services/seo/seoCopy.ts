@@ -7,7 +7,7 @@
 
 import { getServiceGuide } from "./serviceGuides";
 import type { FlatSpecialty } from "@/db/taxonomy";
-import { getServiceRiskProfile, riskLabelFa } from "@/db/service-risk";
+import { riskLabelFa, type ServiceRiskProfile } from "@/db/service-risk";
 
 /** Persian digits for user-facing counts (Latin stays in URLs/slugs). */
 export function faNum(n: number): string {
@@ -96,8 +96,10 @@ export const HOW_IT_WORKS: { title: string; body: string }[] = [
 ];
 
 // ── Trust signals — real KARIXO mechanisms (with per-service risk context) ────
-export function serviceTrustSignals(s: FlatSpecialty): string[] {
-  const risk = getServiceRiskProfile(s.slug);
+// `risk` is resolved by the caller from the DB (service_risk_overrides →
+// seeded classifier → fail closed). Pass null for "unknown" — the sensitivity
+// line is simply omitted rather than guessed from the static taxonomy.
+export function serviceTrustSignals(s: FlatSpecialty, risk: ServiceRiskProfile | null): string[] {
   const signals = [
     "احراز هویت متخصصان پیش از فعالیت",
     "شفافیت مبلغ، کارمزد و وضعیت پرداخت در مسیر سفارش",

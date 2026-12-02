@@ -41,6 +41,8 @@ import {
   serviceIdFromSlug,
   type FlatSpecialty,
 } from "@/db/taxonomy";
+import { resolveRiskProfiles } from "@/db/catalog";
+import type { ServiceRiskProfile } from "@/db/service-risk";
 import { PROVINCE_BY_SLUG, type Province } from "@/db/geography";
 import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import {
@@ -84,6 +86,8 @@ export interface ServiceSeoData {
   specialty: FlatSpecialty;
   serviceId: string;
   serviceSlug: string;
+  /** DB-resolved risk (override → seeded rule → null fail-closed). */
+  risk: ServiceRiskProfile | null;
   supplyCount: number;
   indexable: boolean;
   locations: ServiceLocationSupply[]; // provinces WITH real supply
@@ -230,6 +234,14 @@ async function fetchServiceCitySupply(
  * Full data for a /service/[slug] page. Returns null if the slug is not a real
  * taxonomy entity. `indexable` is TRUE only with genuine public supply.
  */
+/** Risk for the SEO sensitivity label — DB-authoritative (override wins). */
+async function fetchServiceRisk(serviceId: string, specialty: FlatSpecialty): Promise<ServiceRiskProfile | null> {
+  const resolved = await resolveRiskProfiles(db, [
+    { id: serviceId, slug: specialty.slug, name: specialty.name },
+  ]);
+  return resolved.get(serviceId)?.profile ?? null;
+}
+
 async function fetchServiceSupplyCount(serviceId: string) {
   const [row] = await db.select({ count: sql<number>`count(distinct ${specialistProfiles.id})`.mapWith(Number) })
     .from(specialistServices)
@@ -245,10 +257,11 @@ async function loadServiceSeoData(slug: string): Promise<ServiceSeoData | null> 
   if (!specialty) return null;
   const serviceId = serviceIdFromSlug(specialty.slug);
 
-  const [locations, cities, supplyCount] = await Promise.all([
+  const [locations, cities, supplyCount, risk] = await Promise.all([
     fetchServiceLocationSupply(serviceId),
     fetchServiceCitySupply(serviceId),
     fetchServiceSupplyCount(serviceId),
+    fetchServiceRisk(serviceId, specialty),
   ]);
   const { related, siblings } = relatedFor(specialty);
 
@@ -256,6 +269,7 @@ async function loadServiceSeoData(slug: string): Promise<ServiceSeoData | null> 
     specialty,
     serviceId,
     serviceSlug: specialty.slug,
+    risk,
     supplyCount,
     indexable: supplyCount >= MIN_SERVICE_SUPPLY,
     locations,
@@ -281,9 +295,10 @@ async function loadServiceLocationSeoData(
   if (!specialty || !province) return null;
   const serviceId = serviceIdFromSlug(specialty.slug);
 
-  const [locations, cities] = await Promise.all([
+  const [locations, cities, risk] = await Promise.all([
     fetchServiceLocationSupply(serviceId),
     fetchServiceCitySupply(serviceId),
+    fetchServiceRisk(serviceId, specialty),
   ]);
 
   const locationSupplyCount = locations.find((location) => location.provinceSlug === provinceSlug)?.count ?? 0;
@@ -294,6 +309,7 @@ async function loadServiceLocationSeoData(
     specialty,
     serviceId,
     serviceSlug: specialty.slug,
+    risk,
     supplyCount,
     indexable: supplyCount >= MIN_SERVICE_SUPPLY,
     locations,
@@ -328,9 +344,10 @@ async function loadServiceCitySeoData(
   if (!specialty || !province || !city) return null;
   const serviceId = serviceIdFromSlug(specialty.slug);
 
-  const [cities, locations] = await Promise.all([
+  const [cities, locations, risk] = await Promise.all([
     fetchServiceCitySupply(serviceId),
     fetchServiceLocationSupply(serviceId),
+    fetchServiceRisk(serviceId, specialty),
   ]);
 
   const citySupplyCount = cities.find((area) => area.provinceSlug === provinceSlug && area.citySlug === citySlug)?.count ?? 0;
@@ -343,6 +360,7 @@ async function loadServiceCitySeoData(
     specialty,
     serviceId,
     serviceSlug: specialty.slug,
+    risk,
     supplyCount,
     indexable: supplyCount >= MIN_SERVICE_SUPPLY,
     locations,
