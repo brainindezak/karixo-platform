@@ -1,53 +1,15 @@
 import type { ReviewAction } from "@/core/identity/review-intent";
 import { consumeReviewStepUp } from "@/services/auth/step-up-service";
 import type { Pool, PoolClient } from "pg";
-import { getServiceRiskProfile } from "@/db/service-risk";
 import { IDENTITY_POLICY, type IdentityStatus } from "@/core/identity/domain";
 import { AssuranceError, type ReviewReason } from "./assurance";
 import { identityTransaction } from "./transactions";
+import { resolveRiskForSlug } from "./risk-scope";
 import type { PilotActor } from "./pilot";
 
 export type ReviewActor = PilotActor & { role: string };
 export async function lockReviewer(c: PoolClient, actor: ReviewActor, action: ReviewAction) {
   if (!(await consumeReviewStepUp(c, actor, action))) throw new AssuranceError("STEP_UP_REQUIRED");
-}
-// DB-authoritative risk resolution for a service slug (override → seeded →
-// fail closed). Raw-SQL twin of resolveRiskProfiles() in src/db/catalog.ts,
-// for this raw-pool module. Returns null when the service cannot be resolved
-// or classified — callers treat null as not-approvable.
-async function resolveRiskForSlug(
-  c: Pick<Pool | PoolClient, "query">,
-  slug: string
-): Promise<{ risk: string; requiresLicense: boolean; allowExperiential: boolean } | null> {
-  const svc = (
-    await c.query<{ id: string; slug: string }>(
-      `SELECT id, slug FROM services WHERE slug = $1 OR id = $1 LIMIT 1`,
-      [slug]
-    )
-  ).rows[0];
-  if (svc) {
-    const o = (
-      await c.query<{ risk_level: string; requires_license: boolean }>(
-        `SELECT risk_level, requires_license FROM service_risk_overrides WHERE service_id = $1 LIMIT 1`,
-        [svc.id]
-      )
-    ).rows[0];
-    if (o) {
-      return {
-        risk: o.risk_level,
-        requiresLicense: o.requires_license,
-        allowExperiential: !o.requires_license && o.risk_level !== "CRITICAL",
-      };
-    }
-    const seeded = getServiceRiskProfile(svc.slug);
-    return seeded
-      ? { risk: seeded.risk, requiresLicense: seeded.requiresLicense, allowExperiential: seeded.allowExperiential }
-      : null;
-  }
-  const seeded = getServiceRiskProfile(slug);
-  return seeded
-    ? { risk: seeded.risk, requiresLicense: seeded.requiresLicense, allowExperiential: seeded.allowExperiential }
-    : null;
 }
 
 export async function decideAssurance(pool: Pool, actor: ReviewActor, id: string, decision: "ACCEPT_DOCUMENT" | "REJECT" | "REFER" | "SUSPEND", reason: ReviewReason) {

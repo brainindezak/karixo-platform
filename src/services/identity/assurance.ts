@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { IDENTITY_POLICY, canonicalIban, canonicalMobile, result, type AssuranceKind, type Evidence, type IdentityClaim, type IdentityStatus, type IdentitySubject } from "@/core/identity/domain";
-import { getServiceRiskProfile } from "@/db/service-risk";
 import { openIdentityData,sealIdentityData } from "./sealed";
 import { identityTransaction } from "./transactions";
+import { resolveRiskForSlug } from "./risk-scope";
 import { identityClaimFingerprint, identityFingerprint } from "./otp-proof";
 import { freshOtp, PilotError, type PilotActor } from "./pilot";
 import { apiIrVideoContract, type IdentityProvider, type Thresholds } from "./apiir";
@@ -166,12 +166,7 @@ export class IdentityAssurance {
           [input.service]
         );
         const svc = svcRows.rows[0];
-        const classified =
-          !!svc &&
-          (Boolean(getServiceRiskProfile(svc.slug)) ||
-            Boolean(
-              (await c.query(`SELECT 1 FROM service_risk_overrides WHERE service_id = $1 LIMIT 1`, [svc.id])).rowCount
-            ));
+        const classified = !!svc && !!(await resolveRiskForSlug(c, svc.slug));
         if (!svc || !classified || (input.credential === "DOCUMENT" && !input.documentId)) throw new AssuranceError("SCOPE_INVALID");
         const specialist = (await c.query("SELECT 1 FROM specialist_profiles WHERE user_id=$1", [actor.id])).rowCount;
         if (!specialist) throw new AssuranceError("SCOPE_INVALID");
