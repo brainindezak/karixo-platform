@@ -2,7 +2,15 @@
  * never contacts production. Set SEO_SMOKE_SUPPLY=1 with the documented seed. */
 import assert from "node:assert/strict";
 import http from "node:http";
-import { CATEGORIES, SPECIALTY_BY_SLUG } from "../../src/db/taxonomy";
+import { SPECIALTY_BY_SLUG } from "../../src/db/taxonomy";
+import { CANONICAL_TOP_CATEGORY_SLUGS } from "../../src/core/catalog/canonicalTopCategories";
+// The fixture DB materializes the 25 canonical top-level categories (the
+// permanent public contract, mirroring a seeded production DB) PLUS one
+// admin-created category (`seo-fixture`) and (optionally) a service×geo
+// supply matrix. All rendered/sitemap assertions derive from this fixture
+// universe — never from static taxonomy membership alone.
+const FIXTURE_CATEGORY_SLUG = "seo-fixture";
+const CATEGORY_PATHS = [...CANONICAL_TOP_CATEGORY_SLUGS.map((slug) => `/services/${slug}`), `/services/${FIXTURE_CATEGORY_SLUG}`];
 import { publicPages } from "../../src/services/seo/publicPages";
 import { guideFor, guideSlugs } from "../../src/services/seo/articles";
 import { siteOrigin } from "../../src/services/seo/site";
@@ -49,10 +57,11 @@ async function main() {
   const sitemapUrls = Array.from(sitemap.body.matchAll(/<loc>(.*?)<\/loc>/g), (m) => m[1]);
   assert.equal(new Set(sitemapUrls).size, sitemapUrls.length);
   assert(sitemapUrls.every((url) => url.startsWith(`${siteOrigin}/`) && !/\/specialists\/|\/api\/|\/admin\//.test(url)));
-  const paths = [...Object.values(publicPages).map((p) => p.path), ...CATEGORIES.map((c) => `/services/${c.slug}`), ...guideSlugs.map((slug) => `/guides/${slug}`)];
+  const paths = [...Object.values(publicPages).map((p) => p.path), ...CATEGORY_PATHS, ...guideSlugs.map((slug) => `/guides/${slug}`)];
   const supplyPaths = sitemapUrls.filter((url) => url.startsWith(`${siteOrigin}/service/`)).map((url) => new URL(url).pathname);
   if (supplied) for (const suffix of ["", "/tehran", "/tehran/tehran"]) assert(supplyPaths.includes(`/service/home-cleaning${suffix}`));
   else assert.equal(supplyPaths.length, 0, "Do not crawl a non-fixture deployment");
+  if (supplied) assert.deepEqual([...sitemapUrls.filter((url) => /\/services\/[^/]+$/.test(url)).map((url) => new URL(url).pathname)].sort(), [...CATEGORY_PATHS].sort(), "sitemap must list exactly the DB-supplied categories (25 canonical + fixture), no static taxonomy residue");
   const shareImages = new Set<string>();
   const titles = new Set<string>();
   const descriptions = new Set<string>();

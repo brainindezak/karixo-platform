@@ -353,14 +353,15 @@ export async function fetchCatalogTree(
     });
   }
 
-  // Services whose parent row is missing or unreachable (data drift) must not
-  // silently vanish from selection — surface them under a synthetic read-only
+  // Services whose parent row is missing, unreachable, or ILLEGAL for a
+  // specialty (a top-level row — specialties live under subcategories/groups)
+  // must not silently vanish — surface them under a synthetic read-only
   // bucket so admins can see and repair them. They are never selectable, and
   // the bucket hangs off the FIRST top-level category exactly once (never
   // duplicated per top).
   if (!activeOnly && tree.length > 0) {
     const unreachableIds = new Set(unreachable.map((u) => u.id));
-    const anchored = new Set<string>([...tops.map((t) => t.id), ...subs.map((s) => s.id), ...groups.map((g) => g.id)]);
+    const anchored = new Set<string>([...subs.map((s) => s.id), ...groups.map((g) => g.id)]);
     const orphans = serviceRows.filter(
       (svc) => !anchored.has(svc.categoryId) || unreachableIds.has(svc.categoryId)
     );

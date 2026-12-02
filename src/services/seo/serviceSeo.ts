@@ -130,11 +130,21 @@ export function serviceCityUrl(slug: string, provinceSlug: string, citySlug: str
 /** Per-request memoized catalog snapshot (active entities only). */
 const getCatalogSnapshot = cache(() => fetchCatalogSnapshot(db, { activeOnly: true }));
 
-/** Resolve a service slug (variant-tolerant) to its DB-backed catalog entity. */
+/**
+ * Per-request memoized snapshot of EVERY catalog entity, including inactive
+ * ones. Used ONLY for entity resolution: a known-but-ineligible entity (e.g.
+ * an inactive service) must render a soft-404 (200 + noindex) rather than a
+ * hard 404, per the platform's URL contract — unknown slugs 404, known
+ * entities always resolve and their indexability is decided from supply.
+ * Never used for internal links, supply or JSON-LD enrichment.
+ */
+const getAllCatalogSnapshot = cache(() => fetchCatalogSnapshot(db, { activeOnly: false }));
+
+/** Resolve a service slug (variant-tolerant) to a DB-backed catalog entity. */
 export async function resolveServiceSlug(slug: string): Promise<CatalogFlatSpecialty | null> {
   // tolerate an accidental underscore form (svc-id style)
   const dashed = slug.replace(/_/g, "-");
-  const snapshot = await getCatalogSnapshot();
+  const snapshot = await getAllCatalogSnapshot();
   return snapshot.find((s) => s.slug === dashed) ?? null;
 }
 
