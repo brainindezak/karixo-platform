@@ -38,6 +38,8 @@ import { serviceCityTitle, serviceCityFaq } from "@/services/seo/seoCopy";
 import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { serviceLd } from "@/services/seo/jsonLd";
 import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
+import { serviceIdFromSlug } from "@/db/service-ids";
+import type { CatalogFlatSpecialty } from "@/db/catalog";
 import { ALL_CITIES } from "@/db/geography";
 import { db } from "@/db";
 import { specialistServices, specialistProfiles, users, provinces, services } from "@/db/schema";
@@ -94,7 +96,25 @@ async function main() {
   );
 
   // ── 1b. City copy + JSON-LD (pure) ─────────────────────────────────────────
-  const anySpecialty = SPECIALTY_BY_SLUG.get(SPECIALTY_BY_SLUG.keys().next().value as string)!;
+  const seedSpecialty = SPECIALTY_BY_SLUG.get(SPECIALTY_BY_SLUG.keys().next().value as string)!;
+  const anySpecialty: CatalogFlatSpecialty = {
+    id: serviceIdFromSlug(seedSpecialty.slug),
+    slug: seedSpecialty.slug,
+    name: seedSpecialty.name,
+    isActive: true,
+    sortOrder: 0,
+    categorySlug: seedSpecialty.categorySlug,
+    categoryName: seedSpecialty.categoryName,
+    categoryIcon: seedSpecialty.categoryIcon ?? null,
+    subcategorySlug: seedSpecialty.subcategorySlug,
+    subcategoryName: seedSpecialty.subcategoryName,
+    serviceSlug: seedSpecialty.serviceSlug,
+    serviceName: seedSpecialty.serviceName,
+    nameEn: seedSpecialty.nameEn,
+    keywords: seedSpecialty.keywords ?? [],
+    synonyms: seedSpecialty.synonyms ?? [],
+    relatedSlugs: seedSpecialty.relatedSlugs ?? [],
+  };
   check("serviceCityTitle includes service + city", serviceCityTitle(anySpecialty, "شیراز").includes("شیراز"));
   check("serviceCityFaq returns questions", serviceCityFaq(anySpecialty, "شیراز", 2).length > 0);
   const cityLd = serviceLd({
@@ -210,26 +230,26 @@ async function main() {
       );
 
       // GSC query mapping (synthetic query, real supply index).
-      const brandOpp = _matchQueryForTest("کاریکسو لوله کش", matrix);
+      const brandOpp = await _matchQueryForTest("کاریکسو لوله کش", matrix);
       check(
         "brand+service query maps to a service page + reinforces brand",
         Boolean(brandOpp) &&
           (brandOpp!.kind === "brand_service" || brandOpp!.kind === "brand") &&
           brandOpp!.reason === "brand_reinforcement"
       );
-      const headOpp = _matchQueryForTest("لوله کش", matrix);
+      const headOpp = await _matchQueryForTest("لوله کش", matrix);
       check(
         "head-term «لوله کش» maps to a real plumbing service entity",
         Boolean(headOpp?.targetPath?.startsWith("/service/")),
         headOpp?.targetPath
       );
       // A location query for a combo with no supply must NOT be marked supplied.
-      const noSupplyOpp = _matchQueryForTest("آرایشگر چابهار", matrix);
+      const noSupplyOpp = await _matchQueryForTest("آرایشگر چابهار", matrix);
       check(
         "unsupplied location query is never marked hasSupply",
         !noSupplyOpp || noSupplyOpp.hasSupply === false || noSupplyOpp.kind === "service"
       );
-      const brandOnly = _matchQueryForTest("کاریکسو", matrix);
+      const brandOnly = await _matchQueryForTest("کاریکسو", matrix);
       check("pure brand query «کاریکسو» maps to brand entity", brandOnly?.kind === "brand");
     } catch (err) {
       check("DB-backed local+opportunity suite (runtime)", false, String(err));

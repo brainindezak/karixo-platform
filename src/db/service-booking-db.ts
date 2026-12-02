@@ -15,8 +15,8 @@
 
 import { eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { services, categories } from "@/db/schema";
-import { serviceIdFromSlug, type FlatSpecialty } from "@/db/taxonomy";
+import { services } from "@/db/schema";
+import { serviceIdFromSlug } from "@/db/service-ids";
 import {
   classifyServiceWorkflow,
   bookingTypeForMode,
@@ -25,7 +25,7 @@ import {
   type ServiceWorkflowCategory,
 } from "@/db/service-workflow";
 import { riskRank, type ServiceRiskLevel } from "@/db/service-risk";
-import { resolveRiskProfiles } from "@/db/catalog";
+import { resolveRiskProfiles, fetchServiceCategoryChain } from "@/db/catalog";
 import { DEFAULT_DEPOSIT_PERCENTAGE } from "@/db/service-deposit";
 import { DEPOSIT_REQUIRED_CATEGORY_SLUGS } from "@/db/deposit-policy";
 
@@ -126,24 +126,13 @@ export async function resolveServiceBookingProfile(
   }
   if (!row) return null;
 
-  // Walk the category tree so an admin-created service inside an inactive
-  // subtree is not bookable (same three-level rule as selection).
-  const [sub] = await db
-    .select({ id: categories.id, slug: categories.slug, parentId: categories.parentId, isActive: categories.isActive })
-    .from(categories)
-    .where(eq(categories.id, row.categoryId))
-    .limit(1);
-  let topSlug = sub?.slug ?? "";
-  let selectable = row.isActive && Boolean(sub?.isActive);
-  if (sub?.parentId) {
-    const [top] = await db
-      .select({ slug: categories.slug, isActive: categories.isActive })
-      .from(categories)
-      .where(eq(categories.id, sub.parentId))
-      .limit(1);
-    topSlug = top?.slug ?? topSlug;
-    selectable = selectable && Boolean(top?.isActive);
-  }
+  // Walk the category tree so a service inside an inactive subtree (or an
+  // inactive 4th-level group) is not bookable — same depth-aware rule as
+  // selection. Fail-closed when the chain is broken.
+  const chain = await fetchServiceCategoryChain(db, row.categoryId);
+  const subSlug = chain.sub?.slug ?? chain.top?.slug ?? "";
+  const topSlug = chain.top?.slug ?? "";
+  const selectable = row.isActive && chain.fullyActive;
 
   const riskMap = await resolveRiskProfiles(db, [{ id: row.id, slug: row.slug, name: row.name }]);
   const resolved = riskMap.get(row.id);
@@ -161,8 +150,8 @@ export async function resolveServiceBookingProfile(
     slug: row.slug,
     name: row.name,
     categorySlug: topSlug,
-    subcategorySlug: sub?.slug ?? "",
-  } as unknown as FlatSpecialty);
+    subcategorySlug: subSlug,
+  });
 
   const depositRequired =
     DEPOSIT_CATEGORY_SET.has(topSlug) || rank >= riskRank("HIGH");
@@ -171,7 +160,7 @@ export async function resolveServiceBookingProfile(
     slug: row.slug,
     name: row.name,
     categorySlug: topSlug,
-    subcategorySlug: sub?.slug ?? "",
+    subcategorySlug: subSlug,
     risk: effectiveRisk,
     defaultServiceCategory,
     defaultBookingMode,

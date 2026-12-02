@@ -12,7 +12,7 @@ import {
   type QualificationRowLike,
 } from "./qualification";
 import { type ServiceRiskProfile, type ServiceRiskLevel } from "@/db/service-risk";
-import { serviceSlugFromId } from "@/db/taxonomy";
+import { serviceSlugFromId } from "@/db/service-ids";
 import { services } from "@/db/schema";
 import { inArray } from "drizzle-orm";
 import { resolveRiskProfiles } from "@/db/catalog";

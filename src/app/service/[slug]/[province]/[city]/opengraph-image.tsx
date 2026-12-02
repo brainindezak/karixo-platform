@@ -1,8 +1,6 @@
-import { getServiceCitySeoData } from "@/services/seo/serviceSeo";
+import { getServiceCitySeoData, resolveServiceSlug } from "@/services/seo/serviceSeo";
 import { renderServiceShareImage } from "@/core/og/serviceShareImage";
-import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 import { PROVINCE_BY_SLUG } from "@/db/geography";
-import { seoCityForDbCityId } from "@/services/seo/cities";
 
 export const runtime = "nodejs";
 export const alt = "سفارش آنلاین خدمات در شهر شما | کاریکسو";
@@ -30,7 +28,7 @@ export default async function ServiceCityOpenGraphImage({
       provinceName = data.province.name;
       supplyCount = data.citySupplyCount;
     } else {
-      const sp = SPECIALTY_BY_SLUG.get(slug);
+      const sp = await resolveServiceSlug(slug);
       if (sp) {
         serviceName = sp.name;
         categoryName = sp.categoryName;
@@ -40,10 +38,9 @@ export default async function ServiceCityOpenGraphImage({
         provinceName = prov.name;
       }
       // cityName resolution requires the city registry; skip if not present.
-      void seoCityForDbCityId;
     }
   } catch {
-    // ignore
+    // DB unavailable (e.g. build-time) — generic share image, no crash.
   }
 
   return renderServiceShareImage({

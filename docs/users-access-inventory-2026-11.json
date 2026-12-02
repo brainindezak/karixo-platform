@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 876,
+    "typescriptFiles": 881,
     "drizzleAll": {
       "from": 67,
       "innerJoin": 30,
@@ -1295,7 +1295,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/specialists/route.ts",
-      "line": 233,
+      "line": 252,
       "operation": "innerJoin",
       "category": "public-discovery",
       "function": "GET",
@@ -1309,7 +1309,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/specialists/route.ts",
-      "line": 242,
+      "line": 261,
       "operation": "innerJoin",
       "category": "public-discovery",
       "function": "GET",
@@ -1559,7 +1559,7 @@
     {
       "kind": "drizzle",
       "file": "src/core/specialist/capabilities/context.ts",
-      "line": 98,
+      "line": 96,
       "operation": "from",
       "category": "application-service-review",
       "function": "buildCapabilityContext",
@@ -2015,7 +2015,7 @@
     {
       "kind": "drizzle",
       "file": "src/services/seo/serviceSeo.ts",
-      "line": 160,
+      "line": 163,
       "operation": "innerJoin",
       "category": "application-service-review",
       "function": "fetchServiceLocationSupply",
@@ -2029,7 +2029,7 @@
     {
       "kind": "drizzle",
       "file": "src/services/seo/serviceSeo.ts",
-      "line": 194,
+      "line": 197,
       "operation": "innerJoin",
       "category": "application-service-review",
       "function": "fetchServiceCitySupply",
@@ -2043,7 +2043,7 @@
     {
       "kind": "drizzle",
       "file": "src/services/seo/serviceSeo.ts",
-      "line": 246,
+      "line": 249,
       "operation": "innerJoin",
       "category": "application-service-review",
       "function": "fetchServiceSupplyCount",
@@ -2057,7 +2057,7 @@
     {
       "kind": "drizzle",
       "file": "src/services/seo/serviceSeo.ts",
-      "line": 400,
+      "line": 406,
       "operation": "innerJoin",
       "category": "application-service-review",
       "function": "getIndexableServiceMatrix",
@@ -3601,7 +3601,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/seo-indexability.test.ts",
-      "line": 188,
+      "line": 214,
       "operation": "innerJoin",
       "category": "test-only",
       "function": "main",
@@ -3615,7 +3615,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/seo-indexability.test.ts",
-      "line": 261,
+      "line": 287,
       "operation": "innerJoin",
       "category": "test-only",
       "function": "main",
@@ -3629,7 +3629,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/seo-local-and-opportunity.test.ts",
-      "line": 118,
+      "line": 138,
       "operation": "innerJoin",
       "category": "test-only",
       "function": "main",
@@ -3643,7 +3643,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/seo-local-and-opportunity.test.ts",
-      "line": 174,
+      "line": 194,
       "operation": "innerJoin",
       "category": "test-only",
       "function": "main",

@@ -1,10 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { fetchCatalogTree } from "@/db/catalog";
-import {
-  ALL_SERVICE_GROUPS,
-  serviceIdFromSlug,
-} from "@/db/taxonomy";
 
 /**
  * Public catalog endpoint — the API face of the SELECTABLE catalog.
@@ -17,28 +13,14 @@ import {
  *   /api/categories?category=slug    → one category's subtree (404 when deactivated)
  *   /api/categories?flat=specialties → flat specialty list (for pickers)
  *
- * 4th-level grouping metadata (`services` arrays) comes from the canonical
- * taxonomy seed — the DB has no group layer yet. It is used ONLY to label and
- * order groups, and every specialty listed is filtered against the ACTIVE DB
- * rows, so the endpoint can never advertise a service that cannot be booked.
- * Admin-created specialties (no group) surface in the flattened `specialties`
- * list of their subcategory. Removal path: persist groups in the DB (or drop
- * the layer), then this join goes away entirely.
+ * 4th-level grouping metadata (`services` arrays) comes from the DATABASE —
+ * groups are third-level `categories` rows (migration 0099). Every specialty
+ * listed is filtered against the ACTIVE DB rows, so the endpoint can never
+ * advertise a service that cannot be booked. Admin-created specialties (no
+ * group) surface in the flattened `specialties` list of their subcategory.
  */
 
 const CACHE_HEADERS = { "Cache-Control": "public, max-age=60" } as const;
-
-// Seed group metadata, keyed by subcategory slug. Labels/order only — the
-// membership below is filtered against the database.
-const SEED_GROUPS_BY_SUBCATEGORY = (() => {
-  const map = new Map<string, typeof ALL_SERVICE_GROUPS>();
-  for (const group of ALL_SERVICE_GROUPS) {
-    const list = map.get(group.subcategorySlug) ?? [];
-    list.push(group);
-    map.set(group.subcategorySlug, list);
-  }
-  return map;
-})();
 
 function specialtyOut(s: { id: string; slug: string; name: string }) {
   // DB ids are authoritative; seed-derived `svc_*` ids are recomputed only as a
@@ -64,8 +46,6 @@ export async function GET(req: NextRequest) {
       }))
     )
   );
-  const activeIds = new Set(allSpecialties.map((s) => s.id));
-
   if (flat === "specialties") {
     return NextResponse.json(
       {
@@ -89,16 +69,14 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // Visible 4th-level groups for one subcategory: seed group labels, DB
-  // membership — groups with no active DB service are hidden entirely.
-  function visibleGroups(subSlug: string) {
-    return (SEED_GROUPS_BY_SUBCATEGORY.get(subSlug) ?? [])
+  // Visible 4th-level groups for one subcategory — straight from the DB
+  // tree (active-aware). Groups with no active DB service are hidden entirely.
+  function visibleGroups(sub: (typeof tree.categories)[number]["subcategories"][number]) {
+    return sub.groups
       .map((group) => ({
         slug: group.slug,
         name: group.name,
-        specialties: group.specialties
-          .map((sp) => ({ id: serviceIdFromSlug(sp.slug), slug: sp.slug, name: sp.name }))
-          .filter((sp) => activeIds.has(sp.id)),
+        specialties: group.specialties.map(specialtyOut),
       }))
       .filter((group) => group.specialties.length > 0);
   }
@@ -112,8 +90,8 @@ export async function GET(req: NextRequest) {
       slug: sub.slug,
       name: sub.name,
       // 4th-level groups when the subcategory is organized into them
-      // (seed labels × DB membership; empty when none survive the active filter).
-      services: visibleGroups(sub.slug),
+      // (DB rows; empty when no group has an active service).
+      services: visibleGroups(sub),
       // Flattened specialty list (DB-authoritative) — stable for clients.
       specialties: sub.specialties.map(specialtyOut),
     })),
@@ -151,7 +129,7 @@ export async function GET(req: NextRequest) {
           (sum, c) =>
             sum +
             c.subcategories.reduce(
-              (s, sub) => s + visibleGroups(sub.slug).length,
+              (s, sub) => s + visibleGroups(sub).length,
               0
             ),
           0

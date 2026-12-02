@@ -489,6 +489,10 @@ export const categories = pgTable("categories", {
   isActive: boolean("is_active").notNull().default(true),
   sortOrder: integer("sort_order").notNull().default(0),
   commissionRate: decimal("commission_rate", { precision: 5, scale: 2 }),
+  // Presentation/SEO metadata as JSON: { keywords?: string[], nameEn?: string,
+  // description?: string }. Catalog semantics (existence, hierarchy, activation)
+  // live in columns, never here — see drizzle/0099_catalog_groups_and_attributes.
+  attributes: jsonb("attributes").$type<Record<string, any>>().notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),

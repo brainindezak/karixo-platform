@@ -5,9 +5,10 @@
 // the runtime booking resolver (`service-booking-db.ts`) read from here, so
 // the two can never drift.
 //
-// Every entry MUST be a real canonical taxonomy category slug — validated at
-// module load, so a typo can never silently create a phantom category again.
-import { CATEGORY_BY_SLUG } from "./taxonomy";
+// Every entry MUST be one of the 25 canonical top-level contract slugs —
+// validated at module load, so a typo can never silently create a phantom
+// category again.
+import { CANONICAL_TOP_CATEGORY_SLUGS } from "@/core/catalog/canonicalTopCategories";
 
 export const DEPOSIT_REQUIRED_CATEGORY_SLUGS = [
   "events",        // مراسم، جشن، تالار — date + venue reserved
@@ -19,11 +20,12 @@ export const DEPOSIT_REQUIRED_CATEGORY_SLUGS = [
 /** Risk tiers whose commitment/liability justifies a default deposit. */
 export const DEPOSIT_REQUIRED_MIN_RISK = "HIGH" as const;
 
+const CANONICAL_SET = new Set<string>(CANONICAL_TOP_CATEGORY_SLUGS);
 for (const slug of DEPOSIT_REQUIRED_CATEGORY_SLUGS) {
-  if (!CATEGORY_BY_SLUG.has(slug)) {
+  if (!CANONICAL_SET.has(slug)) {
     throw new Error(
-      `[deposit-policy] "${slug}" is not a canonical taxonomy category slug — ` +
-        `deposit policy must derive from src/db/taxonomy.ts, never invent categories.`
+      `[deposit-policy] "${slug}" is not a canonical top-level category slug — ` +
+        `deposit policy must come from the canonical 25-slug contract.`
     );
   }
 }

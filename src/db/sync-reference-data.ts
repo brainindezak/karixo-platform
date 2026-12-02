@@ -262,6 +262,7 @@ async function syncTaxonomy(handle: DbHandle): Promise<{ categories: number; ser
         icon: sql`excluded.icon`,
         parentId: sql`excluded.parent_id`,
         sortOrder: sql`excluded.sort_order`,
+        attributes: sql`excluded.attributes`,
       },
     });
 
@@ -275,6 +276,7 @@ async function syncTaxonomy(handle: DbHandle): Promise<{ categories: number; ser
         name: sql`excluded.name`,
         slug: sql`excluded.slug`,
         sortOrder: sql`excluded.sort_order`,
+        attributes: sql`excluded.attributes`,
       },
     });
 

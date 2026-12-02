@@ -9,7 +9,6 @@ import { BottomNav } from "@/components/layout/BottomNav";
 import { KarixoAssistantWidget } from "@/components/agent/KarixoAssistantWidget";
 import { PWAInstallPrompt } from "@/components/pwa/PWAInstallPrompt";
 import { CookieConsent } from "@/components/ui/CookieConsent";
-import { CATEGORIES } from "@/db/taxonomy";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -93,9 +92,43 @@ export const metadata: Metadata = {
     : {}),
 };
 
-// Brand knowledge topics — the real top-level service categories KARIXO covers.
-// Derived from the canonical taxonomy so the entity's "knowsAbout" stays true.
-const brandKnowsAbout = CATEGORIES.map((c) => c.name);
+// Brand knowledge topics — the top-level service domains KARIXO covers.
+// Intentionally a STATIC brand list (not imported from the runnable catalog):
+// the root layout is prerendered at build time and must never touch the DB,
+// and an Organization's "knowsAbout" describes the entity, not today's live
+// category table. Override via NEXT_PUBLIC_BRAND_KNOWS_ABOUT (comma-separated).
+const BRAND_KNOWS_ABOUT_DEFAULT = [
+  "تاسیسات",
+  "تعمیرات و بازسازی ساختمان",
+  "برق و لوازم خانگی",
+  "نظافت و خدمات منزل",
+  "حمل و نقل و باربری",
+  "خودرو و موتورسیکلت",
+  "دیجیتال و فناوری اطلاعات",
+  "زیبایی و آرایش",
+  "آموزش و تدریس",
+  "سلامت و مراقبت",
+  "خدمات تخصصی و مشاوره",
+  "مجالس و تشریفات",
+  "عکاسی و فیلمبرداری",
+  "نجاری و دکوراسیون",
+  "باغبانی و فضای سبز",
+  "امنیت و حفاظت",
+  "طراحی و هنرهای تجسمی",
+  "ورزش و تناسب اندام",
+  "حیوانات خانگی",
+  "خیاطی و پوشاک",
+  "صنعتی و کشاورزی",
+  "املاک",
+  "گردشگری و سفر",
+  "غذا و نوشیدنی",
+  "سرگرمی و هنر",
+];
+const brandKnowsAbout = (process.env.NEXT_PUBLIC_BRAND_KNOWS_ABOUT ?? "")
+  .split(",")
+  .map((v) => v.trim())
+  .filter(Boolean);
+const knowsAbout = brandKnowsAbout.length > 0 ? brandKnowsAbout : BRAND_KNOWS_ABOUT_DEFAULT;
 
 // Optional real social/profile links. Populated ONLY from env so we never
 // fabricate sameAs URLs (comma-separated list in NEXT_PUBLIC_BRAND_SAMEAS).
@@ -118,7 +151,7 @@ const organizationJsonLd = {
   image: `${baseUrl}/brand/logo/icon-512x512.png`,
   description: "بازار آنلاین فارسی برای ارتباط متقاضیان خدمات و متخصصان در ایران",
   areaServed: { "@type": "Country", name: "Iran" },
-  knowsAbout: brandKnowsAbout,
+  knowsAbout,
   knowsLanguage: ["fa", "fa-IR"],
   ...(brandSameAs.length > 0 ? { sameAs: brandSameAs } : {}),
   contactPoint: {

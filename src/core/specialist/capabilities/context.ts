@@ -23,7 +23,6 @@ import { APPROVED_PAYOUT_BANK_CARD } from "@/core/finance/bank-card-status";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
-  categories,
   serviceBookingConfigs,
   services,
   specialistBankCards,
@@ -36,7 +35,7 @@ import {
 } from "@/db/schema";
 import { isIdentityApproved } from "@/core/trust/identityStatus";
 import { latestEffectiveByType } from "@/core/trust/documentValidity";
-import { resolveRiskProfiles } from "@/db/catalog";
+import { resolveRiskProfiles, fetchServiceCategoryChain } from "@/db/catalog";
 import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 import { resolveProfileCompletion } from "@/core/specialist/profileCompletion-db";
 import { getFeatureFlags } from "@/core/config/feature-flags-db";
@@ -45,7 +44,6 @@ import type { CapabilityContext } from "./resolveCapabilities";
 import type { QualificationRowLike } from "@/core/trust/qualification";
 import type { ServiceWorkflowCategory } from "@/db/service-workflow";
 import { classifyServiceWorkflow } from "@/db/service-workflow";
-import type { FlatSpecialty } from "@/db/taxonomy";
 
 type Db = NodePgDatabase;
 
@@ -153,25 +151,17 @@ export async function buildCapabilityContext(
         .where(inArray(services.id, claims.map((c) => c.serviceId)))
     : [];
 
-  // The claim join's category tree — used to derive a workflow category for
+  // The claim join's category chains — used to derive a workflow category for
   // claimed services that have no `service_booking_configs` row yet, from the
-  // DB rows themselves. The resolver never falls back to the static seed.
-  const claimedSubIds = [...new Set(claimedServiceRows.map((r) => r.categoryId))];
-  const claimedSubs = claimedSubIds.length
-    ? await db
-        .select({ id: categories.id, slug: categories.slug, parentId: categories.parentId, isActive: categories.isActive })
-        .from(categories)
-        .where(inArray(categories.id, claimedSubIds))
-    : [];
-  const claimedTopIds = [
-    ...new Set(claimedSubs.map((r) => r.parentId).filter((v): v is string => Boolean(v))),
-  ];
-  const claimedTops = claimedTopIds.length
-    ? await db
-        .select({ id: categories.id, slug: categories.slug, isActive: categories.isActive })
-        .from(categories)
-        .where(inArray(categories.id, claimedTopIds))
-    : [];
+  // DB rows themselves. Depth-aware (group → subcategory → top); the resolver
+  // never falls back to the static seed.
+  const claimedChains = new Map(
+    await Promise.all(
+      [...new Set(claimedServiceRows.map((r) => r.categoryId))].map(
+        async (categoryId) => [categoryId, await fetchServiceCategoryChain(db, categoryId)] as const
+      )
+    )
+  );
 
   const qualificationRows = await db
     .select()
@@ -204,18 +194,17 @@ export async function buildCapabilityContext(
   // the workflow category derived from its service row + category tree — the
   // same derivation the bookings path uses (classifyServiceWorkflow on the DB
   // row). The seeded taxonomy is not consulted.
-  const subById = new Map(claimedSubs.map((r) => [r.id, r]));
-  const topById = new Map(claimedTops.map((r) => [r.id, r]));
   for (const svc of claimedServiceRows) {
     if (svc.id in serviceCategoriesByService) continue;
-    const sub = subById.get(svc.categoryId);
-    const top = sub?.parentId ? topById.get(sub.parentId) : undefined;
+    const chain = claimedChains.get(svc.categoryId);
+    const topSlug = chain?.top?.slug ?? "";
+    const subSlug = chain?.sub?.slug ?? chain?.top?.slug ?? "";
     serviceCategoriesByService[svc.id] = classifyServiceWorkflow({
       slug: svc.slug,
       name: svc.name,
-      categorySlug: top?.slug ?? sub?.slug ?? "",
-      subcategorySlug: sub?.slug ?? "",
-    } as unknown as FlatSpecialty);
+      categorySlug: topSlug,
+      subcategorySlug: subSlug,
+    });
   }
 
   const [cardRow, portfolioRow] = await Promise.all([

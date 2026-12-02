@@ -14,7 +14,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { AppPage } from "@/components/layout/AppPage";
 import { RequestCard } from "@/components/marketplace/RequestCard";
 import { authHeaders } from "@/components/auth/session";
-import { CATEGORIES, getSubcategoriesByCategory } from "@/db/taxonomy";
+import { useCatalog } from "@/components/catalog/useCatalog";
 import { PROVINCES, getCitiesByProvince } from "@/db/geography";
 import { playClickTick } from "@/core/sound/soundEngine";
 
@@ -75,13 +75,16 @@ export default function OpportunitiesListPage() {
     [provinceFilter]
   );
 
+  // Live catalog from the DB — admin-created categories/subcategories included.
+  const { categories } = useCatalog();
+
   const subcategoryOptions = useMemo(
     () =>
-      getSubcategoriesByCategory(categoryFilter).map((sub) => ({
+      (categories.find((c) => c.slug === categoryFilter)?.subcategories ?? []).map((sub) => ({
         id: sub.slug,
         label: sub.name,
       })),
-    [categoryFilter]
+    [categories, categoryFilter]
   );
 
   useEffect(() => {
@@ -94,7 +97,9 @@ export default function OpportunitiesListPage() {
         if (search) params.set("search", search);
         if (categoryFilter) params.set("categoryId", categoryFilter);
         if (subcategoryFilter) {
-          const sub = getSubcategoriesByCategory(categoryFilter).find((s) => s.slug === subcategoryFilter);
+          const sub = categories
+            .find((c) => c.slug === categoryFilter)
+            ?.subcategories.find((s) => s.slug === subcategoryFilter);
           if (sub) params.set("search", sub.name);
         }
         if (provinceFilter) params.set("provinceId", provinceFilter);
@@ -135,6 +140,7 @@ export default function OpportunitiesListPage() {
     statusFilter,
     recommended,
     reloadKey,
+    categories,
   ]);
 
   const resetFilters = () => {
@@ -191,7 +197,7 @@ export default function OpportunitiesListPage() {
               icon={<Search size={15} />}
             />
             <SearchPicker
-              options={CATEGORIES.map((c) => ({ id: c.slug, label: c.name, icon: c.icon }))}
+              options={categories.map((c) => ({ id: c.slug, label: c.name, icon: c.icon ?? undefined }))}
               value={categoryFilter}
               onChange={(opt) => {
                 setCategoryFilter(opt?.id || "");

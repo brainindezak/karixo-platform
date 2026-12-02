@@ -1,10 +1,15 @@
 import Link from "next/link";
 import { AppPage } from "@/components/layout/AppPage";
-import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
+import { db } from "@/db";
+import { fetchCatalogSnapshot } from "@/db/catalog";
 import { guideSlugs, guideFor } from "@/services/seo/articles";
 import { PageSeo } from "@/components/seo/PageSeo";
 import { pageMetadata } from "@/services/seo/metadata";
 import { publicPages } from "@/services/seo/publicPages";
+
+// ISR — service display names come from the live DB catalog; degrade
+// gracefully to an empty list when the DB is unreachable (build-time).
+export const revalidate = 3600;
 
 const page = publicPages.guides;
 export const metadata = pageMetadata(page);
@@ -15,11 +20,18 @@ const steps = [
   { title: "قیمت را کنار زمان و شرایط انجام کار بسنجید", body: "تاریخ مراجعه، زمان تحویل، موارد خارج از پیشنهاد و شرایط پیگیری پس از کار را مکتوب کنید. قیمت کمتر همیشه به‌معنای پیشنهاد مناسب‌تر نیست." },
 ];
 
-export default function GuidesPage() {
-  const services = guideSlugs.flatMap((slug) => {
-    const service = SPECIALTY_BY_SLUG.get(slug);
-    return service ? [service] : [];
-  });
+export default async function GuidesPage() {
+  let services: { slug: string; name: string }[] = [];
+  try {
+    const snapshot = await fetchCatalogSnapshot(db, { activeOnly: true });
+    const bySlug = new Map(snapshot.map((sp) => [sp.slug, sp]));
+    services = guideSlugs.flatMap((slug) => {
+      const service = bySlug.get(slug);
+      return service ? [{ slug, name: service.name }] : [];
+    });
+  } catch {
+    // Build-time without a reachable DB — ISR will fill this in at runtime.
+  }
   return (
     <AppPage footer maxWidth="5xl">
       <PageSeo page={page} crumbs={[page]} />

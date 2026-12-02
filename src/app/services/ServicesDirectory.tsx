@@ -14,17 +14,36 @@ import {
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/Badge";
-import { CATEGORIES, ALL_SPECIALTIES, getSubcategorySpecialties } from "@/db/taxonomy";
 import { playClickTick } from "@/core/sound/soundEngine";
 
-export default function ServicesListPage() {
+/** Plain (client-safe) projection of the DB catalog tree for this directory. */
+export interface ServicesDirectoryCategory {
+  slug: string;
+  name: string;
+  icon: string | null;
+  keywords: string[];
+  subcategories: {
+    slug: string;
+    name: string;
+    keywords: string[];
+    specialties: { slug: string; name: string; keywords: string[] }[];
+  }[];
+}
+
+export default function ServicesListPage({
+  categories,
+  totalSpecialtiesCount,
+}: {
+  categories: ServicesDirectoryCategory[];
+  totalSpecialtiesCount: number;
+}) {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategorySlug, setSelectedCategorySlug] = useState<string>("all");
 
   // Filtered categories and specialties based on search
   const filteredCategories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return CATEGORIES.filter((cat) => {
+    return categories.filter((cat) => {
       if (selectedCategorySlug !== "all" && cat.slug !== selectedCategorySlug) {
         return false;
       }
@@ -34,7 +53,7 @@ export default function ServicesListPage() {
       const matchSub = cat.subcategories.some(
         (sub) =>
           sub.name.toLowerCase().includes(q) ||
-          getSubcategorySpecialties(sub).some(
+          sub.specialties.some(
             (sp) =>
               sp.name.toLowerCase().includes(q) ||
               (sp.keywords || []).some((k) => k.toLowerCase().includes(q))
@@ -42,9 +61,7 @@ export default function ServicesListPage() {
       );
       return matchCatName || matchCatKeywords || matchSub;
     });
-  }, [searchQuery, selectedCategorySlug]);
-
-  const totalSpecialtiesCount = ALL_SPECIALTIES.length;
+  }, [searchQuery, selectedCategorySlug, categories]);
 
   return (
     <div className="flex min-h-screen flex-col bg-bg text-text">
@@ -80,7 +97,7 @@ export default function ServicesListPage() {
             {/* Quick Stats Pill */}
             <div className="flex shrink-0 items-center gap-3 rounded-2xl border border-border bg-surface px-5 py-3">
               <div className="text-right">
-                <div className="num-tabular text-xl font-black text-text">{CATEGORIES.length.toLocaleString("fa-IR")}</div>
+                <div className="num-tabular text-xl font-black text-text">{categories.length.toLocaleString("fa-IR")}</div>
                 <div className="text-[11px] text-text-muted">دسته‌بندی فعال</div>
               </div>
               <div className="h-8 w-px bg-border" />
@@ -126,9 +143,9 @@ export default function ServicesListPage() {
                   : "border border-border bg-surface text-text-muted hover:border-border-light hover:text-text"
               }`}
             >
-              همه دسته‌ها ({CATEGORIES.length.toLocaleString("fa-IR")})
+              همه دسته‌ها ({categories.length.toLocaleString("fa-IR")})
             </button>
-            {CATEGORIES.map((cat) => (
+            {categories.map((cat) => (
               <button
                 key={cat.slug}
                 onClick={() => {
@@ -171,7 +188,7 @@ export default function ServicesListPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {filteredCategories.map((cat) => {
-              const allSpecialtiesInCat = cat.subcategories.flatMap((sub) => getSubcategorySpecialties(sub));
+              const allSpecialtiesInCat = cat.subcategories.flatMap((sub) => sub.specialties);
               return (
                 <div
                   key={cat.slug}
@@ -187,9 +204,6 @@ export default function ServicesListPage() {
                         <div>
                           <div className="flex items-center gap-2">
                             <h2 className="text-base font-bold text-text">{cat.name}</h2>
-                            {cat.nameEn && (
-                              <span className="hidden text-[10px] text-text-muted sm:inline">{cat.nameEn}</span>
-                            )}
                           </div>
                           <p className="mt-0.5 text-xs text-text-muted">
                             {cat.subcategories.length} زیرشاخه • {allSpecialtiesInCat.length} تخصص فعال
@@ -213,10 +227,10 @@ export default function ServicesListPage() {
                         <div key={sub.slug} className="rounded-2xl border border-border bg-surface-muted p-3.5">
                           <div className="mb-2 flex items-center justify-between text-xs font-bold text-text-secondary">
                             <span>{sub.name}</span>
-                            <span className="text-[10px] text-text-muted">{getSubcategorySpecialties(sub).length} تخصص</span>
+                            <span className="text-[10px] text-text-muted">{sub.specialties.length} تخصص</span>
                           </div>
                           <div className="flex flex-wrap gap-1.5">
-                            {getSubcategorySpecialties(sub).slice(0, 6).map((sp) => (
+                            {sub.specialties.slice(0, 6).map((sp) => (
                               <Link
                                 key={sp.slug}
                                 href={`/service/${sp.slug}`}
@@ -227,12 +241,12 @@ export default function ServicesListPage() {
                                 {sp.name}
                               </Link>
                             ))}
-                            {getSubcategorySpecialties(sub).length > 6 && (
+                            {sub.specialties.length > 6 && (
                               <Link
                                 href={`/services/${cat.slug}`}
                                 className="rounded-lg bg-surface px-2 py-1 text-[10px] text-accent transition-colors hover:text-accent-hover"
                               >
-                                +{getSubcategorySpecialties(sub).length - 6} مورد دیگر
+                                +{sub.specialties.length - 6} مورد دیگر
                               </Link>
                             )}
                           </div>
@@ -248,7 +262,7 @@ export default function ServicesListPage() {
                       پرداخت محافظت‌شده و قابل پیگیری
                     </span>
                     <Link
-                      href={`/clientslug}`}
+                      href={`/client/create-request?category=${cat.slug}`}
                       onClick={playClickTick}
                       className="flex items-center gap-1 font-bold text-accent transition-colors hover:text-accent-hover"
                     >

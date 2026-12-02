@@ -2,14 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { categories, services } from "@/db/schema";
-import {
-  CATEGORIES,
-  ALL_SPECIALTIES,
-  ALL_SUBCATEGORIES,
-  getSubcategorySpecialties,
-  getSpecialtySearchTerms,
-  serviceIdFromSlug,
-} from "@/db/taxonomy";
+import { fetchCatalogSearchIndex } from "@/db/catalog";
+import { getSpecialtySearchTerms } from "@/core/utils/searchTerms";
 import { PROVINCES, ALL_CITIES } from "@/db/geography";
 import { searchSpecialistsDb } from "@/services/search/specialistSearch";
 import { matchesQuery, matchesQuerySmart, relevanceScore } from "@/core/utils/persianSearch";
@@ -28,14 +22,14 @@ export interface SearchResult {
 }
 
 /**
- * Global search across the unified taxonomy, geography and specialist
+ * Global search across the unified catalog (live DB, active entities only —
+ * admin-created taxonomy is first-class), geography and the specialist
  * registry. Hierarchy-aware: a query matches the MAIN CATEGORY, the
  * SUBCATEGORY (4th-level groups included) or the SERVICE (specialty) name at
  * any depth, and returns the relevant parent (category) and child (specialty)
  * results together. Matching is Persian-robust (ZWNJ / Arabic letterforms /
  * digit variants) plus colloquial-tolerant (`matchesQuerySmart`: possessive
- * suffixes, stop-words, two-way substring, token intersection) — every source
- * stays the single source of truth.
+ * suffixes, stop-words, two-way substring, token intersection).
  */
 export async function GET(req: NextRequest) {
   // Rate limit: 60 searches per minute per IP
@@ -70,20 +64,20 @@ export async function GET(req: NextRequest) {
     results.push(r);
   };
 
+  // Live DB catalog — one indexed walk for the whole hierarchy.
+  // (The seeded taxonomy is never consulted at runtime.)
+  const catalog = await fetchCatalogSearchIndex(db, { activeOnly: true });
+
   // Categories (main level)
-  for (const category of CATEGORIES) {
-    const terms = [category.name, ...(category.keywords ?? [])];
+  for (const category of catalog.tops) {
+    const terms = [category.name, ...category.keywords];
     if (terms.some((term) => matchesQuerySmart(term, query))) {
-      const specialtyCount = category.subcategories.reduce(
-        (sum, sub) => sum + getSubcategorySpecialties(sub).length,
-        0
-      );
       pushResult({
         id: `cat_${category.slug}`,
         type: "category",
         title: category.name,
-        subtitle: `${specialtyCount} خدمت تخصصی`,
-        icon: category.icon,
+        subtitle: `${category.specialtyCount} خدمت تخصصی`,
+        icon: category.icon ?? undefined,
         href: `/services/${category.slug}`,
       });
     }
@@ -91,106 +85,45 @@ export async function GET(req: NextRequest) {
 
   // Subcategories (second level — دسته اصلی → زیردسته). Also matches the
   // 4th-level group names so «زیرزیردسته» queries resolve to their subcategory.
-  for (const sub of ALL_SUBCATEGORIES) {
-    const groupTerms = (sub.services ?? []).flatMap((g) => [
-      g.name,
-      ...(g.keywords ?? []),
-    ]);
-    const terms = [sub.name, ...(sub.keywords ?? []), ...groupTerms];
-    if (terms.some((term) => matchesQuerySmart(term, query))) {
-      const count = getSubcategorySpecialties(sub).length;
+  for (const sub of catalog.subs) {
+    if (sub.terms.some((term) => matchesQuerySmart(term, query))) {
       pushResult({
         id: `sub_${sub.slug}`,
         type: "subcategory",
         title: sub.name,
-        subtitle: `${sub.categoryName} • ${count} خدمت`,
-        icon: sub.categoryIcon,
+        subtitle: `${sub.categoryName} • ${sub.specialtyCount} خدمت`,
+        icon: sub.categoryIcon ?? undefined,
         href: `/services/${sub.categorySlug}#${sub.slug}`,
       });
     }
   }
 
-  // Specialties / services (leaf level — matching includes group breadcrumb)
-  for (const specialty of ALL_SPECIALTIES) {
+  // Specialties / services (leaf level — matching includes group breadcrumb).
+  // Ids come from the DB row — admin-created services are first-class here.
+  for (const specialty of catalog.specialties) {
     if (getSpecialtySearchTerms(specialty).some((term) => matchesQuerySmart(term, query))) {
       const breadcrumb = specialty.serviceName
         ? `${specialty.categoryName} › ${specialty.subcategoryName} › ${specialty.serviceName}`
         : `${specialty.categoryName} › ${specialty.subcategoryName}`;
       pushResult({
-        // Canonical service id (`svc_<slug-with-underscores>`) — the SAME id
-        // the seeded `services` table, `service_id` FK columns and every
-        // endpoint use. Never emit the non-canonical `svc_<slug-with-hyphens>`
-        // form: routes resolve it through `serviceSlugFromId` and would 404
-        // with «خدمت در کاتالوگ یافت نشد».
-        id: serviceIdFromSlug(specialty.slug),
+        // The DB `services.id` — the SAME id specialist_services and every
+        // endpoint use. Never emit a derived id for non-conventional rows.
+        id: specialty.id,
         type: "service",
         title: specialty.name,
         subtitle: breadcrumb,
-        icon: specialty.categoryIcon,
+        icon: specialty.categoryIcon ?? undefined,
         href: `/specialists?specialty=${specialty.slug}`,
       });
     }
   }
 
-  // DB-native specialties — admin-created services exist nowhere in the seed,
-  // so without this branch they would be undiscoverable from day one. The
-  // seeded index above stays the primary (Persian-robust) matcher; this adds
-  // exactly the rows the seed cannot know about, matched on name only.
-  const seededIds = new Set(ALL_SPECIALTIES.map((s) => serviceIdFromSlug(s.slug)));
-  const nativeRows = await db
-    .select({
-      id: services.id,
-      slug: services.slug,
-      name: services.name,
-      categoryId: services.categoryId,
-    })
-    .from(services)
-    .where(eq(services.isActive, true));
-  const nativeExtra = nativeRows.filter((row) => !seededIds.has(row.id));
-  if (nativeExtra.length > 0) {
-    const subIds = [...new Set(nativeExtra.map((row) => row.categoryId))];
-    const subs = await db
-      .select({
-        id: categories.id,
-        slug: categories.slug,
-        name: categories.name,
-        parentId: categories.parentId,
-        isActive: categories.isActive,
-      })
-      .from(categories)
-      .where(inArray(categories.id, subIds));
-    const topIds = [
-      ...new Set(subs.map((r) => r.parentId).filter((v): v is string => Boolean(v))),
-    ];
-    const tops = topIds.length
-      ? await db
-          .select({ id: categories.id, name: categories.name, icon: categories.icon, isActive: categories.isActive })
-          .from(categories)
-          .where(inArray(categories.id, topIds))
-      : [];
-    const subById = new Map(subs.map((r) => [r.id, r]));
-    const topById = new Map(tops.map((r) => [r.id, r]));
-    for (const row of nativeExtra) {
-      if (!matchesQuerySmart(row.name, query)) continue;
-      const sub = subById.get(row.categoryId);
-      if (!sub?.isActive) continue; // subtree deactivated → hidden
-      const top = sub.parentId ? topById.get(sub.parentId) : undefined;
-      if (top && !top.isActive) continue;
-      pushResult({
-        id: row.id,
-        type: "service",
-        title: row.name,
-        subtitle: `${top?.name ?? sub.name} › ${sub.name}`,
-        icon: top?.icon ?? "🛠️",
-        href: `/specialists?specialty=${row.slug}`,
-      });
-    }
-  }
+  // (Admin-created DB services are matched by the SAME index above — the
+  // catalog walk reads live rows, so nothing is missed and nothing is matched
+  // twice.)
 
-  // Specialists — DB-first (P3): live PostgreSQL, always filtered to
-  // verified + active, Persian-robust ILIKE (ZWNJ / letterform / digits).
-  // Taxonomy/geography branches above stay static because those catalogs are
-  // the intentional single source of truth; PEOPLE come from the database.
+  // Specialists: live PostgreSQL, always filtered to verified + active,
+  // Persian-robust ILIKE (ZWNJ / letterform / digits).
   const specialists = await searchSpecialistsDb({ search: query, limit });
   for (const specialist of specialists) {
     pushResult({

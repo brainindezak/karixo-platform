@@ -7,6 +7,12 @@
 // automatically propagates to search, filters, pickers, sitemap and SEO
 // pages without touching any component code.
 
+import { getSpecialtySearchTerms, type SearchTermInput } from "@/core/utils/searchTerms";
+import {
+  serviceIdFromSlug as _serviceIdFromSlug,
+  serviceSlugFromId as _serviceSlugFromId,
+} from "./service-ids";
+
 export interface Specialty {
   /** Stable identifier, referenced by specialist profiles. */
   slug: string;
@@ -2197,9 +2203,7 @@ export const ALL_SERVICE_GROUPS: FlatServiceGroup[] = CATEGORIES.flatMap((catego
  * so the DB mirror of the taxonomy stays a pure derivation (single source of
  * truth). Injective: slugs never contain underscores.
  */
-export function serviceIdFromSlug(slug: string): string {
-  return `svc_${slug.replace(/-/g, "_")}`;
-}
+export const serviceIdFromSlug = _serviceIdFromSlug;
 
 /** Canonical specialist-service IDs contained by one top-level category. */
 export function serviceIdsForCategorySlug(categorySlug: string): string[] {
@@ -2213,10 +2217,7 @@ export function serviceIdsForCategorySlug(categorySlug: string): string[] {
 }
 
 /** Inverse of `serviceIdFromSlug`; returns null for non-service ids. */
-export function serviceSlugFromId(id: string): string | null {
-  const m = /^svc_([a-z0-9_]+)$/.exec(id);
-  return m ? m[1].replace(/_/g, "-") : null;
-}
+export const serviceSlugFromId = _serviceSlugFromId;
 
 export function getCategorySearchTerms(category: Category): string[] {
   const terms: string[] = [category.name, ...(category.keywords ?? [])];
@@ -2233,60 +2234,7 @@ export function getCategorySearchTerms(category: Category): string[] {
   return terms;
 }
 
-export function getSpecialtySearchTerms(specialty: Specialty): string[] {
-  const baseTerms = [specialty.name, ...(specialty.keywords ?? []), ...(specialty.synonyms ?? []), ...(specialty.seoKeywords ?? [])];
-  if (specialty.nameEn) baseTerms.push(specialty.nameEn);
-  const extra: string[] = [];
-  const name = specialty.name;
-  const isRepair = name.includes("تعمیر") || specialty.slug.includes("repair") || name.includes("سرویس");
-  const isInstall = name.includes("نصب") || specialty.slug.includes("install");
-  if (isRepair) {
-    const baseName = name.replace(/^تعمیر و /, "").replace(/^تعمیر\s+/, "").replace(/^سرویس\s+/, "").trim();
-    if (baseName && baseName !== name) {
-      extra.push(`${baseName} خراب`);
-      extra.push(`${baseName} خرابی`);
-      extra.push(`${baseName} خراب شده`);
-      extra.push(`${baseName} خرابه`);
-      extra.push(`سرویس ${baseName}`);
-    }
-    for (const kw of specialty.keywords ?? []) {
-      if (kw.length >= 3) {
-        extra.push(`${kw} خراب`);
-        extra.push(`${kw} خراب شده`);
-        extra.push(`تعمیر ${kw}`);
-        extra.push(`سرویس ${kw}`);
-      }
-    }
-    if (name.includes("کولر گازی") || (specialty.keywords ?? []).some((k:string)=>k.includes("کولر گازی")||k.includes("اسپلیت"))) {
-      extra.push("کولر گازی خراب");
-      extra.push("سرویس اسپلیت");
-      extra.push("تعمیر اسپلیت");
-      extra.push("اسپلیت خراب");
-    }
-  }
-  if (isInstall) {
-    const baseName = name.replace(/^نصب و راه اندازی\s+/, "").replace(/^نصب و /, "").replace(/^نصب\s+/, "").trim();
-    if (baseName && baseName !== name) {
-      extra.push(`نصاب ${baseName}`);
-    }
-  }
-  const all = [...baseTerms, ...extra];
-  // Colloquial intent patterns (audit of 50 real-user queries): phrases like
-  // «کولرم خراب شده» / «سماور میخوام» should resolve to the service. These
-  // are matched against the FULL normalized query, so long patterns stay
-  // precise and never explode into noise.
-  const nameBase = name.replace(/[ـ ]/g, "").trim();
-  if (nameBase.length >= 3) {
-    all.push(`${nameBase} میخوام`);
-    all.push(`${nameBase} می‌خوام`);
-    all.push(`${nameBase} فوری`);
-    all.push(`${nameBase} نزدیک من`);
-    all.push(`${nameBase} ارزان`);
-    all.push(`برای ${nameBase}`);
-    all.push(`نیاز به ${nameBase}`);
-  }
-  return [...new Set(all)];
-}
+export { getSpecialtySearchTerms, type SearchTermInput };
 
 export function getSpecialtiesByCategory(categorySlug: string): FlatSpecialty[] {
   return ALL_SPECIALTIES.filter((s) => s.categorySlug === categorySlug);

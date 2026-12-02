@@ -22,7 +22,7 @@
 // for `CATEGORY_BASE_RISK`. It derives from `taxonomy.ts`; it never adds a
 // service list. `taxonomy-integrity.test.ts` asserts every key resolves.
 
-import { serviceSlugFromId } from "./taxonomy";
+import { serviceSlugFromId } from "./service-ids";
 import { getServiceRiskProfile, riskRank } from "./service-risk";
 import { DEPOSIT_REQUIRED_CATEGORY_SLUGS, DEPOSIT_REQUIRED_MIN_RISK } from "./deposit-policy";
 

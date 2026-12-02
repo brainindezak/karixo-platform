@@ -39,6 +39,8 @@ import {
 import { specialistLd, serviceLd, breadcrumbLd } from "@/services/seo/jsonLd";
 import { serviceTitle, serviceLocationTitle, serviceFaq } from "@/services/seo/seoCopy";
 import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
+import { serviceIdFromSlug } from "@/db/service-ids";
+import type { CatalogFlatSpecialty } from "@/db/catalog";
 import { PROVINCE_BY_SLUG } from "@/db/geography";
 import { db } from "@/db";
 import { specialistServices, specialistProfiles, users, provinces, services } from "@/db/schema";
@@ -96,12 +98,27 @@ async function main() {
   );
 
   const anySlug = SPECIALTY_BY_SLUG.keys().next().value as string;
-  check("resolveServiceSlug resolves a real taxonomy slug", resolveServiceSlug(anySlug)?.slug === anySlug);
-  check("resolveServiceSlug tolerates underscore variant", resolveServiceSlug(anySlug.replace(/-/g, "_"))?.slug === anySlug);
-  check("resolveServiceSlug returns null for unknown slug", resolveServiceSlug("totally-not-a-service-xyz") === null);
 
   // ── 3a. Truthful structured data (pure, no DB) ────────────────────────────
-  const sampleSpecialty = SPECIALTY_BY_SLUG.get(anySlug)!;
+  const seedSpecialty = SPECIALTY_BY_SLUG.get(anySlug)!;
+  const sampleSpecialty: CatalogFlatSpecialty = {
+    id: serviceIdFromSlug(seedSpecialty.slug),
+    slug: seedSpecialty.slug,
+    name: seedSpecialty.name,
+    isActive: true,
+    sortOrder: 0,
+    categorySlug: seedSpecialty.categorySlug,
+    categoryName: seedSpecialty.categoryName,
+    categoryIcon: seedSpecialty.categoryIcon ?? null,
+    subcategorySlug: seedSpecialty.subcategorySlug,
+    subcategoryName: seedSpecialty.subcategoryName,
+    serviceSlug: seedSpecialty.serviceSlug,
+    serviceName: seedSpecialty.serviceName,
+    nameEn: seedSpecialty.nameEn,
+    keywords: seedSpecialty.keywords ?? [],
+    synonyms: seedSpecialty.synonyms ?? [],
+    relatedSlugs: seedSpecialty.relatedSlugs ?? [],
+  };
   const bc = breadcrumbLd([
     { name: "خانه", url: baseUrl },
     { name: sampleSpecialty.name, url: serviceUrl(anySlug) },
@@ -181,6 +198,15 @@ async function main() {
   // ── 2 + 3b. DB-backed gate ────────────────────────────────────────────────
   if (hasDb) {
     try {
+      const anyResolved = await resolveServiceSlug(anySlug);
+      check("resolveServiceSlug resolves a real catalog slug", anyResolved?.slug === anySlug);
+      const underscore = await resolveServiceSlug(anySlug.replace(/-/g, "_"));
+      check("resolveServiceSlug tolerates underscore variant", underscore?.slug === anySlug);
+      check(
+        "resolveServiceSlug returns null for unknown slug",
+        (await resolveServiceSlug("totally-not-a-service-xyz")) === null
+      );
+
       // Find a service with genuine public supply and one province of supply.
       // Apply the same dev/test account exclusion the public surfaces use, so
       // this test mirrors what the index will actually show — otherwise it

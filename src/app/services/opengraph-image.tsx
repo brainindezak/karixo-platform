@@ -1,7 +1,8 @@
 import { ImageResponse } from "next/og";
 import { OG_FONT_FAMILY, loadOgFonts } from "@/core/og/fonts";
 import { OG_SIZE } from "@/core/og/brandShareImage";
-import { TAXONOMY_STATS } from "@/db/taxonomy";
+import { db } from "@/db";
+import { fetchCatalogTree } from "@/db/catalog";
 
 export const runtime = "nodejs";
 export const alt = "دایرکتوری خدمات کاریکسو";
@@ -9,7 +10,20 @@ export const size = OG_SIZE;
 export const contentType = "image/png";
 
 export default async function ServicesOpenGraphImage() {
-  const stats = TAXONOMY_STATS;
+  // Live catalog stats when the DB is reachable; generic tagline otherwise
+  // (this image is prerendered at build time, which may run without a DB).
+  let tagline = "بازار آنلاین خدمات در ایران";
+  try {
+    const tree = await fetchCatalogTree(db, { activeOnly: true });
+    const categories = tree.categories.length;
+    const specialties = tree.categories.reduce(
+      (sum, cat) => sum + cat.subcategories.reduce((s, sub) => s + sub.specialties.length, 0),
+      0
+    );
+    tagline = `${categories.toLocaleString("fa-IR")} دسته‌بندی • ${specialties.toLocaleString("fa-IR")} خدمت در فهرست کاریکسو`;
+  } catch {
+    // no DB at build — generic tagline
+  }
   const fonts = await loadOgFonts();
   return new ImageResponse(
     <div
@@ -65,7 +79,7 @@ export default async function ServicesOpenGraphImage() {
           marginBottom: 36,
         }}
       >
-        {`${stats.categories.toLocaleString("fa-IR")} دسته‌بندی • ${stats.specialties.toLocaleString("fa-IR")} خدمت در فهرست کاریکسو`}
+        {tagline}
       </div>
       <div
         style={{

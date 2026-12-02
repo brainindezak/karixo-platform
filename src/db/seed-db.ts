@@ -58,8 +58,9 @@ async function main() {
   console.log(`seeded ${provinceRows.length} provinces, ${cityRows.length} cities`);
 
   // 2. Categories & Services — full taxonomy mirror (single source of truth).
-  // 25 top-level categories + 100 subcategory rows (parent_id = category) +
-  // 901 service rows (category_id = subcategory slug, id = svc_<slug>).
+  // 25 top-level categories + 100 subcategory rows + 18 third-level group rows
+  // + 901 service rows (category_id = group slug when grouped, else the
+  // subcategory slug; id = svc_<slug>).
   const { categoryRows, serviceRows } = buildTaxonomySeedRows();
   // Upsert (not do-nothing): the DB is a pure mirror of taxonomy.ts — any row
   // whose mapping changed (e.g. legacy services pointing at top-level
@@ -75,9 +76,10 @@ async function main() {
         icon: sql`excluded.icon`,
         parentId: sql`excluded.parent_id`,
         sortOrder: sql`excluded.sort_order`,
+        attributes: sql`excluded.attributes`,
       },
     });
-  console.log(`seeded ${categoryRows.length} categories (${CATEGORIES.length} top + ${categoryRows.length - CATEGORIES.length} subcategory hierarchy)`);
+  console.log(`seeded ${categoryRows.length} categories (${CATEGORIES.length} top + hierarchical subs/groups)`);
 
   await db
     .insert(services)
@@ -89,6 +91,7 @@ async function main() {
         name: sql`excluded.name`,
         slug: sql`excluded.slug`,
         sortOrder: sql`excluded.sort_order`,
+        attributes: sql`excluded.attributes`,
       },
     });
   console.log(`seeded ${serviceRows.length} services`);

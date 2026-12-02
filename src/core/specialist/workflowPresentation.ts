@@ -6,7 +6,7 @@
 // classifies every service in the canonical taxonomy into one of eight workflow
 // categories and already knows, per service, whether the work is milestone-based,
 // needs scheduling, supports a deposit, and which booking modes a specialist may
-// switch to. `WORKFLOW_STATS` already counts services per category.
+// switch to.
 //
 // A dashboard that re-declared "project work has milestones" would be a SECOND
 // source of truth and would drift the first time a service was reclassified. So
@@ -17,17 +17,16 @@
 //
 // TEMPORARY COMPATIBILITY (documented, with a removal path): the aggregates
 // below (allowedBookingModes union, supportsMilestones/requiresScheduling/
-// supportsDeposit ANY, and the `serviceCount` taxonomy count) describe the
-// workflow MODEL, not any specialist — enforcement lives in the DB-aware
-// booking resolver and the capability resolver (both seed-free). The
-// `serviceCount` number is the TAXONOMY count, shown as «خدمت در کاتالوگ»;
-// removal path: serve per-category DB counts from /api/catalog/active (or
-// drop the number from the panel) and delete WORKFLOW_STATS from here.
+// supportsDeposit ANY) describe the workflow MODEL, not any specialist —
+// enforcement lives in the DB-aware booking resolver and the capability
+// resolver (both seed-free). `WORKFLOW_STATS` (a static seed count) was
+// dropped from the panel deliberately: the live DB catalog may differ from
+// the seed, and a stale "reference catalog" count must never be presented as
+// catalog truth.
 
 import {
   SERVICE_BOOKING_MODES,
   SERVICE_WORKFLOW_CATEGORIES,
-  WORKFLOW_STATS,
   SERVICE_WORKFLOW_PROFILES,
   workflowLabelFa,
   type ServiceBookingMode,
@@ -46,9 +45,6 @@ export interface WorkflowCategoryFacts {
   category: ServiceWorkflowCategory;
   /** From `workflowLabelFa` — never restated here. */
   labelFa: string;
-  /** Taxonomy (seed) count of services in this category — display copy,
-   *  NOT the DB catalog count. See the module header for the removal path. */
-  serviceCount: number;
   /**
    * True when at least one service in this category is deliverable/phased work.
    * ANY, not ALL: the panel says "this workflow can use milestones", which is a
@@ -100,7 +96,6 @@ function aggregate(category: ServiceWorkflowCategory): WorkflowCategoryFacts {
   return {
     category,
     labelFa: workflowLabelFa(category),
-    serviceCount: WORKFLOW_STATS[category] ?? 0,
     supportsMilestones: profiles.some((p) => p.supportsMilestones),
     requiresScheduling: profiles.some((p) => p.requiresScheduling),
     supportsDeposit: profiles.some((p) => p.supportsDeposit),

@@ -6,21 +6,35 @@ import { guideFor, guideSlugs } from "@/services/seo/articles";
 import { language, organizationId, pageMetadata, type PageSeoInput } from "@/services/seo/metadata";
 import { publicPages } from "@/services/seo/publicPages";
 import { siteOrigin } from "@/services/seo/site";
-import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
+import { db } from "@/db";
+import { fetchCatalogSnapshot } from "@/db/catalog";
 
 type Props = { params: Promise<{ slug: string }> };
+// ISR — service display names come from the live DB catalog. Build without a
+// reachable DB degrades the link labels to the slug; ISR refills them.
+export const revalidate = 3600;
 export const dynamicParams = false;
 export function generateStaticParams() { return guideSlugs.map((slug) => ({ slug })); }
 
-function getGuide(slug: string) {
+async function getGuide(slug: string) {
   const guide = guideFor(slug);
-  const service = SPECIALTY_BY_SLUG.get(slug);
-  if (!guide || !service) notFound();
+  if (!guide) notFound();
+  let service: { slug: string; name: string; categorySlug: string | null; categoryName: string | null } | null = null;
+  try {
+    const snapshot = await fetchCatalogSnapshot(db, { activeOnly: true });
+    const match = snapshot.find((sp) => sp.slug === slug);
+    if (match) {
+      service = { slug: match.slug, name: match.name, categorySlug: match.categorySlug ?? null, categoryName: match.categoryName ?? null };
+    }
+  } catch {
+    service = null; // build-time without a reachable DB
+  }
+  if (!service) service = { slug, name: slug, categorySlug: null, categoryName: null };
   const page: PageSeoInput = { path: `/guides/${guide.slug}`, title: `${guide.title} | کاریکسو`, description: guide.answer, dates: guide.dates };
   return { guide, page, service };
 }
 export async function generateMetadata({ params }: Props) {
-  return pageMetadata(getGuide((await params).slug).page);
+  return pageMetadata((await getGuide((await params).slug)).page);
 }
 
 function DateLabel({ value }: { value: string }) {
@@ -29,7 +43,7 @@ function DateLabel({ value }: { value: string }) {
 }
 
 export default async function GuidePage({ params }: Props) {
-  const { guide, page, service } = getGuide((await params).slug);
+  const { guide, page, service } = await getGuide((await params).slug);
   const url = `${siteOrigin}${page.path}`;
   return <AppPage maxWidth="4xl" footer>
     <PageSeo page={page} crumbs={[publicPages.guides, { label: service.name, path: page.path }]} />
@@ -51,7 +65,9 @@ export default async function GuidePage({ params }: Props) {
         <p className="text-sm text-text-secondary">این راهنما تعرفهٔ ثابت، عرضهٔ محلی یا نتیجهٔ سفارش را تضمین نمی‌کند. وضعیت عرضه و شرایط خدمت را پیش از ثبت درخواست بررسی کنید.</p>
         <ul className="flex flex-wrap gap-4 text-sm text-accent">
           <li><Link className="hover:underline" href={`/service/${service.slug}`}>عرضه و ثبت درخواست {service.name}</Link></li>
-          <li><Link className="hover:underline" href={`/services/${service.categorySlug}`}>دیگر خدمات {service.categoryName}</Link></li>
+          {service.categorySlug && service.categoryName && (
+            <li><Link className="hover:underline" href={`/services/${service.categorySlug}`}>دیگر خدمات {service.categoryName}</Link></li>
+          )}
           <li><Link className="hover:underline" href="/guides">همهٔ راهنماهای کاریکسو</Link></li>
         </ul>
       </aside>

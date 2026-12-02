@@ -35,7 +35,7 @@
 
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
 import { getServiceRiskProfile, type ServiceRiskLevel, type ServiceRiskProfile } from "./service-risk";
-import { serviceSlugFromId } from "./taxonomy";
+import { serviceSlugFromId } from "./service-ids";
 
 // ── Document vocabulary ─────────────────────────────────────────────────────
 

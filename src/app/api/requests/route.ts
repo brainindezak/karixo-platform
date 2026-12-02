@@ -5,10 +5,7 @@ import { randomBytes } from "crypto";
 import { db } from "@/db";
 import { requests, categories, services } from "@/db/schema";
 import { analyticsService } from "@/core/services/analyticsService";
-import {
-  CATEGORY_BY_SLUG,
-  serviceIdFromSlug,
-} from "@/db/taxonomy";
+import { serviceIdFromSlug } from "@/db/service-ids";
 import {
   ensureClientProfile,
   fetchRequestsForCaller,
@@ -76,17 +73,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Category must exist (slug id) — FK violation otherwise.
+    // Category must exist and be ACTIVE (slug id) — FK violation otherwise.
+    // DB-authoritative: no seed-based fast path; admin-created categories
+    // behave identically to seeded ones.
     const categorySlug = String(body.categoryId).trim();
-    const categoryTax = CATEGORY_BY_SLUG.get(categorySlug);
-    const [category] = categoryTax
-      ? [{ id: categorySlug }]
-      : await db
-          .select({ id: categories.id })
-          .from(categories)
-          .where(eq(categories.id, categorySlug))
-          .limit(1);
-    if (!category) {
+    const [category] = await db
+      .select({ id: categories.id, isActive: categories.isActive })
+      .from(categories)
+      .where(eq(categories.id, categorySlug))
+      .limit(1);
+    if (!category || !category.isActive) {
       return NextResponse.json(
         { error: "VALIDATION_ERROR", message: "دسته‌بندی انتخاب‌شده معتبر نیست" },
         { status: 400 }
@@ -97,9 +93,10 @@ export async function POST(req: NextRequest) {
     // specialties must work without a code deploy). Accepts the slug
     // ("ac-repair"), the canonical DB id ("svc_ac_repair") or the
     // create-request form's `specialtyId` alias. The row must exist and be
-    // active, its subcategory + top-level category must both be active
-    // (same rule as the selection path), and it must belong to the chosen
-    // category (and subcategory when provided).
+    // active; EVERY ancestor in its chain (4th-level group → subcategory →
+    // top-level category) must exist and be active — the same rule as the
+    // selection path. The service must belong to the chosen category (and
+    // subcategory when provided).
     const rawService = String(body.serviceId ?? body.specialtyId ?? "").trim();
     let serviceId: string | undefined;
     if (rawService) {
@@ -156,32 +153,40 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      // Walk the tree: service → subcategory → top-level category.
-      const [sub] = await db
-        .select({ id: categories.id, parentId: categories.parentId, isActive: categories.isActive })
-        .from(categories)
-        .where(eq(categories.id, byCandidate.subcategoryId))
-        .limit(1);
-      if (!sub || !sub.isActive) {
+      // Walk the tree to the ROOT: service → parent category → … → top-level
+      // category. Every ancestor must exist and be active — admin-created
+      // catalogs get the same integrity rule as seeded ones, and 4th-level
+      // groups fit naturally. Every ancestor id is recorded: the caller's
+      // subcategoryId is accepted when it is ANY ancestor of the service
+      // (depth-agnostic subtree membership, the same rule the selection path
+      // uses), not only when the service's immediate parent matches — a
+      // grouped service's immediate parent is its group, not its subcategory.
+      let cursor: string | null = byCandidate.subcategoryId;
+      let chainOk = true;
+      let depthGuard = 0;
+      let rootId: string | undefined;
+      const ancestorIds: string[] = [];
+      while (cursor && depthGuard++ < 8) {
+        const [row] = await db
+          .select({ id: categories.id, parentId: categories.parentId, isActive: categories.isActive })
+          .from(categories)
+          .where(eq(categories.id, cursor))
+          .limit(1);
+        if (!row || !row.isActive) {
+          chainOk = false;
+          break;
+        }
+        ancestorIds.push(row.id);
+        if (!row.parentId) rootId = row.id;
+        cursor = row.parentId;
+      }
+      if (!chainOk || !rootId) {
         return NextResponse.json(
-          { error: "VALIDATION_ERROR", message: "زیردستهٔ این خدمت فعال نیست" },
+          { error: "VALIDATION_ERROR", message: "مسیر دسته‌بندی این خدمت فعال نیست" },
           { status: 400 }
         );
       }
-      const topId = sub.parentId ?? sub.id;
-      if (sub.parentId) {
-        const [top] = await db
-          .select({ id: categories.id, isActive: categories.isActive })
-          .from(categories)
-          .where(eq(categories.id, sub.parentId))
-          .limit(1);
-        if (!top || !top.isActive) {
-          return NextResponse.json(
-            { error: "VALIDATION_ERROR", message: "دستهٔ اصلی این خدمت فعال نیست" },
-            { status: 400 }
-          );
-        }
-      }
+      const topId = rootId;
       if (topId !== categorySlug) {
         return NextResponse.json(
           { error: "VALIDATION_ERROR", message: "خدمت انتخاب‌شده در این دسته‌بندی نیست" },
@@ -189,7 +194,7 @@ export async function POST(req: NextRequest) {
         );
       }
       const subcategoryId = String(body.subcategoryId ?? "").trim();
-      if (subcategoryId && sub.id !== subcategoryId) {
+      if (subcategoryId && !ancestorIds.includes(subcategoryId)) {
         return NextResponse.json(
           { error: "VALIDATION_ERROR", message: "خدمت انتخاب‌شده در زیردسته انتخاب‌شده نیست" },
           { status: 400 }

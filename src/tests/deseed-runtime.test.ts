@@ -105,7 +105,7 @@ console.log("\n═ 77. RUNTIME DE-SEED ═\n");
 
   const seoCopy = stripComments(readCode("src/services/seo/seoCopy.ts"));
   check("1i. SEO trust signals take DB-resolved risk as a parameter (no module-load lookup)",
-    !/getServiceRiskProfile/.test(seoCopy) && /serviceTrustSignals\(\s*s: FlatSpecialty,\s*risk:/.test(seoCopy));
+    !/getServiceRiskProfile/.test(seoCopy) && /serviceTrustSignals\(\s*s: (?:Catalog)?FlatSpecialty,\s*risk:/.test(seoCopy));
   const seoData = stripComments(readCode("src/services/seo/serviceSeo.ts"));
   check("1j. the SEO page data resolves risk through resolveRiskProfiles",
     /resolveRiskProfiles/.test(seoData) && /fetchServiceRisk/.test(seoData));

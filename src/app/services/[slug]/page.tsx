@@ -4,24 +4,44 @@ import type { Metadata } from "next";
 import { ChevronLeft, Layers, CheckCircle2 } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
-import { CATEGORIES, getSubcategorySpecialties } from "@/db/taxonomy";
+import { cache } from "react";
+import { db } from "@/db";
+import { fetchCatalogTree, type CatalogCategory } from "@/db/catalog";
 import { pageMetadata, type PageSeoInput } from "@/services/seo/metadata";
 import { publicPages } from "@/services/seo/publicPages";
 import { PageSeo } from "@/components/seo/PageSeo";
 
+// ISR — the category page renders the live DB catalog; regenerate hourly.
+// Build-time prerender without a reachable DB emits no static params and the
+// page 404s until the first ISR pass — acceptable, and self-healing.
+export const revalidate = 3600;
+export const dynamicParams = true;
+
+const getTree = cache(() => fetchCatalogTree(db, { activeOnly: true }));
+
 export async function generateStaticParams() {
-  return CATEGORIES.map((c) => ({ slug: c.slug }));
+  try {
+    const tree = await getTree();
+    return tree.categories.map((c) => ({ slug: c.slug }));
+  } catch {
+    return [];
+  }
 }
 
-function categorySeo(category: (typeof CATEGORIES)[number]): PageSeoInput {
-  const samples = category.subcategories.flatMap((sub) => getSubcategorySpecialties(sub)).slice(0, 3).map((s) => s.name).join("، ");
+function categorySeo(category: CatalogCategory): PageSeoInput {
+  const samples = category.subcategories.flatMap((sub) => sub.specialties).slice(0, 3).map((s) => s.name).join("، ");
   return { path: `/services/${category.slug}`, title: `خدمات ${category.name} و تخصص‌های مرتبط | کاریکسو`, description: `دستهٔ ${category.name} را در کاریکسو مرور کنید: ${samples}. وضعیت عرضه و مراحل ثبت درخواست را در صفحهٔ هر خدمت ببینید.`, schema: "CollectionPage" };
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
-  const category = CATEGORIES.find((c) => c.slug === slug);
-  return category ? pageMetadata(categorySeo(category)) : { title: "دسته یافت نشد", robots: { index: false, follow: false } };
+  try {
+    const tree = await getTree();
+    const category = tree.categories.find((c) => c.slug === slug);
+    return category ? pageMetadata(categorySeo(category)) : { title: "دسته یافت نشد", robots: { index: false, follow: false } };
+  } catch {
+    return { title: "دسته یافت نشد", robots: { index: false, follow: false } };
+  }
 }
 
 export default async function ServiceCategoryPage({
@@ -30,10 +50,16 @@ export default async function ServiceCategoryPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const category = CATEGORIES.find((c) => c.slug === slug);
+  let category: CatalogCategory | undefined;
+  try {
+    const tree = await getTree();
+    category = tree.categories.find((c) => c.slug === slug);
+  } catch {
+    category = undefined;
+  }
   if (!category) notFound();
 
-  const allSpecialties = category.subcategories.flatMap((s) => getSubcategorySpecialties(s));
+  const allSpecialties = category.subcategories.flatMap((s) => s.specialties);
 
   const page = categorySeo(category);
   const crumbs = [publicPages.services, { label: category.name, path: page.path }];
@@ -52,14 +78,11 @@ export default async function ServiceCategoryPage({
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
             <div className="flex items-center gap-4">
               <div className="w-16 h-16 rounded-3xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-4xl shadow-xl shrink-0">
-                {category.icon}
+                {category.icon ?? "🛠️"}
               </div>
               <div>
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <h1 className="text-2xl sm:text-4xl font-black text-white">{category.name}</h1>
-                  {category.nameEn && (
-                    <span className="text-xs text-zinc-400 font-medium">{category.nameEn}</span>
-                  )}
                 </div>
                 <p className="text-xs sm:text-sm text-zinc-400 mt-1">
                   {category.subcategories.length} زیرشاخه • {allSpecialties.length.toLocaleString("fa-IR")} عنوان تخصص در دسته‌بندی کاریکسو
@@ -90,8 +113,8 @@ export default async function ServiceCategoryPage({
 
           <div className="space-y-6">
             {category.subcategories.map((sub) => {
-              const subSpecialties = getSubcategorySpecialties(sub);
-              const groups = sub.services ?? [];
+              const subSpecialties = sub.specialties;
+              const groups = sub.groups;
               return (
                 <div
                   key={sub.slug}
