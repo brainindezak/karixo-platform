@@ -17,7 +17,7 @@ import {
   toCapabilityView,
 } from "@/core/specialist/deliveryCapabilities";
 import { DEFAULT_PAYMENT_POLICY } from "@/core/finance/paymentPolicy";
-import { serviceIdFromSlug, serviceSlugFromId, SPECIALTY_BY_SLUG } from "@/db/taxonomy";
+import { resolveServiceBookingProfile } from "@/db/service-booking-db";
 import { ensureQualificationRows } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import {
@@ -192,31 +192,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "بدنه نامعتبر است" }, { status: 400 });
   }
 
-  // Accept a taxonomy slug ("ac-repair") OR a canonical svc_ id
-  // ("svc_ac_repair"). serviceIdFromSlug blindly prepends "svc_", so it must
-  // NEVER be applied to a value that is already a canonical id (that would
-  // produce "svc_svc_…" and 404). Resolve the taxonomy slug first, then map
-  // to the canonical id — the same contract used by /api/requests.
+  // Accept a slug ("ac-repair") OR a canonical svc_ id ("svc_ac_repair") —
+  // seeded or admin-created. DB-authoritative: the row must exist and be
+  // active, and the whole tree (service+subcategory+category) must be active.
   const requestedServiceId = String(body.serviceId ?? "").trim();
   if (!requestedServiceId) {
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "شناسه خدمت الزامی است" }, { status: 400 });
   }
-  const slug = serviceSlugFromId(requestedServiceId) ?? requestedServiceId;
-  const specialty = SPECIALTY_BY_SLUG.get(slug);
-  if (!specialty) {
+  const resolvedService = await resolveServiceBookingProfile(db, requestedServiceId);
+  if (!resolvedService || !resolvedService.selectable) {
     return NextResponse.json({ error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" }, { status: 404 });
   }
-  const canonicalServiceId = serviceIdFromSlug(specialty.slug);
-
-  const [service] = await db
-    .select()
-    .from(services)
-    .where(eq(services.id, canonicalServiceId))
-    .limit(1);
-  if (!service || !service.isActive) {
-    return NextResponse.json({ error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" }, { status: 404 });
-  }
-  const serviceId = service.id;
+  const serviceId = resolvedService.serviceId;
 
   let parsed;
   try {
@@ -239,13 +226,7 @@ export async function POST(req: NextRequest) {
   // approval_required to direct_booking. Both now derive from the canonical
   // taxonomy + risk classifier; the specialist may narrow the mode within the
   // risk-derived allow-list, and a customer can never dictate either.
-  const workflow = deriveWorkflowProfile(slug);
-  if (!workflow) {
-    return NextResponse.json(
-      { error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" },
-      { status: 404 }
-    );
-  }
+  const workflow = resolvedService.profile;
 
   // Legacy clients send `bookingType`; map it onto the same allow-list so the
   // two spellings cannot be used to smuggle in a mode the risk tier forbids.
@@ -264,7 +245,7 @@ export async function POST(req: NextRequest) {
   let bookingMode: ServiceBookingMode = workflow.defaultBookingMode;
   let rejectedBookingMode: string | null = null;
   if (candidateMode !== null) {
-    if (isAllowedBookingMode(slug, candidateMode)) bookingMode = candidateMode;
+    if ((workflow.allowedBookingModes as string[]).includes(candidateMode)) bookingMode = candidateMode;
     else rejectedBookingMode = String(candidateMode);
   }
   const bookingType = bookingTypeForMode(bookingMode);
@@ -348,7 +329,7 @@ export async function POST(req: NextRequest) {
     saved = inserted;
   }
 
-  const [category] = await db.select({ name: categories.name }).from(categories).where(eq(categories.id, service.categoryId)).limit(1);
+  const [category] = await db.select({ name: categories.name }).from(categories).where(eq(categories.id, resolvedService.categoryId)).limit(1);
 
   await logActivity({
     userId: staff.userId,
@@ -374,10 +355,10 @@ export async function POST(req: NextRequest) {
       rejectedBookingMode,
     },
     data: serializeConfig(saved, {
-      id: service.id,
-      name: service.name,
-      slug: service.slug,
-      categoryId: service.categoryId,
+      id: resolvedService.serviceId,
+      name: resolvedService.name,
+      slug: resolvedService.slug,
+      categoryId: resolvedService.categoryId,
       categoryName: category?.name ?? null,
     }),
   });

@@ -34,11 +34,8 @@ import { checkCustomerActiveBookingLimit, detectSpamBooking } from "@/core/booki
 import { calculateCustomerReliability, shouldRequireDepositForCustomer, getCustomerBookingLimit } from "@/core/booking/customerReliability";
 import { assessBookingRisk } from "@/core/booking/riskEngine";
 import { calculateDeposit } from "@/core/booking/depositSystem";
-import {
-  shouldRequireDepositForService,
-  getDefaultDepositPercentage,
-} from "@/db/service-deposit";
-import { bookingTypeForMode, deriveWorkflowProfile } from "@/db/service-workflow";
+import { bookingTypeForMode } from "@/db/service-workflow";
+import { resolveServiceBookingProfile } from "@/db/service-booking-db";
 import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 import { checkServiceEligibility } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
@@ -292,13 +289,18 @@ export async function POST(req: NextRequest) {
   // `"direct_booking"` when no config row existed, so a caller could attempt to
   // downgrade a MEDIUM-risk service from approval_required to direct_booking.
   // An unclassifiable service now fails closed to `no_booking`.
-  const workflow = deriveWorkflowProfile(serviceId);
-  const serviceCat =
-    serviceConfig?.serviceCategory ?? workflow?.defaultServiceCategory ?? "no_booking";
-  const bMode = serviceConfig?.bookingMode ?? workflow?.defaultBookingMode ?? "disabled";
+  // DB-authoritative workflow resolution (seeded or admin-created service).
+  // Risk is fail-closed — an unclassifiable service can never be booked
+  // directly. The service tree must be active too.
+  const resolvedBooking = await resolveServiceBookingProfile(db, serviceId);
+  if (!resolvedBooking || !resolvedBooking.selectable) {
+    return NextResponse.json({ error: "NO_BOOKING", message: "این خدمت قابل رزرو مستقیم نیست، لطفا درخواست عادی ثبت کنید" }, { status: 400 });
+  }
+  const workflow = resolvedBooking.profile;
+  const serviceCat = serviceConfig?.serviceCategory ?? workflow.defaultServiceCategory;
+  const bMode = serviceConfig?.bookingMode ?? workflow.defaultBookingMode;
   const bookingType =
-    serviceConfig?.bookingType ??
-    (workflow ? bookingTypeForMode(workflow.defaultBookingMode) : "no_booking");
+    serviceConfig?.bookingType ?? bookingTypeForMode(workflow.defaultBookingMode);
 
   if (bookingType === "no_booking" || bMode === "disabled") {
     return NextResponse.json({ error: "NO_BOOKING", message: "این خدمت قابل رزرو مستقیم نیست، لطفا درخواست عادی ثبت کنید" }, { status: 400 });
@@ -346,7 +348,7 @@ export async function POST(req: NextRequest) {
   }
 
   // ── Deposit System (Phase 2) ────────────────────────────────────────────
-  const [service] = await db.select().from(services).where(eq(services.id, serviceId)).limit(1);
+  const [service] = await db.select().from(services).where(eq(services.id, resolvedBooking.serviceId)).limit(1);
   const basePrice = serviceConfig?.priceOverride ? Number(serviceConfig.priceOverride) : Number(service?.minPrice || 0);
 
   let isDepositRequired = (serviceConfig as any)?.isDepositRequired || false;
@@ -359,8 +361,8 @@ export async function POST(req: NextRequest) {
   // ENUM: appointment|consultation|inspection|project_meeting, an unrelated
   // vocabulary that the old matcher accidentally collided with).
   if (!isDepositRequired && service) {
-    isDepositRequired = shouldRequireDepositForService(service.slug);
-    if (isDepositRequired) depositPercentage = getDefaultDepositPercentage(service.slug);
+    isDepositRequired = resolvedBooking.depositRequired;
+    if (isDepositRequired) depositPercentage = resolvedBooking.depositPercentage;
   }
 
   // Customer low reliability => mandatory deposit

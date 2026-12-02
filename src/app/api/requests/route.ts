@@ -6,11 +6,8 @@ import { db } from "@/db";
 import { requests, categories, services } from "@/db/schema";
 import { analyticsService } from "@/core/services/analyticsService";
 import {
-  SPECIALTY_BY_SLUG,
   CATEGORY_BY_SLUG,
-  getSubcategorySpecialties,
   serviceIdFromSlug,
-  serviceSlugFromId,
 } from "@/db/taxonomy";
 import {
   ensureClientProfile,
@@ -96,54 +93,95 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Service (specialty) validation — hierarchy-aware, taxonomy-driven.
-    // Accepts the taxonomy slug ("ac-repair"), the canonical DB id
-    // ("svc_ac_repair") or the create-request form's `specialtyId` alias.
-    // The specialty must belong to the chosen category (and subcategory when
-    // provided), and its DB mirror row must exist (seeded from taxonomy.ts).
+    // Service (specialty) validation — DB-authoritative (admin-created
+    // specialties must work without a code deploy). Accepts the slug
+    // ("ac-repair"), the canonical DB id ("svc_ac_repair") or the
+    // create-request form's `specialtyId` alias. The row must exist and be
+    // active, its subcategory + top-level category must both be active
+    // (same rule as the selection path), and it must belong to the chosen
+    // category (and subcategory when provided).
     const rawService = String(body.serviceId ?? body.specialtyId ?? "").trim();
     let serviceId: string | undefined;
     if (rawService) {
-      const specialty =
-        SPECIALTY_BY_SLUG.get(rawService) ??
-        SPECIALTY_BY_SLUG.get(serviceSlugFromId(rawService) ?? "");
-      if (!specialty) {
+      // Fast path: canonical svc_ id derived from a seeded slug; else the raw
+      // value. The DB is queried either way, so DB-native services resolve too.
+      const candidateId = serviceIdFromSlug(rawService);
+      const [serviceRow] = await db
+        .select({
+          id: services.id,
+          slug: services.slug,
+          isActive: services.isActive,
+          subcategoryId: services.categoryId,
+        })
+        .from(services)
+        .where(eq(services.id, candidateId))
+        .limit(1);
+      const byCandidate = serviceRow ?? (
+        rawService.startsWith("svc_")
+          ? undefined
+          : (await db
+              .select({
+                id: services.id,
+                slug: services.slug,
+                isActive: services.isActive,
+                subcategoryId: services.categoryId,
+              })
+              .from(services)
+              .where(eq(services.slug, rawService))
+              .limit(1))[0]
+      );
+      if (!byCandidate) {
         return NextResponse.json(
           { error: "VALIDATION_ERROR", message: "خدمت انتخاب‌شده معتبر نیست" },
           { status: 400 }
         );
       }
-      if (specialty.categorySlug !== categorySlug) {
+      if (!byCandidate.isActive) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "خدمت در کاتالوگ فعال نیست" },
+          { status: 400 }
+        );
+      }
+      // Walk the tree: service → subcategory → top-level category.
+      const [sub] = await db
+        .select({ id: categories.id, parentId: categories.parentId, isActive: categories.isActive })
+        .from(categories)
+        .where(eq(categories.id, byCandidate.subcategoryId))
+        .limit(1);
+      if (!sub || !sub.isActive) {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "زیردستهٔ این خدمت فعال نیست" },
+          { status: 400 }
+        );
+      }
+      const topId = sub.parentId ?? sub.id;
+      if (sub.parentId) {
+        const [top] = await db
+          .select({ id: categories.id, isActive: categories.isActive })
+          .from(categories)
+          .where(eq(categories.id, sub.parentId))
+          .limit(1);
+        if (!top || !top.isActive) {
+          return NextResponse.json(
+            { error: "VALIDATION_ERROR", message: "دستهٔ اصلی این خدمت فعال نیست" },
+            { status: 400 }
+          );
+        }
+      }
+      if (topId !== categorySlug) {
         return NextResponse.json(
           { error: "VALIDATION_ERROR", message: "خدمت انتخاب‌شده در این دسته‌بندی نیست" },
           { status: 400 }
         );
       }
       const subcategoryId = String(body.subcategoryId ?? "").trim();
-      if (subcategoryId) {
-        const sub = categoryTax?.subcategories.find((s) => s.slug === subcategoryId);
-        const inSub = sub
-          ? getSubcategorySpecialties(sub).some((s) => s.slug === specialty.slug)
-          : false;
-        if (!inSub) {
-          return NextResponse.json(
-            { error: "VALIDATION_ERROR", message: "خدمت انتخاب‌شده در زیردسته انتخاب‌شده نیست" },
-            { status: 400 }
-          );
-        }
-      }
-      serviceId = serviceIdFromSlug(specialty.slug);
-      const [serviceRow] = await db
-        .select({ id: services.id, isActive: services.isActive })
-        .from(services)
-        .where(eq(services.id, serviceId))
-        .limit(1);
-      if (!serviceRow || !serviceRow.isActive) {
+      if (subcategoryId && sub.id !== subcategoryId) {
         return NextResponse.json(
-          { error: "VALIDATION_ERROR", message: "خدمت در کاتالوگ فعال نیست" },
+          { error: "VALIDATION_ERROR", message: "خدمت انتخاب‌شده در زیردسته انتخاب‌شده نیست" },
           { status: 400 }
         );
       }
+      serviceId = byCandidate.id;
     }
 
     // Ownership comes from the session — a client-supplied userId/clientId
