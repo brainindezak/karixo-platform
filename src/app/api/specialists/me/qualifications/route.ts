@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
   specialistServiceQualifications,
@@ -17,8 +17,9 @@ import {
   qualificationPathLabelFa,
   type QualificationRowLike,
 } from "@/core/trust/qualification";
-import { slugFromServiceId } from "@/core/trust/qualification-db";
-import { getServiceRiskProfile, riskLabelFa } from "@/db/service-risk";
+import { latestEffectiveByType } from "@/core/trust/documentValidity";
+import { resolveRiskProfiles } from "@/db/catalog";
+import { riskLabelFa } from "@/db/service-risk";
 
 // ─── SPECIALIST SERVICE-QUALIFICATION CENTER (self view) ────────────────────
 // GET /api/specialists/me/qualifications
@@ -104,21 +105,35 @@ export async function GET(req: NextRequest) {
     .where(eq(specialistServiceQualifications.specialistId, profile.id));
   const qualByService = new Map(qualRows.map((q) => [q.serviceId, q]));
 
-  // Identity documents — surface approval of the required identity docs and
-  // whether a license/certificate has been approved (drives "what to upload").
+  // Identity documents — latest EFFECTIVE status per type; an approved but
+  // expired document does not count (it is shown to the specialist as such).
   const docRows = await db
     .select({
       documentType: verificationDocuments.documentType,
       status: verificationDocuments.status,
+      submittedAt: verificationDocuments.submittedAt,
+      createdAt: verificationDocuments.createdAt,
+      expiresAt: verificationDocuments.expiresAt,
     })
     .from(verificationDocuments)
-    .where(eq(verificationDocuments.specialistId, profile.id));
-  const docStatus = (type: string) =>
-    docRows.some((d) => d.documentType === type && d.status === "approved");
+    .where(eq(verificationDocuments.specialistId, profile.id))
+    .orderBy(desc(verificationDocuments.submittedAt), desc(verificationDocuments.createdAt));
+  const effectiveDocStatus = latestEffectiveByType(docRows);
+  const docStatus = (type: string) => effectiveDocStatus[type] === "approved";
+  const expiredDocTypes = Object.entries(effectiveDocStatus)
+    .filter(([, v]) => v === "expired")
+    .map(([k]) => k);
+
+  // DB-aware risk resolution (admin override → seeded classifier), shared with
+  // every other gate. A service with no rule fails closed (below).
+  const riskMap = await resolveRiskProfiles(
+    db,
+    claimed.map((c) => ({ id: c.serviceId, slug: c.serviceSlug, name: c.serviceName }))
+  );
 
   const now = new Date();
   const items = claimed.map((c) => {
-    const risk = getServiceRiskProfile(slugFromServiceId(c.serviceId));
+    const risk = riskMap.get(c.serviceId)?.profile ?? null;
     const qualification = (qualByService.get(c.serviceId) ?? null) as QualificationRowLike | null;
 
     if (!risk) {
@@ -188,6 +203,7 @@ export async function GET(req: NextRequest) {
 
   // Executive summary counters for the dashboard widget.
   const summary = {
+    expiredDocuments: expiredDocTypes,
     totalServices: items.length,
     approved: items.filter((i) => i.qualified).length,
     pending: items.filter((i) => i.status === "pending" && !i.qualified).length,

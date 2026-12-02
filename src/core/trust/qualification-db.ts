@@ -11,14 +11,38 @@ import {
   getServiceEligibility,
   type QualificationRowLike,
 } from "./qualification";
-import { getServiceRiskProfile, type ServiceRiskProfile } from "@/db/service-risk";
+import { type ServiceRiskProfile, type ServiceRiskLevel } from "@/db/service-risk";
 import { serviceSlugFromId } from "@/db/taxonomy";
+import { services } from "@/db/schema";
+import { inArray } from "drizzle-orm";
+import { resolveRiskProfiles } from "@/db/catalog";
 
 type Db = NodePgDatabase;
 
 /** Resolves a `svc_<slug>` service id (or a raw slug) to its taxonomy slug. */
 export function slugFromServiceId(serviceId: string): string {
   return serviceSlugFromId(serviceId) ?? serviceId;
+}
+
+/**
+ * DB-aware risk resolution for a set of service ids (override → classifier).
+ * Never guesses: services with no rule resolve to `profile: null` and callers
+ * must fail closed (review_required / denied).
+ */
+async function resolveProfilesForIds(
+  db: Db,
+  serviceIds: readonly string[]
+): Promise<Map<string, ServiceRiskProfile | null>> {
+  const unique = [...new Set(serviceIds)];
+  if (unique.length === 0) return new Map();
+  const rows = await db
+    .select({ id: services.id, slug: services.slug, name: services.name })
+    .from(services)
+    .where(inArray(services.id, unique));
+  const resolved = await resolveRiskProfiles(db, rows);
+  const byId = new Map<string, ServiceRiskProfile | null>();
+  for (const id of unique) byId.set(id, resolved.get(id)?.profile ?? null);
+  return byId;
 }
 
 export interface QualificationRow extends QualificationRowLike {
@@ -48,10 +72,25 @@ export async function ensureQualificationRows(
     serviceIds: string[];
   }
 ): Promise<number> {
+  const profiles = await resolveProfilesForIds(db, opts.serviceIds);
   const created: (typeof specialistServiceQualifications.$inferInsert)[] = [];
   for (const serviceId of opts.serviceIds) {
-    const risk = getServiceRiskProfile(slugFromServiceId(serviceId));
-    if (!risk) continue;
+    const risk = profiles.get(serviceId) ?? null;
+    if (!risk) {
+      // No risk rule for this service anywhere (data drift or an admin row
+      // missing its override). Fail CLOSED: visible review_required, never a
+      // silent skip and never an invented tier.
+      created.push({
+        specialistId: opts.specialistId,
+        serviceId,
+        status: "review_required",
+        path: "documented",
+        evidenceSummary: {
+          reasonFa: "خدمت بدون قاعدهٔ ریسک است — تنظیم سطح ریسک توسط ادمین لازم است",
+        },
+      });
+      continue;
+    }
     const initial = computeInitialQualification({
       identityApproved: opts.identityApproved,
       risk,
@@ -103,10 +142,11 @@ export async function reconcileQualificationsOnIdentityApproval(
       )
     );
 
+  const profiles = await resolveProfilesForIds(db, pending.map((r) => r.serviceId));
   const now = new Date();
   let promoted = 0;
   for (const row of pending as QualificationRow[]) {
-    const risk = getServiceRiskProfile(slugFromServiceId(row.serviceId));
+    const risk = profiles.get(row.serviceId) ?? null;
     if (!risk) continue;
     const initial = computeInitialQualification({ identityApproved: true, risk });
     if (initial.status !== "approved") continue;
@@ -194,7 +234,8 @@ export async function checkServiceEligibility(
   db: Db,
   opts: { specialistId: string; identityApproved: boolean; serviceId: string; now?: Date }
 ): Promise<ReturnType<typeof getServiceEligibility> & { risk: ServiceRiskProfile | null }> {
-  const risk = getServiceRiskProfile(slugFromServiceId(opts.serviceId));
+  const profiles = await resolveProfilesForIds(db, [opts.serviceId]);
+  const risk = profiles.get(opts.serviceId) ?? null;
   if (!risk) {
     return {
       allowed: false,

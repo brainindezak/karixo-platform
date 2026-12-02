@@ -18,8 +18,9 @@ import {
   type QualificationPath,
   type QualificationStatus,
 } from "@/core/trust/qualification";
-import { slugFromServiceId } from "@/core/trust/qualification-db";
-import { getServiceRiskProfile } from "@/db/service-risk";
+import { isDocumentEffective } from "@/core/trust/documentValidity";
+import { resolveRiskProfiles } from "@/db/catalog";
+import { services } from "@/db/schema";
 
 // ─── ADMIN: SERVICE QUALIFICATION REVIEW ────────────────────────────────────
 // POST /api/admin/qualifications/[id]/review  { action, path?, note?, expiresAt? }
@@ -94,7 +95,23 @@ export async function POST(
       return NextResponse.json({ error: "NOT_FOUND", message: "متخصص یافت نشد" }, { status: 404 });
     }
 
-    const risk = getServiceRiskProfile(slugFromServiceId(qual.serviceId));
+    const [serviceRow] = await db
+      .select({ id: services.id, slug: services.slug, name: services.name })
+      .from(services)
+      .where(eq(services.id, qual.serviceId))
+      .limit(1);
+    const risk = (
+      await resolveRiskProfiles(db, serviceRow ? [serviceRow] : [])
+    ).get(qual.serviceId)?.profile ?? null;
+    if (!risk) {
+      return NextResponse.json(
+        {
+          error: "RISK_RULE_MISSING",
+          message: "خدمت بدون قاعدهٔ ریسک است — قبل از بررسی، سطح ریسک آن را در پنل خدمات تعیین کنید",
+        },
+        { status: 409 }
+      );
+    }
 
     // ── Approvals are evidence-checked by the shared engine ───────────────
     let targetStatus: QualificationStatus = action as QualificationStatus;
@@ -110,10 +127,15 @@ export async function POST(
           documentType: verificationDocuments.documentType,
           status: verificationDocuments.status,
           metadata: verificationDocuments.metadata,
+          expiresAt: verificationDocuments.expiresAt,
         })
         .from(verificationDocuments)
         .where(eq(verificationDocuments.specialistId, qual.specialistId));
-      const approvedRows = docRows.filter((d) => d.status === "approved");
+      // Only EFFECTIVELY approved documents may back an approval decision —
+      // an expired license/certificate proves nothing today.
+      const approvedRows = docRows.filter((d) =>
+        isDocumentEffective({ status: d.status, expiresAt: d.expiresAt })
+      );
       const approvedTypes = approvedRows.map((d) => d.documentType);
       // License scope metadata (slugs/category slugs the license covers).
       // Unscoped legacy licenses are treated as covering the reviewed service.

@@ -20,10 +20,11 @@
 // component — call the API route instead.
 
 import { APPROVED_PAYOUT_BANK_CARD } from "@/core/finance/bank-card-status";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   serviceBookingConfigs,
+  services,
   specialistBankCards,
   specialistPortfolio,
   specialistProfiles,
@@ -33,6 +34,8 @@ import {
   verificationDocuments,
 } from "@/db/schema";
 import { isIdentityApproved } from "@/core/trust/identityStatus";
+import { latestEffectiveByType } from "@/core/trust/documentValidity";
+import { resolveRiskProfiles } from "@/db/catalog";
 import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 import { resolveProfileCompletion } from "@/core/specialist/profileCompletion-db";
 import { getFeatureFlags } from "@/core/config/feature-flags-db";
@@ -111,17 +114,15 @@ export async function buildCapabilityContext(
       status: verificationDocuments.status,
       submittedAt: verificationDocuments.submittedAt,
       createdAt: verificationDocuments.createdAt,
+      expiresAt: verificationDocuments.expiresAt,
     })
     .from(verificationDocuments)
     .where(eq(verificationDocuments.specialistId, specialistId))
     .orderBy(desc(verificationDocuments.submittedAt), desc(verificationDocuments.createdAt));
 
-  const documentsByType: Record<string, string> = {};
-  for (const doc of docs) {
-    if (!(doc.documentType in documentsByType)) {
-      documentsByType[doc.documentType] = doc.status;
-    }
-  }
+  // Latest EFFECTIVE status per type — an approved-but-expired document is
+  // reported as "expired" and satisfies no gate.
+  const documentsByType: Record<string, string> = latestEffectiveByType(docs);
 
   // Only ACTIVE claims count: a service the specialist switched off is not a
   // capability they hold.
@@ -134,6 +135,15 @@ export async function buildCapabilityContext(
         eq(specialistServices.isActive, true)
       )
     );
+
+  // Join the claim ids to the catalog rows once — risk resolution (override →
+  // seeded classifier) needs slug/name and must not guess.
+  const claimedServiceRows = claims.length
+    ? await db
+        .select({ id: services.id, slug: services.slug, name: services.name })
+        .from(services)
+        .where(inArray(services.id, claims.map((c) => c.serviceId)))
+    : [];
 
   const qualificationRows = await db
     .select()
@@ -218,6 +228,11 @@ export async function buildCapabilityContext(
       workHours: Boolean(input?.hasWorkHours),
     },
     claimedServiceIds: claims.map((c) => c.serviceId),
+    riskByServiceId: Object.fromEntries(
+      [...(await resolveRiskProfiles(db, claimedServiceRows)).entries()].map(
+        ([id, resolved]) => [id, resolved.profile]
+      )
+    ),
     qualificationsByService,
     serviceCategoriesByService,
     approvedBankCards: Number(cardRow?.value ?? 0),

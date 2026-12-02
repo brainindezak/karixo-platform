@@ -44,6 +44,7 @@ import {
   evaluateRequirements,
   getIdentityRequirements,
   getServiceRequirements,
+  getServiceRequirementsWithRisk,
   type Requirement,
   type RequirementSnapshot,
 } from "@/db/service-requirements";
@@ -56,7 +57,7 @@ import {
   type EligibilityCode,
   type QualificationRowLike,
 } from "@/core/trust/qualification";
-import { getServiceRiskProfile } from "@/db/service-risk";
+import { getServiceRiskProfile, type ServiceRiskProfile } from "@/db/service-risk";
 import { serviceSlugFromId } from "@/db/taxonomy";
 import { MIN_TRUST_SCORE_FOR_VERIFIED_TIER } from "@/core/booking/permissionSystem";
 import { MIN_COMPLETION_FOR_BOOKING_TIER } from "@/core/specialist/profileCompletion";
@@ -104,6 +105,12 @@ export interface CapabilityContext {
   claimedServiceIds: string[];
   /** serviceId → qualification row. */
   qualificationsByService: Record<string, QualificationRowLike | null>;
+  /**
+   * Server-resolved risk profile per service id (admin override → seeded
+   * classifier). Optional so hand-built test contexts stay valid; when absent
+   * the pure seeded-taxonomy classifier is used.
+   */
+  riskByServiceId?: Record<string, ServiceRiskProfile | null>;
   /** serviceId → persisted workflow category (server-derived in Phase 1). */
   serviceCategoriesByService: Record<string, ServiceWorkflowCategory | null>;
   /** Count of bank cards whose verification status is approved. */
@@ -339,7 +346,10 @@ export function resolveCapability(
     let anyOk = false;
     for (const id of ids) {
       const slug = serviceSlugFromId(id) ?? id;
-      const risk = getServiceRiskProfile(slug);
+      const risk =
+        ctx.riskByServiceId !== undefined
+          ? ctx.riskByServiceId[id] ?? null
+          : getServiceRiskProfile(slug) ?? null;
       if (!risk) {
         // Unclassifiable service: fail CLOSED. It cannot confer eligibility, and
         // it never becomes the reported focus (a lock the specialist cannot act
@@ -379,7 +389,15 @@ export function resolveCapability(
       // the specialist sees the concrete evidence still missing for a service
       // they actually claimed — not a generic "not qualified".
       const slug = focusServiceId ? (serviceSlugFromId(focusServiceId) ?? focusServiceId) : null;
-      const reqs = slug ? getServiceRequirements(slug) : null;
+      const focusProfile =
+        focusServiceId && ctx.riskByServiceId !== undefined
+          ? ctx.riskByServiceId[focusServiceId] ?? null
+          : null;
+      const reqs = slug
+        ? focusProfile && ctx.riskByServiceId !== undefined
+          ? getServiceRequirementsWithRisk(focusServiceId!, focusProfile)
+          : getServiceRequirements(slug)
+        : null;
       const prereqs = [
         ...identityPrereqs,
         ...(reqs

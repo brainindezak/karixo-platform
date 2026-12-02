@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   specialistProfiles,
@@ -65,6 +65,10 @@ async function readFacts(specialistId: string): Promise<OnboardingFacts> {
           inArray(
             verificationDocuments.documentType,
             IDENTITY_REQUIRED_DOCUMENT_TYPES as unknown as string[]
+          ),
+          or(
+            isNull(verificationDocuments.expiresAt),
+            gt(verificationDocuments.expiresAt, new Date())
           )
         )
       ),
