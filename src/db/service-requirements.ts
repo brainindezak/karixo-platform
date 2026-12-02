@@ -34,8 +34,8 @@
 // prose the specialist reads and the structure the server checks cannot drift.
 
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
-import { getServiceRiskProfile, type ServiceRiskLevel } from "./service-risk";
-import { serviceSlugFromId } from "./taxonomy";
+import { getServiceRiskProfile, type ServiceRiskLevel, type ServiceRiskProfile } from "./service-risk";
+import { serviceSlugFromId } from "./service-ids";
 
 // ── Document vocabulary ─────────────────────────────────────────────────────
 
@@ -381,11 +381,33 @@ function evidenceRequirements(
  * @returns `null` for a slug the canonical taxonomy does not contain — callers
  *   must fail closed rather than present an empty requirement list.
  */
+// NOTE (runtime authority): runtime decision paths must call
+// getServiceRequirementsWithRisk() with the DB-resolved profile (override →
+// seeded rule → fail closed). This seeded-lookup entry point remains for the
+// seed-time derivation and for shape tests; it is not consulted by any
+// runtime gate.
 export function getServiceRequirements(slugOrServiceId: string | null | undefined): Requirement[] | null {
   if (!slugOrServiceId) return null;
   const slug = serviceSlugFromId(slugOrServiceId) ?? slugOrServiceId;
   const risk = getServiceRiskProfile(slug);
   if (!risk) return null;
+  return [
+    ...getIdentityRequirements().map((r) => ({ ...r, serviceSlug: slug })),
+    ...evidenceRequirements(risk.risk, risk.requiresLicense, risk.evidenceHints, slug),
+  ];
+}
+
+/**
+ * Same as {@link getServiceRequirements} but with the risk profile supplied by
+ * the caller (an admin-decided override for a DB-created service) instead of
+ * the seeded taxonomy classifier. The admin tier is authoritative; the
+ * requirement SHAPE follows the same deterministic template per tier.
+ */
+export function getServiceRequirementsWithRisk(
+  slugOrServiceId: string,
+  risk: ServiceRiskProfile
+): Requirement[] {
+  const slug = serviceSlugFromId(slugOrServiceId) ?? slugOrServiceId;
   return [
     ...getIdentityRequirements().map((r) => ({ ...r, serviceSlug: slug })),
     ...evidenceRequirements(risk.risk, risk.requiresLicense, risk.evidenceHints, slug),

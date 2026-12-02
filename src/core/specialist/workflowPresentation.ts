@@ -6,7 +6,7 @@
 // classifies every service in the canonical taxonomy into one of eight workflow
 // categories and already knows, per service, whether the work is milestone-based,
 // needs scheduling, supports a deposit, and which booking modes a specialist may
-// switch to. `WORKFLOW_STATS` already counts services per category.
+// switch to.
 //
 // A dashboard that re-declared "project work has milestones" would be a SECOND
 // source of truth and would drift the first time a service was reclassified. So
@@ -14,11 +14,19 @@
 // exports nothing that cannot be recomputed from them.
 //
 // Pure: no DB, no I/O, no client input. Deterministic module-load-time work.
+//
+// TEMPORARY COMPATIBILITY (documented, with a removal path): the aggregates
+// below (allowedBookingModes union, supportsMilestones/requiresScheduling/
+// supportsDeposit ANY) describe the workflow MODEL, not any specialist —
+// enforcement lives in the DB-aware booking resolver and the capability
+// resolver (both seed-free). `WORKFLOW_STATS` (a static seed count) was
+// dropped from the panel deliberately: the live DB catalog may differ from
+// the seed, and a stale "reference catalog" count must never be presented as
+// catalog truth.
 
 import {
   SERVICE_BOOKING_MODES,
   SERVICE_WORKFLOW_CATEGORIES,
-  WORKFLOW_STATS,
   SERVICE_WORKFLOW_PROFILES,
   workflowLabelFa,
   type ServiceBookingMode,
@@ -37,8 +45,6 @@ export interface WorkflowCategoryFacts {
   category: ServiceWorkflowCategory;
   /** From `workflowLabelFa` — never restated here. */
   labelFa: string;
-  /** How many taxonomy services fall in this category (`WORKFLOW_STATS`). */
-  serviceCount: number;
   /**
    * True when at least one service in this category is deliverable/phased work.
    * ANY, not ALL: the panel says "this workflow can use milestones", which is a
@@ -90,7 +96,6 @@ function aggregate(category: ServiceWorkflowCategory): WorkflowCategoryFacts {
   return {
     category,
     labelFa: workflowLabelFa(category),
-    serviceCount: WORKFLOW_STATS[category] ?? 0,
     supportsMilestones: profiles.some((p) => p.supportsMilestones),
     requiresScheduling: profiles.some((p) => p.requiresScheduling),
     supportsDeposit: profiles.some((p) => p.supportsDeposit),

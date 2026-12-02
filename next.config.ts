@@ -53,7 +53,7 @@ const csp = [
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
   `connect-src 'self' https://cloudflareinsights.com https://static.cloudflareinsights.com${directStorageOrigin ? ` ${directStorageOrigin}` : ""}${sentryOrigin ? ` ${sentryOrigin}` : ""}${realtimeCspOrigin ? ` ${realtimeCspOrigin}` : ""}`,
-  "frame-src 'self' https://app.netlify.com",
+  "frame-src 'self'",
   "media-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
@@ -123,7 +123,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        // Other hosts (including Arena, Netlify previews and staging) must
+        // Other hosts (including previews and staging) must
         // never compete with the real canonical host. Crawlers can read this.
         source: "/:path*",
         ...(process.env.CONTEXT === "deploy-preview" || process.env.CONTEXT === "branch-deploy" ? {} : {

@@ -60,7 +60,7 @@ remote = $work/source-objects
 CONF
 KARIXO_ALLOW_OBJECT_CAPTURE=YES KARIXO_OBJECT_BACKUP_SOURCE=source-objects:fixture \
   KARIXO_BACKUP_DESTINATION=independent-backup:fixture/karixo KARIXO_BACKUP_RCLONE_CONFIG="$work/rclone.conf" \
-  KARIXO_BACKUP_AGE_RECIPIENT="$recipient" bash deploy/gerdoo/capture-object-backup.sh
+  KARIXO_BACKUP_AGE_RECIPIENT="$recipient" bash deploy/backup/capture-object-backup.sh
 mapfile -t objects < <(find "$work/remote/fixture/karixo/objects" -name '*.age' -type f)
 [[ ${#objects[@]} == 1 ]]
 age -d -i "$work/decrypt.key" -o "$work/restored-objects.tar" "${objects[0]}"

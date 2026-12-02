@@ -42,7 +42,7 @@ export interface VerificationPolicyServiceInput {
   /** Null means the canonical taxonomy cannot classify it (fail-closed note). */
   risk: ServiceRiskLevel | null;
   requiresLicense: boolean;
-  /** Derived by the caller via `getServiceRequirements(slug)` (empty for unknown). */
+  /** Derived by the caller from the DB-resolved risk profile (empty/[] for unknown). */
   requirements: Requirement[];
 }
 

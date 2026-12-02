@@ -28,7 +28,7 @@ import { NextRequest, NextResponse } from "next/server";
 // Import from the dependency-free module, NOT from `session-manager`: that
 // path reaches `@/db` → `pg`, which Turbopack treats as an async external and
 // which would make this entry an async module with empty synchronous exports
-// (Netlify then fails with "nextHandler is not a function").
+// (serverless wrappers then fail with "nextHandler is not a function").
 import { SESSION_COOKIE } from "@/app/api/_lib/session-cookie";
 // Also dependency-free (types + plain data only) so the edge bundle stays
 // synchronously loadable.
@@ -51,11 +51,11 @@ export default function proxy(req: NextRequest) {
   }
 
   // Override the default device denial only for the exact, cookie-bearing
-  // Gerdoo Staging capture page. Its server/API independently attest the DB,
+  // staging identity-capture page. Its server/API independently attest the DB,
   // authorize the session and require explicit consent before camera use.
-  if (pathname === "/identity-verification" && process.env.KARIXO_GERDOO === "true" &&
+  if (pathname === "/identity-verification" && process.env.KARIXO_MANAGED_RUNTIME === "true" &&
       process.env.KARIXO_DEPLOYMENT_ENV === "staging" && process.env.KARIXO_IDENTITY_PILOT === "isolated-staging" &&
-      process.env.IDENTITY_GERDOO_VIDEO_CAPTURE === "true" && req.cookies.get(SESSION_COOKIE)?.value) {
+      process.env.IDENTITY_STAGING_VIDEO_CAPTURE === "true" && req.cookies.get(SESSION_COOKIE)?.value) {
     const response = NextResponse.next();
     response.headers.set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), interest-cohort=(), payment=()");
     return response;

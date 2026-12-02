@@ -32,7 +32,7 @@
 | صفحه و session context | `src/app/api/_lib/page-guard.ts`, `session-manager.ts`, `_lib/slice.ts` | `must_change_password`, role، profile/session projection؛ session manager تمام ستون‌های فعلی user را از function یا legacy join می‌سازد | پس از verify session؛ bootstrap یک مسیر جدا و pre-auth است |
 | جست‌وجوی عمومی/SEO | `services/search/specialistSearch.ts`, `/api/specialists`, `/api/explore/specialists`, `services/seo/serviceSeo.ts` | join به users؛ public projection از `id, first_name, last_name, avatar_url`; predicates فعال، role، حذف/تعلیق | باید از projection/view عمومی با ستون‌های کم استفاده کند؛ contact نباید در این projection باشد |
 | مدیریت، گزارش، مالی، پشتیبانی و chat | `admin/users`, reports/disputes/finance, `api/chat/conversations`, `services/tickets/*`, `api/agent/logs`, notifications | نام و role؛ بعضی مسیرها phone/email، admin user full record، dashboard count، تماس گیرنده | roleهای staff/finance یا participant؛ مجوز باید بر اساس capability و رابطهٔ واقعی باشد، نه فقط route prefix |
-| worker و identity | `scripts/run-identity-worker.ts`, `services/identity/{pilot,assurance,billing,changes,...}.ts`, `deploy/gerdoo/identity-billing-grants.sql` | raw SQL در `users`; worker billing از گروه `karixo_identity_job` ستون‌های id/phone/role/identity epoch/status می‌خواند و lock می‌کند؛ تغییرات account identity نیز phone/status را لمس می‌کنند | pool خصوصی worker با membership اجباری؛ grant ستونی هست اما RLS روی users فعال نیست. `IdentityAssurance` هم pool تزریقی می‌گیرد و caller/pool آن باید برای هر API/job جدا trace شود |
+| worker و identity | `scripts/run-identity-worker.ts`, `services/identity/{pilot,assurance,billing,changes,...}.ts`, `deploy/runflare/identity-billing-grants.sql` | raw SQL در `users`; worker billing از گروه `karixo_identity_job` ستون‌های id/phone/role/identity epoch/status می‌خواند و lock می‌کند؛ تغییرات account identity نیز phone/status را لمس می‌کنند | pool خصوصی worker با membership اجباری؛ grant ستونی هست اما RLS روی users فعال نیست. `IdentityAssurance` هم pool تزریقی می‌گیرد و caller/pool آن باید برای هر API/job جدا trace شود |
 
 ### ستون‌ها و شکل query
 
@@ -43,7 +43,7 @@
 ## وابستگی‌های دیتابیس و pool
 
 - Migration baseline `0062` ابتدا `SELECT, INSERT, UPDATE, DELETE` table-wide می‌دهد. `0096` فقط `DELETE` را revoke می‌کند؛ `SELECT/INSERT/UPDATE` همچنان broad هستند.
-- `karixo_identity_job` در `deploy/gerdoo/identity-billing-grants.sql` گروه `NOLOGIN` جدا است؛ مجوز آن به ستون‌های مشخص محدود است، اما row policy ندارد. pool worker باید membership و endpoint attestation را حفظ کند.
+- `karixo_identity_job` در `deploy/runflare/identity-billing-grants.sql` گروه `NOLOGIN` جدا است؛ مجوز آن به ستون‌های مشخص محدود است، اما row policy ندارد. pool worker باید membership و endpoint attestation را حفظ کند.
 - `karixo_rls_user_id()`/امضای transaction در `0063`, session bootstrap در `0064`, policy/functionهای chat/notification/finance و identity در `0065`–`0078`, profile projection/functionها در `0079`–`0087`, و guards در `0088`–`0095` از ستون‌های users برای وضعیت/role/owner استفاده می‌کنند. بیشتر این‌ها `SECURITY DEFINER`های owner-scoped یا predicateهای policy هستند؛ مالک، `search_path`, EXECUTE ACL و مسیر dependency هر function باید در catalog audit مرحلهٔ کامل به‌صورت ماشینی assert شود.
 - View عمومی `karixo_marketplace_requests` (`0088`) دادهٔ requests را کمینه می‌کند، نه پروفایل specialists. View مجزای عمومی specialists هنوز جایگزین join مستقیم users نشده است.
 

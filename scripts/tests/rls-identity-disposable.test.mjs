@@ -609,7 +609,7 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     process.env.DATABASE_URL=runtimeUrl;
     process.env.DATABASE_SSL='disable';
     process.env.NODE_ENV='test';
-    process.env.KARIXO_GERDOO='true';
+    process.env.KARIXO_MANAGED_RUNTIME='true';
     process.env.DATABASE_RLS_CONTEXT_ENABLED='true';
     const { hashPassword } = await import('../../src/core/security/password.ts');
     const { authenticateStaff } = await import('../../src/services/auth/staff-auth-service.ts');
@@ -776,7 +776,7 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       END IF;
     END $$`);
     await admin.query("GRANT karixo_backend_api TO karixo_runtime");
-    await admin.query(readFileSync('deploy/gerdoo/server-rls.sql', 'utf8'));
+    await admin.query(readFileSync('deploy/runflare/server-rls.sql', 'utf8'));
     const { rows: broadChatPolicies } = await admin.query(`SELECT tablename,policyname FROM pg_policies
       WHERE schemaname='public' AND tablename IN ('conversations','messages','chat_security_logs',
         'chat_participant_state','chat_hidden_messages','chat_presence_leases','chat_upload_reservations',

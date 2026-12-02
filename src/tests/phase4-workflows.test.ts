@@ -40,7 +40,6 @@ import {
   SERVICE_BOOKING_MODES,
   SERVICE_WORKFLOW_CATEGORIES,
   SERVICE_WORKFLOW_PROFILES,
-  WORKFLOW_STATS,
   workflowLabelFa,
 } from "@/db/service-workflow";
 import { ONBOARDING_STEPS } from "@/core/specialist/onboardingState";
@@ -254,9 +253,8 @@ console.log("\n══════ 46. PHASE 4 — WORKFLOWS, PRICING, ONBOARDING
   check("2b. labels come from workflowLabelFa, not restated",
     WORKFLOW_CATEGORY_FACTS.every((f) => f.labelFa === workflowLabelFa(f.category)));
 
-  check("2c. service counts come from WORKFLOW_STATS, not recounted",
-    WORKFLOW_CATEGORY_FACTS.every((f) => f.serviceCount === (WORKFLOW_STATS[f.category] ?? 0)) &&
-    WORKFLOW_CATEGORY_FACTS.reduce((n, f) => n + f.serviceCount, 0) === SERVICE_WORKFLOW_PROFILES.length);
+  check("2c. facts carry no static seed service count (the DB catalog may differ; never presented as truth)",
+    WORKFLOW_CATEGORY_FACTS.every((f) => !("serviceCount" in f)));
 
   // The affordance flags must AGREE with the profiles they are aggregated from.
   // Recomputed independently here, so a drift between the aggregate and the
@@ -365,7 +363,7 @@ console.log("\n══════ 46. PHASE 4 — WORKFLOWS, PRICING, ONBOARDING
   check("3g. every group carries the derived facts for its category",
     groups.every((g) => g.facts === workflowFacts(g.facts.category) ||
       (g.facts.labelFa === workflowLabelFa(g.facts.category) &&
-       g.facts.serviceCount === (WORKFLOW_STATS[g.facts.category] ?? 0))));
+       g.facts === workflowFacts(g.facts.category))));
 
   check("3h. inactive services stay in the group (the UI marks them, it does not drop them)",
     groupByWorkflow([mk("svc_z", "appointment", null, { isActive: false })])[0].services[0].isActive === false);

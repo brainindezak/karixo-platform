@@ -5,7 +5,7 @@
 // ItemList.
 
 import { siteOrigin as baseUrl } from "@/services/seo/site";
-import type { FlatSpecialty } from "@/db/taxonomy";
+import type { CatalogFlatSpecialty } from "@/db/catalog";
 
 type Json = Record<string, unknown>;
 
@@ -23,7 +23,7 @@ export function breadcrumbLd(items: { name: string; url: string }[]): Json {
 }
 
 export function serviceLd(opts: {
-  specialty: FlatSpecialty;
+  specialty: CatalogFlatSpecialty;
   url: string;
   description: string;
   areaServedName?: string; // province name for location pages, else country

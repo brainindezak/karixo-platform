@@ -18,7 +18,7 @@ import { CardSkeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FavoriteButton } from "@/components/ui/FavoriteButton";
 import { SpecialistCard } from "@/components/marketplace/SpecialistCard";
-import { CATEGORIES, getSubcategoriesByCategory, getSubcategorySpecialties } from "@/db/taxonomy";
+import { useCatalog } from "@/components/catalog/useCatalog";
 import { PROVINCES, getCitiesByProvince } from "@/db/geography";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 
@@ -105,31 +105,35 @@ function SpecialistsContent() {
   const [hasMore, setHasMore] = useState(false);
   const pageSize = 12;
 
+  // Live catalog — the DB owns which categories/specialties exist and are
+  // active; admin-created entries appear without a deploy.
+  const { categories } = useCatalog();
+
   // Derived options
   const categoryOptions = useMemo(
-    () => CATEGORIES.map((c) => ({ id: c.slug, label: c.name, icon: c.icon })),
-    []
+    () => categories.map((c) => ({ id: c.slug, label: c.name, icon: c.icon ?? undefined })),
+    [categories]
   );
 
   const subcategoryOptions = useMemo(
     () =>
-      getSubcategoriesByCategory(category).map((sub) => ({
+      (categories.find((c) => c.slug === category)?.subcategories ?? []).map((sub) => ({
         id: sub.slug,
         label: sub.name,
       })),
-    [category]
+    [categories, category]
   );
 
   const specialtyOptions = useMemo(() => {
-    const cat = CATEGORIES.find((c) => c.slug === category);
+    const cat = categories.find((c) => c.slug === category);
     if (!cat) return [];
     const subs = subcategory
       ? cat.subcategories.filter((s) => s.slug === subcategory)
       : cat.subcategories;
     return subs.flatMap((sub) =>
-      getSubcategorySpecialties(sub).map((s) => ({ id: s.slug, label: s.name, sublabel: sub.name }))
+      sub.specialties.map((sp) => ({ id: sp.slug, label: sp.name, sublabel: sub.name }))
     );
-  }, [category, subcategory]);
+  }, [categories, category, subcategory]);
 
   const provinceOptions = useMemo(
     () => PROVINCES.map((p) => ({ id: p.slug, label: p.name })),

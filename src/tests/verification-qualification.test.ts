@@ -414,6 +414,7 @@ function testF1CrossServiceSlip() {
     profileFields: { avatar: true, bio: true, skills: true, portfolio: true, pricing: true, workHours: true },
     claimedServiceIds: [LOW_ID],
     qualificationsByService: { [LOW_ID]: { status: "approved", path: "auto" } },
+    riskByServiceId: { [LOW_ID]: getServiceRiskProfile("home-cleaning")! },
     serviceCategoriesByService: { [LOW_ID]: "appointment" },
     approvedBankCards: 1,
     bookingDisabledBySystem: false,
@@ -539,7 +540,10 @@ function testSpecialistSelfViewSourceLevel() {
   // The specialist services page must use the canonical taxonomy (single source
   // of truth) — no parallel/hardcoded service list.
   const servicesPage = readFileSync(join(process.cwd(), "src", "app", "specialist", "services", "page.tsx"), "utf8");
-  check("4b services page imports the canonical taxonomy", servicesPage.includes('from "@/db/taxonomy"') && servicesPage.includes("CATEGORIES"));
+  check(
+    "4b services page is DB-catalog driven (no seed taxonomy at runtime)",
+    !servicesPage.includes('from "@/db/taxonomy"') && servicesPage.includes("CatalogEntry")
+  );
 
   // REGRESSION: the services page posts a canonical `svc_<slug>` id. The
   // save endpoint must normalize a slug OR a canonical id — serviceIdFromSlug
@@ -551,9 +555,14 @@ function testSpecialistSelfViewSourceLevel() {
     join(process.cwd(), "src", "app", "api", "specialists", "me", "service-booking-configs", "route.ts"),
     "utf8"
   );
+  const bookingResolver = readFileSync(join(process.cwd(), "src", "db", "service-booking-db.ts"), "utf8");
   check(
-    "4b service-booking-configs resolves slug from a canonical id before mapping (no svc_svc_ double-prefix)",
-    bookingCfgRoute.includes("serviceSlugFromId") && bookingCfgRoute.includes("SPECIALTY_BY_SLUG")
+    "4b service-booking-configs resolves via the shared DB-aware resolver (slug, svc_ id, admin-created)",
+    bookingCfgRoute.includes("resolveServiceBookingProfile")
+  );
+  check(
+    "4b the resolver tries the raw svc_ id directly (no svc_svc_ double-prefix)",
+    /startsWith\("svc_"\)/.test(bookingResolver) && bookingResolver.includes("serviceIdFromSlug")
   );
   check(
     "4b service-booking-configs never feeds the raw request id straight into serviceIdFromSlug",

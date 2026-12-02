@@ -1,3 +1,5 @@
+> **سند تاریخی (پیش از مهاجرت نهایی به Runflare، ۲۰۲۶-۱۲):** سکوی مقصد نهایی Runflare است؛ [راهنمای Runflare](docs/RUNFLARE-DEPLOY-FA.md) و [تحویل نهایی](docs/FINAL-PRODUCTION-HANDOFF-FA.md) مرجع‌اند. اشاره‌های Gerdoo/گردو/Netlify در این سند وضعیت زمان نگارش را نشان می‌دهند و دستور فعلی نیستند.
+
 # KARIXO Security Upgrade — Phase 1 Checkpoint Report
 
 > **Status:** PHASE 1 COMPLETE AND VERIFIED (items 1–4). No WebAuthn/bootstrap/step-up/rate-limit work started yet.

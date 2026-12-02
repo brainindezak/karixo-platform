@@ -1,3 +1,5 @@
+> **سند تاریخی (پیش از مهاجرت نهایی به Runflare، ۲۰۲۶-۱۲):** سکوی مقصد نهایی Runflare است؛ [راهنمای Runflare](docs/RUNFLARE-DEPLOY-FA.md) و [تحویل نهایی](docs/FINAL-PRODUCTION-HANDOFF-FA.md) مرجع‌اند. اشاره‌های Gerdoo/گردو/Netlify در این سند وضعیت زمان نگارش را نشان می‌دهند و دستور فعلی نیستند.
+
 # Karixo Platform — Final End-to-End Product Audit
 
 **Date:** 2026-08-31 · **Build:** commit `17b4500` (P1–P10 hardening, not pushed) · **Environment:** embedded PostgreSQL 18.4 (127.0.0.1:5432), 30 migrations + seed + RBAC sync, `npx next build` OK, app served from `next start -p 3100` (`CONTEXT=deploy-preview`, `NEXT_PUBLIC_USE_MOCK_API=true`).

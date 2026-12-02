@@ -15,21 +15,19 @@
 //
 //   MODE B — Supply-driven fallback (no GSC data yet):
 //     Rank by REAL marketplace supply (eligible specialists per service and per
-//     location) + taxonomy demand proxies (colloquial synonyms breadth). This
+//     location) + catalog demand proxies (colloquial synonyms breadth). This
 //     is transparent: it prioritizes where KARIXO genuinely has depth, and
 //     invents no search volume. When GSC is later connected it augments this.
+//
+// Every entity reference comes from the DB catalog (active rows only) — never
+// from the seed. Admin-created services are first-class here.
 //
 // This module is pure/analytical (no DB writes). It powers the SEO ops report
 // and can inform which pages to prioritize/prerender.
 
-import {
-  ALL_SPECIALTIES,
-  ALL_SUBCATEGORIES,
-  SPECIALTY_BY_SLUG,
-  getSpecialtySearchTerms,
-  getSubcategorySpecialties,
-  type FlatSpecialty,
-} from "@/db/taxonomy";
+import { getSpecialtySearchTerms } from "@/core/utils/searchTerms";
+import { fetchCatalogSnapshot, fetchCatalogSubcategoryIndex, type CatalogFlatSpecialty } from "@/db/catalog";
+import { db } from "@/db";
 import { PROVINCES, ALL_CITIES } from "@/db/geography";
 import { SEO_CITIES } from "./cities";
 import { normalizePersian } from "@/core/utils/persianSearch";
@@ -97,42 +95,52 @@ function isBrandQuery(normQuery: string): boolean {
   return BRAND_TERMS.some((b) => normQuery.includes(normalizePersian(b)));
 }
 
-// ── Entity matching helpers (real taxonomy + geography, normalized) ──────────
+// ── Entity matching helpers (live DB catalog + geography, normalized) ────────
 interface SpecialtyMatcher {
-  specialty: FlatSpecialty;
+  specialty: CatalogFlatSpecialty;
   terms: string[]; // normalized search terms (name + keywords + synonyms + derived)
 }
 
-let _matchers: SpecialtyMatcher[] | null = null;
-function specialtyMatchers(): SpecialtyMatcher[] {
-  if (_matchers) return _matchers;
-  _matchers = ALL_SPECIALTIES.map((s) => ({
-    specialty: s,
-    terms: Array.from(new Set(getSpecialtySearchTerms(s).map(normalizePersian))).filter(
-      (t) => t.length >= 2
-    ),
-  }));
-  return _matchers;
-}
-
-// Subcategory head-term matchers (e.g. «لوله‌کش» → the لوله‌کشی subcategory) so
-// broad head queries resolve to a real, supplied specialty inside that group.
 interface SubcatMatcher {
   subcategorySlug: string;
   specialtySlugs: string[]; // specialties inside this subcategory
   terms: string[]; // normalized name + keywords
 }
-let _subMatchers: SubcatMatcher[] | null = null;
-function subcategoryMatchers(): SubcatMatcher[] {
-  if (_subMatchers) return _subMatchers;
-  _subMatchers = ALL_SUBCATEGORIES.map((sub) => ({
-    subcategorySlug: sub.slug,
-    specialtySlugs: getSubcategorySpecialties(sub).map((s) => s.slug),
-    terms: Array.from(
-      new Set([sub.name, ...(sub.keywords ?? [])].map(normalizePersian))
-    ).filter((t) => t.length >= 2),
-  }));
-  return _subMatchers;
+
+export interface MatcherIndex {
+  specialties: SpecialtyMatcher[];
+  subcategories: SubcatMatcher[];
+  bySlug: Map<string, CatalogFlatSpecialty>;
+}
+
+/** Builds the matcher index from the live DB catalog (active entities only). */
+export async function buildMatcherIndex(): Promise<MatcherIndex> {
+  const [snapshot, subs] = await Promise.all([
+    fetchCatalogSnapshot(db, { activeOnly: true }),
+    fetchCatalogSubcategoryIndex(db, { activeOnly: true }),
+  ]);
+  return {
+    specialties: snapshot.map((s) => ({
+      specialty: s,
+      terms: Array.from(new Set(getSpecialtySearchTerms(s).map(normalizePersian))).filter(
+        (t) => t.length >= 2
+      ),
+    })),
+    subcategories: subs.map((sub) => ({
+      subcategorySlug: sub.slug,
+      specialtySlugs: sub.specialtySlugs,
+      terms: Array.from(
+        new Set([sub.name, ...sub.keywords].map(normalizePersian))
+      ).filter((t) => t.length >= 2),
+    })),
+    bySlug: new Map(snapshot.map((s) => [s.slug, s])),
+  };
+}
+
+let _matcherIndex: Promise<MatcherIndex> | null = null;
+function matcherIndex(): Promise<MatcherIndex> {
+  if (!_matcherIndex) _matcherIndex = buildMatcherIndex();
+  return _matcherIndex;
 }
 
 /**
@@ -142,9 +150,9 @@ function subcategoryMatchers(): SubcatMatcher[] {
  * when a supply index is provided (so head queries land on a page KARIXO can
  * actually fill), else the first specialty.
  */
-function matchSpecialty(normQuery: string, supply?: SupplyIndex): FlatSpecialty | null {
-  let best: { s: FlatSpecialty; len: number } | null = null;
-  for (const m of specialtyMatchers()) {
+function matchSpecialty(normQuery: string, index: MatcherIndex, supply?: SupplyIndex): CatalogFlatSpecialty | null {
+  let best: { s: CatalogFlatSpecialty; len: number } | null = null;
+  for (const m of index.specialties) {
     for (const term of m.terms) {
       if (normQuery.includes(term) && (!best || term.length > best.len)) {
         best = { s: m.specialty, len: term.length };
@@ -155,7 +163,7 @@ function matchSpecialty(normQuery: string, supply?: SupplyIndex): FlatSpecialty 
 
   // Head-term fallback via subcategory.
   let bestSub: { sub: SubcatMatcher; len: number } | null = null;
-  for (const sm of subcategoryMatchers()) {
+  for (const sm of index.subcategories) {
     for (const term of sm.terms) {
       if (normQuery.includes(term) && (!bestSub || term.length > bestSub.len)) {
         bestSub = { sub: sm, len: term.length };
@@ -168,7 +176,7 @@ function matchSpecialty(normQuery: string, supply?: SupplyIndex): FlatSpecialty 
       ? slugs.find((sl) => supply.serviceSlugs.has(sl))
       : undefined;
     const chosen = supplied ?? slugs[0];
-    return chosen ? SPECIALTY_BY_SLUG.get(chosen) ?? null : null;
+    return chosen ? index.bySlug.get(chosen) ?? null : null;
   }
   return null;
 }
@@ -242,13 +250,14 @@ function gscScore(row: GscQueryRow, reason: OpportunityReason, hasSupply: boolea
 
 function classifyGscQuery(
   row: GscQueryRow,
-  supply: SupplyIndex
+  supply: SupplyIndex,
+  index: MatcherIndex
 ): SeoOpportunity | null {
   const nq = normalizePersian(row.query);
 
   // 1) Brand queries → reinforce the entity (map brand+service to the service).
   if (isBrandQuery(nq)) {
-    const svc = matchSpecialty(nq, supply);
+    const svc = matchSpecialty(nq, index, supply);
     if (svc && supply.serviceSlugs.has(svc.slug)) {
       const reason: OpportunityReason = "brand_reinforcement";
       return {
@@ -281,7 +290,7 @@ function classifyGscQuery(
   }
 
   // 2) Service (± location) queries.
-  const svc = matchSpecialty(nq, supply);
+  const svc = matchSpecialty(nq, index, supply);
   if (!svc) {
     return {
       kind: "unmapped",
@@ -337,10 +346,10 @@ function classifyGscQuery(
 }
 
 // ── Supply-driven fallback (no GSC data) ─────────────────────────────────────
-function supplyDrivenOpportunities(matrix: SitemapServiceEntry[]): SeoOpportunity[] {
+function supplyDrivenOpportunities(matrix: SitemapServiceEntry[], index: MatcherIndex): SeoOpportunity[] {
   const out: SeoOpportunity[] = [];
   for (const e of matrix) {
-    const s = SPECIALTY_BY_SLUG.get(e.slug);
+    const s = index.bySlug.get(e.slug);
     if (!s) continue;
     // demand proxy = breadth of real colloquial synonyms/keywords (not volume).
     const synonymBreadth = getSpecialtySearchTerms(s).length;
@@ -371,13 +380,17 @@ function supplyDrivenOpportunities(matrix: SitemapServiceEntry[]): SeoOpportunit
 
 // ── Public entry point ───────────────────────────────────────────────────────
 export async function buildOpportunityReport(): Promise<OpportunityReport> {
-  const [ds, matrix] = await Promise.all([loadGscDataset(), getIndexableServiceMatrix()]);
+  const [ds, matrix, index] = await Promise.all([
+    loadGscDataset(),
+    getIndexableServiceMatrix(),
+    matcherIndex(),
+  ]);
   const supply = buildSupplyIndex(matrix);
   const generatedAt = new Date().toISOString();
 
   if (hasGscData(ds)) {
     const all = ds.queries
-      .map((q) => classifyGscQuery(q, supply))
+      .map((q) => classifyGscQuery(q, supply, index))
       .filter((o): o is SeoOpportunity => Boolean(o))
       .sort((a, b) => b.score - a.score);
 
@@ -396,7 +409,7 @@ export async function buildOpportunityReport(): Promise<OpportunityReport> {
   }
 
   // Fallback — supply-driven, no fabricated volume.
-  const opps = supplyDrivenOpportunities(matrix);
+  const opps = supplyDrivenOpportunities(matrix, index);
   return {
     mode: "supply",
     source: "none",
@@ -419,10 +432,11 @@ function summarize(opps: SeoOpportunity[]): OpportunityReport["summary"] {
 }
 
 /** Exposed for tests: normalize + match a single query to an entity path. */
-export function _matchQueryForTest(query: string, matrix: SitemapServiceEntry[]): SeoOpportunity | null {
+export async function _matchQueryForTest(query: string, matrix: SitemapServiceEntry[]): Promise<SeoOpportunity | null> {
   return classifyGscQuery(
     { query, clicks: 0, impressions: 100, ctr: 0, position: 15 },
-    buildSupplyIndex(matrix)
+    buildSupplyIndex(matrix),
+    await matcherIndex()
   );
 }
 

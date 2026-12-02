@@ -17,13 +17,13 @@ import {
   toCapabilityView,
 } from "@/core/specialist/deliveryCapabilities";
 import { DEFAULT_PAYMENT_POLICY } from "@/core/finance/paymentPolicy";
-import { serviceIdFromSlug, serviceSlugFromId, SPECIALTY_BY_SLUG } from "@/db/taxonomy";
+import { resolveServiceBookingProfile } from "@/db/service-booking-db";
+import { resolveRiskProfiles } from "@/db/catalog";
+import { riskLabelFa } from "@/db/service-risk";
 import { ensureQualificationRows } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import {
   bookingTypeForMode,
-  deriveWorkflowProfile,
-  isAllowedBookingMode,
   workflowLabelFa,
   type ServiceBookingMode,
 } from "@/db/service-workflow";
@@ -128,17 +128,56 @@ export async function GET(req: NextRequest) {
     .leftJoin(categories, eq(services.categoryId, categories.id))
     .where(eq(specialistServices.specialistId, staff.profile.id));
 
-  const catalog = await db
-    .select({
-      id: services.id,
-      name: services.name,
-      slug: services.slug,
-      categoryId: services.categoryId,
-      categoryName: categories.name,
-    })
+  // DB-authoritative catalog for the picker: active service + active
+  // subcategory + active top-level category only, with the DB-resolved risk
+  // decision (override → seeded rule → fail-closed). Seed-only fields are not
+  // exposed; this is the same data /api/catalog/active serves publicly, plus
+  // the evidence hints the specialist needs for the requirement preview.
+  const allCategoryRows = await db
+    .select({ id: categories.id, slug: categories.slug, name: categories.name, icon: categories.icon, parentId: categories.parentId, isActive: categories.isActive })
+    .from(categories);
+  const categoryById = new Map(allCategoryRows.map((c) => [c.id, c]));
+  const activeServiceRows = await db
+    .select({ id: services.id, name: services.name, slug: services.slug, categoryId: services.categoryId })
     .from(services)
-    .leftJoin(categories, eq(services.categoryId, categories.id))
     .where(eq(services.isActive, true));
+  const riskMap = await resolveRiskProfiles(db, activeServiceRows);
+  const catalog: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    categoryId: string;
+    categoryName: string;
+    categoryIcon: string;
+    subcategoryId: string;
+    subcategoryName: string;
+    risk: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
+    requiresLicense: boolean;
+    riskLabelFa: string | null;
+    evidenceHints: string[];
+  }> = [];
+  for (const svc of activeServiceRows) {
+    const sub = categoryById.get(svc.categoryId);
+    if (!sub || !sub.isActive) continue;
+    const top = sub.parentId ? categoryById.get(sub.parentId) : undefined;
+    if (top && !top.isActive) continue;
+    const main = top ?? sub;
+    const resolved = riskMap.get(svc.id);
+    catalog.push({
+      id: svc.id,
+      name: svc.name,
+      slug: svc.slug,
+      categoryId: main.id,
+      categoryName: main.name,
+      categoryIcon: main.icon ?? "🗂️",
+      subcategoryId: sub.id,
+      subcategoryName: sub.name,
+      risk: resolved?.risk ?? null,
+      requiresLicense: resolved?.requiresLicense ?? false,
+      riskLabelFa: resolved?.risk ? riskLabelFa(resolved.risk) : null,
+      evidenceHints: resolved?.profile?.evidenceHints ?? [],
+    });
+  }
 
   return NextResponse.json({
     success: true,
@@ -192,31 +231,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "بدنه نامعتبر است" }, { status: 400 });
   }
 
-  // Accept a taxonomy slug ("ac-repair") OR a canonical svc_ id
-  // ("svc_ac_repair"). serviceIdFromSlug blindly prepends "svc_", so it must
-  // NEVER be applied to a value that is already a canonical id (that would
-  // produce "svc_svc_…" and 404). Resolve the taxonomy slug first, then map
-  // to the canonical id — the same contract used by /api/requests.
+  // Accept a slug ("ac-repair") OR a canonical svc_ id ("svc_ac_repair") —
+  // seeded or admin-created. DB-authoritative: the row must exist and be
+  // active, and the whole tree (service+subcategory+category) must be active.
   const requestedServiceId = String(body.serviceId ?? "").trim();
   if (!requestedServiceId) {
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "شناسه خدمت الزامی است" }, { status: 400 });
   }
-  const slug = serviceSlugFromId(requestedServiceId) ?? requestedServiceId;
-  const specialty = SPECIALTY_BY_SLUG.get(slug);
-  if (!specialty) {
+  const resolvedService = await resolveServiceBookingProfile(db, requestedServiceId);
+  if (!resolvedService || !resolvedService.selectable) {
     return NextResponse.json({ error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" }, { status: 404 });
   }
-  const canonicalServiceId = serviceIdFromSlug(specialty.slug);
-
-  const [service] = await db
-    .select()
-    .from(services)
-    .where(eq(services.id, canonicalServiceId))
-    .limit(1);
-  if (!service || !service.isActive) {
-    return NextResponse.json({ error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" }, { status: 404 });
-  }
-  const serviceId = service.id;
+  const serviceId = resolvedService.serviceId;
 
   let parsed;
   try {
@@ -239,13 +265,7 @@ export async function POST(req: NextRequest) {
   // approval_required to direct_booking. Both now derive from the canonical
   // taxonomy + risk classifier; the specialist may narrow the mode within the
   // risk-derived allow-list, and a customer can never dictate either.
-  const workflow = deriveWorkflowProfile(slug);
-  if (!workflow) {
-    return NextResponse.json(
-      { error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" },
-      { status: 404 }
-    );
-  }
+  const workflow = resolvedService.profile;
 
   // Legacy clients send `bookingType`; map it onto the same allow-list so the
   // two spellings cannot be used to smuggle in a mode the risk tier forbids.
@@ -264,7 +284,7 @@ export async function POST(req: NextRequest) {
   let bookingMode: ServiceBookingMode = workflow.defaultBookingMode;
   let rejectedBookingMode: string | null = null;
   if (candidateMode !== null) {
-    if (isAllowedBookingMode(slug, candidateMode)) bookingMode = candidateMode;
+    if ((workflow.allowedBookingModes as string[]).includes(candidateMode)) bookingMode = candidateMode;
     else rejectedBookingMode = String(candidateMode);
   }
   const bookingType = bookingTypeForMode(bookingMode);
@@ -348,7 +368,7 @@ export async function POST(req: NextRequest) {
     saved = inserted;
   }
 
-  const [category] = await db.select({ name: categories.name }).from(categories).where(eq(categories.id, service.categoryId)).limit(1);
+  const [category] = await db.select({ name: categories.name }).from(categories).where(eq(categories.id, resolvedService.categoryId)).limit(1);
 
   await logActivity({
     userId: staff.userId,
@@ -374,10 +394,10 @@ export async function POST(req: NextRequest) {
       rejectedBookingMode,
     },
     data: serializeConfig(saved, {
-      id: service.id,
-      name: service.name,
-      slug: service.slug,
-      categoryId: service.categoryId,
+      id: resolvedService.serviceId,
+      name: resolvedService.name,
+      slug: resolvedService.slug,
+      categoryId: resolvedService.categoryId,
       categoryName: category?.name ?? null,
     }),
   });

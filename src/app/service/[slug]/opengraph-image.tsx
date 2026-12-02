@@ -1,6 +1,5 @@
-import { getServiceSeoData } from "@/services/seo/serviceSeo";
+import { getServiceSeoData, resolveServiceSlug } from "@/services/seo/serviceSeo";
 import { renderServiceShareImage } from "@/core/og/serviceShareImage";
-import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 
 export const runtime = "nodejs";
 export const alt = "سفارش آنلاین خدمات در کاریکسو";
@@ -24,18 +23,14 @@ export default async function ServiceOpenGraphImage({
       categoryName = data.specialty.categoryName;
       supplyCount = data.supplyCount;
     } else {
-      const sp = SPECIALTY_BY_SLUG.get(slug);
+      const sp = await resolveServiceSlug(slug);
       if (sp) {
         serviceName = sp.name;
         categoryName = sp.categoryName;
       }
     }
   } catch {
-    const sp = SPECIALTY_BY_SLUG.get(slug);
-    if (sp) {
-      serviceName = sp.name;
-      categoryName = sp.categoryName;
-    }
+    // DB unavailable (e.g. build-time) — generic share image, no crash.
   }
 
   return renderServiceShareImage({

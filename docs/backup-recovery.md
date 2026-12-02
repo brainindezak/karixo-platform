@@ -1,6 +1,6 @@
 # Karixo Backup & Recovery Strategy
 
-> **تصمیم جاری:** [تحویل نهایی Production](FINAL-PRODUCTION-HANDOFF-FA.md) مرجع انتخاب سرویس و دروازه انتشار است. نام Arvan/Liara در دستورهای تاریخی، انتخاب پیش‌فرض یا تأیید خرید نیست؛ ابتدا Gerdoo برای S3 ارزیابی و مقصد بکاپ مستقل جداگانه احراز شود.
+> **تصمیم جاری:** [تحویل نهایی Production](FINAL-PRODUCTION-HANDOFF-FA.md) مرجع انتشار و دروازهٔ آن است. انتخاب نهایی سکو: **Runflare** طبق [راهنمای Runflare](RUNFLARE-DEPLOY-FA.md)؛ نام Arvan/Liara/Gerdoo در دستورهای تاریخی، انتخاب فعلی یا تأیید خرید نیست.
 
 
 ## Objectives

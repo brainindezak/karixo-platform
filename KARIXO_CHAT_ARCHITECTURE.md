@@ -1,3 +1,5 @@
+> **سند تاریخی (پیش از مهاجرت نهایی به Runflare، ۲۰۲۶-۱۲):** سکوی مقصد نهایی Runflare است؛ [راهنمای Runflare](docs/RUNFLARE-DEPLOY-FA.md) و [تحویل نهایی](docs/FINAL-PRODUCTION-HANDOFF-FA.md) مرجع‌اند. اشاره‌های Gerdoo/گردو/Netlify در این سند وضعیت زمان نگارش را نشان می‌دهند و دستور فعلی نیستند.
+
 # معماری چت و Realtime
 
 **موجود:** `api/chat/{conversations,messages,block,unblock}`, ذخیره PostgreSQL، `api/realtime/token` و Supabase `postgres_changes` در `wsService.ts`. `attachmentUrl` فعلی ورودی client است. هدف حفظ رفتار مفید گفتگو و انتقال بدون از دست‌دادن پیام است.

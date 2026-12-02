@@ -11,7 +11,7 @@ export default async function SeoInventoryPage() {
     return { path: `/guides/${slug}` as const, title: `${guide.title} | کاریکسو`, description: guide.answer, schema: "Article" as const, revision: guide.dates.updatedAt };
   })];
   return <main id="main-content" className="mx-auto max-w-6xl space-y-6 px-4 py-8">
-    <Link href="/admin/services" className="text-accent hover:underline">بازگشت به خدمات</Link>
+    <Link href="/admin/catalog" className="text-accent hover:underline">مدیریت کاتالوگ</Link>
     <h1 className="text-2xl font-bold">فهرست سئو و محتوای کاریکسو</h1>
     <p className="text-text-secondary">نمای کنترلِ فقط‌خواندنی صفحات مرجع و مقاله‌ها. تغییر محتوای عمومی یا قواعد ایندکس باید از طریق بازبینی کد و انتشار نسخهٔ تأییدشده انجام شود. وضعیت صفحات خدمت تابع عرضه است.</p>
     <ul className="grid gap-4 md:grid-cols-2">

@@ -94,7 +94,7 @@ export function resolveKivLocalStorageConfig(env: KivStorageEnvironment = proces
   if (env.KIV_STORAGE_MODE !== "local_encrypted") {
     throw new KivStorageError("KIV_STORAGE_DISABLED", "KIV local encrypted storage is not enabled");
   }
-  if (deploymentFlagIsActive(env.NETLIFY) || deploymentFlagIsActive(env.VERCEL) || deploymentFlagIsActive(env.AWS_LAMBDA_FUNCTION_NAME) || deploymentFlagIsActive(env.LAMBDA_TASK_ROOT)) {
+  if (deploymentFlagIsActive(env.AWS_LAMBDA_FUNCTION_NAME) || deploymentFlagIsActive(env.LAMBDA_TASK_ROOT)) {
     throw new KivStorageError("KIV_STORAGE_DISABLED", "KIV local artifact storage is unavailable on serverless hosting");
   }
   const root = env.KIV_STORAGE_ROOT?.trim();

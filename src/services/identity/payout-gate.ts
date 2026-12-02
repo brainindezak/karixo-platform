@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { IDENTITY_POLICY, canonicalIban, canonicalMobile } from "@/core/identity/domain";
 import { identityFingerprint } from "./otp-proof";
-import { gerdooIdentityTarget, pilotEnvironment, pilotFingerprintKey } from "./pilot-config";
+import { managedIdentityTarget, pilotEnvironment, pilotFingerprintKey } from "./pilot-config";
 
 type Database = { execute(query: SQL): Promise<{ rows: Record<string, unknown>[] }> };
 type Snapshot = { profileVersion:number; accountCaseId:string; destinationVersion:number };
@@ -9,21 +9,21 @@ type Gate = { allowed:false } | { allowed:true; snapshot:Snapshot|null };
 const blocked = {allowed:false} as const;
 
 export function requiresPayoutIdentity() {
-  return process.env.KARIXO_GERDOO === "true" || process.env.IDENTITY_ENFORCE_STAGING_SETTLEMENT === "true";
+  return process.env.KARIXO_MANAGED_RUNTIME === "true" || process.env.IDENTITY_ENFORCE_STAGING_SETTLEMENT === "true";
 }
 
 /** Run in the money transaction, after locking the destination. A null `prior`
  * is an old request, not proof. `undefined` means creating a new request. */
 export async function withdrawalIdentityGate(tx: Database, userId: string, cardId: string, rawIban: string, prior?: Snapshot|null): Promise<Gate> {
   if (!requiresPayoutIdentity() && prior == null) return {allowed:true,snapshot:null};
-  // A Gerdoo runtime without an enrolled staging identity target cannot use
-  // the legacy card-status path to authorize new money movement.
+  // A managed staging runtime without an enrolled staging identity target
+  // cannot use the legacy card-status path to authorize new money movement.
   if (process.env.IDENTITY_ENFORCE_STAGING_SETTLEMENT !== "true" || prior === null) return blocked;
   if (prior && (typeof prior.accountCaseId!=="string" || !Number.isInteger(prior.profileVersion) || !Number.isInteger(prior.destinationVersion))) return blocked;
   const key = pilotFingerprintKey(process.env), iban = canonicalIban(rawIban);
   if (!pilotEnvironment(process.env) || !key || !iban) return blocked;
-  if (process.env.KARIXO_GERDOO === "true") {
-    const proof = gerdooIdentityTarget(process.env);
+  if (process.env.KARIXO_MANAGED_RUNTIME === "true") {
+    const proof = managedIdentityTarget(process.env);
     if (!proof) return blocked;
     const query = sql.fromList(proof.text.split(/(\$[123])/).map((chunk)=>/^\$[123]$/.test(chunk) ? sql.param(proof.values[Number(chunk[1])-1]) : sql.raw(chunk)));
     if ((await tx.execute(query)).rows[0]?.matched !== true) return blocked;

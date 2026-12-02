@@ -7,9 +7,8 @@
 // Security rules (fail closed):
 //   1. A PRODUCTION RUNTIME is never allowed dev tooling, test accounts,
 //      fixed OTPs or preview-only auth shortcuts. `NODE_ENV=production` with
-//      an explicit production host marker (VERCEL_ENV=production or
-//      CONTEXT=production) is ALWAYS production, even if a preview flag is
-//      accidentally present.
+//      an explicit production host marker (CONTEXT=production) is ALWAYS
+//      production, even if a preview flag is accidentally present.
 //   2. `NEXT_PUBLIC_*` variables are bundled into the browser and MUST NEVER
 //      activate an auth bypass. Nothing in this file reads them.
 //   3. Recognized preview / branch contexts are the only non-production
@@ -18,17 +17,14 @@
 export function isProductionRuntime(): boolean {
   if (process.env.NODE_ENV !== "production") return false;
 
-  // Explicit production host markers win over any stale preview marker.
-  if (process.env.VERCEL_ENV === "production") return true;
+  // An explicit production marker wins over any stale preview marker.
   if (process.env.CONTEXT === "production") return true;
 
   // Recognized preview / branch contexts are the only non-production
   // exceptions to NODE_ENV=production.
   if (
     process.env.CONTEXT === "deploy-preview" ||
-    process.env.CONTEXT === "branch-deploy" ||
-    process.env.VERCEL_ENV === "preview" ||
-    process.env.VERCEL_ENV === "development"
+    process.env.CONTEXT === "branch-deploy"
   ) {
     return false;
   }
@@ -45,6 +41,6 @@ export function isProductionRuntime(): boolean {
  */
 export function isLocalDevelopmentRuntime(): boolean {
   if (isProductionRuntime()) return false;
-  // Any real hosting marker (Netlify/Vercel/CONTEXT) means deployed.
-  return !process.env.NETLIFY && !process.env.VERCEL && !process.env.CONTEXT && !process.env.VERCEL_ENV;
+  // Any real hosting marker (CONTEXT or the managed runtime) means deployed.
+  return !process.env.CONTEXT && process.env.KARIXO_MANAGED_RUNTIME !== "true";
 }

@@ -5,8 +5,10 @@
 // drift from one another.
 //
 // Data model (already in the codebase — nothing invented):
-//   taxonomy specialty.slug            ⇄  DB service.id = svc_<slug_with_underscores>
-//     (serviceIdFromSlug / serviceSlugFromId in db/taxonomy.ts)
+//   Service ids come straight from the DB row (admin-created ids included —
+//   nothing is derived from a slug at runtime).
+//   The DB catalog tree (categories/services, groups since migration 0099)
+//   is the ONLY source for which entities exist and what they are called.
 //   specialist_services (is_active)    → which specialists offer a service
 //   specialist_profiles + users        → PUBLIC gate (approved + available + active)
 //   specialist_profiles.province_id    → provable location supply (province level)
@@ -36,11 +38,11 @@ import {
   provinces as provincesTable,
 } from "@/db/schema";
 import {
-  ALL_SPECIALTIES,
-  SPECIALTY_BY_SLUG,
-  serviceIdFromSlug,
-  type FlatSpecialty,
-} from "@/db/taxonomy";
+  fetchCatalogSnapshot,
+  type CatalogFlatSpecialty,
+} from "@/db/catalog";
+import { resolveRiskProfiles } from "@/db/catalog";
+import type { ServiceRiskProfile } from "@/db/service-risk";
 import { PROVINCE_BY_SLUG, type Province } from "@/db/geography";
 import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import {
@@ -81,15 +83,17 @@ export interface ServiceCitySupply {
 }
 
 export interface ServiceSeoData {
-  specialty: FlatSpecialty;
+  specialty: CatalogFlatSpecialty;
   serviceId: string;
   serviceSlug: string;
+  /** DB-resolved risk (override → seeded rule → null fail-closed). */
+  risk: ServiceRiskProfile | null;
   supplyCount: number;
   indexable: boolean;
   locations: ServiceLocationSupply[]; // provinces WITH real supply
   cities: ServiceCitySupply[]; // cities WITH real supply (Local SEO tier)
-  relatedServices: FlatSpecialty[];
-  siblingServices: FlatSpecialty[]; // other services in the same subcategory
+  relatedServices: CatalogFlatSpecialty[];
+  siblingServices: CatalogFlatSpecialty[]; // other services in the same subcategory
 }
 
 export interface ServiceLocationSeoData extends ServiceSeoData {
@@ -123,24 +127,37 @@ export function serviceCityUrl(slug: string, provinceSlug: string, citySlug: str
   return `${baseUrl}/service/${slug}/${provinceSlug}/${citySlug}`;
 }
 
-/** Resolve a service slug (variant-tolerant) to its taxonomy specialty. */
-export function resolveServiceSlug(slug: string): FlatSpecialty | null {
-  const direct = SPECIALTY_BY_SLUG.get(slug);
-  if (direct) return direct;
+/** Per-request memoized catalog snapshot (active entities only). */
+const getCatalogSnapshot = cache(() => fetchCatalogSnapshot(db, { activeOnly: true }));
+
+/**
+ * Per-request memoized snapshot of EVERY catalog entity, including inactive
+ * ones. Used ONLY for entity resolution: a known-but-ineligible entity (e.g.
+ * an inactive service) must render a soft-404 (200 + noindex) rather than a
+ * hard 404, per the platform's URL contract — unknown slugs 404, known
+ * entities always resolve and their indexability is decided from supply.
+ * Never used for internal links, supply or JSON-LD enrichment.
+ */
+const getAllCatalogSnapshot = cache(() => fetchCatalogSnapshot(db, { activeOnly: false }));
+
+/** Resolve a service slug (variant-tolerant) to a DB-backed catalog entity. */
+export async function resolveServiceSlug(slug: string): Promise<CatalogFlatSpecialty | null> {
   // tolerate an accidental underscore form (svc-id style)
   const dashed = slug.replace(/_/g, "-");
-  return SPECIALTY_BY_SLUG.get(dashed) ?? null;
+  const snapshot = await getAllCatalogSnapshot();
+  return snapshot.find((s) => s.slug === dashed) ?? null;
 }
 
 // ── Related / sibling services (crawlable internal-link graph) ───────────────
-function relatedFor(specialty: FlatSpecialty): {
-  related: FlatSpecialty[];
-  siblings: FlatSpecialty[];
+function relatedFor(snapshot: readonly CatalogFlatSpecialty[], specialty: CatalogFlatSpecialty): {
+  related: CatalogFlatSpecialty[];
+  siblings: CatalogFlatSpecialty[];
 } {
+  const bySlug = new Map(snapshot.map((s) => [s.slug, s]));
   const explicit = (specialty.relatedSlugs ?? [])
-    .map((s) => SPECIALTY_BY_SLUG.get(s))
-    .filter((s): s is FlatSpecialty => Boolean(s));
-  const siblings = ALL_SPECIALTIES.filter(
+    .map((s) => bySlug.get(s))
+    .filter((s): s is CatalogFlatSpecialty => Boolean(s));
+  const siblings = snapshot.filter(
     (s) =>
       s.subcategorySlug === specialty.subcategorySlug && s.slug !== specialty.slug
   );
@@ -230,6 +247,14 @@ async function fetchServiceCitySupply(
  * Full data for a /service/[slug] page. Returns null if the slug is not a real
  * taxonomy entity. `indexable` is TRUE only with genuine public supply.
  */
+/** Risk for the SEO sensitivity label — DB-authoritative (override wins). */
+async function fetchServiceRisk(serviceId: string, specialty: CatalogFlatSpecialty): Promise<ServiceRiskProfile | null> {
+  const resolved = await resolveRiskProfiles(db, [
+    { id: serviceId, slug: specialty.slug, name: specialty.name },
+  ]);
+  return resolved.get(serviceId)?.profile ?? null;
+}
+
 async function fetchServiceSupplyCount(serviceId: string) {
   const [row] = await db.select({ count: sql<number>`count(distinct ${specialistProfiles.id})`.mapWith(Number) })
     .from(specialistServices)
@@ -241,21 +266,24 @@ async function fetchServiceSupplyCount(serviceId: string) {
 }
 
 async function loadServiceSeoData(slug: string): Promise<ServiceSeoData | null> {
-  const specialty = resolveServiceSlug(slug);
+  const specialty = await resolveServiceSlug(slug);
   if (!specialty) return null;
-  const serviceId = serviceIdFromSlug(specialty.slug);
+  const snapshot = await getCatalogSnapshot();
+  const serviceId = specialty.id;
 
-  const [locations, cities, supplyCount] = await Promise.all([
+  const [locations, cities, supplyCount, risk] = await Promise.all([
     fetchServiceLocationSupply(serviceId),
     fetchServiceCitySupply(serviceId),
     fetchServiceSupplyCount(serviceId),
+    fetchServiceRisk(serviceId, specialty),
   ]);
-  const { related, siblings } = relatedFor(specialty);
+  const { related, siblings } = relatedFor(snapshot, specialty);
 
   return {
     specialty,
     serviceId,
     serviceSlug: specialty.slug,
+    risk,
     supplyCount,
     indexable: supplyCount >= MIN_SERVICE_SUPPLY,
     locations,
@@ -276,24 +304,27 @@ async function loadServiceLocationSeoData(
   slug: string,
   provinceSlug: string
 ): Promise<ServiceLocationSeoData | null> {
-  const specialty = resolveServiceSlug(slug);
+  const specialty = await resolveServiceSlug(slug);
   const province = PROVINCE_BY_SLUG.get(provinceSlug);
   if (!specialty || !province) return null;
-  const serviceId = serviceIdFromSlug(specialty.slug);
+  const snapshot = await getCatalogSnapshot();
+  const serviceId = specialty.id;
 
-  const [locations, cities] = await Promise.all([
+  const [locations, cities, risk] = await Promise.all([
     fetchServiceLocationSupply(serviceId),
     fetchServiceCitySupply(serviceId),
+    fetchServiceRisk(serviceId, specialty),
   ]);
 
   const locationSupplyCount = locations.find((location) => location.provinceSlug === provinceSlug)?.count ?? 0;
-  const { related, siblings } = relatedFor(specialty);
+  const { related, siblings } = relatedFor(snapshot, specialty);
   const supplyCount = locations.reduce((a, l) => a + l.count, 0);
 
   return {
     specialty,
     serviceId,
     serviceSlug: specialty.slug,
+    risk,
     supplyCount,
     indexable: supplyCount >= MIN_SERVICE_SUPPLY,
     locations,
@@ -322,19 +353,21 @@ async function loadServiceCitySeoData(
   provinceSlug: string,
   citySlug: string
 ): Promise<ServiceCitySeoData | null> {
-  const specialty = resolveServiceSlug(slug);
+  const specialty = await resolveServiceSlug(slug);
   const province = PROVINCE_BY_SLUG.get(provinceSlug);
   const city = resolveSeoCity(provinceSlug, citySlug);
   if (!specialty || !province || !city) return null;
-  const serviceId = serviceIdFromSlug(specialty.slug);
+  const snapshot = await getCatalogSnapshot();
+  const serviceId = specialty.id;
 
-  const [cities, locations] = await Promise.all([
+  const [cities, locations, risk] = await Promise.all([
     fetchServiceCitySupply(serviceId),
     fetchServiceLocationSupply(serviceId),
+    fetchServiceRisk(serviceId, specialty),
   ]);
 
   const citySupplyCount = cities.find((area) => area.provinceSlug === provinceSlug && area.citySlug === citySlug)?.count ?? 0;
-  const { related, siblings } = relatedFor(specialty);
+  const { related, siblings } = relatedFor(snapshot, specialty);
   const supplyCount = locations.reduce((a, l) => a + l.count, 0);
   const provinceSupplyCount =
     locations.find((l) => l.provinceSlug === provinceSlug)?.count ?? 0;
@@ -343,6 +376,7 @@ async function loadServiceCitySeoData(
     specialty,
     serviceId,
     serviceSlug: specialty.slug,
+    risk,
     supplyCount,
     indexable: supplyCount >= MIN_SERVICE_SUPPLY,
     locations,
@@ -399,6 +433,8 @@ export async function getIndexableServiceMatrix(): Promise<SitemapServiceEntry[]
     )
     .groupBy(specialistServices.serviceId, provincesTable.slug, specialistProfiles.cityId);
 
+  const snapshot = await getCatalogSnapshot();
+  const slugByServiceId = new Map(snapshot.map((s) => [s.id, s.slug]));
   interface Agg {
     total: number;
     provinces: Map<string, number>;
@@ -406,8 +442,10 @@ export async function getIndexableServiceMatrix(): Promise<SitemapServiceEntry[]
   }
   const byService = new Map<string, Agg>();
   for (const r of rows) {
-    const slug = /^svc_([a-z0-9_]+)$/.exec(r.serviceId)?.[1]?.replace(/_/g, "-");
-    if (!slug || !SPECIALTY_BY_SLUG.has(slug)) continue; // real taxonomy entity only
+    // Real, ACTIVE catalog entity only — id→slug via the DB snapshot so
+    // admin-created services (non-conventional ids included) are contained too.
+    const slug = slugByServiceId.get(r.serviceId);
+    if (!slug) continue;
     let e = byService.get(slug);
     if (!e) {
       e = { total: 0, provinces: new Map(), cities: new Map() };

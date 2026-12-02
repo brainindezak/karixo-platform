@@ -18,11 +18,10 @@ test("capture allocation uses only integral, internally consistent quote amounts
 
 test("shadow cannot be activated for live providers, production or preview builds", () => {
   const env: Record<string, string | undefined> = process.env;
-  const names = ["NODE_ENV", "CONTEXT", "VERCEL_ENV", "KARIXO_TEST_CAPTURE_JOURNAL"] as const;
+  const names = ["NODE_ENV", "CONTEXT", "KARIXO_TEST_CAPTURE_JOURNAL"] as const;
   const originals = names.map((key) => env[key]);
   try {
     delete env.CONTEXT;
-    delete env.VERCEL_ENV;
     env.KARIXO_TEST_CAPTURE_JOURNAL = "true";
     env.NODE_ENV = "production";
     assert.equal(captureShadowEnabled("mock"), false);

@@ -6,7 +6,7 @@ This is a source-and-isolated-database audit of the current application branch, 
 
 Reviewed:
 
-- The schema declarations in `src/db/schema.ts` and the migration chain through `0095_user_appeals_rls_boundary.sql`, plus the Runflare role bootstrap and Gerdoo worker/service grant files.
+- The schema declarations in `src/db/schema.ts` and the migration chain through `0095_user_appeals_rls_boundary.sql`, plus the Runflare role bootstrap and Runflare worker/service grant files.
 - The runtime relation allowlist and table-level grants in `drizzle/0062_realtime_runtime_roles.sql`; the current access map contains 89 relations from that baseline. Forty-eight of those 89 map rows still say `NO RLS marker`; each needs a relation-specific review because a separately audited function, view, or column grant can change the effective boundary.
 - Server API and service callsites, including the current 165-route / 215-handler inventory exercised by the disposable API authorization suite. Source-reference counts are discovery evidence only; they do not prove a call path is safe.
 - The application pool and transaction-bound identity adapter, as well as separately instantiated worker, maintenance, identity-worker, migration/release, and KIV database pools.

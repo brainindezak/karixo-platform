@@ -27,7 +27,7 @@ function availability() {
   const usePro = process.env.IDENTITY_IBAN_METHOD === "IbanMatchPro";
   const key=pilotFingerprintKey(process.env);
   const businessReady=process.env.IDENTITY_BUSINESS_WORKER === "staging-only" && !!key && !!changeKey(process.env,key);
-  return { video: (process.env.KARIXO_GERDOO !== "true" || process.env.IDENTITY_GERDOO_VIDEO_CAPTURE === "true") && allowed("VideoVerify") && allowed("VideoVerifySpeechText"), mime: process.env.IDENTITY_VIDEO_MIME === "video/mp4" ? "video/mp4" : "video/webm", license: allowed("License"), medical: allowed("MedicalLicense"), business: businessReady && (["CompanyInfo", "CompanyMembers", "CompanySignatories", "CompanyNewspapers"] as const).every(allowed), settlement: allowed(usePro ? "IbanMatchPro" : "IbanMatch") && allowed("IbanInfo"), usePro };
+  return { video: (process.env.KARIXO_MANAGED_RUNTIME !== "true" || process.env.IDENTITY_STAGING_VIDEO_CAPTURE === "true") && allowed("VideoVerify") && allowed("VideoVerifySpeechText"), mime: process.env.IDENTITY_VIDEO_MIME === "video/mp4" ? "video/mp4" : "video/webm", license: allowed("License"), medical: allowed("MedicalLicense"), business: businessReady && (["CompanyInfo", "CompanyMembers", "CompanySignatories", "CompanyNewspapers"] as const).every(allowed), settlement: allowed(usePro ? "IbanMatchPro" : "IbanMatch") && allowed("IbanInfo"), usePro };
 }
 export async function GET(req: NextRequest) {
   try {

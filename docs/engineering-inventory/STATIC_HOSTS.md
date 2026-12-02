@@ -8,7 +8,7 @@
 | `api.groq.com` | `src/core/agent/realAiAgent.ts` |
 | `api.ipify.org` | `src/app/api/debug/egress-ip/route.ts` |
 | `api.openai.com` | `src/core/agent/KarixoAgentCore.ts; src/core/agent/realAiAgent.ts` |
-| `app.netlify.com` | `next.config.ts` |
+| (میزبان از کار افتادهٔ قبلی) | — |
 | `cloudflareinsights.com` | `next.config.ts` |
 | `gateway.zibal.ir` | `src/app/api/_lib/payments.ts; src/services/payment/zibal-provider.ts` |
 | `karixo.invalid` | `src/core/observability/scrub.ts` |

@@ -1,3 +1,5 @@
+> **سند تاریخی (پیش از مهاجرت نهایی به Runflare، ۲۰۲۶-۱۲):** سکوی مقصد نهایی Runflare است؛ [راهنمای Runflare](docs/RUNFLARE-DEPLOY-FA.md) و [تحویل نهایی](docs/FINAL-PRODUCTION-HANDOFF-FA.md) مرجع‌اند. اشاره‌های Gerdoo/گردو/Netlify در این سند وضعیت زمان نگارش را نشان می‌دهند و دستور فعلی نیستند.
+
 # ماتریس آزمون و شواهد — ۱۸ نوامبر ۲۰۲۶
 
 برای وضعیت جاری گیت انتشار، آزمون‌های تازه و مراحل staging، [راهنمای تحویل](docs/release-handoff-fa.md) را ببینید. نتایج این جدول شواهد فاز بررسی قبل از patch هستند؛ برای نتایج تازه، از جمله رفع L10 و آزمایش PostgreSQL موقت، [ثبت سخت‌سازی محلی](docs/engineering-inventory/LOCAL_HARDENING.md) را ببینید.

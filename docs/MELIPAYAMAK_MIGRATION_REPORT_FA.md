@@ -120,7 +120,7 @@ Content-Type: application/json
 
 ## ۷. کاری که باید در محیط میزبان انجام شود
 
-در Netlify → Site settings → Environment variables:
+در Environment variables میزبان:
 
 ```
 OTP_PROVIDER=melipayamak

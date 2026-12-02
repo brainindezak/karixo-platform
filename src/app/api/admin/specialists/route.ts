@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { users, specialistProfiles, verificationDocuments, specialistServiceQualifications } from "@/db/schema";
 import { requireStaffAccess } from "../../_lib/authorization";
+import { effectiveDocumentStatus } from "@/core/trust/documentValidity";
 
 // ─── KARIXO ADMIN SPECIALIST MANAGEMENT (final completion) ──────────────────
 // GET /api/admin/specialists?status=…&search=…
@@ -55,6 +56,7 @@ export async function GET(req: NextRequest) {
           specialistId: verificationDocuments.specialistId,
           documentType: verificationDocuments.documentType,
           status: verificationDocuments.status,
+          expiresAt: verificationDocuments.expiresAt,
         })
         .from(verificationDocuments)
         .where(inArray(verificationDocuments.specialistId, profileIds))
@@ -100,7 +102,14 @@ export async function GET(req: NextRequest) {
         verificationStatus: r.profile.verificationStatus,
         isAvailable: r.profile.isAvailable,
         skills: r.profile.skills,
-        documents: docs.map((d) => ({ documentType: d.documentType, status: d.status })),
+        // Effective status is what the gates use: approved-but-expired reads
+        // as "expired" here too, so the badge never claims a usable document
+        // the verification engine would refuse.
+        documents: docs.map((d) => ({
+          documentType: d.documentType,
+          status: effectiveDocumentStatus(d),
+          expiresAt: d.expiresAt ? d.expiresAt.toISOString() : null,
+        })),
         qualifications: {
           approved: qualCount(r.profile.id, "approved"),
           pending: qualCount(r.profile.id, "pending"),

@@ -82,30 +82,30 @@ async function main() {
 
   // ── production runtime detection (fail closed) ───────────────────────────
   withEnv(
-    { NODE_ENV: "production", VERCEL_ENV: "production", CONTEXT: "deploy-preview", NEXT_PUBLIC_USE_MOCK_API: "true" },
+    { NODE_ENV: "production", CONTEXT: "production", NEXT_PUBLIC_USE_MOCK_API: "true" },
     () => {
       check(
-        "explicit production marker wins over a stale preview marker",
+        "explicit production marker wins over any preview flag",
         isProductionRuntime() === true,
-        { NODE_ENV: process.env.NODE_ENV, VERCEL_ENV: process.env.VERCEL_ENV, CONTEXT: process.env.CONTEXT }
+        { NODE_ENV: process.env.NODE_ENV, CONTEXT: process.env.CONTEXT }
       );
       check("production runtime is never a local development runtime", isLocalDevelopmentRuntime() === false);
     }
   );
 
   withEnv(
-    { NODE_ENV: "production", VERCEL_ENV: "production", CONTEXT: undefined, NEXT_PUBLIC_USE_MOCK_API: undefined },
+    { NODE_ENV: "production", CONTEXT: undefined, NEXT_PUBLIC_USE_MOCK_API: undefined },
     () => check("production runtime without any preview marker is production", isProductionRuntime() === true)
   );
 
   withEnv(
-    { NODE_ENV: "production", CONTEXT: "production", VERCEL_ENV: "preview" },
-    () => check("CONTEXT=production wins even if VERCEL_ENV says preview", isProductionRuntime() === true)
+    { NODE_ENV: "production", CONTEXT: "branch-deploy" },
+    () => check("a recognized preview context is not a production runtime", isProductionRuntime() === false)
   );
 
   // ── production-mode previews fail closed regardless of public flags ─────
   withEnv(
-    { NODE_ENV: "production", CONTEXT: "deploy-preview", VERCEL_ENV: undefined, NEXT_PUBLIC_USE_MOCK_API: "true" },
+    { NODE_ENV: "production", CONTEXT: "deploy-preview", NEXT_PUBLIC_USE_MOCK_API: "true" },
     () => {
       check("production preview is not a production runtime", isProductionRuntime() === false);
       check("production preview is never a local development runtime", isLocalDevelopmentRuntime() === false);
@@ -119,18 +119,23 @@ async function main() {
 
   // ── local development stays usable ───────────────────────────────────────
   withEnv(
-    { NODE_ENV: "development", NETLIFY: undefined, VERCEL: undefined, CONTEXT: undefined, VERCEL_ENV: undefined, NEXT_PUBLIC_USE_MOCK_API: undefined },
+    { NODE_ENV: "development", CONTEXT: undefined, KARIXO_MANAGED_RUNTIME: undefined, NEXT_PUBLIC_USE_MOCK_API: undefined },
     () => check("local development is a local development runtime", isLocalDevelopmentRuntime() === true)
   );
 
   withEnv(
-    { NODE_ENV: "development", NETLIFY: "true", VERCEL: undefined, CONTEXT: undefined, VERCEL_ENV: undefined },
+    { NODE_ENV: "development", CONTEXT: "production" },
     () => check("a hosting marker makes even development non-local", isLocalDevelopmentRuntime() === false)
+  );
+
+  withEnv(
+    { NODE_ENV: "development", KARIXO_MANAGED_RUNTIME: "true", CONTEXT: undefined },
+    () => check("the managed production image marker makes development non-local", isLocalDevelopmentRuntime() === false)
   );
 
   // ── the seed route is only reachable from local development ──────────────
   withEnv(
-    { NODE_ENV: "production", CONTEXT: "production", VERCEL_ENV: "production", NETLIFY: undefined, VERCEL: undefined },
+    { NODE_ENV: "production", CONTEXT: "production", KARIXO_MANAGED_RUNTIME: "true" },
     async () => {
       const res = await seedRoute();
       check("seed route refuses a production runtime", res.status === 404, res.status);
@@ -155,7 +160,7 @@ async function main() {
       {
         NODE_ENV: "production",
         CONTEXT: "production",
-        VERCEL_ENV: "production",
+        KARIXO_MANAGED_RUNTIME: "true",
         NEXT_PUBLIC_USE_MOCK_API: "true",
         ALLOW_TEST_AUTH: undefined,
         E2E_ALLOW_TEST_AUTH: undefined,
@@ -193,7 +198,7 @@ async function main() {
   check(
     "baseline runtime classification is coherent",
     (isProductionRuntime() && !isLocalDevelopmentRuntime()) ||
-      (!isProductionRuntime() && (isLocalDevelopmentRuntime() || Boolean(process.env.NETLIFY || process.env.VERCEL || process.env.CONTEXT || process.env.VERCEL_ENV) === false)),
+      (!isProductionRuntime() && (isLocalDevelopmentRuntime() || Boolean(process.env.CONTEXT || process.env.KARIXO_MANAGED_RUNTIME === "true") === false)),
     { runtime: isProductionRuntime(), local: isLocalDevelopmentRuntime() }
   );
 

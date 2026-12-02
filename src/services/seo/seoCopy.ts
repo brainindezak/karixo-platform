@@ -1,13 +1,13 @@
 // ─── KARIXO SEO COPY GENERATOR (Persian) ────────────────────────────────────
 // Produces UNIQUE, truthful Persian metadata + on-page copy for service and
-// service×location pages, derived entirely from real taxonomy + real supply
+// service×location pages, derived entirely from the live DB catalog + real supply
 // data. No fabricated stats, no keyword-stuffing, no filler. Every sentence is
 // grounded in an actual entity (service name, category, province) or an actual
 // KARIXO mechanism (escrow, verification, qualification) that exists in the DB.
 
 import { getServiceGuide } from "./serviceGuides";
-import type { FlatSpecialty } from "@/db/taxonomy";
-import { getServiceRiskProfile, riskLabelFa } from "@/db/service-risk";
+import type { CatalogFlatSpecialty } from "@/db/catalog";
+import { riskLabelFa, type ServiceRiskProfile } from "@/db/service-risk";
 
 /** Persian digits for user-facing counts (Latin stays in URLs/slugs). */
 export function faNum(n: number): string {
@@ -15,7 +15,7 @@ export function faNum(n: number): string {
 }
 
 /** A short, natural list of the service's colloquial search terms. */
-export function serviceAliases(s: FlatSpecialty): string[] {
+export function serviceAliases(s: CatalogFlatSpecialty): string[] {
   const set = new Set<string>();
   for (const k of s.keywords ?? []) set.add(k);
   for (const k of s.synonyms ?? []) set.add(k);
@@ -23,55 +23,55 @@ export function serviceAliases(s: FlatSpecialty): string[] {
 }
 
 // ── TITLES ───────────────────────────────────────────────────────────────────
-export function serviceTitle(s: FlatSpecialty): string {
+export function serviceTitle(s: CatalogFlatSpecialty): string {
   return `${s.name} | ثبت درخواست و دریافت پیشنهاد | کاریکسو`;
 }
-export function serviceLocationTitle(s: FlatSpecialty, provinceName: string): string {
+export function serviceLocationTitle(s: CatalogFlatSpecialty, provinceName: string): string {
   return `${s.name} در ${provinceName} | پوشش استان و متخصصان | کاریکسو`;
 }
-export function serviceCityTitle(s: FlatSpecialty, cityName: string): string {
+export function serviceCityTitle(s: CatalogFlatSpecialty, cityName: string): string {
   // Natural Persian location phrasing: «سرویس X در شهر Y», not «سرویس X شهر Y».
   return `${s.name} در ${cityName} | عرضهٔ شهری و ثبت درخواست | کاریکسو`;
 }
 
 // ── META DESCRIPTIONS (≤ ~160 chars, unique, truthful) ───────────────────────
-export function serviceDescription(s: FlatSpecialty, supplyCount: number): string {
+export function serviceDescription(s: CatalogFlatSpecialty, supplyCount: number): string {
   if (supplyCount < 1) return `با ${s.name} در کاریکسو آشنا شوید. وضعیت عرضه و جزئیات ثبت درخواست و مقایسهٔ پیشنهادها را بررسی کنید.`;
   const editorial = getServiceGuide(s.slug);
   return editorial
     ? `راهنمای قیمت ${s.name}، جزئیات لازم برای ثبت درخواست و معیارهای مقایسهٔ پیشنهادها؛ همراه با وضعیت عرضهٔ این خدمت در کاریکسو.`
     : `برای ${s.name} در کاریکسو درخواست ثبت کنید و سوابق متخصصان، زمان اجرا و پیشنهادهای قیمت را کنار هم بررسی کنید.`;
 }
-export function serviceLocationDescription(s: FlatSpecialty, provinceName: string, count: number): string {
+export function serviceLocationDescription(s: CatalogFlatSpecialty, provinceName: string, count: number): string {
   return count > 0
     ? `${s.name} در ${provinceName}؛ فهرست ${faNum(count)} متخصص دارای پروفایل عمومی، شهرهای دارای عرضه و مسیر دریافت پیشنهاد را در کاریکسو بررسی کنید.`
     : `وضعیت عرضهٔ ${s.name} در ${provinceName} را ببینید و گزینه‌های سایر مناطق را در کاریکسو بررسی کنید.`;
 }
-export function serviceCityDescription(s: FlatSpecialty, cityName: string, count: number): string {
+export function serviceCityDescription(s: CatalogFlatSpecialty, cityName: string, count: number): string {
   return count > 0
     ? `برای ${s.name} در ${cityName}، پروفایل ${faNum(count)} متخصص محلی را مرور کنید و جزئیات کار را برای دریافت پیشنهاد در کاریکسو بنویسید.`
     : `عرضهٔ ${s.name} در ${cityName} و گزینه‌های مناطق دیگر را در کاریکسو بررسی کنید.`;
 }
 
 // ── ON-PAGE H1 / intro ───────────────────────────────────────────────────────
-export function serviceH1(s: FlatSpecialty): string {
+export function serviceH1(s: CatalogFlatSpecialty): string {
   return s.name;
 }
-export function serviceLocationH1(s: FlatSpecialty, provinceName: string): string {
+export function serviceLocationH1(s: CatalogFlatSpecialty, provinceName: string): string {
   return `${s.name} در ${provinceName}`;
 }
-export function serviceCityH1(s: FlatSpecialty, cityName: string): string {
+export function serviceCityH1(s: CatalogFlatSpecialty, cityName: string): string {
   return `${s.name} در ${cityName}`;
 }
 
 /** Lead paragraph — grounded in category + aliases, no filler. */
-export function serviceIntro(s: FlatSpecialty): string {
+export function serviceIntro(s: CatalogFlatSpecialty): string {
   return `${s.name} در دستهٔ «${s.categoryName}» قرار دارد. جزئیات کار را مشخص کنید، پروفایل‌ها را بررسی کنید و پیشنهادها را از نظر قیمت، زمان و دامنهٔ کار مقایسه کنید.`;
 }
-export function serviceLocationIntro(s: FlatSpecialty, provinceName: string, count: number): string {
+export function serviceLocationIntro(s: CatalogFlatSpecialty, provinceName: string, count: number): string {
   return `${serviceLocationDescription(s, provinceName, count)} تعداد پروفایل‌ها به‌معنای تضمین پذیرش سفارش نیست.`;
 }
-export function serviceCityIntro(s: FlatSpecialty, cityName: string, count: number): string {
+export function serviceCityIntro(s: CatalogFlatSpecialty, cityName: string, count: number): string {
   return `${serviceCityDescription(s, cityName, count)} هزینهٔ نهایی به جزئیات درخواست و پیشنهاد متخصص بستگی دارد.`;
 }
 
@@ -96,8 +96,10 @@ export const HOW_IT_WORKS: { title: string; body: string }[] = [
 ];
 
 // ── Trust signals — real KARIXO mechanisms (with per-service risk context) ────
-export function serviceTrustSignals(s: FlatSpecialty): string[] {
-  const risk = getServiceRiskProfile(s.slug);
+// `risk` is resolved by the caller from the DB (service_risk_overrides →
+// seeded classifier → fail closed). Pass null for "unknown" — the sensitivity
+// line is simply omitted rather than guessed from the static taxonomy.
+export function serviceTrustSignals(s: CatalogFlatSpecialty, risk: ServiceRiskProfile | null): string[] {
   const signals = [
     "احراز هویت متخصصان پیش از فعالیت",
     "شفافیت مبلغ، کارمزد و وضعیت پرداخت در مسیر سفارش",
@@ -122,7 +124,7 @@ export interface FaqItem {
 }
 
 export function serviceFaq(
-  s: FlatSpecialty,
+  s: CatalogFlatSpecialty,
   supplyCount: number,
   locationCount: number
 ): FaqItem[] {
@@ -155,7 +157,7 @@ export function serviceFaq(
 }
 
 export function serviceCityFaq(
-  s: FlatSpecialty,
+  s: CatalogFlatSpecialty,
   cityName: string,
   count: number
 ): FaqItem[] {
@@ -178,7 +180,7 @@ export function serviceCityFaq(
 }
 
 export function serviceLocationFaq(
-  s: FlatSpecialty,
+  s: CatalogFlatSpecialty,
   provinceName: string,
   count: number
 ): FaqItem[] {

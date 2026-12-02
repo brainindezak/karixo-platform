@@ -128,7 +128,7 @@ JS
   exit
 fi
 if [[ "$mode" == disposable ]]; then
-  dbs=(karixo_disposable karixo_gerdoo_worker_suite karixo_payable_writes_suite karixo_terminal_shadow_suite karixo_payout_shadow_suite karixo_capture_shadow_suite karixo_chat_payment_suite karixo_dispute_finance_suite karixo_payable_baseline_suite karixo_booking_preview_suite karixo_report_access_suite)
+  dbs=(karixo_disposable karixo_worker_suite karixo_payable_writes_suite karixo_terminal_shadow_suite karixo_payout_shadow_suite karixo_capture_shadow_suite karixo_chat_payment_suite karixo_dispute_finance_suite karixo_payable_baseline_suite karixo_booking_preview_suite karixo_report_access_suite)
   clean PGHOST="$work/sock" node --input-type=module - "${dbs[@]}" <<'JS'
 import pg from 'pg';
 import { strict as assert } from 'node:assert';
@@ -213,7 +213,7 @@ if [[ "$mode" == active || "$mode" == candidate ]]; then
     # Candidate mode has its own pending-migration and strict release-gate
     # rehearsal; this includes the fixture-only RBAC preservation checks.
     clean KARIXO_RBAC_TEST_SOCKET="$work/sock" node --import tsx scripts/tests/check-local-rbac.mjs
-    clean KARIXO_RBAC_TEST_SOCKET="$work/sock" node scripts/tests/check-local-gerdoo-grants.mjs
+    clean KARIXO_RBAC_TEST_SOCKET="$work/sock" node scripts/tests/check-local-managed-grants.mjs
   else
     # The active application suite asserts canonical RBAC data. Reconcile only
     # the isolated fixture (insertion-only and transaction-verified), never a

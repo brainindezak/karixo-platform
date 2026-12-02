@@ -26,7 +26,7 @@ type Params = { slug: string };
 type Props = { params: Promise<Params> };
 
 async function load({ slug }: Params) {
-  const specialty = resolveServiceSlug(slug);
+  const specialty = await resolveServiceSlug(slug);
   if (!specialty) notFound();
   // Validate the exact geography before redirecting so invalid combinations
   // are 404 rather than redirect chains. Do not carry untrusted query strings.

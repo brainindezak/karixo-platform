@@ -13,9 +13,27 @@ import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import SpecialistsPageClient from "@/components/specialists/SpecialistsPageClient";
-import { CATEGORIES } from "@/db/taxonomy";
+import { db } from "@/db";
+import { fetchCatalogTree } from "@/db/catalog";
 
-export default function SpecialistsPage() {
+// ISR — the category quick-nav renders the live DB catalog; regenerate at
+// most every 5 min. Without a reachable DB (build-time prerender) the nav
+// section renders empty rather than failing the build.
+export const revalidate = 300;
+
+export default async function SpecialistsPage() {
+  let categories: { slug: string; name: string; icon: string | null; subcategoryCount: number }[] = [];
+  try {
+    const tree = await fetchCatalogTree(db, { activeOnly: true });
+    categories = tree.categories.map((c) => ({
+      slug: c.slug,
+      name: c.name,
+      icon: c.icon,
+      subcategoryCount: c.subcategories.length,
+    }));
+  } catch {
+    // Build-time without a reachable DB — ISR will fill this in at runtime.
+  }
   return (
     <div className="min-h-screen flex flex-col bg-bg">
       <Navbar />
@@ -76,7 +94,7 @@ export default function SpecialistsPage() {
 
           <nav aria-label="دسته‌بندی خدمات">
             <ul className="flex flex-wrap gap-2.5">
-              {CATEGORIES.map((c) => (
+              {categories.map((c) => (
                 <li key={c.slug}>
                   <Link
                     href={`/services/${c.slug}`}
@@ -85,7 +103,7 @@ export default function SpecialistsPage() {
                     {c.icon && <span aria-hidden="true">{c.icon}</span>}
                     <span>{c.name}</span>
                     <span className="text-[10px] text-text-faint">
-                      {c.subcategories.length.toLocaleString("fa-IR")}
+                      {c.subcategoryCount.toLocaleString("fa-IR")}
                     </span>
                   </Link>
                 </li>

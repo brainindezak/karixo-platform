@@ -1,12 +1,13 @@
 // ─── KARIXO AI-READY SERVICE ──────────────────────────────────────────────
 // Provider-independent interface for future AI features with complete 25-category coverage.
 //
-// The intent-keyword rules below are heuristic INTENT signals, not display
-// lists — every categoryId must exist in the taxonomy single source of truth
-// (src/db/taxonomy.ts). The development guard at the bottom fails fast if a
-// rule drifts from the taxonomy, so the two can never silently diverge.
-
-import { CATEGORY_BY_SLUG } from "@/db/taxonomy";
+// The intent-keyword rules below are heuristic INTENT signals keyed to the
+// canonical category contract slugs — NOT catalog content. The DB owns which
+// categories/services actually exist and are selectable; predictions here are
+// advisory suggestions for the agent UX, never an authorization or booking
+// decision. A slug listed here that no longer exists in the catalog simply
+// yields no supply-side match downstream — there is nothing to "drift" into
+// correctness by construction.
 
 export interface CategoryPrediction {
   categoryId: string;
@@ -27,7 +28,7 @@ interface IntentRule {
   serviceName: string;
 }
 
-/** Intent-keyword rules — every categoryId must exist in the taxonomy. */
+/** Intent-keyword rules — keyed to canonical category contract slugs; see header. */
 const INTENT_RULES: IntentRule[] = [
   { keywords: ["کولر", "پکیج", "لوله", "آبگرمکن", "شوفاژ", "تاسیسات"], categoryId: "facilities", serviceName: "تاسیسات" },
   { keywords: ["بنایی", "نقاشی", "کناف", "گچ", "کاشی", "بازسازی"], categoryId: "building-repair", serviceName: "ساختمان" },
@@ -92,16 +93,3 @@ class AiService {
 }
 
 export const aiService = new AiService();
-
-// Fail fast in development if an intent rule references a category slug that
-// is not part of the taxonomy single source of truth.
-if (process.env.NODE_ENV !== "production") {
-  const knownCategorySlugs = new Set(CATEGORY_BY_SLUG.keys());
-  INTENT_RULES.forEach((rule) => {
-    if (!knownCategorySlugs.has(rule.categoryId)) {
-      console.warn(
-        `[karixo] aiService intent rule references unknown category slug "${rule.categoryId}"`
-      );
-    }
-  });
-}

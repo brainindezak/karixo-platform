@@ -16,7 +16,7 @@ export async function runBillingFixtures(t:TestContext,pool:Pool,key:Buffer,clai
   const encryption=Buffer.alloc(32,2),billing=new IdentityBilling(pool,key,encryption);
   // Fixture-only privilege test. Real enrollment still needs an owner-provisioned marker.
   await pool.query("CREATE SCHEMA IF NOT EXISTS karixo_ops; CREATE TABLE IF NOT EXISTS karixo_ops.managed_target (fixture bool); CREATE ROLE karixo_identity_job NOLOGIN");
-  await pool.query(readFileSync("deploy/gerdoo/identity-billing-grants.sql","utf8"));
+  await pool.query(readFileSync("deploy/runflare/identity-billing-grants.sql","utf8"));
   const restricted=new Pool({host:pool.options.host,user:pool.options.user,database:pool.options.database,options:"-c role=karixo_identity_job",max:2});
   const privateJob=new IdentityBilling(restricted,key,encryption);
   try {

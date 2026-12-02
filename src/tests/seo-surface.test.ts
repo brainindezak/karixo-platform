@@ -83,7 +83,10 @@ function exists(rel: string): boolean {
   }
   check("sitemap never emits unsupported geography or user profiles", !entries.some((e) => /\/specialists\/|home-cleaning\/fars/.test(e.url)));
   check("empty supply yields no market-specific URLs but retains guides", buildSitemapEntries([]).every((e) => !/\/(service|specialists)\//.test(e.url)));
-  check("sitemap reads live updated supply with hourly caching", src.includes("revalidate: 3600") && src.includes("readSupply().catch(() => [])"));
+  check("DB-supplied category slugs appear as canonical /services/<slug> URLs", buildSitemapEntries(matrix, ["facilities", "auto"]).filter((e) => /\/services\/(facilities|auto)$/.test(e.url)).length === 2);
+  check("category URLs are omitted only when slugs are omitted (unit fixtures)", buildSitemapEntries(matrix).every((e) => !/\/services\//.test(e.url)));
+  check("sitemap reads live updated supply with hourly caching", src.includes("revalidate: 3600") && src.includes("readSupply().catch(") && src.includes("[sitemap] service matrix read failed"));
+  check("sitemap never caches an empty supply (stale-empty poisons public discovery)", !/unstable_cache\(getIndexableServiceMatrix/.test(src) && src.includes("Empty service matrix") && src.includes("Empty catalog category tree"));
   const large = Array.from({ length: sitemapShardSize + 1 }, (_, i) => ({ url: `${siteOrigin}/large/${i}` }));
   check("small discovery returns urlset; large discovery lists separate root shards", discoveryXml(entries).includes("<urlset") && discoveryXml(large).includes(`${siteOrigin}/sitemap-2.xml`));
   check("sitemap shards do not truncate entries or accept out-of-range and ambiguous inputs", sitemapShard(large, "1.xml")?.length === sitemapShardSize && sitemapShard(large, "2.xml")?.length === 1 && !sitemapShard(large, "3.xml") && !sitemapShard(large, "01.xml"));

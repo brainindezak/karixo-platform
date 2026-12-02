@@ -31,13 +31,13 @@ const args = process.argv.slice(2);
 //                    DATABASE_URL. No enroll marker or managed-target state;
 //                    migration ledger rows are written only after every
 //                    statement in that migration succeeded.
-//   --gerdoo-check   MANAGED plan  ) four-role Gerdoo contract: enrolled
-//   --gerdoo-apply   MANAGED apply ) target marker + checksum state + lock.
+//   --managed-check  MANAGED plan  ) four-role contract: enrolled
+//   --managed-apply  MANAGED apply ) target marker + checksum state + lock.
 const remote = args.length === 1 && args[0] === "--remote";
-const planOnly = args.length === 1 && args[0] === "--gerdoo-check";
-const managed = planOnly || (args.length === 1 && args[0] === "--gerdoo-apply");
+const planOnly = args.length === 1 && args[0] === "--managed-check";
+const managed = planOnly || (args.length === 1 && args[0] === "--managed-apply");
 if (args.length && !remote && !managed) {
-  console.error("[migrate] unrecognized arguments (expected none, --remote, --gerdoo-check or --gerdoo-apply)");
+  console.error("[migrate] unrecognized arguments (expected none, --remote, --managed-check or --managed-apply)");
   process.exit(2);
 }
 
@@ -81,9 +81,8 @@ if (managed) {
   }
 }
 
-// Supabase pooler (port 6543, transaction mode) is fine for DDL statements;
-// each statement runs as its own transaction. A remote host is only ever
-// reached in --remote/--gerdoo-* mode, and only with CA-verified TLS.
+// Each statement runs as its own transaction. A remote host is only ever
+// reached in --remote / --managed-* mode, and only with CA-verified TLS.
 let client;
 let managedConnection;
 try {

@@ -5,6 +5,7 @@ import { verificationDocuments, specialistProfiles, users } from "@/db/schema";
 import { requireStaffAccess } from "../../../../../../_lib/authorization";
 import { logActivity } from "../../../../../../_lib/activity";
 import { applyIdentityReviewOutcome } from "@/core/trust/identityReview";
+import { parseExpiresAtInput } from "@/core/trust/documentValidity";
 
 // ─── VERIFICATION DOCUMENT REVIEW (admin) ───────────────────────────────────
 // POST /api/admin/specialists/[id]/documents/[docId]/review  { action, note }
@@ -42,6 +43,17 @@ export async function POST(
       );
     }
 
+    // Optional expiry the reviewer stamps on an approval (renewable licences,
+    // certificates). undefined = unchanged, null = clear, future date = set.
+    // History is never rewritten — expiry governs usability only.
+    const parsedExpiry = parseExpiresAtInput(body.expiresAt);
+    if (!parsedExpiry.ok) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: parsedExpiry.message },
+        { status: 400 }
+      );
+    }
+
     // The route segment is the document TYPE (national_card, selfie, …) —
     // resolved against the specialist's documents.
     const [doc] = await db
@@ -68,6 +80,7 @@ export async function POST(
         reviewedBy: staff.ctx.user.id,
         reviewNote: note,
         reviewedAt: new Date(),
+        ...(parsedExpiry.value !== undefined ? { expiresAt: parsedExpiry.value } : {}),
       })
       .where(
         and(
@@ -124,6 +137,7 @@ export async function POST(
         specialistId: id,
         docId,
         status: action === "approve" ? "approved" : "rejected",
+        expiresAt: parsedExpiry.value === undefined ? doc.expiresAt : parsedExpiry.value,
         verificationStatus: nextStatus,
         verificationLevel: outcome.verificationLevel,
         identityApproved: outcome.identityApproved,

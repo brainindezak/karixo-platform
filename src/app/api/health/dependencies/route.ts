@@ -9,7 +9,7 @@ const digest = (s: string) => createHash('sha256').update(s).digest();
 export async function GET(req: NextRequest) {
   const secret = process.env.KARIXO_HEALTH_TOKEN;
   const auth = req.headers.get('authorization');
-  if (process.env.KARIXO_GERDOO !== 'true' || !secret || secret.length < 32 || !auth || auth.length > 512 || !timingSafeEqual(digest(`Bearer ${secret}`), digest(auth))) {
+  if (process.env.KARIXO_MANAGED_RUNTIME !== 'true' || !secret || secret.length < 32 || !auth || auth.length > 512 || !timingSafeEqual(digest(`Bearer ${secret}`), digest(auth))) {
     return Response.json({ ok: false }, { status: 404, headers });
   }
   const release = process.env.KARIXO_RELEASE_SHA;

@@ -6,7 +6,7 @@
 // Every input is read from the database — never from a request body — so a
 // specialist cannot inflate the score that gates the booking ladder.
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   specialistProfiles,
@@ -77,7 +77,12 @@ export async function resolveProfileCompletion(
         and(
           eq(verificationDocuments.specialistId, specialistId),
           eq(verificationDocuments.status, "approved"),
-          inArray(verificationDocuments.documentType, CERTIFICATE_DOCUMENT_TYPES)
+          inArray(verificationDocuments.documentType, CERTIFICATE_DOCUMENT_TYPES),
+          // An expired certificate proves nothing now (fail closed).
+          or(
+            isNull(verificationDocuments.expiresAt),
+            gt(verificationDocuments.expiresAt, new Date())
+          )
         )
       )
       .then((r) => r[0]),

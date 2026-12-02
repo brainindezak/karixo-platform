@@ -1,6 +1,5 @@
-import { getServiceLocationSeoData } from "@/services/seo/serviceSeo";
+import { getServiceLocationSeoData, resolveServiceSlug } from "@/services/seo/serviceSeo";
 import { renderServiceShareImage } from "@/core/og/serviceShareImage";
-import { SPECIALTY_BY_SLUG } from "@/db/taxonomy";
 import { PROVINCE_BY_SLUG } from "@/db/geography";
 
 export const runtime = "nodejs";
@@ -27,7 +26,7 @@ export default async function ServiceLocationOpenGraphImage({
       provinceName = data.province.name;
       supplyCount = data.locationSupplyCount;
     } else {
-      const sp = SPECIALTY_BY_SLUG.get(slug);
+      const sp = await resolveServiceSlug(slug);
       if (sp) {
         serviceName = sp.name;
         categoryName = sp.categoryName;
@@ -38,7 +37,7 @@ export default async function ServiceLocationOpenGraphImage({
       }
     }
   } catch {
-    // ignore
+    // DB unavailable (e.g. build-time) — generic share image, no crash.
   }
 
   return renderServiceShareImage({

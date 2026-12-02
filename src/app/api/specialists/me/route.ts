@@ -3,11 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { withRlsUserTransaction } from "@/db/rls-identity";
-import { users, specialistProfiles, specialistPrivateProfiles, cities, specialistServices } from "@/db/schema";
-import { ALL_SPECIALTIES, serviceIdFromSlug } from "@/db/taxonomy";
+import { users, specialistProfiles, specialistPrivateProfiles, cities } from "@/db/schema";
 import { requireCallerUser } from "../../_lib/slice";
-import { ensureQualificationRows } from "@/core/trust/qualification-db";
-import { isIdentityApproved } from "@/core/trust/qualification";
 import {
   buildVerificationPolicy,
   computeTrustScore,
@@ -127,18 +124,12 @@ export async function PATCH(req: NextRequest) {
       }
       patch.bio = bio;
     }
-    if (patch.skills !== undefined) {
-      const skills = Array.isArray(patch.skills)
-        ? patch.skills.map((s) => String(s).trim()).filter(Boolean).slice(0, 30)
-        : [];
-      if (skills.some((s) => s.length > 100)) {
-        return NextResponse.json(
-          { error: "VALIDATION_ERROR", message: "نام مهارت بیش از حد مجاز است" },
-          { status: 400 }
-        );
-      }
-      patch.skills = skills;
-    }
+    // «skills» آزاد از این پس پذیرفته نمی‌شود — انتخاب تخصص فقط از مسیر
+    // ساخت‌یافتهٔ /api/specialists/me/specialties (دسته → زیردسته → تگ‌های
+    // تخصص) انجام می‌شود و آن مسیر، کش نمایشی profile.skills را خودش
+    // بازاستنتاج می‌کند. فیلد ارسالی نادیده گرفته می‌شود (نه خطا) تا کلاینت‌های
+    // قدیمی نشکنند؛ هیچ مقدار آزاد متنی از این مسیر دیگر ذخیره نمی‌شود.
+    delete patch.skills;
     if (patch.experienceYears !== undefined) {
       const years = Number(patch.experienceYears);
       if (!Number.isFinite(years) || years < 0 || years > 60) {
@@ -274,38 +265,6 @@ export async function PATCH(req: NextRequest) {
     // but nothing in application code ever wrote it — it only ever held the
     // seeded value, while both booking gates passed a hard-coded 70.
     await refreshProfileCompletionScore(db, ctx.profile.id, { kind: "user", subject: auth.callerUser.user.id });
-
-    // ── Taxonomy sync (single source of truth) ────────────────────────────
-    // Skills that match a taxonomy service name/slug are mirrored into
-    // specialist_services (canonical svc_ ids) so the marketplace category /
-    // subcategory / specialty filters match the specialist. Add-only: rows a
-    // specialist created via booking-configs (with prices) are never removed.
-    if (patch.skills !== undefined || patch.provinceId !== undefined || patch.cityId !== undefined) {
-      const skillNames = patch.skills ?? ctx.profile.skills ?? [];
-      const slugBySkill = new Map<string, string>();
-      for (const sp of ALL_SPECIALTIES) {
-        slugBySkill.set(sp.name, sp.slug);
-        slugBySkill.set(sp.slug, sp.slug);
-      }
-      const matched = skillNames
-        .map((name: string) => slugBySkill.get(name.trim()))
-        .filter((slug): slug is string => Boolean(slug));
-      if (matched.length > 0) {
-        const rows = [...new Set(matched)].map((slug) => ({
-          specialistId: ctx.profile.id,
-          serviceId: serviceIdFromSlug(slug),
-        }));
-        await db.insert(specialistServices).values(rows).onConflictDoNothing();
-        // Every claimed service gets a deterministic qualification row via the
-        // shared engine (LOW + identity-approved → auto-approved; otherwise
-        // pending / review_required). Never client-supplied status.
-        await ensureQualificationRows(db, {
-          specialistId: ctx.profile.id,
-          identityApproved: isIdentityApproved(ctx.profile.verificationStatus),
-          serviceIds: rows.map((r) => r.serviceId),
-        });
-      }
-    }
 
     await logActivity({
       userId: auth.callerUser.user.id,

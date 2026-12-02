@@ -32,8 +32,9 @@ import {
 } from "@/db/schema";
 import { walletService } from "@/services/wallet/wallet-service";
 import { deriveIdentityLevel, isIdentityApproved } from "@/core/trust/qualification";
-import { getServiceRiskProfile } from "@/db/service-risk";
-import { getServiceRequirements } from "@/db/service-requirements";
+import { resolveRiskProfiles } from "@/db/catalog";
+import { getServiceRequirementsWithRisk } from "@/db/service-requirements";
+import { latestEffectiveByType } from "@/core/trust/documentValidity";
 import {
   resolveVerificationPolicy,
   type VerificationPolicy,
@@ -218,6 +219,7 @@ export interface SpecialistProfileOutput {
     fileUrl: string;
     status: string;
     reviewNote: string | null;
+    expiresAt: string | null;
     createdAt: string;
   }>;
   bankCards: Array<{
@@ -277,11 +279,12 @@ export async function fetchSpecialistProfile(
         fileUrl: verificationDocuments.fileUrl,
         status: verificationDocuments.status,
         reviewNote: verificationDocuments.reviewNote,
+        expiresAt: verificationDocuments.expiresAt,
         createdAt: verificationDocuments.createdAt,
       })
       .from(verificationDocuments)
       .where(eq(verificationDocuments.specialistId, profile.id))
-      .orderBy(desc(verificationDocuments.createdAt)),
+      .orderBy(desc(verificationDocuments.submittedAt), desc(verificationDocuments.createdAt)),
     db
       .select({
         id: specialistBankCards.id,
@@ -337,12 +340,9 @@ export async function fetchSpecialistProfile(
       )
     );
 
-  const docsByType = new Map<string, string>();
-  for (const d of docRows) {
-    if (!docsByType.has(d.documentType) || d.status === "approved") {
-      docsByType.set(d.documentType, d.status);
-    }
-  }
+  // Latest EFFECTIVE status per type — an approved-but-expired document no
+  // longer counts as a usable certificate for the completion formula.
+  const docsByType = new Map<string, string>(Object.entries(latestEffectiveByType(docRows)));
   const docApproved = (type: string) => docsByType.get(type) === "approved";
   const portfolioCount = portfolioRows.length;
 
@@ -415,6 +415,7 @@ export async function fetchSpecialistProfile(
       fileUrl: d.fileUrl,
       status: d.status,
       reviewNote: d.reviewNote,
+      expiresAt: d.expiresAt ? d.expiresAt.toISOString() : null,
       createdAt: d.createdAt.toISOString(),
     })),
     bankCards: cardRows.map((c) => ({
@@ -464,6 +465,7 @@ export async function buildVerificationPolicy(
         status: verificationDocuments.status,
         submittedAt: verificationDocuments.submittedAt,
         createdAt: verificationDocuments.createdAt,
+        expiresAt: verificationDocuments.expiresAt,
       })
       .from(verificationDocuments)
       .where(eq(verificationDocuments.specialistId, profile.id))
@@ -478,13 +480,15 @@ export async function buildVerificationPolicy(
       .where(eq(specialistPortfolio.specialistId, profile.id)),
   ]);
 
-  // Latest document status per type — the same rule the capability context uses.
-  const documentsByType: Record<string, string> = {};
-  for (const doc of docRows) {
-    if (!(doc.documentType in documentsByType)) {
-      documentsByType[doc.documentType] = doc.status;
-    }
-  }
+  // Latest EFFECTIVE status per type — the same rule the capability context
+  // uses. An approved-but-expired document no longer satisfies any gate.
+  const documentsByType = latestEffectiveByType(
+    docRows.map((doc) => ({
+      documentType: doc.documentType,
+      status: doc.status,
+      expiresAt: doc.expiresAt,
+    }))
+  );
 
   // Evidence recorded through qualification reviews is authoritative (the admin
   // review writes it into `evidence_summary`); profile counters are the
@@ -499,6 +503,18 @@ export async function buildVerificationPolicy(
     referencesCount = Math.max(referencesCount, Number(evidence.referencesCount ?? 0));
     completedOrders = Math.max(completedOrders, Number(evidence.completedOrders ?? 0));
   }
+
+  // Risk + requirement resolution uses the SAME DB-aware rule everywhere:
+  // an admin override (service_risk_overrides) wins over the seeded taxonomy
+  // classifier; services with no rule fail CLOSED (needsSupport).
+  const riskMap = await resolveRiskProfiles(
+    db,
+    claims.map((claim) => ({
+      id: claim.serviceId,
+      slug: claim.serviceSlug,
+      name: claim.serviceName,
+    }))
+  );
 
   const snapshot: VerificationPolicySnapshot = {
     identityApproved: isIdentityApproved(profile.verificationStatus),
@@ -515,7 +531,13 @@ export async function buildVerificationPolicy(
 
   return resolveVerificationPolicy(
     claims.map((claim) => {
-      const riskProfile = getServiceRiskProfile(claim.serviceSlug);
+      const resolved = riskMap.get(claim.serviceId);
+      const riskProfile = resolved?.profile ?? null;
+      // Requirements follow the DB-resolved profile (override or seeded rule)
+      // — identical output for a seeded service, correct for an admin-created one.
+      const requirements = riskProfile
+        ? getServiceRequirementsWithRisk(claim.serviceId, riskProfile)
+        : [];
       return {
         serviceId: claim.serviceId,
         serviceSlug: claim.serviceSlug,
@@ -523,7 +545,7 @@ export async function buildVerificationPolicy(
         categoryName: claim.categoryName,
         risk: riskProfile?.risk ?? null,
         requiresLicense: riskProfile?.requiresLicense ?? false,
-        requirements: riskProfile ? (getServiceRequirements(claim.serviceSlug) ?? []) : [],
+        requirements,
       };
     }),
     snapshot

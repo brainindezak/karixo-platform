@@ -13,7 +13,8 @@ const inventory = JSON.parse(result.stdout);
 // inventory/authorization review, rather than silently widening direct access.
 test("users Drizzle access-site snapshot stays reviewed", () => {
   assert.deepEqual(inventory.counts.drizzleProduct, {
-    from: 51, innerJoin: 25, leftJoin: 23, rightJoin: 0, fullJoin: 0,
+    // innerJoin 26 = 25 reviewed baseline + admin/catalog/unmapped (staff-gated, minimal name projection)
+    from: 51, innerJoin: 26, leftJoin: 23, rightJoin: 0, fullJoin: 0,
     insert: 4, update: 17, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,

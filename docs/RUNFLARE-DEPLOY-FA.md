@@ -2,7 +2,7 @@
 
 این سند تنها مرجعِ استقرار روی Runflare است: از ساخت سرویس تا تأیید نهایی. همهٔ دستورها با همان تصویر/کدی اجرا می‌شوند که در مخزن است؛ هیچ مرحله‌ای «حدس» یا دستکاری دستی دیتابیس ندارد.
 
-> **تفاوت با Gerdoo:** مسیر `deploy/gerdoo/` قرارداد چهارنقشی (نقش مهاجرت جدا، enroll marker، clamd، Storage و…) را اجرا می‌کند و روی Runflare لازم نیست. مسیر Runflare ساده‌تر است ولی **هیچ‌کدام از کنترل‌های امنیتی را دور نمی‌زند**: TLS با تأیید CA الزامی است، preflight قبل از بالا آمدن وب اجرا می‌شود و مهاجرت فقط از «دستور استقرار» انجام می‌شود، نه از شروع کانتینر.
+> **مرز امنیتی:** مسیر Runflare عمداً ساده‌تر از یک قرارداد چهارنقشی بسته است ولی **هیچ‌کدام از کنترل‌های امنیتی را دور نمی‌زند**: TLS با تأیید CA الزامی است، preflight قبل از بالا آمدن وب اجرا می‌شود، مهاجرت فقط از «دستور استقرار» انجام می‌شود (هرگز از شروع کانتینر) و Worker با نقش PG کم‌اختیار و قفل advisory صف را claim می‌کند.
 
 ---
 
@@ -68,7 +68,7 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 | مشاهده‌پذیری | `SENTRY_DSN`، `SENTRY_ENVIRONMENT` (token آپلود فقط Build) |
 | Rate limit | `RATE_LIMIT_BACKEND`، `UPSTASH_REDIS_REST_URL`، `UPSTASH_REDIS_REST_TOKEN` (پیش‌فرض: پایدار روی DB) |
 
-فهرست کامل و دسته‌بندی‌شدهٔ همهٔ متغیرها: [`docs/gerdoo-deployment-fa.md`](gerdoo-deployment-fa.md) بخش ۵. `MIGRATION_DATABASE_URL` فقط برای deploy command است؛ entrypoint وب آن را پیش از preflight از محیط process پاک می‌کند و فقط `DATABASE_URL` runtime به Next می‌رسد. سه متغیر کنترلی اختیاری برای عیب‌یابی preflight:
+فهرست کامل و دسته‌بندی‌شدهٔ همهٔ متغیرها در [`.env.example`](../.env.example) است. `MIGRATION_DATABASE_URL` فقط برای deploy command است؛ entrypoint وب آن را پیش از preflight از محیط process پاک می‌کند و فقط `DATABASE_URL` runtime به Next می‌رسد. سه متغیر کنترلی اختیاری برای عیب‌یابی preflight:
 
 | متغیر | پیش‌فرض | کاربرد |
 |---|---|---|
@@ -174,7 +174,7 @@ fixture محلیِ disposable پس از migration را می‌توان با `scr
 
 ### سرویس worker (اختیاری، فقط اگر jobهای زمان‌بندی‌شده لازم‌اند)
 
-همان تصویر، target = `worker`، بدون پورت عمومی، بدون ingress. اگر Runflare سرویس بدون پورت قبول نمی‌کند، این سرویس را نسازید و jobها را با یک scheduler خصوصی (cron + همان SHA و همان env) اجرا کنید. جزئیات jobها: [`docs/gerdoo-deployment-fa.md`](gerdoo-deployment-fa.md) بخش ۳.
+همان تصویر، target = `worker`، بدون پورت عمومی، بدون ingress. اگر Runflare سرویس بدون پورت قبول نمی‌کند، این سرویس را نسازید و jobها را با یک scheduler خصوصی (cron + همان SHA و همان env) اجرا کنید. جزئیات jobها: [سند تحویل release](release-handoff-fa.md) و کد `scripts/run-worker.mjs`.
 
 > **هشدار:** سرویس worker را روی ingress عمومی نگذارید. تصویر worker عمداً بدون exposure و با `startup_failed` در نبود pgboss/env طراحی شده است.
 
@@ -199,11 +199,13 @@ curl -fsS https://<دامنه>/api/categories | head -c 200
 for p in / /services /specialists; do curl -s -o /dev/null -w "%{http_code} $p\n" "https://<دامنه>$p"; done
 ```
 
+مقدار `release` توسط `web-start.sh` از فایل `/app/image-release-sha` (ساختِ release-meta، با SHA کامل commit) خوانده و export می‌شود؛ اگر نباشد preflight در Production رد می‌شود. رویداد `rls_context_not_enabled` (اطلاع‌رسانی، نه خطا) یعنی rollout هویت RLS هنوز خاموش است و فقط preflight مهاجرت بررسی شد:
+
 در لاگ سرویس باید این ترتیب را ببینید:
 
 ```json
 {"component":"web","event":"starting","port":"3000","node":"v22..."}
-{"component":"startup","event":"config_ok","origin":"https://<دامنه>","release":null}
+{"component":"startup","event":"config_ok","origin":"https://<دامنه>","release":"<40hex>"}
 {"component":"startup","event":"database_ready","attempts":1}
 {"component":"startup","event":"reference_data","categories":125,"services":901,"provinces":31,"roles":5,"incomplete":[]}
 ▲ Next.js 16.x  ✓ Ready
@@ -223,6 +225,9 @@ for p in / /services /specialists; do curl -s -o /dev/null -w "%{http_code} $p\n
 | `site_url_must_be_bare_origin` | path/query/credential دارد | فقط `https://host[:port]` |
 | `site_url_must_be_hostname` | به‌جای دامنه، IP است | نام دامنه بدهید |
 | `database_url_missing` | `DATABASE_URL` ست نشده | Connection سرویس دیتابیس را کپی کنید |
+| `image_release_sha_missing` | در production هویت build ایمیج (`KARIXO_RELEASE_SHA`) خالی است | ایمیج را از Dockerfile این commit بسازید؛ مقدار دستی env را ست نکنید — مقدار معتبر فقط از `/app/image-release-sha` می‌آید |
+| `image_release_sha_invalid` | مقدار ۴۰ کاراکتر hex نیست | `RELEASE_SHA` (یا `GITHUB_SHA`) را در build بررسی کنید؛ ایمیج را دوباره بسازید |
+| `payment_rls_migration_missing` | migrationهای RLS پرداخت (۰۰۶۸–۰۰۷۱) یا privilegeهای `karixo_runtime` اعمال نشده | `node scripts/release-runflare.mjs` (یا `migrate:managed`) را اجرا کنید؛ grant گسترده ندهید |
 | `database_tls_must_be_verify_full` | `DATABASE_SSL` غیر از `verify-full` | مقدار را درست کنید؛ TLS را پایین نیاورید |
 | `node_tls_verification_disabled` | `NODE_TLS_REJECT_UNAUTHORIZED=0` | حذف کنید |
 | `staff_pepper_unconfigured` | `AUTH_PASSWORD_PEPPER` کوتاه/خالی | ≥۱۶ کاراکتر تصادفی |
@@ -312,7 +317,7 @@ docker build --target backup -t karixo-backup .
 - [ ] Deploy command = `node scripts/release-runflare.mjs` و موفق بوده
 - [ ] سرویس وب: پورت 3000، healthcheck `/api/live`، healthy
 - [ ] `/api/health` کد 200 می‌دهد
-- [ ] `/api/categories` ۱۲۵ دسته برمی‌گرداند
+- [ ] `/api/categories` ۲۵ دستهٔ سطح‌بالا و ۹۰۱ خدمت از دیتابیس (نه seed ثابت) برمی‌گرداند
 - [ ] ورود `/super-admin/login` با رمز انجام شد و 2FA/Step-up بررسی شد
 - [ ] دامنه و HTTPS و canonical درست است
 - [ ] Backup اولیه گرفته شد

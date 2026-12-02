@@ -22,7 +22,7 @@ export async function GET() {
       LIMIT 0
     `);
     const sha = process.env.KARIXO_RELEASE_SHA;
-    if (process.env.KARIXO_GERDOO === "true") {
+    if (process.env.KARIXO_MANAGED_RUNTIME === "true") {
       if (!sha || !/^[a-f0-9]{40}$/.test(sha)) throw new Error("invalid_release_version");
       const env = process.env, target = parseManagedTargetId(env.KARIXO_MANAGED_TARGET_ID);
       const config = managedPgConfig(env.DATABASE_URL ?? "");

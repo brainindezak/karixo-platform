@@ -25,7 +25,7 @@
 // This module is now the single implementation; both routes call it. Adding a
 // third review surface means calling this function, not re-deriving the rules.
 
-import { eq, sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   specialistProfiles,
@@ -33,6 +33,7 @@ import {
   verificationEvents,
 } from "@/db/schema";
 import { deriveIdentityLevel, isIdentityApproved } from "./qualification";
+import { latestEffectiveByType } from "./documentValidity";
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "./identityStatus";
 import { reconcileQualificationsOnIdentityApproval } from "./qualification-db";
 import { refreshProfileCompletionScore } from "@/core/specialist/profileCompletion-db";
@@ -137,13 +138,18 @@ export async function applyIdentityReviewOutcome(
     .select({
       documentType: verificationDocuments.documentType,
       status: verificationDocuments.status,
+      submittedAt: verificationDocuments.submittedAt,
+      createdAt: verificationDocuments.createdAt,
+      expiresAt: verificationDocuments.expiresAt,
     })
     .from(verificationDocuments)
-    .where(eq(verificationDocuments.specialistId, specialistId));
+    .where(eq(verificationDocuments.specialistId, specialistId))
+    .orderBy(desc(verificationDocuments.submittedAt), desc(verificationDocuments.createdAt));
 
-  // Latest status wins per type when a specialist re-uploaded a document.
-  const statusByType = new Map<string, string>();
-  for (const d of docRows) statusByType.set(d.documentType, d.status);
+  // Latest EFFECTIVE status wins per type: a re-upload replaces the prior
+  // submission, and an approved-but-expired document no longer counts as a
+  // usable approval (history is preserved — rows are never rewritten).
+  const statusByType = new Map<string, string>(Object.entries(latestEffectiveByType(docRows)));
   const docApproved = (type: string) => statusByType.get(type) === "approved";
 
   const requiredApproved = IDENTITY_REQUIRED_DOCUMENT_TYPES.every((t) => docApproved(t));

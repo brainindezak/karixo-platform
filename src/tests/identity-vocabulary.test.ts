@@ -582,9 +582,10 @@ function main() {
   );
   const bookingsSrc = readCode("src/app/api/bookings/route.ts");
   check(
-    "5a bookings derives the deposit default from the service slug, not the display name",
-    bookingsSrc.includes("shouldRequireDepositForService(service.slug)") &&
-      !bookingsSrc.includes("shouldRequireDepositByDefault")
+    "5a bookings derives the deposit default from the resolved service, not the display name",
+    bookingsSrc.includes("resolvedBooking.depositRequired") &&
+      !bookingsSrc.includes("shouldRequireDepositByDefault") &&
+      !bookingsSrc.includes("shouldRequireDepositForService(")
   );
   check(
     "5b every deposit-policy category slug is a canonical taxonomy category",

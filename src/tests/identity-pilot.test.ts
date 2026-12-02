@@ -135,8 +135,8 @@ test("Configured legacy Basic lanes never reach API.ir attestation or transport"
   const key = Buffer.alloc(32, 2);
   const env = { NODE_ENV: "production", KARIXO_IDENTITY_PILOT: "isolated-staging", CONTEXT: "deploy-preview", OTP_PROVIDER: "melipayamak",
     APIIR_LIVE_CONFIRMATION: "owner-approved-staging-only", APIIR_STAGING_SERVICES: "Shahkar,PersonInfo", APIIR_TOKEN: "fixture-token-not-live",
-    APIIR_PERSONINFO_GENDER_CODES: "1,2", IDENTITY_HMAC_KEY: key.toString("hex"), KARIXO_GERDOO: "false", NODE_TLS_REJECT_UNAUTHORIZED: "1",
-    NEXT_PUBLIC_USE_MOCK_API: "false", E2E_ALLOW_TEST_AUTH: "false", ALLOW_TEST_AUTH: "false", VERCEL_ENV: "preview", IDENTITY_BILLING_MODE: "off",
+    APIIR_PERSONINFO_GENDER_CODES: "1,2", IDENTITY_HMAC_KEY: key.toString("hex"), KARIXO_MANAGED_RUNTIME: "false", NODE_TLS_REJECT_UNAUTHORIZED: "1",
+    NEXT_PUBLIC_USE_MOCK_API: "false", E2E_ALLOW_TEST_AUTH: "false", ALLOW_TEST_AUTH: "false", IDENTITY_BILLING_MODE: "off",
     APIIR_STAGING_FIXTURE_HMACS: [apiIrFixtureFingerprint(key,"Shahkar",subject), apiIrFixtureFingerprint(key,"PersonInfo",subject)].join(",") };
   const previous = new Map(Object.keys(env).map((name) => [name, process.env[name]]));
   t.after(() => { for (const [name, value] of previous) if (value === undefined) delete process.env[name]; else process.env[name] = value; });

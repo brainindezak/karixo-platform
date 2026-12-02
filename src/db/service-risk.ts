@@ -236,3 +236,37 @@ export function riskLabelFa(risk: ServiceRiskLevel): string {
     case "CRITICAL": return "بحرانی";
   }
 }
+
+/**
+ * Builds a complete ServiceRiskProfile for a service whose risk decision was
+ * made by an admin (a `service_risk_overrides` row) rather than by the seeded
+ * classifier. The tier itself is the admin's explicit, audited input — this
+ * function only derives the mechanical parts with the SAME deterministic
+ * rules the classifier uses (evidence hints, experiential eligibility). It
+ * never "upgrades" or invents a tier.
+ *
+ * Server use only (fine to import client-side too — it is pure).
+ */
+export function riskProfileFromOverride(input: {
+  slug: string;
+  name: string;
+  categorySlug?: string | null;
+  subcategorySlug?: string | null;
+  risk: ServiceRiskLevel;
+  requiresLicense: boolean;
+  reasonFa: string;
+}): ServiceRiskProfile {
+  const risk = input.risk;
+  const requiresLicense = input.requiresLicense;
+  return {
+    slug: input.slug,
+    name: input.name,
+    categorySlug: input.categorySlug ?? "",
+    subcategorySlug: input.subcategorySlug ?? "",
+    risk,
+    requiresLicense,
+    allowExperiential: !requiresLicense && risk !== "CRITICAL",
+    evidenceHints: buildEvidenceHints(risk, requiresLicense),
+    reasonFa: input.reasonFa,
+  };
+}

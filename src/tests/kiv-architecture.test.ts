@@ -80,7 +80,7 @@ check("KIV database config rejects hosted public database endpoints", throws(() 
 check("KIV database config rejects reuse of the app database", throws(() => validateKivDatabaseEnvironment({ ...privateKivDbConfig, DATABASE_URL: "postgresql://app:secret@kiv-db:5432/kiv?sslmode=verify-full" })));
 check("KIV database config rejects same database name hidden behind a host alias", throws(() => validateKivDatabaseEnvironment({ ...privateKivDbConfig, DATABASE_URL: "postgresql://app:secret@localhost:5432/kiv?sslmode=verify-full" })));
 check("KIV database config accepts a separate database on the same private cluster", validateKivDatabaseEnvironment({ ...privateKivDbConfig, DATABASE_URL: "postgresql://app:secret@kiv-db:5432/app?sslmode=verify-full" }).pathname === "/kiv");
-check("KIV database config rejects serverless runtimes", throws(() => validateKivDatabaseEnvironment({ ...privateKivDbConfig, NETLIFY: "true" })));
+check("KIV database config rejects serverless runtimes", throws(() => validateKivDatabaseEnvironment({ ...privateKivDbConfig, AWS_LAMBDA_FUNCTION_NAME: "fixture-lambda" })));
 check("KIV management is disabled without explicit server configuration", !isKivCaseManagementEnabled({}));
 check("KIV management requires private DB, policy and consent versions", !isKivCaseManagementEnabled({ ...privateKivDbConfig, KIV_CASES_ENABLED: "true", KIV_POLICY_VERSION: "v1" }));
 check("KIV policy versions reject oversized or unsafe labels", !isKivCaseManagementEnabled({ ...privateKivDbConfig, KIV_CASES_ENABLED: "true", KIV_POLICY_VERSION: "x".repeat(41), KIV_CONSENT_VERSION: "v1" }));

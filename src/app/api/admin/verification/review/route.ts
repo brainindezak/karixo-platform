@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { requireStaffAccess } from "../../../_lib/authorization";
 import { applyIdentityReviewOutcome } from "@/core/trust/identityReview";
 import { isUuid } from "@/core/validation/identifiers";
+import { parseExpiresAtInput } from "@/core/trust/documentValidity";
 
 // ─── ADMIN VERIFICATION REVIEW (legacy) — RBAC PROTECTED + AUDIT LOGGED ───
 // Thin alias over the shared identity-review writer. This endpoint addresses a
@@ -25,7 +26,12 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return auth.res;
 
   const body = await req.json().catch(() => ({}));
-  const { documentId, action, reason } = body as { documentId: string; action: "approve" | "reject"; reason?: string };
+  const { documentId, action, reason } = body as { documentId: string; action: "approve" | "reject"; reason?: string; expiresAt?: unknown };
+
+  const parsedExpiry = parseExpiresAtInput((body as Record<string, unknown>).expiresAt);
+  if (!parsedExpiry.ok) {
+    return NextResponse.json({ error: "VALIDATION", message: parsedExpiry.message }, { status: 400 });
+  }
 
   if (!documentId || !action) {
     return NextResponse.json({ error: "VALIDATION", message: "documentId و action الزامی" }, { status: 400 });
@@ -49,6 +55,7 @@ export async function POST(req: NextRequest) {
     reviewNote: reason || null,
     reviewedAt: new Date(),
     rejectionReason: action === "reject" ? reason : null,
+    ...(parsedExpiry.value !== undefined ? { expiresAt: parsedExpiry.value } : {}),
   } as any).where(eq(verificationDocuments.id, documentId)).returning();
 
   // The audit row is written by `applyIdentityReviewOutcome()` below — the same

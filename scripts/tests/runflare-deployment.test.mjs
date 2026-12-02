@@ -82,9 +82,11 @@ test("the container start path never migrates or seeds", () => {
   assert.doesNotMatch(entrypoint, /migrate|db:sync-reference|release-runflare/, "starting a container must not mutate the database");
   assert.match(entrypoint, /unset MIGRATION_DATABASE_URL/, "the deploy-only DSN must not reach the web process");
   assert.match(entrypoint, /node scripts\/startup-check\.mjs/, "preflight must run before Next");
-  assert.match(entrypoint, /exec node node_modules\/next\/dist\/bin\/next start --hostname "\$HOSTNAME" --port "\$PORT"/);
-  // 0.0.0.0 is what makes the platform's proxy reachable.
-  assert.match(entrypoint, /HOSTNAME="\$\{HOSTNAME:-0\.0\.0\.0\}"/);
+  assert.match(entrypoint, /exec node node_modules\/next\/dist\/bin\/next start --hostname "\$KARIXO_WEB_HOST" --port "\$PORT"/);
+  // 0.0.0.0 is what makes the platform's proxy reachable; Docker injects
+  // HOSTNAME=<container id>, which must never become the bind address.
+  assert.match(entrypoint, /KARIXO_WEB_HOST="\$\{KARIXO_WEB_HOST:-0\.0\.0\.0\}"/);
+  assert.doesNotMatch(entrypoint, /HOSTNAME="\$\{HOSTNAME/, "the docker-injected HOSTNAME must not choose the bind address");
 });
 
 test("the web image contains everything the release command needs", () => {
@@ -205,7 +207,7 @@ test("every preflight reason code is documented in the operator guide", () => {
   const codes = new Set([...source.matchAll(/fail\("([a-z0-9_]+)"/g)].map((match) => match[1]));
   // Reasons returned from the probe loop are not `fail(...)` calls.
   for (const reason of ["schema_not_migrated", "database_unreachable", "rls_context_migration_missing",
-    "rls_context_key_not_provisioned", "rls_context_runtime_privileges_invalid", "rls_context_key_mismatch"]) codes.add(reason);
+    "rls_context_key_not_provisioned", "rls_context_runtime_privileges_invalid", "rls_context_key_mismatch", "payment_rls_migration_missing"]) codes.add(reason);
   assert.ok(codes.size >= 10);
   for (const code of codes) assert.ok(guide.includes(code), `${code} must appear in docs/RUNFLARE-DEPLOY-FA.md`);
   // The guide must not invent codes the codebase does not emit.
@@ -252,14 +254,14 @@ test("Realtime migrations isolate lookup privileges and refuse broad authenticat
   assert.deepEqual(documentedTables, [...grantedTables].sort(), "the human audit inventory must exactly match the SQL allowlist");
   assert.ok(securityMigration.includes("public.users"));
   const chatMigration = read("drizzle/0065_chat_runtime_rls.sql");
-  const gerdooChatPolicy = read("deploy/gerdoo/server-rls.sql");
+  const chatPolicy = read("deploy/runflare/server-rls.sql");
   assert.match(chatMigration, /karixo_chat_conversations_select/);
   assert.match(chatMigration, /karixo_chat_messages_insert/);
   assert.match(chatMigration, /GRANT UPDATE \(is_read, read_at\)/);
   assert.match(chatMigration, /DROP POLICY IF EXISTS karixo_runtime_access ON public\.messages/);
   assert.doesNotMatch(chatMigration, /CREATE POLICY karixo_chat_[^;]*?(?:USING|WITH CHECK) \(true\)/);
-  assert.doesNotMatch(gerdooChatPolicy, /CREATE POLICY karixo_chat_[^;]*?(?:USING|WITH CHECK) \(true\)/);
-  assert.match(gerdooChatPolicy, /karixo_rls_chat_can_read/);
+  assert.doesNotMatch(chatPolicy, /CREATE POLICY karixo_chat_[^;]*?(?:USING|WITH CHECK) \(true\)/);
+  assert.match(chatPolicy, /karixo_rls_chat_can_read/);
   assert.ok(read("scripts/release-state.mjs").includes("coalesce(with_check,'')='true'"),
     "release readiness must detect broad INSERT WITH CHECK policies as well as USING policies");
   assert.doesNotMatch(securityMigration, /^\\s*ALTER DEFAULT PRIVILEGES/m);

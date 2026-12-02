@@ -70,7 +70,7 @@ try {
   // separate isolated replay/ACL drill is still required for release.
   await run('pg_restore', ['--file=/dev/null', archive], { PATH: e.PATH, HOME: workspace, LC_ALL: 'C' }, 25 * 60_000);
   phase = 'publication';
-  await run('bash', [new URL('../deploy/gerdoo/publish-backup.sh', import.meta.url).pathname, 'postgres', archive], {
+  await run('bash', [new URL('../deploy/backup/publish-backup.sh', import.meta.url).pathname, 'postgres', archive], {
     PATH: e.PATH, HOME: workspace, TMPDIR: workspace, LC_ALL: 'C',
     KARIXO_BACKUP_RCLONE_CONFIG: e.KARIXO_BACKUP_RCLONE_CONFIG, KARIXO_BACKUP_DESTINATION: e.KARIXO_BACKUP_DESTINATION,
     KARIXO_BACKUP_AGE_RECIPIENT: e.KARIXO_BACKUP_AGE_RECIPIENT,

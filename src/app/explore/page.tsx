@@ -9,9 +9,27 @@ import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import ExplorePageClient from "@/components/explore/ExplorePageClient";
-import { CATEGORIES } from "@/db/taxonomy";
+import { db } from "@/db";
+import { fetchCatalogTree } from "@/db/catalog";
 
-export default function ExplorePage() {
+// ISR — the category directory is live DB data; regenerate at most every
+// 5 min. If the DB is unreachable (e.g. build-time prerender without
+// credentials), the section renders without chips rather than failing.
+export const revalidate = 300;
+
+export default async function ExplorePage() {
+  let categories: { slug: string; name: string; icon: string | null; subcategoryCount: number }[] = [];
+  try {
+    const tree = await fetchCatalogTree(db, { activeOnly: true });
+    categories = tree.categories.map((c) => ({
+      slug: c.slug,
+      name: c.name,
+      icon: c.icon,
+      subcategoryCount: c.subcategories.length,
+    }));
+  } catch {
+    // Build-time without a reachable DB — ISR will fill this in at runtime.
+  }
   return (
     <div className="min-h-screen flex flex-col bg-bg">
       <Navbar />
@@ -59,7 +77,7 @@ export default function ExplorePage() {
 
           <nav aria-label="دسته‌بندی خدمات">
             <ul className="flex flex-wrap gap-2.5">
-              {CATEGORIES.map((c) => (
+              {categories.map((c) => (
                 <li key={c.slug}>
                   <Link
                     href={`/services/${c.slug}`}
@@ -68,7 +86,7 @@ export default function ExplorePage() {
                     {c.icon && <span aria-hidden="true">{c.icon}</span>}
                     <span>{c.name}</span>
                     <span className="text-[10px] text-text-faint">
-                      {c.subcategories.length.toLocaleString("fa-IR")}
+                      {c.subcategoryCount.toLocaleString("fa-IR")}
                     </span>
                   </Link>
                 </li>

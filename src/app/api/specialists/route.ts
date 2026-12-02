@@ -12,7 +12,7 @@ import {
   categories,
   specialistServiceQualifications,
 } from "@/db/schema";
-import { CATEGORIES, CATEGORY_BY_SLUG, ALL_SUBCATEGORIES, getSubcategorySpecialties } from "@/db/taxonomy";
+
 import { identityApprovedFilter } from "@/db/identity-status";
 import { DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { isIdentityApproved } from "@/core/trust/qualification";
@@ -34,18 +34,42 @@ function parseNumber(v: string | null | undefined): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-function getSpecialtySlugsForSubcategory(subcategorySlug: string, categorySlug?: string): string[] {
-  if (categorySlug) {
-    const cat = CATEGORY_BY_SLUG.get(categorySlug);
-    if (!cat) return [];
-    const sub = cat.subcategories.find((s) => s.slug === subcategorySlug);
-    if (!sub) return [];
-    return getSubcategorySpecialties(sub).map((s) => s.slug);
-  }
-  // Search across all categories
-  const sub = ALL_SUBCATEGORIES.find((s) => s.slug === subcategorySlug);
-  if (!sub) return [];
-  return getSubcategorySpecialties(sub).map((s) => s.slug);
+/**
+ * Depth-agnostic ACTIVE-chain predicate over the categories tree.
+ *
+ * `true` iff (a) the walk from `serviceCategoryId` reaches a root
+ * (parent_id IS NULL), (b) EVERY row on that path is is_active, and — when
+ * `rootSlug` is given — (c) some row on the path is `rootSlug` (i.e. the
+ * service lives in `rootSlug`'s subtree). A service attached to a 4th-level
+ * group of a subcategory therefore still matches its subcategory and its
+ * top-level category. A missing link, a deactivated node anywhere on the
+ * path, or a cyclic path fails closed.
+ */
+function activeServiceChain(serviceCategoryId: unknown, rootSlug?: string) {
+  const subtree =
+    rootSlug === undefined
+      ? sql`true`
+      : sql`coalesce(bool_or(ancestors.id = ${rootSlug}), false)`;
+  return sql`(
+    with recursive ancestors(id, parent_id, is_active, depth) as (
+      select id, parent_id, is_active, 0
+      from ${categories} where id = ${serviceCategoryId}
+      union all
+      select c.id, c.parent_id, (ancestors.is_active and c.is_active), ancestors.depth + 1
+      from ${categories} c
+      inner join ancestors on c.id = ancestors.parent_id
+      where ancestors.depth < 10
+    )
+    select coalesce(bool_and(ancestors.is_active), false)
+       and coalesce(bool_or(ancestors.parent_id is null), false)
+       and (${subtree})
+    from ancestors
+  )`;
+}
+
+/** A service offered inside `rootSlug`'s subtree, on a fully-active chain. */
+function inCategorySubtree(serviceCategoryId: unknown, rootSlug: string) {
+  return activeServiceChain(serviceCategoryId, rootSlug);
 }
 
 export async function GET(req: NextRequest) {
@@ -147,22 +171,17 @@ export async function GET(req: NextRequest) {
   )`;
 
   if (category && !subcategory && !specialty) {
-    // Category filter: specialist has at least one service in this category
-    // OR in any descendant subcategory (services point at the leaf
-    // subcategory in the categories parent_id hierarchy — hierarchy-aware).
+    // Category filter: specialist has at least one service anywhere inside
+    // this top-level category's subtree (depth-agnostic — services may be
+    // attached to the subcategory directly or to a 4th-level group).
     conditions.push(
       sql`exists (
         select 1 from ${specialistServices}
         inner join ${services} on ${specialistServices.serviceId} = ${services.id}
         where ${specialistServices.specialistId} = ${specialistProfiles.id}
-        and (
-          ${services.categoryId} = ${category}
-          or exists (
-            select 1 from ${categories} c2
-            where c2.id = ${services.categoryId}
-            and c2.parent_id = ${category}
-          )
-        )
+        and ${specialistServices.isActive} = true
+        and ${services.isActive} = true
+        and ${inCategorySubtree(services.categoryId, category)}
         and ${qualifiedForService}
       )`
     );
@@ -174,7 +193,10 @@ export async function GET(req: NextRequest) {
         select 1 from ${specialistServices}
         inner join ${services} on ${specialistServices.serviceId} = ${services.id}
         where ${specialistServices.specialistId} = ${specialistProfiles.id}
+        and ${specialistServices.isActive} = true
+        and ${services.isActive} = true
         and ${services.slug} = ${specialty}
+        and ${activeServiceChain(services.categoryId)}
         and ${qualifiedForService}
       )`
     );
@@ -195,24 +217,21 @@ export async function GET(req: NextRequest) {
   }
 
   if (subcategory) {
-    const slugs = getSpecialtySlugsForSubcategory(subcategory, category || undefined);
-    if (slugs.length > 0) {
-      conditions.push(
-        sql`exists (
-          select 1 from ${specialistServices}
-          inner join ${services} on ${specialistServices.serviceId} = ${services.id}
-          where ${specialistServices.specialistId} = ${specialistProfiles.id}
-          and ${services.slug} in (${sql.join(
-            slugs.map((s) => sql`${s}`),
-            sql`, `
-          )})
-          and ${qualifiedForService}
-        )`
-      );
-    } else {
-      // Subcategory with no mapped services → no results (precise, not silent pass)
-      conditions.push(sql`false`);
-    }
+    // Subcategory filter — depth-agnostic subtree match, so admin-created
+    // services under this subcategory (or under a group of it) are found too.
+    // An unknown/inactive subcategory yields no matching services at all,
+    // which is exactly the precise no-results semantics this path had before.
+    conditions.push(
+      sql`exists (
+        select 1 from ${specialistServices}
+        inner join ${services} on ${specialistServices.serviceId} = ${services.id}
+        where ${specialistServices.specialistId} = ${specialistProfiles.id}
+        and ${specialistServices.isActive} = true
+        and ${services.isActive} = true
+        and ${inCategorySubtree(services.categoryId, subcategory)}
+        and ${qualifiedForService}
+      )`
+    );
   }
 
   const whereClause = conditions.length > 0 ? and(...conditions) : undefined;

@@ -107,15 +107,15 @@ test("Sensitive proposal AEAD binds version/case, rejects tampering and key reus
   assert.equal(shouldDropKivEvent({transaction:"POST /api/identity/change"}),true);
 });
 
-test("Gerdoo identity requires an independently pinned staging target, verified TLS and target proof", async()=>{
+test("Managed staging identity requires an independently pinned staging target, verified TLS and target proof", async()=>{
   const {pilotEnvironment,identityTargetAttested}=await import("@/services/identity/pilot-config");
   const target="10000000-0000-4000-8000-000000000001";
-  const candidate={...env,KARIXO_GERDOO:"true",KARIXO_DEPLOYMENT_ENV:"staging",CONTEXT:"production",DATABASE_SSL:"verify-full",
-    DATABASE_URL:"postgresql://fixture@db.fixture.invalid/karixo_staging",KARIXO_MANAGED_TARGET_ENDPOINT:"db.fixture.invalid:5432",KARIXO_MANAGED_TARGET_ID:target,IDENTITY_GERDOO_TARGET_ID:target};
+  const candidate={...env,KARIXO_MANAGED_RUNTIME:"true",KARIXO_DEPLOYMENT_ENV:"staging",CONTEXT:"production",DATABASE_SSL:"verify-full",
+    DATABASE_URL:"postgresql://fixture@db.fixture.invalid/karixo_staging",KARIXO_MANAGED_TARGET_ENDPOINT:"db.fixture.invalid:5432",KARIXO_MANAGED_TARGET_ID:target,IDENTITY_MANAGED_TARGET_ID:target};
   assert.equal(pilotEnvironment(candidate),true);
   assert.equal(pilotEnvironment({...candidate,KARIXO_DEPLOYMENT_ENV:"production"}),false);
   assert.equal(pilotEnvironment({...candidate,DATABASE_URL:candidate.DATABASE_URL.replace("karixo_staging","karixo_production")}),false);
-  assert.equal(pilotEnvironment({...candidate,IDENTITY_GERDOO_TARGET_ID:""}),false);
+  assert.equal(pilotEnvironment({...candidate,IDENTITY_MANAGED_TARGET_ID:""}),false);
   assert.equal(pilotEnvironment({...candidate,KARIXO_MANAGED_TARGET_ENDPOINT:"different.invalid:5432"}),false);
   assert.equal(pilotEnvironment({...candidate,DATABASE_SSL:"false"}),false);
   assert.equal(await identityTargetAttested(candidate,async()=>({rows:[{matched:false}]})),false);

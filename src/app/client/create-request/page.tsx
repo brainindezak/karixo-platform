@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, Suspense } from "react";
+import { useState, useRef, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Save, Paperclip, Trash2 } from "lucide-react";
@@ -15,7 +15,11 @@ import { Alert } from "@/components/ui/Alert";
 import { AppPage } from "@/components/layout/AppPage";
 import { showToast } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
-import { CATEGORIES, ALL_SPECIALTIES, getSubcategoriesByCategory, getSubcategorySpecialties } from "@/db/taxonomy";
+// The picker reads the ACTIVE public catalog from the DB (/api/catalog/active) —
+// the runtime selection path is DB-authoritative, never the seed file.
+interface CatalogSpecialty { id: string; slug: string; name: string; }
+interface CatalogSubcategory { id: string; slug: string; name: string; specialties: CatalogSpecialty[]; }
+interface CatalogCategory { id: string; slug: string; name: string; icon: string | null; subcategories: CatalogSubcategory[]; }
 import { canUploadDirect, uploadDirect } from "@/core/utils/direct-upload";
 import { processImage, uploadImage } from "@/core/utils/image";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
@@ -65,38 +69,20 @@ function CreateRequestForm() {
   };
 
   // Deep links (e.g. the public service cards on /services/<category>) carry
-  // the exact service as a name-encoded `service` param. Resolve it to the
-  // taxonomy specialty (and its 4th-level group when the subcategory is
-  // grouped) so the exact serviceId is carried into the request — never just
-  // the title. Single source of truth: ALL_SPECIALTIES from @/db/taxonomy.
+  // the exact service as a name-encoded `service` param. It is resolved against
+  // the DB catalog once it loads (see effect below) so the exact specialty is
+  // carried into the request — never just the title.
   const rawServiceParam = searchParams.get("service");
   const rawQParam = searchParams.get("q");
   const deepLinkedService = (rawServiceParam || rawQParam || "").trim();
-  const deepLinkedSpecialtySlug = (() => {
-    if (!deepLinkedService) return "";
-    const matched =
-      ALL_SPECIALTIES.find((s) => s.name === deepLinkedService) ??
-      ALL_SPECIALTIES.find((s) => s.slug === deepLinkedService);
-    return matched?.slug ?? "";
-  })();
-  const deepLinkedGroupSlug = (() => {
-    if (!deepLinkedSpecialtySlug) return "";
-    const cat = CATEGORIES.find((c) => c.slug === (searchParams.get("category") || ""));
-    if (!cat) return "";
-    const sub = cat.subcategories.find((s) => s.slug === (searchParams.get("subcategory") || ""));
-    const group = (sub?.services ?? []).find((g) =>
-      g.specialties.some((sp) => sp.slug === deepLinkedSpecialtySlug)
-    );
-    return group?.slug ?? "";
-  })();
+  const [catalog, setCatalog] = useState<CatalogCategory[] | null>(null);
 
   const [form, setForm] = useState({
     title: searchParams.get("title") || rawQParam || rawServiceParam || "",
     description: "",
     categoryId: searchParams.get("category") || "",
     subcategoryId: searchParams.get("subcategory") || "",
-    groupId: deepLinkedGroupSlug,
-    specialtyId: deepLinkedSpecialtySlug,
+    specialtyId: "",
     budgetMin: "",
     budgetMax: "",
     provinceId: "",
@@ -106,47 +92,64 @@ function CreateRequestForm() {
     isUrgent: false,
   });
 
-  const categoryOptions = CATEGORIES.map((c) => ({
-    id: c.slug,
+  // DB-authoritative catalog (active rows only, three-level rule enforced
+  // server-side). Until it loads, pickers render with no options.
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/catalog/active")
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancelled || !d?.success) return;
+        const tree = (d.data.categories ?? []) as CatalogCategory[];
+        setCatalog(tree);
+        // Resolve the deep-linked service against the LIVE catalog (name or slug).
+        if (deepLinkedService) {
+          for (const cat of tree) {
+            for (const sub of cat.subcategories) {
+              const hit = sub.specialties.find(
+                (sp) => sp.name === deepLinkedService || sp.slug === deepLinkedService
+              );
+              if (hit) {
+                setForm((prev) => ({
+                  ...prev,
+                  categoryId: prev.categoryId || cat.id,
+                  subcategoryId: prev.subcategoryId || sub.id,
+                  specialtyId: prev.specialtyId || hit.slug,
+                }));
+                return;
+              }
+            }
+          }
+        }
+      })
+      .catch(() => !cancelled && setCatalog([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [deepLinkedService]);
+
+  const categoryOptions = (catalog ?? []).map((c) => ({
+    id: c.id,
     label: c.name,
-    icon: c.icon,
+    icon: c.icon ?? "🗂️",
   }));
 
-  const subcategoryOptions = getSubcategoriesByCategory(form.categoryId).map((sub) => ({
-    id: sub.slug,
+  const selectedCategory = (catalog ?? []).find((c) => c.id === form.categoryId) ?? null;
+  const subcategoryOptions = (selectedCategory?.subcategories ?? []).map((sub) => ({
+    id: sub.id,
     label: sub.name,
   }));
 
-  const selectedSubcategory = (() => {
-    const category = CATEGORIES.find((c) => c.slug === form.categoryId);
-    if (!category || !form.subcategoryId) return undefined;
-    return category.subcategories.find((s) => s.slug === form.subcategoryId);
-  })();
+  const selectedSubcategory = selectedCategory?.subcategories.find((s) => s.id === form.subcategoryId);
 
-  // 4th level (زیرزیردسته): when the selected subcategory is organized into
-  // service groups, the customer drills category → subcategory → group →
-  // specialty. Subcategories without groups stay a flat list.
-  const groupOptions = (selectedSubcategory?.services ?? []).map((g) => ({
-    id: g.slug,
-    label: g.name,
-  }));
-
-  const specialtyOptions = (() => {
+  const specialtyOptions = ((): Array<{ id: string; label: string; sublabel?: string }> => {
+    if (!selectedCategory) return [];
     if (!selectedSubcategory) {
-      const category = CATEGORIES.find((c) => c.slug === form.categoryId);
-      if (!category) return [];
-      return category.subcategories.flatMap((sub) =>
-        getSubcategorySpecialties(sub).map((sp) => ({ id: sp.slug, label: sp.name, sublabel: sub.name }))
+      return selectedCategory.subcategories.flatMap((sub) =>
+        sub.specialties.map((sp) => ({ id: sp.slug, label: sp.name, sublabel: sub.name }))
       );
     }
-    if (selectedSubcategory.services && selectedSubcategory.services.length > 0) {
-      const group = selectedSubcategory.services.find((g) => g.slug === form.groupId);
-      const groups = group ? [group] : selectedSubcategory.services;
-      return groups.flatMap((g) =>
-        g.specialties.map((sp) => ({ id: sp.slug, label: sp.name, sublabel: g.name }))
-      );
-    }
-    return getSubcategorySpecialties(selectedSubcategory).map((sp) => ({
+    return selectedSubcategory.specialties.map((sp) => ({
       id: sp.slug,
       label: sp.name,
       sublabel: selectedSubcategory.name,
@@ -240,11 +243,10 @@ function CreateRequestForm() {
                 ...form,
                 categoryId: opt?.id || "",
                 subcategoryId: "",
-                groupId: "",
                 specialtyId: "",
               })
             }
-            placeholder="انتخاب دسته‌بندی اصلی (۲۵ دسته)..."
+            placeholder={catalog === null ? "در حال بارگذاری فهرست رسمی..." : "انتخاب دسته‌بندی اصلی..."}
             searchPlaceholder="جستجوی دسته‌بندی..."
             emptyMessage="دسته‌بندی یافت نشد"
             label="نوع خدمات"
@@ -255,24 +257,13 @@ function CreateRequestForm() {
             <SearchPicker
               options={subcategoryOptions}
               value={form.subcategoryId}
-              onChange={(opt) => setForm({ ...form, subcategoryId: opt?.id || "", groupId: "", specialtyId: "" })}
+              onChange={(opt) => setForm({ ...form, subcategoryId: opt?.id || "", specialtyId: "" })}
               label="زیرشاخه تخصصی"
               placeholder={form.categoryId ? "انتخاب زیرشاخه" : "ابتدا دسته‌بندی"}
               searchPlaceholder="جستجوی زیرشاخه..."
               emptyMessage="زیرشاخه‌ای یافت نشد"
               disabled={!form.categoryId}
             />
-            {groupOptions.length > 0 && (
-              <SearchPicker
-                options={groupOptions}
-                value={form.groupId}
-                onChange={(opt) => setForm({ ...form, groupId: opt?.id || "", specialtyId: "" })}
-                label="گروه خدمت (زیرزیرشاخه)"
-                placeholder="انتخاب گروه خدمت"
-                searchPlaceholder="جستجوی گروه خدمت..."
-                emptyMessage="گروهی یافت نشد"
-              />
-            )}
             <SearchPicker
               options={specialtyOptions}
               value={form.specialtyId}

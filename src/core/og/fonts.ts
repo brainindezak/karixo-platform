@@ -17,7 +17,7 @@ const FONT_DIR = join(process.cwd(), "node_modules/@fontsource/vazirmatn/files")
  *
  * Satori (inside ImageResponse) cannot render Persian with the default Geist
  * TTF. Missing glyphs trigger a Google Fonts download of Noto at prerender —
- * that 400 / GSUB crash is what failed Netlify. Two family names cover
+ * that 400 / GSUB crash is what failed the serverless deploy. Two family names cover
  * Arabic + Latin so no network fallback runs.
  *
  * Paths are plain filesystem reads (not `require.resolve`) so Turbopack does

@@ -176,7 +176,14 @@ const REASON_FA: Record<ServiceWorkflowCategory, string> = {
  * Classifies one specialty. Deterministic, first match wins — the same shape as
  * `classifyServiceRisk()`, so the two derivations read alike and stay auditable.
  */
-export function classifyServiceWorkflow(s: FlatSpecialty): ServiceWorkflowCategory {
+export interface WorkflowClassifiable {
+  slug: string;
+  name: string;
+  categorySlug: string;
+  subcategorySlug: string;
+}
+
+export function classifyServiceWorkflow(s: WorkflowClassifiable): ServiceWorkflowCategory {
   const cat = s.categorySlug;
   const name = s.name;
 

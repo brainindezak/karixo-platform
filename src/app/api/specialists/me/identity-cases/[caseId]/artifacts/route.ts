@@ -58,7 +58,7 @@ function mapStorageError(error: unknown): NextResponse {
 
 /**
  * Uploads one encrypted KIV artifact to a durable, self-hosted filesystem.
- * This endpoint intentionally refuses Netlify/Vercel/serverless runtimes; it
+ * This endpoint intentionally refuses serverless/edge runtimes; it
  * must not forward sensitive media to the existing Supabase storage provider.
  */
 export async function POST(

@@ -52,6 +52,7 @@ interface DashboardData {
     pendingSettlements: number;
     openDisputes: number;
     pendingVerifications: number;
+    expiredVerifications: number;
   };
   charts: {
     revenueTrend: { label: string; value: number }[];
@@ -62,6 +63,7 @@ interface DashboardData {
   recentActivity: { id: string; title: string; detail: string; at: string; type: string }[];
   urgentActions: {
     pendingVerifications: number;
+    expiredVerifications: number;
     openDisputes: number;
     pendingSettlements: number;
     unansweredTickets: number;
@@ -129,7 +131,7 @@ export default function AdminDashboard() {
     { href: "/admin/disputes", label: "مدیریت اختلافات", desc: "بررسی و حل دعاوی", icon: <AlertCircle size={18} />, color: "text-red-400" },
     { href: "/admin/tickets", label: "مدیریت تیکت‌ها", desc: "پشتیبانی و مکالمات", icon: <MessageSquare size={18} />, color: "text-cyan-400" },
     { href: "/admin/tickets/oversight", label: "نظارت بر تیکت‌ها", desc: "SLA، توزیع و عملکرد پشتیبان‌ها", icon: <BarChart3 size={18} />, color: "text-rose-400" },
-    { href: "/admin/services", label: "مدیریت خدمات", desc: "دسته‌بندی‌ها و خدمات", icon: <Layers size={18} />, color: "text-emerald-400" },
+    { href: "/admin/catalog", label: "مدیریت کاتالوگ خدمات", desc: "دسته‌بندی، تخصص و ریسک (دیتابیس)", icon: <Layers size={18} />, color: "text-emerald-400" },
     { href: "/admin/settings", label: "تنظیمات سیستم", desc: "قوانین و پارامترها", icon: <Settings size={18} />, color: "text-zinc-400" },
     { href: "/admin/system", label: "سلامت سرور و سرویس‌ها", desc: "وضعیت دیتابیس و پیامک", icon: <Shield size={18} />, color: "text-blue-400" },
   ];
@@ -210,6 +212,7 @@ export default function AdminDashboard() {
                 { label: "تسویه‌های معلق", value: data.kpis.pendingSettlements.toLocaleString("fa-IR"), icon: <Clock size={18} />, color: "text-warning" },
                 { label: "دعاوی و اختلافات", value: data.kpis.openDisputes.toLocaleString("fa-IR"), icon: <AlertCircle size={18} />, color: "text-danger" },
                 { label: "احراز هویت در انتظار", value: data.kpis.pendingVerifications.toLocaleString("fa-IR"), icon: <ShieldCheck size={18} />, color: "text-[#a855f7]" },
+                { label: "مدارک تأییدشده منقضی", value: data.kpis.expiredVerifications.toLocaleString("fa-IR"), icon: <Clock size={18} />, color: "text-danger" },
               ].map((stat) => (
                 <div key={stat.label} className="surface-card surface-card-hover card-lift p-4">
                   <div className={`${stat.color} mb-2`}>{stat.icon}</div>
@@ -242,6 +245,7 @@ export default function AdminDashboard() {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {[
                   { label: "متخصصین منتظر تایید", value: data.urgentActions.pendingVerifications, href: "/admin/specialists", color: "text-purple-400", icon: <ShieldCheck size={18} /> },
+                  { label: "مدارک تأییدشده منقضی", value: data.urgentActions.expiredVerifications, href: "/admin/specialists", color: "text-red-400", icon: <Clock size={18} /> },
                   { label: "اختلافات و شکایات باز", value: data.urgentActions.openDisputes, href: "/admin/disputes", color: "text-red-400", icon: <AlertCircle size={18} /> },
                   { label: "تسویه‌های مالی معلق", value: data.urgentActions.pendingSettlements, href: "/admin/finance", color: "text-amber-400", icon: <DollarSign size={18} /> },
                   { label: "تیکت‌های بی‌پاسخ", value: data.urgentActions.unansweredTickets, href: "/admin/tickets", color: "text-cyan-400", icon: <MessageSquare size={18} /> },

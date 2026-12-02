@@ -22,8 +22,14 @@
 // for `CATEGORY_BASE_RISK`. It derives from `taxonomy.ts`; it never adds a
 // service list. `taxonomy-integrity.test.ts` asserts every key resolves.
 
-import { CATEGORY_BY_SLUG, serviceSlugFromId } from "./taxonomy";
-import { getServiceRiskProfile, riskRank, type ServiceRiskLevel } from "./service-risk";
+import { serviceSlugFromId } from "./service-ids";
+import { getServiceRiskProfile, riskRank } from "./service-risk";
+import { DEPOSIT_REQUIRED_CATEGORY_SLUGS, DEPOSIT_REQUIRED_MIN_RISK } from "./deposit-policy";
+
+// Runtime note: this module's risk lookup is the SEED-TIME derivation (used to
+// build WORKFLOW_PROFILES and by tests). Runtime deposit decisions are made in
+// service-booking-db.ts, which reads the same DEPOSIT_REQUIRED_CATEGORY_SLUGS
+// from deposit-policy.ts and resolves risk from the DB.
 
 /**
  * Canonical top-level categories where a booking reserves a date or a venue and
@@ -32,29 +38,8 @@ import { getServiceRiskProfile, riskRank, type ServiceRiskLevel } from "./servic
  * Every entry MUST be a real `taxonomy.ts` category slug — validated at module
  * load below, so a typo can never silently create a phantom category again.
  */
-const DEPOSIT_REQUIRED_CATEGORY_SLUGS = [
-  "events",        // مراسم، جشن، تالار — date + venue reserved
-  "photography",   // عکاسی مراسم — date reserved, non-repeatable
-  "tourism",       // تور و اقامت — capacity booked ahead
-  "entertainment", // اجرای زنده — date + equipment committed
-] as const;
-
-/** Risk tiers whose commitment/liability justifies a default deposit. */
-const DEPOSIT_REQUIRED_MIN_RISK: ServiceRiskLevel = "HIGH";
-
 /** Default percentage when a deposit applies and nothing is configured. */
 export const DEFAULT_DEPOSIT_PERCENTAGE = 30;
-
-// Fail fast at import time: a policy key that is not a real category slug is
-// exactly the bug this module exists to remove.
-for (const slug of DEPOSIT_REQUIRED_CATEGORY_SLUGS) {
-  if (!CATEGORY_BY_SLUG.has(slug)) {
-    throw new Error(
-      `[service-deposit] "${slug}" is not a canonical taxonomy category slug — ` +
-        `deposit policy must derive from src/db/taxonomy.ts, never invent categories.`
-    );
-  }
-}
 
 /** Accepts a taxonomy slug (`ac-repair`) or a service id (`svc_ac_repair`). */
 function toSlug(slugOrServiceId: string): string | null {

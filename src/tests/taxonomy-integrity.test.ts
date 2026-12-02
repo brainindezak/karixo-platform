@@ -13,8 +13,8 @@
 //      subcategory + service results; a colloquial phrase («کولرم خراب
 //      شده») resolves to the right service; hierarchy breadcrumbs are present.
 //   4. DB parity — the seeded categories/services tables mirror taxonomy.ts:
-//      125 category rows (25 top + 100 sub with parent_id) and one service
-//      row per specialty with the canonical svc_ id.
+//      143 category rows (25 top + 100 sub + 18 groups with parent_id)
+//      and one service row per specialty with the canonical svc_ id.
 //   5. Request API — serviceId accepts slug / svc_ id / specialtyId alias,
 //      rejects mismatched category, and persists the canonical id.
 //
@@ -250,9 +250,9 @@ async function main() {
     const { categoryRows, serviceRows } = buildTaxonomySeedRows();
     check(
       "seed builder produces 25 top + 100 sub rows with parent_id hierarchy",
-      categoryRows.length === CATEGORIES.length + ALL_SUBCATEGORIES.length &&
+      categoryRows.length === CATEGORIES.length + ALL_SUBCATEGORIES.length + ALL_SERVICE_GROUPS.length &&
         categoryRows.filter((r) => r.parentId === null).length === CATEGORIES.length &&
-        categoryRows.filter((r) => r.parentId !== null).length === ALL_SUBCATEGORIES.length,
+        categoryRows.filter((r) => r.parentId !== null).length === ALL_SUBCATEGORIES.length + ALL_SERVICE_GROUPS.length,
       categoryRows.length
     );
     check(
@@ -271,7 +271,7 @@ async function main() {
     const dbCatCount = await db.$count(categories);
     const dbSubCount = await db.$count(categories, isNotNull(categories.parentId));
     check(
-      "categories table holds the full hierarchy (25 top + 100 sub)",
+      "categories table holds the full hierarchy (25 top + 100 sub + groups)",
       dbCatCount >= CATEGORIES.length + ALL_SUBCATEGORIES.length && dbSubCount >= ALL_SUBCATEGORIES.length,
       { total: dbCatCount, withParent: dbSubCount }
     );

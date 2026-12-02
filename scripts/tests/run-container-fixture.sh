@@ -12,7 +12,7 @@ clean() { env -i PATH="$PATH" HOME="$work" LC_ALL=C LD_LIBRARY_PATH="${LD_LIBRAR
 finish() {
   local code=$?
   if ((code)); then
-    printf '::error title=Gerdoo isolated runtime fixture::failure in %s (exit %s)\n' "$phase" "$code"
+    printf '::error title=Managed isolated runtime fixture::failure in %s (exit %s)\n' "$phase" "$code"
     docker logs --tail 25 "$web" 2>/dev/null || true; docker logs --tail 25 "$worker" 2>/dev/null || true; fi
   docker rm -f "$web" "$worker" "$name-refused" >/dev/null 2>&1 || true
   [[ ! -f "$work/db/postmaster.pid" ]] || clean "$bin/pg_ctl" -D "$work/db" -m fast -w stop >/dev/null
@@ -26,7 +26,7 @@ secret() { clean node -e 'console.log(require("node:crypto").randomBytes(32).toS
 webpass=$(secret); workerpass=$(secret)
 marker=$(clean node -e 'console.log(require("node:crypto").randomUUID())')
 clean openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=pg.fixture.invalid \
-  -addext subjectAltName=DNS:pg.fixture.invalid -keyout "$work/key.pem" -out "$work/cert.pem" >/dev/null 2>&1
+  -addext basicConstraints=critical,CA:TRUE -addext subjectAltName=DNS:pg.fixture.invalid -keyout "$work/key.pem" -out "$work/cert.pem" >/dev/null 2>&1
 chmod 644 "$work/cert.pem"
 clean "$bin/initdb" -D "$work/db" -U fixture_owner --auth-local=trust --auth-host=scram-sha-256 --no-locale --encoding=UTF8 >/dev/null
 cat > "$work/db/pg_hba.conf" <<'CONF'
@@ -61,14 +61,16 @@ await db.connect();
 try {
   assert.equal((await db.query('SELECT inet_server_addr() IS NULL AS isolated')).rows[0].isolated,true);
   await db.query(`CREATE ROLE karixo_worker NOLOGIN; CREATE ROLE fixture_worker LOGIN PASSWORD '${FIXTURE_WORKER}' IN ROLE karixo_worker;
-    CREATE ROLE fixture_web LOGIN PASSWORD '${FIXTURE_WEB}'; CREATE SCHEMA karixo_ops;
+    -- The Web boots as karixo_runtime in production (see postgres-roles.sql and
+    -- 0062's runtime allowlist); the fixture must grant the same privileges.
+    CREATE ROLE fixture_web LOGIN PASSWORD '${FIXTURE_WEB}' IN ROLE karixo_runtime; CREATE SCHEMA karixo_ops;
     CREATE TABLE karixo_ops.managed_target(singleton bool,target_id uuid,database_oid oid);
     GRANT USAGE ON SCHEMA karixo_ops TO fixture_web;
     GRANT SELECT ON karixo_ops.managed_target, public.users, public.sessions, public.rate_limit_buckets,
       public.payments, public.scheduled_runs, public.release_worker_heartbeat TO fixture_web;`);
   await db.query('INSERT INTO karixo_ops.managed_target SELECT true,$1,oid FROM pg_database WHERE datname=current_database()',[FIXTURE_MARKER]);
   for (const s of readFileSync('drizzle/pending/0043_platform_schema_health.sql','utf8').split('--> statement-breakpoint')) if(s.trim()) await db.query(s);
-  await db.query(readFileSync('deploy/gerdoo/worker-grants.sql','utf8'));
+  await db.query(readFileSync('deploy/runflare/worker-grants.sql','utf8'));
   await db.query(`INSERT INTO otp_challenges(phone,purpose,code_hash,created_at,expires_at)
     VALUES ('09000000091','login',repeat('f',64),now()-interval '3 days',now()-interval '2 days')`);
 } finally {await db.end();}
@@ -120,7 +122,7 @@ const db=new pg.Client({host:process.env.FIXTURE_DIR+'/sock',port:Number(process
 await db.connect();
 try {
   const {rows:[row]}=await db.query(`SELECT (SELECT count(*) FROM release_jobs WHERE status='succeeded')=6 AND
-    (SELECT count(*) FROM scheduled_runs WHERE trigger='gerdoo_worker')=6 AND EXISTS(SELECT 1 FROM release_worker_heartbeat) AND
+    (SELECT count(*) FROM scheduled_runs WHERE trigger='worker')=6 AND EXISTS(SELECT 1 FROM release_worker_heartbeat) AND
     NOT EXISTS(SELECT 1 FROM otp_challenges WHERE phone='09000000091') AS ready,
     (SELECT extract(epoch FROM seen_at)::text FROM release_worker_heartbeat) AS beat`);
   if(!row.ready) process.exitCode=1;

@@ -111,6 +111,10 @@ async function kpisForRole(
         .select({ value: count() })
         .from(specialistProfiles)
         .where(eq(specialistProfiles.verificationStatus, "pending"));
+      const [expiredDocs] = await db
+        .select({ value: count() })
+        .from(verificationDocuments)
+        .where(sql`${verificationDocuments.status}='approved' AND ${verificationDocuments.expiresAt} <= now()`);
       const [approvedSpecialists] = await db
         .select({ value: count() })
         .from(specialistProfiles)
@@ -121,6 +125,7 @@ async function kpisForRole(
         .where(eq(reviews.isReported, true));
       return [
         { label: "مدارک در صف بررسی", value: faNum(await countWhere(pendingDocs)), tone: "amber" },
+        { label: "مدارک منقضی‌شده", value: faNum(await countWhere(expiredDocs)), tone: "red" },
         { label: "متخصصان در انتظار تایید", value: faNum(await countWhere(pendingSpecialists)), tone: "blue" },
         { label: "متخصصان تاییدشده", value: faNum(await countWhere(approvedSpecialists)), tone: "green" },
         { label: "نظرات گزارش‌شده", value: faNum(await countWhere(reportedReviews)), tone: "red" },
@@ -179,6 +184,10 @@ async function kpisForRole(
         .select({ value: count() })
         .from(verificationDocuments)
         .where(eq(verificationDocuments.status, "pending"));
+      const [expiredVerifications] = await db
+        .select({ value: count() })
+        .from(verificationDocuments)
+        .where(sql`${verificationDocuments.status}='approved' AND ${verificationDocuments.expiresAt} <= now()`);
       return [
         { label: "کل کاربران", value: faNum(await countWhere(totalUsers)), tone: "blue" },
         { label: "متخصصان فعال", value: faNum(await countWhere(activeSpecialists)), tone: "green" },
@@ -186,6 +195,7 @@ async function kpisForRole(
         { label: "اختلافات باز", value: faNum(await countWhere(openDisputes)), tone: "red" },
         { label: "تیکت‌های بدون پاسخ", value: faNum(await countWhere(openTickets)), tone: "amber" },
         { label: "احراز در انتظار", value: faNum(await countWhere(pendingVerifications)), tone: "amber" },
+        { label: "مدارک منقضی‌شده", value: faNum(await countWhere(expiredVerifications)), tone: "red" },
       ];
     }
   }

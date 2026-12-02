@@ -45,15 +45,15 @@ async function withStubbedFetch<T>(
  *
  * `isProductionRuntime()` reads NODE_ENV *and* the hosting markers, so setting
  * NODE_ENV alone is not enough: a developer machine or a deploy preview also
- * carries CONTEXT/VERCEL_ENV, which would keep the dev fallbacks enabled and
+ * carries CONTEXT, which would keep the dev fallbacks enabled and
  * make these assertions depend on where the suite runs.
  */
 async function inProduction<T>(fn: () => Promise<T>): Promise<T> {
   const env = process.env as Record<string, string | undefined>;
-  const keys = ["NODE_ENV", "CONTEXT", "VERCEL_ENV", "NETLIFY"] as const;
+  const keys = ["NODE_ENV", "CONTEXT"] as const;
   const original = Object.fromEntries(keys.map((k) => [k, env[k]]));
   env.NODE_ENV = "production";
-  for (const k of ["CONTEXT", "VERCEL_ENV", "NETLIFY"]) delete env[k];
+  for (const k of ["CONTEXT"]) delete env[k];
   try {
     return await fn();
   } finally {
@@ -378,9 +378,7 @@ const tests: TestCase[] = [
           KARIXO_E2E_ISOLATED: "1",
           NODE_ENV: "test",
           CONTEXT: undefined,
-          VERCEL: undefined,
-          NETLIFY: undefined,
-          VERCEL_ENV: undefined,
+          KARIXO_MANAGED_RUNTIME: undefined,
           MELIPAYAMAK_USERNAME: undefined,
         },
         () => {

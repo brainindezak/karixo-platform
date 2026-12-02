@@ -20,10 +20,11 @@
 // component — call the API route instead.
 
 import { APPROVED_PAYOUT_BANK_CARD } from "@/core/finance/bank-card-status";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   serviceBookingConfigs,
+  services,
   specialistBankCards,
   specialistPortfolio,
   specialistProfiles,
@@ -33,6 +34,8 @@ import {
   verificationDocuments,
 } from "@/db/schema";
 import { isIdentityApproved } from "@/core/trust/identityStatus";
+import { latestEffectiveByType } from "@/core/trust/documentValidity";
+import { resolveRiskProfiles, fetchServiceCategoryChain } from "@/db/catalog";
 import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 import { resolveProfileCompletion } from "@/core/specialist/profileCompletion-db";
 import { getFeatureFlags } from "@/core/config/feature-flags-db";
@@ -40,6 +43,7 @@ import { CAPABILITY_REGISTRY } from "./registry";
 import type { CapabilityContext } from "./resolveCapabilities";
 import type { QualificationRowLike } from "@/core/trust/qualification";
 import type { ServiceWorkflowCategory } from "@/db/service-workflow";
+import { classifyServiceWorkflow } from "@/db/service-workflow";
 
 type Db = NodePgDatabase;
 
@@ -111,17 +115,15 @@ export async function buildCapabilityContext(
       status: verificationDocuments.status,
       submittedAt: verificationDocuments.submittedAt,
       createdAt: verificationDocuments.createdAt,
+      expiresAt: verificationDocuments.expiresAt,
     })
     .from(verificationDocuments)
     .where(eq(verificationDocuments.specialistId, specialistId))
     .orderBy(desc(verificationDocuments.submittedAt), desc(verificationDocuments.createdAt));
 
-  const documentsByType: Record<string, string> = {};
-  for (const doc of docs) {
-    if (!(doc.documentType in documentsByType)) {
-      documentsByType[doc.documentType] = doc.status;
-    }
-  }
+  // Latest EFFECTIVE status per type — an approved-but-expired document is
+  // reported as "expired" and satisfies no gate.
+  const documentsByType: Record<string, string> = latestEffectiveByType(docs);
 
   // Only ACTIVE claims count: a service the specialist switched off is not a
   // capability they hold.
@@ -134,6 +136,32 @@ export async function buildCapabilityContext(
         eq(specialistServices.isActive, true)
       )
     );
+
+  // Join the claim ids to the catalog rows once — risk resolution (override →
+  // seeded classifier) needs slug/name and must not guess.
+  const claimedServiceRows = claims.length
+    ? await db
+        .select({
+          id: services.id,
+          slug: services.slug,
+          name: services.name,
+          categoryId: services.categoryId,
+        })
+        .from(services)
+        .where(inArray(services.id, claims.map((c) => c.serviceId)))
+    : [];
+
+  // The claim join's category chains — used to derive a workflow category for
+  // claimed services that have no `service_booking_configs` row yet, from the
+  // DB rows themselves. Depth-aware (group → subcategory → top); the resolver
+  // never falls back to the static seed.
+  const claimedChains = new Map(
+    await Promise.all(
+      [...new Set(claimedServiceRows.map((r) => r.categoryId))].map(
+        async (categoryId) => [categoryId, await fetchServiceCategoryChain(db, categoryId)] as const
+      )
+    )
+  );
 
   const qualificationRows = await db
     .select()
@@ -161,6 +189,22 @@ export async function buildCapabilityContext(
   for (const config of configs) {
     serviceCategoriesByService[config.serviceId] =
       (config.serviceCategory as ServiceWorkflowCategory | null) ?? null;
+  }
+  // Gap-fill from the DB rows: a claim with no booking-config row still gets
+  // the workflow category derived from its service row + category tree — the
+  // same derivation the bookings path uses (classifyServiceWorkflow on the DB
+  // row). The seeded taxonomy is not consulted.
+  for (const svc of claimedServiceRows) {
+    if (svc.id in serviceCategoriesByService) continue;
+    const chain = claimedChains.get(svc.categoryId);
+    const topSlug = chain?.top?.slug ?? "";
+    const subSlug = chain?.sub?.slug ?? chain?.top?.slug ?? "";
+    serviceCategoriesByService[svc.id] = classifyServiceWorkflow({
+      slug: svc.slug,
+      name: svc.name,
+      categorySlug: topSlug,
+      subcategorySlug: subSlug,
+    });
   }
 
   const [cardRow, portfolioRow] = await Promise.all([
@@ -218,6 +262,11 @@ export async function buildCapabilityContext(
       workHours: Boolean(input?.hasWorkHours),
     },
     claimedServiceIds: claims.map((c) => c.serviceId),
+    riskByServiceId: Object.fromEntries(
+      [...(await resolveRiskProfiles(db, claimedServiceRows)).entries()].map(
+        ([id, resolved]) => [id, resolved.profile]
+      )
+    ),
     qualificationsByService,
     serviceCategoriesByService,
     approvedBankCards: Number(cardRow?.value ?? 0),

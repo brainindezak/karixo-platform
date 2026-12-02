@@ -112,11 +112,11 @@ export interface PaymentProvider {
  */
 /**
  * Mock payments are allowed only outside a REAL production deploy.
- * Aligned with `isProductionRuntime()` (P4): local development and Netlify
+ * Aligned with `isProductionRuntime()` (P4): local development and hosted
  * deploy-preview / branch-deploy builds may use the mock gateway — and then
  * ONLY when explicitly opted in via NEXT_PUBLIC_USE_MOCK_API=true while not in
- * a production context. A real production deploy (CONTEXT=production /
- * VERCEL_ENV=production, or NODE_ENV=production without a preview context) is
+ * a production context. A real production deploy (CONTEXT=production, or
+ * NODE_ENV=production without a preview context) is
  * ALWAYS fail-closed, even if NEXT_PUBLIC_USE_MOCK_API=true — that flag must
  * never mint money, confirm a payment, or parse a successful callback.
  */

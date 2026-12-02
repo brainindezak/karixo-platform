@@ -126,6 +126,17 @@ const ALL_DOCS_APPROVED = Object.fromEntries(
   [...IDENTITY_REQUIRED_DOCUMENT_TYPES, "license", "certificate"].map((t) => [t, "approved"])
 );
 
+// The production context builder ALWAYS carries the DB-resolved risk map
+// (service_risk_overrides → seeded classifier → fail closed). The fixtures
+// mirror that exactly — the resolver itself must never reach the static
+// taxonomy at runtime.
+const ALL_RISK_BY_ID = Object.fromEntries(
+  [LOW_SERVICE, LICENSED_SERVICE, HIGH_SERVICE, PROJECT_SERVICE].map((svc) => [
+    serviceIdFromSlug(svc.slug),
+    getServiceRiskProfile(svc.slug)!,
+  ])
+);
+
 /** A specialist who has cleared every gate. */
 function fullCtx(overrides: Partial<CapabilityContext> = {}): CapabilityContext {
   return {
@@ -147,6 +158,7 @@ function fullCtx(overrides: Partial<CapabilityContext> = {}): CapabilityContext 
       workHours: true,
     },
     claimedServiceIds: [LOW_ID],
+    riskByServiceId: { ...ALL_RISK_BY_ID },
     qualificationsByService: { [LOW_ID]: { status: "approved", path: "documented" } },
     serviceCategoriesByService: { [LOW_ID]: "appointment" },
     approvedBankCards: 1,
@@ -174,6 +186,7 @@ function newCtx(overrides: Partial<CapabilityContext> = {}): CapabilityContext {
       workHours: false,
     },
     claimedServiceIds: [],
+    riskByServiceId: { ...ALL_RISK_BY_ID },
     qualificationsByService: {},
     serviceCategoriesByService: {},
     approvedBankCards: 0,

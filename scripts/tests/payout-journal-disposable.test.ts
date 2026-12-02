@@ -85,14 +85,14 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
 
     assert.equal((await withdraw(50000.01)).status, 400);
     assert.equal((await withdraw(50000, "bad-id")).status, 400);
-    process.env.KARIXO_GERDOO="true";
+    process.env.KARIXO_MANAGED_RUNTIME="true";
     try {
       const blocked=await withdraw(50000);
       assert.equal(blocked.status,409);
       assert.equal((await blocked.json()).error,"PAYOUT_IDENTITY_REQUIRED");
       assert.equal((await walletService.getBalance("s")).availableBalance,200000);
       assert.deepEqual(await db.select().from(schema.settlements),[]);
-    } finally {delete process.env.KARIXO_GERDOO;}
+    } finally {delete process.env.KARIXO_MANAGED_RUNTIME;}
     await pool.query(`CREATE FUNCTION karixo_finance_shadow.fail_reservation_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'synthetic reservation failure'; END; $$;
       CREATE TRIGGER fail_reservation_fixture BEFORE INSERT ON karixo_finance_shadow.payout_reservations
@@ -110,11 +110,11 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
     const state = async (id: string) => (await db.select().from(schema.settlements).where(eq(schema.settlements.id, id)))[0].status;
     assert.equal((await walletService.getBalance("s")).availableBalance, 40000);
 
-    process.env.KARIXO_GERDOO="true";
+    process.env.KARIXO_MANAGED_RUNTIME="true";
     try {
-      assert.equal((await decide("maker",main,"approve")).status,409,"old request cannot be approved on Gerdoo");
+      assert.equal((await decide("maker",main,"approve")).status,409,"old request cannot be approved on the managed target");
       assert.equal(await state(main),"pending");
-    } finally {delete process.env.KARIXO_GERDOO;}
+    } finally {delete process.env.KARIXO_MANAGED_RUNTIME;}
 
     // A changed destination must not be approved even if approved when requested.
     await db.update(schema.specialistBankCards).set({ verificationStatus: "rejected" }).where(eq(schema.specialistBankCards.id, card.id));
