@@ -4418,56 +4418,56 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-assurance-pg.ts",
-      "line": 100,
+      "line": 107,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-assurance-pg.ts",
-      "line": 127,
+      "line": 134,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-assurance-pg.ts",
-      "line": 129,
+      "line": 136,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-assurance-pg.ts",
-      "line": 195,
+      "line": 202,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-assurance-pg.ts",
-      "line": 197,
+      "line": 204,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-assurance-pg.ts",
-      "line": 274,
+      "line": 281,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-assurance-pg.ts",
-      "line": 276,
+      "line": 283,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-assurance-pg.ts",
-      "line": 315,
+      "line": 322,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
