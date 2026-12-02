@@ -1,3 +1,5 @@
+> **سند تاریخی (پیش از مهاجرت نهایی به Runflare، ۲۰۲۶-۱۲):** سکوی مقصد نهایی Runflare است؛ [راهنمای Runflare](docs/RUNFLARE-DEPLOY-FA.md) و [تحویل نهایی](docs/FINAL-PRODUCTION-HANDOFF-FA.md) مرجع‌اند. اشاره‌های Gerdoo/گردو/Netlify در این سند وضعیت زمان نگارش را نشان می‌دهند و دستور فعلی نیستند.
+
 # PHASE COMPLETION REPORT — P4 (Playwright E2E)
 
 **Date:** 2026-08-31 · **Checkpoint:** `pre-p4-implementation` (pre-existing, P5 state) · **Status:** IMPLEMENTED — pending your approval to continue to **P1**

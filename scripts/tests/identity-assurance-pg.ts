@@ -90,9 +90,9 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
     } finally {await revised.query("ROLLBACK");revised.release();}
     delete process.env.IDENTITY_ENFORCE_STAGING_SETTLEMENT;
     assert.equal(await identityPayoutAllowed(db,settler.id,card,iban,snapshot),false,"disabling pilot cannot bypass a captured proof");
-    process.env.KARIXO_GERDOO="true";
-    assert.equal(await identityPayoutAllowed(db,settler.id,card,iban),false,"Gerdoo does not downgrade to legacy proof");
-    delete process.env.KARIXO_GERDOO;
+    process.env.KARIXO_MANAGED_RUNTIME="true";
+    assert.equal(await identityPayoutAllowed(db,settler.id,card,iban),false,"managed staging target does not downgrade to legacy proof");
+    delete process.env.KARIXO_MANAGED_RUNTIME;
     process.env.IDENTITY_ENFORCE_STAGING_SETTLEMENT="true";
     const connection=await pool.connect();
     try {
@@ -159,7 +159,7 @@ export async function runAssuranceFixtures(t:TestContext, pool:Pool, db:{execute
     await assert.rejects(()=>p.submitVideo(video,claim,again,phrase,"Test99",media,"video/webm"),{code:"CLIP_REPLAYED"});
     assert.equal((await p.cancelVideo(video,again)).status,"CANCELLED");
   });
-  await t.test("Gerdoo document upload admits only specialists and publishes only scanned bytes to the verification bucket",async()=>{
+  await t.test("Managed document upload admits only specialists and publishes only scanned bytes to the verification bucket",async()=>{
     const upload=(await import("@/app/api/files/upload/route")).POST;
     const data=Buffer.from("%PDF-1.7\n% fixture-only\n%%EOF\n");
     let scannerReply="stream: TestSig FOUND\0", scanned=0,puts=0;

@@ -1,3 +1,5 @@
+> **سند تاریخی (پیش از مهاجرت نهایی به Runflare، ۲۰۲۶-۱۲):** سکوی مقصد نهایی Runflare است؛ [راهنمای Runflare](docs/RUNFLARE-DEPLOY-FA.md) و [تحویل نهایی](docs/FINAL-PRODUCTION-HANDOFF-FA.md) مرجع‌اند. اشاره‌های Gerdoo/گردو/Netlify در این سند وضعیت زمان نگارش را نشان می‌دهند و دستور فعلی نیستند.
+
 # Runbook پیشنهادی استقرار گردو — اجرا نشده
 
 **تغییر DNS، انتشار، migration و اتصال واقعی به تأیید جداگانه نیاز دارند.** میزبان فقط گردو. مستند [Next.js گردو](https://gerdoo.cloud/guides/deploy-nextjs)، [شبکه](https://docs.gerdoo.cloud/networking)، [Cron](https://docs.gerdoo.cloud/config/cron).

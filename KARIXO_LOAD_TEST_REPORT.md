@@ -1,3 +1,5 @@
+> **سند تاریخی (پیش از مهاجرت نهایی به Runflare، ۲۰۲۶-۱۲):** سکوی مقصد نهایی Runflare است؛ [راهنمای Runflare](docs/RUNFLARE-DEPLOY-FA.md) و [تحویل نهایی](docs/FINAL-PRODUCTION-HANDOFF-FA.md) مرجع‌اند. اشاره‌های Gerdoo/گردو/Netlify در این سند وضعیت زمان نگارش را نشان می‌دهند و دستور فعلی نیستند.
+
 # گزارش بار — برنامه آزمون، نه نتیجهٔ اندازه‌گیری
 
 **k6 `NOT_TESTED`؛ پذیرش ظرفیت `BLOCKED`**. نه Gerdoo staging، نه شاخص CPU/IOPS تولید و نه نتیجه load واقعی موجود است. Next build محلی آزمون ظرفیت نیست. پیش‌بینی [مدل هزینه](KARIXO_INFRASTRUCTURE_COST_MODEL.md) فقط ورودی است.

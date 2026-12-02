@@ -83,9 +83,7 @@ const tests: TestCase[] = [
     test: () => {
       // The dev-tools flag is gone; the only local-dev gate that remains must
       // never report true for a production or deployed runtime.
-      const deployed = Boolean(
-        process.env.NETLIFY || process.env.VERCEL || process.env.CONTEXT || process.env.VERCEL_ENV
-      );
+      const deployed = Boolean(process.env.CONTEXT || process.env.KARIXO_MANAGED_RUNTIME === "true");
       if (isProductionRuntime() || deployed) return !isLocalDevelopmentRuntime();
       return isLocalDevelopmentRuntime() === true || isProductionRuntime() === false;
     },

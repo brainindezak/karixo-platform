@@ -1,5 +1,5 @@
 // ─── SCHEDULED JOB ORCHESTRATOR (P2) ─────────────────────────────────────
-// Platform-agnostic: the Netlify scheduled functions (karixo-scheduler-*)
+// Platform-agnostic: the executors call into this module
 // and the background worker (karixo-maintenance-worker) are thin wrappers
 // around this module, and the test suite drives it directly.
 //
@@ -9,7 +9,7 @@
 //     never partial harm: every underlying service is idempotent).
 //   - Every run is recorded in `scheduled_runs` for observability (job name,
 //     trigger, timings, processed count, error).
-//   - Bounded batches keep each scheduled tick well inside Netlify's 30 s
+//   - Bounded batches keep each scheduled tick well inside a scheduler's time
 //     window; the heavy cleanup pass runs in the background worker (15 min).
 //   - The orchestrator accepts no user input and performs no authorization
 //     itself — the platform (scheduled/background invocation) or the admin
@@ -169,7 +169,7 @@ export async function runQueuedMaintenance(name: string, conn: MaintenanceConnec
   const startedAt = new Date();
   const result = await JOB_RUNNERS[job](conn, true);
   if (result.error) throw Object.assign(new Error("Maintenance step failed"), { code: "MAINTENANCE_INCOMPLETE" });
-  await conn.insert(scheduledRuns).values({ jobName: job, trigger: "gerdoo_worker", startedAt,
+  await conn.insert(scheduledRuns).values({ jobName: job, trigger: "worker", startedAt,
     finishedAt: new Date(), success: true, processedCount: result.processed });
 }
 

@@ -13,7 +13,7 @@ assert.match(file, /^\/tmp\/karixo-qa\.[A-Za-z0-9]{8}\/public-sessions$/);
 const root = dirname(file);
 const socket = join(root, "sock");
 assert.equal(process.env.DATABASE_URL, `postgresql://karixo_qa@localhost/postgres?host=${socket}`);
-for (const key of ["NETLIFY", "VERCEL", "CONTEXT", "VERCEL_ENV"]) assert.equal(process.env[key], undefined);
+for (const key of ["CONTEXT", "KARIXO_MANAGED_RUNTIME"]) assert.equal(process.env[key], undefined);
 for (const directory of [root, socket]) {
   const stat = lstatSync(directory);
   assert.ok(stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o077) === 0);

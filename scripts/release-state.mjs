@@ -9,7 +9,7 @@ const tags = JSON.parse(readFileSync(new URL('meta/_journal.json', drizzle), 'ut
 const sources = new Map(tags.map(tag => [tag, { sha256: migrationChecksum(readFileSync(new URL(`${tag}.sql`, drizzle), 'utf8')) }]));
 
 /** Structural, read-only release checks; not evidence of functional provider, grant, or DR acceptance. */
-export async function inspectReleaseState(db, { realtime = false, quota = false, gerdoo = false } = {}) {
+export async function inspectReleaseState(db, { realtime = false, quota = false, managedRuntime = false } = {}) {
   const issues = [];
   const { rows: [schema] } = await db.query(`SELECT current_setting('transaction_read_only') = 'on' AS readonly,
     to_regclass('public._karixo_migrations') IS NOT NULL AS ledger,
@@ -47,7 +47,7 @@ export async function inspectReleaseState(db, { realtime = false, quota = false,
   if (!chat.privacy) issues.push('CHAT_PRIVACY_NOT_READY');
   if (quota && !chat.quota) issues.push('CHAT_QUOTA_NOT_READY');
   if (realtime && chat.published !== 2) issues.push('REALTIME_PUBLICATION_NOT_READY');
-  if (gerdoo) {
+  if (managedRuntime) {
     const { rows: [ops] } = await db.query(`SELECT
       to_regclass('public.release_jobs') IS NOT NULL AND to_regclass('public.release_job_receipts') IS NOT NULL
       AND to_regclass('public.direct_upload_intents') IS NOT NULL
@@ -65,7 +65,7 @@ export async function inspectReleaseState(db, { realtime = false, quota = false,
       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c INNER JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid
         WHERE n.nspname='public' AND c.relname IN ('users','sessions','messages','notifications','stored_files','release_jobs','direct_upload_intents')
           AND pg_has_role(current_user,c.relowner,'MEMBER')) AS ok`);
-    if (!ops?.ok) issues.push('GERDOO_RUNTIME_GRANTS_NOT_READY');
+    if (!ops?.ok) issues.push('MANAGED_RUNTIME_GRANTS_NOT_READY');
   }
   return { issues, legacyEntriesUnverified: applied.size - markers.length };
 }

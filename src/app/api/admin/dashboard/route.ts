@@ -208,7 +208,7 @@ export async function GET(req: NextRequest) {
           payment: { ok: false, label: "پرداخت واقعی تا تأیید قرارداد provider غیرفعال است" },
           email: { ok: false, label: "provider ارسال ایمیل پیاده‌سازی نشده است" },
           cache: { ok: false, label: "سرویس cache مستقل پیکربندی نشده است" },
-          queue: { ok: false, label: process.env.KARIXO_GERDOO === "true" ? "نتیجهٔ heartbeat در پایش خصوصی وابستگی‌ها بررسی می‌شود" : "صف/worker مستقل در این deployment پیکربندی نشده است" },
+          queue: { ok: false, label: process.env.KARIXO_MANAGED_RUNTIME === "true" ? "نتیجهٔ heartbeat در پایش خصوصی وابستگی‌ها بررسی می‌شود" : "صف/worker مستقل در این deployment پیکربندی نشده است" },
         },
       },
     });

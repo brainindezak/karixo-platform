@@ -10,14 +10,14 @@ for (const signal of ['SIGINT','SIGTERM']) process.on(signal, () => controller.a
 const log = (event, other = {}) => console.log(JSON.stringify({ component: 'worker', event, ...other }));
 async function run() {
   const injectedSha = process.env.KARIXO_RELEASE_SHA?.trim();
-  const imageSha = process.env.KARIXO_GERDOO === 'true'
+  const imageSha = process.env.KARIXO_MANAGED_RUNTIME === 'true'
     ? (await readFile('/app/image-release-sha', 'utf8')).trim()
     : null;
   if (imageSha && injectedSha && injectedSha !== imageSha) throw new Error('WORKER_IMAGE_MISMATCH');
   const sha = injectedSha || imageSha;
   if (sha) process.env.KARIXO_RELEASE_SHA = sha;
   const target = parseManagedTargetId(process.env.KARIXO_MANAGED_TARGET_ID);
-  if (process.env.KARIXO_GERDOO === 'true' && (process.env.DATABASE_SSL !== 'verify-full' || process.env.MIGRATION_DATABASE_URL)) throw new Error('INVALID_WORKER_CONFIG');
+  if (process.env.KARIXO_MANAGED_RUNTIME === 'true' && (process.env.DATABASE_SSL !== 'verify-full' || process.env.MIGRATION_DATABASE_URL)) throw new Error('INVALID_WORKER_CONFIG');
   const config = managedPgConfig(process.env.DATABASE_URL ?? '');
   if (!target || !/^[a-f0-9]{40}$/.test(sha ?? '') || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' ||
       !matchesManagedEndpoint(config, process.env.KARIXO_MANAGED_TARGET_ENDPOINT)) throw new Error('INVALID_WORKER_CONFIG');

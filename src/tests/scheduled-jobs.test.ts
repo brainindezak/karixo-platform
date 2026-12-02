@@ -6,16 +6,15 @@
 //   - orchestrator failure isolation (one job throws ⇒ others still run and
 //     the error is recorded in `scheduled_runs`)
 //   - bounded cleanup resumability (limit deletes only N rows per pass)
-//   - background worker fail-closed auth (no/mismatched secret ⇒ 401)
-//   - netlify.toml regression guard (esbuild bundler + schedules present)
+//   - retired-surface guards: no HTTP maintenance endpoint, no netlify.toml
 //
 // Talks to a real database (same pattern as the other suites): requires
-// DATABASE_URL and migration 0028 applied.
+// DATABASE_URL and migration 0028 applied. The production executor is the
+// Docker worker (scripts/run-worker.mjs + scripts/maintenance-handler.ts),
+// exercised against a real database in scripts/tests/release-jobs-disposable.test.ts.
 
 import { db } from "@/db";
 import { sql, eq, gt } from "drizzle-orm";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   bookings,
   bookingEvents,
@@ -33,11 +32,8 @@ import {
   runHourlyJobs,
 } from "@/services/maintenance/scheduler-run";
 import { cleanupExpiredSessions } from "@/services/maintenance/cleanup-service";
-// The Netlify function is ESM (.mjs) with no TS declarations; tsx loads it at
-// runtime. `@ts-expect-error` stays armed — if declarations are ever added,
-// this line starts failing and the import should be typed properly.
-// @ts-expect-error .mjs Netlify function has no type declarations
-import { handler as maintenanceWorkerHandler } from "../../netlify/functions/karixo-maintenance-worker.mjs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 let passed = 0;
 let failed = 0;
@@ -136,16 +132,13 @@ async function main() {
     `);
     check("migration 0028 applied: scheduled_runs table exists", tbl.rows[0]?.exists === true);
 
-    const netlifyToml = readFileSync(join(process.cwd(), "netlify.toml"), "utf8");
+    // The retired serverless executor is gone; maintenance runs as the
+    // private Docker worker (least-privilege PG role, queue, advisory lock).
+    check("netlify.toml is gone (no serverless executor)", !existsSync(join(process.cwd(), "netlify.toml")));
+    const dockerfile = readFileSync(join(process.cwd(), "Dockerfile"), "utf8");
     check(
-      "netlify.toml forces esbuild bundler (required for @/ alias)",
-      /node_bundler\s*=\s*"esbuild"/.test(netlifyToml)
-    );
-    check(
-      "netlify.toml declares @hourly and @daily schedules + background worker",
-      netlifyToml.includes('schedule = "@hourly"') &&
-        netlifyToml.includes('schedule = "@daily"') &&
-        netlifyToml.includes('background = true')
+      "the Docker worker is the maintenance executor (FROM runtime AS worker + run-worker.mjs)",
+      dockerfile.includes("FROM runtime AS worker") && existsSync(join(process.cwd(), "scripts/run-worker.mjs"))
     );
 
     // ── 1. Auto-release: idempotent double-run ────────────────────────────
@@ -267,24 +260,6 @@ async function main() {
       .where(eq(sessions.userId, uid));
     check("only the non-expired session survives bounded cleanup", remainingSessions.length === 1 && remainingSessions[0].id === `sess_p2e_3_${stamp}`, remainingSessions);
 
-    // ── 8. Background worker: fail-closed auth ────────────────────────────
-    const originalSecret = process.env.KARIXO_MAINTENANCE_SECRET;
-    try {
-      process.env.KARIXO_MAINTENANCE_SECRET = "test-secret";
-      const noHeader = await maintenanceWorkerHandler({ headers: {} });
-      check("worker without secret header → 401", noHeader.statusCode === 401, noHeader.statusCode);
-      const wrongHeader = await maintenanceWorkerHandler({ headers: { "x-karixo-maintenance-secret": "wrong" } });
-      check("worker with wrong secret header → 401", wrongHeader.statusCode === 401, wrongHeader.statusCode);
-      const ok = await maintenanceWorkerHandler({ headers: { "x-karixo-maintenance-secret": "test-secret" } });
-      check("worker with correct secret header → 200", ok.statusCode === 200, ok.statusCode);
-
-      delete process.env.KARIXO_MAINTENANCE_SECRET;
-      const unset = await maintenanceWorkerHandler({ headers: { "x-karixo-maintenance-secret": "test-secret" } });
-      check("worker with secret unset → 401 (fail-closed)", unset.statusCode === 401, unset.statusCode);
-    } finally {
-      if (originalSecret === undefined) delete process.env.KARIXO_MAINTENANCE_SECRET;
-      else process.env.KARIXO_MAINTENANCE_SECRET = originalSecret;
-    }
   } finally {
     // ── Cleanup (best-effort; cascade covers bookings→events) ─────────────
     const userIds = [

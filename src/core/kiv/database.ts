@@ -54,8 +54,6 @@ function deploymentFlagIsActive(value: string | undefined): boolean {
 export function validateKivDatabaseEnvironment(env: KivDatabaseEnvironment = process.env): URL {
   if (
     env.KIV_APP_SELF_HOSTED !== "true" ||
-    deploymentFlagIsActive(env.NETLIFY) ||
-    deploymentFlagIsActive(env.VERCEL) ||
     deploymentFlagIsActive(env.AWS_LAMBDA_FUNCTION_NAME) ||
     deploymentFlagIsActive(env.LAMBDA_TASK_ROOT) ||
     env.NEXT_RUNTIME?.toLowerCase() === "edge"

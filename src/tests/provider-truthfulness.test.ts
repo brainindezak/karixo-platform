@@ -20,18 +20,15 @@ async function main() {
   const previousEnv = {
     nodeEnv: env.NODE_ENV,
     context: env.CONTEXT,
-    vercelEnv: env.VERCEL_ENV,
     storageProvider: env.STORAGE_PROVIDER,
   };
   env.NODE_ENV = "production";
   env.CONTEXT = "production";
-  env.VERCEL_ENV = "production";
   env.STORAGE_PROVIDER = "mock";
   const { storageService: productionStorage } = await import("@/services/storage/storage-service");
   check("production runtime resolves STORAGE_PROVIDER=mock to fail-closed", productionStorage.activeProviderName === "fail_closed");
   if (previousEnv.nodeEnv === undefined) delete env.NODE_ENV; else env.NODE_ENV = previousEnv.nodeEnv;
   if (previousEnv.context === undefined) delete env.CONTEXT; else env.CONTEXT = previousEnv.context;
-  if (previousEnv.vercelEnv === undefined) delete env.VERCEL_ENV; else env.VERCEL_ENV = previousEnv.vercelEnv;
   if (previousEnv.storageProvider === undefined) delete env.STORAGE_PROVIDER; else env.STORAGE_PROVIDER = previousEnv.storageProvider;
 
   const storageService = readFileSync(join(process.cwd(), "src/services/storage/storage-service.ts"), "utf8");

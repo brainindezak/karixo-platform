@@ -12,7 +12,7 @@ clean() { env -i PATH="$PATH" HOME="$work" LC_ALL=C LD_LIBRARY_PATH="${LD_LIBRAR
 finish() {
   local code=$?
   if ((code)); then
-    printf '::error title=Gerdoo isolated runtime fixture::failure in %s (exit %s)\n' "$phase" "$code"
+    printf '::error title=Managed isolated runtime fixture::failure in %s (exit %s)\n' "$phase" "$code"
     docker logs --tail 25 "$web" 2>/dev/null || true; docker logs --tail 25 "$worker" 2>/dev/null || true; fi
   docker rm -f "$web" "$worker" "$name-refused" >/dev/null 2>&1 || true
   [[ ! -f "$work/db/postmaster.pid" ]] || clean "$bin/pg_ctl" -D "$work/db" -m fast -w stop >/dev/null
@@ -68,7 +68,7 @@ try {
       public.payments, public.scheduled_runs, public.release_worker_heartbeat TO fixture_web;`);
   await db.query('INSERT INTO karixo_ops.managed_target SELECT true,$1,oid FROM pg_database WHERE datname=current_database()',[FIXTURE_MARKER]);
   for (const s of readFileSync('drizzle/pending/0043_platform_schema_health.sql','utf8').split('--> statement-breakpoint')) if(s.trim()) await db.query(s);
-  await db.query(readFileSync('deploy/gerdoo/worker-grants.sql','utf8'));
+  await db.query(readFileSync('deploy/runflare/worker-grants.sql','utf8'));
   await db.query(`INSERT INTO otp_challenges(phone,purpose,code_hash,created_at,expires_at)
     VALUES ('09000000091','login',repeat('f',64),now()-interval '3 days',now()-interval '2 days')`);
 } finally {await db.end();}
@@ -120,7 +120,7 @@ const db=new pg.Client({host:process.env.FIXTURE_DIR+'/sock',port:Number(process
 await db.connect();
 try {
   const {rows:[row]}=await db.query(`SELECT (SELECT count(*) FROM release_jobs WHERE status='succeeded')=6 AND
-    (SELECT count(*) FROM scheduled_runs WHERE trigger='gerdoo_worker')=6 AND EXISTS(SELECT 1 FROM release_worker_heartbeat) AND
+    (SELECT count(*) FROM scheduled_runs WHERE trigger='worker')=6 AND EXISTS(SELECT 1 FROM release_worker_heartbeat) AND
     NOT EXISTS(SELECT 1 FROM otp_challenges WHERE phone='09000000091') AS ready,
     (SELECT extract(epoch FROM seen_at)::text FROM release_worker_heartbeat) AS beat`);
   if(!row.ready) process.exitCode=1;

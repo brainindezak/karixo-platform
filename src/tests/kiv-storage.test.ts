@@ -109,7 +109,7 @@ async function main() {
       artifactKind: "selfie",
     }), "KIV_ARTIFACT_NOT_FOUND"));
 
-    check("serverless storage configuration is rejected", throwsCode(() => resolveKivLocalStorageConfig({ KIV_STORAGE_MODE: "local_encrypted", KIV_STORAGE_ROOT: root, KIV_ACTIVE_KEY_VERSION: "k1", KIV_KEYRING_JSON: JSON.stringify({ k1: key.toString("base64") }), NETLIFY: "true" }), "KIV_STORAGE_DISABLED"));
+    check("serverless storage configuration is rejected", throwsCode(() => resolveKivLocalStorageConfig({ KIV_STORAGE_MODE: "local_encrypted", KIV_STORAGE_ROOT: root, KIV_ACTIVE_KEY_VERSION: "k1", KIV_KEYRING_JSON: JSON.stringify({ k1: key.toString("base64") }), AWS_LAMBDA_FUNCTION_NAME: "fixture-lambda" }), "KIV_STORAGE_DISABLED"));
     check("storage mode is opt-in", throwsCode(() => resolveKivLocalStorageConfig({ KIV_STORAGE_MODE: "supabase", KIV_STORAGE_ROOT: root }), "KIV_STORAGE_DISABLED"));
     check("malformed or undersized keys are rejected", throwsCode(() => parseKivKeyring(JSON.stringify({ k1: Buffer.alloc(8).toString("base64") }), "k1"), "KIV_STORAGE_CONFIG_INVALID"));
   } finally {

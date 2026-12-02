@@ -1,19 +1,19 @@
 // ─── PROXY BUNDLE CONTRACT TESTS ───────────────────────────────────────────
 //
-// Guards the production-runtime regression that broke the Netlify deploy with
+// Guards the production-runtime regression that broke a serverless deploy with
 // "nextHandler is not a function".
 //
 // Cause: `src/proxy.ts` imported SESSION_COOKIE from `session-manager`, which
 // imports `@/db` → `pg`. Turbopack treats `pg` as an *async external*, which
 // turns every module in that import chain into a Turbopack async module.
-// Async modules publish their exports on a later microtask, but Netlify's
+// Async modules publish their exports on a later microtask, but the
 // generated Node-middleware wrapper loads the entry synchronously:
 //
 //     const handlerMod = require("./" + middlewareEntrypoint);
 //     const handler = handlerMod.default || handlerMod;   // -> {} not a fn
 //     export default handler
 //
-// so Netlify called an object and crashed at runtime on every matched page.
+// so the wrapper called an object and crashed at runtime on every matched page.
 //
 // These tests assert the two properties that keep the bundle loadable:
 //   1. src/proxy.ts must not (transitively) import the database layer.
@@ -145,7 +145,7 @@ check("the proxy import graph never reaches the database layer", () => {
     }
     throw new Error(
       "src/proxy.ts transitively imports the DB layer, which makes the " +
-        "bundle an async module and breaks Netlify:\n     " +
+        "bundle an async module and breaks the serverless wrapper:\n     " +
         chain.join("\n       → ")
     );
   }
@@ -241,17 +241,17 @@ if (!existsSync(BUILT)) {
       assert(
         !head.includes("e.a(async"),
         "the proxy entry compiled to an async module — its exports are " +
-          "published on a microtask and Netlify's synchronous require() " +
+          "published on a microtask and the synchronous require() " +
           "will see {} and throw 'nextHandler is not a function'"
       );
     }
     assert(found, "could not locate the proxy module in any loaded chunk");
   });
 
-  check("Netlify's synchronous require() yields a callable handler", () => {
+  check("a synchronous require() yields a callable handler", () => {
     const req = createRequire(join(ROOT, ".next", "server", "/"));
     const mod = req("./middleware.js") as Record<string, unknown>;
-    const handler = (mod.default as unknown) || mod; // exact Netlify line
+    const handler = (mod.default as unknown) || mod; // exact serverless-wrapper line
     assert(
       typeof handler === "function",
       `handlerMod.default || handlerMod resolved to ${typeof handler}, not a ` +

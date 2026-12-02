@@ -11,7 +11,7 @@
 // to avoid database pressure. Every function accepts an optional `limit`
 // (rows deleted per call): the bounded form is resumable — the same
 // `WHERE` predicate selects the next batch on the following tick — which is
-// what keeps a single scheduled tick inside Netlify's 30 s window (P2).
+// what keeps a single scheduled tick well inside a scheduler budget (P2).
 
 import { lt, and, eq, inArray, sql } from "drizzle-orm";
 import { safeServiceErrorCode } from "@/core/observability/error-code";

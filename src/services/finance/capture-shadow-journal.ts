@@ -8,7 +8,7 @@ type Conn = Pick<typeof db, "execute">;
 export function captureShadowEnabled(provider: string | null): boolean {
   return process.env.NODE_ENV === "test" &&
     process.env.KARIXO_TEST_CAPTURE_JOURNAL === "true" && provider === "mock" &&
-    process.env.CONTEXT !== "production" && process.env.VERCEL_ENV !== "production";
+    process.env.CONTEXT !== "production";
 }
 
 export interface CaptureAllocation {

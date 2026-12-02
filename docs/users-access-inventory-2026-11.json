@@ -2649,7 +2649,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/dev-mode-security.test.ts",
-      "line": 149,
+      "line": 154,
       "operation": "delete",
       "category": "test-only",
       "function": "<anonymous>",
@@ -3251,7 +3251,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/scheduled-jobs.test.ts",
-      "line": 90,
+      "line": 86,
       "operation": "insert",
       "category": "test-only",
       "function": "seedBooking",
@@ -3270,7 +3270,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/scheduled-jobs.test.ts",
-      "line": 253,
+      "line": 246,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -3295,7 +3295,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/scheduled-jobs.test.ts",
-      "line": 305,
+      "line": 280,
       "operation": "delete",
       "category": "test-only",
       "function": "main",

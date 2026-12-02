@@ -34,14 +34,12 @@ jobs:
           mapfile -t tests < <(find scripts/tests -maxdepth 1 -name '*.test.*' ! -name '*-disposable.test.*' | sort)
           node --import tsx --test "${tests[@]}"
       - run: npm audit --omit=dev --audit-level=high
-      - name: Offline hosted Netlify-shaped build without test auth
+      - name: Offline hosted build without test auth
         run: |
           npm run build:hosted
-          test -f .next/standalone/server.js
+          test -f .next/BUILD_ID
         env:
           CONTEXT: deploy-preview
-          NETLIFY: 'true'
-          NEXT_PRIVATE_STANDALONE: 'true'
           NEXT_PUBLIC_SITE_URL: https://fixture.invalid
       - name: Rendered SEO and GEO contracts (isolated PostgreSQL)
         shell: bash
@@ -155,8 +153,8 @@ jobs:
           IDENTITY_TEST_BROWSER: ${{ matrix.browser }}
           NEXT_PUBLIC_SITE_URL: https://fixture.invalid
 
-  gerdoo-image:
-    name: Gerdoo image build and boot guard
+  image:
+    name: Runflare image build and boot guard
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -215,8 +213,8 @@ jobs:
         run: |
           set -o pipefail
           B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
-          if LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-gerdoo-container-fixture.sh "$B/bin" 2>&1 | tee "$RUNNER_TEMP/gerdoo-container.log"; then
+          if LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-container-fixture.sh "$B/bin" 2>&1 | tee "$RUNNER_TEMP/image-container.log"; then
             exit 0
           fi
-          tail -n 12 "$RUNNER_TEMP/gerdoo-container.log" | tr -d '\r' | sed -e 's/%/%25/g' | while IFS= read -r line; do printf '::error title=Gerdoo container fixture::%s\n' "$line"; done
+          tail -n 12 "$RUNNER_TEMP/image-container.log" | tr -d '\r' | sed -e 's/%/%25/g' | while IFS= read -r line; do printf '::error title=Image container fixture::%s\n' "$line"; done
           exit 1

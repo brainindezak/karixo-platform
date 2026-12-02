@@ -30,7 +30,7 @@ import { buildTaxonomySeedRows } from "./taxonomy-seed";
 async function main() {
   const isProdRuntime = isProductionRuntime();
   const isDeployedRuntime = Boolean(
-    process.env.NETLIFY || process.env.VERCEL || process.env.CONTEXT
+    process.env.CONTEXT || process.env.KARIXO_MANAGED_RUNTIME === "true"
   );
 
   // Refuse before any writes: the seed is a reference-data tool for a local

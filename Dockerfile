@@ -49,7 +49,7 @@ FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 COPY --from=release-meta /release-sha /app/image-release-sha
 RUN test "$(grep -Ec '^[a-f0-9]{40}$' /app/image-release-sha)" = 1
-ENV NODE_ENV=production CONTEXT=production KARIXO_GERDOO=true NEXT_TELEMETRY_DISABLED=1
+ENV NODE_ENV=production CONTEXT=production KARIXO_MANAGED_RUNTIME=true NEXT_TELEMETRY_DISABLED=1
 COPY --from=production-deps /app/node_modules ./node_modules
 COPY --from=deps /app/package.json ./package.json
 COPY scripts/managed-postgres.mjs scripts/managed-target.mjs scripts/release-jobs.mjs scripts/run-worker.mjs ./scripts/
@@ -78,10 +78,10 @@ CMD ["node", "scripts/run-worker.mjs"]
 
 FROM runtime AS web
 COPY --from=build --chown=node:node /app/.next ./.next
-# Runflare target entrypoint (preflight + `next start` on 0.0.0.0). It never
+# Runflare entrypoint (preflight + `next start` on 0.0.0.0). It never
 # migrates: the deploy command does, so a slow database cannot become a restart
-# loop. `KARIXO_ENTRYPOINT` on the runtime layer selects it, so the Gerdoo `web`
-# target keeps its existing command and its CI boot guard unchanged.
+# loop. The `runflare-web` target below serves the same image on the port a
+# Runflare Next.js preset routes to (3000); `web` serves it on 8080.
 COPY --chown=node:node deploy/runflare/web-start.sh ./deploy/runflare/web-start.sh
 COPY --chown=node:node scripts/startup-check.mjs ./scripts/startup-check.mjs
 COPY --from=build /app/public ./public
@@ -95,12 +95,11 @@ ARG NEXT_PUBLIC_SENTRY_DSN
 ARG NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN
 ARG NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN
 ENV PORT=8080 NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL SEO_CANONICAL_ORIGIN=$NEXT_PUBLIC_SITE_URL NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN=$NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN=$NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN
-COPY deploy/gerdoo/web-start.sh ./deploy/gerdoo/web-start.sh
 COPY scripts/check-managed-auth.mjs ./scripts/check-managed-auth.mjs
 EXPOSE 8080 3000
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/api/live',{signal:AbortSignal.timeout(3500)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-CMD ["sh", "deploy/gerdoo/web-start.sh"]
+CMD ["sh", "deploy/runflare/web-start.sh"]
 
 # ── Runflare web target ─────────────────────────────────────────────────────
 # Same application image as `web`, with the Runflare entrypoint and the port
@@ -119,9 +118,11 @@ COPY scripts ./scripts
 COPY src ./src
 COPY drizzle ./drizzle
 COPY tsconfig.json ./tsconfig.json
-COPY deploy/gerdoo/release.sh ./deploy/gerdoo/release.sh
+# The release command requires the build-time reference-data bundle; it fails
+# closed without one, so it must come from this exact commit's build stage.
+COPY --from=build --chown=node:node /app/scripts/.build ./scripts/.build
 USER node
-CMD ["sh", "deploy/gerdoo/release.sh", "plan"]
+CMD ["node", "scripts/release-runflare.mjs"]
 
 # Private backup job. pg_dump 18 can read older supported PostgreSQL servers.
 # Mount CA and rclone config read-only, a quota-sized private TMPDIR, and
@@ -133,7 +134,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends age rclone open
 COPY --from=runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=production-deps /app/node_modules ./node_modules
 COPY scripts/managed-postgres.mjs scripts/managed-target.mjs scripts/capture-postgres-backup.mjs ./scripts/
-COPY deploy/gerdoo/publish-backup.sh deploy/gerdoo/capture-object-backup.sh ./deploy/gerdoo/
+COPY deploy/backup/publish-backup.sh deploy/backup/capture-object-backup.sh ./deploy/backup/
 USER postgres
 ENTRYPOINT ["node", "scripts/capture-postgres-backup.mjs"]
 

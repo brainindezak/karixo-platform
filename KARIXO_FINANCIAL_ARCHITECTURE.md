@@ -1,3 +1,5 @@
+> **سند تاریخی (پیش از مهاجرت نهایی به Runflare، ۲۰۲۶-۱۲):** سکوی مقصد نهایی Runflare است؛ [راهنمای Runflare](docs/RUNFLARE-DEPLOY-FA.md) و [تحویل نهایی](docs/FINAL-PRODUCTION-HANDOFF-FA.md) مرجع‌اند. اشاره‌های Gerdoo/گردو/Netlify در این سند وضعیت زمان نگارش را نشان می‌دهند و دستور فعلی نیستند.
+
 # معماری مالی — قبل از هر پول واقعی
 
 **موجود:** `services/finance/contract-service.ts` قرارداد Marketplace با `serviceContracts` و `paymentPlans` و snapshot کارمزد/سیاست دارد؛ `bookings` و بیعانه مسیر جدا دارند. `ledgerEntries` شامل direction/account/amount/refs است؛ `ledger-service.ts` قابلیت posting و cache payable دارد، اما این‌ها قید تراز در DB یا پوشش تمام مسیرها را اثبات نمی‌کنند. رفتار فعلی [ممیزی](KARIXO_CURRENT_STATE_AUDIT.md)، درگاه و برداشت دستی را حفظ کنید تا جایگزین تأیید شود. بررسی migration نوع/حد `amountMinor` و تبدیل `Number` در persistence، شرط افزایش حد است.

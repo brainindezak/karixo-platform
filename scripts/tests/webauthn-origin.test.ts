@@ -3,7 +3,7 @@ import test from "node:test";
 
 test("production WebAuthn never trusts a request-derived host", async () => {
   const env = process.env as Record<string, string | undefined>;
-  const keys = ["DATABASE_URL", "NODE_ENV", "CONTEXT", "VERCEL_ENV", "NETLIFY", "VERCEL", "WEB_AUTHN_ORIGIN", "WEB_AUTHN_RP_ID", "WEB_AUTHN_RP_NAME", "NEXT_PUBLIC_SITE_URL"];
+  const keys = ["DATABASE_URL", "NODE_ENV", "CONTEXT", "WEB_AUTHN_ORIGIN", "WEB_AUTHN_RP_ID", "WEB_AUTHN_RP_NAME", "NEXT_PUBLIC_SITE_URL"];
   const previous = Object.fromEntries(keys.map((key) => [key, env[key]]));
   try {
     // Importing the service creates a lazy pool but makes no connection.
@@ -14,9 +14,6 @@ test("production WebAuthn never trusts a request-derived host", async () => {
 
     env.NODE_ENV = "production";
     env.CONTEXT = "production";
-    delete env.VERCEL_ENV;
-    delete env.NETLIFY;
-    delete env.VERCEL;
     delete env.WEB_AUTHN_RP_NAME;
     env.NEXT_PUBLIC_SITE_URL = "https://app.example.invalid/";
     env.WEB_AUTHN_ORIGIN = "https://app.example.invalid";

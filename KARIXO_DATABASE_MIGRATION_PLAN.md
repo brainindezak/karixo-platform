@@ -1,9 +1,11 @@
+> **سند تاریخی (پیش از مهاجرت نهایی به Runflare، ۲۰۲۶-۱۲):** سکوی مقصد نهایی Runflare است؛ [راهنمای Runflare](docs/RUNFLARE-DEPLOY-FA.md) و [تحویل نهایی](docs/FINAL-PRODUCTION-HANDOFF-FA.md) مرجع‌اند. اشاره‌های Gerdoo/گردو/Netlify در این سند وضعیت زمان نگارش را نشان می‌دهند و دستور فعلی نیستند.
+
 # برنامه انتقال داده و migration — اجرا نشده
 
 ### شرط‌های قبل از اجرا
 
 - DB مبدأ ← catalog نسخه، collation/timezone، امتدادها، extensions، schema/owners/ACL/RLS، publication/triggers/sequences، journal ۴۳تایی و checksum همه SQLها؛ FKهای نامعتبر، orphan، اندازۀ WAL/دیسک، خط مبنا مالی و manifest اشیا. این فهرست از محیط مجاز و با گزارش بی‌داده حساس جمع شود. KIV منبع جدا با `scripts/migrate-kiv.ts` و role/DSN جدا. `0043_platform_schema_health` و `0043_kiv_foundation` به یک ledger نروند؛ فایل down مجوز اجرای حذف نیست.
-- runner managed اکنون overrideهای DSN را رد می‌کند و marker/checksum برای اجرای تازه دارد؛ precheck با قفل اشتراکی انجام می‌شود. این کنترل سوابق legacy را retroactive تأیید نمی‌کند؛ ثبت مستقل نام/پورت و شناسهٔ DB طبق [گیت staging](docs/gerdoo-staging-acceptance-fa.md)، catalog diff و تأیید عملی workflow روی گردو همچنان لازم‌اند. پس از current شدن schema، precheck وضع workflow و شمار انحراف را read-only گزارش می‌کند؛ exit صفر به‌تنهایی gate نیست. TLS با CA و hostname و connect روی direct/session؛ transaction pool برای lock سراسری و `SET` مناسب نیست. role web بدون DDL؛ اجرای lazy DDL و legacy migration در window غیرفعال/مهار شود. [ثبت و محدودیت آزمون محلی](docs/engineering-inventory/LOCAL_HARDENING.md).
+- runner managed اکنون overrideهای DSN را رد می‌کند و marker/checksum برای اجرای تازه دارد؛ precheck با قفل اشتراکی انجام می‌شود. این کنترل سوابق legacy را retroactive تأیید نمی‌کند؛ ثبت مستقل نام/پورت و شناسهٔ DB طبق [راه‌اندازی staging مالک](docs/OWNER-STAGING-SETUP.md)، catalog diff و تأیید عملی workflow روی مقصد هدف همچنان لازم‌اند. پس از current شدن schema، precheck وضع workflow و شمار انحراف را read-only گزارش می‌کند؛ exit صفر به‌تنهایی gate نیست. TLS با CA و hostname و connect روی direct/session؛ transaction pool برای lock سراسری و `SET` مناسب نیست. role web بدون DDL؛ اجرای lazy DDL و legacy migration در window غیرفعال/مهار شود. [ثبت و محدودیت آزمون محلی](docs/engineering-inventory/LOCAL_HARDENING.md).
 - [مستندات DB](https://docs.gerdoo.cloud/data/databases): اجرای دستور پنل تا ۶۰ ثانیه؛ cron تا ۵ دقیقه. migration/restore بلند با job خصوصی کنترل‌شده و زمان/وقفه/هشدار روشن بعد از تصویب. **هرگز در build/start**. روش rollback قبل از هر release تعیین شود.
 
 ### rehearsal → انتقال مجاز

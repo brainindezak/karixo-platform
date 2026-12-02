@@ -17,7 +17,7 @@ recipient=$(clean age-keygen -y "$work/fixture.key")
 printf '%s\n' 'synthetic backup bytes' > "$work/payload"
 publish() {
   clean KARIXO_BACKUP_RCLONE_CONFIG="$work/rclone.conf" KARIXO_BACKUP_DESTINATION="$1" \
-    KARIXO_BACKUP_AGE_RECIPIENT="$recipient" bash deploy/gerdoo/publish-backup.sh objects "$work/payload"
+    KARIXO_BACKUP_AGE_RECIPIENT="$recipient" bash deploy/backup/publish-backup.sh objects "$work/payload"
 }
 if publish 'independent-backup:fixture/../outside' > /dev/null 2>&1; then exit 1; fi
 if publish 'unapproved:fixture/karixo' > /dev/null 2>&1; then exit 1; fi

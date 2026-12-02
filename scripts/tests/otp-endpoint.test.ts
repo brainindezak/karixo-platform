@@ -4,7 +4,7 @@ import { MELIPAYAMAK_ENDPOINT, MelipayamakProvider } from "../../src/services/ot
 
 test("SMS credentials and OTPs cannot use remote plaintext or follow redirects", async () => {
   const env = process.env as Record<string, string | undefined>;
-  const keys = ["NODE_ENV", "CONTEXT", "VERCEL_ENV"];
+  const keys = ["NODE_ENV", "CONTEXT"];
   const previous = Object.fromEntries(keys.map((key) => [key, env[key]]));
   const originalFetch = globalThis.fetch;
   const calls: { url: string; options?: RequestInit }[] = [];
@@ -18,7 +18,6 @@ test("SMS credentials and OTPs cannot use remote plaintext or follow redirects",
   try {
     env.NODE_ENV = "production";
     env.CONTEXT = "production";
-    delete env.VERCEL_ENV;
     for (const endpoint of ["http://attacker.invalid/send", "http://127.0.0.1/send", "https://user:password@provider.invalid/send", "https://provider.invalid/send#fragment", "not-a-url"]) {
       assert.equal((await send(endpoint)).success, false);
     }

@@ -6,7 +6,7 @@ import { isSameOriginKivMutation } from "../../src/core/kiv/request-security";
 
 test("deployed browser mutations use configured origins, never attacker-controlled request hosts", () => {
   const env = process.env as Record<string, string | undefined>;
-  const keys = ["NODE_ENV", "CONTEXT", "VERCEL_ENV", "NETLIFY", "VERCEL", "NEXT_PUBLIC_SITE_URL", "WEB_AUTHN_ORIGIN"];
+  const keys = ["NODE_ENV", "CONTEXT", "NEXT_PUBLIC_SITE_URL", "WEB_AUTHN_ORIGIN"];
   const previous = Object.fromEntries(keys.map((key) => [key, env[key]]));
   const request = (url: string, origin?: string, fetchSite?: string) => new NextRequest(url, {
     method: "POST", headers: {
@@ -17,9 +17,6 @@ test("deployed browser mutations use configured origins, never attacker-controll
   try {
     env.NODE_ENV = "production";
     env.CONTEXT = "production";
-    delete env.VERCEL_ENV;
-    delete env.NETLIFY;
-    delete env.VERCEL;
     env.NEXT_PUBLIC_SITE_URL = "https://app.example.invalid/";
     delete env.WEB_AUTHN_ORIGIN;
     const valid = request("http://internal:8080/api", "https://app.example.invalid", "same-origin");

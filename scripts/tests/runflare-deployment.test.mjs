@@ -252,14 +252,14 @@ test("Realtime migrations isolate lookup privileges and refuse broad authenticat
   assert.deepEqual(documentedTables, [...grantedTables].sort(), "the human audit inventory must exactly match the SQL allowlist");
   assert.ok(securityMigration.includes("public.users"));
   const chatMigration = read("drizzle/0065_chat_runtime_rls.sql");
-  const gerdooChatPolicy = read("deploy/gerdoo/server-rls.sql");
+  const chatPolicy = read("deploy/runflare/server-rls.sql");
   assert.match(chatMigration, /karixo_chat_conversations_select/);
   assert.match(chatMigration, /karixo_chat_messages_insert/);
   assert.match(chatMigration, /GRANT UPDATE \(is_read, read_at\)/);
   assert.match(chatMigration, /DROP POLICY IF EXISTS karixo_runtime_access ON public\.messages/);
   assert.doesNotMatch(chatMigration, /CREATE POLICY karixo_chat_[^;]*?(?:USING|WITH CHECK) \(true\)/);
-  assert.doesNotMatch(gerdooChatPolicy, /CREATE POLICY karixo_chat_[^;]*?(?:USING|WITH CHECK) \(true\)/);
-  assert.match(gerdooChatPolicy, /karixo_rls_chat_can_read/);
+  assert.doesNotMatch(chatPolicy, /CREATE POLICY karixo_chat_[^;]*?(?:USING|WITH CHECK) \(true\)/);
+  assert.match(chatPolicy, /karixo_rls_chat_can_read/);
   assert.ok(read("scripts/release-state.mjs").includes("coalesce(with_check,'')='true'"),
     "release readiness must detect broad INSERT WITH CHECK policies as well as USING policies");
   assert.doesNotMatch(securityMigration, /^\\s*ALTER DEFAULT PRIVILEGES/m);

@@ -5,7 +5,7 @@ import { performance } from "node:perf_hooks";
 const families = new Set(["auth", "identity", "payments", "finance", "files", "chat", "specialists", "health", "live", "admin"]);
 const methods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
-const registered = Symbol.for("karixo.gerdoo.http.metrics.v1");
+const registered = Symbol.for("karixo.managed.http.metrics.v1");
 
 export function httpMetricRoute(url: string | undefined): string | null {
   const match = /^\/api(?:\/([a-z]+)(?=[\/?]|$)|[?\/]|$)/.exec(url ?? "");
@@ -40,8 +40,8 @@ export function installHttpMetrics(write: (value: string) => void, sampleBps: nu
   return () => { start.unsubscribe(startListener); finish.unsubscribe(finishListener); };
 }
 
-export function registerGerdooHttpMetrics(env = process.env) {
-  if (env.KARIXO_GERDOO !== "true" || env.KARIXO_API_LOGGING !== "true") return;
+export function registerManagedHttpMetrics(env = process.env) {
+  if (env.KARIXO_MANAGED_RUNTIME !== "true" || env.KARIXO_API_LOGGING !== "true") return;
   const scope = globalThis as typeof globalThis & { [registered]?: boolean };
   if (scope[registered]) return;
   const raw = env.KARIXO_API_LOG_SAMPLE_BPS ?? "1000";

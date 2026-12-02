@@ -12,7 +12,7 @@ import { changeKey } from "../src/services/identity/sealed";
 async function main() {
   const [mode,...args]=process.argv.slice(2);
   const paid=mode==="billing";
-  if(args.length || (mode!=="cleanup" && mode!=="deliver" && !paid) || !pilotEnvironment(process.env) || process.env.NODE_ENV!=="production" || (paid ? (process.env.IDENTITY_BILLING_MODE!=="approved-staging" || process.env.KARIXO_GERDOO!=="true") : process.env.IDENTITY_BUSINESS_WORKER!=="staging-only") || process.env.DATABASE_SSL!=="verify-full" || process.env.NODE_TLS_REJECT_UNAUTHORIZED==="0") throw Error("IDENTITY_WORKER_DISABLED");
+  if(args.length || (mode!=="cleanup" && mode!=="deliver" && !paid) || !pilotEnvironment(process.env) || process.env.NODE_ENV!=="production" || (paid ? (process.env.IDENTITY_BILLING_MODE!=="approved-staging" || process.env.KARIXO_MANAGED_RUNTIME!=="true") : process.env.IDENTITY_BUSINESS_WORKER!=="staging-only") || process.env.DATABASE_SSL!=="verify-full" || process.env.NODE_TLS_REJECT_UNAUTHORIZED==="0") throw Error("IDENTITY_WORKER_DISABLED");
   const target=parseManagedTargetId(process.env.KARIXO_MANAGED_TARGET_ID);
   const config=managedPgConfig(process.env.DATABASE_URL??"");
   const key=pilotFingerprintKey(process.env);

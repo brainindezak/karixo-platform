@@ -6,7 +6,7 @@
 // key derived from already-configured production secrets (DATABASE_URL /
 // Melipayamak). We never SHA-256 the code itself and we never refuse to
 // send SMS just because the dedicated env var is unset — that 503 is what
-// took login down on Netlify after the hardening pass.
+// took login down on a serverless deploy after the hardening pass.
 
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 

@@ -34,7 +34,7 @@
 //   npm run release            # migrate + reference data
 //   npm run release -- --check # read-only: report pending migrations and gaps
 //
-// This is NOT the Gerdoo release contract (deploy/gerdoo/release.sh): that one
+// This is NOT the retired four-role managed release contract: that one
 // requires an enrolled target marker, a private migration role and an explicit
 // approval flag. Runflare single-service deployments do not have that topology.
 

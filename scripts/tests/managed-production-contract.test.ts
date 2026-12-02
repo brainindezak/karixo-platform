@@ -94,9 +94,9 @@ test('active tags are unchanged before the additive queue; pending migration pre
   assert.deepEqual(entries.filter((row,index)=>index>0 && row.when<=entries[index-1].when).map(row=>row.tag), ['0028_scheduled_runs']);
 });
 
-test('Gerdoo S3 candidate uses a separate namespace, keys and buckets without moving legacy objects', async () => {
+test('Managed S3 candidate uses a separate namespace, keys and buckets without moving legacy objects', async () => {
   const managedKey = key.replace('/arvan/', '/s3/');
-  const env = { ...s3, KARIXO_S3_ENDPOINT: 'https://gerdoo-fixture.example.invalid', KARIXO_S3_REGION: 'default',
+  const env = { ...s3, KARIXO_S3_ENDPOINT: 'https://managed-fixture.example.invalid', KARIXO_S3_REGION: 'default',
     KARIXO_S3_CHAT_BUCKET: 'separate-chat-fixture', KARIXO_S3_CHAT_ACCESS_KEY: 'candidate-only', KARIXO_S3_CHAT_SECRET_KEY: 'fixture' };
   const managed = new ArvanS3Provider(env, 's3');
   const legacy = new ArvanS3Provider(env);

@@ -1,9 +1,8 @@
 #!/usr/bin/env sh
 # ─── KARIXO WEB ENTRYPOINT (Runflare Docker service) ────────────────────────
-# This is the container command for a Runflare *Docker* service. It is NOT the
-# Gerdoo release contract (deploy/gerdoo/web-start.sh) — that one enforces a
-# four-role database topology (enrolled migration role, storage, clamd, managed
-# target markers) and refuses to boot without them.
+# This is the container command for a Runflare *Docker* service. Its sibling
+# deploy/backup/ scripts carry the backup path; the database roles and grants
+# live in deploy/runflare/*.sql.
 #
 # Order matters here:
 #   1. Bounded preflight (scripts/startup-check.mjs) — one JSON line per fact,

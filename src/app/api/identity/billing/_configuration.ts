@@ -1,12 +1,12 @@
 import { pool } from "@/db";
-import { gerdooIdentityTarget, identityTargetAttested, pilotEnvironment, pilotFingerprintKey } from "@/services/identity/pilot-config";
+import { managedIdentityTarget, identityTargetAttested, pilotEnvironment, pilotFingerprintKey } from "@/services/identity/pilot-config";
 import { changeKey } from "@/services/identity/sealed";
 import { IdentityBilling } from "@/services/identity/billing";
 import { ZibalProvider } from "@/services/payment/zibal-provider";
 
 export async function billingRuntime() {
   const env=process.env;
-  if(env.IDENTITY_BILLING_MODE!=="approved-staging" || !pilotEnvironment(env) || !gerdooIdentityTarget(env) || !(await identityTargetAttested(env)))return null;
+  if(env.IDENTITY_BILLING_MODE!=="approved-staging" || !pilotEnvironment(env) || !managedIdentityTarget(env) || !(await identityTargetAttested(env)))return null;
   const key=pilotFingerprintKey(env), secret=key&&changeKey(env,key);
   if(!key||!secret)return null;
   let origin:URL;

@@ -44,26 +44,26 @@ test('queue: transaction rollback, dedupe, parallel worker, retry/dead/recovery'
 });
 
 
-test('Gerdoo maintenance uses least-privilege role and commits the real jobs with queue receipts', {skip: !socket}, async () => {
+test('Managed maintenance uses least-privilege role and commits the real jobs with queue receipts', {skip: !socket}, async () => {
   assert.match(socket!, /^\/tmp\/karixo-pg\.[a-zA-Z0-9]+\/sock$/);
-  const config = {host:socket!,database:'karixo_gerdoo_worker_suite',user:'karixo_test'};
+  const config = {host:socket!,database:'karixo_worker_suite',user:'karixo_test'};
   const admin=new pg.Pool(config);
   const target='10000000-0000-4000-8000-000000000001';
   const { readFileSync } = await import('node:fs');
   const { managedTargetQuery } = await import('../managed-target.mjs');
   assert.equal(process.env.DATABASE_URL,undefined);
-  process.env.DATABASE_URL=`postgresql://karixo_test@localhost/karixo_gerdoo_worker_suite?host=${socket}`;
-  const { runMaintenanceEffect } = await import('../gerdoo-maintenance-handler').finally(()=>{delete process.env.DATABASE_URL;});
-  const pool=new pg.Pool({...config,user:'gerdoo_worker_fixture',max:2,query_timeout:7000,statement_timeout:6000});
+  process.env.DATABASE_URL=`postgresql://karixo_test@localhost/karixo_worker_suite?host=${socket}`;
+  const { runMaintenanceEffect } = await import('../maintenance-handler').finally(()=>{delete process.env.DATABASE_URL;});
+  const pool=new pg.Pool({...config,user:'worker_fixture',max:2,query_timeout:7000,statement_timeout:6000});
   try {
     const {rows:[bound]}=await admin.query("SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses')='' isolated");
     assert.equal(bound.isolated,true);
-    await admin.query(`CREATE ROLE karixo_worker NOLOGIN; CREATE ROLE gerdoo_worker_fixture LOGIN IN ROLE karixo_worker;
+    await admin.query(`CREATE ROLE karixo_worker NOLOGIN; CREATE ROLE worker_fixture LOGIN IN ROLE karixo_worker;
       CREATE SCHEMA karixo_ops; CREATE TABLE karixo_ops.managed_target(singleton bool, target_id uuid, database_oid oid)`);
     await admin.query(`INSERT INTO karixo_ops.managed_target SELECT true,$1,oid FROM pg_database WHERE datname=current_database()`,[target]);
     for (const statement of readFileSync('drizzle/pending/0043_platform_schema_health.sql','utf8').split('--> statement-breakpoint')) { if (statement.trim()) await admin.query(statement); }
-    await admin.query(readFileSync('deploy/gerdoo/worker-grants.sql','utf8'));
-    const proof=managedTargetQuery(target,config.database,'gerdoo_worker_fixture');
+    await admin.query(readFileSync('deploy/runflare/worker-grants.sql','utf8'));
+    const proof=managedTargetQuery(target,config.database,'worker_fixture');
     assert.equal((await pool.query(proof.text,proof.values)).rows[0].matched,true);
     await assert.rejects(()=>enqueueMaintenance(pool,managedTargetQuery(target,config.database,'unexpected_role')));
     await admin.query(`INSERT INTO otp_challenges(phone,purpose,code_hash,created_at,expires_at) VALUES
@@ -76,7 +76,7 @@ test('Gerdoo maintenance uses least-privilege role and commits the real jobs wit
     await admin.query("UPDATE release_jobs SET run_after=CASE WHEN kind='otp_challenge_cleanup' THEN now()-interval '1 minute' ELSE now() END WHERE dedupe_key LIKE 'schedule:%'");
     assert.equal(await deliverOne(pool,proof,failure),'retry');
     assert.equal((await admin.query("SELECT count(*)::int n FROM otp_challenges WHERE phone='09000000031'")).rows[0].n,1);
-    assert.equal((await admin.query("SELECT count(*)::int n FROM scheduled_runs WHERE trigger='gerdoo_worker'")).rows[0].n,0);
+    assert.equal((await admin.query("SELECT count(*)::int n FROM scheduled_runs WHERE trigger='worker'")).rows[0].n,0);
     const lock=await admin.connect();
     try {
       await lock.query("SELECT pg_advisory_lock(hashtext('karixo_managed_migrate'))");
@@ -85,7 +85,7 @@ test('Gerdoo maintenance uses least-privilege role and commits the real jobs wit
     await admin.query("UPDATE release_jobs SET run_after=now() WHERE dedupe_key LIKE 'schedule:%'");
     for(let i=0;i<6;i++) assert.equal(await deliverOne(pool,proof,runMaintenanceEffect),'succeeded');
     assert.equal(await deliverOne(pool,proof,runMaintenanceEffect),'idle');
-    assert.equal((await admin.query("SELECT count(*)::int n FROM scheduled_runs WHERE trigger='gerdoo_worker' AND success")).rows[0].n,6);
+    assert.equal((await admin.query("SELECT count(*)::int n FROM scheduled_runs WHERE trigger='worker' AND success")).rows[0].n,6);
     assert.equal((await admin.query("SELECT count(*)::int n FROM otp_challenges WHERE phone='09000000031'")).rows[0].n,0);
     assert.equal((await admin.query("SELECT count(*)::int n FROM otp_challenges WHERE phone='09000000032'")).rows[0].n,1);
     await assert.rejects(pool.query('UPDATE public.payments SET status=status'),{code:'42501'});

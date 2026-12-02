@@ -1,5 +1,8 @@
 # نام متغیرها — بدون مقدار
 
+> **بازتولید ۲۰۲۶-۱۲-۰۲:** ردیف‌های مربوط به Netlify/Vercel و `KARIXO_MAINTENANCE_SECRET` (endpoint حذف‌شده) از این فهرست حذف شدند؛ برای فهرست کامل به `.env.example` و `scripts/tests/run-local-*.sh` مراجعه کنید.
+
+
 فقط ارجاع ثابت و نمونه؛ دسترسی پویا/destructuring و محیط اجرایی ممکن است خارج از این فهرست باشد. `NEXT_PUBLIC_` قابل انتشار است؛ نه محل نگهداری راز.
 
 | نام | شاهدها |
@@ -18,7 +21,6 @@
 | `E2E_BASE_URL` | `code: e2e/helpers/isolated-auth.ts; example: .env.example` |
 | `EGRESS_IP_CHECK_TOKEN` | `code: src/app/api/debug/egress-ip/route.ts` |
 | `GROQ_API_KEY` | `code: src/core/agent/KarixoAgentCore.ts; code: src/core/agent/realAiAgent.ts` |
-| `KARIXO_MAINTENANCE_SECRET` | `code: src/tests/scheduled-jobs.test.ts; code: netlify/functions/karixo-maintenance-worker.mjs; code: netlify/functions/karixo-scheduler-daily.mjs; example: .env.example` |
 | `KIV_ACTIVE_KEY_VERSION` | `example: .env.example` |
 | `KIV_APP_SELF_HOSTED` | `example: .env.example` |
 | `KIV_ARTIFACT_RETENTION_DAYS` | `example: .env.example` |
@@ -38,7 +40,6 @@
 | `MELIPAYAMAK_PASSWORD` | `code: src/app/api/admin/dashboard/route.ts; code: src/app/api/system/status/route.ts; code: src/services/otp/melipayamak-provider.ts; code: src/services/otp/otp-crypto.ts; code: src/services/otp/otp-service.ts; example: .env.example` |
 | `MELIPAYAMAK_PATTERN_ID` | `code: src/app/api/admin/dashboard/route.ts; code: src/app/api/system/status/route.ts; code: src/services/otp/melipayamak-provider.ts; code: src/services/otp/otp-service.ts; example: .env.example` |
 | `MELIPAYAMAK_USERNAME` | `code: src/app/api/admin/dashboard/route.ts; code: src/app/api/system/status/route.ts; code: src/services/otp/melipayamak-provider.ts; code: src/services/otp/otp-crypto.ts; code: src/services/otp/otp-service.ts; example: .env.example` |
-| `NETLIFY` | `code: src/db/seed-db.ts` |
 | `NEXT_PUBLIC_API_URL` | `code: src/core/services/apiService.ts; code: src/core/services/storageService.ts; example: .env.example` |
 | `NEXT_PUBLIC_BRAND_SAMEAS` | `code: src/app/layout.tsx` |
 | `NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION` | `code: src/app/layout.tsx` |
@@ -81,9 +82,6 @@
 | `SUPER_ADMIN_USERNAME` | `code: src/services/auth/staff-provisioning.ts; code: src/tests/staff-password-auth.test.ts; code: src/tests/super-admin-bootstrap.test.ts; example: .env.example` |
 | `UPSTASH_REDIS_REST_TOKEN` | `code: src/core/security/rateLimiter.ts; example: .env.example` |
 | `UPSTASH_REDIS_REST_URL` | `code: src/core/security/rateLimiter.ts; example: .env.example` |
-| `URL` | `code: netlify/functions/karixo-scheduler-daily.mjs` |
-| `VERCEL` | `code: src/db/seed-db.ts` |
-| `VERCEL_ENV` | `code: src/core/dev/devMode.ts; code: src/tests/dev-mode-security.test.ts` |
 | `WEB_AUTHN_ORIGIN` | `code: src/services/webauthn/webauthn-service.ts` |
 | `WEB_AUTHN_RP_ID` | `code: src/services/webauthn/webauthn-service.ts` |
 | `WEB_AUTHN_RP_NAME` | `code: src/services/webauthn/webauthn-service.ts` |

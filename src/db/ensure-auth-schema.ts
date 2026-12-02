@@ -319,9 +319,9 @@ export async function ensureAuthSchema(): Promise<void> {
   // Production schema changes belong to the separately credentialed release
   // migration. Never let an auth request run DDL under DATABASE_URL.
   if (process.env.NODE_ENV === "production") return;
-  // Gerdoo release is an independently checked catalog. The runtime role
-  // must not be able to repair or lock the schema on an auth request.
-  if (process.env.KARIXO_GERDOO === "true") return;
+  // The managed release is an independently checked catalog. The runtime
+  // role must not be able to repair or lock the schema on an auth request.
+  if (process.env.KARIXO_MANAGED_RUNTIME === "true") return;
   if (!ensured) {
     ensured = applyAuthSchema().catch((err) => {
       // Allow a retry on the next request instead of caching the failure.

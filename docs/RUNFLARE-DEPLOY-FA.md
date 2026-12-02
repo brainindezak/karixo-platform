@@ -2,7 +2,7 @@
 
 این سند تنها مرجعِ استقرار روی Runflare است: از ساخت سرویس تا تأیید نهایی. همهٔ دستورها با همان تصویر/کدی اجرا می‌شوند که در مخزن است؛ هیچ مرحله‌ای «حدس» یا دستکاری دستی دیتابیس ندارد.
 
-> **تفاوت با Gerdoo:** مسیر `deploy/gerdoo/` قرارداد چهارنقشی (نقش مهاجرت جدا، enroll marker، clamd، Storage و…) را اجرا می‌کند و روی Runflare لازم نیست. مسیر Runflare ساده‌تر است ولی **هیچ‌کدام از کنترل‌های امنیتی را دور نمی‌زند**: TLS با تأیید CA الزامی است، preflight قبل از بالا آمدن وب اجرا می‌شود و مهاجرت فقط از «دستور استقرار» انجام می‌شود، نه از شروع کانتینر.
+> **مرز امنیتی:** مسیر Runflare عمداً ساده‌تر از یک قرارداد چهارنقشی بسته است ولی **هیچ‌کدام از کنترل‌های امنیتی را دور نمی‌زند**: TLS با تأیید CA الزامی است، preflight قبل از بالا آمدن وب اجرا می‌شود، مهاجرت فقط از «دستور استقرار» انجام می‌شود (هرگز از شروع کانتینر) و Worker با نقش PG کم‌اختیار و قفل advisory صف را claim می‌کند.
 
 ---
 
@@ -68,7 +68,7 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 | مشاهده‌پذیری | `SENTRY_DSN`، `SENTRY_ENVIRONMENT` (token آپلود فقط Build) |
 | Rate limit | `RATE_LIMIT_BACKEND`، `UPSTASH_REDIS_REST_URL`، `UPSTASH_REDIS_REST_TOKEN` (پیش‌فرض: پایدار روی DB) |
 
-فهرست کامل و دسته‌بندی‌شدهٔ همهٔ متغیرها: [`docs/gerdoo-deployment-fa.md`](gerdoo-deployment-fa.md) بخش ۵. `MIGRATION_DATABASE_URL` فقط برای deploy command است؛ entrypoint وب آن را پیش از preflight از محیط process پاک می‌کند و فقط `DATABASE_URL` runtime به Next می‌رسد. سه متغیر کنترلی اختیاری برای عیب‌یابی preflight:
+فهرست کامل و دسته‌بندی‌شدهٔ همهٔ متغیرها در [`.env.example`](../.env.example) است. `MIGRATION_DATABASE_URL` فقط برای deploy command است؛ entrypoint وب آن را پیش از preflight از محیط process پاک می‌کند و فقط `DATABASE_URL` runtime به Next می‌رسد. سه متغیر کنترلی اختیاری برای عیب‌یابی preflight:
 
 | متغیر | پیش‌فرض | کاربرد |
 |---|---|---|
@@ -174,7 +174,7 @@ fixture محلیِ disposable پس از migration را می‌توان با `scr
 
 ### سرویس worker (اختیاری، فقط اگر jobهای زمان‌بندی‌شده لازم‌اند)
 
-همان تصویر، target = `worker`، بدون پورت عمومی، بدون ingress. اگر Runflare سرویس بدون پورت قبول نمی‌کند، این سرویس را نسازید و jobها را با یک scheduler خصوصی (cron + همان SHA و همان env) اجرا کنید. جزئیات jobها: [`docs/gerdoo-deployment-fa.md`](gerdoo-deployment-fa.md) بخش ۳.
+همان تصویر، target = `worker`، بدون پورت عمومی، بدون ingress. اگر Runflare سرویس بدون پورت قبول نمی‌کند، این سرویس را نسازید و jobها را با یک scheduler خصوصی (cron + همان SHA و همان env) اجرا کنید. جزئیات jobها: [سند تحویل release](release-handoff-fa.md) و کد `scripts/run-worker.mjs`.
 
 > **هشدار:** سرویس worker را روی ingress عمومی نگذارید. تصویر worker عمداً بدون exposure و با `startup_failed` در نبود pgboss/env طراحی شده است.
 

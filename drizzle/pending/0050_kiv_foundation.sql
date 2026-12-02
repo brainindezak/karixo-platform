@@ -1,5 +1,5 @@
 -- KIV foundation — additive, deliberately NOT in drizzle/meta/_journal.json.
--- This is a reviewed/pending migration: the normal Netlify migration runner
+-- This is a reviewed/pending migration: the normal release migration runner
 -- must not apply it to the live `karixo` database. Its target is the dedicated
 -- self-hosted KIV database, never the application DB. Any test execution is
 -- limited to the explicitly authorized isolated test database.

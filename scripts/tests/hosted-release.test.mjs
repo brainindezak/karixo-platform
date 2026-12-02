@@ -41,22 +41,20 @@ test('preview build never inherits runtime/database/provider inputs or emits a r
   assert.equal(child.NEXT_PUBLIC_USE_MOCK_API, 'false');
 });
 
-test('isolated Netlify builds retain only the plugin settings needed for packaging', () => {
-  const env = { ...configured, CONTEXT: 'deploy-preview', NETLIFY: 'true', NEXT_PRIVATE_STANDALONE: 'true',
-    NEXT_DEPLOYMENT_ID: 'public-fixture-deploy-id', NEXT_PRIVATE_UNRELATED: 'must-not-pass',
-    NETLIFY_AUTH_TOKEN: 'must-not-pass', MELIPAYAMAK_PASSWORD: 'must-not-pass' };
+test('hosted preview builds retain no platform credentials whatsoever', () => {
+  const env = { ...configured, CONTEXT: 'deploy-preview',
+    NEXT_PRIVATE_STANDALONE: 'true', NEXT_DEPLOYMENT_ID: 'public-fixture-deploy-id',
+    NEXT_PRIVATE_UNRELATED: 'must-not-pass', DEPLOY_ID: 'deploy-fixture',
+    DEPLOY_URL: 'https://fixture.invalid', DEPLOY_PRIME_URL: 'https://fixture.invalid',
+    COMMIT_REF: 'fixture', BRANCH: 'fixture', BUILD_ID: 'fixture',
+    PLATFORM_AUTH_TOKEN: 'must-not-pass', MELIPAYAMAK_PASSWORD: 'must-not-pass' };
   const child = isolatedBuildEnv(env, '/tmp/empty-build/socket', 'preview');
-  assert.equal(child.NEXT_PRIVATE_STANDALONE, 'true');
-  assert.equal(child.NEXT_DEPLOYMENT_ID, 'public-fixture-deploy-id');
-  for (const key of ['NEXT_PRIVATE_UNRELATED', 'NETLIFY_AUTH_TOKEN', 'MELIPAYAMAK_PASSWORD', 'AUTH_PASSWORD_PEPPER']) {
+  for (const key of ['NEXT_PRIVATE_STANDALONE', 'NEXT_DEPLOYMENT_ID', 'NEXT_PRIVATE_UNRELATED',
+    'PLATFORM_AUTH_TOKEN', 'MELIPAYAMAK_PASSWORD', 'AUTH_PASSWORD_PEPPER']) {
     assert.ok(!(key in child), key);
   }
-  const untrusted = isolatedBuildEnv({ ...env, NEXT_PRIVATE_STANDALONE: 'false' }, '/tmp/empty-build/socket', 'preview');
-  assert.ok(!('NEXT_PRIVATE_STANDALONE' in untrusted));
-  assert.ok(!('NEXT_DEPLOYMENT_ID' in untrusted));
-  const otherPlatform = isolatedBuildEnv({ ...env, NETLIFY: undefined }, '/tmp/empty-build/socket', 'preview');
-  assert.ok(!('NEXT_PRIVATE_STANDALONE' in otherPlatform));
-  assert.ok(!('NEXT_DEPLOYMENT_ID' in otherPlatform));
+  assert.equal(child.NEXT_PUBLIC_USE_MOCK_API, 'false');
+  assert.equal(child.NEXT_PUBLIC_REALTIME_ENABLED, 'false');
 });
 
 test('default migration accepts loopback or Unix socket and refuses parameters that reroute it', () => {
