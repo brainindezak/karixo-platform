@@ -18,6 +18,8 @@ import {
 } from "@/core/specialist/deliveryCapabilities";
 import { DEFAULT_PAYMENT_POLICY } from "@/core/finance/paymentPolicy";
 import { resolveServiceBookingProfile } from "@/db/service-booking-db";
+import { resolveRiskProfiles } from "@/db/catalog";
+import { riskLabelFa } from "@/db/service-risk";
 import { ensureQualificationRows } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import {
@@ -128,17 +130,56 @@ export async function GET(req: NextRequest) {
     .leftJoin(categories, eq(services.categoryId, categories.id))
     .where(eq(specialistServices.specialistId, staff.profile.id));
 
-  const catalog = await db
-    .select({
-      id: services.id,
-      name: services.name,
-      slug: services.slug,
-      categoryId: services.categoryId,
-      categoryName: categories.name,
-    })
+  // DB-authoritative catalog for the picker: active service + active
+  // subcategory + active top-level category only, with the DB-resolved risk
+  // decision (override → seeded rule → fail-closed). Seed-only fields are not
+  // exposed; this is the same data /api/catalog/active serves publicly, plus
+  // the evidence hints the specialist needs for the requirement preview.
+  const allCategoryRows = await db
+    .select({ id: categories.id, slug: categories.slug, name: categories.name, icon: categories.icon, parentId: categories.parentId, isActive: categories.isActive })
+    .from(categories);
+  const categoryById = new Map(allCategoryRows.map((c) => [c.id, c]));
+  const activeServiceRows = await db
+    .select({ id: services.id, name: services.name, slug: services.slug, categoryId: services.categoryId })
     .from(services)
-    .leftJoin(categories, eq(services.categoryId, categories.id))
     .where(eq(services.isActive, true));
+  const riskMap = await resolveRiskProfiles(db, activeServiceRows);
+  const catalog: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    categoryId: string;
+    categoryName: string;
+    categoryIcon: string;
+    subcategoryId: string;
+    subcategoryName: string;
+    risk: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
+    requiresLicense: boolean;
+    riskLabelFa: string | null;
+    evidenceHints: string[];
+  }> = [];
+  for (const svc of activeServiceRows) {
+    const sub = categoryById.get(svc.categoryId);
+    if (!sub || !sub.isActive) continue;
+    const top = sub.parentId ? categoryById.get(sub.parentId) : undefined;
+    if (top && !top.isActive) continue;
+    const main = top ?? sub;
+    const resolved = riskMap.get(svc.id);
+    catalog.push({
+      id: svc.id,
+      name: svc.name,
+      slug: svc.slug,
+      categoryId: main.id,
+      categoryName: main.name,
+      categoryIcon: main.icon ?? "🗂️",
+      subcategoryId: sub.id,
+      subcategoryName: sub.name,
+      risk: resolved?.risk ?? null,
+      requiresLicense: resolved?.requiresLicense ?? false,
+      riskLabelFa: resolved?.risk ? riskLabelFa(resolved.risk) : null,
+      evidenceHints: resolved?.profile?.evidenceHints ?? [],
+    });
+  }
 
   return NextResponse.json({
     success: true,

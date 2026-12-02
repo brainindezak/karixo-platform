@@ -106,7 +106,7 @@ export async function POST(req: NextRequest) {
       // Fast path: canonical svc_ id derived from a seeded slug; else the raw
       // value. The DB is queried either way, so DB-native services resolve too.
       const candidateId = serviceIdFromSlug(rawService);
-      const [serviceRow] = await db
+      let [serviceRow] = await db
         .select({
           id: services.id,
           slug: services.slug,
@@ -116,6 +116,20 @@ export async function POST(req: NextRequest) {
         .from(services)
         .where(eq(services.id, candidateId))
         .limit(1);
+      // If the caller passed a canonical svc_ id itself, the slug-derived
+      // candidate (svc_svc_…) never matches — resolve the raw id directly.
+      if (!serviceRow && rawService.startsWith("svc_")) {
+        [serviceRow] = await db
+          .select({
+            id: services.id,
+            slug: services.slug,
+            isActive: services.isActive,
+            subcategoryId: services.categoryId,
+          })
+          .from(services)
+          .where(eq(services.id, rawService))
+          .limit(1);
+      }
       const byCandidate = serviceRow ?? (
         rawService.startsWith("svc_")
           ? undefined

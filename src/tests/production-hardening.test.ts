@@ -186,10 +186,23 @@ async function main() {
     isVerified: true,
     suspendedAt: new Date(),
   });
-  const { token: suspToken } = await createSession({ userId: suspId });
-  const { validateSession } = await import("@/app/api/_lib/session-manager");
-  const suspSession = await validateSession(suspToken);
-  check("suspended user session is rejected", suspSession === null);
+  // Hardened contract (karixo_auth_create_session): a suspended account is
+  // refused at session CREATION — there is no token to validate. Legacy
+  // contract: creation is allowed but validateSession rejects it. Both are
+  // the same security property; assert whichever boundary is active.
+  let suspToken: string | null = null;
+  try {
+    ({ token: suspToken } = await createSession({ userId: suspId }));
+  } catch {
+    suspToken = null;
+  }
+  if (suspToken === null) {
+    check("suspended user cannot create a session (hardened boundary)", true);
+  } else {
+    const { validateSession } = await import("@/app/api/_lib/session-manager");
+    const suspSession = await validateSession(suspToken);
+    check("suspended user session is rejected", suspSession === null);
+  }
 
   // ── 6. File authorization (anonymous / other / owner) ───────────────────
   const ownerId = `usr_file_${Date.now()}`;

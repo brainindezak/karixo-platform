@@ -636,16 +636,16 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
     "the old `|| serviceCategory || \"appointment\"` fallback let a caller downgrade a MEDIUM-risk service");
 
   check("5b. POST /api/bookings derives the workflow server-side and fails closed",
-    /deriveWorkflowProfile\(serviceId\)/.test(bookings) &&
+    /resolveServiceBookingProfile\(/.test(bookings) &&
     /bookingTypeForMode\(/.test(bookings) &&
-    /\?\?\s*"no_booking"/.test(bookings) &&
-    /\?\?\s*"disabled"/.test(bookings));
+    /NO_BOOKING/.test(bookings) &&
+    /selectable/.test(bookings));
 
   // The config write path: an override may narrow but never widen.
   const cfg = stripComments(readCode("src/app/api/specialists/me/service-booking-configs/route.ts"));
-  check("5c. the config write path validates an override against isAllowedBookingMode",
-    /isAllowedBookingMode\(/.test(cfg) &&
-    /deriveWorkflowProfile\(/.test(cfg) &&
+  check("5c. the config write path validates an override against the risk-derived allow-list",
+    /allowedBookingModes/.test(cfg) &&
+    /resolveServiceBookingProfile\(/.test(cfg) &&
     !/const \{[^}]*\bserviceCategory\b[^}]*\}\s*=\s*(body|payload)/.test(cfg));
 
   check("5d. a rejected override is reported, not silently applied",

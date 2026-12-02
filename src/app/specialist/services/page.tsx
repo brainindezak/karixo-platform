@@ -23,15 +23,26 @@ import { authHeaders } from "@/components/auth/session";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import { CITY_BY_SLUG } from "@/db/geography";
 import { DELIVERY_MODE_LABELS, type DeliveryMode, PRICE_OVERRIDE_BOUNDS } from "@/core/specialist/deliveryCapabilities";
-import {
-  CATEGORIES,
-  getSubcategoriesByCategory,
-  serviceIdFromSlug,
-  serviceSlugFromId,
-  SPECIALTY_BY_SLUG,
-} from "@/db/taxonomy";
-import { getServiceRiskProfile, riskLabelFa } from "@/db/service-risk";
 import { ShieldCheck } from "lucide-react";
+
+// The picker is DB-authoritative: options come from the service-booking-configs
+// GET payload (`/api/specialists/me/service-booking-configs`), which serves the
+// active catalog (service + subcategory + top-level category all active) with
+// the DB-resolved risk decision. The seed taxonomy is never read at runtime.
+interface CatalogEntry {
+  id: string;
+  name: string;
+  slug: string;
+  categoryId: string;
+  categoryName: string;
+  categoryIcon: string;
+  subcategoryId: string;
+  subcategoryName: string;
+  risk: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
+  requiresLicense: boolean;
+  riskLabelFa: string | null;
+  evidenceHints: string[];
+}
 
 interface CapabilityForm {
   serviceId: string;
@@ -131,18 +142,18 @@ export default function SpecialistServicesPage() {
   const [areaProvince, setAreaProvince] = useState("");
   const [areaCity, setAreaCity] = useState("");
   const [platformNote, setPlatformNote] = useState("");
-  // Canonical taxonomy drill-down (Category → Subcategory → Group → Service).
-  // The single source of truth is src/db/taxonomy.ts — no parallel/hardcoded
-  // list. `form.serviceId` stays the canonical svc_ id sent to the API.
+  // DB-driven drill-down (Category → Subcategory → Service).
+  // `form.serviceId` stays the canonical svc_ id sent to the API.
+  const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [pickerCategory, setPickerCategory] = useState("");
   const [pickerSubcategory, setPickerSubcategory] = useState("");
-  const [pickerGroup, setPickerGroup] = useState("");
 
   const load = () => {
     fetch("/api/specialists/me/service-booking-configs", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => {
         if (!d.success) return;
+        setCatalog(d.data.catalog ?? []);
         setPlatformNote(d.data.platformPayment?.note ?? "");
         setConfigs(
           (d.data.configs ?? []).map((c: Omit<SavedConfig, "priceOverride"> & { priceOverride: number | null; serviceArea: { cityIds: string[]; radiusKm: number | null; allowsOutsideArea: boolean } }) => ({
@@ -177,42 +188,31 @@ export default function SpecialistServicesPage() {
   const needsArea = form.deliveryModes.includes("on_site") || form.deliveryModes.includes("in_person");
   const isOnlineOnly = form.deliveryModes.includes("online") && !needsArea;
 
-  // ── Canonical taxonomy option lists (Category → Subcategory → Group → Service)
-  const categoryOptions = useMemo(
-    () => CATEGORIES.map((c) => ({ id: c.slug, label: `${c.icon} ${c.name}` })),
-    []
-  );
-  const subcategoryOptions = useMemo(
-    () => getSubcategoriesByCategory(pickerCategory).map((s) => ({ id: s.slug, label: s.name })),
-    [pickerCategory]
-  );
-  const selectedSubcategory = useMemo(() => {
-    const category = CATEGORIES.find((c) => c.slug === pickerCategory);
-    if (!category || !pickerSubcategory) return undefined;
-    return category.subcategories.find((s) => s.slug === pickerSubcategory);
-  }, [pickerCategory, pickerSubcategory]);
-  const groupOptions = useMemo(
-    () => (selectedSubcategory?.services ?? []).map((g) => ({ id: g.slug, label: g.name })),
-    [selectedSubcategory]
-  );
-  const specialtyOptions = useMemo(() => {
-    if (!selectedSubcategory) return [] as { id: string; label: string; sublabel?: string }[];
-    if (selectedSubcategory.services && selectedSubcategory.services.length > 0) {
-      const group = selectedSubcategory.services.find((g) => g.slug === pickerGroup);
-      const groups = group ? [group] : selectedSubcategory.services;
-      return groups.flatMap((g) =>
-        g.specialties.map((sp) => ({ id: sp.slug, label: sp.name, sublabel: g.name }))
-      );
+  // ── DB-driven option lists (Category → Subcategory → Service) ─────────────
+  const categoryOptions = useMemo(() => {
+    const seen = new Map<string, { id: string; label: string }>();
+    for (const e of catalog) {
+      if (!seen.has(e.categoryId)) seen.set(e.categoryId, { id: e.categoryId, label: `${e.categoryIcon} ${e.categoryName}` });
     }
-    return selectedSubcategory.specialties.map((sp) => ({ id: sp.slug, label: sp.name }));
-  }, [selectedSubcategory, pickerGroup]);
+    return [...seen.values()];
+  }, [catalog]);
+  const subcategoryOptions = useMemo(() => {
+    const seen = new Map<string, { id: string; label: string }>();
+    for (const e of catalog) {
+      if (e.categoryId !== pickerCategory) continue;
+      if (!seen.has(e.subcategoryId)) seen.set(e.subcategoryId, { id: e.subcategoryId, label: e.subcategoryName });
+    }
+    return [...seen.values()];
+  }, [catalog, pickerCategory]);
+  const specialtyOptions = useMemo(() => {
+    if (!pickerSubcategory) return [] as { id: string; label: string; sublabel?: string }[];
+    return catalog
+      .filter((e) => e.subcategoryId === pickerSubcategory)
+      .map((e) => ({ id: e.id, label: e.name, sublabel: e.subcategoryName }));
+  }, [catalog, pickerSubcategory]);
 
-  // Currently-selected specialty slug (derived from the canonical svc_ id).
-  const selectedSpecialtySlug = form.serviceId ? serviceSlugFromId(form.serviceId) : null;
-  const selectedRisk = selectedSpecialtySlug ? getServiceRiskProfile(selectedSpecialtySlug) : null;
-  const selectedSpecialtyName = selectedSpecialtySlug
-    ? SPECIALTY_BY_SLUG.get(selectedSpecialtySlug)?.name ?? null
-    : null;
+  const selectedService = form.serviceId ? catalog.find((e) => e.id === form.serviceId) ?? null : null;
+  const selectedRisk = selectedService;
 
   const toggleMode = (mode: DeliveryMode) => {
     playClickTick();
@@ -238,22 +238,13 @@ export default function SpecialistServicesPage() {
     setForm(EMPTY);
     setPickerCategory("");
     setPickerSubcategory("");
-    setPickerGroup("");
   };
 
-  /** Syncs the taxonomy drill-down state to a given canonical service id. */
+  /** Syncs the drill-down state to a given canonical service id (DB-resolved). */
   const syncPickerToService = (serviceId: string) => {
-    const slug = serviceSlugFromId(serviceId);
-    const flat = slug ? SPECIALTY_BY_SLUG.get(slug) : undefined;
-    if (!flat) {
-      setPickerCategory("");
-      setPickerSubcategory("");
-      setPickerGroup("");
-      return;
-    }
-    setPickerCategory(flat.categorySlug);
-    setPickerSubcategory(flat.subcategorySlug);
-    setPickerGroup(flat.serviceSlug ?? "");
+    const entry = catalog.find((e) => e.id === serviceId);
+    setPickerCategory(entry?.categoryId ?? "");
+    setPickerSubcategory(entry?.subcategoryId ?? "");
   };
 
   const editConfig = (c: SavedConfig) => {
@@ -374,8 +365,8 @@ export default function SpecialistServicesPage() {
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-5">
           <h2 className="font-bold text-sm text-white">تنظیم یک خدمت</h2>
 
-          {/* Canonical taxonomy drill-down: Category → Subcategory → Group → Service.
-              Same single source of truth used everywhere else on the site. */}
+          {/* DB-authoritative drill-down: Category → Subcategory → Service.
+              Active rows only (three-level rule enforced server-side). */}
           <div className="space-y-3">
             <SearchPicker
               options={categoryOptions}
@@ -383,11 +374,10 @@ export default function SpecialistServicesPage() {
               onChange={(opt) => {
                 setPickerCategory(opt?.id || "");
                 setPickerSubcategory("");
-                setPickerGroup("");
                 setForm((f) => ({ ...f, serviceId: "" }));
               }}
               label="دسته‌بندی اصلی"
-              placeholder="انتخاب دسته‌بندی (۲۵ دسته)"
+              placeholder="انتخاب دسته‌بندی..."
               searchPlaceholder="جستجوی دسته‌بندی..."
               emptyMessage="دسته‌بندی یافت نشد"
               required
@@ -397,7 +387,6 @@ export default function SpecialistServicesPage() {
               value={pickerSubcategory}
               onChange={(opt) => {
                 setPickerSubcategory(opt?.id || "");
-                setPickerGroup("");
                 setForm((f) => ({ ...f, serviceId: "" }));
               }}
               label="زیرشاخه تخصصی"
@@ -406,25 +395,11 @@ export default function SpecialistServicesPage() {
               emptyMessage="زیرشاخه‌ای یافت نشد"
               disabled={!pickerCategory}
             />
-            {groupOptions.length > 0 && (
-              <SearchPicker
-                options={groupOptions}
-                value={pickerGroup}
-                onChange={(opt) => {
-                  setPickerGroup(opt?.id || "");
-                  setForm((f) => ({ ...f, serviceId: "" }));
-                }}
-                label="گروه خدمت (زیرزیرشاخه)"
-                placeholder="انتخاب گروه خدمت"
-                searchPlaceholder="جستجوی گروه خدمت..."
-                emptyMessage="گروهی یافت نشد"
-              />
-            )}
             <SearchPicker
               options={specialtyOptions}
-              value={selectedSpecialtySlug ?? ""}
+              value={form.serviceId}
               onChange={(opt) =>
-                setForm((f) => ({ ...f, serviceId: opt ? serviceIdFromSlug(opt.id) : "" }))
+                setForm((f) => ({ ...f, serviceId: opt?.id || "" }))
               }
               label="خدمت"
               placeholder={pickerSubcategory ? "انتخاب خدمت" : "ابتدا زیرشاخه را انتخاب کنید"}
@@ -435,9 +410,9 @@ export default function SpecialistServicesPage() {
             />
           </div>
 
-          {selectedSpecialtyName && (
+          {selectedService && (
             <p className="text-[11px] text-zinc-500">
-              خدمت انتخاب‌شده: {selectedSpecialtyName}
+              خدمت انتخاب‌شده: {selectedService.name}
             </p>
           )}
 
@@ -456,7 +431,7 @@ export default function SpecialistServicesPage() {
               <div className="flex items-center gap-2 mb-1">
                 <ShieldCheck size={14} className="text-blue-400" />
                 <span className="text-xs font-bold text-white">
-                  سطح احراز صلاحیت این خدمت: {riskLabelFa(selectedRisk.risk)}
+                  سطح احراز صلاحیت این خدمت: {selectedRisk.riskLabelFa ?? selectedRisk.risk}
                 </span>
               </div>
               {selectedRisk.requiresLicense ? (
