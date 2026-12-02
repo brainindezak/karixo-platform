@@ -24,16 +24,24 @@ unset MIGRATION_DATABASE_URL || true
 # file is written by the release-meta build stage and enforced to be 40-hex at
 # image build time; the preflight (scripts/startup-check.mjs) refuses to boot
 # in production when it is missing or malformed. A value supplied by the
-# platform is never trusted here — only the image is authoritative.
-image_release_sha="$(cat /app/image-release-sha 2>/dev/null || true)"
+# platform is never trusted here — only the image is authoritative. The path
+# override exists for local verification only; production uses the default.
+image_release_sha_file="${KARIXO_IMAGE_RELEASE_SHA_FILE:-/app/image-release-sha}"
+image_release_sha="$(cat "$image_release_sha_file" 2>/dev/null || true)"
 if [ -n "$image_release_sha" ]; then
   KARIXO_RELEASE_SHA="$image_release_sha"
   export KARIXO_RELEASE_SHA
 fi
 
+# Docker injects HOSTNAME=<container id> (the runner's hostname with host
+# networking), which must never be used as a bind address — the platform would
+# route to a name the app is not listening on. Always bind all interfaces;
+# KARIXO_WEB_HOST exists for local debugging only.
+KARIXO_WEB_HOST="${KARIXO_WEB_HOST:-0.0.0.0}"
 PORT="${PORT:-3000}"
-HOSTNAME="${HOSTNAME:-0.0.0.0}"
-export PORT HOSTNAME
+export PORT
+HOSTNAME="$KARIXO_WEB_HOST"
+export HOSTNAME
 
 # Bounded log line: version facts only, nothing derived from the environment
 # except the port the platform assigned.
@@ -43,4 +51,4 @@ node scripts/startup-check.mjs
 
 # `exec` matters: PID 1 must be Next itself so the platform's SIGTERM reaches it
 # directly and in-flight requests drain during the stop grace period.
-exec node node_modules/next/dist/bin/next start --hostname "$HOSTNAME" --port "$PORT"
+exec node node_modules/next/dist/bin/next start --hostname "$KARIXO_WEB_HOST" --port "$PORT"

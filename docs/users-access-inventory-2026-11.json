@@ -4279,7 +4279,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/startup-check.mjs",
-      "line": 200,
+      "line": 214,
       "sqlVerb": "FROM",
       "category": "application-service-review"
     },
