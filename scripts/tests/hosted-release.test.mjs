@@ -111,6 +111,22 @@ test('SEO noindex is unconditional in hosted previews and uses an exact canonica
   }
 });
 
+test('the build worker pool is capped small so large builders cannot OOM the deploy build', async () => {
+  const { default: wrapper } = await import('../../next.config.ts?fixture=cpus-cap');
+  const config = typeof wrapper === 'function' ? await wrapper('phase-production-build', { defaultConfig: {} }) : wrapper;
+  const cpus = config.experimental?.cpus;
+  // Next.js 16.4.5 defaults experimental.cpus to os.cpus().length - 1 and
+  // eagerly forks that many child processes for "Collecting page data" /
+  // "Generating static pages". On the 80-vCPU Runflare builder that is 79
+  // forked Node processes; the memory spike OOM-killed deploy v1 mid-phase
+  // (exit 137, log ends at "Collecting page data using 79 workers"). The cap
+  // must stay a small fixed integer on every builder size: it bounds peak RSS
+  // while 210 prerendered pages still generate in seconds. Removal (undefined)
+  // or a large value reintroduces the fork storm.
+  assert.ok(Number.isInteger(cpus), `experimental.cpus must be set to a fixed integer, got ${cpus}`);
+  assert.ok(cpus >= 1 && cpus <= 4, `experimental.cpus must stay within the bounded band 1-4, got ${cpus}`);
+});
+
 test('browser-safe redirects never load server crypto or accept parser-normalized external paths', async () => {
   const { sanitizeRedirectUrl } = await import('../../src/core/security/redirect-url.ts');
   assert.equal(sanitizeRedirectUrl('/chat?conversation=example'), '/chat?conversation=example');

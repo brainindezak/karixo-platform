@@ -173,6 +173,8 @@ fixture محلیِ disposable پس از migration را می‌توان با `scr
 6. Start command را **خالی** بگذارید: `CMD` تصویر `sh deploy/runflare/web-start.sh` است.
 7. Deploy command (اگر فیلد دارد) = `node scripts/release-runflare.mjs`.
 
+> **یادداشت build (تجربهٔ deploy v1):** فاز «Collecting page data» در `next build` تعدادی فرآیند فرزند برای پیش‌ساخت صفحه‌ها می‌سازد و تعداد پیش‌فرض در Next.js 16.4.5 برابر «تعداد هستهٔ builder − ۱» است؛ روی builder ۸۰ هسته‌ای Runflare یعنی ۷۹ فرآیند هم‌زمان، که اوج مصرف حافظه باعث می‌شود سیستم‌عامل build را بکشد (OOM) — لاگ بدون هیچ خطی همان‌جا تمام می‌شود و کد خروجی هم ثبت نمی‌شود (SIGKILL/۱۳۷). در `next.config.ts` مقدار `experimental.cpus = 2` ست شده و یک تست قرارداد CI عدد آن را به بازهٔ امن ۱ تا ۴ قفل می‌کند. اگر لاگ build بدون خطا در «Collecting page data» متوقف شد: اول بررسی کنید این مقدار حذف نشده باشد، دوم مصرف RAM builder را ببینید (اوج build سرد حدود ۳٫۵ گیگابایت است، عمدتاً فاز کامپایل Turbopack).
+
 ### سرویس worker (اختیاری، فقط اگر jobهای زمان‌بندی‌شده لازم‌اند)
 
 همان تصویر، target = `worker`، بدون پورت عمومی، بدون ingress. اگر Runflare سرویس بدون پورت قبول نمی‌کند، این سرویس را نسازید و jobها را با یک scheduler خصوصی (cron + همان SHA و همان env) اجرا کنید. جزئیات jobها: [سند تحویل release](release-handoff-fa.md) و کد `scripts/run-worker.mjs`.
