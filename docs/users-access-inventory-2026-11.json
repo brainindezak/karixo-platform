@@ -22,7 +22,7 @@
       "update": 17,
       "delete": 0
     },
-    "rawSqlCandidates": 121
+    "rawSqlCandidates": 122
   },
   "drizzle": [
     {
@@ -4385,6 +4385,13 @@
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
       "line": 231,
       "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/audit-append-only-disposable.test.ts",
+      "line": 52,
+      "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
