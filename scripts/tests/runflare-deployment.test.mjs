@@ -194,6 +194,8 @@ test("the startup preflight reports configuration errors with reason codes, neve
     "rls_context_key_not_provisioned",
     "rls_context_runtime_privileges_invalid",
     "rls_context_key_mismatch",
+    "runtime_role_privileged",
+    "runtime_role_check_disabled_in_production",
   ]) {
     assert.ok(source.includes(reason), `${reason} must stay a stable reason code (the release CI greps for these)`);
   }
@@ -207,7 +209,8 @@ test("every preflight reason code is documented in the operator guide", () => {
   const codes = new Set([...source.matchAll(/fail\("([a-z0-9_]+)"/g)].map((match) => match[1]));
   // Reasons returned from the probe loop are not `fail(...)` calls.
   for (const reason of ["schema_not_migrated", "database_unreachable", "rls_context_migration_missing",
-    "rls_context_key_not_provisioned", "rls_context_runtime_privileges_invalid", "rls_context_key_mismatch", "payment_rls_migration_missing"]) codes.add(reason);
+    "rls_context_key_not_provisioned", "rls_context_runtime_privileges_invalid", "rls_context_key_mismatch", "payment_rls_migration_missing",
+    "runtime_role_privileged", "runtime_role_check_disabled_in_production"]) codes.add(reason);
   assert.ok(codes.size >= 10);
   for (const code of codes) assert.ok(guide.includes(code), `${code} must appear in docs/RUNFLARE-DEPLOY-FA.md`);
   // The guide must not invent codes the codebase does not emit.
