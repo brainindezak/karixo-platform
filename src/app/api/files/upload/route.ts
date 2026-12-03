@@ -1,3 +1,4 @@
+import { isProductionRuntime } from "@/core/dev/devMode";
 import { isS3WriteProvider } from "@/services/storage/arvan-s3";
 import { sniffMime, extFromMime, validateFileFormat } from "@/services/storage/file-signature";
 import { NextRequest, NextResponse } from "next/server";
@@ -131,8 +132,21 @@ export async function POST(req: NextRequest) {
     if (signedS3) {
       if ((bucket === "avatars" || bucket === "portfolios") && !isSafeImage) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
       if (!await validateFileFormat(buf, mime)) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
-      const scan = await scanUpload(buf);
-      if (scan !== "clean") return NextResponse.json({ error: scan === "infected" ? "INVALID_FILE" : "UPLOAD_SCAN_UNAVAILABLE" }, { status: scan === "infected" ? 400 : 503 });
+    }
+    // The malware scan is not an S3-only concern: legacy and local providers
+    // persist bytes through the same storage service and were previously
+    // stored unscanned. An infected verdict is always rejected; an
+    // unavailable scanner fails closed in production and whenever a scanner
+    // is configured, and is warned about (not silently allowed) elsewhere.
+    const scan = await scanUpload(buf);
+    if (scan === "infected") {
+      return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
+    }
+    if (scan === "unavailable" && (process.env.KARIXO_CLAMD_HOST || isProductionRuntime())) {
+      return NextResponse.json({ error: "UPLOAD_SCAN_UNAVAILABLE" }, { status: 503 });
+    }
+    if (scan !== "clean") {
+      console.warn("[upload] malware scan unavailable — no scanner enrolled (KARIXO_CLAMD_HOST unset); allowing in non-production runtime");
     }
     const privateObject = isPrivateFolder(folder) || (signedS3 && bucket === "attachments");
     const prefix = signedS3 ? `${folder}/${provider}/v1` : folder === "chat" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;

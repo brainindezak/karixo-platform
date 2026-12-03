@@ -89,8 +89,10 @@ test('active tags are unchanged before the additive queue; pending migration pre
   const { entries } = JSON.parse(readFileSync('drizzle/meta/_journal.json','utf8')) as { entries: {idx: number; when: number; tag: string}[] };
   const files = [...readdirSync('drizzle'), ...readdirSync('drizzle/pending')].filter((name) => /(^\d{4}_.+)(?<!\.down)\.sql$/.test(name));
   assert.equal(new Set(files.map(name=>name.slice(0,4))).size, files.length);
-  // Consciously extended for the reviewed 0099_catalog_groups_and_attributes migration.
-  assert.deepEqual(entries.slice(-10).map(x=>x.tag), ['0090_booking_operational_data_rls','0091_booking_row_write_boundary','0092_customer_booking_stats_trust_boundary','0093_booking_column_and_deletion_race_boundary','0094_support_ticket_authorization_boundary','0095_user_appeals_rls_boundary','0096_users_runtime_delete_boundary','0097_booking_payment_race_recheck','0098_catalog_admin_and_risk_overrides','0099_catalog_groups_and_attributes']);
+  // Consciously extended for the reviewed 0099_catalog_groups_and_attributes
+  // migration and 0100_reconciliation_records_append_only (append-only
+  // reconciliation_records, mirroring 0062 for ledger_entries).
+  assert.deepEqual(entries.slice(-10).map(x=>x.tag), ['0091_booking_row_write_boundary','0092_customer_booking_stats_trust_boundary','0093_booking_column_and_deletion_race_boundary','0094_support_ticket_authorization_boundary','0095_user_appeals_rls_boundary','0096_users_runtime_delete_boundary','0097_booking_payment_race_recheck','0098_catalog_admin_and_risk_overrides','0099_catalog_groups_and_attributes','0100_reconciliation_records_append_only']);
   assert(entries.every((row,index)=>row.idx===index));
   assert.deepEqual(entries.filter((row,index)=>index>0 && row.when<=entries[index-1].when).map(row=>row.tag), ['0028_scheduled_runs']);
 });

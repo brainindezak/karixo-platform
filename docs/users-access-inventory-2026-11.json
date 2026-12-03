@@ -4670,28 +4670,28 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/private-chat-payment-disposable.test.ts",
-      "line": 47,
+      "line": 48,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/private-chat-payment-disposable.test.ts",
-      "line": 440,
+      "line": 483,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/private-chat-payment-disposable.test.ts",
-      "line": 445,
+      "line": 488,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/private-chat-payment-disposable.test.ts",
-      "line": 446,
+      "line": 489,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
