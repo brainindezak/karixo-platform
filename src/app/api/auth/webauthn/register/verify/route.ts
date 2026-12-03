@@ -10,6 +10,7 @@ import {
   saveWebAuthnCredential,
 } from "@/services/webauthn/webauthn-service";
 import { rpConfigForRequest } from "@/app/api/_lib/webauthn-rp";
+import { extractIp } from "@/core/utils/userAgent";
 
 // ─── PASSKEY REGISTRATION VERIFY (Phase 5) ────────────────────────────────
 // Authenticated admin/super_admin completes the browser registration ceremony.
@@ -27,7 +28,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = extractIp(req.headers) || "unknown";
   const limit = await consumeRateLimit(
     `webauthn-verify:${auth.callerUser.user.id}:${ip}`,
     RATE_LIMITS.webauthnVerify.max,

@@ -15,6 +15,7 @@ import {
   isStaffEntry,
   type AuthEntryKey,
 } from "@/core/auth/entries";
+import { extractIp } from "@/core/utils/userAgent";
 
 // ─── PASSKEY LOGIN OPTIONS (Phase 5) ───────────────────────────────────────
 // Unauthenticated. Issues a discoverable-credential authentication challenge
@@ -58,7 +59,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = extractIp(req.headers) || "unknown";
   const limit = await consumeRateLimit(
     `webauthn-login-options:${ip}`,
     RATE_LIMITS.webauthnLoginOptions.max,

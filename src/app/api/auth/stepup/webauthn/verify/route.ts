@@ -15,6 +15,7 @@ import {
 } from "@/services/webauthn/webauthn-service";
 import { recordBoundStepUp, passkeyStepUpBinding } from "@/services/auth/step-up-service";
 import { logActivity } from "@/app/api/_lib/activity";
+import { extractIp } from "@/core/utils/userAgent";
 
 // ─── STEP-UP PASSKEY VERIFY (Phase 7) ──────────────────────────────────────
 // Authenticated caller completes a fresh passkey assertion. The challenge was
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
 
   const accountLimit = await stepUpAccountLimit(req,"webauthn-verify",auth.callerUser.user.id,8);
   if (accountLimit) return accountLimit;
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = extractIp(req.headers) || "unknown";
   const limit = await consumeRateLimit(
     `stepup-webauthn-verify:${user.id}:${ip}`,
     RATE_LIMITS.webauthnVerify.max,

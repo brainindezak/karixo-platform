@@ -2,6 +2,7 @@ import { activeMigrationCount } from "./active-migration-count.mjs";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { readFileSync, realpathSync, statSync } from "node:fs";
+import { createServer } from "node:net";
 import test from "node:test";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
@@ -173,6 +174,48 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     const uploaded = await uploadFile("client", "CHAT");
     assert.equal(uploaded.status, 200);
     assert.equal(await reservationBytes(), 100, "successful registration converts its reservation rather than double charging");
+    // Regression: the legacy (non-S3) provider branch must run the malware
+    // scan too. With a scanner enrolled an infected verdict is rejected
+    // before any storage call; a configured-but-unreachable scanner fails
+    // closed (503) instead of silently storing unscanned bytes; and an
+    // unenrolled scanner in this non-production runtime keeps the historical
+    // warn-and-allow behaviour.
+    const stubReply = async (reply: string) => {
+      let phase = 0, declared = 0, framed = Buffer.alloc(0);
+      const server = createServer((conn) => {
+        conn.on("data", (chunk) => {
+          framed = Buffer.concat([framed, chunk]);
+          if (phase === 0 && framed.length >= 14) { declared = framed.readUInt32BE(10); phase = 1; }
+          if (phase === 1 && framed.length < 14 + declared + 4) return;
+          conn.write(Buffer.from(reply, "latin1"));
+          conn.end();
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("stub failed");
+      return { server, host: "127.0.0.1", port: String(address.port) };
+    };
+    const infectedStub = await stubReply("stream: Eicar-Test FOUND\0");
+    process.env.KARIXO_CLAMD_HOST = infectedStub.host;
+    process.env.KARIXO_CLAMD_PORT = infectedStub.port;
+    const beforeInfected = calls.length;
+    assert.equal((await uploadFile("client", "chat")).status, 400, "infected upload must be rejected");
+    assert.equal(calls.length, beforeInfected, "an infected upload must never reach storage");
+    const uploadedInfected = await uploadFile("client", "chat");
+    assert.equal(uploadedInfected.status, 400);
+    assert.equal(calls.length, beforeInfected);
+    await new Promise<void>((resolve) => infectedStub.server.close(() => resolve()));
+    process.env.KARIXO_CLAMD_PORT = "1"; // configured but unreachable: fail closed
+    const beforeUnavailable = calls.length;
+    const unavailable = await uploadFile("client", "chat");
+    assert.equal(unavailable.status, 503);
+    assert.equal((await unavailable.json()).error, "UPLOAD_SCAN_UNAVAILABLE");
+    assert.equal(calls.length, beforeUnavailable, "a scanner that cannot answer must never fall through to storage");
+    delete process.env.KARIXO_CLAMD_HOST;
+    delete process.env.KARIXO_CLAMD_PORT;
+    const allowedWithoutScanner = await uploadFile("client", "chat");
+    assert.equal(allowedWithoutScanner.status, 200, "unenrolled scanner keeps non-production development workable");
     await db.insert(schema.storedFiles).values({ ownerUserId: "client", objectKey: legacyQuotaKey, byteSize: CHAT_UPLOAD_QUOTA_BYTES - 200,
       contentType: "application/pdf", bucket: "documents", folder: "chat", visibility: "private" });
     const beforeQuota = calls.length;

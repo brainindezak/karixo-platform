@@ -31,6 +31,7 @@ import {
   loginPathForRole,
   type AuthEntryKey,
 } from "@/core/auth/entries";
+import { extractIp } from "@/core/utils/userAgent";
 
 // ─── PASSKEY LOGIN VERIFY (Phase 5) ────────────────────────────────────────
 // Verifies a discoverable-credential assertion without leaking which user it
@@ -60,7 +61,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    const ip = extractIp(req.headers) || "unknown";
     const limit = await consumeRateLimit(
       `webauthn-login-verify:${ip}`,
       RATE_LIMITS.webauthnVerify.max,

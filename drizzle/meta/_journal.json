@@ -631,6 +631,13 @@
       "when": 1796230100000,
       "tag": "0099_catalog_groups_and_attributes",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1796230200000,
+      "tag": "0100_reconciliation_records_append_only",
+      "breakpoints": true
     }
   ]
 }

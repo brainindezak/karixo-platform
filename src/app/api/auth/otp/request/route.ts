@@ -20,6 +20,7 @@ import {
   isPasswordEntry,
   type AuthEntryKey,
 } from "@/core/auth/entries";
+import { extractIp } from "@/core/utils/userAgent";
 
 const GENERIC_OK = {
   success: true,
@@ -64,7 +65,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    const ip = extractIp(req.headers) || "unknown";
     const limit = await consumeRateLimit(
       `otp:${normalizedPhone}:${ip}`,
       RATE_LIMITS.otpRequest.max,

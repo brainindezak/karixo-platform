@@ -16,7 +16,9 @@
 //      never migrated (retrying cannot fix that). The payment RLS migration
 //      is required on every boot; the transaction-bound RLS identity
 //      (DATABASE_RLS_CONTEXT_ENABLED=true, an operator opt-in rollout) is
-//      additionally proven only when that rollout is switched on.
+//      additionally proven only when that rollout is switched on. The runtime
+//      role itself must never hold SUPERUSER/BYPASSRLS/REPLICATION or
+//      CREATEROLE/CREATEDB — checked on every boot, a hard stop in production.
 //   3. Requires the image build identity (KARIXO_RELEASE_SHA, 40-hex, injected
 //      by the container from /app/image-release-sha) in production, because the
 //      managed-runtime readiness gate cannot pass without it.
@@ -168,6 +170,27 @@ async function verifyPaymentRls(client) {
   }
 }
 
+/**
+ * The runtime connection must never hold privileges that silently moot RLS or
+ * let the app escalate: SUPERUSER, BYPASSRLS, REPLICATION, CREATEROLE or
+ * CREATEDB. server-rls.sql checks this at provisioning time; this is the
+ * second, boot-time barrier — it catches a hand-edited role, a wrong
+ * DATABASE_URL pointing at a DBA, or a managed-service default role.
+ *
+ * In production a privileged role is a hard stop. Elsewhere it is a loud
+ * warning so local development against a stock superuser keeps working.
+ * KARIXO_STARTUP_ROLE_CHECK=0 skips the probe (never allowed in production).
+ */
+async function verifyRuntimeRole(client, production) {
+  const { rows: [role] } = await client.query(
+    `SELECT rolsuper, rolbypassrls, rolreplication, rolcreaterole, rolcreatedb
+       FROM pg_roles WHERE rolname = current_user`);
+  const privileged = Boolean(role) && (role.rolsuper === true || role.rolbypassrls === true ||
+    role.rolreplication === true || role.rolcreaterole === true || role.rolcreatedb === true);
+  if (!privileged) return { ok: true, role: null };
+  return { ok: false, role };
+}
+
 /** Transactional RLS identity: only when DATABASE_RLS_CONTEXT_ENABLED=true. */
 async function verifyRlsIdentity(client) {
   const { rows: [ready] } = await client.query(`SELECT public.karixo_rls_context_ready() AS ready,
@@ -215,6 +238,21 @@ async function probeDatabase() {
                public.system_settings, public.roles
          LIMIT 0
       `);
+      const production = env("NODE_ENV") === "production";
+      if (env("KARIXO_STARTUP_ROLE_CHECK") === "0") {
+        if (production) {
+          throw Object.assign(new Error("role check disabled in production"), { code: "KARIXO_RUNTIME_ROLE_CHECK_DISABLED" });
+        }
+        log("runtime_role_check_skipped");
+      } else {
+        const role = await verifyRuntimeRole(client, production);
+        if (!role.ok && production) {
+          throw Object.assign(new Error("runtime role holds privileges that bypass RLS"), { code: "KARIXO_RUNTIME_ROLE_PRIVILEGED" });
+        }
+        if (!role.ok) {
+          log("runtime_role_privileged_nonprod", { hint: "runtime role must be NOSUPERUSER NOBYPASSRLS in any deployed environment" });
+        }
+      }
       await verifyPaymentRls(client);
       if (env("DATABASE_RLS_CONTEXT_ENABLED") === "true") {
         await verifyRlsIdentity(client);
@@ -225,14 +263,22 @@ async function probeDatabase() {
       return { ok: true, attempts };
     } catch (error) {
       await client.end().catch(() => {});
-      const code = safeCode(error);
-      const rlsFailureReasons = {
+      // Our own fail-closed guard errors carry a long stable code that
+      // safeCode() cannot pass through (it caps driver codes at 24 chars) —
+      // and retrying can never fix them. Resolve them before safeCode().
+      const rawCode = typeof error?.code === "string" ? error.code : "";
+      const failClosedReasons = {
         KARIXO_PAYMENT_RLS_MIGRATION_MISSING: "payment_rls_migration_missing",
         KARIXO_RLS_KEY_MISSING: "rls_context_key_not_provisioned",
         KARIXO_RLS_PRIVILEGES: "rls_context_runtime_privileges_invalid",
         KARIXO_RLS_KEY_MISMATCH: "rls_context_key_mismatch",
+        KARIXO_RUNTIME_ROLE_PRIVILEGED: "runtime_role_privileged",
+        KARIXO_RUNTIME_ROLE_CHECK_DISABLED: "runtime_role_check_disabled_in_production",
       };
-      if (rlsFailureReasons[code]) return { ok: false, attempts, code, reason: rlsFailureReasons[code] };
+      if (Object.prototype.hasOwnProperty.call(failClosedReasons, rawCode)) {
+        return { ok: false, attempts, code: rawCode, reason: failClosedReasons[rawCode] };
+      }
+      const code = safeCode(error);
       if (env("DATABASE_RLS_CONTEXT_ENABLED") === "true" && code === "42883") {
         return { ok: false, attempts, code, reason: "rls_context_migration_missing" };
       }

@@ -75,6 +75,7 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 | `KARIXO_STARTUP_DB_CHECK` | `1` | `0` فقط برای دیباگ محلی؛ در Production خاموش نکنید. |
 | `KARIXO_STARTUP_DB_BUDGET_MS` | `90000` | بودجهٔ انتظار برای آمادهٔ شدن دیتابیس هنگام بالا آمدن کانتینر. |
 | `KARIXO_STARTUP_REFERENCE_CHECK` | `1` | `0` فقط برای راه‌اندازی اضطراری؛ نبودِ دادهٔ مرجع در این حالت فقط هشدار می‌دهد. |
+| `KARIXO_STARTUP_ROLE_CHECK` | `1` | `0` فقط برای دیباگ محلی؛ در Production ممنوع است. نقش runtime هرگز نباید `SUPERUSER`/`BYPASSRLS`/`REPLICATION` یا `CREATEROLE`/`CREATEDB` داشته باشد؛ در غیر Production فقط هشدار ثبت می‌شود. |
 
 ### ۲.۳ گواهی CA دیتابیس
 
@@ -242,6 +243,8 @@ for p in / /services /specialists; do curl -s -o /dev/null -w "%{http_code} $p\n
 | `rls_context_key_not_provisioned` | کلید هنوز در schema خصوصی provision نشده | اپراتور مجاز با `scripts/provision-rls-context-key.mjs` آن را provision کند |
 | `rls_context_runtime_privileges_invalid` | runtime دسترسی لازم به setter/accessor ندارد | migration grants/role separation را بررسی کنید؛ privilege گسترده ندهید |
 | `rls_context_key_mismatch` | کلید env با کلید خصوصی DB تطابق ندارد | secret manager و provisioning history را تطبیق دهید؛ کلید را log نکنید |
+| `runtime_role_privileged` | نقش runtime با `SUPERUSER`/`BYPASSRLS`/`REPLICATION`/`CREATEROLE`/`CREATEDB` وصل شده — RLS عملاً دور زده می‌شود | `DATABASE_URL` را به نقش `karixo_runtime` برگردانید؛ نقش را با `ALTER ROLE ... NOSUPERUSER NOBYPASSRLS ...` اصلاح کنید؛ هرگز grant گسترده به runtime ندهید |
+| `runtime_role_check_disabled_in_production` | `KARIXO_STARTUP_ROLE_CHECK=0` در Production ست شده | آن را حذف کنید؛ این بررسی در Production قابل غیرفعال‌سازی نیست |
 | `reference_data_incomplete` | اسکیما هست، دادهٔ مرجع نه | همان دستور استقرار. این مورد **فقط هشدار** است: وب بالا می‌آید ولی کاتالوگ خالی است |
 
 مسیر پاسخ‌های خطا در `deploy/runflare/web-start.sh`: اگر preflight شکست بخورد، کانتینر با همان کد خارج می‌شود و Runflare آن را «unhealthy/restart» نشان می‌دهد. لاگ را بخوانید، env را اصلاح کنید، سرویس را restart کنید؛ **نیازی به rebuild تصویر نیست**.

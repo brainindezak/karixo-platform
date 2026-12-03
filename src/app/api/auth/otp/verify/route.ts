@@ -28,6 +28,7 @@ import {
   loginPathForRole,
   type AuthEntryKey,
 } from "@/core/auth/entries";
+import { extractIp } from "@/core/utils/userAgent";
 
 const ALLOWED_REGISTER_ROLES = ["client", "specialist"] as const;
 const authUserProjection = {
@@ -126,7 +127,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    const ip = extractIp(req.headers) || "unknown";
     const limit = await consumeRateLimit(
       `otp-verify:${cleanedPhone}:${ip}`,
       RATE_LIMITS.otpVerify.max,
