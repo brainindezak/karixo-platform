@@ -39,6 +39,7 @@ import { resolveServiceBookingProfile } from "@/db/service-booking-db";
 import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 import { checkServiceEligibility } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
+import { extractIp } from "@/core/utils/userAgent";
 
 function generateBookingId(): string {
   return `bk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -462,7 +463,7 @@ export async function POST(req: NextRequest) {
         serviceCategory: serviceCat,
         bookingMode: finalBookingMode,
         deposit: depositCalc,
-        ip: req.headers.get("x-forwarded-for") || null,
+        ip: extractIp(req.headers),
       },
     } as any).returning({ id: bookingEvents.id });
     await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${bookingEvent.id}::uuid)`);

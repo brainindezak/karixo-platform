@@ -17,7 +17,7 @@ export async function enforceRateLimit(
   budget: RateLimitBudget,
   subject?: string | null
 ): Promise<NextResponse | null> {
-  const key = `${scope}:${subject || extractIp(req.headers)}`;
+  const key = `${scope}:${subject || extractIp(req.headers) || "unknown"}`;
   const limit = await consumeRateLimit(key, budget.max, budget.windowMs);
 
   if (limit.allowed) return null;

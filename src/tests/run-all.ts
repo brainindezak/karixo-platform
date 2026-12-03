@@ -79,6 +79,7 @@ const suites = [
   { name: "75. KIV Security Boundary (storage / access scope / logs / telemetry / external services)", file: "src/tests/kiv-security-boundary.test.ts" },
   { name: "76. Public Fixture Exclusion (production seed guard / no fabricated user-facing data)", file: "src/tests/public-fixture-exclusion.test.ts" },
   { name: "77. Runtime De-Seed (resolver never reads the seed / context gap-fills from DB rows / booking resolver is seed-free / DB override reaches every gate)", file: "src/tests/deseed-runtime.test.ts" },
+  { name: "78. Trusted Client-IP (XFF trust model / IPv4+IPv6 validation / proxy hops / source contract)", file: "src/tests/client-ip.test.ts" },
 ];
 
 // Include standalone suites even if a contributor forgot to add a report label.

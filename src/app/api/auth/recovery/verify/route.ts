@@ -23,6 +23,7 @@ import {
   loginPathForRole,
   type AuthEntryKey,
 } from "@/core/auth/entries";
+import { extractIp } from "@/core/utils/userAgent";
 
 // ─── RECOVERY CODE VERIFY (P10) ────────────────────────────────────────────
 // Login with a single-use backup code — behaves exactly like OTP verify
@@ -87,7 +88,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(INVALID_RECOVERY, { status: 400 });
     }
 
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    const ip = extractIp(req.headers) || "unknown";
     const limit = await consumeRateLimit(
       `recovery-verify:${cleanedPhone}:${ip}`,
       RATE_LIMITS.recoveryVerify.max,

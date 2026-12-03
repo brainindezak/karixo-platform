@@ -18,6 +18,7 @@ import { checkPassword } from "@/core/auth/staff-credentials";
 import { hashPassword, verifyPassword } from "@/core/security/password";
 import { isStaffRole } from "@/core/security/accountStatus";
 import { signedAuthTxCall } from "@/services/auth/signed-auth-db";
+import { extractIp } from "@/core/utils/userAgent";
 
 // ─── STAFF PASSWORD CHANGE (SELF-SERVICE) ──────────────────────────────────
 // POST { currentPassword, newPassword }
@@ -137,7 +138,7 @@ export async function POST(req: NextRequest) {
   });
 
   // Kill every session, then re-issue one for THIS device.
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = extractIp(req.headers) || "unknown";
   await revokeAllUserSessions(user.id);
   const { token, expiresAt } = await createSession({
     userId: user.id,

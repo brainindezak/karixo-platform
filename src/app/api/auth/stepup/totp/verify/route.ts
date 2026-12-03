@@ -7,6 +7,7 @@ import { requireCallerUser } from "@/app/api/_lib/slice";
 import { claimTotpStepUp, isTotpEnrolled } from "@/services/otp/totp";
 import { recordBoundStepUp } from "@/services/auth/step-up-service";
 import { logActivity } from "@/app/api/_lib/activity";
+import { extractIp } from "@/core/utils/userAgent";
 
 // ─── STEP-UP TOTP VERIFY (Phase 7) ─────────────────────────────────────────
 // Authenticated staff confirms a valid TOTP code from their authenticator app
@@ -19,7 +20,7 @@ export async function POST(req: NextRequest) {
   const user = auth.callerUser.user;
   const accountLimit = await stepUpAccountLimit(req,"totp-verify",auth.callerUser.user.id,8);
   if (accountLimit) return accountLimit;
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = extractIp(req.headers) || "unknown";
 
   const limit = await consumeRateLimit(
     `stepup-totp-verify:${user.id}:${ip}`,

@@ -6,6 +6,7 @@ import { getSpecialistProfileForUser, withCallerUser } from "../../_lib/slice";
 import { requireCapability } from "../../_lib/capability";
 import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMachine";
 import { withRlsUserTransaction } from "@/db/rls-identity";
+import { extractIp } from "@/core/utils/userAgent";
 
 /** Internal: a payment landed while this transition waited for the row lock. */
 class BookingPaymentRaceError extends Error {
@@ -224,7 +225,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         qrCode,
         confirmationDeadline: updates.confirmationDeadline,
         autoReleaseAt: updates.autoReleaseAt,
-        ip: req.headers.get("x-forwarded-for") || null,
+        ip: extractIp(req.headers),
       },
     } as any).returning({ id: bookingEvents.id });
     await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${bookingEvent.id}::uuid)`);

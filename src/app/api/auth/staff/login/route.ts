@@ -18,6 +18,7 @@ import {
   roleRequiresPassword,
   type AuthEntryKey,
 } from "@/core/auth/entries";
+import { extractIp } from "@/core/utils/userAgent";
 
 // ─── ORGANIZATIONAL LOGIN (USERNAME + PASSWORD) ────────────────────────────
 // The ONLY endpoint that can turn a staff credential into a session.
@@ -103,7 +104,7 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Throttling (IP + username, both counted BEFORE any work) ───────────
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    const ip = extractIp(req.headers) || "unknown";
     const ipLimit = await consumeRateLimit(
       `staff-login-ip:${ip}`,
       RATE_LIMITS.staffLoginIp.max,

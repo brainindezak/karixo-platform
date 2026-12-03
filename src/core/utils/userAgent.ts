@@ -1,6 +1,8 @@
 // ─── KARIXO USER-AGENT PARSER ─────────────────────────────────────────────
 // Lightweight, dependency-free UA parsing for audit forensics.
 
+import { extractClientIp } from "./clientIp";
+
 export interface ParsedUserAgent {
   browser: string;
   os: string;
@@ -31,9 +33,12 @@ export function parseUserAgent(raw: string | null | undefined): ParsedUserAgent 
   return { browser, os, raw: ua };
 }
 
-/** Extracts the caller IP from standard proxy headers. */
-export function extractIp(headers: Headers): string {
-  const forwarded = headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
-  return headers.get("x-real-ip") || "نامشخص";
+/**
+ * Extracts the caller IP from trusted proxy headers, or `null` when no
+ * trustworthy address exists (see `./clientIp` for the trust model).
+ * Callers that need a bounded string use `?? "unknown"` — rate limiters
+ * deliberately share one bucket per scope for such callers.
+ */
+export function extractIp(headers: Headers): string | null {
+  return extractClientIp(headers);
 }

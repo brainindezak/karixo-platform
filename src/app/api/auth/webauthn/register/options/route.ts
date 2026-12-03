@@ -10,6 +10,7 @@ import {
   WEB_AUTHN_CHALLENGE_TTL_MS,
 } from "@/services/webauthn/webauthn-service";
 import { rpConfigForRequest } from "@/app/api/_lib/webauthn-rp";
+import { extractIp } from "@/core/utils/userAgent";
 
 // ─── PASSKEY REGISTRATION OPTIONS (Phase 5) ────────────────────────────────
 // Authenticated admin/super_admin only. Issues a server-generated, one-time,
@@ -27,7 +28,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = extractIp(req.headers) || "unknown";
   const limit = await consumeRateLimit(
     `webauthn-register-options:${auth.callerUser.user.id}:${ip}`,
     RATE_LIMITS.webauthnRegisterOptions.max,

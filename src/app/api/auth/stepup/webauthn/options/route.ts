@@ -12,6 +12,7 @@ import {
   WEB_AUTHN_CHALLENGE_TTL_MS,
 } from "@/services/webauthn/webauthn-service";
 import { rpConfigForRequest } from "@/app/api/_lib/webauthn-rp";
+import { extractIp } from "@/core/utils/userAgent";
 
 // ─── STEP-UP PASSKEY OPTIONS (Phase 7) ─────────────────────────────────────
 // Authenticated member requests a challenge bound to their OWN user id so a
@@ -30,7 +31,7 @@ export async function POST(req: NextRequest) {
 
   const accountLimit = await stepUpAccountLimit(req,"webauthn-options",auth.callerUser.user.id,12);
   if (accountLimit) return accountLimit;
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = extractIp(req.headers) || "unknown";
   const limit = await consumeRateLimit(
     `stepup-webauthn-options:${auth.callerUser.user.id}:${ip}`,
     RATE_LIMITS.webauthnLoginOptions.max,
