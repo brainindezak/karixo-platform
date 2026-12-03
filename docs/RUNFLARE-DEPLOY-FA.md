@@ -49,7 +49,7 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 |---|---|---|
 | `DATABASE_URL` | DSN نقش `karixo_runtime` (`postgresql://...`) | اتصال وب؛ DML لازم، بدون مالکیت schema/DDL یا CREATEROLE. |
 | `MIGRATION_DATABASE_URL` | DSN جداگانهٔ نقش `karixo_migrator` | فقط برای release/migration؛ محرمانه و هرگز به web runtime ندهید. |
-| `DATABASE_SSL` | `verify-full` | هر مقدار دیگری در Production رد می‌شود (`database_tls_must_be_verify_full`). |
+| `DATABASE_SSL` | `verify-full` — یا `disable` صریح فقط برای دیتابیس خصوصی بدون TLS (§۲.۳.۱) | در Production فقط `verify-full` یا `disable` پذیرفته می‌شود؛ هر مقدار دیگری رد می‌شود (`database_tls_must_be_verify_full`). با `disable` باید `sslmode=disable` (یا بدون `sslmode`) در هر دو DSN باشد؛ تناقض، رد می‌شود. |
 | `NEXT_PUBLIC_SITE_URL` | `https://karixo.ir` (نمونه) | مبنای canonical، callback پرداخت و WebAuthn. |
 | `AUTH_PASSWORD_PEPPER` | حداقل ۱۶ کاراکتر تصادفی | verifierهای کارکنان؛ نبودِ آن `staff_pepper_unconfigured` است. |
 | `NODE_ENV` | `production` | خود سیستم آن را production تصور می‌کند؛ اگر پلتفرم مقدار دیگری تزریق کرد، این را ست کنید. |
@@ -87,11 +87,21 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 
 اگر Runflare PostgreSQL از CA عمومی استفاده می‌کند، هیچ کار اضافه‌ای لازم نیست. **راه‌حل ممنوع:** `NODE_TLS_REJECT_UNAUTHORIZED=0` یا `DATABASE_SSL=require` — preflight هر دو را رد می‌کند و این عمدی است.
 
+### ۲.۳.۱ دیتابیس خصوصی بدون TLS — انتخاب صریح `DATABASE_SSL=disable`
+
+اگر PostgreSQL داخلی Runflare TLS ندارد — یعنی `SHOW ssl` مقدار `off` برمی‌گرداند و `server.crt`/`server.key` در مسیر دیتابیس وجود ندارند — آنگاه `verify-full` هرگز برقرار نمی‌شود: سرور به SSLRequest پاسخ `N` می‌دهد و preflight با `database_unreachable` + `code: connection_failed` شکست می‌خورد، چون این خطا در لایهٔ پروتکل pg تولید می‌شود و هیچ `code` ندارد. برای این وضعیت، `disable` را **صریحاً** انتخاب کنید:
+
+1. `DATABASE_SSL=disable` را هم در سرویس web و هم در context اجرای دستور استقرار (`node scripts/release-runflare.mjs`) ست کنید؛ هر دو به همان دیتابیس وصل می‌شوند.
+2. در `DATABASE_URL` (نقش `karixo_runtime`) و `MIGRATION_DATABASE_URL` (نقش `karixo_migrator`) یا `sslmode=disable` بگذارید یا پارامتر `sslmode` را حذف کنید. تناقض در هر دو جهت رد می‌شود: `sslmode=verify-full` (یا هر مقدار دیگر) زیر دروازهٔ `disable`، و `sslmode=disable` زیر دروازهٔ `verify-full` — هر دو با `database_url_rejected` + `url_policy_violation` پیش از هر اتصال.
+3. فقط برای آدرس داخلی/خصوصی مجاز است (نام سرویس دیتابیس که به IP خصوصی resolve می‌شود، مثل `10.0.0.0/8`). هرگز برای میزبان عمومی استفاده نکنید.
+
+این یک انتخاب آگاهانه است، نه یک باگ و نه دور زدن رمزنگاری: ترافیک دیتابیس روی شبکهٔ خصوصی بدون رمزنگاری جابه‌جا می‌شود، چون سرور هیچ گواهی‌ای برای تأیید ندارد. چیزی جعل یا تضعیف نمی‌شود — `rejectUnauthorized` هرگز `false` نمی‌شود، `NODE_TLS_REJECT_UNAUTHORIZED=0` همچنان رد می‌شود و پیش‌فرض در همهٔ محیط‌های دیگر `verify-full` باقی می‌ماند. نقش‌ها و حداقل دسترسی‌ها دقیقاً مانند حالت قبل بدون تغییر می‌مانند: `karixo_runtime` فقط DML و `karixo_migrator` مالک DB/schema با `NOINHERIT` بدون superuser. startup هر بار خط `database_tls_disabled` را ثبت می‌کند تا این انتخاب در لاگ پلتفرم دیده شود. به‌محض اینکه provider به دیتابیس TLS بدهد، هر دو مقدار را به `verify-full` (به‌همراه CA در صورت نیاز، §۲.۳) برگردانید.
+
 ---
 
 ## ۳. آماده‌سازی داده‌ها (یک‌بار، از ماشین خودتان)
 
-مهاجرت و دادهٔ مرجع **فقط از داخل** شبکهٔ دیتابیس یا با یک اتصال TLS تأییدشده ممکن است. دو راه دارید:
+مهاجرت و دادهٔ مرجع **فقط از داخل** شبکهٔ دیتابیس یا با یک اتصال TLS تأییدشده (یا اتصال صریح private-network برای دیتابیس بدون TLS، §۲.۳.۱) ممکن است. دو راه دارید:
 
 ### راه الف — دستور استقرار روی Runflare (توصیه‌شده)
 
@@ -115,6 +125,11 @@ export DATABASE_URL="postgresql://karixo_runtime:PASS@DB_HOST:PORT/DB"
 export MIGRATION_DATABASE_URL="postgresql://karixo_migrator:PASS@DB_HOST:PORT/DB"
 export DATABASE_SSL=verify-full
 export NODE_EXTRA_CA_CERTS="/path/to/db-ca.pem"   # فقط اگر CA خصوصی است
+
+# جایگزین — دیتابیس خصوصی Runflare بدون TLS (SHOW ssl = off؛ §۲.۳.۱):
+# export DATABASE_URL="postgresql://karixo_runtime:PASS@DB_HOST:PORT/DB?sslmode=disable"
+# export MIGRATION_DATABASE_URL="postgresql://karixo_migrator:PASS@DB_HOST:PORT/DB?sslmode=disable"
+# export DATABASE_SSL=disable
 
 # 2) ساخت bundle (یک‌بار بعد از هر تغییر در taxonomy/rbac/feature flags)
 npm ci
@@ -231,11 +246,11 @@ for p in / /services /specialists; do curl -s -o /dev/null -w "%{http_code} $p\n
 | `image_release_sha_missing` | در production هویت build ایمیج (`KARIXO_RELEASE_SHA`) خالی است | ایمیج را از Dockerfile این commit بسازید؛ مقدار دستی env را ست نکنید — مقدار معتبر فقط از `/app/image-release-sha` می‌آید |
 | `image_release_sha_invalid` | مقدار ۴۰ کاراکتر hex نیست | `RELEASE_SHA` (یا `GITHUB_SHA`) را در build بررسی کنید؛ ایمیج را دوباره بسازید |
 | `payment_rls_migration_missing` | migrationهای RLS پرداخت (۰۰۶۸–۰۰۷۱) یا privilegeهای `karixo_runtime` اعمال نشده | `node scripts/release-runflare.mjs` (یا `migrate:managed`) را اجرا کنید؛ grant گسترده ندهید |
-| `database_tls_must_be_verify_full` | `DATABASE_SSL` غیر از `verify-full` | مقدار را درست کنید؛ TLS را پایین نیاورید |
+| `database_tls_must_be_verify_full` | `DATABASE_SSL` غیر از `verify-full` و غیر از `disable` صریح | مقدار را درست کنید؛ فقط برای دیتابیس خصوصی بدون TLS از `disable` + `sslmode=disable` استفاده کنید (§۲.۳.۱)، وگرنه TLS را پایین نیاورید |
 | `node_tls_verification_disabled` | `NODE_TLS_REJECT_UNAUTHORIZED=0` | حذف کنید |
 | `staff_pepper_unconfigured` | `AUTH_PASSWORD_PEPPER` کوتاه/خالی | ≥۱۶ کاراکتر تصادفی |
 | `mock_api_flag_forbidden_in_production` | `NEXT_PUBLIC_USE_MOCK_API` روشن | `false` |
-| `database_url_rejected` + `detail` | DSN پیش از اتصال رد شد | `detail` یکی از: `url_malformed` (رشتهٔ URL نامعتبر)، `url_policy_violation` (پارامتر ناشناخته یا `sslmode` غیر `verify-full`)، `tls_verification_failed` |
+| `database_url_rejected` + `detail` | DSN پیش از اتصال رد شد | `detail` یکی از: `url_malformed` (رشتهٔ URL نامعتبر)، `url_policy_violation` (پارامتر ناشناخته، `sslmode` ناسازگار با دروازهٔ `DATABASE_SSL`، یا تناقض `sslmode`/`DATABASE_SSL`)، `tls_verification_failed` |
 | `database_unreachable` + `code` | اتصال برقرار نشد | `code` = `ENOTFOUND`/`ECONNREFUSED`/`28P01`/`tls_verification_failed`/`connection_failed` — به‌ترتیب DNS، شبکه/پورت، رمز، CA، سایر |
 | `tls_verification_failed` | (داخل `code` یا `detail`) CA ناشناخته/self-signed | CA درست را mount و `NODE_EXTRA_CA_CERTS` را ست کنید |
 | `schema_not_migrated` | جدول/اسکیمای لازم نیست | `node scripts/release-runflare.mjs` را اجرا/بررسی کنید |
@@ -316,8 +331,8 @@ docker build --target backup -t karixo-backup .
 ## ۱۱. فهرست تأیید نهایی (checklist)
 
 - [ ] سرویس PostgreSQL ساخته و Connection گرفته شده
-- [ ] CA/TLS مشخص شده و `NODE_EXTRA_CA_CERTS` در صورت نیاز ست شده
-- [ ] `DATABASE_URL` (نقش runtime)، `MIGRATION_DATABASE_URL` (نقش migration)، `DATABASE_SSL=verify-full`، `NEXT_PUBLIC_SITE_URL`، `AUTH_PASSWORD_PEPPER` ست شده‌اند
+- [ ] CA/TLS مشخص شده و `NODE_EXTRA_CA_CERTS` در صورت نیاز ست شده — یا دیتابیس خصوصی بدون TLS به‌صراحت با `DATABASE_SSL=disable` انتخاب شده (§۲.۳.۱)
+- [ ] `DATABASE_URL` (نقش runtime)، `MIGRATION_DATABASE_URL` (نقش migration)، `DATABASE_SSL` (`verify-full`؛ یا `disable` صریح برای دیتابیس خصوصی بدون TLS با `sslmode=disable` در هر دو DSN)، `NEXT_PUBLIC_SITE_URL`، `AUTH_PASSWORD_PEPPER` ست شده‌اند
 - [ ] `SUPER_ADMIN_*` (ترجیحاً با hash) ست شده‌اند
 - [ ] Deploy command = `node scripts/release-runflare.mjs` و موفق بوده
 - [ ] سرویس وب: پورت 3000، healthcheck `/api/live`، healthy

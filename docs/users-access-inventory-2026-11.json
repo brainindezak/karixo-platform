@@ -4334,7 +4334,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/startup-check.mjs",
-      "line": 237,
+      "line": 246,
       "sqlVerb": "FROM",
       "category": "application-service-review"
     },

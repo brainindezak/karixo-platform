@@ -121,10 +121,14 @@ function validateConfig() {
 
   const production = env("NODE_ENV") === "production";
 
-  // TLS policy. `verify-full` is the only mode that survives a managed
-  // PostgreSQL with a private CA; anything weaker is refused in production
-  // rather than silently downgrading every connection.
-  if (production && env("DATABASE_SSL").toLowerCase() !== "verify-full") fail("database_tls_must_be_verify_full");
+  // TLS policy. `verify-full` remains the default and the only mode a managed
+  // PostgreSQL with a private CA can use. `disable` is an explicit operator
+  // opt-in for a private-network PostgreSQL whose server TLS is off (Runflare's
+  // internal DB service): runtimePgConfig then requires the URL to agree
+  // (sslmode=disable or absent) and the opt-in is logged below. Anything else
+  // is refused in production rather than silently downgrading every connection.
+  const databaseSslMode = env("DATABASE_SSL").toLowerCase();
+  if (production && !["verify-full", "disable"].includes(databaseSslMode)) fail("database_tls_must_be_verify_full");
   if (env("NODE_TLS_REJECT_UNAUTHORIZED") === "0") fail("node_tls_verification_disabled");
   if (production && env("AUTH_PASSWORD_PEPPER").length < 16) fail("staff_pepper_unconfigured");
   if (production && ["true", "1", "yes"].includes(env("NEXT_PUBLIC_USE_MOCK_API").toLowerCase())) {
@@ -137,6 +141,11 @@ function validateConfig() {
     runtimePgConfig(env("DATABASE_URL"));
   } catch (error) {
     fail("database_url_rejected", safeCode(error));
+  }
+  if (databaseSslMode === "disable") {
+    // One fact, no secret and no host: the platform log must show that this
+    // deployment explicitly chose the private-network plaintext policy.
+    log("database_tls_disabled", { scope: "explicit_private_network_opt_in" });
   }
 
   return { origin, production };
