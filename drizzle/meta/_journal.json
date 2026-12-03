@@ -638,6 +638,13 @@
       "when": 1796230200000,
       "tag": "0100_reconciliation_records_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1796293490107,
+      "tag": "0101_audit_activity_runtime_append_only",
+      "breakpoints": true
     }
   ]
 }
