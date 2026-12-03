@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 881,
+    "typescriptFiles": 883,
     "drizzleAll": {
       "from": 67,
       "innerJoin": 30,
@@ -659,7 +659,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/request/route.ts",
-      "line": 84,
+      "line": 85,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -679,7 +679,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/request/route.ts",
-      "line": 115,
+      "line": 116,
       "operation": "insert",
       "category": "pre-authentication",
       "function": "POST",
@@ -704,7 +704,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 184,
+      "line": 185,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -728,7 +728,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 216,
+      "line": 217,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -752,7 +752,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 284,
+      "line": 285,
       "operation": "insert",
       "category": "pre-authentication",
       "function": "POST",
@@ -783,7 +783,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 301,
+      "line": 302,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -807,7 +807,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 309,
+      "line": 310,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -837,7 +837,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 322,
+      "line": 323,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -861,7 +861,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 325,
+      "line": 326,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -889,7 +889,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 336,
+      "line": 337,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -913,7 +913,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 407,
+      "line": 408,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -937,7 +937,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/recovery/verify/route.ts",
-      "line": 106,
+      "line": 107,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -961,7 +961,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/recovery/verify/route.ts",
-      "line": 173,
+      "line": 174,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -985,7 +985,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/staff/password/route.ts",
-      "line": 129,
+      "line": 130,
       "operation": "update",
       "category": "application-service-review",
       "function": "<anonymous>",
@@ -1009,7 +1009,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/webauthn/login/verify/route.ts",
-      "line": 119,
+      "line": 120,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -1033,7 +1033,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/webauthn/login/verify/route.ts",
-      "line": 211,
+      "line": 212,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -4334,7 +4334,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/startup-check.mjs",
-      "line": 214,
+      "line": 237,
       "sqlVerb": "FROM",
       "category": "application-service-review"
     },
