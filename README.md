@@ -64,11 +64,14 @@ src/
 
 ## 🔑 Demo Accounts
 
-| Role | Phone | OTP |
-|------|-------|-----|
-| Client | `09123456789` | `123456` |
-| Specialist | `09123456780` | `123456` |
-| Admin | `09123456781` | `123456` |
+There are none. The README previously listed demo credentials with a fixed
+OTP — that was stale: no fixed OTP, bypass code, or seeded demo account exists
+anywhere in the codebase. Every OTP is generated per request, stored only as
+an HMAC digest, and delivered exclusively over SMS (Melipayamak); the code
+never appears in any response, even in development. Local fixtures live in
+`scripts/tests/` and `src/tests/`; hosted environments are verified only via
+the staging pilot controls in `docs/OWNER-STAGING-SETUP.md`. Do not create
+test accounts in production.
 
 ## 🚀 Getting Started
 
@@ -142,4 +145,4 @@ Copy `.env.example` to `.env` and configure:
 
 ## Runflare (Docker)
 
-[راهنمای استقرار Karixo روی Runflare](docs/RUNFLARE-DEPLOY-FA.md) شامل ساخت سرویس Docker، پورت 3000، متغیرهای محیطی، دستور استقرار یک‌مرحله‌ای (`node scripts/release-runflare.mjs` = migrate + دادهٔ مرجع + هم‌سانی workflow)، کدهای خطای preflight و چک‌لیست تأیید است. image پیش‌فرض همان سرویس وب است؛ برای انتخاب explicit، target `runflare-web` موجود است.
+[راهنمای استقرار Karixo روی Runflare](docs/RUNFLARE-DEPLOY-FA.md) شامل ساخت سرویس Docker، پورت 3000، متغیرهای محیطی، دستور استقرار یک‌مرحله‌ای (`node scripts/release-runflare.mjs` = migrate + دادهٔ مرجع + هم‌سانی workflow)، کدهای خطای preflight و چک‌لیست تأیید است. image پیش‌فرض همان سرویس وب است؛ برای انتخاب explicit، target `runflare-web` موجود است. [وضعیت معماری و اسناد](docs/ARCHITECTURE-STATUS-FA.md) روشن می‌کند کدام سند امروز معتبر است و اشاره‌های Netlify/Gerdoo/Supabase در گزارش‌های تاریخ‌دار چه شأنی دارند.
