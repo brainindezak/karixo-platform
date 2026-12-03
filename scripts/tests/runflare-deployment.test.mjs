@@ -222,6 +222,86 @@ test("every preflight reason code is documented in the operator guide", () => {
   }
 });
 
+test("the startup preflight accepts the explicit private-network TLS opt-in and nothing else", () => {
+  const base = {
+    NODE_ENV: "production",
+    KARIXO_RELEASE_SHA: "a".repeat(40),
+    NEXT_PUBLIC_SITE_URL: "https://karixo.example",
+    AUTH_PASSWORD_PEPPER: "fixture-pepper-16ch",
+    NEXT_PUBLIC_USE_MOCK_API: "false",
+    KARIXO_STARTUP_DB_CHECK: "false",
+    DATABASE_URL: "postgresql://karixo_runtime:fixture@db.invalid:5432/karixo",
+  };
+  // Explicit opt-in with an agreeing URL: the preflight passes and says so.
+  const ok = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: "disable", DATABASE_URL: `${base.DATABASE_URL}?sslmode=disable` });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /"event":"config_ok"/);
+  assert.match(ok.stdout, /"event":"database_tls_disabled"/);
+  assert.match(ok.stdout, /database_check_skipped/);
+  // The opt-in log line carries the fact only — never the DSN, host or secret.
+  const tlsLog = ok.stdout.split("\n").find((line) => line.includes("database_tls_disabled")) ?? "";
+  assert.doesNotMatch(tlsLog, /db\.invalid|DATABASE_URL|fixture/);
+  // sslmode absent under the gate is also accepted (the gate is the opt-in).
+  const absent = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: "disable" });
+  assert.equal(absent.status, 0, absent.stderr);
+  assert.match(absent.stdout, /"event":"database_tls_disabled"/);
+  // A URL demanding TLS under the disable gate is a contradiction, refused
+  // before any socket with the documented policy label.
+  const mismatch = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: "disable", DATABASE_URL: `${base.DATABASE_URL}?sslmode=verify-full` });
+  assert.equal(mismatch.status, 2);
+  assert.match(mismatch.stderr, /"reason":"database_url_rejected"/);
+  assert.match(mismatch.stderr, /"detail":"url_policy_violation"/);
+  // The default enforcement is unchanged: verify-full only, unless explicitly disabled.
+  for (const value of ["", "false", "require", "verify-ca", "true"]) {
+    const env = { ...base };
+    if (value) env.DATABASE_SSL = value;
+    const refused = runNode(["scripts/startup-check.mjs"], env);
+    assert.equal(refused.status, 2, `DATABASE_SSL=${value || "(unset)"} must stay refused in production`);
+    assert.match(refused.stderr, /database_tls_must_be_verify_full/);
+  }
+  // NODE_TLS_REJECT_UNAUTHORIZED=0 stays refused even with the opt-in.
+  const tlsOff = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: "disable", NODE_TLS_REJECT_UNAUTHORIZED: "0" });
+  assert.equal(tlsOff.status, 2);
+  assert.match(tlsOff.stderr, /node_tls_verification_disabled/);
+});
+
+test("the hosted migration gate stays closed without an explicit TLS policy", () => {
+  const base = {
+    DATABASE_URL: "postgresql://karixo_runtime:fixture@db.invalid/karixo",
+    MIGRATION_DATABASE_URL: "postgresql://karixo_migrator:fixture@db.invalid/karixo",
+  };
+  const refused = runNode(["scripts/migrate.mjs", "--remote"], { ...base, DATABASE_SSL: "false" });
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /--remote requires DATABASE_SSL=verify-full/);
+  // A URL demanding TLS under the disable gate is a contradiction: refuse it
+  // before any socket.
+  const contradiction = runNode(["scripts/migrate.mjs", "--remote"], {
+    ...base,
+    DATABASE_SSL: "disable",
+    MIGRATION_DATABASE_URL: "postgresql://karixo_migrator:fixture@db.invalid/karixo?sslmode=verify-full",
+  });
+  assert.equal(contradiction.status, 2);
+  assert.match(contradiction.stderr, /invalid PostgreSQL connection configuration/);
+});
+
+test("the workflow mirror apply gate accepts the explicit disable opt-in only", () => {
+  const base = { DATABASE_URL: "postgresql://karixo_runtime:fixture@db.invalid/karixo" };
+  // The mirror reports blocked reasons on stdout (its JSON log stream).
+  const refused = runNode(["scripts/sync-workflow-mirror.mjs", "--apply"], { ...base, DATABASE_SSL: "false" });
+  assert.equal(refused.status, 2);
+  assert.match(refused.stdout, /database_tls_must_be_verify_full/);
+  const bundleExists = existsSync(join(root, "scripts", ".build", "reference-data.cjs"));
+  const passed = runNode(["scripts/sync-workflow-mirror.mjs", "--apply"], { ...base, DATABASE_SSL: "disable" });
+  // The TLS gate never blocks the explicit opt-in: on a clean checkout (no
+  // build bundle) it fails closed on the bundle instead, and with a bundle it
+  // fails at the unreachable fixture endpoint — never with the TLS reason.
+  assert.doesNotMatch(passed.stdout, /database_tls_must_be_verify_full/);
+  if (!bundleExists) {
+    assert.equal(passed.status, 2);
+    assert.match(passed.stdout, /reference_bundle_missing/);
+  }
+});
+
 test("Realtime migrations isolate lookup privileges and refuse broad authenticated grants", () => {
   const guide = read("docs/RUNFLARE-DEPLOY-FA.md");
   const baseMigration = read("drizzle/0029_realtime_rls.sql");
