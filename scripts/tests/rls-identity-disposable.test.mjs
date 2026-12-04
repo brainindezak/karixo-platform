@@ -250,6 +250,41 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       'the same valid HMAC and nonce cannot be replayed inside the same xid');
     await runtime.query('ROLLBACK TO SAVEPOINT signed_replay');
     await runtime.query('COMMIT');
+
+    // Nonce consumption and RPC effects follow PostgreSQL savepoint semantics:
+    // replay is rejected while the first call remains in the transaction, but
+    // rolling back to a point before it removes both the nonce row and session.
+    // The same proof is then accepted again in the still-live XID.
+    const savepointSessionId=`nonce-savepoint-${crypto.randomUUID()}`;
+    const savepointTokenHash=crypto.randomBytes(32).toString('hex');
+    const savepointExpiresAt=Date.now()+60*60*1000;
+    await runtime.query('BEGIN');
+    const { rows: [{ xid: savepointXid }] } = await runtime.query('SELECT txid_current()::text AS xid');
+    const savepointNonce=crypto.randomUUID();
+    const savepointPayload=`karixo.auth.session.create.v1|${savepointXid}|${savepointNonce}|${savepointSessionId}|bootstrap-a|${savepointTokenHash}|${savepointExpiresAt}`;
+    const savepointSignature=crypto.createHmac('sha256',secret).update(savepointPayload,'utf8').digest('hex');
+    const createSavepointSession=()=>runtime.query('SELECT public.karixo_auth_create_session($1,$2,$3,$4,NULL,NULL,$5::bigint,$6::uuid,$7)',
+      [savepointSessionId,'bootstrap-a',savepointTokenHash,savepointExpiresAt,savepointXid,savepointNonce,savepointSignature]);
+    await runtime.query('SAVEPOINT before_signed_effect');
+    await createSavepointSession();
+    assert.equal((await runtime.query('SELECT session_id FROM public.karixo_authenticate_session($1)',[savepointTokenHash])).rowCount,1,
+      'first signed RPC call creates a session visible in its transaction');
+    await runtime.query('SAVEPOINT before_signed_replay');
+    await assert.rejects(createSavepointSession(),error=>error.code==='42501',
+      'ordinary replay is rejected while the first nonce consumption remains');
+    await runtime.query('ROLLBACK TO SAVEPOINT before_signed_replay');
+    await runtime.query('ROLLBACK TO SAVEPOINT before_signed_effect');
+    assert.equal((await runtime.query('SELECT session_id FROM public.karixo_authenticate_session($1)',[savepointTokenHash])).rowCount,0,
+      'rolling back before the first RPC removes its database effect');
+    const { rows: [{ xid: savepointXidAfterRollback }] } = await runtime.query('SELECT txid_current()::text AS xid');
+    assert.equal(savepointXidAfterRollback,savepointXid,'savepoint rollback keeps the top-level transaction XID');
+    await createSavepointSession();
+    assert.equal((await runtime.query('SELECT session_id FROM public.karixo_authenticate_session($1)',[savepointTokenHash])).rowCount,1,
+      'the same proof may be consumed again after rollback removed its earlier effect');
+    await runtime.query('COMMIT');
+    assert.equal((await admin.query('SELECT id FROM public.sessions WHERE id=$1',[savepointSessionId])).rowCount,1,
+      'only the retry after savepoint rollback persists at commit');
+
     const { rows: [bootstrapped] } = await runtime.query(`SELECT session_id,account->>'id' AS user_id,
       account ? 'passwordHash' AS includes_password_verifier,
       account ? 'passwordUpdatedAt' AS includes_password_metadata,

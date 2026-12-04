@@ -1,6 +1,9 @@
--- One-use nonce consumption for signed SECURITY DEFINER actions.
--- Earlier migrations remain immutable; this migration redefines their signed
--- entry points so an authenticated proof cannot be replayed in the same xid.
+-- Transactional nonce consumption for signed SECURITY DEFINER actions.
+-- Duplicate proofs are rejected while the consumption row remains in the
+-- transaction. COMMIT clears the rows; ROLLBACK (including to a SAVEPOINT before
+-- consumption) also removes them, so the proof may be accepted again in that
+-- still-live XID. A full transaction rollback ends that XID; a later transaction
+-- rejects the old proof because its txid_current() differs.
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION public.karixo_rls_consume_signed_proof(
   p_xid bigint, p_nonce uuid, p_signature text
@@ -21,9 +24,11 @@ BEGIN
     RETURN false;
   END IF;
 
-  -- A per-backend temp table is cleared at commit: no persistent nonce ledger,
-  -- cleanup job, or cross-transaction state is needed. The owner check prevents
-  -- a caller-created temp-table shadow from turning duplicate detection off.
+  -- The per-backend temp table is emptied on commit. Its inserts are ordinary
+  -- transactional writes, so rollback (including ROLLBACK TO SAVEPOINT) removes
+  -- consumption performed after the rollback point. This is not a durable/global
+  -- nonce ledger. The owner check prevents a caller-created shadow from disabling
+  -- duplicate detection.
   IF to_regclass('pg_temp.karixo_rls_signed_nonce_use') IS NULL THEN
     EXECUTE 'CREATE TEMP TABLE pg_temp.karixo_rls_signed_nonce_use (' ||
       'transaction_id bigint NOT NULL, nonce uuid NOT NULL, ' ||
