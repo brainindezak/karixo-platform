@@ -645,6 +645,44 @@
       "when": 1796293490107,
       "tag": "0101_audit_activity_runtime_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1796384404675,
+      "tag": "0102_user_privacy_rls_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1796384404676,
+      "tag": "0103_preauth_signed_account_functions",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "when": 1796385600000,
+      "tag": "0104_session_revoke_all_signed_rpc",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "when": 1796386200000,
+      "tag": "0105_activity_log_signed_rpc",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "when": 1796386800000,
+      "tag": "0106_users_marketplace_counterpart_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "when": 1796387400000,
+      "tag": "0107_users_public_listing_visibility",
+      "breakpoints": true
     }
   ]
 }

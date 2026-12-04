@@ -4,6 +4,8 @@ import { eq } from "drizzle-orm";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { db } from "@/db";
 import { users } from "@/db/schema";
+import { enterRlsUserIdentity } from "@/db/rls-identity";
+import { lookupAccountStateByPhone } from "@/services/auth/preauth-account";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
 import { logActivity } from "../../../_lib/activity";
 import { normalizeIranianMobile } from "@/services/otp/otp-phone";
@@ -104,23 +106,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const [user] = await db.select({
-      id: users.id,
-      phone: users.phone,
-      firstName: users.firstName,
-      lastName: users.lastName,
-      role: users.role,
-      isActive: users.isActive,
-      isVerified: users.isVerified,
-      deletedAt: users.deletedAt,
-      suspendedAt: users.suspendedAt,
-      acceptedTerms: users.acceptedTerms,
-      termsVersion: users.termsVersion,
-    }).from(users).where(eq(users.phone, cleanedPhone)).limit(1);
+    // Pre-authentication resolution through the signed, transaction-bound
+    // definer function (0103): `users` is row-level secured (0102) and no
+    // session exists yet at this point.
+    const user = await lookupAccountStateByPhone(cleanedPhone);
     if (!user || !isAccountUsable(user)) {
       // Generic response — no user-existence oracle (same posture as OTP).
       return NextResponse.json(INVALID_RECOVERY, { status: 400 });
     }
+
+    // The recovery code holder is proven server-side; bind the rest of this
+    // request to exactly this account so later writes stay identity-scoped.
+    enterRlsUserIdentity({ kind: "user", subject: user.id });
 
     // Atomic single-use claim.
     const claimed = await claimRecoveryCode(user.id, code);

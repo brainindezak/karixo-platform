@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { guardAdminDashboard } from "../../_lib/guards";
 import { pool } from "@/db";
 import { db } from "@/db";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { and, count, eq, gte, inArray, sql } from "drizzle-orm";
 import {
   users,
@@ -24,6 +25,10 @@ export async function GET(req: NextRequest) {
   const guard = await guardAdminDashboard(req);
   if (!guard.ok) return guard.res;
 
+  // users and user_activity_logs are row-level secured (0102): the KPI
+  // counts and the audit feed only resolve under the caller's verified
+  // platform-admin identity.
+  return runWithRlsUserIdentity({ kind: "user", subject: guard.ctx.user.id }, async () => {
   let database = { ok: false, latencyMs: 0 };
   try {
     const start = Date.now();
@@ -232,4 +237,5 @@ export async function GET(req: NextRequest) {
       { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
+  });
 }

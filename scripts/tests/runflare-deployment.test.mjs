@@ -328,7 +328,7 @@ test("Realtime migrations isolate lookup privileges and refuse broad authenticat
   const adoptionSource = read("scripts/adopt-runflare-postgres.mjs");
   assert.match(adoptionSource, /REVOKE DELETE ON TABLE public\.users FROM karixo_runtime/);
   assert.match(adoptionSource, /acl\.relname !== "users"/);
-  for (const protectedRelation of ["booking_stats_event_receipts", "specialist_private_profiles", "user_auth_credentials", "karixo_marketplace_requests"]) {
+  for (const protectedRelation of ["booking_stats_event_receipts", "specialist_private_profiles", "user_auth_credentials", "karixo_marketplace_requests", "karixo_marketplace_specialist_accounts"]) {
     assert.ok(adoptionSource.includes(protectedRelation), `adoption schema inventory explicitly reviews ${protectedRelation}`);
   }
   const audit = read("docs/runtime-access-audit-fa.md");

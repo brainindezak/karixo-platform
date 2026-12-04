@@ -23,8 +23,16 @@ const FIXTURE_INSERTS: Record<(typeof EVIDENCE_TABLES)[number], string> = {
     `INSERT INTO public.audit_logs (action, entity_type) VALUES ('fixture:append-only-boundary', 'fixture') RETURNING id::text`,
   "public.admin_activity_logs":
     `INSERT INTO public.admin_activity_logs (user_name, role_name, action, module) VALUES ('fixture', 'fixture', 'fixture:append-only-boundary', 'fixture') RETURNING id::text`,
+  // 0102 scopes user_activity_logs writes to the bound subject, and 0105 made
+  // user_id nullable so an unbound runtime connection can still append the
+  // anonymous pre-session marker. This suite runs unbound on purpose — it is
+  // about the 0101 privilege matrix, not about identity scoping — so it uses
+  // the lane the policy actually permits. Deliberately no RETURNING: that
+  // clause is evaluated under the table's SELECT policy, which an unbound
+  // connection cannot satisfy for the anonymous row, so it would report a
+  // successful append as a 42501. See the owner-lane confirmation below.
   "public.user_activity_logs":
-    `INSERT INTO public.user_activity_logs (user_id, action, entity_type) VALUES ('fixture-audit-append-only', 'fixture:append-only-boundary', 'fixture') RETURNING id::text`,
+    `INSERT INTO public.user_activity_logs (user_id, action, entity_type) VALUES (NULL, 'fixture:append-only-boundary', 'fixture')`,
 };
 
 test("append-only audit and activity logs are enforced at the runtime boundary on a disposable PostgreSQL", { skip: !socket }, async () => {
@@ -67,22 +75,46 @@ test("append-only audit and activity logs are enforced at the runtime boundary o
         can_update: false, can_delete: false, can_truncate: false,
       }, `${table} runtime privilege matrix`);
 
-      // The append+read lane really works end to end for the runtime role.
-      const { rows: [appended] } = await runtime.query(FIXTURE_INSERTS[table]);
-      assert.ok(appended.id, `${table} runtime insert returns an id`);
-      inserted.set(table, appended.id);
-      const { rows: [readBack] } = await runtime.query(
-        `SELECT count(*)::int AS seen FROM ${table} WHERE id = $1::uuid`, [appended.id]);
+      // The append lane really works end to end for the runtime role.
+      const anonymousActivity = table === "public.user_activity_logs";
+      const appended = await runtime.query(FIXTURE_INSERTS[table]);
+      // 0102 scopes user_activity_logs reads to the subject (or staff), so an
+      // unbound runtime connection cannot see the anonymous row it just
+      // appended. That fail-closed read is the contract; the owner lane, which
+      // bypasses RLS, is what confirms the append actually landed.
+      const insertedId = anonymousActivity
+        ? (await owner.query(
+            `SELECT id::text AS id FROM public.user_activity_logs
+              WHERE action = 'fixture:append-only-boundary'
+              ORDER BY created_at DESC, id DESC LIMIT 1`)).rows[0]?.id
+        : appended.rows[0]?.id;
+      assert.ok(insertedId, `${table} runtime insert lands`);
+      inserted.set(table, insertedId);
+      const reader = anonymousActivity ? owner : runtime;
+      const { rows: [readBack] } = await reader.query(
+        `SELECT count(*)::int AS seen FROM ${table} WHERE id = $1::uuid`, [insertedId]);
       assert.equal(readBack.seen, 1, `${table} runtime read-back`);
+      if (anonymousActivity) {
+        assert.equal((await runtime.query(
+          `SELECT count(*)::int AS seen FROM public.user_activity_logs WHERE id = $1::uuid`, [insertedId]
+        )).rows[0].seen, 0, "an unbound runtime cannot read back the row it appended (0102)");
+        // The fixture user exists so the foreign key is satisfied and the
+        // row-level policy — not the FK — is what refuses this insert.
+        await assert.rejects(
+          runtime.query(`INSERT INTO public.user_activity_logs (user_id, action, entity_type)
+            VALUES ('fixture-audit-append-only', 'fixture:attributed', 'fixture')`),
+          (error: unknown) => (error as { code?: string }).code === "42501",
+          "an unbound runtime cannot attribute an activity row to another account (0102)");
+      }
 
       // Every mutation path fails closed at the database boundary (42501),
       // not merely by application convention.
       await assert.rejects(
-        runtime.query(`UPDATE ${table} SET action = 'tampered' WHERE id = $1::uuid`, [appended.id]),
+        runtime.query(`UPDATE ${table} SET action = 'tampered' WHERE id = $1::uuid`, [insertedId]),
         (error: unknown) => (error as { code?: string }).code === "42501",
         `${table} runtime UPDATE must be denied`);
       await assert.rejects(
-        runtime.query(`DELETE FROM ${table} WHERE id = $1::uuid`, [appended.id]),
+        runtime.query(`DELETE FROM ${table} WHERE id = $1::uuid`, [insertedId]),
         (error: unknown) => (error as { code?: string }).code === "42501",
         `${table} runtime DELETE must be denied`);
       await assert.rejects(
@@ -92,7 +124,7 @@ test("append-only audit and activity logs are enforced at the runtime boundary o
 
       // The evidence row is untouched after the denied mutations.
       const { rows: [untouched] } = await owner.query(
-        `SELECT action FROM ${table} WHERE id = $1::uuid`, [appended.id]);
+        `SELECT action FROM ${table} WHERE id = $1::uuid`, [insertedId]);
       assert.match(untouched.action, /fixture:append-only-boundary/);
     }
 

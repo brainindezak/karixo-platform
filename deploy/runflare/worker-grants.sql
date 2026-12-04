@@ -66,6 +66,14 @@ GRANT EXECUTE ON FUNCTION public.karixo_rls_prune_read_notifications(integer) TO
 -- the worker group after the migrations — the documented order — must still
 -- leave the hourly slot_reservation_cleanup job runnable.
 GRANT EXECUTE ON FUNCTION public.karixo_rls_purge_slot_reservations(integer) TO karixo_worker;
+-- Activity-log retention moved behind a bounded SECURITY DEFINER prune (0102):
+-- karixo_runtime and karixo_worker keep no DELETE on user_activity_logs, and
+-- that migration can only grant the function when karixo_worker already exists.
+-- Enrolling the worker group after the migrations — the documented order — must
+-- still leave the daily retention_cleanup / retention_cleanup_heavy jobs
+-- runnable, and those jobs roll the whole retention batch back on any subtask
+-- failure, so one missing grant fails every retention job.
+GRANT EXECUTE ON FUNCTION public.karixo_rls_prune_user_activity_logs(timestamptz,integer) TO karixo_worker;
 -- Bounded, retention-only maintenance functions are dedicated worker capabilities.
 GRANT EXECUTE ON FUNCTION public.karixo_cleanup_expired_sessions(timestamptz,integer) TO karixo_worker;
 -- Bounded SECURITY DEFINER cleanup is the only supported OTP-table mutation;
