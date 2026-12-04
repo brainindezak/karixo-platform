@@ -152,6 +152,9 @@ test("isolated container fixture supplies the required signed RLS context to pro
   assert.match(fixture, /DATABASE_RLS_CONTEXT_SECRET=\$rls_secret/);
   assert.match(fixture, /karixo_private\.rls_signing_key\(singleton,secret\)/);
   assert.match(fixture, /FIXTURE_RLS_SECRET=\"\$rls_secret\"/);
+  assert.match(fixture, /ALTER ROLE karixo_runtime LOGIN PASSWORD/);
+  assert.match(fixture, /DATABASE_URL=postgresql:\/\/karixo_runtime:/);
+  assert.doesNotMatch(fixture, /fixture_web/);
 });
 
 test("forward-only 0109 hardens signed RPCs, runtime role checks, and managed-target ACLs", () => {

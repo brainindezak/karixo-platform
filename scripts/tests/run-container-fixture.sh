@@ -36,7 +36,7 @@ chmod 644 "$work/cert.pem"
 clean "$bin/initdb" -D "$work/db" -U fixture_owner --auth-local=trust --auth-host=scram-sha-256 --no-locale --encoding=UTF8 >/dev/null
 cat > "$work/db/pg_hba.conf" <<'CONF'
 local all fixture_owner trust
-hostssl postgres fixture_web,fixture_worker 127.0.0.1/32 scram-sha-256
+hostssl postgres karixo_runtime,fixture_worker 127.0.0.1/32 scram-sha-256
 CONF
 phase=postgres_start
 clean "$bin/pg_ctl" -D "$work/db" -l "$work/postgres.log" -w -t 20 \
@@ -66,11 +66,11 @@ await db.connect();
 try {
   assert.equal((await db.query('SELECT inet_server_addr() IS NULL AS isolated')).rows[0].isolated,true);
   await db.query(`CREATE ROLE karixo_worker NOLOGIN; CREATE ROLE fixture_worker LOGIN PASSWORD '${FIXTURE_WORKER}' IN ROLE karixo_worker;
-    -- The Web boots as karixo_runtime in production (see postgres-roles.sql and
-    -- 0062's runtime allowlist); the fixture must grant the same privileges.
-    CREATE ROLE fixture_web LOGIN PASSWORD '${FIXTURE_WEB}' IN ROLE karixo_runtime;
+    -- Production Web connects as the exact karixo_runtime role accepted by
+    -- runtimePgConfig; a separate member login is intentionally not equivalent.
+    ALTER ROLE karixo_runtime LOGIN PASSWORD '${FIXTURE_WEB}';
     GRANT SELECT ON public.users, public.sessions, public.rate_limit_buckets,
-      public.payments, public.scheduled_runs, public.release_worker_heartbeat TO fixture_web;`);
+      public.payments, public.scheduled_runs, public.release_worker_heartbeat TO karixo_runtime;`);
   await db.query(`INSERT INTO karixo_ops.managed_target(target_id,database_oid)
     SELECT $1,oid FROM pg_database WHERE datname=current_database()`,[FIXTURE_MARKER]);
   await db.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
@@ -92,7 +92,7 @@ KARIXO_DEPLOYMENT_ENV=staging
 CONF
 cat "$work/common.env" > "$work/web.env"
 cat >> "$work/web.env" <<CONF
-DATABASE_URL=postgresql://fixture_web:$webpass@pg.fixture.invalid:$pgport/postgres
+DATABASE_URL=postgresql://karixo_runtime:$webpass@pg.fixture.invalid:$pgport/postgres
 PORT=$webport
 STORAGE_PROVIDER=s3
 KARIXO_S3_ENDPOINT=https://objects.fixture.invalid
