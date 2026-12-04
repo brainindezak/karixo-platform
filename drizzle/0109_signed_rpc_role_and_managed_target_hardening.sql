@@ -97,7 +97,10 @@ VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $function$
-DECLARE v_locked boolean;
+DECLARE
+  v_locked boolean;
+  v_profile_version integer;
+  v_profile_state text;
 BEGIN
   IF p_invoice_id IS NULL OR p_user_id IS NULL OR p_user_id !~ '^[A-Za-z0-9_.:-]{1,64}$'
      OR p_session_id IS NULL OR p_subject_role_epoch IS NULL OR p_profile_version IS NULL
@@ -105,11 +108,13 @@ BEGIN
     RETURN false;
   END IF;
 
+  -- Lock the subject first. A new identity-pilot account may not have a
+  -- profile row yet; profile creation then happens under this same subject
+  -- lock, with the initial version defined as one.
   SELECT true INTO v_locked
     FROM public.identity_invoices i
     JOIN public.users u ON u.id = i.user_id
     JOIN public.sessions s ON s.id = i.session_id AND s.user_id = u.id
-    JOIN public.identity_profiles p ON p.user_id = u.id
    WHERE i.id = p_invoice_id
      AND i.user_id = p_user_id
      AND i.session_id = p_session_id
@@ -123,11 +128,21 @@ BEGIN
      AND u.deleted_at IS NULL AND u.suspended_at IS NULL
      AND u.role::text = 'specialist'
      AND u.identity_role_epoch = p_subject_role_epoch
-     AND p.version = p_profile_version
-     AND p.state <> 'CHANGE_REVIEW'
-   FOR UPDATE OF u, p;
+   FOR UPDATE OF u;
 
-  RETURN COALESCE(v_locked, false);
+  IF NOT COALESCE(v_locked, false) THEN
+    RETURN false;
+  END IF;
+
+  SELECT p.version,p.state INTO v_profile_version,v_profile_state
+    FROM public.identity_profiles p
+   WHERE p.user_id = p_user_id
+   FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN p_profile_version = 1;
+  END IF;
+  RETURN v_profile_version = p_profile_version AND v_profile_state <> 'CHANGE_REVIEW';
 END
 $function$;--> statement-breakpoint
 REVOKE ALL ON FUNCTION public.karixo_identity_job_lock_subject(uuid,text,text,integer,integer) FROM PUBLIC;--> statement-breakpoint

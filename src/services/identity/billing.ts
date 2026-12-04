@@ -359,7 +359,8 @@ export class IdentityBilling {
         await new IdentityPilot(this.pool,this.key,{
           ...provider,verifyMobileOwnership:s=>guarded("Shahkar",s,authorize=>provider.verifyMobileOwnership(s,authorize)),
           fetchIdentityInformation:s=>guarded("PersonInfo",s,authorize=>provider.fetchIdentityInformation(s,authorize)),
-        }).verify({id:job.user_id!,tokenHash:session.token_hash},claim,job.id,job.profile_version,job.subject_role_epoch!);
+        }).verify({id:job.user_id!,tokenHash:session.token_hash},claim,job.id,job.profile_version,job.subject_role_epoch!,
+          {invoiceId:job.id,sessionId:job.session_id!,roleEpoch:job.subject_role_epoch!,profileVersion:job.profile_version});
       }
     }catch{/* A timeout/crash never authorizes another potentially billable call. */}
     await this.tx(async c=>{

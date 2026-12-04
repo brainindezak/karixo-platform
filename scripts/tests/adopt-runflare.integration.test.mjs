@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
@@ -30,8 +30,14 @@ async function freePort() {
   return port;
 }
 
+let fixtureEnv = process.env;
+
 function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout: 180_000, ...options });
+  const { env, ...spawnOptions } = options;
+  const result = spawnSync(command, args, {
+    encoding: "utf8", timeout: 180_000, ...spawnOptions,
+    env: { ...fixtureEnv, ...env },
+  });
   if (result.error) throw result.error;
   return result;
 }
@@ -41,6 +47,23 @@ function sqlId(value) { return `"${value.replaceAll('"', '""')}"`; }
 test("existing single-owner PostgreSQL adoption is resumable and preserves service data", { skip: !canRun }, async () => {
   const work = mkdtempSync(join(tmpdir(), "karixo-adopt-existing."));
   const dataDir = join(work, "data");
+  const nativeDir = resolve(pgBin, "..");
+  const packageDir = resolve(nativeDir, "..");
+  const compatibilityLibDir = join(work, "pg-compat-lib");
+  mkdirSync(compatibilityLibDir, { mode: 0o700 });
+  const symlinkManifest = join(nativeDir, "pg-symlinks.json");
+  if (existsSync(symlinkManifest)) {
+    for (const { source, target } of JSON.parse(readFileSync(symlinkManifest, "utf8"))) {
+      const sourcePath = resolve(packageDir, source);
+      const targetPath = join(compatibilityLibDir, target.split("/").at(-1));
+      if (existsSync(sourcePath) && !existsSync(targetPath)) symlinkSync(sourcePath, targetPath);
+    }
+  }
+  fixtureEnv = {
+    ...process.env,
+    LD_LIBRARY_PATH: [compatibilityLibDir, join(nativeDir, "lib"), process.env.LD_LIBRARY_PATH]
+      .filter(Boolean).join(":"),
+  };
   const logFile = join(work, "postgres.log");
   const port = await freePort();
   const database = "karixo_existing_security_test";
