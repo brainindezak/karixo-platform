@@ -293,11 +293,18 @@ export class IdentityBilling {
         // Check the exact subject as assembled by the existing pilot, not a
         // browser-provided list of lookup operations or flags.
         if(identityClaimFingerprint(this.key,subject)!==job.claim_fingerprint)return null;
+        // The private job role is SELECT-only on users. This fixed RPC locks
+        // only the active subject/session/profile attached to this processing
+        // invoice; it avoids granting UPDATE(id) merely to satisfy PostgreSQL's
+        // SELECT ... FOR UPDATE privilege check.
+        const lock=await c.query(`SELECT public.karixo_identity_job_lock_subject($1::uuid,$2,$3,$4,$5) AS locked`,
+          [job.id,job.user_id,job.session_id,job.subject_role_epoch,job.profile_version]);
+        if(lock.rows[0]?.locked!==true)return null;
         const {rows:[live]}=await c.query(`SELECT u.phone,p.version,p.state,s.id session_id,o.phone_fingerprint,
           CASE WHEN o.live_delivery THEN o.issued_at END issued_at FROM users u JOIN sessions s ON s.user_id=u.id
           JOIN identity_profiles p ON p.user_id=u.id LEFT JOIN identity_otp_session_proofs o ON o.session_id=s.id
           WHERE u.id=$1 AND s.id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.is_active AND u.is_verified
-          AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.role='specialist' AND u.identity_role_epoch=$3 FOR UPDATE OF u,p`,[job.user_id,job.session_id,job.subject_role_epoch]);
+          AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND u.role='specialist' AND u.identity_role_epoch=$3`,[job.user_id,job.session_id,job.subject_role_epoch]);
         if(!live||live.version!==job.profile_version||live.state==="CHANGE_REVIEW"||canonicalMobile(live.phone)!==subject.mobile||!freshOtp(live,Date.now(),this.key))return null;
         const {rows:[row]}=await c.query<Order>("SELECT * FROM identity_invoices WHERE id=$1 FOR UPDATE",[job.id]);
         if(!row||row.status!=="PROCESSING"||!row.paid_at||row.expires_at.getTime()<=Date.now())return null;

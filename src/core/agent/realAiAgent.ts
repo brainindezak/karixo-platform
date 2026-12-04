@@ -10,7 +10,13 @@
 // - Real DB tools: specialist lookups, price estimates, support ticket creation
 
 import { db } from "@/db";
-import { specialistProfiles, specialistServices, users, tickets } from "@/db/schema";
+import {
+  specialistProfiles,
+  specialistServices,
+  marketplaceSpecialistAccounts,
+  users,
+  tickets,
+} from "@/db/schema";
 import { and, desc, eq, exists, inArray, isNull } from "drizzle-orm";
 import { activeServiceIdsForCategorySlug, fetchCatalogTree } from "@/db/catalog";
 import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
@@ -127,10 +133,17 @@ export async function executeAgentTool(toolName: string, args: Record<string, an
           trustScore: specialistProfiles.trustScore,
           skills: specialistProfiles.skills,
         },
-        user: { id: users.id, firstName: users.firstName, lastName: users.lastName },
+        user: {
+          id: marketplaceSpecialistAccounts.userId,
+          firstName: marketplaceSpecialistAccounts.firstName,
+          lastName: marketplaceSpecialistAccounts.lastName,
+        },
       })
       .from(specialistProfiles)
-      .innerJoin(users, eq(specialistProfiles.userId, users.id))
+      .innerJoin(
+        marketplaceSpecialistAccounts,
+        eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId)
+      )
       .where(and(...conditions))
       .orderBy(desc(specialistProfiles.rating), desc(specialistProfiles.trustScore))
       .limit(5);

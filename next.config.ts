@@ -91,6 +91,17 @@ const nextConfig: NextConfig = {
   // compile time for the whole project). lucide-react is already on Next's
   // default list.
   experimental: {
+    // Build-worker cap. Next.js 16.4.5 defaults experimental.cpus to
+    // os.cpus().length - 1 and forks that many child processes for the
+    // "Collecting page data" / "Generating static pages" phases (jest-worker
+    // ChildProcessWorker pool, created eagerly). On the 80-vCPU Runflare
+    // builder that is 79 forked Node processes loading the full server
+    // runtime at once; the memory spike OOM-kills the build mid-phase (exit
+    // 137, log ends at "Collecting page data using 79 workers"). A fixed
+    // small cap keeps the fork count (and peak RSS) bounded on any builder
+    // size; 210 prerendered pages still generate in seconds. This key only
+    // affects `next build` worker pools — `next start` does not read it.
+    cpus: 2,
     optimizePackageImports: [
       "framer-motion",
       "lenis",

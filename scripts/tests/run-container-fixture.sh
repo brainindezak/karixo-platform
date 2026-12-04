@@ -63,12 +63,11 @@ try {
   await db.query(`CREATE ROLE karixo_worker NOLOGIN; CREATE ROLE fixture_worker LOGIN PASSWORD '${FIXTURE_WORKER}' IN ROLE karixo_worker;
     -- The Web boots as karixo_runtime in production (see postgres-roles.sql and
     -- 0062's runtime allowlist); the fixture must grant the same privileges.
-    CREATE ROLE fixture_web LOGIN PASSWORD '${FIXTURE_WEB}' IN ROLE karixo_runtime; CREATE SCHEMA karixo_ops;
-    CREATE TABLE karixo_ops.managed_target(singleton bool,target_id uuid,database_oid oid);
-    GRANT USAGE ON SCHEMA karixo_ops TO fixture_web;
-    GRANT SELECT ON karixo_ops.managed_target, public.users, public.sessions, public.rate_limit_buckets,
+    CREATE ROLE fixture_web LOGIN PASSWORD '${FIXTURE_WEB}' IN ROLE karixo_runtime;
+    GRANT SELECT ON public.users, public.sessions, public.rate_limit_buckets,
       public.payments, public.scheduled_runs, public.release_worker_heartbeat TO fixture_web;`);
-  await db.query('INSERT INTO karixo_ops.managed_target SELECT true,$1,oid FROM pg_database WHERE datname=current_database()',[FIXTURE_MARKER]);
+  await db.query(`INSERT INTO karixo_ops.managed_target(target_id,database_oid)
+    SELECT $1,oid FROM pg_database WHERE datname=current_database()`,[FIXTURE_MARKER]);
   for (const s of readFileSync('drizzle/pending/0043_platform_schema_health.sql','utf8').split('--> statement-breakpoint')) if(s.trim()) await db.query(s);
   await db.query(readFileSync('deploy/runflare/worker-grants.sql','utf8'));
   await db.query(`INSERT INTO otp_challenges(phone,purpose,code_hash,created_at,expires_at)

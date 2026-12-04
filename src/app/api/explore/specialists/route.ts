@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, gte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { specialistProfiles, users } from "@/db/schema";
+import {
+  specialistProfiles,
+  users,
+  marketplaceSpecialistAccounts,
+} from "@/db/schema";
 import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { parseBoundedInt, parsePage } from "../../_lib/pagination";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
@@ -30,7 +34,7 @@ export async function GET(req: NextRequest) {
   if (city) conditions.push(eq(specialistProfiles.cityId, city));
   if (search) {
     conditions.push(
-      sql`(${users.firstName} ilike ${`%${search}%`} or ${users.lastName} ilike ${`%${search}%`} or ${specialistProfiles.bio} ilike ${`%${search}%`})`
+      sql`(${marketplaceSpecialistAccounts.firstName} ilike ${`%${search}%`} or ${marketplaceSpecialistAccounts.lastName} ilike ${`%${search}%`} or ${specialistProfiles.bio} ilike ${`%${search}%`})`
     );
   }
 
@@ -44,14 +48,14 @@ export async function GET(req: NextRequest) {
   const totalRows = await db
     .select({ value: sql<number>`count(*)` })
     .from(specialistProfiles)
-    .innerJoin(users, eq(specialistProfiles.userId, users.id))
+    .innerJoin(marketplaceSpecialistAccounts, eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId))
     .where(and(...conditions));
 
   const rows = await db
     .select({
       id: specialistProfiles.id,
-      firstName: users.firstName,
-      lastName: users.lastName,
+      firstName: marketplaceSpecialistAccounts.firstName,
+      lastName: marketplaceSpecialistAccounts.lastName,
       bio: specialistProfiles.bio,
       rating: specialistProfiles.rating,
       totalReviews: specialistProfiles.totalReviews,
@@ -61,7 +65,7 @@ export async function GET(req: NextRequest) {
       skills: specialistProfiles.skills,
     })
     .from(specialistProfiles)
-    .innerJoin(users, eq(specialistProfiles.userId, users.id))
+    .innerJoin(marketplaceSpecialistAccounts, eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId))
     .where(and(...conditions))
     .orderBy(orderBy)
     .limit(PAGE_SIZE)

@@ -248,7 +248,11 @@ for (const [route, budget] of [
     }
   }
 
-  check("route census matches the reviewed API surface", routes.length === 174 && handlerCount === 225, { routeFiles: routes.length, handlers: handlerCount });
+  // Census consciously reduced 174→173 route files / 225→224 handlers by the
+  // reviewed removal of the temporary /api/debug/egress-ip diagnostic route
+  // (legacy EGRESS_IP_CHECK_TOKEN; the target platform blocks its ipify
+  // egress, so the route could not function in production).
+  check("route census matches the reviewed API surface", routes.length === 173 && handlerCount === 224, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");
