@@ -113,7 +113,7 @@ test("the web image contains everything the release command needs", () => {
 
 test("managed target enrollment is mandatory for managed Web/Worker readiness and fails closed", () => {
   const journal = JSON.parse(read("drizzle/meta/_journal.json"));
-  assert.equal(journal.entries.at(-1).tag, "0108_managed_target_enrollment");
+  assert.equal(journal.entries.at(-1).tag, "0110_signed_rpc_one_use_nonce");
   const migration = read("drizzle/0108_managed_target_enrollment.sql");
   assert.match(migration, /CREATE SCHEMA IF NOT EXISTS karixo_ops AUTHORIZATION CURRENT_USER/);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS karixo_ops\.managed_target/);
@@ -135,11 +135,69 @@ test("managed target enrollment is mandatory for managed Web/Worker readiness an
   assert.match(health, /managedTargetProof\(env, config\)/);
   assert.match(worker, /managedTargetProof\(process\.env, config\)/);
   assert.match(worker, /if \(!\(await pool\.query\(proof\.text, proof\.values\)\)/);
-  assert.match(worker, /rolcreatedb OR rolreplication/);
+  assert.match(worker, /rolcreatedb OR r\.rolreplication/);
   assert.match(read("deploy/runflare/worker-grants.sql"), /rolcreatedb OR rolreplication/);
+  for (const grants of ["deploy/runflare/worker-grants.sql", "deploy/runflare/identity-billing-grants.sql"]) {
+    assert.match(read(grants), /GRANT SELECT \(singleton,target_id,database_oid\) ON karixo_ops\.managed_target/);
+    assert.doesNotMatch(read(grants), /GRANT SELECT ON karixo_ops\.managed_target/);
+  }
   const guide = read("docs/RUNFLARE-DEPLOY-FA.md");
   assert.match(guide, /Health با حذف این کنترل سبز نمی‌شود/);
   assert.match(guide, /برای Runflare Web و Worker الزامی/);
+});
+
+test("isolated container fixture supplies the required signed RLS context to production Web", () => {
+  const fixture = read("scripts/tests/run-container-fixture.sh");
+  assert.match(fixture, /DATABASE_RLS_CONTEXT_ENABLED=true/);
+  assert.match(fixture, /DATABASE_RLS_CONTEXT_SECRET=\$rls_secret/);
+  assert.match(fixture, /karixo_private\.rls_signing_key\(singleton,secret\)/);
+  assert.match(fixture, /FIXTURE_RLS_SECRET=\"\$rls_secret\"/);
+  assert.match(fixture, /ALTER ROLE karixo_runtime LOGIN PASSWORD/);
+  assert.match(fixture, /DATABASE_URL=postgresql:\/\/karixo_runtime:/);
+  assert.doesNotMatch(fixture, /fixture_web/);
+});
+
+test("forward-only 0109 hardens signed RPCs, runtime role checks, and managed-target ACLs", () => {
+  const journal = JSON.parse(read("drizzle/meta/_journal.json"));
+  assert.equal(journal.entries.at(-1).tag, "0110_signed_rpc_one_use_nonce");
+  const migration = read("drizzle/0109_signed_rpc_role_and_managed_target_hardening.sql");
+  assert.match(migration, /CREATE OR REPLACE FUNCTION public\.karixo_rls_verify_signature/);
+  assert.match(migration, /p_payload IS NULL OR p_signature IS NULL/);
+  assert.match(migration, /octet_length\(secret_value\) <> 32/);
+  assert.match(migration, /FOR position IN 0\.\.31 LOOP/);
+  assert.match(migration, /p_xid IS DISTINCT FROM txid_current\(\)/);
+  assert.match(migration, /karixo_rls_verify_signature\(signed_payload, p_signature\) IS DISTINCT FROM TRUE/);
+  assert.match(migration, /CREATE OR REPLACE FUNCTION public\.karixo_identity_job_lock_subject/);
+  assert.match(migration, /REVOKE UPDATE ON TABLE public\.users FROM karixo_identity_job/);
+  assert.match(migration, /REVOKE UPDATE \(%I\) ON TABLE public\.users/);
+  assert.match(migration, /CREATE POLICY karixo_users_identity_job_select/);
+  assert.match(migration, /REVOKE ALL PRIVILEGES ON TABLE karixo_ops\.managed_target FROM %s CASCADE/);
+  assert.match(migration, /GRANT SELECT \(singleton,target_id,database_oid\).*TO karixo_runtime/);
+  assert.doesNotMatch(migration, /GRANT ALL/i);
+  const startup = read("scripts/startup-check.mjs");
+  assert.match(startup, /production && env\("DATABASE_RLS_CONTEXT_ENABLED"\) !== "true"/);
+  assert.match(startup, /verifyPrivacyRls\(client\)/);
+  assert.match(startup, /role\.name !== "karixo_runtime"/);
+  assert.match(startup, /owns_application_relation/);
+  const health = read("src/app/api/health/route.ts");
+  assert.match(health, /withRlsUserTransaction\(db/);
+  assert.match(health, /runtime_role_not_approved/);
+});
+
+test("0110 consumes signed nonces once per transaction across signed RPC entry points", () => {
+  const journal = JSON.parse(read("drizzle/meta/_journal.json"));
+  assert.equal(journal.entries.at(-1).tag, "0110_signed_rpc_one_use_nonce");
+  const migration = read("drizzle/0110_signed_rpc_one_use_nonce.sql");
+  assert.match(migration, /CREATE OR REPLACE FUNCTION public\.karixo_rls_consume_signed_proof/);
+  assert.match(migration, /ON COMMIT DELETE ROWS/);
+  assert.match(migration, /PRIMARY KEY \(transaction_id, nonce\)/);
+  assert.match(migration, /temp_owner IS DISTINCT FROM/);
+  assert.match(migration, /ON CONFLICT \(transaction_id,nonce\) DO NOTHING/);
+  assert.ok((migration.match(/karixo_rls_consume_signed_proof\(p_xid,p_nonce,p_signature\)/g) ?? []).length >= 40,
+    "all signed RPC action definitions should enforce one-use nonce consumption");
+  assert.match(migration, /karixo_auth_account_state_by_id/);
+  assert.match(migration, /karixo_auth_revoke_all_user_sessions/);
+  assert.doesNotMatch(migration, /GRANT EXECUTE ON FUNCTION public\.karixo_rls_consume_signed_proof/);
 });
 
 test("release reference sync mirrors the enforcement matrix without destructive RBAC writes", () => {
@@ -226,7 +284,11 @@ test("the startup preflight reports configuration errors with reason codes, neve
     "rls_context_runtime_privileges_invalid",
     "rls_context_key_mismatch",
     "runtime_role_privileged",
+    "runtime_role_identity_invalid",
+    "runtime_role_owner_bypass",
+    "privacy_rls_migration_missing",
     "runtime_role_check_disabled_in_production",
+    "rls_context_required",
   ]) {
     assert.ok(source.includes(reason), `${reason} must stay a stable reason code (the release CI greps for these)`);
   }
@@ -241,7 +303,8 @@ test("every preflight reason code is documented in the operator guide", () => {
   // Reasons returned from the probe loop are not `fail(...)` calls.
   for (const reason of ["schema_not_migrated", "database_unreachable", "rls_context_migration_missing",
     "rls_context_key_not_provisioned", "rls_context_runtime_privileges_invalid", "rls_context_key_mismatch", "payment_rls_migration_missing",
-    "runtime_role_privileged", "runtime_role_check_disabled_in_production"]) codes.add(reason);
+    "privacy_rls_migration_missing", "runtime_role_privileged", "runtime_role_identity_invalid",
+    "runtime_role_owner_bypass", "runtime_role_check_disabled_in_production"]) codes.add(reason);
   assert.ok(codes.size >= 10);
   for (const code of codes) assert.ok(guide.includes(code), `${code} must appear in docs/RUNFLARE-DEPLOY-FA.md`);
   // The guide must not invent codes the codebase does not emit.
@@ -253,47 +316,52 @@ test("every preflight reason code is documented in the operator guide", () => {
   }
 });
 
-test("the startup preflight accepts the explicit private-network TLS opt-in and nothing else", () => {
+test("the production preflight requires RLS and never lets its database proof be disabled", () => {
   const base = {
     NODE_ENV: "production",
     KARIXO_RELEASE_SHA: "a".repeat(40),
     NEXT_PUBLIC_SITE_URL: "https://karixo.example",
     AUTH_PASSWORD_PEPPER: "fixture-pepper-16ch",
     NEXT_PUBLIC_USE_MOCK_API: "false",
-    KARIXO_STARTUP_DB_CHECK: "false",
-    DATABASE_URL: "postgresql://karixo_runtime:fixture@db.invalid:5432/karixo",
+    KARIXO_STARTUP_DB_CHECK: "true",
+    DATABASE_URL: "postgresql://karixo_runtime:fixture@127.0.0.1:65432/karixo",
+    DATABASE_RLS_CONTEXT_ENABLED: "true",
+    DATABASE_RLS_CONTEXT_SECRET: "a".repeat(64),
+    KARIXO_STARTUP_DB_BUDGET_MS: "50",
   };
-  // Explicit opt-in with an agreeing URL: the preflight passes and says so.
+  // Explicit private-network TLS opt-in is accepted by config; the probe then
+  // fails only because the fixture DB intentionally has no listener.
   const ok = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: "disable", DATABASE_URL: `${base.DATABASE_URL}?sslmode=disable` });
-  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.status, 3, ok.stderr);
   assert.match(ok.stdout, /"event":"config_ok"/);
   assert.match(ok.stdout, /"event":"database_tls_disabled"/);
-  assert.match(ok.stdout, /database_check_skipped/);
-  // The opt-in log line carries the fact only — never the DSN, host or secret.
+  assert.match(ok.stderr, /database_unreachable/);
   const tlsLog = ok.stdout.split("\n").find((line) => line.includes("database_tls_disabled")) ?? "";
-  assert.doesNotMatch(tlsLog, /db\.invalid|DATABASE_URL|fixture/);
-  // sslmode absent under the gate is also accepted (the gate is the opt-in).
-  const absent = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: "disable" });
-  assert.equal(absent.status, 0, absent.stderr);
-  assert.match(absent.stdout, /"event":"database_tls_disabled"/);
-  // A URL demanding TLS under the disable gate is a contradiction, refused
-  // before any socket with the documented policy label.
+  assert.doesNotMatch(tlsLog, /127\.0\.0\.1|DATABASE_URL|fixture/);
+  // A URL demanding TLS under the disable gate is a contradiction, rejected
+  // before a socket with the documented policy label.
   const mismatch = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: "disable", DATABASE_URL: `${base.DATABASE_URL}?sslmode=verify-full` });
   assert.equal(mismatch.status, 2);
   assert.match(mismatch.stderr, /"reason":"database_url_rejected"/);
   assert.match(mismatch.stderr, /"detail":"url_policy_violation"/);
-  // The default enforcement is unchanged: verify-full only, unless explicitly disabled.
   for (const value of ["", "false", "require", "verify-ca", "true"]) {
-    const env = { ...base };
-    if (value) env.DATABASE_SSL = value;
-    const refused = runNode(["scripts/startup-check.mjs"], env);
+    const refused = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: value });
     assert.equal(refused.status, 2, `DATABASE_SSL=${value || "(unset)"} must stay refused in production`);
     assert.match(refused.stderr, /database_tls_must_be_verify_full/);
   }
-  // NODE_TLS_REJECT_UNAUTHORIZED=0 stays refused even with the opt-in.
   const tlsOff = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: "disable", NODE_TLS_REJECT_UNAUTHORIZED: "0" });
   assert.equal(tlsOff.status, 2);
   assert.match(tlsOff.stderr, /node_tls_verification_disabled/);
+  const noContext = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_RLS_CONTEXT_ENABLED: "false" });
+  assert.equal(noContext.status, 2);
+  assert.match(noContext.stderr, /rls_context_required/);
+  const disabledProbe = runNode(["scripts/startup-check.mjs"], { ...base, KARIXO_STARTUP_DB_CHECK: "false" });
+  assert.equal(disabledProbe.status, 2);
+  assert.match(disabledProbe.stderr, /rls_requires_startup_database_check/);
+  const wrongRole = runNode(["scripts/startup-check.mjs"], { ...base,
+    DATABASE_SSL: "disable", DATABASE_URL: "postgresql://postgres:fixture@127.0.0.1:65432/karixo?sslmode=disable" });
+  assert.equal(wrongRole.status, 2);
+  assert.match(wrongRole.stderr, /runtime_database_role_required/);
 });
 
 test("the hosted migration gate stays closed without an explicit TLS policy", () => {

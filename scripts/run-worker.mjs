@@ -34,11 +34,21 @@ async function run() {
     if (!(await pool.query(proof.text, proof.values)).rows[0]?.matched) {
       throw new Error('WORKER_TARGET_NOT_APPROVED');
     }
-    const { rows: [role] } = await pool.query(`SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)
+    const { rows: [role] } = await pool.query(`SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication)
       AND coalesce(pg_has_role(current_user,to_regrole('karixo_worker'),'USAGE'),false)
+      AND d.datdba<>r.oid
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','karixo_ops') AND n.nspowner=r.oid)
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname IN ('public','karixo_ops') AND c.relowner=r.oid)
+      AND NOT has_database_privilege(current_user,current_database(),'CREATE')
       AND NOT has_schema_privilege(current_user,'public','CREATE')
+      AND CASE WHEN to_regnamespace('karixo_ops') IS NULL THEN true
+        ELSE NOT has_schema_privilege(current_user,'karixo_ops','CREATE') END
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid
+        AND m.roleid<>to_regrole('karixo_worker'))
       AND NOT has_table_privilege(current_user,'public.payments','INSERT, UPDATE, DELETE, TRUNCATE') AS safe
-      FROM pg_roles WHERE rolname=current_user`);
+      FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_database d ON d.datname=current_database()
+      WHERE r.rolname=current_user`);
     if (!role?.safe) throw new Error('WORKER_ROLE_NOT_APPROVED');
     const [command, key, ...extra] = process.argv.slice(2);
     if (command) {

@@ -1,4 +1,4 @@
--- Apply explicitly as target owner after 0070. Create the NOLOGIN group and
+-- Apply explicitly as target owner after 0109 and managed-target creation. Create the NOLOGIN group and
 -- enroll only the dedicated nonowner Worker login (never Web or browser roles).
 BEGIN;
 SET LOCAL lock_timeout = '3s';
@@ -11,7 +11,7 @@ DO $$ BEGIN
   END IF;
 END $$;
 GRANT USAGE ON SCHEMA public, karixo_ops TO karixo_worker;
-GRANT SELECT ON karixo_ops.managed_target TO karixo_worker;
+GRANT SELECT (singleton,target_id,database_oid) ON karixo_ops.managed_target TO karixo_worker;
 GRANT SELECT,INSERT,UPDATE ON public.release_jobs, public.release_worker_heartbeat TO karixo_worker;
 GRANT SELECT,INSERT ON public.release_job_receipts TO karixo_worker;
 GRANT INSERT ON public.scheduled_runs, public.booking_events TO karixo_worker;

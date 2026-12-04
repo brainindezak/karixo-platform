@@ -13,7 +13,12 @@ finish() {
   local code=$?
   if ((code)); then
     printf '::error title=Managed isolated runtime fixture::failure in %s (exit %s)\n' "$phase" "$code"
-    docker logs --tail 25 "$web" 2>/dev/null || true; docker logs --tail 25 "$worker" 2>/dev/null || true; fi
+    docker logs --tail 25 "$web" 2>/dev/null || true; docker logs --tail 25 "$worker" 2>/dev/null || true
+    if [[ "$phase" == web_liveness ]]; then
+      printf 'web_liveness_debug %s\n' "$(cat "$work/liveness-debug.txt" 2>/dev/null || echo 'no response captured')"
+      docker inspect --format 'web_state={{json .State}}' "$web" 2>/dev/null || true
+    fi
+  fi
   docker rm -f "$web" "$worker" "$name-refused" >/dev/null 2>&1 || true
   [[ ! -f "$work/db/postmaster.pid" ]] || clean "$bin/pg_ctl" -D "$work/db" -m fast -w stop >/dev/null
   rm -rf -- "$work"
@@ -23,7 +28,7 @@ mkdir -m 700 "$work/sock"
 ports=$(clean node --input-type=module -e 'import {createServer} from "node:net"; const ss=Array.from({length:2},()=>createServer()); await Promise.all(ss.map(s=>new Promise(r=>s.listen(0,"127.0.0.1",r)))); console.log(ss.map(s=>s.address().port).join(" ")); ss.forEach(s=>s.close());')
 read -r pgport webport <<< "$ports"
 secret() { clean node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))'; }
-webpass=$(secret); workerpass=$(secret)
+webpass=$(secret); workerpass=$(secret); rls_secret=$(secret)
 marker=$(clean node -e 'console.log(require("node:crypto").randomUUID())')
 clean openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=pg.fixture.invalid \
   -addext basicConstraints=critical,CA:TRUE -addext subjectAltName=DNS:pg.fixture.invalid -keyout "$work/key.pem" -out "$work/cert.pem" >/dev/null 2>&1
@@ -31,7 +36,7 @@ chmod 644 "$work/cert.pem"
 clean "$bin/initdb" -D "$work/db" -U fixture_owner --auth-local=trust --auth-host=scram-sha-256 --no-locale --encoding=UTF8 >/dev/null
 cat > "$work/db/pg_hba.conf" <<'CONF'
 local all fixture_owner trust
-hostssl postgres fixture_web,fixture_worker 127.0.0.1/32 scram-sha-256
+hostssl postgres karixo_runtime,fixture_worker 127.0.0.1/32 scram-sha-256
 CONF
 phase=postgres_start
 clean "$bin/pg_ctl" -D "$work/db" -l "$work/postgres.log" -w -t 20 \
@@ -50,24 +55,26 @@ try {
 JS
 clean DATABASE_URL="postgresql://fixture_owner@localhost:$pgport/postgres?host=$work/sock&sslmode=disable" PGPORT="$pgport" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -25 "$work/migrate.log"; exit 1; }
 phase=postgres_fixture_grants
-clean FIXTURE_DIR="$work" FIXTURE_PORT="$pgport" FIXTURE_WEB="$webpass" FIXTURE_WORKER="$workerpass" FIXTURE_MARKER="$marker" node --input-type=module <<'JS'
+clean FIXTURE_DIR="$work" FIXTURE_PORT="$pgport" FIXTURE_WEB="$webpass" FIXTURE_WORKER="$workerpass" FIXTURE_MARKER="$marker" FIXTURE_RLS_SECRET="$rls_secret" node --input-type=module <<'JS'
 import pg from 'pg';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
-const {FIXTURE_DIR, FIXTURE_PORT, FIXTURE_WEB, FIXTURE_WORKER, FIXTURE_MARKER}=process.env;
+const {FIXTURE_DIR, FIXTURE_PORT, FIXTURE_WEB, FIXTURE_WORKER, FIXTURE_MARKER, FIXTURE_RLS_SECRET}=process.env;
 assert.match(FIXTURE_WEB,/^[0-9a-f]{64}$/); assert.match(FIXTURE_WORKER,/^[0-9a-f]{64}$/);
 const db=new pg.Client({host:FIXTURE_DIR+'/sock',port:Number(FIXTURE_PORT),database:'postgres',user:'fixture_owner'});
 await db.connect();
 try {
   assert.equal((await db.query('SELECT inet_server_addr() IS NULL AS isolated')).rows[0].isolated,true);
   await db.query(`CREATE ROLE karixo_worker NOLOGIN; CREATE ROLE fixture_worker LOGIN PASSWORD '${FIXTURE_WORKER}' IN ROLE karixo_worker;
-    -- The Web boots as karixo_runtime in production (see postgres-roles.sql and
-    -- 0062's runtime allowlist); the fixture must grant the same privileges.
-    CREATE ROLE fixture_web LOGIN PASSWORD '${FIXTURE_WEB}' IN ROLE karixo_runtime;
+    -- Production Web connects as the exact karixo_runtime role accepted by
+    -- runtimePgConfig; a separate member login is intentionally not equivalent.
+    ALTER ROLE karixo_runtime LOGIN PASSWORD '${FIXTURE_WEB}';
     GRANT SELECT ON public.users, public.sessions, public.rate_limit_buckets,
-      public.payments, public.scheduled_runs, public.release_worker_heartbeat TO fixture_web;`);
+      public.payments, public.scheduled_runs, public.release_worker_heartbeat TO karixo_runtime;`);
   await db.query(`INSERT INTO karixo_ops.managed_target(target_id,database_oid)
     SELECT $1,oid FROM pg_database WHERE datname=current_database()`,[FIXTURE_MARKER]);
+  await db.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
+    ON CONFLICT(singleton) DO UPDATE SET secret=excluded.secret,updated_at=now()`,[Buffer.from(FIXTURE_RLS_SECRET,'hex')]);
   for (const s of readFileSync('drizzle/pending/0043_platform_schema_health.sql','utf8').split('--> statement-breakpoint')) if(s.trim()) await db.query(s);
   await db.query(readFileSync('deploy/runflare/worker-grants.sql','utf8'));
   await db.query(`INSERT INTO otp_challenges(phone,purpose,code_hash,created_at,expires_at)
@@ -76,6 +83,8 @@ try {
 JS
 cat > "$work/common.env" <<CONF
 DATABASE_SSL=verify-full
+DATABASE_RLS_CONTEXT_ENABLED=true
+DATABASE_RLS_CONTEXT_SECRET=$rls_secret
 NODE_EXTRA_CA_CERTS=/run/fixture-ca.pem
 KARIXO_MANAGED_TARGET_ID=$marker
 KARIXO_MANAGED_TARGET_ENDPOINT=pg.fixture.invalid:$pgport
@@ -83,7 +92,7 @@ KARIXO_DEPLOYMENT_ENV=staging
 CONF
 cat "$work/common.env" > "$work/web.env"
 cat >> "$work/web.env" <<CONF
-DATABASE_URL=postgresql://fixture_web:$webpass@pg.fixture.invalid:$pgport/postgres
+DATABASE_URL=postgresql://karixo_runtime:$webpass@pg.fixture.invalid:$pgport/postgres
 PORT=$webport
 STORAGE_PROVIDER=s3
 KARIXO_S3_ENDPOINT=https://objects.fixture.invalid
@@ -107,7 +116,15 @@ phase=start_images
 docker run -d --name "$web" "${options[@]}" --env-file "$work/web.env" karixo-web:ci >/dev/null
 docker run -d --name "$worker" "${options[@]}" --env-file "$work/worker.env" karixo-worker:ci >/dev/null
 await() { local i; for i in {1..45}; do if "$@"; then return 0; fi; sleep 1; done; return 1; }
-get() { curl --silent --fail --max-time 2 --noproxy '*' "http://127.0.0.1:$webport$1" > "$work/response" && grep -Fq '"ok":true' "$work/response"; }
+get() {
+  local status body curl_error
+  status=$(curl --silent --show-error --max-time 2 --noproxy '*' -o "$work/response" -w '%{http_code}' \
+    "http://127.0.0.1:$webport$1" 2>"$work/curl-error.log") || status=curl-error
+  body=$(head -c 256 "$work/response" 2>/dev/null | tr '\n\r' ' ')
+  curl_error=$(head -c 256 "$work/curl-error.log" 2>/dev/null | tr '\n\r' ' ')
+  printf 'status=%s body=%q curl=%q\n' "$status" "$body" "$curl_error" > "$work/liveness-debug.txt"
+  [[ "$status" == 200 ]] && grep -Fq '"ok":true' "$work/response"
+}
 phase=web_liveness
 await get /api/live
 phase=web_readiness

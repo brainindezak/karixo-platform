@@ -27,7 +27,7 @@ BEGIN
     RAISE EXCEPTION 'invalid session revocation proof' USING ERRCODE='42501';
   END IF;
   signed_payload:='karixo.auth.session.revoke_all.v1|'||p_xid::text||'|'||p_nonce::text||'|'||p_user_id;
-  IF NOT public.karixo_rls_verify_signature(signed_payload,p_signature) THEN
+  IF public.karixo_rls_verify_signature(signed_payload,p_signature) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'invalid session revocation signature' USING ERRCODE='42501';
   END IF;
   UPDATE public.sessions SET revoked_at=statement_timestamp()

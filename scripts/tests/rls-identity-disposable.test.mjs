@@ -38,17 +38,28 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
   const pool = new pg.Pool({ connectionString: runtimeUrl, max: 2 });
   installRlsPoolHooks(pool);
   const database = drizzle(pool);
+  let createdIdentityProfilesFixture = false;
   await Promise.all([admin.connect(), tableOwner.connect(), runtime.connect(), otherRuntime.connect()]);
   try {
     const { rows: [local] } = await admin.query("SELECT inet_server_addr() IS NULL AS socket_only, current_setting('listen_addresses') = '' AS no_tcp");
     assert.deepEqual(local, { socket_only: true, no_tcp: true });
-    const runflareRoleContract=await admin.query(`SELECT r.rolinherit,
+    const runflareRoleContract=await admin.query(`SELECT r.rolinherit,r.rolcanlogin,r.rolsuper,r.rolbypassrls,
+      r.rolreplication,r.rolcreaterole,r.rolcreatedb,d.datdba=r.oid AS owns_database,
+      has_database_privilege(r.oid,d.oid,'CREATE') AS database_create,
+      has_schema_privilege(r.oid,'public','CREATE') AS public_create,
+      EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','karixo_ops') AND n.nspowner=r.oid) AS owns_schema,
+      EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname IN ('public','karixo_ops') AND c.relowner=r.oid) AS owns_relation,
+      EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid) AS any_membership,
       pg_has_role(r.oid,'karixo_backend_api','MEMBER') AS backend_member,
       pg_has_role(r.oid,'karixo_worker','MEMBER') AS worker_member,
       pg_has_role(r.oid,'karixo_migrator','MEMBER') AS migrator_member
-      FROM pg_roles r WHERE r.rolname='karixo_runtime'`);
-    assert.deepEqual(runflareRoleContract.rows[0],{rolinherit:false,backend_member:false,worker_member:false,migrator_member:false},
-      'Runflare runtime has NOINHERIT and no capability/worker/owner role membership');
+      FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_database d ON d.datname=current_database()
+      WHERE r.rolname='karixo_runtime'`);
+    assert.deepEqual(runflareRoleContract.rows[0],{rolinherit:false,rolcanlogin:true,rolsuper:false,rolbypassrls:false,
+      rolreplication:false,rolcreaterole:false,rolcreatedb:false,owns_database:false,database_create:false,public_create:false,
+      owns_schema:false,owns_relation:false,any_membership:false,backend_member:false,worker_member:false,migrator_member:false},
+      'runtime is exact non-owner NOSUPERUSER/NOBYPASSRLS/NOINHERIT with no CREATE or role membership');
     await assert.rejects(runtime.query('SET ROLE karixo_backend_api'),error=>error.code==='42501',
       'Runflare runtime cannot SET ROLE to the backend capability group');
     await admin.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
@@ -62,18 +73,104 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       has_function_privilege('karixo_runtime','public.karixo_rls_context_ready()','EXECUTE') AS runtime_ready_exec`);
     assert.deepEqual(acl, { runtime_schema_usage: false, runtime_key_read: false, runtime_key_write: false,
       runtime_verifier_exec: false, runtime_setter_exec: true, runtime_ready_exec: true });
+    const verifierNulls = await tableOwner.query(`SELECT
+      public.karixo_rls_verify_signature(NULL,NULL) AS both_null,
+      public.karixo_rls_verify_signature(NULL,'${'0'.repeat(64)}') AS null_payload,
+      public.karixo_rls_verify_signature('payload',NULL) AS null_signature,
+      public.karixo_rls_verify_signature('payload','not-hex') AS malformed_signature`);
+    assert.deepEqual(verifierNulls.rows[0], { both_null: false, null_payload: false, null_signature: false, malformed_signature: false },
+      'the shared verifier returns total false for NULL and malformed input');
+    await assert.rejects(runtime.query('SELECT public.karixo_rls_verify_signature($1,$2)', ['payload','0'.repeat(64)]),
+      /permission denied/i, 'runtime can call only the reviewed setter, never the key-checking verifier');
     await assert.rejects(runtime.query('SELECT secret FROM karixo_private.rls_signing_key'), /permission denied/i);
     assert.equal((await runtime.query('SELECT public.karixo_rls_context_ready() AS ready')).rows[0].ready, true);
+    const { rows: [privacyReadiness] } = await runtime.query(`SELECT
+      to_regprocedure('public.karixo_rls_set_user_identity(text,bigint,uuid,bigint,text)') IS NOT NULL
+      AND to_regprocedure('public.karixo_rls_verify_signature(text,text)') IS NOT NULL
+      AND to_regprocedure('public.karixo_auth_account_state(text,bigint,uuid,text)') IS NOT NULL
+      AND to_regprocedure('public.karixo_auth_webauthn_issue(text,text,text,text,bigint,bigint,uuid,text)') IS NOT NULL
+      AND to_regprocedure('public.karixo_auth_revoke_all_user_sessions(text,bigint,uuid,text)') IS NOT NULL
+      AND to_regprocedure('public.karixo_rls_append_activity_log(text,text,text,text,jsonb,bigint,uuid,text)') IS NOT NULL
+      AND to_regprocedure('public.karixo_identity_job_lock_subject(uuid,text,text,integer,integer)') IS NOT NULL
+      AND to_regclass('karixo_ops.managed_target') IS NOT NULL
+      AND (SELECT count(*) = 9 FROM unnest(ARRAY[
+        'users','user_roles','user_webauthn_credentials','user_blocks','user_activity_logs',
+        'auth_step_ups','webauthn_challenges','account_deletions','system_users'
+      ]::text[]) AS expected(name)
+      WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_class c
+        WHERE c.oid=to_regclass(format('public.%I',expected.name)) AND c.relrowsecurity))
+      AND EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid='public.users'::regclass
+        AND p.polname='karixo_users_self_or_staff_select'
+        AND (SELECT oid FROM pg_catalog.pg_roles WHERE rolname='karixo_runtime') = ANY(p.polroles))
+      AND (SELECT relkind='v' AND relowner=(SELECT relowner FROM pg_catalog.pg_class WHERE oid='public.users'::regclass)
+        FROM pg_catalog.pg_class WHERE oid='public.karixo_marketplace_specialist_accounts'::regclass)
+      AND has_table_privilege(current_user,'public.karixo_marketplace_specialist_accounts','SELECT') AS ready`);
+    assert.equal(privacyReadiness.ready,true,'production startup schema contract is present under actual runtime role');
+    const { rows: [managedTargetAcl] } = await admin.query(`SELECT
+      has_schema_privilege('karixo_runtime','karixo_ops','USAGE') AS runtime_schema_usage,
+      has_table_privilege('karixo_runtime','karixo_ops.managed_target','INSERT') AS runtime_insert,
+      has_table_privilege('karixo_runtime','karixo_ops.managed_target','UPDATE') AS runtime_update,
+      has_column_privilege('karixo_runtime','karixo_ops.managed_target','target_id','SELECT') AS runtime_target_read,
+      has_table_privilege('karixo_worker','karixo_ops.managed_target','INSERT') AS worker_insert,
+      has_table_privilege('karixo_worker','karixo_ops.managed_target','UPDATE') AS worker_update,
+      has_column_privilege('karixo_identity_job','karixo_ops.managed_target','database_oid','SELECT') AS identity_job_read,
+      has_table_privilege('karixo_identity_job','karixo_ops.managed_target','UPDATE') AS identity_job_update`);
+    assert.deepEqual(managedTargetAcl,{runtime_schema_usage:true,runtime_insert:false,runtime_update:false,runtime_target_read:true,
+      worker_insert:false,worker_update:false,identity_job_read:true,identity_job_update:false},
+      'managed-target marker is readable by approved principals only, with no write lane');
     const { rows: [userDeleteAcl] } = await admin.query(`SELECT
       has_table_privilege('karixo_runtime','public.users','DELETE') AS runtime_delete,
       has_table_privilege('karixo_backend_api','public.users','DELETE') AS backend_delete,
       has_table_privilege('karixo_identity_job','public.users','DELETE') AS identity_job_delete,
+      has_table_privilege('karixo_identity_job','public.users','UPDATE') AS identity_job_update,
+      has_column_privilege('karixo_identity_job','public.users','id','UPDATE') AS identity_job_id_update,
+      has_function_privilege('karixo_identity_job','public.karixo_identity_job_lock_subject(uuid,text,text,integer,integer)','EXECUTE') AS identity_job_lock_rpc,
+      has_function_privilege('karixo_runtime','public.karixo_identity_job_lock_subject(uuid,text,text,integer,integer)','EXECUTE') AS runtime_lock_rpc,
       has_table_privilege('karixo_runtime','public.users','SELECT') AS runtime_select,
       has_table_privilege('karixo_runtime','public.users','INSERT') AS runtime_insert,
       has_table_privilege('karixo_runtime','public.users','UPDATE') AS runtime_update`);
     assert.deepEqual(userDeleteAcl, { runtime_delete: false, backend_delete: false, identity_job_delete: false,
+      identity_job_update: false, identity_job_id_update: false, identity_job_lock_rpc: true, runtime_lock_rpc: false,
       runtime_select: true, runtime_insert: true, runtime_update: true },
-      'users hard-delete is absent from application and identity-worker roles while staged compatibility grants remain explicit');
+      'identity job is SELECT-only on users; its row-lock capability is narrowly granted through the RPC');
+    await assert.rejects(runtime.query('SELECT public.karixo_identity_job_lock_subject($1,$2,$3,$4,$5)',
+      ['00000000-0000-4000-8000-000000000901','identity-lock-user','identity-lock-session',0,1]),
+      error => error.code === '42501', 'runtime cannot execute the identity-job lock RPC');
+    const { rows: [profileRelation] } = await admin.query("SELECT to_regclass('public.identity_profiles') AS relation");
+    if (!profileRelation.relation) {
+      await admin.query(`CREATE TABLE public.identity_profiles(
+        user_id text PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
+        version integer NOT NULL DEFAULT 1, state text NOT NULL DEFAULT 'UNVERIFIED')`);
+      await admin.query('ALTER TABLE public.identity_profiles OWNER TO karixo_migrator');
+      createdIdentityProfilesFixture = true;
+    }
+    const lockInvoice='00000000-0000-4000-8000-000000000901';
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified)
+      VALUES ('identity-lock-user','09990000991','specialist',true,true)`);
+    await admin.query(`INSERT INTO public.sessions(id,user_id,token_hash,expires_at)
+      VALUES ('identity-lock-session','identity-lock-user',$1,clock_timestamp()+interval '1 hour')`,
+      [crypto.randomBytes(32).toString('hex')]);
+    await admin.query("INSERT INTO public.identity_profiles(user_id,version,state) VALUES ('identity-lock-user',1,'UNVERIFIED')");
+    await admin.query(`INSERT INTO public.identity_invoices(id,user_id,session_id,profile_version,claim_fingerprint,
+      policy_version,terms_version,consented_at,total,status,track_id,bank_reference,paid_amount,paid_at,expires_at)
+      VALUES ($1,'identity-lock-user','identity-lock-session',1,$2,'fixture-policy','fixture-terms',clock_timestamp(),100,
+        'PROCESSING','identity-lock-track','identity-lock-bank',100,clock_timestamp(),clock_timestamp()+interval '1 hour')`,
+      [lockInvoice,'a'.repeat(64)]);
+    await admin.query('SET ROLE karixo_identity_job');
+    try {
+      const allowedLock=await admin.query('SELECT public.karixo_identity_job_lock_subject($1,$2,$3,$4,$5) AS locked',
+        [lockInvoice,'identity-lock-user','identity-lock-session',0,1]);
+      assert.equal(allowedLock.rows[0].locked,true,'the narrow RPC locks the live matching invoice/session/profile subject');
+      const staleProfile=await admin.query('SELECT public.karixo_identity_job_lock_subject($1,$2,$3,$4,$5) AS locked',
+        [lockInvoice,'identity-lock-user','identity-lock-session',0,2]);
+      assert.equal(staleProfile.rows[0].locked,false,'the RPC rejects stale profile versions');
+      await admin.query('RESET ROLE');
+      await admin.query("UPDATE public.sessions SET revoked_at=clock_timestamp() WHERE id='identity-lock-session'");
+      await admin.query('SET ROLE karixo_identity_job');
+      const revokedSession=await admin.query('SELECT public.karixo_identity_job_lock_subject($1,$2,$3,$4,$5) AS locked',
+        [lockInvoice,'identity-lock-user','identity-lock-session',0,1]);
+      assert.equal(revokedSession.rows[0].locked,false,'the RPC rejects revoked sessions');
+    } finally { await admin.query('RESET ROLE'); }
     const startup = spawnSync(process.execPath, ['scripts/startup-check.mjs'], {
       cwd: process.cwd(), encoding: 'utf8', timeout: 15_000,
       env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test',
@@ -84,6 +181,17 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     assert.equal(startup.status, 0, startup.stderr);
     assert.match(startup.stdout, /database_ready/);
     assert.equal(startup.stdout.includes(secret.toString('hex')), false, 'preflight never logs signing key');
+    const wrongRoleUrl = new URL('postgresql://karixo_migrator:fixture@127.0.0.1:65432/karixo?sslmode=disable');
+    const wrongRoleStartup = spawnSync(process.execPath, ['scripts/startup-check.mjs'], {
+      cwd: process.cwd(), encoding: 'utf8', timeout: 15_000,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'production',
+        DATABASE_URL: wrongRoleUrl.toString(), DATABASE_SSL: 'disable', DATABASE_RLS_CONTEXT_ENABLED: 'true',
+        DATABASE_RLS_CONTEXT_SECRET: secret.toString('hex'), NEXT_PUBLIC_SITE_URL: 'https://rls-fixture.invalid',
+        AUTH_PASSWORD_PEPPER: 'fixture-pepper-16ch', NEXT_PUBLIC_USE_MOCK_API: 'false',
+        KARIXO_RELEASE_SHA: 'a'.repeat(40), KARIXO_STARTUP_REFERENCE_CHECK: 'false' },
+    });
+    assert.equal(wrongRoleStartup.status, 2);
+    assert.match(wrongRoleStartup.stderr, /runtime_database_role_required/);
     const mismatch = spawnSync(process.execPath, ['scripts/startup-check.mjs'], {
       cwd: process.cwd(), encoding: 'utf8', timeout: 15_000,
       env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test',
@@ -108,6 +216,11 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       ('bootstrap-staff','09990000003','admin',true)`);
     await admin.query(`INSERT INTO public.user_auth_credentials(user_id,password_hash,failed_login_attempts,locked_until)
       VALUES ('bootstrap-a','client-verifier',3,clock_timestamp()+interval '1 minute'),('bootstrap-b','disabled-verifier',0,NULL),('bootstrap-staff','staff-verifier',0,NULL)`);
+    await admin.query('SET ROLE karixo_identity_job');
+    try {
+      await assert.rejects(admin.query("UPDATE public.users SET id=id WHERE id='bootstrap-a'"),
+        error => error.code === '42501', 'identity job cannot directly UPDATE users even on a selected row');
+    } finally { await admin.query('RESET ROLE'); }
     await assert.rejects(runtime.query("DELETE FROM public.users WHERE id='bootstrap-a'"),
       error => error.code === '42501', 'runtime cannot hard-delete an account or trigger its FK cascades');
     assert.equal((await admin.query("SELECT id FROM public.users WHERE id='bootstrap-a'")).rowCount, 1,
@@ -123,6 +236,55 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       ('bootstrap-session-a','bootstrap-a',$1,clock_timestamp()+interval '1 hour'),
       ('bootstrap-session-b','bootstrap-b',$2,clock_timestamp()+interval '1 hour'),
       ('bootstrap-expired','bootstrap-a',$3,clock_timestamp()-interval '1 second')`, [tokenHashA, tokenHashB, tokenHashExpired]);
+    await runtime.query('BEGIN');
+    const { rows: [{ xid: oneUseXid }] } = await runtime.query('SELECT txid_current()::text AS xid');
+    const oneUseNonce=crypto.randomUUID();
+    const oneUsePayload=`karixo.auth.account.state_by_id.v1|${oneUseXid}|${oneUseNonce}|bootstrap-a`;
+    const oneUseSignature=crypto.createHmac('sha256',secret).update(oneUsePayload,'utf8').digest('hex');
+    const firstSignedRead=await runtime.query('SELECT * FROM public.karixo_auth_account_state_by_id($1,$2::bigint,$3::uuid,$4)',
+      ['bootstrap-a',oneUseXid,oneUseNonce,oneUseSignature]);
+    assert.equal(firstSignedRead.rowCount,1,'a fresh signature permits its fixed-purpose RPC once');
+    await runtime.query('SAVEPOINT signed_replay');
+    await assert.rejects(runtime.query('SELECT * FROM public.karixo_auth_account_state_by_id($1,$2::bigint,$3::uuid,$4)',
+      ['bootstrap-a',oneUseXid,oneUseNonce,oneUseSignature]),error=>error.code==='42501',
+      'the same valid HMAC and nonce cannot be replayed inside the same xid');
+    await runtime.query('ROLLBACK TO SAVEPOINT signed_replay');
+    await runtime.query('COMMIT');
+
+    // Nonce consumption and RPC effects follow PostgreSQL savepoint semantics:
+    // replay is rejected while the first call remains in the transaction, but
+    // rolling back to a point before it removes both the nonce row and session.
+    // The same proof is then accepted again in the still-live XID.
+    const savepointSessionId=`nonce-savepoint-${crypto.randomUUID()}`;
+    const savepointTokenHash=crypto.randomBytes(32).toString('hex');
+    const savepointExpiresAt=Date.now()+60*60*1000;
+    await runtime.query('BEGIN');
+    const { rows: [{ xid: savepointXid }] } = await runtime.query('SELECT txid_current()::text AS xid');
+    const savepointNonce=crypto.randomUUID();
+    const savepointPayload=`karixo.auth.session.create.v1|${savepointXid}|${savepointNonce}|${savepointSessionId}|bootstrap-a|${savepointTokenHash}|${savepointExpiresAt}`;
+    const savepointSignature=crypto.createHmac('sha256',secret).update(savepointPayload,'utf8').digest('hex');
+    const createSavepointSession=()=>runtime.query('SELECT public.karixo_auth_create_session($1,$2,$3,$4,NULL,NULL,$5::bigint,$6::uuid,$7)',
+      [savepointSessionId,'bootstrap-a',savepointTokenHash,savepointExpiresAt,savepointXid,savepointNonce,savepointSignature]);
+    await runtime.query('SAVEPOINT before_signed_effect');
+    await createSavepointSession();
+    assert.equal((await runtime.query('SELECT session_id FROM public.karixo_authenticate_session($1)',[savepointTokenHash])).rowCount,1,
+      'first signed RPC call creates a session visible in its transaction');
+    await runtime.query('SAVEPOINT before_signed_replay');
+    await assert.rejects(createSavepointSession(),error=>error.code==='42501',
+      'ordinary replay is rejected while the first nonce consumption remains');
+    await runtime.query('ROLLBACK TO SAVEPOINT before_signed_replay');
+    await runtime.query('ROLLBACK TO SAVEPOINT before_signed_effect');
+    assert.equal((await runtime.query('SELECT session_id FROM public.karixo_authenticate_session($1)',[savepointTokenHash])).rowCount,0,
+      'rolling back before the first RPC removes its database effect');
+    const { rows: [{ xid: savepointXidAfterRollback }] } = await runtime.query('SELECT txid_current()::text AS xid');
+    assert.equal(savepointXidAfterRollback,savepointXid,'savepoint rollback keeps the top-level transaction XID');
+    await createSavepointSession();
+    assert.equal((await runtime.query('SELECT session_id FROM public.karixo_authenticate_session($1)',[savepointTokenHash])).rowCount,1,
+      'the same proof may be consumed again after rollback removed its earlier effect');
+    await runtime.query('COMMIT');
+    assert.equal((await admin.query('SELECT id FROM public.sessions WHERE id=$1',[savepointSessionId])).rowCount,1,
+      'only the retry after savepoint rollback persists at commit');
+
     const { rows: [bootstrapped] } = await runtime.query(`SELECT session_id,account->>'id' AS user_id,
       account ? 'passwordHash' AS includes_password_verifier,
       account ? 'passwordUpdatedAt' AS includes_password_metadata,
@@ -577,8 +739,11 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       assert.equal(own.rows[0].stored,true,'the signed completion operation stores only for the transaction-bound owner');
       const otherPayload=`karixo.profile.completion.store.v1|${xid}|${nonce}|${specB}|52`;
       const otherSig=signRlsDatabaseAction(otherPayload);
-      const other=await tx.execute(sql`SELECT public.karixo_profile_store_completion(${specB},52,${xid}::bigint,${nonce}::uuid,${otherSig}) AS stored`);
-      assert.equal(other.rows[0].stored,false,'a valid application signature cannot update another specialist completion score');
+      await tx.execute(sql`SAVEPOINT signed_cross_payload`);
+      await assert.rejects(tx.execute(sql`SELECT public.karixo_profile_store_completion(${specB},52,${xid}::bigint,${nonce}::uuid,${otherSig}) AS stored`),
+        error=>{ let current=error; while(current){ if(String(current.message).includes('invalid specialist completion signature')) return true; current=current.cause; } return false; },
+        'a nonce cannot authorize a second payload or cross-specialist completion operation in the same xid');
+      await tx.execute(sql`ROLLBACK TO SAVEPOINT signed_cross_payload`);
       const crossUpdate=await tx.execute(sql`UPDATE public.specialist_private_profiles SET address='stolen' WHERE specialist_id=${specB}`);
       assert.equal(crossUpdate.rowCount,0,'cross-specialist private updates affect no rows');
     });
@@ -594,8 +759,11 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const {rows:[staleFnAcl]}=await admin.query(`SELECT has_function_privilege('karixo_runtime','public.karixo_auth_totp_snapshot(text)','EXECUTE') AS runtime_totp_snapshot,
       has_function_privilege('karixo_backend_api','public.karixo_auth_totp_snapshot(text)','EXECUTE') AS backend_totp_snapshot,
       has_function_privilege('karixo_runtime','public.karixo_auth_claim_recovery_code(text,text)','EXECUTE') AS runtime_old_recovery,
-      has_function_privilege('karixo_backend_api','public.karixo_auth_claim_recovery_code(text,text)','EXECUTE') AS backend_old_recovery`);
-    assert.deepEqual(staleFnAcl,{runtime_totp_snapshot:false,backend_totp_snapshot:false,runtime_old_recovery:false,backend_old_recovery:false});
+      has_function_privilege('karixo_backend_api','public.karixo_auth_claim_recovery_code(text,text)','EXECUTE') AS backend_old_recovery,
+      has_function_privilege('karixo_runtime','public.karixo_rls_consume_signed_proof(bigint,uuid,text)','EXECUTE') AS runtime_nonce_helper,
+      has_function_privilege('authenticated','public.karixo_rls_consume_signed_proof(bigint,uuid,text)','EXECUTE') AS authenticated_nonce_helper`);
+    assert.deepEqual(staleFnAcl,{runtime_totp_snapshot:false,backend_totp_snapshot:false,runtime_old_recovery:false,backend_old_recovery:false,
+      runtime_nonce_helper:false,authenticated_nonce_helper:false});
     await assert.rejects(runtime.query('SELECT password_hash FROM public.user_auth_credentials'),/permission denied/i);
     await assert.rejects(runtime.query('SELECT code_hash FROM public.otp_challenges'),/permission denied/i);
     await assert.rejects(runtime.query('SELECT code_hash FROM public.recovery_codes'),/permission denied/i);
@@ -2133,6 +2301,25 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     await assert.rejects(runtime.query('SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)',
       ['user-a', issued, badNonce, badSigXid, '0'.repeat(64)]), /invalid transaction-bound/i);
     await runtime.query('ROLLBACK');
+    await runtime.query('BEGIN');
+    await assert.rejects(runtime.query('SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)',
+      [null, null, null, null, null]), error => error.code === '42501', 'NULL identity fields fail closed');
+    await runtime.query('ROLLBACK');
+
+    // A cryptographically valid proof is single-transaction by xid, not merely
+    // a valid GUC string: replaying it through the setter in a later txn fails.
+    await runtime.query('BEGIN');
+    const { rows: [{ xid: replayXid }] } = await runtime.query('SELECT txid_current()::text AS xid');
+    const replayAt = Math.floor(Date.now() / 1000), replayNonce = crypto.randomUUID();
+    const replaySignature = signature('user-a', replayAt, replayNonce, replayXid);
+    await runtime.query('SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)',
+      ['user-a', replayAt, replayNonce, replayXid, replaySignature]);
+    await runtime.query('COMMIT');
+    await runtime.query('BEGIN');
+    await assert.rejects(runtime.query('SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)',
+      ['user-a', replayAt, replayNonce, replayXid, replaySignature]), error => error.code === '42501',
+      'proof replay in a different transaction is rejected despite a valid HMAC');
+    await runtime.query('ROLLBACK');
 
     // Worker retention receives no notification-table access; concurrent
     // retries use the single bounded SECURITY DEFINER operation only.
@@ -2590,6 +2777,9 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     await admin.query("DELETE FROM public.users WHERE id='session-app-smoke'");
   } finally {
     await runtime.query('DROP TABLE IF EXISTS public.rls_identity_fixture').catch(() => {});
+    await admin.query("DELETE FROM public.identity_invoices WHERE id='00000000-0000-4000-8000-000000000901'").catch(() => {});
+    await admin.query("DELETE FROM public.users WHERE id='identity-lock-user'").catch(() => {});
+    if (createdIdentityProfilesFixture) await admin.query('DROP TABLE IF EXISTS public.identity_profiles').catch(() => {});
     await admin.query('DELETE FROM karixo_private.rls_signing_key WHERE singleton=true').catch(() => {});
     await Promise.all([admin.end(), tableOwner.end(), runtime.end(), otherRuntime.end(), pool.end()]);
   }

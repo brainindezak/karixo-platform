@@ -10,15 +10,15 @@
 //      A missing value becomes one JSON line with a stable reason code, so the
 //      operator sees `startup_blocked` in the platform log instead of a 500
 //      loop twenty minutes later.
-//   2. Optionally proves database reachability and the applied schema
-//      (KARIXO_STARTUP_DB_CHECK, default on): bounded retries while the
+//   2. Proves database reachability and the applied schema (default on;
+//      mandatory in production, and also required whenever RLS context is on):
+//      bounded retries while the
 //      database is still starting, an immediate stop when the schema was
-//      never migrated (retrying cannot fix that). The payment RLS migration
-//      is required on every boot; the transaction-bound RLS identity
-//      (DATABASE_RLS_CONTEXT_ENABLED=true, an operator opt-in rollout) is
-//      additionally proven only when that rollout is switched on. The runtime
-//      role itself must never hold SUPERUSER/BYPASSRLS/REPLICATION or
-//      CREATEROLE/CREATEDB — checked on every boot, a hard stop in production.
+//      never migrated (retrying cannot fix that). Payment and user-privacy RLS
+//      migrations are required in production. The Web must use the exact
+//      non-owner karixo_runtime role and prove transaction-bound identity/key
+//      on every production boot; RLS is not an optional runtime toggle for
+//      this application version.
 //   3. Requires the image build identity (KARIXO_RELEASE_SHA, 40-hex, injected
 //      by the container from /app/image-release-sha) in production, because the
 //      managed-runtime readiness gate cannot pass without it.
@@ -114,12 +114,12 @@ function validateConfig() {
   }
   const origin = validateSiteUrl();
   if (!env("DATABASE_URL")) fail("database_url_missing");
+  const production = env("NODE_ENV") === "production";
+  if (production && env("DATABASE_RLS_CONTEXT_ENABLED") !== "true") fail("rls_context_required");
   if (env("DATABASE_RLS_CONTEXT_ENABLED") === "true") {
     if (!/^[a-fA-F0-9]{64}$/.test(env("DATABASE_RLS_CONTEXT_SECRET"))) fail("rls_context_secret_invalid");
     if (!flag("KARIXO_STARTUP_DB_CHECK", true)) fail("rls_requires_startup_database_check");
   }
-
-  const production = env("NODE_ENV") === "production";
 
   // TLS policy. `verify-full` remains the default and the only mode a managed
   // PostgreSQL with a private CA can use. `disable` is an explicit operator
@@ -138,7 +138,8 @@ function validateConfig() {
   // Fail here rather than inside the first request: the connection string must
   // describe one host, one role and one database.
   try {
-    runtimePgConfig(env("DATABASE_URL"));
+    const runtimeConfig = runtimePgConfig(env("DATABASE_URL"));
+    if (production && runtimeConfig.user !== "karixo_runtime") fail("runtime_database_role_required");
   } catch (error) {
     fail("database_url_rejected", safeCode(error));
   }
@@ -179,6 +180,34 @@ async function verifyPaymentRls(client) {
   }
 }
 
+/** User-privacy RLS and the reviewed public directory are required in production. */
+async function verifyPrivacyRls(client) {
+  const { rows: [contract] } = await client.query(`SELECT
+    to_regprocedure('public.karixo_rls_set_user_identity(text,bigint,uuid,bigint,text)') IS NOT NULL
+    AND to_regprocedure('public.karixo_rls_verify_signature(text,text)') IS NOT NULL
+    AND to_regprocedure('public.karixo_auth_account_state(text,bigint,uuid,text)') IS NOT NULL
+    AND to_regprocedure('public.karixo_auth_webauthn_issue(text,text,text,text,bigint,bigint,uuid,text)') IS NOT NULL
+    AND to_regprocedure('public.karixo_auth_revoke_all_user_sessions(text,bigint,uuid,text)') IS NOT NULL
+    AND to_regprocedure('public.karixo_rls_append_activity_log(text,text,text,text,jsonb,bigint,uuid,text)') IS NOT NULL
+    AND to_regprocedure('public.karixo_identity_job_lock_subject(uuid,text,text,integer,integer)') IS NOT NULL
+    AND to_regclass('karixo_ops.managed_target') IS NOT NULL
+    AND (SELECT count(*) = 9 FROM unnest(ARRAY[
+      'users','user_roles','user_webauthn_credentials','user_blocks','user_activity_logs',
+      'auth_step_ups','webauthn_challenges','account_deletions','system_users'
+    ]::text[]) AS expected(name)
+    WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_class c
+      WHERE c.oid=to_regclass(format('public.%I',expected.name)) AND c.relrowsecurity))
+    AND EXISTS (SELECT 1 FROM pg_catalog.pg_policy p
+      WHERE p.polrelid='public.users'::regclass AND p.polname='karixo_users_self_or_staff_select'
+        AND (SELECT oid FROM pg_catalog.pg_roles WHERE rolname='karixo_runtime') = ANY(p.polroles))
+    AND (SELECT relkind='v' AND relowner=(SELECT relowner FROM pg_catalog.pg_class WHERE oid='public.users'::regclass)
+      FROM pg_catalog.pg_class WHERE oid='public.karixo_marketplace_specialist_accounts'::regclass)
+    AND has_table_privilege(current_user,'public.karixo_marketplace_specialist_accounts','SELECT') AS enabled`);
+  if (contract?.enabled !== true) {
+    throw Object.assign(new Error("user privacy RLS contract is missing"), { code: "KARIXO_PRIVACY_RLS_MIGRATION_MISSING" });
+  }
+}
+
 /**
  * The runtime connection must never hold privileges that silently moot RLS or
  * let the app escalate: SUPERUSER, BYPASSRLS, REPLICATION, CREATEROLE or
@@ -186,18 +215,37 @@ async function verifyPaymentRls(client) {
  * second, boot-time barrier — it catches a hand-edited role, a wrong
  * DATABASE_URL pointing at a DBA, or a managed-service default role.
  *
- * In production a privileged role is a hard stop. Elsewhere it is a loud
- * warning so local development against a stock superuser keeps working.
- * KARIXO_STARTUP_ROLE_CHECK=0 skips the probe (never allowed in production).
+ * In production the connection must be exactly the non-owner karixo_runtime
+ * principal: no bypass attributes, database/schema/relation ownership, CREATE
+ * privileges, INHERIT, or role memberships. Elsewhere unmet checks are logged
+ * so local development against a stock superuser can still run. The probe may
+ * be disabled outside production only (KARIXO_STARTUP_ROLE_CHECK=0).
  */
 async function verifyRuntimeRole(client, production) {
-  const { rows: [role] } = await client.query(
-    `SELECT rolsuper, rolbypassrls, rolreplication, rolcreaterole, rolcreatedb
-       FROM pg_roles WHERE rolname = current_user`);
-  const privileged = Boolean(role) && (role.rolsuper === true || role.rolbypassrls === true ||
-    role.rolreplication === true || role.rolcreaterole === true || role.rolcreatedb === true);
-  if (!privileged) return { ok: true, role: null };
-  return { ok: false, role };
+  const { rows: [role] } = await client.query(`SELECT current_user AS name,
+      r.rolsuper,r.rolbypassrls,r.rolreplication,r.rolcreaterole,r.rolcreatedb,
+      r.rolcanlogin,r.rolinherit,
+      d.datdba=r.oid AS owns_database,
+      EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname='public' AND n.nspowner=r.oid) AS owns_public_schema,
+      EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname='karixo_ops' AND n.nspowner=r.oid) AS owns_ops_schema,
+      EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname IN ('public','karixo_ops') AND c.relowner=r.oid) AS owns_application_relation,
+      has_database_privilege(current_user,current_database(),'CREATE') AS database_create,
+      has_schema_privilege(current_user,'public','CREATE') AS public_create,
+      CASE WHEN to_regnamespace('karixo_ops') IS NULL THEN false
+        ELSE has_schema_privilege(current_user,'karixo_ops','CREATE') END AS ops_create,
+      EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid) AS has_role_membership
+    FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_database d ON d.datname=current_database()
+    WHERE r.rolname=current_user`);
+  if (!role) return { ok: false, reason: "runtime_role_identity_invalid" };
+  const privileged = role.rolsuper || role.rolbypassrls || role.rolreplication || role.rolcreaterole || role.rolcreatedb;
+  const ownerBypass = role.owns_database || role.owns_public_schema || role.owns_ops_schema ||
+    role.owns_application_relation || role.database_create || role.public_create || role.ops_create;
+  const roleIdentityInvalid = production && (role.name !== "karixo_runtime" || !role.rolcanlogin || role.rolinherit || role.has_role_membership);
+  if (roleIdentityInvalid) return { ok: false, reason: "runtime_role_identity_invalid" };
+  if (privileged) return { ok: false, reason: "runtime_role_privileged" };
+  if (ownerBypass) return { ok: false, reason: "runtime_role_owner_bypass" };
+  return { ok: true, role: null };
 }
 
 /** Transactional RLS identity: only when DATABASE_RLS_CONTEXT_ENABLED=true. */
@@ -256,18 +304,22 @@ async function probeDatabase() {
       } else {
         const role = await verifyRuntimeRole(client, production);
         if (!role.ok && production) {
-          throw Object.assign(new Error("runtime role holds privileges that bypass RLS"), { code: "KARIXO_RUNTIME_ROLE_PRIVILEGED" });
+          const codes = {
+            runtime_role_identity_invalid: "KARIXO_RUNTIME_ROLE_IDENTITY",
+            runtime_role_owner_bypass: "KARIXO_RUNTIME_ROLE_OWNER_BYPASS",
+            runtime_role_privileged: "KARIXO_RUNTIME_ROLE_PRIVILEGED",
+          };
+          throw Object.assign(new Error("runtime role is not a non-owner least-privilege principal"),
+            { code: codes[role.reason] ?? "KARIXO_RUNTIME_ROLE_PRIVILEGED" });
         }
         if (!role.ok) {
-          log("runtime_role_privileged_nonprod", { hint: "runtime role must be NOSUPERUSER NOBYPASSRLS in any deployed environment" });
+          log("runtime_role_contract_unmet_nonprod", { reason: role.reason });
         }
       }
       await verifyPaymentRls(client);
-      if (env("DATABASE_RLS_CONTEXT_ENABLED") === "true") {
-        await verifyRlsIdentity(client);
-      } else {
-        log("rls_context_not_enabled");
-      }
+      if (production) await verifyPrivacyRls(client);
+      if (env("DATABASE_RLS_CONTEXT_ENABLED") === "true") await verifyRlsIdentity(client);
+      else log("rls_context_not_enabled");
       await client.end().catch(() => {});
       return { ok: true, attempts };
     } catch (error) {
@@ -278,6 +330,9 @@ async function probeDatabase() {
       const rawCode = typeof error?.code === "string" ? error.code : "";
       const failClosedReasons = {
         KARIXO_PAYMENT_RLS_MIGRATION_MISSING: "payment_rls_migration_missing",
+        KARIXO_PRIVACY_RLS_MIGRATION_MISSING: "privacy_rls_migration_missing",
+        KARIXO_RUNTIME_ROLE_IDENTITY: "runtime_role_identity_invalid",
+        KARIXO_RUNTIME_ROLE_OWNER_BYPASS: "runtime_role_owner_bypass",
         KARIXO_RLS_KEY_MISSING: "rls_context_key_not_provisioned",
         KARIXO_RLS_PRIVILEGES: "rls_context_runtime_privileges_invalid",
         KARIXO_RLS_KEY_MISMATCH: "rls_context_key_mismatch",

@@ -50,6 +50,9 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 | `DATABASE_URL` | DSN نقش `karixo_runtime` (`postgresql://...`) | اتصال وب؛ DML لازم، بدون مالکیت schema/DDL یا CREATEROLE. |
 | `MIGRATION_DATABASE_URL` | DSN جداگانهٔ نقش `karixo_migrator` | فقط برای release/migration؛ محرمانه و هرگز به web runtime ندهید. |
 | `DATABASE_SSL` | `verify-full` — یا `disable` صریح فقط برای دیتابیس خصوصی بدون TLS (§۲.۳.۱) | در Production فقط `verify-full` یا `disable` پذیرفته می‌شود؛ هر مقدار دیگری رد می‌شود (`database_tls_must_be_verify_full`). با `disable` باید `sslmode=disable` (یا بدون `sslmode`) در هر دو DSN باشد؛ تناقض، رد می‌شود. |
+| `DATABASE_RLS_CONTEXT_ENABLED` | `true` | در production الزامی؛ startup/readiness بدون identity تراکنشی fail-closed می‌شود. |
+| `DATABASE_RLS_CONTEXT_SECRET` | secret تصادفی ۳۲ بایت، ۶۴ رقم hex | secret-manager برنامه؛ باید با کلید singleton provisionشده در DB برابر باشد. مقدار را log/CLI نکنید. |
+| `KARIXO_STARTUP_DB_CHECK` | `true` | بررسی واقعی DB در هر production startup اجباری است؛ `false` باعث رد فوری می‌شود. |
 | `NEXT_PUBLIC_SITE_URL` | `https://karixo.ir` (نمونه) | مبنای canonical، callback پرداخت و WebAuthn. |
 | `AUTH_PASSWORD_PEPPER` | حداقل ۱۶ کاراکتر تصادفی | verifierهای کارکنان؛ نبودِ آن `staff_pepper_unconfigured` است. |
 | `NODE_ENV` | `production` | خود سیستم آن را production تصور می‌کند؛ اگر پلتفرم مقدار دیگری تزریق کرد، این را ست کنید. |
@@ -77,14 +80,14 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 | مشاهده‌پذیری | `SENTRY_DSN`، `SENTRY_ENVIRONMENT` (token آپلود فقط Build) |
 | Rate limit | `RATE_LIMIT_BACKEND`، `UPSTASH_REDIS_REST_URL`، `UPSTASH_REDIS_REST_TOKEN` (پیش‌فرض: پایدار روی DB) |
 
-فهرست کامل و دسته‌بندی‌شدهٔ همهٔ متغیرها در [`.env.example`](../.env.example) است. `MIGRATION_DATABASE_URL` فقط برای deploy command است؛ entrypoint وب آن را پیش از preflight از محیط process پاک می‌کند و فقط `DATABASE_URL` runtime به Next می‌رسد. سه متغیر کنترلی اختیاری برای عیب‌یابی preflight:
+فهرست کامل و دسته‌بندی‌شدهٔ همهٔ متغیرها در [`.env.example`](../.env.example) است. `MIGRATION_DATABASE_URL` فقط برای deploy command است؛ entrypoint وب آن را پیش از preflight از محیط process پاک می‌کند و فقط `DATABASE_URL` runtime به Next می‌رسد. چهار متغیر کنترلی برای عیب‌یابی preflight؛ غیرفعال‌کردن DB/Role check در production مجاز نیست:
 
 | متغیر | پیش‌فرض | کاربرد |
 |---|---|---|
-| `KARIXO_STARTUP_DB_CHECK` | `1` | `0` فقط برای دیباگ محلی؛ در Production خاموش نکنید. |
+| `KARIXO_STARTUP_DB_CHECK` | `1` | `0` فقط برای دیباگ محلی بدون RLS؛ production با RLS آن را رد می‌کند. |
 | `KARIXO_STARTUP_DB_BUDGET_MS` | `90000` | بودجهٔ انتظار برای آمادهٔ شدن دیتابیس هنگام بالا آمدن کانتینر. |
 | `KARIXO_STARTUP_REFERENCE_CHECK` | `1` | `0` فقط برای راه‌اندازی اضطراری؛ نبودِ دادهٔ مرجع در این حالت فقط هشدار می‌دهد. |
-| `KARIXO_STARTUP_ROLE_CHECK` | `1` | `0` فقط برای دیباگ محلی؛ در Production ممنوع است. نقش runtime هرگز نباید `SUPERUSER`/`BYPASSRLS`/`REPLICATION` یا `CREATEROLE`/`CREATEDB` داشته باشد؛ در غیر Production فقط هشدار ثبت می‌شود. |
+| `KARIXO_STARTUP_ROLE_CHECK` | `1` | `0` فقط برای دیباگ محلی؛ در Production ممنوع است. production باید دقیقاً `karixo_runtime` با `LOGIN NOINHERIT`، بدون عضویت role، مالکیت DB/schema/relation یا `CREATE` و بدون `SUPERUSER`/`BYPASSRLS`/`REPLICATION`/`CREATEROLE`/`CREATEDB` باشد؛ خارج production فقط هشدار ثبت می‌شود. |
 
 ### ۲.۳ گواهی CA دیتابیس
 
@@ -117,12 +120,12 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 دستور `node scripts/release-runflare.mjs` در همان تصویر اجرا می‌شود و مراحل را به ترتیب انجام می‌دهد:
 
 ```text
-1) node scripts/migrate.mjs --remote        → اسکیمای دیتابیس (۵۷ مهاجرت تا 0066، به ترتیب journal)
+1) node scripts/migrate.mjs --remote        → تمام migrationهای ثبت‌شده تا 0109، به ترتیب journal (فقط افزایشی)
 2) node scripts/.build/reference-data.cjs   → دادهٔ مرجع (استان/شهر، دسته/خدمت، هر دو مجموعهٔ RBAC، feature flag)
 3) node scripts/sync-workflow-mirror.mjs --apply → هم‌سان‌سازی service_booking_configs با منبع TS
 ```
 
-در حالت apply: idempotent (هر استقرار دوباره اجرا می‌شود)، تک‌مرحله‌ای و قابل مشاهده در لاگ، بدون چاپ DSN/رمز، و fail-closed (اگر `DATABASE_URL`، `MIGRATION_DATABASE_URL` یا bundle نباشد، **شکست** می‌دهد، نه no-op). حالت `--check` فقط به `DATABASE_URL` خواندنی نیاز دارد و هیچ مهاجرتی اجرا نمی‌کند.
+در حالت apply: idempotent (هر استقرار دوباره اجرا می‌شود)، تک‌مرحله‌ای و قابل مشاهده در لاگ، بدون چاپ DSN/رمز، و fail-closed (اگر `DATABASE_URL`، `MIGRATION_DATABASE_URL` یا bundle نباشد، **شکست** می‌دهد، نه no-op). migrationهای اعمال‌شده و journal قبلی را ویرایش نکنید؛ 0109 فقط اصلاح forward-only است. پیش از rollout سرویس Web با نسخهٔ جدید، تمام migrationهای journal را با migrator اعمال کنید، سپس کلید ۳۲‌بایتی RLS را با `scripts/provision-rls-context-key.mjs` در secret manager و singleton خصوصی DB همسان کنید؛ `DATABASE_RLS_CONTEXT_ENABLED=true` را فقط پس از provision موفق فعال کنید. کد startup این نسخه فعال بودن RLS و DB-probe را در production اجباری می‌کند. حالت `--check` فقط به `DATABASE_URL` خواندنی نیاز دارد و هیچ مهاجرتی اجرا نمی‌کند.
 
 > **RBAC:** هم کاتالوگ مدیریتی قدیمی (۲۳ مجوز) و هم ماتریس مجوزدهی برنامه (۳۶ مجوز، ۸ نقش) از منابع کد sync می‌شوند؛ هم‌پوشانی مجوزها حذف یا بازنویسی نمی‌شود. اگر نقش ماتریس موجود غیرفعال/غیرسیستمی باشد یا پیوند غیرمنتظره‌ای با یکی از مجوزهای ماتریس پیدا شود، انتشار fail-closed می‌شود تا مالک اختلاف را بازبینی کند. مجوزها/پیوندهای سفارشی خارج از ماتریس دست‌نخورده می‌مانند.
 
@@ -271,6 +274,11 @@ for p in / /services /specialists; do curl -s -o /dev/null -w "%{http_code} $p\n
 | `image_release_sha_missing` | در production هویت build ایمیج (`KARIXO_RELEASE_SHA`) خالی است | ایمیج را از Dockerfile این commit بسازید؛ مقدار دستی env را ست نکنید — مقدار معتبر فقط از `/app/image-release-sha` می‌آید |
 | `image_release_sha_invalid` | مقدار ۴۰ کاراکتر hex نیست | `RELEASE_SHA` (یا `GITHUB_SHA`) را در build بررسی کنید؛ ایمیج را دوباره بسازید |
 | `payment_rls_migration_missing` | migrationهای RLS پرداخت (۰۰۶۸–۰۰۷۱) یا privilegeهای `karixo_runtime` اعمال نشده | `node scripts/release-runflare.mjs` (یا `migrate:managed`) را اجرا کنید؛ grant گسترده ندهید |
+| `privacy_rls_migration_missing` | migrationهای 0102–0109 یا قرارداد RLS/view لازم نصب نشده | release مجاز را تا انتهای journal اجرا کنید؛ schema/ACL را دستی گسترده نکنید |
+| `rls_context_required` | production بدون `DATABASE_RLS_CONTEXT_ENABLED=true` | secret برنامه و کلید DB را مطابق ترتیب انتشار provision کنید، سپس سرویس را restart کنید |
+| `runtime_database_role_required` | DSN production نقش دقیق `karixo_runtime` نیست | DSN را با secret نقش non-owner `karixo_runtime` اصلاح کنید |
+| `runtime_role_identity_invalid` | نقش جاری غیر از `karixo_runtime`، بدون LOGIN، دارای INHERIT یا عضویت role است | role separation و `DATABASE_URL` را با DBA بررسی کنید؛ role capability را به runtime ندهید |
+| `runtime_role_owner_bypass` | runtime مالک DB/schema/relation یا دارای CREATE است و می‌تواند RLS را دور بزند | مالکیت/ACL را با migrator/DBA اصلاح کنید؛ object ownership یا CREATE را به runtime ندهید |
 | `database_tls_must_be_verify_full` | `DATABASE_SSL` غیر از `verify-full` و غیر از `disable` صریح | مقدار را درست کنید؛ فقط برای دیتابیس خصوصی بدون TLS از `disable` + `sslmode=disable` استفاده کنید (§۲.۳.۱)، وگرنه TLS را پایین نیاورید |
 | `node_tls_verification_disabled` | `NODE_TLS_REJECT_UNAUTHORIZED=0` | حذف کنید |
 | `staff_pepper_unconfigured` | `AUTH_PASSWORD_PEPPER` کوتاه/خالی | ≥۱۶ کاراکتر تصادفی |

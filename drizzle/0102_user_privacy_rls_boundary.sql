@@ -19,11 +19,10 @@
 --     (0103) that verify a server-side HMAC proof instead of loosening RLS.
 --   * Fail-closed: with no valid transaction-bound identity every policy below
 --     evaluates to NULL/false, so an unscoped connection sees zero rows.
---   * karixo_identity_job keeps its current effective access on `users`
---     (column grants already restrict it to id/phone/role/identity_role_epoch/
---     is_active/is_verified/deleted_at/suspended_at); without a job policy the
---     new RLS would have turned its grants into a hard denial and broken the
---     identity billing worker.
+--   * karixo_identity_job retains its SELECT-only user lane (column grants
+--     restrict it to id/phone/role/identity_role_epoch/is_active/is_verified/
+--     deleted_at/suspended_at). Migration 0109 supplies its row-lock RPC; the
+--     job receives no UPDATE privilege on users.
 --   * Grants are narrowed where no code path needs them (webauthn hard DELETE,
 --     account_deletions DELETE); soft-delete/processing flows are unaffected.
 
@@ -165,15 +164,13 @@ CREATE POLICY karixo_users_self_or_staff_update ON public.users FOR UPDATE TO ka
 -- The identity billing worker keeps its current effective access: its column
 -- grants (0067-era identity-billing provisioning) already restrict it to
 -- id/phone/role/identity_role_epoch/is_active/is_verified/deleted_at/
--- suspended_at, and UPDATE(id) to the id column. The policies restore exactly
--- that row visibility for the job role; nothing wider is granted.
+-- suspended_at. The job uses a narrowly-scoped SECURITY DEFINER row-lock RPC
+-- (0109) instead of UPDATE(id), so this policy is SELECT-only.
 DO $users_identity_job$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='karixo_identity_job') THEN
     DROP POLICY IF EXISTS karixo_users_identity_job_select ON public.users;
     CREATE POLICY karixo_users_identity_job_select ON public.users FOR SELECT TO karixo_identity_job USING (true);
-    DROP POLICY IF EXISTS karixo_users_identity_job_update ON public.users;
-    CREATE POLICY karixo_users_identity_job_update ON public.users FOR UPDATE TO karixo_identity_job USING (true) WITH CHECK (true);
   END IF;
 END
 $users_identity_job$;--> statement-breakpoint

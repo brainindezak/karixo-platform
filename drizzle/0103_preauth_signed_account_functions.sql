@@ -25,11 +25,11 @@ RETURNS TABLE(id text, phone text, first_name text, last_name text, role text, i
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $function$
 DECLARE payload text;
 BEGIN
-  IF p_phone IS NULL OR p_phone !~ '^09[0-9]{9}$' OR p_xid <> txid_current() OR p_nonce IS NULL THEN
+  IF p_phone IS NULL OR p_phone !~ '^09[0-9]{9}$' OR p_xid IS NULL OR p_xid <> txid_current() OR p_nonce IS NULL THEN
     RAISE EXCEPTION 'invalid account state proof' USING ERRCODE='42501';
   END IF;
   payload:='karixo.auth.account.state.v1|'||p_xid::text||'|'||p_nonce::text||'|'||p_phone;
-  IF NOT public.karixo_rls_verify_signature(payload,p_signature) THEN
+  IF public.karixo_rls_verify_signature(payload,p_signature) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'invalid account state signature' USING ERRCODE='42501';
   END IF;
   RETURN QUERY SELECT u.id,u.phone::text,u.first_name::text,u.last_name::text,u.role::text,u.is_active,u.is_verified,
@@ -42,11 +42,11 @@ RETURNS TABLE(id text, phone text, first_name text, last_name text, role text, i
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $function$
 DECLARE payload text;
 BEGIN
-  IF p_user_id IS NULL OR p_user_id !~ '^[A-Za-z0-9_.:-]{1,64}$' OR p_xid <> txid_current() OR p_nonce IS NULL THEN
+  IF p_user_id IS NULL OR p_user_id !~ '^[A-Za-z0-9_.:-]{1,64}$' OR p_xid IS NULL OR p_xid <> txid_current() OR p_nonce IS NULL THEN
     RAISE EXCEPTION 'invalid account state proof' USING ERRCODE='42501';
   END IF;
   payload:='karixo.auth.account.state_by_id.v1|'||p_xid::text||'|'||p_nonce::text||'|'||p_user_id;
-  IF NOT public.karixo_rls_verify_signature(payload,p_signature) THEN
+  IF public.karixo_rls_verify_signature(payload,p_signature) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'invalid account state signature' USING ERRCODE='42501';
   END IF;
   RETURN QUERY SELECT u.id,u.phone::text,u.first_name::text,u.last_name::text,u.role::text,u.is_active,u.is_verified,
@@ -66,11 +66,11 @@ RETURNS TABLE(credential_id text, user_id text, public_key text, counter integer
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $function$
 DECLARE payload text;
 BEGIN
-  IF p_credential_id IS NULL OR p_credential_id !~ '^[A-Za-z0-9_-]{8,255}$' OR p_xid <> txid_current() OR p_nonce IS NULL THEN
+  IF p_credential_id IS NULL OR p_credential_id !~ '^[A-Za-z0-9_-]{8,255}$' OR p_xid IS NULL OR p_xid <> txid_current() OR p_nonce IS NULL THEN
     RAISE EXCEPTION 'invalid webauthn credential proof' USING ERRCODE='42501';
   END IF;
   payload:='karixo.auth.webauthn.login_credential.v1|'||p_xid::text||'|'||p_nonce::text||'|'||p_credential_id;
-  IF NOT public.karixo_rls_verify_signature(payload,p_signature) THEN
+  IF public.karixo_rls_verify_signature(payload,p_signature) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'invalid webauthn credential signature' USING ERRCODE='42501';
   END IF;
   RETURN QUERY SELECT c.id,c.user_id,c.public_key::text,c.counter,c.transports,c.device_type,c.backed_up,c.name,
@@ -94,12 +94,12 @@ BEGIN
      OR (p_user_id IS NOT NULL AND p_user_id !~ '^[A-Za-z0-9_.:-]{1,64}$')
      OR (p_step_up_binding IS NOT NULL AND p_step_up_binding !~ '^[0-9a-f]{64}$')
      OR p_ttl_ms IS NULL OR p_ttl_ms < 60000 OR p_ttl_ms > 3600000
-     OR p_xid <> txid_current() OR p_nonce IS NULL THEN
+     OR p_xid IS NULL OR p_xid <> txid_current() OR p_nonce IS NULL THEN
     RAISE EXCEPTION 'invalid webauthn challenge proof' USING ERRCODE='42501';
   END IF;
   payload:='karixo.auth.webauthn.issue.v1|'||p_xid::text||'|'||p_nonce::text||'|'||p_challenge_hash||'|'||p_purpose
     ||'|'||coalesce(p_user_id,'-')||'|'||coalesce(p_step_up_binding,'-')||'|'||p_ttl_ms::text;
-  IF NOT public.karixo_rls_verify_signature(payload,p_signature) THEN
+  IF public.karixo_rls_verify_signature(payload,p_signature) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'invalid webauthn challenge signature' USING ERRCODE='42501';
   END IF;
   new_id:='wc_'||gen_random_uuid()::text;
@@ -121,12 +121,12 @@ BEGIN
      OR p_purpose IS NULL OR p_purpose NOT IN ('register','login','stepup')
      OR (p_user_id IS NOT NULL AND p_user_id !~ '^[A-Za-z0-9_.:-]{1,64}$')
      OR (p_step_up_binding IS NOT NULL AND p_step_up_binding !~ '^[0-9a-f]{64}$')
-     OR p_xid <> txid_current() OR p_nonce IS NULL THEN
+     OR p_xid IS NULL OR p_xid <> txid_current() OR p_nonce IS NULL THEN
     RAISE EXCEPTION 'invalid webauthn consume proof' USING ERRCODE='42501';
   END IF;
   payload:='karixo.auth.webauthn.consume.v1|'||p_xid::text||'|'||p_nonce::text||'|'||p_challenge_hash||'|'||p_purpose
     ||'|'||coalesce(p_user_id,'-')||'|'||coalesce(p_step_up_binding,'-');
-  IF NOT public.karixo_rls_verify_signature(payload,p_signature) THEN
+  IF public.karixo_rls_verify_signature(payload,p_signature) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'invalid webauthn consume signature' USING ERRCODE='42501';
   END IF;
   RETURN QUERY
@@ -152,11 +152,11 @@ DECLARE
 BEGIN
   IF p_credential_id IS NULL OR p_credential_id !~ '^[A-Za-z0-9_-]{8,255}$'
      OR p_counter IS NULL OR p_counter < 0
-     OR p_xid <> txid_current() OR p_nonce IS NULL THEN
+     OR p_xid IS NULL OR p_xid <> txid_current() OR p_nonce IS NULL THEN
     RAISE EXCEPTION 'invalid webauthn counter proof' USING ERRCODE='42501';
   END IF;
   payload:='karixo.auth.webauthn.credential_used.v1|'||p_xid::text||'|'||p_nonce::text||'|'||p_credential_id||'|'||p_counter::text;
-  IF NOT public.karixo_rls_verify_signature(payload,p_signature) THEN
+  IF public.karixo_rls_verify_signature(payload,p_signature) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'invalid webauthn counter signature' USING ERRCODE='42501';
   END IF;
   UPDATE public.user_webauthn_credentials
@@ -179,11 +179,11 @@ DECLARE
 BEGIN
   IF p_id IS NULL OR p_id !~ '^pending_[0-9]{1,20}_[0-9]{1,8}$'
      OR p_phone IS NULL OR p_phone !~ '^09[0-9]{9}$'
-     OR p_xid <> txid_current() OR p_nonce IS NULL THEN
+     OR p_xid IS NULL OR p_xid <> txid_current() OR p_nonce IS NULL THEN
     RAISE EXCEPTION 'invalid pending account proof' USING ERRCODE='42501';
   END IF;
   payload:='karixo.auth.pending_account.v1|'||p_xid::text||'|'||p_nonce::text||'|'||p_id||'|'||p_phone;
-  IF NOT public.karixo_rls_verify_signature(payload,p_signature) THEN
+  IF public.karixo_rls_verify_signature(payload,p_signature) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'invalid pending account signature' USING ERRCODE='42501';
   END IF;
   INSERT INTO public.users(id,phone,role,is_active,is_verified)

@@ -49,7 +49,7 @@ BEGIN
   signed_payload := jsonb_build_array('karixo.activity.log.v1',p_xid::text,p_nonce::text,
     coalesce(p_user_id,'-'),p_action,p_entity_type,coalesce(p_entity_id,'-'),
     coalesce(p_metadata,'{}'::jsonb))::text;
-  IF NOT public.karixo_rls_verify_signature(signed_payload,p_signature) THEN
+  IF public.karixo_rls_verify_signature(signed_payload,p_signature) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'invalid activity log signature' USING ERRCODE='42501';
   END IF;
   INSERT INTO public.user_activity_logs(user_id,action,entity_type,entity_id,metadata)

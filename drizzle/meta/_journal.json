@@ -690,6 +690,20 @@
       "when": 1796388000000,
       "tag": "0108_managed_target_enrollment",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1796388600000,
+      "tag": "0109_signed_rpc_role_and_managed_target_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1796389200000,
+      "tag": "0110_signed_rpc_one_use_nonce",
+      "breakpoints": true
     }
   ]
 }
