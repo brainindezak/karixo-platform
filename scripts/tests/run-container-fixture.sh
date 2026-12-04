@@ -13,7 +13,12 @@ finish() {
   local code=$?
   if ((code)); then
     printf '::error title=Managed isolated runtime fixture::failure in %s (exit %s)\n' "$phase" "$code"
-    docker logs --tail 25 "$web" 2>/dev/null || true; docker logs --tail 25 "$worker" 2>/dev/null || true; fi
+    docker logs --tail 25 "$web" 2>/dev/null || true; docker logs --tail 25 "$worker" 2>/dev/null || true
+    if [[ "$phase" == web_liveness ]]; then
+      printf 'web_liveness_debug %s\n' "$(cat "$work/liveness-debug.txt" 2>/dev/null || echo 'no response captured')"
+      docker inspect --format 'web_state={{json .State}}' "$web" 2>/dev/null || true
+    fi
+  fi
   docker rm -f "$web" "$worker" "$name-refused" >/dev/null 2>&1 || true
   [[ ! -f "$work/db/postmaster.pid" ]] || clean "$bin/pg_ctl" -D "$work/db" -m fast -w stop >/dev/null
   rm -rf -- "$work"
@@ -107,7 +112,15 @@ phase=start_images
 docker run -d --name "$web" "${options[@]}" --env-file "$work/web.env" karixo-web:ci >/dev/null
 docker run -d --name "$worker" "${options[@]}" --env-file "$work/worker.env" karixo-worker:ci >/dev/null
 await() { local i; for i in {1..45}; do if "$@"; then return 0; fi; sleep 1; done; return 1; }
-get() { curl --silent --fail --max-time 2 --noproxy '*' "http://127.0.0.1:$webport$1" > "$work/response" && grep -Fq '"ok":true' "$work/response"; }
+get() {
+  local status body curl_error
+  status=$(curl --silent --show-error --max-time 2 --noproxy '*' -o "$work/response" -w '%{http_code}' \
+    "http://127.0.0.1:$webport$1" 2>"$work/curl-error.log") || status=curl-error
+  body=$(head -c 256 "$work/response" 2>/dev/null | tr '\n\r' ' ')
+  curl_error=$(head -c 256 "$work/curl-error.log" 2>/dev/null | tr '\n\r' ' ')
+  printf 'status=%s body=%q curl=%q\n' "$status" "$body" "$curl_error" > "$work/liveness-debug.txt"
+  [[ "$status" == 200 ]] && grep -Fq '"ok":true' "$work/response"
+}
 phase=web_liveness
 await get /api/live
 phase=web_readiness
