@@ -28,7 +28,7 @@ mkdir -m 700 "$work/sock"
 ports=$(clean node --input-type=module -e 'import {createServer} from "node:net"; const ss=Array.from({length:2},()=>createServer()); await Promise.all(ss.map(s=>new Promise(r=>s.listen(0,"127.0.0.1",r)))); console.log(ss.map(s=>s.address().port).join(" ")); ss.forEach(s=>s.close());')
 read -r pgport webport <<< "$ports"
 secret() { clean node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))'; }
-webpass=$(secret); workerpass=$(secret)
+webpass=$(secret); workerpass=$(secret); rls_secret=$(secret)
 marker=$(clean node -e 'console.log(require("node:crypto").randomUUID())')
 clean openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=pg.fixture.invalid \
   -addext basicConstraints=critical,CA:TRUE -addext subjectAltName=DNS:pg.fixture.invalid -keyout "$work/key.pem" -out "$work/cert.pem" >/dev/null 2>&1
@@ -55,11 +55,11 @@ try {
 JS
 clean DATABASE_URL="postgresql://fixture_owner@localhost:$pgport/postgres?host=$work/sock&sslmode=disable" PGPORT="$pgport" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -25 "$work/migrate.log"; exit 1; }
 phase=postgres_fixture_grants
-clean FIXTURE_DIR="$work" FIXTURE_PORT="$pgport" FIXTURE_WEB="$webpass" FIXTURE_WORKER="$workerpass" FIXTURE_MARKER="$marker" node --input-type=module <<'JS'
+clean FIXTURE_DIR="$work" FIXTURE_PORT="$pgport" FIXTURE_WEB="$webpass" FIXTURE_WORKER="$workerpass" FIXTURE_MARKER="$marker" FIXTURE_RLS_SECRET="$rls_secret" node --input-type=module <<'JS'
 import pg from 'pg';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
-const {FIXTURE_DIR, FIXTURE_PORT, FIXTURE_WEB, FIXTURE_WORKER, FIXTURE_MARKER}=process.env;
+const {FIXTURE_DIR, FIXTURE_PORT, FIXTURE_WEB, FIXTURE_WORKER, FIXTURE_MARKER, FIXTURE_RLS_SECRET}=process.env;
 assert.match(FIXTURE_WEB,/^[0-9a-f]{64}$/); assert.match(FIXTURE_WORKER,/^[0-9a-f]{64}$/);
 const db=new pg.Client({host:FIXTURE_DIR+'/sock',port:Number(FIXTURE_PORT),database:'postgres',user:'fixture_owner'});
 await db.connect();
@@ -73,6 +73,8 @@ try {
       public.payments, public.scheduled_runs, public.release_worker_heartbeat TO fixture_web;`);
   await db.query(`INSERT INTO karixo_ops.managed_target(target_id,database_oid)
     SELECT $1,oid FROM pg_database WHERE datname=current_database()`,[FIXTURE_MARKER]);
+  await db.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
+    ON CONFLICT(singleton) DO UPDATE SET secret=excluded.secret,updated_at=now()`,[Buffer.from(FIXTURE_RLS_SECRET,'hex')]);
   for (const s of readFileSync('drizzle/pending/0043_platform_schema_health.sql','utf8').split('--> statement-breakpoint')) if(s.trim()) await db.query(s);
   await db.query(readFileSync('deploy/runflare/worker-grants.sql','utf8'));
   await db.query(`INSERT INTO otp_challenges(phone,purpose,code_hash,created_at,expires_at)
@@ -81,6 +83,8 @@ try {
 JS
 cat > "$work/common.env" <<CONF
 DATABASE_SSL=verify-full
+DATABASE_RLS_CONTEXT_ENABLED=true
+DATABASE_RLS_CONTEXT_SECRET=$rls_secret
 NODE_EXTRA_CA_CERTS=/run/fixture-ca.pem
 KARIXO_MANAGED_TARGET_ID=$marker
 KARIXO_MANAGED_TARGET_ENDPOINT=pg.fixture.invalid:$pgport

@@ -146,6 +146,14 @@ test("managed target enrollment is mandatory for managed Web/Worker readiness an
   assert.match(guide, /برای Runflare Web و Worker الزامی/);
 });
 
+test("isolated container fixture supplies the required signed RLS context to production Web", () => {
+  const fixture = read("scripts/tests/run-container-fixture.sh");
+  assert.match(fixture, /DATABASE_RLS_CONTEXT_ENABLED=true/);
+  assert.match(fixture, /DATABASE_RLS_CONTEXT_SECRET=\$rls_secret/);
+  assert.match(fixture, /karixo_private\.rls_signing_key\(singleton,secret\)/);
+  assert.match(fixture, /FIXTURE_RLS_SECRET=\"\$rls_secret\"/);
+});
+
 test("forward-only 0109 hardens signed RPCs, runtime role checks, and managed-target ACLs", () => {
   const journal = JSON.parse(read("drizzle/meta/_journal.json"));
   assert.equal(journal.entries.at(-1).tag, "0110_signed_rpc_one_use_nonce");
