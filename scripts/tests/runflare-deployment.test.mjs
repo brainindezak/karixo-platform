@@ -111,6 +111,37 @@ test("the web image contains everything the release command needs", () => {
   assert.match(read(".gitignore"), /^\/scripts\/\.build\/$/m);
 });
 
+test("managed target enrollment is mandatory for managed Web/Worker readiness and fails closed", () => {
+  const journal = JSON.parse(read("drizzle/meta/_journal.json"));
+  assert.equal(journal.entries.at(-1).tag, "0108_managed_target_enrollment");
+  const migration = read("drizzle/0108_managed_target_enrollment.sql");
+  assert.match(migration, /CREATE SCHEMA IF NOT EXISTS karixo_ops AUTHORIZATION CURRENT_USER/);
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS karixo_ops\.managed_target/);
+  assert.match(migration, /MANAGED_TARGET_SCHEMA_OWNER_MISMATCH/);
+  assert.match(migration, /MANAGED_TARGET_TABLE_CONTRACT_MISMATCH/);
+  assert.match(migration, /GRANT SELECT \(singleton, target_id, database_oid\).*TO karixo_runtime/s);
+  assert.doesNotMatch(migration, /INSERT INTO|GRANT .*INSERT|GRANT ALL/i);
+  const enrollment = read("scripts/enroll-managed-target.mjs");
+  assert.match(enrollment, /KARIXO_MANAGED_TARGET_ENROLL_CONFIRM/);
+  assert.match(enrollment, /MIGRATOR_IDENTITY_NOT_APPROVED/);
+  assert.match(enrollment, /TARGET_MARKER_ALREADY_ENROLLED/);
+  assert.match(enrollment, /pg_is_in_recovery/);
+  assert.ok(read("package.json").includes('"managed-target:enroll": "node scripts/enroll-managed-target.mjs"'));
+  const health = read("src/app/api/health/route.ts");
+  const worker = read("scripts/run-worker.mjs");
+  assert.match(health, /runtimePgConfig\(env\.DATABASE_URL \?\? "", env\)/);
+  assert.match(worker, /runtimePgConfig\(process\.env\.DATABASE_URL \?\? '', process\.env\)/);
+  assert.match(health, /if \(managedRuntime\)/);
+  assert.match(health, /managedTargetProof\(env, config\)/);
+  assert.match(worker, /managedTargetProof\(process\.env, config\)/);
+  assert.match(worker, /if \(!\(await pool\.query\(proof\.text, proof\.values\)\)/);
+  assert.match(worker, /rolcreatedb OR rolreplication/);
+  assert.match(read("deploy/runflare/worker-grants.sql"), /rolcreatedb OR rolreplication/);
+  const guide = read("docs/RUNFLARE-DEPLOY-FA.md");
+  assert.match(guide, /Health با حذف این کنترل سبز نمی‌شود/);
+  assert.match(guide, /برای Runflare Web و Worker الزامی/);
+});
+
 test("release reference sync mirrors the enforcement matrix without destructive RBAC writes", () => {
   const source = read("src/db/sync-reference-data.ts");
   assert.ok(source.includes('import { rolePermissions as ENFORCEMENT_MATRIX } from "@/core/auth/rbac";'));

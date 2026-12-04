@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 884,
+    "typescriptFiles": 885,
     "drizzleAll": {
       "from": 62,
       "innerJoin": 13,
@@ -4059,28 +4059,21 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-billing-pg.ts",
-      "line": 23,
+      "line": 24,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-billing-pg.ts",
-      "line": 26,
+      "line": 27,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-billing-pg.ts",
-      "line": 105,
-      "sqlVerb": "UPDATE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/identity-billing-pg.ts",
-      "line": 250,
+      "line": 106,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
@@ -4094,7 +4087,14 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-billing-pg.ts",
-      "line": 310,
+      "line": 252,
+      "sqlVerb": "UPDATE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/identity-billing-pg.ts",
+      "line": 311,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
@@ -4206,7 +4206,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/maintenance-disposable.test.ts",
-      "line": 84,
+      "line": 96,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },

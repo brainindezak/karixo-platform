@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL lock_timeout = '3s';
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='karixo_worker' AND NOT (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)) THEN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='karixo_worker' AND NOT (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)) THEN
     RAISE EXCEPTION 'safe worker group required';
   END IF;
   IF EXISTS (SELECT FROM pg_roles WHERE rolname IN ('anon','authenticated','karixo_backend_api') AND pg_has_role(oid,'karixo_worker','MEMBER')) THEN

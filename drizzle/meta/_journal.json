@@ -683,6 +683,13 @@
       "when": 1796387400000,
       "tag": "0107_users_public_listing_visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1796388000000,
+      "tag": "0108_managed_target_enrollment",
+      "breakpoints": true
     }
   ]
 }

@@ -52,7 +52,7 @@ RUN test "$(grep -Ec '^[a-f0-9]{40}$' /app/image-release-sha)" = 1
 ENV NODE_ENV=production CONTEXT=production KARIXO_MANAGED_RUNTIME=true NEXT_TELEMETRY_DISABLED=1
 COPY --from=production-deps /app/node_modules ./node_modules
 COPY --from=deps /app/package.json ./package.json
-COPY scripts/managed-postgres.mjs scripts/managed-target.mjs scripts/release-jobs.mjs scripts/run-worker.mjs ./scripts/
+COPY scripts/managed-postgres.mjs scripts/managed-target.mjs scripts/release-jobs.mjs scripts/run-worker.mjs scripts/enroll-managed-target.mjs ./scripts/
 # ── Release surface (Runflare deploy command runs INSIDE this image) ─────────
 # `scripts/release-runflare.mjs` (migrate --remote → reference data → workflow
 # mirror) is executed as the platform's deploy command, after the image is

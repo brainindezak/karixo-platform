@@ -56,6 +56,15 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 | `NEXT_PUBLIC_USE_MOCK_API` | `false` | mock در Production ممنوع است. |
 | `PORT` | `3000` | پلتفرم آن را تزریق می‌کند؛ فقط اگر نکرد، ست کنید. |
 
+### ۲.۱.۱ attestation مستقل Managed Target (الزامی برای Runflare)
+
+`KARIXO_MANAGED_RUNTIME=true` در Web و راه‌اندازی Worker الزام می‌کند که هر سرویس target marker مستقل را با شناسه، endpoint و هویت DB جاری اثبات کند؛ نبود یا عدم تطابق fail-closed است و Health با حذف این کنترل سبز نمی‌شود. این gate علاوه بر بررسی‌های موجود اتصال DB، schema/SELECT، release SHA و TLS/role عمل می‌کند. ابزارهای target-bound (مانند `migrate --managed-*`، backup و maintenance) نیز همین هویت را بررسی می‌کنند.
+
+| متغیر | کاربرد |
+|---|---|
+| `KARIXO_MANAGED_TARGET_ID` | UUID v4 مستقل همین DB؛ برای Runflare Web و Worker الزامی |
+| `KARIXO_MANAGED_TARGET_ENDPOINT` | `host:port` دقیق و مستقل از DSN؛ برای Runflare Web و Worker الزامی |
+
 ### ۲.۲ اختیاری ولی لازم برای قابلیت‌ها (هیچ‌کدام قربانی سادگی استقرار نمی‌شود)
 
 | گروه | متغیرها |
@@ -146,6 +155,22 @@ node scripts/release-runflare.mjs
 {"component":"workflow_mirror","event":"applied",...,"consistent":true}
 {"component":"release","event":"done","mode":"apply"}
 ```
+
+### Enrollment اختیاری برای ابزارهای target-bound
+
+Migration `0108_managed_target_enrollment` فقط schema/table را با مالکیت `karixo_migrator` می‌سازد و به runtime فقط `SELECT` می‌دهد؛ marker عمداً خودکار ساخته نمی‌شود. چون Runflare Web/Worker readiness و startup آن را الزام می‌کنند، پس از migration باید با job عملیاتی زیر marker را ثبت کنید. UUID v4 را مستقل برای همین DB بسازید، endpoint را از provider به‌صورت `host:port` دقیق pin کنید و برای clone/restore دیتابیس UUID تازه انتخاب کنید؛ تا زمان enrollment، Health/Worker باید fail-closed بمانند:
+
+```bash
+# در one-off release job / secret manager؛ DSN فقط به job migrator داده شود.
+export NODE_ENV=production CONTEXT=production KARIXO_MANAGED_RUNTIME=true
+export KARIXO_MANAGED_TARGET_ID="<uuid-v4-for-this-database>"
+export KARIXO_MANAGED_TARGET_ENDPOINT="<db-host>:<port>"
+export KARIXO_MANAGED_TARGET_ENROLL_CONFIRM="ENROLL:<همان-uuid-v4>"
+# از قبل به secret manager افزوده شده: MIGRATION_DATABASE_URL, DATABASE_SSL
+npm run managed-target:enroll
+```
+
+Enrollment فقط با نقش دقیق `karixo_migrator` که مالک schema/table است، DB primary، DB OID جاری، endpoint مطابق DSN و تأیید متنی دقیق می‌پذیرد؛ نقش superuser/`CREATEROLE`/`CREATEDB`/`BYPASSRLS`/replication رد می‌شود. اجرای مجدد روی همان target idempotent است؛ marker موجود برای target/DB دیگر بازنویسی نمی‌شود. پس از موفقیت، envهای موقت/confirmation را از job حذف کنید و همان ID و endpoint مستقل را به Web و Worker بدهید. Health/Worker marker، DB OID، role و endpoint را بررسی می‌کنند و در نبود/عدم تطابق fail-closed می‌مانند.
 
 ### بررسی بدون نوشتن (rehearsal)
 
