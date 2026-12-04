@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaffAccess } from "../../../_lib/authorization";
+import { withStaffAccess } from "../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../_lib/step-up";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -35,9 +35,9 @@ import { loadStaffCredentialMetadata } from "@/services/auth/staff-credential-me
 //   • suspend / disable / password-reset revoke every live session immediately.
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireStaffAccess(req, "staff.manage");
-  if (!auth.ok) return auth.res;
-
+  // system_users and the joined users row are RLS-protected (0102): the
+  // detail lookup only resolves under the caller's verified staff identity.
+  return withStaffAccess(req, "staff.manage", async () => {
   const { id } = await params;
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "کاربر سیستمی یافت نشد" }, { status: 404 });
@@ -80,11 +80,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   // reach the response even if a future column is added to the table.
   const credentialMeta = row.userId ? await loadStaffCredentialMetadata([row.userId]) : new Map();
   return NextResponse.json({ success: true, data: { ...row, ...(row.userId ? credentialMeta.get(row.userId) : {}) } });
+  });
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireStaffAccess(req, "staff.manage");
-  if (!auth.ok) return auth.res;
+  return withStaffAccess(req, "staff.manage", async (auth) => {
   const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
   if (!stepUp.ok) return stepUp.res;
 
@@ -374,12 +374,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     });
     return NextResponse.json({ error: "STAFF_ERROR", message: "خطا در به‌روزرسانی کارمند" }, { status: 500 });
   }
+  });
 }
 
 /** Soft delete — preserves audit history while removing the staff member. */
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireStaffAccess(req, "staff.manage");
-  if (!auth.ok) return auth.res;
+  return withStaffAccess(req, "staff.manage", async (auth) => {
   const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
   if (!stepUp.ok) return stepUp.res;
 
@@ -427,4 +427,5 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   });
 
   return NextResponse.json({ success: true, message: "کارمند حذف شد" });
+  });
 }

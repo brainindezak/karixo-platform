@@ -111,6 +111,37 @@ test("the web image contains everything the release command needs", () => {
   assert.match(read(".gitignore"), /^\/scripts\/\.build\/$/m);
 });
 
+test("managed target enrollment is mandatory for managed Web/Worker readiness and fails closed", () => {
+  const journal = JSON.parse(read("drizzle/meta/_journal.json"));
+  assert.equal(journal.entries.at(-1).tag, "0108_managed_target_enrollment");
+  const migration = read("drizzle/0108_managed_target_enrollment.sql");
+  assert.match(migration, /CREATE SCHEMA IF NOT EXISTS karixo_ops AUTHORIZATION CURRENT_USER/);
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS karixo_ops\.managed_target/);
+  assert.match(migration, /MANAGED_TARGET_SCHEMA_OWNER_MISMATCH/);
+  assert.match(migration, /MANAGED_TARGET_TABLE_CONTRACT_MISMATCH/);
+  assert.match(migration, /GRANT SELECT \(singleton, target_id, database_oid\).*TO karixo_runtime/s);
+  assert.doesNotMatch(migration, /INSERT INTO|GRANT .*INSERT|GRANT ALL/i);
+  const enrollment = read("scripts/enroll-managed-target.mjs");
+  assert.match(enrollment, /KARIXO_MANAGED_TARGET_ENROLL_CONFIRM/);
+  assert.match(enrollment, /MIGRATOR_IDENTITY_NOT_APPROVED/);
+  assert.match(enrollment, /TARGET_MARKER_ALREADY_ENROLLED/);
+  assert.match(enrollment, /pg_is_in_recovery/);
+  assert.ok(read("package.json").includes('"managed-target:enroll": "node scripts/enroll-managed-target.mjs"'));
+  const health = read("src/app/api/health/route.ts");
+  const worker = read("scripts/run-worker.mjs");
+  assert.match(health, /runtimePgConfig\(env\.DATABASE_URL \?\? "", env\)/);
+  assert.match(worker, /runtimePgConfig\(process\.env\.DATABASE_URL \?\? '', process\.env\)/);
+  assert.match(health, /if \(managedRuntime\)/);
+  assert.match(health, /managedTargetProof\(env, config\)/);
+  assert.match(worker, /managedTargetProof\(process\.env, config\)/);
+  assert.match(worker, /if \(!\(await pool\.query\(proof\.text, proof\.values\)\)/);
+  assert.match(worker, /rolcreatedb OR rolreplication/);
+  assert.match(read("deploy/runflare/worker-grants.sql"), /rolcreatedb OR rolreplication/);
+  const guide = read("docs/RUNFLARE-DEPLOY-FA.md");
+  assert.match(guide, /Health با حذف این کنترل سبز نمی‌شود/);
+  assert.match(guide, /برای Runflare Web و Worker الزامی/);
+});
+
 test("release reference sync mirrors the enforcement matrix without destructive RBAC writes", () => {
   const source = read("src/db/sync-reference-data.ts");
   assert.ok(source.includes('import { rolePermissions as ENFORCEMENT_MATRIX } from "@/core/auth/rbac";'));
@@ -222,6 +253,86 @@ test("every preflight reason code is documented in the operator guide", () => {
   }
 });
 
+test("the startup preflight accepts the explicit private-network TLS opt-in and nothing else", () => {
+  const base = {
+    NODE_ENV: "production",
+    KARIXO_RELEASE_SHA: "a".repeat(40),
+    NEXT_PUBLIC_SITE_URL: "https://karixo.example",
+    AUTH_PASSWORD_PEPPER: "fixture-pepper-16ch",
+    NEXT_PUBLIC_USE_MOCK_API: "false",
+    KARIXO_STARTUP_DB_CHECK: "false",
+    DATABASE_URL: "postgresql://karixo_runtime:fixture@db.invalid:5432/karixo",
+  };
+  // Explicit opt-in with an agreeing URL: the preflight passes and says so.
+  const ok = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: "disable", DATABASE_URL: `${base.DATABASE_URL}?sslmode=disable` });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /"event":"config_ok"/);
+  assert.match(ok.stdout, /"event":"database_tls_disabled"/);
+  assert.match(ok.stdout, /database_check_skipped/);
+  // The opt-in log line carries the fact only — never the DSN, host or secret.
+  const tlsLog = ok.stdout.split("\n").find((line) => line.includes("database_tls_disabled")) ?? "";
+  assert.doesNotMatch(tlsLog, /db\.invalid|DATABASE_URL|fixture/);
+  // sslmode absent under the gate is also accepted (the gate is the opt-in).
+  const absent = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: "disable" });
+  assert.equal(absent.status, 0, absent.stderr);
+  assert.match(absent.stdout, /"event":"database_tls_disabled"/);
+  // A URL demanding TLS under the disable gate is a contradiction, refused
+  // before any socket with the documented policy label.
+  const mismatch = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: "disable", DATABASE_URL: `${base.DATABASE_URL}?sslmode=verify-full` });
+  assert.equal(mismatch.status, 2);
+  assert.match(mismatch.stderr, /"reason":"database_url_rejected"/);
+  assert.match(mismatch.stderr, /"detail":"url_policy_violation"/);
+  // The default enforcement is unchanged: verify-full only, unless explicitly disabled.
+  for (const value of ["", "false", "require", "verify-ca", "true"]) {
+    const env = { ...base };
+    if (value) env.DATABASE_SSL = value;
+    const refused = runNode(["scripts/startup-check.mjs"], env);
+    assert.equal(refused.status, 2, `DATABASE_SSL=${value || "(unset)"} must stay refused in production`);
+    assert.match(refused.stderr, /database_tls_must_be_verify_full/);
+  }
+  // NODE_TLS_REJECT_UNAUTHORIZED=0 stays refused even with the opt-in.
+  const tlsOff = runNode(["scripts/startup-check.mjs"], { ...base, DATABASE_SSL: "disable", NODE_TLS_REJECT_UNAUTHORIZED: "0" });
+  assert.equal(tlsOff.status, 2);
+  assert.match(tlsOff.stderr, /node_tls_verification_disabled/);
+});
+
+test("the hosted migration gate stays closed without an explicit TLS policy", () => {
+  const base = {
+    DATABASE_URL: "postgresql://karixo_runtime:fixture@db.invalid/karixo",
+    MIGRATION_DATABASE_URL: "postgresql://karixo_migrator:fixture@db.invalid/karixo",
+  };
+  const refused = runNode(["scripts/migrate.mjs", "--remote"], { ...base, DATABASE_SSL: "false" });
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /--remote requires DATABASE_SSL=verify-full/);
+  // A URL demanding TLS under the disable gate is a contradiction: refuse it
+  // before any socket.
+  const contradiction = runNode(["scripts/migrate.mjs", "--remote"], {
+    ...base,
+    DATABASE_SSL: "disable",
+    MIGRATION_DATABASE_URL: "postgresql://karixo_migrator:fixture@db.invalid/karixo?sslmode=verify-full",
+  });
+  assert.equal(contradiction.status, 2);
+  assert.match(contradiction.stderr, /invalid PostgreSQL connection configuration/);
+});
+
+test("the workflow mirror apply gate accepts the explicit disable opt-in only", () => {
+  const base = { DATABASE_URL: "postgresql://karixo_runtime:fixture@db.invalid/karixo" };
+  // The mirror reports blocked reasons on stdout (its JSON log stream).
+  const refused = runNode(["scripts/sync-workflow-mirror.mjs", "--apply"], { ...base, DATABASE_SSL: "false" });
+  assert.equal(refused.status, 2);
+  assert.match(refused.stdout, /database_tls_must_be_verify_full/);
+  const bundleExists = existsSync(join(root, "scripts", ".build", "reference-data.cjs"));
+  const passed = runNode(["scripts/sync-workflow-mirror.mjs", "--apply"], { ...base, DATABASE_SSL: "disable" });
+  // The TLS gate never blocks the explicit opt-in: on a clean checkout (no
+  // build bundle) it fails closed on the bundle instead, and with a bundle it
+  // fails at the unreachable fixture endpoint — never with the TLS reason.
+  assert.doesNotMatch(passed.stdout, /database_tls_must_be_verify_full/);
+  if (!bundleExists) {
+    assert.equal(passed.status, 2);
+    assert.match(passed.stdout, /reference_bundle_missing/);
+  }
+});
+
 test("Realtime migrations isolate lookup privileges and refuse broad authenticated grants", () => {
   const guide = read("docs/RUNFLARE-DEPLOY-FA.md");
   const baseMigration = read("drizzle/0029_realtime_rls.sql");
@@ -248,7 +359,7 @@ test("Realtime migrations isolate lookup privileges and refuse broad authenticat
   const adoptionSource = read("scripts/adopt-runflare-postgres.mjs");
   assert.match(adoptionSource, /REVOKE DELETE ON TABLE public\.users FROM karixo_runtime/);
   assert.match(adoptionSource, /acl\.relname !== "users"/);
-  for (const protectedRelation of ["booking_stats_event_receipts", "specialist_private_profiles", "user_auth_credentials", "karixo_marketplace_requests"]) {
+  for (const protectedRelation of ["booking_stats_event_receipts", "specialist_private_profiles", "user_auth_credentials", "karixo_marketplace_requests", "karixo_marketplace_specialist_accounts"]) {
     assert.ok(adoptionSource.includes(protectedRelation), `adoption schema inventory explicitly reviews ${protectedRelation}`);
   }
   const audit = read("docs/runtime-access-audit-fa.md");

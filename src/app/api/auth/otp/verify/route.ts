@@ -6,6 +6,8 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { recordPilotOtpProof } from "@/services/identity/otp-proof";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
+import { enterRlsUserIdentity } from "@/db/rls-identity";
+import { lookupAccountStateByPhone } from "@/services/auth/preauth-account";
 import { createSession, sessionCookieOptions, SESSION_COOKIE } from "../../../_lib/session-manager";
 import { logActivity } from "../../../_lib/activity";
 import { createSpecialistProfileForUser } from "../../../_lib/slice";
@@ -174,7 +176,10 @@ export async function POST(req: NextRequest) {
         );
       }
       await logActivity({
-        userId: "unknown",
+        // Anonymous pre-session marker: the account is not resolved (or not
+        // usable) at this point. The old "unknown" sentinel could never pass
+        // the FK to users.id, so these rows were always lost (fixed in 0105).
+        userId: null,
         action: "login_failed",
         entityType: "auth",
         metadata: { phone: cleanedPhone, reason: challengeResult.reason ?? "invalid_otp" },
@@ -182,11 +187,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(INVALID_OTP, { status: 400 });
     }
 
-    const [otpUser] = await db.select(authUserProjection).from(users).where(eq(users.phone, cleanedPhone)).limit(1);
+    // Pre-authentication resolution: `users` is row-level secured (0102) and
+    // no session exists yet, so the account is resolved through the signed,
+    // transaction-bound definer function (0103) — never an unscoped query.
+    const otpUser = await lookupAccountStateByPhone(cleanedPhone);
     const isExplicitRegistration = body.register === true;
 
     if (otpUser && !isAccountUsable(otpUser)) {
       return NextResponse.json(INVALID_OTP, { status: 400 });
+    }
+
+    // The OTP challenge for this phone was verified server-side and the
+    // account row was resolved server-side. From here the request acts for
+    // exactly that one account; the identity scope makes every later read and
+    // write fail closed at the database unless it belongs to this subject.
+    // Body/header-supplied ids are never read.
+    if (otpUser) {
+      enterRlsUserIdentity({ kind: "user", subject: otpUser.id });
     }
 
     // ── Entry / role separation for an EXISTING identity ───────────────────
@@ -282,10 +299,16 @@ export async function POST(req: NextRequest) {
           : "client";
 
       const now = new Date();
+      const newUserId = `usr_${Date.now()}`;
+      // Server-generated subject of the account being created under the
+      // just-verified OTP. Entering its scope before the INSERT keeps the
+      // registration write identity-bound (0102 policy: the new row's id must
+      // equal the transaction subject or be a staff write).
+      enterRlsUserIdentity({ kind: "user", subject: newUserId });
       await db
         .insert(users)
         .values({
-          id: `usr_${Date.now()}`,
+          id: newUserId,
           phone: cleanedPhone,
           firstName,
           lastName,
@@ -300,7 +323,7 @@ export async function POST(req: NextRequest) {
         .onConflictDoNothing();
 
       [user] = await db.select(authUserProjection).from(users).where(eq(users.phone, cleanedPhone)).limit(1);
-    } else if (!existingUser.isVerified) {
+    } else if (!user.isVerified) {
       if (!isExplicitRegistration) {
         return NextResponse.json(
           { error: "REGISTRATION_REQUIRED", message: "این شماره هنوز ثبت‌نام نشده است؛ لطفاً ابتدا ثبت‌نام کنید" },
@@ -319,8 +342,8 @@ export async function POST(req: NextRequest) {
           termsAcceptedAt: new Date(),
           updatedAt: new Date(),
         })
-        .where(eq(users.id, existingUser.id));
-      [user] = await db.select(authUserProjection).from(users).where(eq(users.id, existingUser.id)).limit(1);
+        .where(eq(users.id, user.id));
+      [user] = await db.select(authUserProjection).from(users).where(eq(users.id, user.id)).limit(1);
     } else if (body.acceptedTerms === true && body.termsVersion === CURRENT_TERMS_VERSION) {
       if (!user.acceptedTerms || user.termsVersion !== CURRENT_TERMS_VERSION) {
         await db

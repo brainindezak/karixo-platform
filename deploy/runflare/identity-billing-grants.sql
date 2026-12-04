@@ -17,6 +17,17 @@ GRANT SELECT ON karixo_ops.managed_target TO karixo_identity_job;
 GRANT SELECT(id,phone,role,identity_role_epoch,is_active,is_verified,deleted_at,suspended_at) ON users TO karixo_identity_job;
 -- PostgreSQL requires UPDATE permission on at least one column for FOR UPDATE.
 GRANT UPDATE(id) ON users TO karixo_identity_job;
+-- 0102 enables row security on users for the runtime role only, and can create
+-- the job-role policies solely when karixo_identity_job already exists. The
+-- private group is enrolled after the migrations — the documented order — so
+-- without these policies the column grants above silently match no row and the
+-- billing worker stops claiming jobs with no error at all. Row visibility stays
+-- whole for this isolated NOLOGIN group; the column grants above are what keep
+-- it narrow, exactly as they already do for sessions below.
+DROP POLICY IF EXISTS karixo_users_identity_job_select ON public.users;
+CREATE POLICY karixo_users_identity_job_select ON public.users FOR SELECT TO karixo_identity_job USING (true);
+DROP POLICY IF EXISTS karixo_users_identity_job_update ON public.users;
+CREATE POLICY karixo_users_identity_job_update ON public.users FOR UPDATE TO karixo_identity_job USING (true) WITH CHECK (true);
 GRANT SELECT(id,user_id,token_hash,revoked_at,expires_at) ON sessions TO karixo_identity_job;
 -- 0077 enables row security on sessions for runtime/backend only. The private
 -- job must still verify that the invoice's session is a live session of the

@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
-import { managedPgConfig, safePgCode } from './managed-postgres.mjs';
-import { managedTargetQuery, matchesManagedEndpoint, parseManagedTargetId } from './managed-target.mjs';
+import { runtimePgConfig, safePgCode } from './managed-postgres.mjs';
+import { managedTargetProof } from './managed-target.mjs';
 import { deliverOne, enqueueMaintenance, enqueueReleaseProbe, readQueueHealth, retryDeadProbe, writeWorkerHeartbeat } from './release-jobs.mjs';
 
 const controller = new AbortController();
@@ -16,18 +16,25 @@ async function run() {
   if (imageSha && injectedSha && injectedSha !== imageSha) throw new Error('WORKER_IMAGE_MISMATCH');
   const sha = injectedSha || imageSha;
   if (sha) process.env.KARIXO_RELEASE_SHA = sha;
-  const target = parseManagedTargetId(process.env.KARIXO_MANAGED_TARGET_ID);
-  if (process.env.KARIXO_MANAGED_RUNTIME === 'true' && (process.env.DATABASE_SSL !== 'verify-full' || process.env.MIGRATION_DATABASE_URL)) throw new Error('INVALID_WORKER_CONFIG');
-  const config = managedPgConfig(process.env.DATABASE_URL ?? '');
-  if (!target || !/^[a-f0-9]{40}$/.test(sha ?? '') || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' ||
-      !matchesManagedEndpoint(config, process.env.KARIXO_MANAGED_TARGET_ENDPOINT)) throw new Error('INVALID_WORKER_CONFIG');
+  if (process.env.KARIXO_MANAGED_RUNTIME === 'true' &&
+      (!['verify-full', 'disable'].includes(process.env.DATABASE_SSL ?? '') || process.env.MIGRATION_DATABASE_URL)) {
+    throw new Error('INVALID_WORKER_CONFIG');
+  }
+  // Share the Web runtime's explicit TLS/private-network policy. `disable` is
+  // only accepted when the DSN agrees and the operator has chosen the private
+  // network contract; NODE_TLS_REJECT_UNAUTHORIZED=0 is still rejected.
+  const config = runtimePgConfig(process.env.DATABASE_URL ?? '', process.env);
+  if (!/^[a-f0-9]{40}$/.test(sha ?? '') || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+    throw new Error('INVALID_WORKER_CONFIG');
+  }
+  const proof = managedTargetProof(process.env, config);
   const pool = new pg.Pool({ ...config, max: 1, query_timeout: 7000, statement_timeout: 6000 });
   pool.on('error', (error) => log('idle_connection_lost', { code: safePgCode(error) }));
   try {
-    const identity = managedTargetQuery(target, config.database, config.user);
-    const { rows: [proof] } = await pool.query(identity.text,identity.values);
-    if (!proof?.matched) throw new Error('WORKER_TARGET_NOT_APPROVED');
-    const { rows: [role] } = await pool.query(`SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)
+    if (!(await pool.query(proof.text, proof.values)).rows[0]?.matched) {
+      throw new Error('WORKER_TARGET_NOT_APPROVED');
+    }
+    const { rows: [role] } = await pool.query(`SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)
       AND coalesce(pg_has_role(current_user,to_regrole('karixo_worker'),'USAGE'),false)
       AND NOT has_schema_privilege(current_user,'public','CREATE')
       AND NOT has_table_privilege(current_user,'public.payments','INSERT, UPDATE, DELETE, TRUNCATE') AS safe
@@ -46,9 +53,9 @@ async function run() {
     let lastBeat = 0, lastSchedule = 0, lastReport = 0;
     while (!controller.signal.aborted) {
       try {
-        if (Date.now() - lastSchedule >= 60000) { await enqueueMaintenance(pool, identity); lastSchedule = Date.now(); }
+        if (Date.now() - lastSchedule >= 60000) { await enqueueMaintenance(pool, proof); lastSchedule = Date.now(); }
         if (controller.signal.aborted) break;
-        const status = await deliverOne(pool, identity, runMaintenanceEffect);
+        const status = await deliverOne(pool, proof, runMaintenanceEffect);
         if (status === 'retry' || status === 'dead') log('delivery', { status });
         if (status !== 'busy' && Date.now() - lastBeat >= 10000) {
           const health = await readQueueHealth(pool);

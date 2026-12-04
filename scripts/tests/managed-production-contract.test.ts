@@ -90,9 +90,18 @@ test('active tags are unchanged before the additive queue; pending migration pre
   const files = [...readdirSync('drizzle'), ...readdirSync('drizzle/pending')].filter((name) => /(^\d{4}_.+)(?<!\.down)\.sql$/.test(name));
   assert.equal(new Set(files.map(name=>name.slice(0,4))).size, files.length);
   // Consciously extended for the reviewed 0099_catalog_groups_and_attributes
-  // migration and 0100_reconciliation_records_append_only (append-only
-  // reconciliation_records, mirroring 0062 for ledger_entries).
-  assert.deepEqual(entries.slice(-10).map(x=>x.tag), ['0091_booking_row_write_boundary','0092_customer_booking_stats_trust_boundary','0093_booking_column_and_deletion_race_boundary','0094_support_ticket_authorization_boundary','0095_user_appeals_rls_boundary','0096_users_runtime_delete_boundary','0097_booking_payment_race_recheck','0098_catalog_admin_and_risk_overrides','0099_catalog_groups_and_attributes','0100_reconciliation_records_append_only']);
+  // migration, 0100_reconciliation_records_append_only (append-only
+  // reconciliation_records, mirroring 0062 for ledger_entries),
+  // 0101_audit_activity_runtime_append_only (audit_logs / admin_activity_logs
+  // / user_activity_logs become insert-only for karixo_runtime; retention
+  // DELETE stays on the dedicated worker lane) and the 0102-0107 user-privacy
+  // RLS boundary: 0102 row-level security on the identity-adjacent tables,
+  // 0103-0105 signature-bound definer RPCs for the pre-auth, revoke-all and
+  // activity-append lanes, 0106 participation-based marketplace counterpart
+  // visibility, and 0107 the karixo_marketplace_specialist_accounts listing
+  // view that keeps the public marketplace readable without widening any
+  // policy. Each of these narrows or preserves access; none adds BYPASSRLS.
+  assert.deepEqual(entries.slice(-10).map(x=>x.tag), ['0098_catalog_admin_and_risk_overrides','0099_catalog_groups_and_attributes','0100_reconciliation_records_append_only','0101_audit_activity_runtime_append_only','0102_user_privacy_rls_boundary','0103_preauth_signed_account_functions','0104_session_revoke_all_signed_rpc','0105_activity_log_signed_rpc','0106_users_marketplace_counterpart_policy','0107_users_public_listing_visibility']);
   assert(entries.every((row,index)=>row.idx===index));
   assert.deepEqual(entries.filter((row,index)=>index>0 && row.when<=entries[index-1].when).map(row=>row.tag), ['0028_scheduled_runs']);
 });
