@@ -8,6 +8,7 @@ import {
   serviceBookingConfigs,
   specialistProfiles,
   users,
+  marketplaceSpecialistAccounts,
 } from "@/db/schema";
 import { identityApprovedFilter } from "@/db/identity-status";
 import { generateAvailableSlots, getNextAvailableSlot } from "@/core/booking/availabilityEngine";
@@ -51,9 +52,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   // A specialist's private calendar is only exposed after identity approval
   // and while the public profile is available in the marketplace.
   const [profile] = await db
-    .select({ isAvailable: specialistProfiles.isAvailable, isActive: users.isActive })
+    .select({ isAvailable: specialistProfiles.isAvailable, isActive: marketplaceSpecialistAccounts.isActive })
     .from(specialistProfiles)
-    .innerJoin(users, eq(specialistProfiles.userId, users.id))
+    .innerJoin(marketplaceSpecialistAccounts, eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId))
     .where(and(eq(specialistProfiles.id, specialistId), identityApprovedFilter()))
     .limit(1);
   if (!profile || !profile.isActive || !profile.isAvailable) {

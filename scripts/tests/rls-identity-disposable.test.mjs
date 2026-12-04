@@ -1446,17 +1446,47 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       'other customer cannot read a support case');
     const supportTicketRows=await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>tx.execute(sql`SELECT id FROM public.tickets ORDER BY id`));
     assert.equal(supportTicketRows.rowCount,3,'authorized support staff see their queue');
+    // 0102/0106 fixture: a marketplace relationship with NO conversation, so
+    // only the marketplace-counterpart branch of the users policy can expose
+    // these rows. Every other fixture pair already shares a conversation.
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES
+      ('rls-mkt-client','09990000121','client',true),('rls-mkt-spec','09990000122','specialist',true)`);
+    await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES ('rls-mkt-client-profile','rls-mkt-client')`);
+    await admin.query(`INSERT INTO public.specialist_profiles(id,user_id) VALUES ('rls-mkt-specialist','rls-mkt-spec')`);
+    await admin.query(`INSERT INTO public.requests(id,client_id,user_id,category_id,title,description,status,selected_specialist_id)
+      VALUES ('rls-mkt-request','rls-mkt-client-profile','rls-mkt-client','rls-chat-category','Marketplace only','No conversation fixture','specialist_selected','rls-mkt-specialist')`);
+    await admin.query(`INSERT INTO public.offers(id,request_id,specialist_id,user_id,price,status)
+      VALUES ('rls-mkt-offer','rls-mkt-request','rls-mkt-specialist','rls-mkt-spec',150,'pending')`);
+    const mktSees=async(subject,target)=>(await withRlsUserTransaction(database,{kind:'user',subject},
+      tx=>tx.execute(sql`SELECT id FROM public.users WHERE id=${target}`))).rowCount;
+    assert.equal(await mktSees('rls-mkt-client','rls-mkt-spec'),1,
+      '0106: a request owner sees their selected specialist before any conversation exists');
+    assert.equal(await mktSees('rls-mkt-spec','rls-mkt-client'),1,
+      '0106: an offering specialist sees the request owner they bid on');
+    assert.equal(await mktSees('rls-chat-c','rls-mkt-spec'),0,
+      '0106: a user with no marketplace or chat relationship still sees nothing');
+    assert.equal(await mktSees('rls-chat-support','rls-mkt-spec'),1,
+      '0106: support staff keep the cross-user review lane');
+    // Tear the fixture down immediately: it borrows rls-chat-category, which a
+    // later stage deletes, and leaving it behind would also skew counts.
+    await admin.query(`DELETE FROM public.offers WHERE id='rls-mkt-offer'`);
+    await admin.query(`DELETE FROM public.requests WHERE id='rls-mkt-request'`);
+    await admin.query(`DELETE FROM public.specialist_profiles WHERE id='rls-mkt-specialist'`);
+    await admin.query(`DELETE FROM public.client_profiles WHERE id='rls-mkt-client-profile'`);
+    await admin.query(`DELETE FROM public.users WHERE id=ANY($1::text[])`,[['rls-mkt-client','rls-mkt-spec']]);
+
     const usersAclAudit=await admin.query(`SELECT c.relrowsecurity AS rls,
       has_table_privilege('karixo_runtime','public.users','SELECT') AS can_select,
       has_table_privilege('karixo_runtime','public.users','INSERT') AS can_insert,
       has_table_privilege('karixo_runtime','public.users','UPDATE') AS can_update,
       has_table_privilege('karixo_runtime','public.users','DELETE') AS can_delete
       FROM pg_class c WHERE c.oid='public.users'::regclass`);
-    assert.deepEqual(usersAclAudit.rows[0],{rls:false,can_select:true,can_insert:true,can_update:true,can_delete:false},
-      'stage 1 removes table-wide users hard-delete but SELECT/INSERT/UPDATE remain broad until the read/write compatibility migration');
-    assert.equal((await runtime.query('SELECT id FROM public.users LIMIT 1')).rowCount,1,
-      'audit finding: unscoped runtime SQL can still enumerate account IDs before an application identity is bound');
-    console.warn('[database-authorization-audit] users SELECT/INSERT/UPDATE remain table-wide without RLS; hard-delete is revoked; follow-up priority: high');
+    assert.deepEqual(usersAclAudit.rows[0],{rls:true,can_select:true,can_insert:true,can_update:true,can_delete:false},
+      'users is RLS-enabled with identity-bound policies; table-wide hard-delete stays revoked');
+    assert.equal((await runtime.query('SELECT id FROM public.users LIMIT 1')).rowCount,0,
+      '0102 closed the audit finding: unscoped runtime SQL enumerates no account IDs');
+    assert.equal((await runtime.query('SELECT count(*)::int AS n FROM public.users')).rows[0].n,0,
+      'unscoped runtime SQL cannot count the account table either');
     const appealAcl=await admin.query(`SELECT c.relrowsecurity AS rls,
       has_table_privilege('karixo_runtime','public.appeals','SELECT') AS table_select,
       has_table_privilege('karixo_runtime','public.appeals','INSERT') AS table_insert,

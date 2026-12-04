@@ -135,7 +135,11 @@ async function main() {
     "specialist_private_profiles",
     "user_auth_credentials",
   ]);
-  const approvedViews = new Set(["karixo_marketplace_requests"]);
+  // 0107 added the public marketplace listing view: the only user-facing route
+  // to a specialist's name once `users` is RLS-protected. Its ACL is set by the
+  // migration (SELECT to karixo_runtime + guarded karixo_backend_api), so it is
+  // approved here purely so the inventory guard recognises it.
+  const approvedViews = new Set(["karixo_marketplace_requests", "karixo_marketplace_specialist_accounts"]);
   const expected = new Set([...appTables, ...postBaselineNames, ...protectedTables, ...approvedViews,
     "_karixo_migrations", "_karixo_managed_migration_state"]);
   const { rows: relations } = await client.query(`

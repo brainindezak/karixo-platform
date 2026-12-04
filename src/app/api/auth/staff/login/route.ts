@@ -145,7 +145,10 @@ export async function POST(req: NextRequest) {
 
     if (!result.ok) {
       await logActivity({
-        userId: "unknown",
+        // Anonymous pre-session marker (the username may not resolve to an
+        // account at all). The old "unknown" sentinel violated the FK and was
+        // always dropped — nullable user_id since 0105.
+        userId: null,
         action: "staff_login_failed",
         entityType: "auth",
         metadata: { entry, username: normalizeUsername(username).slice(0, 64), reason: result.reason, ip },

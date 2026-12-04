@@ -40,7 +40,12 @@ const checks: Array<[string, boolean]> = [
   ["support and finance built-ins cannot read or decide disputes", !builtinSupport.includes("disputes.manage") && !builtinFinance.includes("disputes.manage")],
   ["dispute closure requires step-up and refuses financial actions without writing money tables", disputeDecision.includes("requireRecentStepUp(req, staff.ctx.user.id)") && disputeDecision.includes('action !== "close"') && disputeDecision.includes('kind: "review_required"') && !/\.update\((?:escrows|payments|refunds|transactions|ledgerEntries)\)/.test(disputeDecision)],
   ["the mirrored staff permission catalog seeds report moderation for moderator/admin only", staffPermissionCatalog.includes('{ key: "reports.manage"') && seedAdmin.includes("reports.manage") && seedModerator.includes("reports.manage") && !seedSupport.includes("reports.manage")],
-  ["user directory read is restricted to platform administrators", listRoute.includes("requirePlatformAdminAccess(req)")],
+  ["user directory read is restricted to platform administrators", listRoute.includes("withPlatformAdminAccess(req,") && !listRoute.includes("requireStaffAccess(req,")],
+  // 0102 made `users` identity-bound, so the admin wrappers must both enforce
+  // the platform-admin gate and bind the verified caller identity before any
+  // query runs. Assert the helper contract once here rather than per route.
+  ["the platform-admin wrapper enforces the admin gate and binds the RLS identity", auth.includes("const staff = await requirePlatformAdminAccess(req);") && auth.includes("return runWithRlsUserIdentity({ kind: \"user\", subject: staff.ctx.user.id }, () => work(staff));")],
+  ["the staff wrapper binds the RLS identity after its permission check", auth.includes("const staff = await requireStaffAccess(req, permissionKey);") && /export async function withStaffAccess<T>\([\s\S]*?runWithRlsUserIdentity\(\{ kind: "user", subject: staff\.ctx\.user\.id \}, \(\) => work\(staff\)\);/.test(auth)],
   ["user detail read and mutation both require platform-admin access", (detailRoute.match(/withPlatformAdminAccess\(req,/g) || []).length === 2],
   ["PATCH never relies only on the broad admin.users.view permission", !detailRoute.includes("requireStaffAccess(req, \"admin.users.view\")")],
   ["user-list query does not select every users-table field", !listRoute.includes("user: users") && !listRoute.includes(".select().from(users)")],

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { reports, users, specialistProfiles, messages, reviews, offers } from "@/db/schema";
+import { reports, specialistProfiles, messages, reviews, offers } from "@/db/schema";
 import { requireCallerUser } from "@/app/api/_lib/slice";
 import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
@@ -78,13 +78,17 @@ export async function POST(req: NextRequest) {
     let reportedUserId: string | null = null;
 
     if (entityType === "user") {
-      // Reporting a user directly
-      const [targetUser] = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.id, entityId))
-        .limit(1);
-      if (!targetUser) {
+      // Reporting a user directly. users is row-level secured (0102): an
+      // ordinary caller cannot SELECT another user's row, so the existence
+      // check runs through the identity-bound definer helper from 0102 —
+      // false for unscoped connections, true only for live (non-deleted)
+      // targets. No user data leaves the database, only the boolean.
+      const visibility = await db.execute(
+        sql`SELECT public.karixo_rls_report_target_visible(${entityId}) AS visible`
+      );
+      const targetVisible =
+        (visibility as unknown as { rows: Array<{ visible: boolean }> }).rows[0]?.visible === true;
+      if (!targetVisible) {
         return NextResponse.json(
           { error: "NOT_FOUND", message: "کاربر مورد نظر یافت نشد" },
           { status: 404 }
