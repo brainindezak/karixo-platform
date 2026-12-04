@@ -22,7 +22,7 @@
       "update": 17,
       "delete": 0
     },
-    "rawSqlCandidates": 127
+    "rawSqlCandidates": 126
   },
   "drizzle": [
     {
@@ -3940,42 +3940,35 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 131,
+      "line": 214,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 205,
-      "sqlVerb": "FROM",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 208,
+      "line": 218,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 209,
+      "line": 221,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 231,
+      "line": 250,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/audit-append-only-disposable.test.ts",
-      "line": 52,
+      "line": 60,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },

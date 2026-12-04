@@ -43,6 +43,12 @@ export async function logActivity(input: {
       });
       return;
     }
+    // Do NOT add `.returning()` here. 0102 scopes user_activity_logs reads to
+    // the subject (or staff), and PostgreSQL evaluates a RETURNING clause under
+    // the table's SELECT policy — so an append whose row the caller cannot read
+    // back is reported as `42501 new row violates row-level security policy`
+    // even though the row landed. Confirm through a lane that bypasses RLS if
+    // the inserted id is genuinely needed.
     await db.insert(userActivityLogs).values({
       userId: input.userId,
       action: input.action,
