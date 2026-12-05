@@ -1,5 +1,15 @@
 // Independent operator-supplied ID. It is not a credential and must not come
 // from DATABASE_URL or be copied with app data into a different environment.
+// Managed Web and Worker processes must prove their independently enrolled
+// target. Missing or mismatched operator configuration fails closed.
+export function managedTargetProof(env, config) {
+  const id = parseManagedTargetId(env.KARIXO_MANAGED_TARGET_ID);
+  if (!config || !id || !matchesManagedEndpoint(config, env.KARIXO_MANAGED_TARGET_ENDPOINT)) {
+    throw new Error("MANAGED_TARGET_CONFIG_REQUIRED");
+  }
+  return managedTargetQuery(id, config.database, config.user);
+}
+
 export function parseManagedTargetId(value) {
   return typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value)
     ? value.toLowerCase()

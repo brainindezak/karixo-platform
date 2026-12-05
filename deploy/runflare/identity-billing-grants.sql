@@ -1,4 +1,4 @@
--- Approved, enrolled staging only. Apply manually after 0060 and pending 0053/0054.
+-- Approved, enrolled staging only. Apply manually after 0109 and the pending 0053/0054 identity schema patches.
 -- Separate NOLOGIN group; grant only to the private identity job login. The job
 -- never gets the Zibal merchant key, tariff writes, or generic Worker rights.
 BEGIN;
@@ -13,10 +13,18 @@ DO $$ BEGIN
   END IF;
 END $$;
 GRANT USAGE ON SCHEMA public,karixo_ops TO karixo_identity_job;
-GRANT SELECT ON karixo_ops.managed_target TO karixo_identity_job;
+GRANT SELECT (singleton,target_id,database_oid) ON karixo_ops.managed_target TO karixo_identity_job;
 GRANT SELECT(id,phone,role,identity_role_epoch,is_active,is_verified,deleted_at,suspended_at) ON users TO karixo_identity_job;
--- PostgreSQL requires UPDATE permission on at least one column for FOR UPDATE.
-GRANT UPDATE(id) ON users TO karixo_identity_job;
+-- The billing job must lock the selected account while validating the
+-- invoice/session fence, but must never receive UPDATE on users.id. Migration
+-- 0109 provides a fixed SECURITY DEFINER row-lock RPC and grants it only to
+-- this isolated group; direct row visibility remains SELECT-only.
+REVOKE UPDATE ON TABLE public.users FROM karixo_identity_job;
+REVOKE UPDATE (id) ON TABLE public.users FROM karixo_identity_job;
+DROP POLICY IF EXISTS karixo_users_identity_job_select ON public.users;
+CREATE POLICY karixo_users_identity_job_select ON public.users FOR SELECT TO karixo_identity_job USING (true);
+DROP POLICY IF EXISTS karixo_users_identity_job_update ON public.users;
+GRANT EXECUTE ON FUNCTION public.karixo_identity_job_lock_subject(uuid,text,text,integer,integer) TO karixo_identity_job;
 GRANT SELECT(id,user_id,token_hash,revoked_at,expires_at) ON sessions TO karixo_identity_job;
 -- 0077 enables row security on sessions for runtime/backend only. The private
 -- job must still verify that the invoice's session is a live session of the

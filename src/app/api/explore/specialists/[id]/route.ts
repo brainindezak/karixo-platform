@@ -10,6 +10,7 @@ import {
   specialistServices,
   services,
   specialistServiceQualifications,
+  marketplaceSpecialistAccounts,
 } from "@/db/schema";
 import { publicCapabilitySummary } from "@/core/specialist/deliveryCapabilities";
 import { isIdentityApproved, buildPublicQualificationSummary } from "@/core/trust/qualification";
@@ -32,9 +33,9 @@ export async function GET(
   const [row] = await db
     .select({
       id: specialistProfiles.id,
-      firstName: users.firstName,
-      lastName: users.lastName,
-      avatarUrl: users.avatarUrl,
+      firstName: marketplaceSpecialistAccounts.firstName,
+      lastName: marketplaceSpecialistAccounts.lastName,
+      avatarUrl: marketplaceSpecialistAccounts.avatarUrl,
       bio: specialistProfiles.bio,
       completedJobs: specialistProfiles.completedJobs,
       experienceYears: specialistProfiles.experienceYears,
@@ -48,7 +49,7 @@ export async function GET(
       trustScore: specialistProfiles.trustScore,
     })
     .from(specialistProfiles)
-    .innerJoin(users, eq(specialistProfiles.userId, users.id))
+    .innerJoin(marketplaceSpecialistAccounts, eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId))
     .where(and(eq(specialistProfiles.id, id), ...PUBLIC_SPECIALIST_CONDITIONS))
     .limit(1);
 
@@ -65,6 +66,8 @@ export async function GET(
       id: reviews.id,
       rating: reviews.rating,
       comment: reviews.comment,
+      // Reviewer identity comes from the joined `users` row above — NOT from
+      // the listing view, which describes the profile owner, not the reviewer.
       reviewerFirstName: users.firstName,
       reviewerLastName: users.lastName,
       createdAt: reviews.createdAt,

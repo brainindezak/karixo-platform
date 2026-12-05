@@ -1,19 +1,33 @@
-// Shared by the explicit managed migration and its workflow backfill.
-// For managed operations use a direct,
-// certificate-verified PG connection (add a trusted CA via NODE_EXTRA_CA_CERTS).
+// Shared by the explicit managed migration, the release steps and the web
+// runtime pool. Two connection policies exist; the default is the strict one.
 //
-// TLS contract (fail-closed):
-//   • The server certificate must chain to a trusted CA
-//     (`rejectUnauthorized: true`, CA via NODE_EXTRA_CA_CERTS or the system
-//     store) — verification is never disabled, here or by an env flag.
-//   • `sslmode=verify-full` is the only accepted mode.
-//   • Hostname verification is delegated to the driver's default check against
-//     the host actually connected to. The previous implementation forced the
-//     check against the *configured* hostname, which breaks any topology where
-//     the certificate is issued for the Service/DNS name while the pod
-//     connects to a resolved IP (Kubernetes), and it replaced the driver's
-//     verification with a re-implementation. Both are removed deliberately:
-//     do not reintroduce a custom `checkServerIdentity` here.
+// 1. MANAGED policy (`managedPgConfig`; `DATABASE_SSL=verify-full` or unset):
+//    a direct, certificate-verified PG connection (add a trusted CA via
+//    NODE_EXTRA_CA_CERTS).
+//    TLS contract (fail-closed):
+//      • The server certificate must chain to a trusted CA
+//        (`rejectUnauthorized: true`, CA via NODE_EXTRA_CA_CERTS or the system
+//        store) — verification is never disabled, here or by an env flag.
+//      • `sslmode=verify-full` is the only accepted mode.
+//      • Hostname verification is delegated to the driver's default check against
+//        the host actually connected to. The previous implementation forced the
+//        check against the *configured* hostname, which breaks any topology where
+//        the certificate is issued for the Service/DNS name while the pod
+//        connects to a resolved IP (Kubernetes), and it replaced the driver's
+//        verification with a re-implementation. Both are removed deliberately:
+//        do not reintroduce a custom `checkServerIdentity` here.
+//
+// 2. PRIVATE-NETWORK policy (`privateNetworkPgConfig`; ONLY with an explicit
+//    `DATABASE_SSL=disable`): for a PostgreSQL inside the platform's private
+//    network whose server TLS is turned off (Runflare's internal DB service:
+//    `SHOW ssl` = off, no server certificate on the server). The connection is
+//    plaintext because the server offers no TLS to verify — verification is
+//    never faked or weakened here: `rejectUnauthorized` is never set to false,
+//    `NODE_TLS_REJECT_UNAUTHORIZED=0` stays refused, and the URL must agree
+//    (`sslmode=disable` or absent). A URL that demands TLS under this gate, or
+//    a gate that contradicts the URL, is refused before any socket. Never point
+//    a deployment at a public host with this policy; the operator owns that
+//    network boundary and it must be a private one.
 export function managedPgConfig(databaseUrl) {
   let url;
   try {
@@ -121,7 +135,12 @@ export function localPgConfig(value) {
 }
 
 // Runtime and legacy operator tooling share the same verified remote policy.
-// Only the existing offline/isolated loopback fixtures can opt out of TLS.
+// Two explicit opt-outs of verified TLS exist, and both must be deliberate:
+//   • the offline/isolated loopback fixtures (localPgConfig), and
+//   • DATABASE_SSL=disable for a private-network PostgreSQL without server
+//     TLS (privateNetworkPgConfig). The URL must agree (sslmode=disable or
+//     absent); a contradiction in either direction is refused. The default —
+//     unset, empty or legacy values — remains the verified managed policy.
 export function runtimePgConfig(databaseUrl, env = process.env) {
   const url = new URL(databaseUrl);
   const ssl = (env.DATABASE_SSL ?? '').trim().toLowerCase();
@@ -130,6 +149,18 @@ export function runtimePgConfig(databaseUrl, env = process.env) {
     ['deploy-preview', 'branch-deploy'].includes(env.CONTEXT) ||
     (url.username === 'karixo_build' && url.pathname === '/build_only' && url.searchParams.has('host')));
   if (env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw new Error('VERIFIED_DATABASE_TLS_REQUIRED');
+  if (ssl === 'disable') {
+    // Explicit private-network opt-in. The URL must agree; a URL that demands
+    // TLS under this gate is a contradiction — refuse it instead of silently
+    // picking a policy in either direction. Loopback fixtures keep their
+    // stricter local policy.
+    const urlSslMode = url.searchParams.get('sslmode');
+    if (urlSslMode !== null && urlSslMode !== 'disable') {
+      throw new Error('DATABASE_URL must specify sslmode=disable or no sslmode override when DATABASE_SSL=disable');
+    }
+    if (localFixture) return localPgConfig(databaseUrl);
+    return privateNetworkPgConfig(databaseUrl);
+  }
   if (ssl === 'verify-full' || url.searchParams.get('sslmode') === 'verify-full') return managedPgConfig(databaseUrl);
   if (localFixture && ['', 'false', '0', 'disable'].includes(ssl)) return localPgConfig(databaseUrl);
   if (!['', 'true', '1', 'require', 'verify-ca'].includes(ssl)) {
