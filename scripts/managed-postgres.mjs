@@ -51,6 +51,48 @@ export function managedPgConfig(databaseUrl) {
   };
 }
 
+// Explicit private-network opt-in (DATABASE_SSL=disable): same reviewed target
+// grammar as the managed policy, but for a server that offers no TLS at all.
+// `ssl: false` states the honest truth (there is nothing to verify); it is
+// never a way to switch verification off on a server that does speak TLS —
+// such a URL (sslmode=verify-full/require/...) is refused by this function.
+export function privateNetworkPgConfig(databaseUrl) {
+  let url;
+  try {
+    url = new URL(databaseUrl);
+  } catch {
+    throw new Error("Invalid DATABASE_URL");
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const port = url.port ? Number(url.port) : 5432;
+  const database = decodeURIComponent(url.pathname.slice(1));
+  const user = decodeURIComponent(url.username);
+  if (!["postgres:", "postgresql:"].includes(url.protocol) || !host || /[%/\\,]/.test(host) ||
+      !user || !database || /[\0/]/.test(database) || user.includes("\0") || url.hash || port < 1) {
+    throw new Error("DATABASE_URL must specify one PostgreSQL host, role and database");
+  }
+  // Same parameter policy as the managed path: no URI field may override the
+  // reviewed target, and the plaintext choice is made once, not twice.
+  const accepted = new Set(["sslmode", "application_name"]);
+  for (const key of url.searchParams.keys()) {
+    if (!accepted.has(key) || url.searchParams.getAll(key).length !== 1) {
+      throw new Error("Unsupported or repeated private-network PostgreSQL URL parameter");
+    }
+  }
+  const sslMode = url.searchParams.get("sslmode");
+  if (sslMode !== null && sslMode !== "disable") {
+    throw new Error("Private-network PostgreSQL connections require sslmode=disable or no sslmode override");
+  }
+  return {
+    host, port, database, user,
+    password: decodeURIComponent(url.password) || undefined,
+    application_name: url.searchParams.get("application_name") ?? undefined,
+    // The server has TLS off; claiming otherwise would be a forgery.
+    ssl: false,
+    connectionTimeoutMillis: 10_000,
+  };
+}
+
 export function safePgCode(error) {
   return typeof error?.code === "string" && /^[A-Z0-9_]{1,24}$/.test(error.code) ? error.code : "unavailable";
 }

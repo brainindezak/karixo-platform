@@ -3,7 +3,7 @@
 // it in SQL history, argv, logs, or the runtime database role.
 import crypto from 'node:crypto';
 import pg from 'pg';
-import { managedPgConfig } from './managed-postgres.mjs';
+import { rlsProvisioningPgConfig } from './rls-provisioning-connection.mjs';
 
 const secretHex = process.env.DATABASE_RLS_CONTEXT_SECRET;
 const migrationUrl = process.env.MIGRATION_DATABASE_URL;
@@ -12,30 +12,11 @@ if (process.env.RLS_KEY_PROVISION_CONFIRM !== 'YES' || !migrationUrl || !runtime
   console.error('Refused: require MIGRATION_DATABASE_URL, DATABASE_URL, a 256-bit DATABASE_RLS_CONTEXT_SECRET, and RLS_KEY_PROVISION_CONFIRM=YES');
   process.exit(2);
 }
-if (process.env.DATABASE_SSL !== 'verify-full' || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
-  console.error('Refused: key provisioning requires DATABASE_SSL=verify-full and normal CA/certificate verification');
-  process.exit(2);
-}
-
-function target(raw) {
-  const parsed = new URL(raw);
-  return { host: parsed.hostname.toLowerCase(), port: Number(parsed.port || 5432), database: decodeURIComponent(parsed.pathname.slice(1)), user: decodeURIComponent(parsed.username) };
-}
-let adminTarget;
-let runtimeTarget;
 let config;
 try {
-  adminTarget = target(migrationUrl);
-  runtimeTarget = target(runtimeUrl);
-  config = managedPgConfig(migrationUrl);
-  managedPgConfig(runtimeUrl); // validate the runtime DSN/TLS contract as well
+  config = await rlsProvisioningPgConfig(process.env);
 } catch {
-  console.error('Refused: invalid managed PostgreSQL configuration');
-  process.exit(2);
-}
-if (adminTarget.user !== 'karixo_migrator' || runtimeTarget.user !== 'karixo_runtime' ||
-    adminTarget.host !== runtimeTarget.host || adminTarget.port !== runtimeTarget.port || adminTarget.database !== runtimeTarget.database) {
-  console.error('Refused: migration/runtime DSNs must target the same database with distinct karixo_migrator and karixo_runtime roles');
+  console.error('Refused: invalid PostgreSQL provisioning policy, target, or role configuration');
   process.exit(2);
 }
 
