@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 885,
+    "typescriptFiles": 887,
     "drizzleAll": {
       "from": 62,
       "innerJoin": 13,
