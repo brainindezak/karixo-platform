@@ -58,7 +58,8 @@ export async function rlsProvisioningPgConfig(env = process.env, lookup = dns.lo
     } else {
       if (env.NODE_ENV !== 'production') throw new Error('PRIVATE_PROVISIONING_REQUIRES_PRODUCTION');
       if (migrationTarget.host !== RUNFLARE_INTERNAL_DATABASE_HOST ||
-          runtimeTarget.host !== RUNFLARE_INTERNAL_DATABASE_HOST) {
+          runtimeTarget.host !== RUNFLARE_INTERNAL_DATABASE_HOST ||
+          migrationTarget.port !== 5432 || runtimeTarget.port !== 5432) {
         throw new Error('PRIVATE_PROVISIONING_ENDPOINT_NOT_APPROVED');
       }
       config = privateNetworkPgConfig(migrationUrl);

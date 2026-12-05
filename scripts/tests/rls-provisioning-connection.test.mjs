@@ -52,12 +52,18 @@ test('disable is rejected outside Production', async () => {
   );
 });
 
-test('disable rejects the Remote hostname even if a resolver returns a private address', async () => {
-  const env = privateEnv({
+test('disable rejects the Remote hostname and unapproved ports even if DNS is private', async () => {
+  const remoteEnv = privateEnv({
     DATABASE_URL: 'postgresql://karixo_runtime:runtime-pass@karixo-db-karixo.runflare.cloud:5432/karixo?sslmode=disable',
     MIGRATION_DATABASE_URL: 'postgresql://karixo_migrator:migration-pass@karixo-db-karixo.runflare.cloud:5432/karixo?sslmode=disable',
   });
-  await assert.rejects(rlsProvisioningPgConfig(env, privateLookup), /PROVISIONING_DATABASE_CONFIGURATION_REJECTED/);
+  await assert.rejects(rlsProvisioningPgConfig(remoteEnv, privateLookup), /PROVISIONING_DATABASE_CONFIGURATION_REJECTED/);
+
+  const wrongPortEnv = privateEnv({
+    DATABASE_URL: `postgresql://karixo_runtime:runtime-pass@${internalHost}:5433/karixo?sslmode=disable`,
+    MIGRATION_DATABASE_URL: `postgresql://karixo_migrator:migration-pass@${internalHost}:5433/karixo?sslmode=disable`,
+  });
+  await assert.rejects(rlsProvisioningPgConfig(wrongPortEnv, privateLookup), /PROVISIONING_DATABASE_CONFIGURATION_REJECTED/);
 });
 
 test('disable accepts private IPv6 ULA and rejects public, mixed, and non-IP DNS answers', async () => {
