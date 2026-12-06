@@ -77,6 +77,7 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 | SMS | `OTP_PROVIDER`، `MELIPAYAMAK_USERNAME`، `MELIPAYAMAK_PASSWORD`، `MELIPAYAMAK_PATTERN_ID` |
 | پرداخت | `PAYMENT_GATEWAY`، `PAYMENT_WEBHOOK_SECRET`، `ZIBAL_MERCHANT_KEY`، `ZARINPAL_MERCHANT_ID` |
 | Storage | `STORAGE_PROVIDER` + کلیدهای همان provider (روی Runflare می‌توانید S3 سازگار با `S3_FORCE_PATH_STYLE=true` استفاده کنید) |
+| اسکن فایل | `KARIXO_CLAMD_HOST`، `KARIXO_CLAMD_PORT`؛ نبود scanner در production آپلود را fail-closed می‌کند. `KARIXO_UPLOAD_SCAN_POLICY=allow-unscanned` فقط یک پذیرش ریسک صریح و صرفاً وقتی هیچ scanner enroll نشده است؛ scanner پیکربندی‌شدهٔ خراب همچنان fail-closed است. |
 | مشاهده‌پذیری | `SENTRY_DSN`، `SENTRY_ENVIRONMENT` (token آپلود فقط Build) |
 | Rate limit | `RATE_LIMIT_BACKEND`، `UPSTASH_REDIS_REST_URL`، `UPSTASH_REDIS_REST_TOKEN` (پیش‌فرض: پایدار روی DB) |
 

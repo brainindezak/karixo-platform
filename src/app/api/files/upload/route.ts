@@ -6,7 +6,7 @@ import { registerReservedChatUpload, releaseRejectedChatUpload, reserveChatUploa
 import { withChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
-import { scanUpload } from "@/services/storage/upload-scan";
+import { hasConfiguredScanner, scanUpload, uploadScanPolicy } from "@/services/storage/upload-scan";
 import { MINIO_CHAT_PREFIX } from "@/services/storage/minio-chat";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { storageService } from "@/services/storage/storage-service";
@@ -136,14 +136,19 @@ export async function POST(req: NextRequest) {
     // unavailable scanner fails closed in production and whenever a scanner
     // is configured, and is warned about (not silently allowed) elsewhere.
     const scan = await scanUpload(buf);
+    const scanPolicy = uploadScanPolicy();
     if (scan === "infected") {
       return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
     }
-    if (scan === "unavailable" && (process.env.KARIXO_CLAMD_HOST || isProductionRuntime())) {
+    if (scan === "unavailable" && scanPolicy !== "allow-unscanned" && (hasConfiguredScanner() || isProductionRuntime())) {
       return NextResponse.json({ error: "UPLOAD_SCAN_UNAVAILABLE" }, { status: 503 });
     }
     if (scan !== "clean") {
-      console.warn("[upload] malware scan unavailable — no scanner enrolled (KARIXO_CLAMD_HOST unset); allowing in non-production runtime");
+      console.warn(
+        scan === "unavailable" && scanPolicy === "allow-unscanned"
+          ? "[upload] malware scan skipped — KARIXO_UPLOAD_SCAN_POLICY=allow-unscanned"
+          : "[upload] malware scan unavailable — no scanner enrolled (KARIXO_CLAMD_HOST unset); allowing in non-production runtime"
+      );
     }
     const privateObject = isPrivateFolder(folder) || (signedS3 && bucket === "attachments");
     const prefix = signedS3 ? `${folder}/${provider}/v1` : folder === "chat" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;

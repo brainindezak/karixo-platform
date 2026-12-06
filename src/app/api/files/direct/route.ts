@@ -5,7 +5,7 @@ import { db } from '@/db';
 import { isUuid } from '@/core/validation/identifiers';
 import { RATE_LIMITS } from '@/core/security/rateLimiter';
 import { configuredS3Provider, isS3WriteProvider } from '@/services/storage/arvan-s3';
-import { scanUpload } from '@/services/storage/upload-scan';
+import { scanUpload, uploadScanPolicy } from '@/services/storage/upload-scan';
 import { MAX_UPLOAD_BYTES } from '@/services/storage/file-limits';
 import { extFromMime, validateFileFormat } from '@/services/storage/file-signature';
 import { storedFiles } from '@/db/schema';
@@ -70,9 +70,12 @@ export async function POST(req: NextRequest) {
           await mark('rejected'); return chatError(400, 'INVALID_FILE');
         }
         const scan = await scanUpload(bytes);
-        if (scan !== 'clean') {
+        if (scan !== 'clean' && !(scan === 'unavailable' && uploadScanPolicy() === 'allow-unscanned')) {
           await mark(scan === 'infected' ? 'rejected' : 'pending');
           return chatError(scan === 'infected' ? 400 : 503, scan === 'infected' ? 'INVALID_FILE' : 'UPLOAD_SCAN_UNAVAILABLE');
+        }
+        if (scan !== 'clean') {
+          console.warn('[direct-upload] malware scan skipped — KARIXO_UPLOAD_SCAN_POLICY=allow-unscanned');
         }
         const visibility = bucket === 'attachments' ? 'private' : 'public';
         const result = await adapter.upload({ key: intent.object_key, bucket, data: bytes, contentType: intent.content_type, public: visibility === 'public' });
