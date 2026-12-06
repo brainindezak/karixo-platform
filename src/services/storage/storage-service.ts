@@ -12,6 +12,7 @@ import { isProductionRuntime } from "@/core/dev/devMode";
 import { FailClosedStorageProvider, MockStorageProvider, SupabaseStorageProvider } from "./storage-provider";
 
 import { MINIO_CHAT_PREFIX, MinioChatProvider } from "./minio-chat";
+import { isAllowedUploadMime, MAX_UPLOAD_BYTES, MIN_UPLOAD_BYTES } from "./file-limits";
 
 import { ArvanS3Provider, isArvanKey, isManagedS3Key, isS3WriteProvider } from "./arvan-s3";
 
@@ -70,6 +71,10 @@ class StorageService {
   }
 
   async upload(input: UploadInput): Promise<UploadResult> {
+    if (input.data.byteLength < MIN_UPLOAD_BYTES || input.data.byteLength > MAX_UPLOAD_BYTES ||
+        !isAllowedUploadMime(input.contentType ?? "")) {
+      return { success: false, key: input.key, errorCode: "invalid_file" };
+    }
     try {
       return await this.withTimeout(() => this.getProvider(input.key).upload(input));
     } catch (err) {

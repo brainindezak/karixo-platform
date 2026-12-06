@@ -2382,6 +2382,7 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const raceSettlementBooking = `bk_rls_${crypto.randomUUID()}`;
     const scheduleCategory = `rls-calendar-category-${crypto.randomUUID()}`;
     const scheduleService = `rls-calendar-service-${crypto.randomUUID()}`;
+    const scheduleWriteService = `rls-calendar-write-service-${crypto.randomUUID()}`;
     const scheduleBooking = `bk_rls_${crypto.randomUUID()}`;
     const scheduleOtherBooking = `bk_rls_${crypto.randomUUID()}`;
     const scheduleCreatedBooking = `bk_rls_${crypto.randomUUID()}`;
@@ -2403,8 +2404,9 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
         raceClientSettlementProfile,raceClientSettlement]);
     await admin.query(`INSERT INTO public.categories(id,name,slug) VALUES ($1,'RLS calendar fixture',$2)`,
       [scheduleCategory, scheduleCategory]);
-    await admin.query(`INSERT INTO public.services(id,category_id,name,slug,min_price) VALUES ($1,$2,'RLS calendar service',$3,100)`,
-      [scheduleService, scheduleCategory, scheduleService]);
+    await admin.query(`INSERT INTO public.services(id,category_id,name,slug,min_price) VALUES
+      ($1,$2,'RLS calendar service',$3,100),($4,$2,'RLS service-write fixture',$5,100)`,
+      [scheduleService, scheduleCategory, scheduleService, scheduleWriteService, scheduleWriteService]);
     await admin.query(`INSERT INTO public.booking_settings(specialist_id,is_booking_enabled) VALUES ($1,true),($2,false)`,
       [scheduleOwnerProfile,scheduleHiddenProfile]);
     await admin.query(`INSERT INTO public.availability_rules(specialist_id,day_of_week,start_time,end_time) VALUES
@@ -2589,6 +2591,26 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       const ownUpdate = await tx.execute(sql`UPDATE public.booking_settings SET daily_capacity=9 WHERE specialist_id=${scheduleOwnerProfile} RETURNING id`);
       const ownInsert = await tx.execute(sql`INSERT INTO public.availability_exceptions(specialist_id,exception_date,reason)
         VALUES (${scheduleOwnerProfile},'2099-01-01','owner fixture') RETURNING id`);
+      // Reproduce the specialist service-save write sequence with the real
+      // least-privilege runtime role and a signed owner identity. This is a
+      // PostgreSQL integration check, not a mocked permission assertion.
+      const ownClaimInsert = await tx.execute(sql`INSERT INTO public.specialist_services(specialist_id,service_id,is_active)
+        VALUES (${scheduleOwnerProfile},${scheduleWriteService},true) RETURNING id`);
+      const ownQualificationInsert = await tx.execute(sql`INSERT INTO public.specialist_service_qualifications
+        (specialist_id,service_id,status,path,evidence_summary)
+        VALUES (${scheduleOwnerProfile},${scheduleWriteService},'review_required','documented','{}'::jsonb) RETURNING id`);
+      const ownConfigInsert = await tx.execute(sql`INSERT INTO public.service_booking_configs
+        (specialist_id,service_id,booking_type,service_category,booking_mode,is_deposit_required,deposit_percentage,
+         duration_minutes,price_override,is_active,delivery_modes,requires_visit,requires_scheduling,accepts_urgent,
+         service_area_city_ids,service_radius_km,allows_outside_area,customer_prerequisites,accepts_milestone_work,updated_at)
+         VALUES (${scheduleOwnerProfile},${scheduleWriteService},'direct','appointment','direct_booking',false,0,
+         60,'120.00',true,'["online"]'::jsonb,false,true,false,'[]'::jsonb,NULL,false,NULL,false,statement_timestamp()) RETURNING id`);
+      const ownConfigUpdate = await tx.execute(sql`UPDATE public.service_booking_configs SET
+        booking_type='direct',service_category='appointment',booking_mode='direct_booking',is_deposit_required=false,
+        deposit_percentage=0,duration_minutes=45,price_override='125.00',is_active=true,delivery_modes='["online"]'::jsonb,
+        requires_visit=false,requires_scheduling=true,accepts_urgent=false,service_area_city_ids='[]'::jsonb,
+        service_radius_km=NULL,allows_outside_area=false,customer_prerequisites=NULL,accepts_milestone_work=false,
+        updated_at=statement_timestamp() WHERE specialist_id=${scheduleOwnerProfile} AND service_id=${scheduleWriteService} RETURNING id`);
       let forgedInsertRejected = false;
       try {
         await tx.transaction(savepoint => savepoint.execute(sql`INSERT INTO public.booking_settings(specialist_id)
@@ -2596,7 +2618,9 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       } catch { forgedInsertRejected = true; }
       return { settings:settings.rows, hiddenRules:hiddenRules.rowCount, hiddenConfig:hiddenConfig.rowCount,
         hiddenClaim:hiddenClaim.rowCount, crossUpdate:crossUpdate.rowCount, ownUpdate:ownUpdate.rowCount,
-        ownInsert:ownInsert.rowCount, forgedInsertRejected };
+        ownInsert:ownInsert.rowCount, ownClaimInsert:ownClaimInsert.rowCount,
+        ownQualificationInsert:ownQualificationInsert.rowCount, ownConfigInsert:ownConfigInsert.rowCount,
+        ownConfigUpdate:ownConfigUpdate.rowCount, forgedInsertRejected };
     }));
     assert.deepEqual(calendarAsOwner.settings,[{specialist_id:scheduleOwnerProfile}]);
     assert.equal(calendarAsOwner.hiddenRules,0);
@@ -2605,6 +2629,10 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     assert.equal(calendarAsOwner.crossUpdate,0,'owner cannot mutate another specialist calendar');
     assert.equal(calendarAsOwner.ownUpdate,1,'signed specialist retains own calendar management');
     assert.equal(calendarAsOwner.ownInsert,1,'signed specialist retains own calendar exception creation');
+    assert.equal(calendarAsOwner.ownClaimInsert,1,'real karixo_runtime may create an owned service claim');
+    assert.equal(calendarAsOwner.ownQualificationInsert,1,'real karixo_runtime may create the service qualification row');
+    assert.equal(calendarAsOwner.ownConfigInsert,1,'real karixo_runtime may insert the configuration columns written by the API');
+    assert.equal(calendarAsOwner.ownConfigUpdate,1,'real karixo_runtime may update the configuration columns written by the API');
     assert.equal(calendarAsOwner.forgedInsertRejected,true,'signed specialist cannot create a calendar for a different specialist');
 
     await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:scheduleClient},tx=>tx.execute(sql`

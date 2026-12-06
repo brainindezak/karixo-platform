@@ -124,7 +124,26 @@ JS
   clean env \
     KARIXO_RLS_TEST_ADMIN_DATABASE_URL="postgresql://karixo_qa@localhost/karixo_security_test?host=$work/sock" \
     KARIXO_RLS_TEST_RUNTIME_DATABASE_URL="postgresql://karixo_runtime@localhost/karixo_security_test?host=$work/sock" \
+    KARIXO_RLS_TEST_SECRET="$rls_secret" \
     node --import tsx --test scripts/tests/realtime-rbac.integration.test.mjs scripts/tests/rls-identity-disposable.test.mjs
+  clean env \
+    KARIXO_RLS_TEST_ADMIN_DATABASE_URL="postgresql://karixo_qa@localhost/karixo_security_test?host=$work/sock" \
+    KARIXO_RLS_TEST_SECRET="$rls_secret" \
+    node --input-type=module <<'JS'
+import pg from 'pg';
+const db = new pg.Client({ connectionString: process.env.KARIXO_RLS_TEST_ADMIN_DATABASE_URL });
+await db.connect();
+try {
+  await db.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
+    ON CONFLICT(singleton) DO UPDATE SET secret=excluded.secret,updated_at=now()`,
+    [Buffer.from(process.env.KARIXO_RLS_TEST_SECRET,'hex')]);
+} finally { await db.end(); }
+JS
+  clean env \
+    KARIXO_RLS_TEST_ADMIN_DATABASE_URL="postgresql://karixo_qa@localhost/karixo_security_test?host=$work/sock" \
+    KARIXO_RLS_TEST_RUNTIME_DATABASE_URL="postgresql://karixo_runtime@localhost/karixo_security_test?host=$work/sock" \
+    KARIXO_RLS_TEST_SECRET="$rls_secret" \
+    node --import tsx scripts/tests/service-booking-http-disposable.mjs
   exit
 fi
 if [[ "$mode" == disposable ]]; then

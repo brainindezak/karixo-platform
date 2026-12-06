@@ -42,6 +42,8 @@ import {
   IDENTITY_APPROVED_STATUSES,
   IDENTITY_REQUIRED_DOCUMENT_TYPES,
   deriveIdentityState,
+  identityStateBadgeVariant,
+  identityStateLabelFa,
   isIdentityApproved,
 } from "@/core/trust/identityStatus";
 import {
@@ -318,6 +320,13 @@ function main() {
     ["pending", "rejected", "suspended", "expired", "under_review", "not_started", "", null, undefined].every(
       (s) => !isIdentityApproved(s)
     )
+  );
+  check(
+    "2a every persisted identity state has a distinct specialist-facing label",
+    new Set(["approved", "pending", "under_review", "rejected", "suspended", "expired", "not_started", "unknown"]
+      .map((value) => identityStateLabelFa(deriveIdentityState(value)))).size === 8 &&
+      identityStateLabelFa(deriveIdentityState("rejected")) === "رد شده" &&
+      identityStateBadgeVariant(deriveIdentityState("rejected")) === "danger"
   );
 
   const levelA = deriveIdentityLevel({
