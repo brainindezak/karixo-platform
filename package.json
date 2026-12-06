@@ -22,6 +22,7 @@
     "migrate": "node scripts/migrate.mjs",
     "migrate:managed:check": "node scripts/migrate.mjs --managed-check",
     "migrate:managed": "node scripts/migrate.mjs --managed-apply",
+    "managed-target:enroll": "node scripts/enroll-managed-target.mjs",
     "db:sync-reference": "node scripts/.build/reference-data.cjs",
     "db:sync-reference:check": "node scripts/.build/reference-data.cjs --check",
     "db:sync-reference:src": "node --import tsx src/db/sync-reference-data.ts",
@@ -95,5 +96,10 @@
     "tsx": "^4.19.2",
     "typescript": "5.9.3",
     "ws": "8.23.0"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils@3.3.2": {
+      "esbuild": "0.25.12"
+    }
   }
 }

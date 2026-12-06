@@ -1,4 +1,5 @@
 import { createConnection } from "node:net";
+import { MAX_UPLOAD_BYTES } from "./file-limits";
 
 /** ClamAV INSTREAM on an operator-enrolled PRIVATE service only. No filename,
  * request metadata, or scanner response is logged. A failure never releases bytes. */
@@ -6,7 +7,7 @@ export async function scanUpload(data: Uint8Array, env: Record<string, string | 
   const host = env.KARIXO_CLAMD_HOST;
   const port = Number(env.KARIXO_CLAMD_PORT || 3310);
   if (!host || !/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/i.test(host) ||
-      !Number.isInteger(port) || port < 1 || port > 65535 || data.byteLength > 10 * 1024 * 1024) return "unavailable";
+      !Number.isInteger(port) || port < 1 || port > 65535 || data.byteLength > MAX_UPLOAD_BYTES) return "unavailable";
   return new Promise((resolve) => {
     const socket = createConnection({ host, port });
     const done = (result: "clean" | "infected" | "unavailable") => { clearTimeout(timer); socket.destroy(); resolve(result); };

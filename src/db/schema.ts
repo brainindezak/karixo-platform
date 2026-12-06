@@ -745,6 +745,28 @@ export const marketplaceRequests = pgView("karixo_marketplace_requests", {
   preferredDate: timestamp("preferred_date", { withTimezone: true }),
 }).existing();
 
+/**
+ * Safe public projection of the `users` rows that back a listed specialist.
+ *
+ * `users` is identity-bound by 0102, so an unauthenticated reader cannot join
+ * it directly — that is what made the public directory render empty. Adding a
+ * "publicly listed" branch to the RLS policy instead would expose all 22 user
+ * columns (phone, email, login timestamps) to anonymous connections, because
+ * RLS is row-level. This view is the narrow alternative: it carries only the
+ * four display fields the marketplace actually publishes, and it is the only
+ * user-facing way to reach a specialist's name. See
+ * `drizzle/0107_users_public_listing_visibility.sql`.
+ */
+export const marketplaceSpecialistAccounts = pgView("karixo_marketplace_specialist_accounts", {
+  userId: text("user_id").notNull(),
+  firstName: varchar("first_name", { length: 100 }),
+  lastName: varchar("last_name", { length: 100 }),
+  avatarUrl: text("avatar_url"),
+  /** Always true: the view's WHERE clause already requires it. Exposed so the
+   *  routes keep branching on the same flag they always did. */
+  isActive: boolean("is_active").notNull(),
+}).existing();
+
 // ─── OFFERS ─────────────────────────────────────────────────────────────────
 
 export const offers = pgTable("offers", {
@@ -1833,8 +1855,10 @@ export const userActivityLogs = pgTable(
   "user_activity_logs",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    // Nullable since 0105: anonymous pre-session events (failed-login markers)
+    // carry no resolved account. The 'unknown' sentinel could never satisfy
+    // the FK to users.id anyway, so those rows were always lost.
     userId: text("user_id")
-      .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     action: varchar("action", { length: 200 }).notNull(),
     entityType: varchar("entity_type", { length: 50 }).notNull(),

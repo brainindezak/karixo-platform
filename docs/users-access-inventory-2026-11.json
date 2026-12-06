@@ -1,28 +1,28 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 883,
+    "typescriptFiles": 887,
     "drizzleAll": {
-      "from": 67,
-      "innerJoin": 30,
+      "from": 62,
+      "innerJoin": 13,
       "leftJoin": 23,
       "rightJoin": 0,
       "fullJoin": 0,
-      "insert": 41,
+      "insert": 40,
       "update": 26,
       "delete": 44
     },
     "drizzleProduct": {
-      "from": 51,
-      "innerJoin": 26,
+      "from": 46,
+      "innerJoin": 9,
       "leftJoin": 23,
       "rightJoin": 0,
       "fullJoin": 0,
-      "insert": 4,
+      "insert": 3,
       "update": 17,
       "delete": 0
     },
-    "rawSqlCandidates": 121
+    "rawSqlCandidates": 130
   },
   "drizzle": [
     {
@@ -221,10 +221,10 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/admin/dashboard/route.ts",
-      "line": 38,
+      "line": 43,
       "operation": "from",
       "category": "staff-or-administration",
-      "function": "GET",
+      "function": "<anonymous>",
       "referencedColumns": [],
       "wildcardProjection": false,
       "writeProjections": [],
@@ -233,7 +233,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/admin/dashboard/route.ts",
-      "line": 127,
+      "line": 132,
       "operation": "from",
       "category": "staff-or-administration",
       "function": "<anonymous>",
@@ -346,7 +346,7 @@
       "line": 219,
       "operation": "from",
       "category": "staff-or-administration",
-      "function": "POST",
+      "function": "<anonymous>",
       "referencedColumns": [
         "id",
         "role"
@@ -477,7 +477,7 @@
       "line": 19,
       "operation": "leftJoin",
       "category": "staff-or-administration",
-      "function": "GET",
+      "function": "<anonymous>",
       "referencedColumns": [
         "id",
         "username"
@@ -492,7 +492,7 @@
       "line": 46,
       "operation": "leftJoin",
       "category": "staff-or-administration",
-      "function": "GET",
+      "function": "<anonymous>",
       "referencedColumns": [
         "id",
         "mustChangePassword",
@@ -508,7 +508,7 @@
       "line": 217,
       "operation": "update",
       "category": "staff-or-administration",
-      "function": "PATCH",
+      "function": "<anonymous>",
       "referencedColumns": [
         "id"
       ],
@@ -529,10 +529,10 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/admin/system-users/route.ts",
-      "line": 88,
+      "line": 89,
       "operation": "leftJoin",
       "category": "staff-or-administration",
-      "function": "GET",
+      "function": "<anonymous>",
       "referencedColumns": [
         "id",
         "mustChangePassword",
@@ -621,7 +621,7 @@
       "line": 29,
       "operation": "from",
       "category": "staff-or-administration",
-      "function": "GET",
+      "function": "<anonymous>",
       "referencedColumns": [
         "avatarUrl",
         "createdAt",
@@ -658,77 +658,8 @@
     },
     {
       "kind": "drizzle",
-      "file": "src/app/api/auth/otp/request/route.ts",
-      "line": 85,
-      "operation": "from",
-      "category": "pre-authentication",
-      "function": "POST",
-      "referencedColumns": [
-        "deletedAt",
-        "id",
-        "isActive",
-        "isVerified",
-        "phone",
-        "role",
-        "suspendedAt"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/app/api/auth/otp/request/route.ts",
-      "line": 116,
-      "operation": "insert",
-      "category": "pre-authentication",
-      "function": "POST",
-      "referencedColumns": [],
-      "wildcardProjection": false,
-      "writeProjections": [
-        {
-          "method": "values",
-          "fields": [
-            "id",
-            "phone",
-            "role",
-            "isActive",
-            "isVerified"
-          ],
-          "wildcard": false,
-          "reference": null
-        }
-      ],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 185,
-      "operation": "from",
-      "category": "pre-authentication",
-      "function": "POST",
-      "referencedColumns": [
-        "acceptedTerms",
-        "deletedAt",
-        "firstName",
-        "id",
-        "isActive",
-        "isVerified",
-        "lastName",
-        "phone",
-        "role",
-        "suspendedAt",
-        "termsVersion"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 217,
+      "line": 234,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -752,7 +683,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 285,
+      "line": 308,
       "operation": "insert",
       "category": "pre-authentication",
       "function": "POST",
@@ -783,7 +714,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 302,
+      "line": 325,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -807,7 +738,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 310,
+      "line": 333,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -837,7 +768,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 323,
+      "line": 346,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -861,7 +792,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 326,
+      "line": 349,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -889,7 +820,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 337,
+      "line": 360,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -913,7 +844,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 408,
+      "line": 431,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -937,31 +868,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/recovery/verify/route.ts",
-      "line": 107,
-      "operation": "from",
-      "category": "pre-authentication",
-      "function": "POST",
-      "referencedColumns": [
-        "acceptedTerms",
-        "deletedAt",
-        "firstName",
-        "id",
-        "isActive",
-        "isVerified",
-        "lastName",
-        "phone",
-        "role",
-        "suspendedAt",
-        "termsVersion"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/app/api/auth/recovery/verify/route.ts",
-      "line": 174,
+      "line": 171,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -1009,31 +916,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/webauthn/login/verify/route.ts",
-      "line": 120,
-      "operation": "from",
-      "category": "pre-authentication",
-      "function": "POST",
-      "referencedColumns": [
-        "acceptedTerms",
-        "deletedAt",
-        "firstName",
-        "id",
-        "isActive",
-        "isVerified",
-        "lastName",
-        "phone",
-        "role",
-        "suspendedAt",
-        "termsVersion"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/app/api/auth/webauthn/login/verify/route.ts",
-      "line": 212,
+      "line": 210,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -1091,55 +974,8 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/explore/specialists/[id]/route.ts",
-      "line": 32,
-      "operation": "innerJoin",
-      "category": "public-discovery",
-      "function": "GET",
-      "referencedColumns": [
-        "avatarUrl",
-        "firstName",
-        "id",
-        "lastName"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/app/api/explore/specialists/[id]/route.ts",
-      "line": 63,
+      "line": 64,
       "operation": "leftJoin",
-      "category": "public-discovery",
-      "function": "GET",
-      "referencedColumns": [
-        "firstName",
-        "id",
-        "lastName"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/app/api/explore/specialists/route.ts",
-      "line": 44,
-      "operation": "innerJoin",
-      "category": "public-discovery",
-      "function": "GET",
-      "referencedColumns": [
-        "id"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/app/api/explore/specialists/route.ts",
-      "line": 50,
-      "operation": "innerJoin",
       "category": "public-discovery",
       "function": "GET",
       "referencedColumns": [
@@ -1221,22 +1057,6 @@
     },
     {
       "kind": "drizzle",
-      "file": "src/app/api/reports/route.ts",
-      "line": 82,
-      "operation": "from",
-      "category": "relationship-or-service-workflow",
-      "function": "<anonymous>",
-      "referencedColumns": [
-        "id"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": [
-        "callerUser"
-      ]
-    },
-    {
-      "kind": "drizzle",
       "file": "src/app/api/reviews/route.ts",
       "line": 66,
       "operation": "leftJoin",
@@ -1246,21 +1066,6 @@
         "firstName",
         "id",
         "lastName"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/app/api/specialists/[id]/availability/route.ts",
-      "line": 53,
-      "operation": "innerJoin",
-      "category": "public-discovery",
-      "function": "GET",
-      "referencedColumns": [
-        "id",
-        "isActive"
       ],
       "wildcardProjection": false,
       "writeProjections": [],
@@ -1291,38 +1096,6 @@
       "identityHints": [
         "callerUser"
       ]
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/app/api/specialists/route.ts",
-      "line": 252,
-      "operation": "innerJoin",
-      "category": "public-discovery",
-      "function": "GET",
-      "referencedColumns": [
-        "id"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/app/api/specialists/route.ts",
-      "line": 261,
-      "operation": "innerJoin",
-      "category": "public-discovery",
-      "function": "GET",
-      "referencedColumns": [
-        "avatarUrl",
-        "firstName",
-        "id",
-        "isActive",
-        "lastName"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
     },
     {
       "kind": "drizzle",
@@ -1492,56 +1265,8 @@
     },
     {
       "kind": "drizzle",
-      "file": "src/core/agent/KarixoAgentCore.ts",
-      "line": 133,
-      "operation": "innerJoin",
-      "category": "application-service-review",
-      "function": "parseAndSearch",
-      "referencedColumns": [
-        "firstName",
-        "id",
-        "lastName"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/core/agent/KarixoAgentCore.ts",
-      "line": 571,
-      "operation": "innerJoin",
-      "category": "application-service-review",
-      "function": "matchmakeRequest",
-      "referencedColumns": [
-        "firstName",
-        "id",
-        "lastName"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
       "file": "src/core/agent/realAiAgent.ts",
-      "line": 120,
-      "operation": "innerJoin",
-      "category": "application-service-review",
-      "function": "executeAgentTool",
-      "referencedColumns": [
-        "firstName",
-        "id",
-        "lastName"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/core/agent/realAiAgent.ts",
-      "line": 179,
+      "line": 192,
       "operation": "from",
       "category": "application-service-review",
       "function": "executeAgentTool",
@@ -1922,146 +1647,6 @@
       "function": "deliver",
       "referencedColumns": [
         "email",
-        "id"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/services/search/specialistSearch.ts",
-      "line": 188,
-      "operation": "innerJoin",
-      "category": "public-discovery",
-      "function": "searchSpecialistsDb",
-      "referencedColumns": [
-        "avatarUrl",
-        "deletedAt",
-        "firstName",
-        "id",
-        "isActive",
-        "lastName",
-        "role",
-        "suspendedAt"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/services/search/specialistSearch.ts",
-      "line": 210,
-      "operation": "innerJoin",
-      "category": "public-discovery",
-      "function": "getSitemapSpecialists",
-      "referencedColumns": [
-        "avatarUrl",
-        "deletedAt",
-        "firstName",
-        "id",
-        "isActive",
-        "lastName",
-        "role",
-        "suspendedAt"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/services/search/specialistSearch.ts",
-      "line": 228,
-      "operation": "innerJoin",
-      "category": "public-discovery",
-      "function": "hasPublicSpecialistProfile",
-      "referencedColumns": [
-        "avatarUrl",
-        "deletedAt",
-        "firstName",
-        "id",
-        "isActive",
-        "lastName",
-        "role",
-        "suspendedAt"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/services/search/specialistSearch.ts",
-      "line": 241,
-      "operation": "innerJoin",
-      "category": "public-discovery",
-      "function": "getSpecialistByIdDb",
-      "referencedColumns": [
-        "avatarUrl",
-        "deletedAt",
-        "firstName",
-        "id",
-        "isActive",
-        "lastName",
-        "role",
-        "suspendedAt"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/services/seo/serviceSeo.ts",
-      "line": 173,
-      "operation": "innerJoin",
-      "category": "application-service-review",
-      "function": "fetchServiceLocationSupply",
-      "referencedColumns": [
-        "id"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/services/seo/serviceSeo.ts",
-      "line": 207,
-      "operation": "innerJoin",
-      "category": "application-service-review",
-      "function": "fetchServiceCitySupply",
-      "referencedColumns": [
-        "id"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/services/seo/serviceSeo.ts",
-      "line": 259,
-      "operation": "innerJoin",
-      "category": "application-service-review",
-      "function": "fetchServiceSupplyCount",
-      "referencedColumns": [
-        "id"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/services/seo/serviceSeo.ts",
-      "line": 416,
-      "operation": "innerJoin",
-      "category": "application-service-review",
-      "function": "getIndexableServiceMatrix",
-      "referencedColumns": [
         "id"
       ],
       "wildcardProjection": false,
@@ -3424,7 +3009,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/search-consistency.test.ts",
-      "line": 363,
+      "line": 396,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -4334,57 +3919,57 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/startup-check.mjs",
-      "line": 237,
+      "line": 294,
       "sqlVerb": "FROM",
       "category": "application-service-review"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 91,
+      "line": 114,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 100,
+      "line": 123,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 131,
+      "line": 237,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 205,
-      "sqlVerb": "FROM",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 208,
+      "line": 241,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 209,
+      "line": 244,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/adopt-runflare.integration.test.mjs",
-      "line": 231,
+      "line": 273,
       "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/audit-append-only-disposable.test.ts",
+      "line": 60,
+      "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
@@ -4474,28 +4059,21 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-billing-pg.ts",
-      "line": 23,
+      "line": 24,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-billing-pg.ts",
-      "line": 26,
+      "line": 27,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-billing-pg.ts",
-      "line": 105,
-      "sqlVerb": "UPDATE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/identity-billing-pg.ts",
-      "line": 250,
+      "line": 106,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
@@ -4509,7 +4087,14 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/identity-billing-pg.ts",
-      "line": 310,
+      "line": 252,
+      "sqlVerb": "UPDATE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/identity-billing-pg.ts",
+      "line": 311,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
@@ -4621,7 +4206,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/maintenance-disposable.test.ts",
-      "line": 84,
+      "line": 96,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
@@ -4705,21 +4290,28 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/realtime-rbac.integration.test.mjs",
-      "line": 151,
+      "line": 156,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/realtime-rbac.integration.test.mjs",
-      "line": 153,
+      "line": 158,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/realtime-rbac.integration.test.mjs",
+      "line": 160,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/realtime-rbac.integration.test.mjs",
-      "line": 182,
+      "line": 191,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
@@ -4733,196 +4325,252 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 105,
+      "line": 148,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 111,
-      "sqlVerb": "DELETE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 113,
-      "sqlVerb": "FROM",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 118,
-      "sqlVerb": "DELETE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 156,
-      "sqlVerb": "DELETE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 165,
+      "line": 213,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 186,
-      "sqlVerb": "INSERT",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 507,
-      "sqlVerb": "INSERT",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 769,
-      "sqlVerb": "DELETE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 881,
-      "sqlVerb": "INSERT",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 1297,
-      "sqlVerb": "INSERT",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 1457,
-      "sqlVerb": "FROM",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 1986,
-      "sqlVerb": "DELETE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2117,
-      "sqlVerb": "INSERT",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2145,
-      "sqlVerb": "DELETE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2174,
-      "sqlVerb": "INSERT",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2275,
-      "sqlVerb": "FROM",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2278,
+      "line": 221,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2306,
-      "sqlVerb": "FROM",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2308,
+      "line": 222,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2316,
-      "sqlVerb": "FROM",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2335,
-      "sqlVerb": "FROM",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2337,
-      "sqlVerb": "UPDATE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2345,
-      "sqlVerb": "FROM",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2542,
+      "line": 224,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2553,
+      "line": 226,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 231,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 318,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 327,
       "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 348,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 669,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 937,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 1049,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 1465,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 1620,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 1629,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 1644,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 1654,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 1656,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2184,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2334,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2362,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2391,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2492,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2495,
+      "sqlVerb": "UPDATE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2523,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2525,
+      "sqlVerb": "UPDATE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2533,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2552,
+      "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
       "line": 2554,
+      "sqlVerb": "UPDATE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2562,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2560,
+      "line": 2759,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2770,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2771,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2777,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2781,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
@@ -4943,7 +4591,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "src/app/api/health/route.ts",
-      "line": 17,
+      "line": 18,
       "sqlVerb": "FROM",
       "category": "application-service-review"
     },
@@ -4985,21 +4633,21 @@
     {
       "kind": "raw-sql-candidate",
       "file": "src/services/auth/step-up-service.ts",
-      "line": 42,
+      "line": 49,
       "sqlVerb": "FROM",
       "category": "application-service-review"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "src/services/auth/step-up-service.ts",
-      "line": 51,
+      "line": 58,
       "sqlVerb": "JOIN",
       "category": "application-service-review"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "src/services/auth/step-up-service.ts",
-      "line": 61,
+      "line": 68,
       "sqlVerb": "FROM",
       "category": "application-service-review"
     },
@@ -5076,14 +4724,14 @@
     {
       "kind": "raw-sql-candidate",
       "file": "src/services/identity/billing.ts",
-      "line": 297,
+      "line": 304,
       "sqlVerb": "FROM",
       "category": "application-service-review"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "src/services/identity/billing.ts",
-      "line": 347,
+      "line": 354,
       "sqlVerb": "JOIN",
       "category": "application-service-review"
     },
@@ -5132,7 +4780,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "src/services/identity/pilot.ts",
-      "line": 45,
+      "line": 53,
       "sqlVerb": "FROM",
       "category": "application-service-review"
     },

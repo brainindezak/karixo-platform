@@ -11,6 +11,7 @@ import {
   serviceBookingConfigs,
   categories,
   specialistServiceQualifications,
+  marketplaceSpecialistAccounts,
 } from "@/db/schema";
 
 import { identityApprovedFilter } from "@/db/identity-status";
@@ -105,7 +106,7 @@ export async function GET(req: NextRequest) {
   const conditions: SQL[] = [...DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS];
 
   // Base: only active users
-  conditions.push(eq(users.isActive, true));
+  conditions.push(eq(marketplaceSpecialistAccounts.isActive, true));
 
   // Public marketplace searches must never reveal unapproved specialist profiles.
   // Staff review queues use the separately authorized /api/admin/specialists API.
@@ -150,8 +151,8 @@ export async function GET(req: NextRequest) {
     const like = `%${search}%`;
     conditions.push(
       sql`(
-        ${users.firstName} ilike ${like} or
-        ${users.lastName} ilike ${like} or
+        ${marketplaceSpecialistAccounts.firstName} ilike ${like} or
+        ${marketplaceSpecialistAccounts.lastName} ilike ${like} or
         ${specialistProfiles.bio} ilike ${like} or
         ${specialistProfiles.skills}::text ilike ${like}
       )`
@@ -252,7 +253,7 @@ export async function GET(req: NextRequest) {
     const totalRows = await db
       .select({ value: count(sql`distinct ${specialistProfiles.id}`) })
       .from(specialistProfiles)
-      .innerJoin(users, eq(specialistProfiles.userId, users.id))
+      .innerJoin(marketplaceSpecialistAccounts, eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId))
       .where(whereClause);
 
     const total = Number(totalRows[0]?.value ?? 0);
@@ -261,9 +262,9 @@ export async function GET(req: NextRequest) {
     const rows = await db
       .select({
         id: specialistProfiles.id,
-        firstName: users.firstName,
-        lastName: users.lastName,
-        avatarUrl: users.avatarUrl,
+        firstName: marketplaceSpecialistAccounts.firstName,
+        lastName: marketplaceSpecialistAccounts.lastName,
+        avatarUrl: marketplaceSpecialistAccounts.avatarUrl,
         bio: specialistProfiles.bio,
         rating: specialistProfiles.rating,
         totalReviews: specialistProfiles.totalReviews,
@@ -279,10 +280,10 @@ export async function GET(req: NextRequest) {
         minProjectPrice: specialistProfiles.minProjectPrice,
         hourlyRate: specialistProfiles.hourlyRate,
         trustScore: specialistProfiles.trustScore,
-        userIsActive: users.isActive,
+        userIsActive: marketplaceSpecialistAccounts.isActive,
       })
       .from(specialistProfiles)
-      .innerJoin(users, eq(specialistProfiles.userId, users.id))
+      .innerJoin(marketplaceSpecialistAccounts, eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId))
       .leftJoin(provinces, eq(specialistProfiles.provinceId, provinces.id))
       .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
       .where(whereClause)

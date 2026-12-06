@@ -2,6 +2,7 @@
 // File upload and storage abstraction. Uses mock in dev, cloud in production.
 
 import { apiService } from "./apiService";
+import { validateUploadFile } from "@/services/storage/file-limits";
 
 
 export interface UploadResult {
@@ -27,6 +28,8 @@ class StorageService {
     file: File,
     folder: string = "general"
   ): Promise<UploadResult> {
+    const validationError = validateUploadFile(file);
+    if (validationError) return { success: false, error: validationError };
     // Mock implementation: convert to base64 and store in localStorage
     if (process.env.NEXT_PUBLIC_USE_MOCK_API === "true" || !process.env.NEXT_PUBLIC_API_URL) {
       return this.uploadMock(file, folder);

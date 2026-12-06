@@ -6,11 +6,13 @@ import { isUuid } from '@/core/validation/identifiers';
 import { RATE_LIMITS } from '@/core/security/rateLimiter';
 import { configuredS3Provider, isS3WriteProvider } from '@/services/storage/arvan-s3';
 import { scanUpload } from '@/services/storage/upload-scan';
+import { MAX_UPLOAD_BYTES } from '@/services/storage/file-limits';
 import { extFromMime, validateFileFormat } from '@/services/storage/file-signature';
 import { storedFiles } from '@/db/schema';
 import { chatError, readChatJson, requireChatCaller, CHAT_PRIVATE } from '../../_lib/chat-access';
 import { enforceRateLimit } from '../../_lib/rate-limit';
 import { accessUrlForFile, bucketForFolder, randomObjectKey } from '../../_lib/files';
+import { safeServiceErrorCode } from '@/core/observability/error-code';
 
 const imageTypes = new Set(['image/jpeg','image/png','image/webp','image/gif']);
 let finalizations = 0;
@@ -31,7 +33,7 @@ export async function POST(req: NextRequest) {
       if (typeof folder !== 'string' || !['avatars','portfolios','requests'].includes(folder) ||
           (folder === 'portfolios' && user.role !== 'specialist') || (folder === 'requests' && user.role !== 'client') ||
           typeof mime !== 'string' || !(imageTypes.has(mime) || (folder === 'requests' && mime === 'application/pdf')) ||
-          !Number.isSafeInteger(bytes) || Number(bytes) < 12 || Number(bytes) > (mime === 'application/pdf' ? 10 : 5) * 1024 * 1024 ||
+          !Number.isSafeInteger(bytes) || Number(bytes) < 12 || Number(bytes) > MAX_UPLOAD_BYTES ||
           typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) return chatError(400, 'INVALID_FILE');
       const limit = await enforceRateLimit(req, 'file:upload', RATE_LIMITS.fileUpload, user.id);
       if (limit) return limit;
@@ -83,7 +85,14 @@ export async function POST(req: NextRequest) {
           return file;
         });
         return ok({ id: file.id, url: accessUrlForFile(file.id) });
-      } catch { await mark('unconfirmed').catch(() => {}); return chatError(503, 'UPLOAD_OUTCOME_UNCONFIRMED'); }
+      } catch (error) {
+        console.warn('[direct-upload] finalization failed', { code: safeServiceErrorCode(error) });
+        await mark('unconfirmed').catch(() => {});
+        return chatError(503, 'UPLOAD_OUTCOME_UNCONFIRMED');
+      }
     } finally { finalizations--; }
-  } catch { return chatError(503, 'UPLOAD_UNAVAILABLE'); }
+  } catch (error) {
+    console.warn('[direct-upload] request failed', { code: safeServiceErrorCode(error) });
+    return chatError(503, 'UPLOAD_UNAVAILABLE');
+  }
 }

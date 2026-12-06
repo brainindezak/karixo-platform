@@ -4,15 +4,16 @@ import { identityTargetAttested, pilotFingerprintKey, pilotUser } from "@/servic
 import { MelipayamakProvider } from "@/services/otp/melipayamak-provider";
 import { randomInt } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { otpService } from "@/services/otp/otp-service";
 import { createOtpChallenge, invalidateActiveOtpChallenges } from "@/services/otp/otp-challenge-service";
 import { normalizeIranianMobile } from "@/services/otp/otp-phone";
-import { db, pool } from "@/db";
-import { users } from "@/db/schema";
+import { pool } from "@/db";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
 import { isAccountUsable } from "@/core/security/accountStatus";
+import { signedAuthCall } from "@/services/auth/signed-auth-db";
+import { lookupAccountStateByPhone } from "@/services/auth/preauth-account";
 import { isProductionRuntime } from "@/core/dev/devMode";
 import {
   AUTH_ENTRIES,
@@ -82,14 +83,10 @@ export async function POST(req: NextRequest) {
     }
 
     await ensureAuthSchema();
-    const [existingUser] = await db.select({
-      id: users.id,
-      role: users.role,
-      isActive: users.isActive,
-      isVerified: users.isVerified,
-      deletedAt: users.deletedAt,
-      suspendedAt: users.suspendedAt,
-    }).from(users).where(eq(users.phone, normalizedPhone)).limit(1);
+    // Pre-authentication account resolution. `users` is row-level secured
+    // (0102), so this read goes through the signed, transaction-bound definer
+    // function (0103) — never through an unscoped direct query.
+    const existingUser = await lookupAccountStateByPhone(normalizedPhone);
 
     // Enumeration-safe: blocked / deleted / suspended accounts get the same
     // 200 as everyone else, but no SMS and no usable challenge.
@@ -111,15 +108,15 @@ export async function POST(req: NextRequest) {
     });
 
     // Persist a pending user row so registration can complete, but NEVER store
-    // the plaintext OTP on the users table.
+    // the plaintext OTP on the users table. The phone is not verified yet, so
+    // no RLS identity is entered; the inert row is written through the purpose-
+    // bound signed definer function instead.
     if (!existingUser) {
-      await db.insert(users).values({
-        id: `pending_${Date.now()}_${randomInt(1_000_000, 9_999_999)}`,
-        phone: normalizedPhone,
-        role: "client",
-        isActive: true,
-        isVerified: false,
-      });
+      const pendingId = `pending_${Date.now()}_${randomInt(1_000_000, 9_999_999)}`;
+      await signedAuthCall(
+        (xid, nonce) => `karixo.auth.pending_account.v1|${xid}|${nonce}|${pendingId}|${normalizedPhone}`,
+        (xid, nonce, signature) => sql`SELECT public.karixo_auth_pending_account_create(${pendingId},${normalizedPhone},${xid}::bigint,${nonce}::uuid,${signature})`,
+      );
     }
 
     const pilotLogin = existingUser && pilotUser(process.env,existingUser.id,existingUser.role);

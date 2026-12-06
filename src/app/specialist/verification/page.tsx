@@ -19,6 +19,7 @@ import { showToast } from "@/components/ui/Toast";
 import { formatJalaliDate } from "@/core/utils/jalali";
 import { authHeaders } from "@/components/auth/session";
 import { processImage, uploadImage } from "@/core/utils/image";
+import { validateUploadFile } from "@/services/storage/file-limits";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import type { DocumentType } from "@/db/service-requirements";
 import type {
@@ -121,6 +122,11 @@ export default function VerificationPage() {
     input.onchange = async (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
+      const validationError = validateUploadFile(file);
+      if (validationError) {
+        showToast("error", validationError);
+        return;
+      }
       setUploadingType(type);
       playClickTick();
       try {

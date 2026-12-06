@@ -1,9 +1,9 @@
--- Apply explicitly as target owner after 0070. Create the NOLOGIN group and
+-- Apply explicitly as target owner after 0109 and managed-target creation. Create the NOLOGIN group and
 -- enroll only the dedicated nonowner Worker login (never Web or browser roles).
 BEGIN;
 SET LOCAL lock_timeout = '3s';
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='karixo_worker' AND NOT (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)) THEN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='karixo_worker' AND NOT (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)) THEN
     RAISE EXCEPTION 'safe worker group required';
   END IF;
   IF EXISTS (SELECT FROM pg_roles WHERE rolname IN ('anon','authenticated','karixo_backend_api') AND pg_has_role(oid,'karixo_worker','MEMBER')) THEN
@@ -11,7 +11,7 @@ DO $$ BEGIN
   END IF;
 END $$;
 GRANT USAGE ON SCHEMA public, karixo_ops TO karixo_worker;
-GRANT SELECT ON karixo_ops.managed_target TO karixo_worker;
+GRANT SELECT (singleton,target_id,database_oid) ON karixo_ops.managed_target TO karixo_worker;
 GRANT SELECT,INSERT,UPDATE ON public.release_jobs, public.release_worker_heartbeat TO karixo_worker;
 GRANT SELECT,INSERT ON public.release_job_receipts TO karixo_worker;
 GRANT INSERT ON public.scheduled_runs, public.booking_events TO karixo_worker;
@@ -66,6 +66,14 @@ GRANT EXECUTE ON FUNCTION public.karixo_rls_prune_read_notifications(integer) TO
 -- the worker group after the migrations — the documented order — must still
 -- leave the hourly slot_reservation_cleanup job runnable.
 GRANT EXECUTE ON FUNCTION public.karixo_rls_purge_slot_reservations(integer) TO karixo_worker;
+-- Activity-log retention moved behind a bounded SECURITY DEFINER prune (0102):
+-- karixo_runtime and karixo_worker keep no DELETE on user_activity_logs, and
+-- that migration can only grant the function when karixo_worker already exists.
+-- Enrolling the worker group after the migrations — the documented order — must
+-- still leave the daily retention_cleanup / retention_cleanup_heavy jobs
+-- runnable, and those jobs roll the whole retention batch back on any subtask
+-- failure, so one missing grant fails every retention job.
+GRANT EXECUTE ON FUNCTION public.karixo_rls_prune_user_activity_logs(timestamptz,integer) TO karixo_worker;
 -- Bounded, retention-only maintenance functions are dedicated worker capabilities.
 GRANT EXECUTE ON FUNCTION public.karixo_cleanup_expired_sessions(timestamptz,integer) TO karixo_worker;
 -- Bounded SECURITY DEFINER cleanup is the only supported OTP-table mutation;
