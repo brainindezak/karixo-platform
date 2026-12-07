@@ -13,6 +13,11 @@ import { CookieConsent } from "@/components/ui/CookieConsent";
 import { Providers } from "./providers";
 import "./globals.css";
 
+// A per-response CSP nonce is read from the incoming request and applied to
+// framework and JSON-LD scripts. Next.js nonce CSP requires dynamic rendering;
+// do not cache HTML containing a nonce across requests or ISR revalidations.
+export const dynamic = "force-dynamic";
+
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
