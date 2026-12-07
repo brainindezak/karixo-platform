@@ -107,8 +107,9 @@ export class ArvanS3Provider implements StorageProvider {
     } finally { reader.releaseLock(); }
   }
 
-  /** Bucket metadata only. Anonymous GET/PUT and policy/ACL require deployment acceptance. */
-  async ready(names: ArvanUsage[] = ["PROFILE", "PORTFOLIO", "REQUESTS", "CHAT"]) {
+  /** Bucket metadata only. Anonymous GET/PUT and policy/ACL require deployment acceptance.
+   *  All five purpose buckets are required for uploads, including KYC evidence. */
+  async ready(names: ArvanUsage[] = ["PROFILE", "PORTFOLIO", "REQUESTS", "CHAT", "VERIFICATION"]) {
     const checks = await Promise.all(names.map(async (name) => {
       const c = this.connection(name);
       if (!c) return false;

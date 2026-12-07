@@ -38,6 +38,7 @@
     "build:worker": "esbuild scripts/maintenance-handler.ts --bundle --platform=node --packages=external --target=node22 --format=cjs --outfile=worker-build/maintenance.cjs",
     "build:reference": "node scripts/build-reference-data.mjs",
     "release": "node scripts/release-runflare.mjs",
+    "verify:storage": "node scripts/verify-object-storage.mjs",
     "start:runflare": "sh deploy/runflare/web-start.sh"
   },
   "dependencies": {
