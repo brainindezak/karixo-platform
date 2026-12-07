@@ -20,7 +20,8 @@ export async function GET(
     // Other preferences and stale session cookies are often present even for
     // public image requests. Only intentionally public avatars/portfolios
     // qualify; never fall back to an unauthenticated general file lookup.
-    if (process.env.KARIXO_S3_ENDPOINT || process.env.ARVAN_S3_ENDPOINT) {
+    if (process.env.KARIXO_S3_ENDPOINT || process.env.ARVAN_S3_ENDPOINT ||
+        storageService.activeProviderName === "disk") {
       const limit = await enforceRateLimit(req, "file:public-media", RATE_LIMITS.fileAccess);
       if (limit) return limit;
       const media = await publicS3Media(id);

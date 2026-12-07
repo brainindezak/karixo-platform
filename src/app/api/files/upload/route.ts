@@ -126,7 +126,7 @@ export async function POST(req: NextRequest) {
     const bucket = bucketForFolder(folder);
     const provider = storageService.activeProviderName;
     const signedS3 = isS3WriteProvider(provider);
-    if (signedS3) {
+    if (signedS3 || provider === "disk") {
       if ((bucket === "avatars" || bucket === "portfolios") && !isSafeImage) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
       if (!await validateFileFormat(buf, mime)) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
     }
@@ -150,7 +150,11 @@ export async function POST(req: NextRequest) {
           : "[upload] malware scan unavailable — no scanner enrolled (KARIXO_CLAMD_HOST unset); allowing in non-production runtime"
       );
     }
-    const privateObject = isPrivateFolder(folder) || (signedS3 && bucket === "attachments");
+    // Request attachments and KYC/chat files are private. On a local disk
+    // there is no public bucket, so the attachment namespace is never exposed
+    // without an owner/staff authorization check.
+    const privateObject = isPrivateFolder(folder) ||
+      ((signedS3 || provider === "disk") && bucket === "attachments");
     const prefix = signedS3 ? `${folder}/${provider}/v1` : folder === "chat" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
     const key = randomObjectKey(prefix, ext);
 

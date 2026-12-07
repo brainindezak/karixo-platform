@@ -76,7 +76,7 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 | Step-up/OTP | `OTP_HMAC_SECRET`، `STAFF_TOTP_REQUIRED`، `STAFF_PASSKEY_LOGIN`، `WEB_AUTHN_ORIGIN`، `WEB_AUTHN_RP_ID` |
 | SMS | `OTP_PROVIDER`، `MELIPAYAMAK_USERNAME`، `MELIPAYAMAK_PASSWORD`، `MELIPAYAMAK_PATTERN_ID` |
 | پرداخت | `PAYMENT_GATEWAY`، `PAYMENT_WEBHOOK_SECRET`، `ZIBAL_MERCHANT_KEY`، `ZARINPAL_MERCHANT_ID` |
-| Storage | `STORAGE_PROVIDER` + کلیدهای همان provider (روی Runflare می‌توانید S3 سازگار با `S3_FORCE_PATH_STYLE=true` استفاده کنید) |
+| Storage | `STORAGE_PROVIDER=disk` + `KARIXO_STORAGE_ROOT=/app/media` + `KARIXO_STORAGE_REQUIRE_MOUNT=true` (Runflare Persistent Disk؛ §۲.۴) یا `STORAGE_PROVIDER=s3` + کلیدهای همان provider (روی Runflare می‌توانید S3 سازگار با `S3_FORCE_PATH_STYLE=true` استفاده کنید) |
 | اسکن فایل | `KARIXO_CLAMD_HOST`، `KARIXO_CLAMD_PORT`؛ نبود scanner در production آپلود را fail-closed می‌کند. `KARIXO_UPLOAD_SCAN_POLICY=allow-unscanned` فقط یک پذیرش ریسک صریح و صرفاً وقتی هیچ scanner enroll نشده است؛ scanner پیکربندی‌شدهٔ خراب همچنان fail-closed است. |
 | مشاهده‌پذیری | `SENTRY_DSN`، `SENTRY_ENVIRONMENT` (token آپلود فقط Build) |
 | Rate limit | `RATE_LIMIT_BACKEND`، `UPSTASH_REDIS_REST_URL`، `UPSTASH_REDIS_REST_TOKEN` (پیش‌فرض: پایدار روی DB) |
@@ -109,6 +109,28 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 3. فقط برای آدرس داخلی/خصوصی مجاز است (نام سرویس دیتابیس که به IP خصوصی resolve می‌شود، مثل `10.0.0.0/8`). هرگز برای میزبان عمومی استفاده نکنید.
 
 این یک انتخاب آگاهانه است، نه یک باگ و نه دور زدن رمزنگاری: ترافیک دیتابیس روی شبکهٔ خصوصی بدون رمزنگاری جابه‌جا می‌شود، چون سرور هیچ گواهی‌ای برای تأیید ندارد. چیزی جعل یا تضعیف نمی‌شود — `rejectUnauthorized` هرگز `false` نمی‌شود، `NODE_TLS_REJECT_UNAUTHORIZED=0` همچنان رد می‌شود و پیش‌فرض در همهٔ محیط‌های دیگر `verify-full` باقی می‌ماند. نقش‌ها و حداقل دسترسی‌ها دقیقاً مانند حالت قبل بدون تغییر می‌مانند: `karixo_runtime` فقط DML و `karixo_migrator` مالک DB/schema با `NOINHERIT` بدون superuser. startup هر بار خط `database_tls_disabled` را ثبت می‌کند تا این انتخاب در لاگ پلتفرم دیده شود. به‌محض اینکه provider به دیتابیس TLS بدهد، هر دو مقدار را به `verify-full` (به‌همراه CA در صورت نیاز، §۲.۳) برگردانید.
+
+### ۲.۴ ذخیره‌سازی دیسک پایدار Runflare (انتخاب Production)
+
+برای این استقرار، فایل‌ها روی **Persistent Disk** سرویس `karixo-web` و در مسیر `/app/media` ذخیره می‌شوند؛ Cloud Storage انتخاب نشد چون جداسازی Credential به‌ازای هر Bucket، presign/conditional PUT و سیاست no-delete آن در سطح مورد نیاز Karixo اثبات نشد و حداقل هزینهٔ ماهانهٔ آن نیز بالاتر است.
+
+| متغیر | مقدار Production | توضیح |
+|---|---|---|
+| `STORAGE_PROVIDER` | `disk` | هیچ fallback خودکاری وجود ندارد؛ نبود mount به `provider_unavailable` و رد آپلود منجر می‌شود. |
+| `KARIXO_STORAGE_ROOT` | `/app/media` | فقط مسیر مطلق؛ در production باید mount واقعی باشد. |
+| `KARIXO_STORAGE_REQUIRE_MOUNT` | `true` | پیش‌فرض production؛ `false` فقط برای توسعهٔ محلی. |
+| `KARIXO_STORAGE_MIN_FREE_BYTES` | `67108864` | حداقل فضای آزاد (۶۴MiB) پیش از هر نوشتن؛ قابل تنظیم تا ۱GiB. |
+| `KARIXO_STORAGE_PUBLIC_ORIGIN` | `https://karixo.ir` | مبدأ URLهای دانلود؛ پیش‌فرض `NEXT_PUBLIC_SITE_URL`. |
+| `KARIXO_STORAGE_URL_SECRET` | اختیاری | در نبود آن، کلید HMAC به‌صورت domain-separated از `AUTH_PASSWORD_PEPPER` مشتق می‌شود؛ هیچ‌کدام چاپ نمی‌شوند. |
+| `KARIXO_CLAMD_HOST` | نام سرویس خصوصی ClamAV | فقط شبکهٔ داخلی؛ پورت عمومی expose نمی‌شود. |
+| `KARIXO_CLAMD_PORT` | `3310` | INSTREAM؛ اسکنر خراب یا در دسترس نبودن آن آپلود را fail-closed می‌کند. |
+| `KARIXO_UPLOAD_SCAN_POLICY` | `require` | `allow-unscanned` بدون تأیید کتبی مالک مجاز نیست. |
+
+رفتار entrypoint: کانتینر با root شروع می‌کند، وجود mount را با `mountpoint` بررسی می‌کند، مالکیت ریشه را به `node:node` می‌دهد، mode را `0700` می‌کند، نوشتن را با `setpriv` به uid/gid 1000 آزمایش می‌کند و سپس **قبل از preflight و Next** همهٔ دسترسی‌ها را drop می‌کند. هر خطا با کد ۷۸ و رویداد JSON `storage_blocked` متوقف می‌شود؛ بنابراین دیسک گم‌شده هرگز به لایهٔ موقت کانتینر تبدیل نمی‌شود.
+
+قرارداد ذخیره‌سازی: کلیدها فقط `folder/<32hex>.<ext>` هستند؛ نوشتن با `O_EXCL` و temp+hard-link اتمیک انجام می‌شود تا بازنویسی و فایل نیمه‌کاره ممکن نباشد. فایل‌ها `0600` و پوشه‌ها `0700` هستند؛ symlink، `..`، کلید ناشناخته و حذف رد می‌شوند. دانلود خصوصی با URL امضاشدهٔ ۶۰ ثانیه‌ای از `/api/storage/disk` انجام می‌شود و مسیر خواندن، `nosniff` و `no-store` دارد. آواتار/نمونه‌کار عمومی از مسیر `/api/files/<id>` با بررسی `visibility=public` و نوع تصویر سرو می‌شود.
+
+محدودیت‌ها: حداکثر حجم هر فایل ۵MiB و ظرفیت دیسک ۲GiB است. سرویس Web باید **یک replica** بماند؛ افزایش replica بدون volume مشترک RWX باعث ناسازگاری مسیرها می‌شود. حذف فایل عمداً وجود ندارد؛ پاک‌سازی یتیم‌ها نیازمند job مستقل و سازگار با reconciliation است. پیش از هر تغییر داده، از دیسک در صفحهٔ «مدیریت دیسک» بک‌آپ گرفته و یک بار restore drill انجام دهید.
 
 ---
 
