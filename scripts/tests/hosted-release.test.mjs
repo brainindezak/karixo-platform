@@ -3,6 +3,7 @@ import test from 'node:test';
 import { isolatedBuildEnv, hostedSettings } from '../hosted-build.mjs';
 import { localPgConfig } from '../managed-postgres.mjs';
 import { getRealtimeEndpoint } from '../../src/core/realtime/endpoint.ts';
+import { createContentSecurityPolicy } from '../../src/core/security/content-security-policy.ts';
 
 const configured = {
   CONTEXT: 'production', DATABASE_URL: 'postgresql://runtime:fixture@staging.invalid/karixo', DATABASE_SSL: 'verify-full',
@@ -67,27 +68,27 @@ test('default migration accepts loopback or Unix socket and refuses parameters t
   }
 });
 
-test('browser CSP gets the exact WSS source only when realtime is enabled', async () => {
+test('browser CSP uses a request nonce and exact realtime source only when enabled', () => {
   assert.deepEqual(getRealtimeEndpoint('https://rt.example.net:8443/'), { origin: 'wss://rt.example.net:8443', endpoint: 'wss://rt.example.net:8443/realtime/v1' });
   for (const url of ['http://rt.example.net', 'https://*.example.net', 'https://rt.example.net;anything',
     'https://user@rt.example.net', 'https://rt.example.net/?', 'https://rt.example.net/subpath']) assert.equal(getRealtimeEndpoint(url), null, url);
-  async function header(flag, origin, version) {
-    process.env.NEXT_PUBLIC_REALTIME_ENABLED = flag;
-    process.env.NEXT_PUBLIC_SUPABASE_URL = origin;
-    const { default: wrapper } = await import(`../../next.config.ts?fixture=${version}`);
-    const config = typeof wrapper === 'function' ? await wrapper('phase-production-build', { defaultConfig: {} }) : wrapper;
-    return (await config.headers()).flatMap((rule) => rule.headers).find(({ key }) => key === 'Content-Security-Policy').value;
-  }
-  const prior = [process.env.NEXT_PUBLIC_REALTIME_ENABLED, process.env.NEXT_PUBLIC_SUPABASE_URL];
-  try {
-    assert.match(await header('true', 'https://rt.example.net', 'on'), /connect-src [^;]+ wss:\/\/rt\.example\.net;/);
-    assert.doesNotMatch(await header('false', 'https://rt.example.net', 'off'), /wss:/);
-    assert.doesNotMatch(await header('true', 'https://*.example.net', 'invalid'), /wss:/);
-  } finally {
-    for (const [i, key] of ['NEXT_PUBLIC_REALTIME_ENABLED', 'NEXT_PUBLIC_SUPABASE_URL'].entries()) {
-      if (prior[i] === undefined) delete process.env[key]; else process.env[key] = prior[i];
-    }
-  }
+  const enabled = createContentSecurityPolicy('bm9uY2U=', {
+    production: true,
+    env: { NEXT_PUBLIC_REALTIME_ENABLED: 'true', NEXT_PUBLIC_SUPABASE_URL: 'https://rt.example.net' },
+  });
+  assert.match(enabled, /connect-src [^;]+ wss:\/\/rt\.example\.net;/);
+  assert.match(enabled, /'nonce-bm9uY2U='/);
+  assert.doesNotMatch(enabled.match(/script-src[^;]+/)?.[0] ?? '', /'unsafe-inline'/);
+  const disabled = createContentSecurityPolicy('bm9uY2U=', {
+    production: true,
+    env: { NEXT_PUBLIC_REALTIME_ENABLED: 'false', NEXT_PUBLIC_SUPABASE_URL: 'https://rt.example.net' },
+  });
+  assert.doesNotMatch(disabled, /wss:/);
+  const invalid = createContentSecurityPolicy('bm9uY2U=', {
+    production: true,
+    env: { NEXT_PUBLIC_REALTIME_ENABLED: 'true', NEXT_PUBLIC_SUPABASE_URL: 'https://*.example.net' },
+  });
+  assert.doesNotMatch(invalid, /wss:/);
 });
 
 test('SEO noindex is unconditional in hosted previews and uses an exact canonical host elsewhere', async () => {

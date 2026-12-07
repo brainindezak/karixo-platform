@@ -33,6 +33,21 @@ import { SESSION_COOKIE } from "@/app/api/_lib/session-cookie";
 // Also dependency-free (types + plain data only) so the edge bundle stays
 // synchronously loadable.
 import { entryForLoginPath, entryForPrivatePath } from "@/core/auth/entries";
+import { createContentSecurityPolicy } from "@/core/security/content-security-policy";
+
+function nextWithNonce(req: NextRequest, headers = new Headers(req.headers)) {
+  const nonce = btoa(crypto.randomUUID());
+  const policy = createContentSecurityPolicy(nonce, {
+    production: process.env.NODE_ENV === "production",
+  });
+  // Next.js reads the request CSP to nonce its own inline bootstrap scripts.
+  // The explicit x-nonce is consumed only by our JSON-LD server components.
+  headers.set("Content-Security-Policy", policy);
+  headers.set("x-nonce", nonce);
+  const response = NextResponse.next({ request: { headers } });
+  response.headers.set("Content-Security-Policy", policy);
+  return response;
+}
 
 export default function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
@@ -45,7 +60,7 @@ export default function proxy(req: NextRequest) {
     const headers = new Headers(req.headers);
     headers.set("x-request-id", requestId);
     headers.set("x-correlation-id", requestId);
-    const res = NextResponse.next({ request: { headers } });
+    const res = nextWithNonce(req, headers);
     res.headers.set("x-request-id", requestId);
     return res;
   }
@@ -56,7 +71,7 @@ export default function proxy(req: NextRequest) {
   if (pathname === "/identity-verification" && process.env.KARIXO_MANAGED_RUNTIME === "true" &&
       process.env.KARIXO_DEPLOYMENT_ENV === "staging" && process.env.KARIXO_IDENTITY_PILOT === "isolated-staging" &&
       process.env.IDENTITY_STAGING_VIDEO_CAPTURE === "true" && req.cookies.get(SESSION_COOKIE)?.value) {
-    const response = NextResponse.next();
+    const response = nextWithNonce(req);
     response.headers.set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), interest-cohort=(), payment=()");
     return response;
   }
@@ -64,10 +79,10 @@ export default function proxy(req: NextRequest) {
   // A login screen is public by definition. Checked BEFORE the private-area
   // match, otherwise /admin/login would be bounced by its own /admin prefix
   // into an infinite redirect loop.
-  if (entryForLoginPath(pathname)) return NextResponse.next();
+  if (entryForLoginPath(pathname)) return nextWithNonce(req);
 
   const area = entryForPrivatePath(pathname);
-  if (!area) return NextResponse.next();
+  if (!area) return nextWithNonce(req);
 
   if (req.cookies.get(SESSION_COOKIE)?.value) {
     // Presence only — validity is decided by the API layer against the DB.
@@ -75,7 +90,7 @@ export default function proxy(req: NextRequest) {
     // `?next=` contract if it has to bounce an expired/revoked session.
     const headers = new Headers(req.headers);
     headers.set("x-karixo-path", `${pathname}${search}`);
-    return NextResponse.next({ request: { headers } });
+    return nextWithNonce(req, headers);
   }
 
   // Preserve the intended destination so the entry's login screen can return
@@ -90,26 +105,10 @@ export default function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // The proxy ONLY runs against the protected page prefixes listed below.
-  // Everything else — static assets, public files, the image optimizer, and
-  // metadata routes such as /manifest.webmanifest, /robots.txt, /sitemap.xml,
-  // /opengraph-image and /twitter-image — never reaches this file, so it can
-  // never be 401'd or bounced to a login screen by the edge layer.
-  //
+  // Apply a fresh nonce to every application request so Next.js can nonce
+  // framework/bootstrap scripts as well as HTML documents. Immutable Next.js
+  // assets remain outside the proxy; the per-request CSP intentionally makes
+  // nonce-bearing HTML dynamic and prevents a CDN from sharing an old nonce.
   // API: overwrite untrusted correlation headers; no auth or redirect here.
-  matcher: [
-    "/api/:path*",
-    "/identity-verification",
-    "/admin/:path*",
-    "/super-admin/:path*",
-    "/moderator/:path*",
-    "/finance/:path*",
-    "/specialist/:path*",
-    "/client/:path*",
-    "/profile/:path*",
-    "/chat/:path*",
-    "/notifications/:path*",
-    "/requests/:path*",
-    "/support/desk/:path*",
-  ],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };

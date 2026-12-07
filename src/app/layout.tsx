@@ -1,6 +1,7 @@
 import { vazirmatnArabic, vazirmatnLatin } from "@/core/fonts/vazirmatn";
 import { siteOrigin as baseUrl, serializeJsonLd } from "@/services/seo/site";
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import { PremiumCursor } from "@/components/ui/PremiumCursor";
 import { ToastContainer } from "@/components/ui/Toast";
@@ -175,15 +176,18 @@ const websiteJsonLd = {
   publisher: { "@id": `${baseUrl}/#organization` },
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="fa" dir="rtl" className={`dark ${vazirmatnArabic.variable} ${vazirmatnLatin.variable}`}>
       <head>
         <script
+          nonce={nonce}
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(organizationJsonLd) }}
         />
         <script
+          nonce={nonce}
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(websiteJsonLd) }}
         />

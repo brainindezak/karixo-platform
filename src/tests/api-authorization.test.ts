@@ -178,6 +178,16 @@ for (const [route, budget] of [
     ["/specialists/me/booking-settings#PUT", "POST"],
     ["/specialists/me/service-booking-configs#PUT", "POST"],
   ]);
+  // The compatibility login adapter deliberately invokes only these guarded
+  // route handlers. Keep the import-and-dispatch contract explicit here: the
+  // adapter itself must not grow an independent authentication/session path.
+  const GUARDED_IMPORTED_DELEGATIONS = new Map([
+    ["/auth/login#POST", [
+      ["staffLogin", "@/app/api/auth/staff/login/route"],
+      ["otpRequest", "@/app/api/auth/otp/request/route"],
+      ["otpVerify", "@/app/api/auth/otp/verify/route"],
+    ]],
+  ]);
   // Public reads and deliberate no-state handlers are individually reviewed
   // exceptions. Adding a new handler with no recognized auth/control call must
   // update this list only after its data exposure has been reviewed.
@@ -210,6 +220,16 @@ for (const [route, budget] of [
       const name = handler.name?.text ?? "";
       if (!name || seen.has(name) || !handler.body) return false;
       seen.add(name);
+      const importedDelegates = GUARDED_IMPORTED_DELEGATIONS.get(`${route}#${name}`);
+      if (importedDelegates) {
+        const importsExactHandlers = importedDelegates.every(([delegate, modulePath]) =>
+          new RegExp(`import\\s*\\{\\s*POST\\s+as\\s+${delegate}\\s*\\}\\s*from\\s*[\"']${modulePath}[\"']`).test(source)
+        );
+        const dispatchesEachHandler = importedDelegates.every(([delegate]) =>
+          new RegExp(`\\b${delegate}\\s*\\(\\s*req\\s*\\)`).test(source)
+        );
+        if (importsExactHandlers && dispatchesEachHandler) return true;
+      }
       const delegatedName = GUARDED_DELEGATIONS.get(`${route}#${name}`);
       if (delegatedName && handler.body.statements.length === 1) {
         const [onlyStatement] = handler.body.statements;
@@ -248,11 +268,9 @@ for (const [route, budget] of [
     }
   }
 
-  // Census consciously reduced 174→173 route files / 225→224 handlers by the
-  // reviewed removal of the temporary /api/debug/egress-ip diagnostic route
-  // (legacy EGRESS_IP_CHECK_TOKEN; the target platform blocks its ipify
-  // egress, so the route could not function in production).
-  check("route census matches the reviewed API surface", routes.length === 173 && handlerCount === 224, { routeFiles: routes.length, handlers: handlerCount });
+  // The reviewed legacy-login adapter adds exactly one route file and one
+  // POST handler; it delegates to the existing guarded OTP/staff handlers.
+  check("route census matches the reviewed API surface", routes.length === 174 && handlerCount === 225, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");
@@ -301,9 +319,12 @@ for (const [route, budget] of [
       registered
     );
 
-    // ...and the edge matcher must still run on every one of them.
-    const covered = privatePrefixes.filter((prefix) => src.includes(`"${prefix}/:path*"`));
-    check("edge proxy covers all 10 private prefixes", covered.length === 10, covered);
+    // The proxy now uses a single broad application matcher for nonce/CSP
+    // coverage, then performs private-area checks through the shared registry.
+    // Verify that matcher still covers app paths and excludes immutable assets.
+    const matcherCoversApp = /matcher:\s*\[\s*[\"']\/\(\(\?!/.test(src) &&
+      src.includes("_next/static") && src.includes("_next/image") && src.includes("favicon.ico");
+    check("edge proxy matcher covers private application paths", matcherCoversApp);
     check("edge proxy preserves the intended destination", src.includes("next"));
     // API routes must keep returning JSON 401s instead of an HTML redirect.
     // The proxy guarantees this with an explicit early-return guard (the

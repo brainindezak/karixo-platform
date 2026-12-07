@@ -1,71 +1,32 @@
 import { privateCrawlPrefixes, noindexReadPrefixes, privateRobotsHeader } from "./src/services/seo/crawlPolicy";
 import { canonicalOrigin } from "./src/services/seo/site";
 import type { NextConfig } from "next";
-import { getRealtimeEndpoint } from "./src/core/realtime/endpoint";
 import { withSentryConfig } from "@sentry/nextjs/config";
-
-const isProduction = process.env.NODE_ENV === "production";
 
 // ─── CONTENT SECURITY POLICY ───────────────────────────────────────────────
 // Karixo serves its own assets from its own origin: fonts come from the
 // bundled @fontsource/vazirmatn package. Outbound calls to payment/SMS/AI
 // providers happen server-side, so the browser never needs to reach them. The
 // single browser-side third party is Cloudflare Web Analytics (Insights),
-// allowlisted in script-src and connect-src below.
+// narrowly allowlisted in the per-request CSP builder.
 //
-// 'unsafe-inline' for styles is required by Tailwind/React inline style props
-// and by Next.js critical-CSS injection. Script inline is required by the
-// framework's bootstrap payload and the JSON-LD blocks in the root layout;
-// a nonce would have to be threaded through a request-time middleware, which
-// forces every route dynamic — the tradeoff is documented here deliberately.
+// 'unsafe-inline' remains limited to styles (Tailwind/React inline styles and
+// Next.js critical-CSS injection). Scripts receive a fresh per-request nonce
+// from src/proxy.ts; no script-src unsafe-inline exception is used.
 //
 // 'unsafe-eval' is only allowed in development (React Refresh needs it).
 //
 // Cloudflare Web Analytics ("Cloudflare Insights") is the one third-party
 // script the browser is allowed to load: the beacon is served from
 // static.cloudflareinsights.com and reports telemetry back to
-// cloudflareinsights.com. Both origins are allowlisted here (script-src for
-// the beacon, connect-src for its sendBeacon payload).
+// cloudflareinsights.com. Both origins are narrowly allowlisted by the CSP
+// helper (script-src for the beacon, connect-src for its sendBeacon payload).
 //
 // Sentry (P5): the browser SDK reports errors by POSTing to
 // https://*.ingest.sentry.io — allowlisted in connect-src only (narrow,
 // same pattern as the Insights allowlist; no unsafe-*, nothing else
 // broadened). The DSN endpoint is scrubbed of PII client-side before send.
-const realtimeCspOrigin = process.env.NEXT_PUBLIC_REALTIME_ENABLED === "true"
-  ? getRealtimeEndpoint(process.env.NEXT_PUBLIC_SUPABASE_URL)?.origin : undefined;
-// Include only the exact origin embedded in the approved browser DSN.
-const sentryOrigin = (() => {
-  try {
-    const dsn = new URL(process.env.NEXT_PUBLIC_SENTRY_DSN ?? "");
-    return dsn.protocol === "https:" && !dsn.port && !dsn.password && /^[a-z0-9.-]+$/i.test(dsn.hostname) && /^\/(?:[a-z0-9_-]+\/)*\d+$/.test(dsn.pathname) ? dsn.origin : null;
-  } catch { return null; }
-})();
-const directStorageOrigin = (() => {
-  try {
-    const uri = new URL((process.env.NEXT_PUBLIC_KARIXO_S3_DIRECT_ORIGIN ?? process.env.NEXT_PUBLIC_ARVAN_DIRECT_ORIGIN) ?? "");
-    return uri.protocol === "https:" && !uri.port && /^[a-z0-9.-]+$/i.test(uri.hostname) && uri.href === `${uri.origin}/` ? uri.origin : null;
-  } catch { return null; }
-})();
-const csp = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com${isProduction ? "" : " 'unsafe-eval'"}`,
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https:",
-  "font-src 'self' data:",
-  `connect-src 'self' https://cloudflareinsights.com https://static.cloudflareinsights.com${directStorageOrigin ? ` ${directStorageOrigin}` : ""}${sentryOrigin ? ` ${sentryOrigin}` : ""}${realtimeCspOrigin ? ` ${realtimeCspOrigin}` : ""}`,
-  "frame-src 'self'",
-  "media-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-  "worker-src 'self' blob:",
-  "manifest-src 'self'",
-  ...(isProduction ? ["upgrade-insecure-requests"] : []),
-].join("; ");
-
 const securityHeaders = [
-  { key: "Content-Security-Policy", value: csp },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-XSS-Protection", value: "1; mode=block" },
