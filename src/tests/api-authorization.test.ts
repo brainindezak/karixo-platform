@@ -197,6 +197,10 @@ for (const [route, budget] of [
     "/categories#GET", "/explore/categories#GET", "/explore/requests#GET",
     "/explore/requests/[id]#GET", "/explore/specialists#GET", "/explore/specialists/[id]#GET",
     "/catalog/active#GET", // public read-only active catalog — same data the public services directory renders; no PII, no admin justifications
+    // Signed, short-lived capability reads for the local disk provider:
+    // verifyDiskAccess checks key + expiry + HMAC before any file is opened;
+    // no session identity is involved and every response is private/no-store.
+    "/storage/disk#GET", "/storage/disk#HEAD",
     "/health#GET", "/health/dependencies#GET", "/live#GET", "/locations#GET",
     "/payments/rules#GET", "/reviews#GET", "/specialists#GET", "/specialists/[id]/availability#GET",
   ]);
@@ -268,9 +272,10 @@ for (const [route, budget] of [
     }
   }
 
-  // The reviewed legacy-login adapter adds exactly one route file and one
-  // POST handler; it delegates to the existing guarded OTP/staff handlers.
-  check("route census matches the reviewed API surface", routes.length === 174 && handlerCount === 225, { routeFiles: routes.length, handlers: handlerCount });
+  // The reviewed legacy-login adapter adds one route file and one POST
+  // handler; the signed disk capability route adds GET + HEAD. Both delegate
+  // to handlers audited above instead of growing an independent auth path.
+  check("route census matches the reviewed API surface", routes.length === 175 && handlerCount === 227, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");
