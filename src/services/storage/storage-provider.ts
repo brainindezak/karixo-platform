@@ -3,7 +3,8 @@
 // storage service, which selects a provider from the environment
 // (STORAGE_PROVIDER). Providers:
 //   - mock     (development/test double — files are not persisted)
-//   - supabase (production — Supabase Storage, four buckets)
+//   - disk     (production — Runflare persistent volume, fail-closed mount)
+//   - supabase (legacy — Supabase Storage, four buckets)
 //
 // Contract supports everything a real object store needs:
 //   - upload (with optional content type / visibility)
