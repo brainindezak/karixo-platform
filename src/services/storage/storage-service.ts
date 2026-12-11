@@ -19,8 +19,12 @@ import { isDiskKey, LocalDiskStorageProvider } from "./disk";
 
 const STORAGE_TIMEOUT_MS = 15000;
 
+function configuredProviderName(): string {
+  return (process.env.STORAGE_PROVIDER || "mock").trim().toLowerCase();
+}
+
 function resolveProvider(): StorageProvider {
-  const configured = (process.env.STORAGE_PROVIDER || "mock").trim().toLowerCase();
+  const configured = configuredProviderName();
   switch (configured) {
     case "disk":
       return new LocalDiskStorageProvider();
@@ -47,7 +51,12 @@ class StorageService {
   private provider: StorageProvider | null = null;
 
   private getProvider(key?: string, read = false): StorageProvider {
-    if (key && isDiskKey(key)) return this.disk ??= new LocalDiskStorageProvider();
+    // Disk keys deliberately share the legacy flat shape `folder/<hex>.<ext>`.
+    // Only the configured provider may claim them; otherwise a Supabase/legacy
+    // deployment would silently route its own keys to the local filesystem.
+    if (configuredProviderName() === "disk" && key && isDiskKey(key)) {
+      return this.disk ??= new LocalDiskStorageProvider();
+    }
     if (key && isManagedS3Key(key)) return this.s3 ??= new ArvanS3Provider(process.env, "s3");
     if (key && isArvanKey(key)) return this.arvan ??= new ArvanS3Provider();
     if (key?.startsWith(MINIO_CHAT_PREFIX)) return this.minioChat ??= new MinioChatProvider();

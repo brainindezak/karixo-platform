@@ -68,7 +68,7 @@ async function serve(req: NextRequest, headOnly: boolean): Promise<NextResponse>
     ...PRIVATE_HEADERS,
     "Content-Type": opened.contentType,
     "Content-Length": String(range ? range.end - range.start + 1 : opened.size),
-    "Content-Disposition": `inline; filename="${access.key.split("/").at(-1)}"`,
+    "Content-Disposition": `${opened.contentType === "application/pdf" ? "attachment" : "inline"}; filename="${access.key.split("/").at(-1)}"`,
     "Accept-Ranges": "bytes",
   };
   if (range) headers["Content-Range"] = `bytes ${range.start}-${range.end}/${opened.size}`;

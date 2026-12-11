@@ -23,7 +23,12 @@ set -eu
 # missing/foreign mount is a configuration error: fail now rather than write
 # user uploads to the container's ephemeral layer.
 if [ "$(id -u)" = "0" ]; then
-  storage_root="${KARIXO_STORAGE_ROOT:-/app/media}"
+  if ! command -v realpath >/dev/null 2>&1; then
+    printf '{"component":"web","event":"storage_blocked","reason":"storage_root_unverifiable"}\n'; exit 78
+  fi
+  storage_root="$(realpath -m -- "${KARIXO_STORAGE_ROOT:-/app/media}")" || {
+    printf '{"component":"web","event":"storage_blocked","reason":"storage_root_unverifiable"}\n'; exit 78
+  }
   if [ "${STORAGE_PROVIDER:-}" = "disk" ]; then
     case "$storage_root" in
       /app/*) ;;

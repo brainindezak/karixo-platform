@@ -130,7 +130,29 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 
 قرارداد ذخیره‌سازی: کلیدها فقط `folder/<32hex>.<ext>` هستند؛ نوشتن با `O_EXCL` و temp+hard-link اتمیک انجام می‌شود تا بازنویسی و فایل نیمه‌کاره ممکن نباشد. فایل‌ها `0600` و پوشه‌ها `0700` هستند؛ symlink، `..`، کلید ناشناخته و حذف رد می‌شوند. دانلود خصوصی با URL امضاشدهٔ ۶۰ ثانیه‌ای از `/api/storage/disk` انجام می‌شود و مسیر خواندن، `nosniff` و `no-store` دارد. آواتار/نمونه‌کار عمومی از مسیر `/api/files/<id>` با بررسی `visibility=public` و نوع تصویر سرو می‌شود.
 
-محدودیت‌ها: حداکثر حجم هر فایل ۵MiB و ظرفیت دیسک ۲GiB است. سرویس Web باید **یک replica** بماند؛ افزایش replica بدون volume مشترک RWX باعث ناسازگاری مسیرها می‌شود. حذف فایل عمداً وجود ندارد؛ پاک‌سازی یتیم‌ها نیازمند job مستقل و سازگار با reconciliation است. پیش از هر تغییر داده، از دیسک در صفحهٔ «مدیریت دیسک» بک‌آپ گرفته و یک بار restore drill انجام دهید.
+محدودیت‌ها: حداکثر حجم هر فایل ۵MiB و ظرفیت دیسک ۲GiB است. سرویس Web باید **یک replica** بماند؛ افزایش replica بدون volume مشترک RWX باعث ناسازگاری مسیرها می‌شود. حذف فایل عمداً وجود ندارد؛ پاک‌سازی یتیم‌ها نیازمند job مستقل و سازگار با reconciliation است. صفحهٔ «مدیریت دیسک» Runflare در این پلن فقط «افزودن دیسک» و «مدیریت فایل‌ها» دارد و Snapshot/Backup سطح دیسک ارائه نمی‌کند؛ بنابراین Backup/Restore سطح دیسک تا راه‌اندازی یک مقصد مستقل، **NOT VERIFIED** است.
+
+### ۲.۵ Backup و Restore دیسک (راهکار اجرایی، نیازمند تأیید مقصد)
+
+هدف این است که آرشیو از خودِ دیسک جدا نگه‌داری شود؛ نگه‌داشتن tar روی همان `/app/media` در برابر خرابی دیسک محافظت نمی‌کند. تا زمانی که مالک یک مقصد امن (سرور خودش یا سرویس تأییدشده) انتخاب نکند، این فرایند فقط manual است و نباید «Backup تأییدشده» نامیده شود.
+
+```sh
+# 1) ساخت آرشیو فشرده و رمزنگاری‌شده با نام زمان‌دار (رمز به‌صورت تعاملی پرسیده می‌شود)
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+tar --numeric-owner -C /app/media -czf "/tmp/karixo-media-$stamp.tar.gz" .
+openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 \
+  -in "/tmp/karixo-media-$stamp.tar.gz" \
+  -out "/tmp/karixo-media-$stamp.tar.gz.enc"
+sha256sum "/tmp/karixo-media-$stamp.tar.gz.enc" | tee "/tmp/karixo-media-$stamp.sha256"
+
+# 2) انتقال امن آرشیو به مقصد مستقل (مثال؛ مقصد باید تأیید شود)
+#    scp "/tmp/karixo-media-$stamp.tar.gz.enc" backup-host:/srv/karixo/
+# 3) پس از تأیید checksum روی مقصد، فایل‌های موقت را پاک کنید
+rm -f "/tmp/karixo-media-$stamp.tar.gz" "/tmp/karixo-media-$stamp.tar.gz.enc" "/tmp/karixo-media-$stamp.sha256"
+```
+
+Restore باید **بدون بازنویسی** انجام شود: آرشیو را روی محیط/دیسک جدا باز کنید، SHA-256 و تعداد فایل‌ها را مقایسه کنید، سپس فقط فایل‌های موجود در آرشیو و غایب در دیسک را با `cp -a -n` بازگردانید. هرگز `tar -x` را مستقیم روی `/app/media` اجرا نکنید. پس از restore، mode `0600`، مالکیت `node:node` و خواندن از مسیر امضاشده را دوباره آزمایش کنید. اجرای واقعی این drill روی دیسک Production انجام نشده است.
+
 
 ---
 
@@ -396,5 +418,6 @@ docker build --target backup -t karixo-backup .
 - [ ] `/api/categories` ۲۵ دستهٔ سطح‌بالا و ۹۰۱ خدمت از دیتابیس (نه seed ثابت) برمی‌گرداند
 - [ ] ورود `/super-admin/login` با رمز انجام شد و 2FA/Step-up بررسی شد
 - [ ] دامنه و HTTPS و canonical درست است
-- [ ] Backup اولیه گرفته شد
+- [ ] Backup اولیهٔ دیتابیس گرفته شد
+- [ ] آرشیو رمزنگاری‌شدهٔ دیسک به مقصد مستقل منتقل و checksum آن تأیید شد (§۲.۵)؛ تا آن زمان Backup سطح دیسک **NOT VERIFIED** است
 - [ ] (اختیاری) worker/jobها با scheduler خصوصی تنظیم شدند

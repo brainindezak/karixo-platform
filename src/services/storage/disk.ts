@@ -289,6 +289,7 @@ export class LocalDiskStorageProvider implements StorageProvider {
     const temporary = path.join(target.folderPath, `.upload-${randomBytes(12).toString("hex")}.tmp`);
     const noFollow = fsConstants.O_NOFOLLOW ?? 0;
     let handle: FileHandle | null = null;
+    let fallbackCopy = false;
     try {
       handle = await open(temporary, fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | noFollow, 0o600);
       await handle.writeFile(input.data);
@@ -301,6 +302,9 @@ export class LocalDiskStorageProvider implements StorageProvider {
         const code = (error as NodeJS.ErrnoException).code;
         if (!["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS", "EACCES"].includes(code ?? "")) throw error;
         // Filesystems without hard links still get no-overwrite semantics.
+        // COPYFILE_EXCL alone is not crash-atomic; the catch below removes a
+        // partial target if the copy fails after creating it.
+        fallbackCopy = true;
         await copyFile(temporary, target.filePath, fsConstants.COPYFILE_EXCL);
       }
       await unlink(temporary).catch(() => {});
@@ -312,6 +316,9 @@ export class LocalDiskStorageProvider implements StorageProvider {
     } catch (error) {
       if (handle) await handle.close().catch(() => {});
       await unlink(temporary).catch(() => {});
+      if (fallbackCopy && (error as NodeJS.ErrnoException).code !== "EEXIST") {
+        await unlink(target.filePath).catch(() => {});
+      }
       const errorCode = mapWriteError(error);
       console.error("[disk-storage] upload failed", { code: errorCode });
       return { success: false, key: input.key, bucket, errorCode };
@@ -327,6 +334,8 @@ export class LocalDiskStorageProvider implements StorageProvider {
     const target = this.objectPath(key);
     if (!target || !(await this.ready())) return null;
     try {
+      const folderInfo = await lstat(target.folderPath);
+      if (!folderInfo.isDirectory() || folderInfo.isSymbolicLink()) return null;
       const info = await lstat(target.filePath);
       if (!info.isFile() || info.isSymbolicLink()) return null;
     } catch {
@@ -350,7 +359,8 @@ export async function openDiskObject(key: string, env: Env = process.env): Promi
   const contentType = diskContentType(key);
   if (!root || !isDiskKey(key) || !contentType) return { ok: false, reason: "not_found" };
   const folder = key.split("/")[0];
-  const filePath = path.join(/*turbopackIgnore: true*/ root, folder, key.slice(folder.length + 1));
+  const folderPath = path.join(/*turbopackIgnore: true*/ root, folder);
+  const filePath = path.join(folderPath, key.slice(folder.length + 1));
   const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
   if (!filePath.startsWith(rootPrefix)) return { ok: false, reason: "not_found" };
   const production = env.NODE_ENV === "production";
@@ -361,6 +371,13 @@ export async function openDiskObject(key: string, env: Env = process.env): Promi
     if (production && requireMount && !(await isMountPoint(root))) return { ok: false, reason: "unavailable" };
   } catch {
     return { ok: false, reason: "unavailable" };
+  }
+  try {
+    const folderInfo = await lstat(folderPath);
+    if (!folderInfo.isDirectory() || folderInfo.isSymbolicLink()) return { ok: false, reason: "not_found" };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return { ok: false, reason: code === "ENOENT" ? "not_found" : "unavailable" };
   }
   let handle: FileHandle | null = null;
   try {

@@ -57,6 +57,29 @@ test("disk keys are random flat names inside an allowlisted folder", () => {
   assert.equal(diskContentType(key()), "image/png");
 });
 
+test("a disk-shaped key is not hijacked while another provider is configured", async () => {
+  const names = ["STORAGE_PROVIDER", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"] as const;
+  const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  process.env.STORAGE_PROVIDER = "supabase";
+  process.env.SUPABASE_URL = "https://storage.invalid";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "fixture";
+  try {
+    const { storageService } = await import("@/services/storage/storage-service");
+    const url = storageService.getPublicUrl(key("avatar", "d".repeat(32), "png"), "avatars");
+    assert.match(
+      url ?? "",
+      /^https:\/\/storage\.invalid\/storage\/v1\/object\/public\/avatars\//,
+      "legacy flat keys must stay on the configured provider"
+    );
+  } finally {
+    for (const name of names) {
+      const value = previous[name];
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test("upload persists bytes with restrictive mode and never overwrites", async () => {
   const storage = provider();
   const objectKey = key("avatars", "d".repeat(32), "png");
@@ -182,5 +205,9 @@ test("the read boundary rejects traversal, unknown keys, and symlinks", async ()
     await symlink(outside, path.join(root, linkKey));
     const linked = await openDiskObject(linkKey, { KARIXO_STORAGE_ROOT: root, KARIXO_STORAGE_REQUIRE_MOUNT: "false" });
     assert.equal(linked.ok, false);
+    const folderLink = path.join(root, "profile");
+    await symlink(root, folderLink);
+    const folderLinked = await openDiskObject(key("profile", "7".repeat(32), "png"), { KARIXO_STORAGE_ROOT: root, KARIXO_STORAGE_REQUIRE_MOUNT: "false" });
+    assert.equal(folderLinked.ok, false);
   }
 });

@@ -155,7 +155,7 @@ export async function POST(req: NextRequest) {
     // without an owner/staff authorization check.
     const privateObject = isPrivateFolder(folder) ||
       ((signedS3 || provider === "disk") && bucket === "attachments");
-    const prefix = signedS3 ? `${folder}/${provider}/v1` : folder === "chat" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
+    const prefix = signedS3 ? `${folder}/${provider}/v1` : folder === "chat" && provider !== "disk" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
     const key = randomObjectKey(prefix, ext);
 
     const reservation = folder === "chat" && process.env.CHAT_UPLOAD_QUOTA_ENABLED === "true"
