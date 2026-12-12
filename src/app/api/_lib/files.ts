@@ -132,17 +132,41 @@ export function storedFileIdFromAccessPath(value: unknown): string | null {
  * caller already uploaded. Public https:// URLs and other users' files
  * are rejected so a specialist cannot persist a publicly reachable KYC image.
  */
-export async function resolveOwnedPrivateDocumentUrl(
+type PrivateFileReader = { select: typeof db.select };
+
+async function resolveOwnedPrivateDocumentUrlWith(
+  reader: PrivateFileReader,
   fileUrl: string,
   ownerUserId: string
 ): Promise<string | null> {
   const id = storedFileIdFromAccessPath(fileUrl.trim());
   if (!id) return null;
-  const [file] = await db.select().from(storedFiles).where(eq(storedFiles.id, id)).limit(1);
+  const [file] = await reader.select().from(storedFiles).where(eq(storedFiles.id, id)).limit(1);
   if (!file) return null;
   if (file.ownerUserId !== ownerUserId) return null;
   if (file.visibility !== "private" || !PRIVATE_FOLDERS.has(file.folder.toLowerCase()) || file.bucket !== "documents") return null;
   return accessUrlForFile(file.id);
+}
+
+export function resolveOwnedPrivateDocumentUrl(
+  fileUrl: string,
+  ownerUserId: string
+): Promise<string | null> {
+  return resolveOwnedPrivateDocumentUrlWith(db, fileUrl, ownerUserId);
+}
+
+/**
+ * Transaction-bound variant for authenticated routes. `stored_files` is
+ * RLS-protected: resolving the upload outside the caller's identity sees no
+ * row and every valid document is reported as an invalid URL. Pass the same
+ * transaction that will insert the verification document.
+ */
+export function resolveOwnedPrivateDocumentUrlIn(
+  tx: PrivateFileReader,
+  fileUrl: string,
+  ownerUserId: string
+): Promise<string | null> {
+  return resolveOwnedPrivateDocumentUrlWith(tx, fileUrl, ownerUserId);
 }
 
 export { bucketForFolder };

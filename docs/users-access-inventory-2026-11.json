@@ -1183,7 +1183,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 42,
+      "line": 50,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1204,7 +1204,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 121,
+      "line": 135,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1220,7 +1220,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 124,
+      "line": 139,
       "operation": "update",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1246,7 +1246,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 141,
+      "line": 184,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
