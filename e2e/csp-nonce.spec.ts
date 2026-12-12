@@ -14,7 +14,10 @@ test("public HTML nonce matches CSP, scripts execute, and client navigation has 
     }
   });
 
-  const response = await page.goto("/about");
+  // The response's external assets (for example fonts) can remain pending in
+  // WebKit even though the document and hydrated app are ready. The assertions
+  // below explicitly wait for the UI and client navigation they exercise.
+  const response = await page.goto("/about", { waitUntil: "domcontentloaded" });
   expect(response, "the public page should return a document response").not.toBeNull();
   expect(response!.status()).toBe(200);
 
@@ -52,7 +55,7 @@ test("public HTML nonce matches CSP, scripts execute, and client navigation has 
   page.on("framenavigated", (frame) => {
     if (frame === page.mainFrame()) mainFrameNavigations++;
   });
-  await page.locator('a[href="/terms"]').click();
+  await page.getByRole("link", { name: "قوانین، پرداخت و تسویه", exact: true }).click();
   await expect(page).toHaveURL(/\/terms$/);
   await expect(page.getByRole("heading", { name: "شرایط، قوانین و ضوابط کاریکسو" })).toBeVisible();
   expect(mainFrameNavigations, "the navigation should be handled by the hydrated app router").toBe(0);
