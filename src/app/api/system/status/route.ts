@@ -3,6 +3,7 @@ import { guardSystemStatus } from "../../_lib/guards";
 import { pool } from "@/db";
 import { isProductionRuntime } from "@/core/dev/devMode";
 import { configuredS3Provider, isS3WriteProvider } from "@/services/storage/arvan-s3";
+import { LocalDiskStorageProvider } from "@/services/storage/disk";
 import { allowMockPaymentProvider } from "@/services/payment/payment-provider";
 
 type ReadinessState = "healthy" | "configured" | "simulated" | "unconfigured";
@@ -45,6 +46,7 @@ export async function GET(req: NextRequest) {
     (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY)
   );
   const s3Healthy = isS3WriteProvider(storageProvider) && await configuredS3Provider().ready();
+  const diskHealthy = storageProvider === "disk" && await new LocalDiskStorageProvider().ready();
   const realtimeConfigured = Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   );
@@ -67,6 +69,10 @@ export async function GET(req: NextRequest) {
       : { ok: false, state: "unconfigured", message: "تنظیمات Supabase Realtime کامل نیست" },
     storage: s3Healthy
       ? { ok: true, state: "healthy", message: "پاسخ باکت‌های S3 با HEAD احرازشده بررسی شد؛ ACL و بازیابی جداگانه آزمون می‌شوند" }
+      : diskHealthy
+      ? { ok: true, state: "healthy", message: "دیسک پایدار Runflare mount و قابل نوشتن است؛ Backup/Restore جداگانه آزمون می‌شود" }
+      : storageProvider === "disk"
+      ? { ok: false, state: "unconfigured", message: "دیسک پایدار mount یا قابل نوشتن نیست؛ آپلود fail-closed است" }
       : storageConfigured
       ? { ok: true, state: "configured", message: "تنظیمات Supabase Storage موجود است؛ اتصال زنده اینجا probe نمی‌شود" }
       : production

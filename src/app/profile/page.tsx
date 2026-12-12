@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { User, Phone, Mail, MapPin, Save, LogOut, Camera, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -47,7 +47,38 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [avatar, setAvatar] = useState<string | null>(user?.avatarUrl ?? null);
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [locationLoaded, setLocationLoaded] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // The session snapshot only carries identity fields. Address and geography
+  // live in client_profiles, so the form must hydrate from the profile API —
+  // otherwise the pickers render empty and a save can overwrite real data.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/users/profile", { cache: "no-store" });
+        if (!res.ok) return;
+        const payload = await res.json();
+        const data = payload?.data;
+        if (!data || cancelled) return;
+        setDraft((current) => current ?? {
+          firstName: data.firstName ?? "",
+          lastName: data.lastName ?? "",
+          phone: data.phone ?? "",
+          email: data.email ?? "",
+          provinceId: data.provinceId ?? "",
+          citySlug: data.cityId ?? "",
+          address: data.address ?? "",
+        });
+        setAvatar(data.avatarUrl ?? null);
+        setLocationLoaded(true);
+      } catch {
+        // Keep the session snapshot usable; location fields stay omitted on save.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   const form: ProfileForm = draft ?? {
     firstName: user?.firstName ?? "",
@@ -127,8 +158,12 @@ export default function ProfilePage() {
           lastName: form.lastName,
           email: form.email,
           address: form.address,
-          provinceId: form.provinceId || undefined,
-          cityId: form.citySlug || undefined,
+          // Only send geography once it was hydrated (or explicitly chosen):
+          // a failed profile read must not erase an existing location.
+          ...(locationLoaded || form.provinceId || form.citySlug ? {
+            provinceId: form.provinceId || null,
+            cityId: form.citySlug || null,
+          } : {}),
         }),
       });
       const data = await res.json();

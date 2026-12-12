@@ -15,12 +15,19 @@ import { MINIO_CHAT_PREFIX, MinioChatProvider } from "./minio-chat";
 import { isAllowedUploadMime, MAX_UPLOAD_BYTES, MIN_UPLOAD_BYTES } from "./file-limits";
 
 import { ArvanS3Provider, isArvanKey, isManagedS3Key, isS3WriteProvider } from "./arvan-s3";
+import { isDiskKey, LocalDiskStorageProvider } from "./disk";
 
 const STORAGE_TIMEOUT_MS = 15000;
 
+function configuredProviderName(): string {
+  return (process.env.STORAGE_PROVIDER || "mock").trim().toLowerCase();
+}
+
 function resolveProvider(): StorageProvider {
-  const configured = (process.env.STORAGE_PROVIDER || "mock").trim().toLowerCase();
+  const configured = configuredProviderName();
   switch (configured) {
+    case "disk":
+      return new LocalDiskStorageProvider();
     case "s3":
       return new ArvanS3Provider(process.env, "s3");
     case "arvan":
@@ -38,11 +45,18 @@ function resolveProvider(): StorageProvider {
 class StorageService {
   private arvan: ArvanS3Provider | undefined;
   private s3: ArvanS3Provider | undefined;
+  private disk: LocalDiskStorageProvider | undefined;
   private legacy: SupabaseStorageProvider | undefined;
   private minioChat: MinioChatProvider | undefined;
   private provider: StorageProvider | null = null;
 
   private getProvider(key?: string, read = false): StorageProvider {
+    // Disk keys deliberately share the legacy flat shape `folder/<hex>.<ext>`.
+    // Only the configured provider may claim them; otherwise a Supabase/legacy
+    // deployment would silently route its own keys to the local filesystem.
+    if (configuredProviderName() === "disk" && key && isDiskKey(key)) {
+      return this.disk ??= new LocalDiskStorageProvider();
+    }
     if (key && isManagedS3Key(key)) return this.s3 ??= new ArvanS3Provider(process.env, "s3");
     if (key && isArvanKey(key)) return this.arvan ??= new ArvanS3Provider();
     if (key?.startsWith(MINIO_CHAT_PREFIX)) return this.minioChat ??= new MinioChatProvider();

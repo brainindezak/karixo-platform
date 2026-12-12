@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const read = (path) => readFileSync(path, "utf8");
+
+test("KYC upload resolution and insert share the caller's RLS transaction", () => {
+  const source = read("src/app/api/specialists/me/documents/route.ts");
+  assert.match(source, /withRlsUserTransaction\(/,
+    "the route must open an explicit caller-scoped transaction");
+  assert.match(source, /resolveOwnedPrivateDocumentUrlIn\(\s*tx\b/,
+    "the upload must be resolved through the transaction handle, never the global pool");
+  assert.match(source, /tx\s*\.insert\(verificationDocuments\)/,
+    "the verification document must be inserted through the same transaction");
+  assert.doesNotMatch(source, /(?:await\s+)?db\s*\.insert\(verificationDocuments\)/,
+    "the global pool insert would be rejected by RLS in production");
+});
+
+test("profile PATCH separates validation failures from internal failures", () => {
+  const source = read("src/app/api/users/profile/route.ts");
+  assert.match(source, /safeServiceErrorCode\(error\)/,
+    "internal failures must be logged with a bounded code, never the driver message");
+  assert.match(source, /status:\s*500/, "internal failures must not be reported as 400");
+  assert.match(source, /invalid-location/, "province/city are validated before the write");
+  assert.match(source, /from\(provinces\)/, "province ids are checked against the reference table");
+  assert.match(source, /from\(cities\)/, "city ids are checked against the reference table");
+});

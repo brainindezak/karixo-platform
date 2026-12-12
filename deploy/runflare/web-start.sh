@@ -16,6 +16,46 @@
 # database, and a container restart must never depend on one.
 set -eu
 
+# ── Persistent volume hand-off (Runflare disk) ──────────────────────────────
+# A mounted volume arrives owned by root. The Runflare image starts as root so
+# this block can prove the mount is real, give the storage root to the app user,
+# and then drop every privilege before the preflight or Next ever runs. A
+# missing/foreign mount is a configuration error: fail now rather than write
+# user uploads to the container's ephemeral layer.
+if [ "$(id -u)" = "0" ]; then
+  if ! command -v realpath >/dev/null 2>&1; then
+    printf '{"component":"web","event":"storage_blocked","reason":"storage_root_unverifiable"}\n'; exit 78
+  fi
+  storage_root="$(realpath -m -- "${KARIXO_STORAGE_ROOT:-/app/media}")" || {
+    printf '{"component":"web","event":"storage_blocked","reason":"storage_root_unverifiable"}\n'; exit 78
+  }
+  if [ "${STORAGE_PROVIDER:-}" = "disk" ]; then
+    case "$storage_root" in
+      /app/*) ;;
+      *) printf '{"component":"web","event":"storage_blocked","reason":"storage_root_outside_app"}\n'; exit 78 ;;
+    esac
+    if [ ! -d "$storage_root" ]; then
+      printf '{"component":"web","event":"storage_blocked","reason":"storage_root_missing"}\n'; exit 78
+    fi
+    if [ "${KARIXO_STORAGE_REQUIRE_MOUNT:-true}" != "false" ]; then
+      if command -v mountpoint >/dev/null 2>&1; then
+        if ! mountpoint -q "$storage_root"; then
+          printf '{"component":"web","event":"storage_blocked","reason":"storage_mount_missing"}\n'; exit 78
+        fi
+      elif ! grep -qs " $storage_root " /proc/mounts; then
+        printf '{"component":"web","event":"storage_blocked","reason":"storage_mount_missing"}\n'; exit 78
+      fi
+    fi
+    chown node:node "$storage_root"
+    chmod 0700 "$storage_root"
+    if ! setpriv --reuid=1000 --regid=1000 --init-groups sh -c 'test -w "$1"' sh "$storage_root"; then
+      printf '{"component":"web","event":"storage_blocked","reason":"storage_not_writable_by_app"}\n'; exit 78
+    fi
+    printf '{"component":"web","event":"storage_ready","owner":"node","mode":"0700"}\n'
+  fi
+  exec setpriv --reuid=1000 --regid=1000 --init-groups sh deploy/runflare/web-start.sh
+fi
+
 # Release hooks may receive the deploy-only credential in the service context.
 # Never pass it to the web process (including NEXT's child environment).
 unset MIGRATION_DATABASE_URL || true

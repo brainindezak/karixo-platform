@@ -5,7 +5,13 @@ import { specialistProfiles, storedFiles, verificationDocuments, requests, offer
 import { resolvePermissionsForUser } from "./authorization";
 import { isStaffRole } from "@/core/security/accountStatus";
 import { isPrivateS3Key } from "@/services/storage/arvan-s3";
+import { isDiskKey } from "@/services/storage/disk";
 import { bucketForFolder, type StorageBucket } from "@/services/storage/storage-provider";
+
+/** Object keys owned by a provider that enforces no-overwrite semantics. */
+function isPrivateStoredKey(key: string): boolean {
+  return isPrivateS3Key(key) || isDiskKey(key);
+}
 
 export const PRIVATE_FOLDERS = new Set([
   "verification",
@@ -55,7 +61,7 @@ export async function recordStoredFile(input: {
 
 export async function publicS3Media(id: string) {
   const [file] = await db.select().from(storedFiles).where(and(eq(storedFiles.id, id), eq(storedFiles.visibility, "public"))).limit(1);
-  if (!file || !isPrivateS3Key(file.objectKey) || !["avatars", "portfolios"].includes(file.bucket) ||
+  if (!file || !isPrivateStoredKey(file.objectKey) || !["avatars", "portfolios"].includes(file.bucket) ||
       bucketForFolder(file.folder) !== file.bucket || isPrivateFolder(file.folder) || !file.contentType.startsWith("image/")) return null;
   return file;
 }
@@ -65,7 +71,7 @@ export async function isOwnedRequestAttachment(path: string, userId: string) {
   if (!id) return false;
   const [file] = await db.select({ key: storedFiles.objectKey }).from(storedFiles).where(and(
     eq(storedFiles.id, id), eq(storedFiles.ownerUserId, userId), eq(storedFiles.visibility, "private"), eq(storedFiles.bucket, "attachments"))).limit(1);
-  return !!file && isPrivateS3Key(file.key);
+  return !!file && isPrivateStoredKey(file.key);
 }
 
 export async function authorizeStoredFile(
@@ -80,7 +86,7 @@ export async function authorizeStoredFile(
   if (folder === "chat") return null;
   if (file.visibility === "public") return isPrivateFolder(folder) ? null : file;
   if (file.visibility !== "private") return null;
-  if (file.bucket === "attachments" && isPrivateS3Key(file.objectKey)) {
+  if (file.bucket === "attachments" && isPrivateStoredKey(file.objectKey)) {
     if (file.ownerUserId === caller.id) return file;
     if (caller.role !== "specialist" || caller.mustChangePassword) return null;
     const [related] = await db.select({ id: requests.id }).from(requests)
@@ -126,17 +132,41 @@ export function storedFileIdFromAccessPath(value: unknown): string | null {
  * caller already uploaded. Public https:// URLs and other users' files
  * are rejected so a specialist cannot persist a publicly reachable KYC image.
  */
-export async function resolveOwnedPrivateDocumentUrl(
+type PrivateFileReader = { select: typeof db.select };
+
+async function resolveOwnedPrivateDocumentUrlWith(
+  reader: PrivateFileReader,
   fileUrl: string,
   ownerUserId: string
 ): Promise<string | null> {
   const id = storedFileIdFromAccessPath(fileUrl.trim());
   if (!id) return null;
-  const [file] = await db.select().from(storedFiles).where(eq(storedFiles.id, id)).limit(1);
+  const [file] = await reader.select().from(storedFiles).where(eq(storedFiles.id, id)).limit(1);
   if (!file) return null;
   if (file.ownerUserId !== ownerUserId) return null;
   if (file.visibility !== "private" || !PRIVATE_FOLDERS.has(file.folder.toLowerCase()) || file.bucket !== "documents") return null;
   return accessUrlForFile(file.id);
+}
+
+export function resolveOwnedPrivateDocumentUrl(
+  fileUrl: string,
+  ownerUserId: string
+): Promise<string | null> {
+  return resolveOwnedPrivateDocumentUrlWith(db, fileUrl, ownerUserId);
+}
+
+/**
+ * Transaction-bound variant for authenticated routes. `stored_files` is
+ * RLS-protected: resolving the upload outside the caller's identity sees no
+ * row and every valid document is reported as an invalid URL. Pass the same
+ * transaction that will insert the verification document.
+ */
+export function resolveOwnedPrivateDocumentUrlIn(
+  tx: PrivateFileReader,
+  fileUrl: string,
+  ownerUserId: string
+): Promise<string | null> {
+  return resolveOwnedPrivateDocumentUrlWith(tx, fileUrl, ownerUserId);
 }
 
 export { bucketForFolder };

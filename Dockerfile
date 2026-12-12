@@ -65,6 +65,10 @@ COPY --chown=node:node scripts/release-runflare.mjs scripts/migrate.mjs scripts/
      scripts/managed-target.mjs scripts/managed-migration-state.mjs scripts/managed-workflow-sync.mjs \
      scripts/workflow-profile-source.mjs scripts/sql-statements.mjs scripts/sync-workflow-mirror.mjs \
      ./scripts/
+# The Runflare persistent volume is mounted at /app/media. The directory is
+# created here so a non-volume runtime still has a fail-closed path; the
+# entrypoint re-checks the mount and ownership before dropping to node.
+RUN mkdir -p /app/media && chown node:node /app/media && chmod 0700 /app/media
 USER node
 
 FROM deps AS worker-build
@@ -107,6 +111,10 @@ CMD ["sh", "deploy/runflare/web-start.sh"]
 # lets you choose one (see docs/RUNFLARE-DEPLOY-FA.md); the default target below
 # is already this image.
 FROM web AS runflare-web
+# A Runflare disk is mounted as root:root. Start as root only long enough for
+# the entrypoint to prove the mount exists, hand /app/media to `node`, and
+# immediately drop all privileges before the preflight and Next start.
+USER root
 ENV PORT=3000 KARIXO_ENTRYPOINT=runflare
 CMD ["sh", "deploy/runflare/web-start.sh"]
 
