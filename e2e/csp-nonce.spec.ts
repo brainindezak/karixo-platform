@@ -51,13 +51,17 @@ test("public HTML nonce matches CSP, scripts execute, and client navigation has 
   expect(scripts.some((script) => script.src && script.src.includes("/_next/static/"))).toBe(true);
 
   await expect(page.getByRole("heading", { name: "دربارهٔ کاریکسو" })).toBeVisible();
-  let mainFrameNavigations = 0;
-  page.on("framenavigated", (frame) => {
-    if (frame === page.mainFrame()) mainFrameNavigations++;
+  // The App Router installs its live announcer from an effect after hydration.
+  // Wait for that marker so a slow-but-valid script load is not mistaken for a
+  // broken client transition.
+  await page.locator("next-route-announcer").waitFor({ state: "attached" });
+  let documentRequests = 0;
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documentRequests++;
   });
   await page.getByRole("link", { name: "قوانین، پرداخت و تسویه", exact: true }).click();
   await expect(page).toHaveURL(/\/terms$/);
   await expect(page.getByRole("heading", { name: "شرایط، قوانین و ضوابط کاریکسو" })).toBeVisible();
-  expect(mainFrameNavigations, "the navigation should be handled by the hydrated app router").toBe(0);
+  expect(documentRequests, "the navigation should be handled by the hydrated app router").toBe(0);
   expect(cspViolations, "the browser must not report CSP violations").toEqual([]);
 });
