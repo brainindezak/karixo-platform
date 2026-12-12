@@ -2,6 +2,7 @@
 
 import { useState, useRef } from "react";
 import { Upload, File as FileIcon, X, Image as ImageIcon } from "lucide-react";
+import { validateUploadFile } from "@/services/storage/file-limits";
 
 interface FileUploaderProps {
   label?: string;
@@ -28,10 +29,10 @@ export function FileUploader({
   const handleFiles = (fileList: FileList | null) => {
     if (!fileList) return;
     const arr = Array.from(fileList);
-    const maxBytes = maxSizeMB * 1024 * 1024;
-    const invalid = arr.find((f) => f.size > maxBytes);
+    const maxBytes = Math.min(maxSizeMB * 1024 * 1024, 5 * 1024 * 1024);
+    const invalid = arr.find((f) => f.size > maxBytes || validateUploadFile(f));
     if (invalid) {
-      setError(`فایل "${invalid.name}" بزرگتر از ${maxSizeMB} مگابایت است`);
+      setError(validateUploadFile(invalid) ?? `فایل انتخابی باید حداکثر ${Math.min(maxSizeMB, 5)} مگابایت باشد`);
       return;
     }
     setError("");

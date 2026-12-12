@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { categories } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
 import { logActivity } from "../../../../_lib/activity";
+import { invalidatePublicCatalogCache } from "@/services/catalog/publicCatalogCache";
 
 // ─── ADMIN: UPDATE / (DE)ACTIVATE A CATEGORY OR SUBCATEGORY ────────────────
 // PATCH /api/admin/catalog/categories/[id]
@@ -55,6 +56,7 @@ export async function PATCH(
       .update(categories)
       .set({ ...patch, updatedAt: new Date() })
       .where(eq(categories.id, id));
+    invalidatePublicCatalogCache();
 
     await logActivity({
       userId: staff.ctx.user.id,

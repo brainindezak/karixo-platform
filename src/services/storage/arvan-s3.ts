@@ -1,5 +1,6 @@
 import { AwsClient } from "aws4fetch";
 import { bucketForFolder } from "./storage-provider";
+import { MAX_UPLOAD_BYTES, MIN_UPLOAD_BYTES } from "./file-limits";
 import type { StorageProvider, UploadInput, UploadResult } from "./storage-provider";
 
 const pattern = /^([a-z0-9_-]{1,40})\/(?:arvan|s3)\/v1\/[a-f0-9]{32}\.(jpg|png|webp|gif|pdf)$/;
@@ -47,7 +48,7 @@ export class ArvanS3Provider implements StorageProvider {
     const out = { key: input.key };
     const ext = pattern.exec(input.key)?.[2];
     const name = purpose(input.key, input.bucket);
-    if (!this.owns(input.key) || !ext || !name || types[ext] !== input.contentType || input.data.byteLength < 12 || input.data.byteLength > (ext === "pdf" ? 10 : 5) * 1024 * 1024) {
+    if (!this.owns(input.key) || !ext || !name || types[ext] !== input.contentType || input.data.byteLength < MIN_UPLOAD_BYTES || input.data.byteLength > MAX_UPLOAD_BYTES) {
       return { ...out, success: false, errorCode: "invalid_file" };
     }
     const connection = this.connection(name);
@@ -81,7 +82,7 @@ export class ArvanS3Provider implements StorageProvider {
   async signStagedUpload(key: string, bucket: string, type: string, size: number, digest: string) {
     const staging = this.staging(key, bucket);
     if (!staging || types[pattern.exec(key)?.[2] ?? ""] !== type ||
-        !Number.isSafeInteger(size) || size < 12 || size > (type === 'application/pdf' ? 10 : 5) * 1024 * 1024 || !/^[a-f0-9]{64}$/.test(digest)) return null;
+        !Number.isSafeInteger(size) || size < MIN_UPLOAD_BYTES || size > MAX_UPLOAD_BYTES || !/^[a-f0-9]{64}$/.test(digest)) return null;
     const headers = { 'Content-Type': type, 'Content-Length': String(size), 'If-None-Match': '*', 'x-amz-content-sha256': digest };
     const signed = await staging.client.sign(`${staging.url}?X-Amz-Expires=60`, { method: 'PUT', headers, aws: { signQuery: true, allHeaders: true } });
     // Browsers generate Content-Length for the exact Blob provided to fetch.
@@ -90,7 +91,7 @@ export class ArvanS3Provider implements StorageProvider {
 
   async readStagedUpload(key: string, bucket: string, bytes: number): Promise<Uint8Array | null> {
     const staging = this.staging(key, bucket);
-    if (!staging || !Number.isSafeInteger(bytes) || bytes < 12 || bytes > 10 * 1024 * 1024) return null;
+    if (!staging || !Number.isSafeInteger(bytes) || bytes < MIN_UPLOAD_BYTES || bytes > MAX_UPLOAD_BYTES) return null;
     const response = await staging.client.fetch(staging.url, { method: 'GET', signal: AbortSignal.timeout(8_000), redirect: 'error', cache: 'no-store' });
     if (!response.ok || !response.body || response.headers.get('content-length') !== String(bytes)) { await response.body?.cancel(); return null; }
     const out = new Uint8Array(bytes);

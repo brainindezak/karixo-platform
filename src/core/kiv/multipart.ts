@@ -2,8 +2,9 @@ import Busboy from "busboy";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { NextRequest } from "next/server";
+import { MAX_UPLOAD_BYTES } from "@/services/storage/file-limits";
 
-export const MAX_KIV_FILE_BYTES = 20 * 1024 * 1024;
+export const MAX_KIV_FILE_BYTES = MAX_UPLOAD_BYTES;
 export const MAX_KIV_MULTIPART_BYTES = MAX_KIV_FILE_BYTES + 512 * 1024;
 const MAX_FIELD_BYTES = 256;
 const ALLOWED_FIELDS = new Set(["artifactKind", "challengeId", "challengeNonce"]);
@@ -25,7 +26,7 @@ export interface ParsedKivMultipart {
 }
 
 /**
- * Bounded streaming multipart parser for KIV. It retains at most one 20 MiB file
+ * Bounded streaming multipart parser for KIV. It retains at most one 5 MiB file
  * in memory and rejects the whole request above the aggregate byte budget. No
  * framework formData() buffering occurs before these bounds are enforced.
  */

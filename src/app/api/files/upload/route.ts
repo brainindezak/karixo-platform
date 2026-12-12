@@ -6,10 +6,11 @@ import { registerReservedChatUpload, releaseRejectedChatUpload, reserveChatUploa
 import { withChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
-import { scanUpload } from "@/services/storage/upload-scan";
+import { hasConfiguredScanner, scanUpload, uploadScanPolicy } from "@/services/storage/upload-scan";
 import { MINIO_CHAT_PREFIX } from "@/services/storage/minio-chat";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { storageService } from "@/services/storage/storage-service";
+import { MAX_UPLOAD_BYTES } from "@/services/storage/file-limits";
 import {
   accessUrlForFile,
   isPrivateFolder,
@@ -19,8 +20,6 @@ import {
   bucketForFolder,
 } from "../../_lib/files";
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
-const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 // Keep logical folders aligned with the canonical bucket mapping and database
 // RLS allowlist. Unknown client values fall back to the ordinary public folder.
 const UPLOAD_FOLDERS = new Set([
@@ -29,7 +28,7 @@ const UPLOAD_FOLDERS = new Set([
   "verification", "documents", "document", "files",
 ]);
 
-const MAX_MULTIPART_SIZE = MAX_FILE_SIZE + 128 * 1024;
+const MAX_MULTIPART_SIZE = MAX_UPLOAD_BYTES + 128 * 1024;
 const MAX_ACTIVE_UPLOADS = 4;
 let activeUploads = 0;
 
@@ -77,8 +76,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "UPLOAD_BUSY", message: "بارگذاری را دوباره امتحان کنید" }, { status: 503, headers: { "Retry-After": "5" } });
   }
   activeUploads++;
+  let requestParsed = false;
   try {
     const formData = await readBoundedForm(req);
+    requestParsed = true;
     const file = formData.get("file");
     const field = formData.get("folder");
     const rawFolder = typeof field === "string" ? field.trim().toLowerCase() : "general";
@@ -95,11 +96,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
     }
 
-    const limit = MAX_FILE_SIZE;
-    if (file.size > limit) {
+    if (file.size > MAX_UPLOAD_BYTES) {
       return NextResponse.json(
-        { error: "FILE_TOO_LARGE", message: `حجم فایل بیش از حد مجاز است (حداکثر ${Math.floor(limit / 1024 / 1024)} مگابایت)` },
-        { status: 400 }
+        { error: "FILE_TOO_LARGE", message: "حجم فایل بیش از حد مجاز است (حداکثر ۵ مگابایت)" },
+        { status: 413 }
       );
     }
 
@@ -121,9 +121,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (isSafeImage && file.size > MAX_IMAGE_SIZE) {
-      return NextResponse.json({ error: "FILE_TOO_LARGE", message: "حجم تصویر بیش از حد مجاز است" }, { status: 400 });
-    }
 
     const ext = extFromMime(mime);
     const bucket = bucketForFolder(folder);
@@ -139,14 +136,19 @@ export async function POST(req: NextRequest) {
     // unavailable scanner fails closed in production and whenever a scanner
     // is configured, and is warned about (not silently allowed) elsewhere.
     const scan = await scanUpload(buf);
+    const scanPolicy = uploadScanPolicy();
     if (scan === "infected") {
       return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
     }
-    if (scan === "unavailable" && (process.env.KARIXO_CLAMD_HOST || isProductionRuntime())) {
+    if (scan === "unavailable" && scanPolicy !== "allow-unscanned" && (hasConfiguredScanner() || isProductionRuntime())) {
       return NextResponse.json({ error: "UPLOAD_SCAN_UNAVAILABLE" }, { status: 503 });
     }
     if (scan !== "clean") {
-      console.warn("[upload] malware scan unavailable — no scanner enrolled (KARIXO_CLAMD_HOST unset); allowing in non-production runtime");
+      console.warn(
+        scan === "unavailable" && scanPolicy === "allow-unscanned"
+          ? "[upload] malware scan skipped — KARIXO_UPLOAD_SCAN_POLICY=allow-unscanned"
+          : "[upload] malware scan unavailable — no scanner enrolled (KARIXO_CLAMD_HOST unset); allowing in non-production runtime"
+      );
     }
     const privateObject = isPrivateFolder(folder) || (signedS3 && bucket === "attachments");
     const prefix = signedS3 ? `${folder}/${provider}/v1` : folder === "chat" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
@@ -226,9 +228,16 @@ export async function POST(req: NextRequest) {
     if (error instanceof UploadTooLarge) {
       return NextResponse.json({ error: "FILE_TOO_LARGE", message: "حجم درخواست بیش از حد مجاز است" }, { status: 413 });
     }
+    if (!requestParsed) {
+      return NextResponse.json(
+        { error: "INVALID_UPLOAD", message: "درخواست بارگذاری معتبر نیست" },
+        { status: 400 }
+      );
+    }
+    console.warn("[upload] processing failed", { code: safeServiceErrorCode(error) });
     return NextResponse.json(
-      { error: "UPLOAD_ERROR", message: "خطا در بارگذاری فایل" },
-      { status: 400 }
+      { error: "UPLOAD_FAILED", message: "بارگذاری فایل ناموفق بود؛ کد خطا برای پیگیری ثبت شد" },
+      { status: 500 }
     );
   } finally {
     activeUploads--;

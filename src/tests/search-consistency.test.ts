@@ -339,8 +339,41 @@ async function main() {
       agentRes.specialists?.map((s: { id: string }) => s.id)
     );
 
-    // ── 8. Public conditions export sanity (used by service) ───────────────
-    check("PUBLIC_SPECIALIST_CONDITIONS include active, verified, available and demo exclusions", PUBLIC_SPECIALIST_CONDITIONS.length >= 5);
+    // ── 8. Public eligibility contract ────────────────────────────────────
+    // Public eligibility has two halves. 0107 moved the account-side half
+    // (role is `specialist`, account active, not soft-deleted, not suspended)
+    // into `karixo_marketplace_specialist_accounts` — the only user-facing
+    // route to a specialist's name — so the shared predicate now carries just
+    // the profile-side conditions. Assert both halves are still enforced
+    // instead of counting array entries. The account half is also covered
+    // behaviourally above: `hiddenInactiveId` is an inactive *user* with an
+    // approved, available profile and must never surface.
+    check("PUBLIC_SPECIALIST_CONDITIONS is exported and non-empty", PUBLIC_SPECIALIST_CONDITIONS.length >= 1);
+
+    const searchSource = readFileSync(join(process.cwd(), "src", "services", "search", "specialistSearch.ts"), "utf8");
+    const conditionsStart = searchSource.indexOf("export const PUBLIC_SPECIALIST_CONDITIONS");
+    const publicConditions = searchSource.slice(conditionsStart, searchSource.indexOf("];", conditionsStart));
+    check(
+      "PUBLIC_SPECIALIST_CONDITIONS gate on verified + available + demo exclusions",
+      conditionsStart >= 0
+        && /identityApprovedFilter\(\)/.test(publicConditions)
+        && /eq\(specialistProfiles\.isAvailable, true\)/.test(publicConditions)
+        && /DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS/.test(publicConditions)
+    );
+    check(
+      "public search joins the listing view instead of `users`",
+      !/innerJoin\(users,/.test(searchSource)
+        && /innerJoin\(marketplaceSpecialistAccounts, eq\(specialistProfiles\.userId, marketplaceSpecialistAccounts\.userId\)\)/.test(searchSource)
+    );
+
+    const listingView = readFileSync(join(process.cwd(), "drizzle", "0107_users_public_listing_visibility.sql"), "utf8");
+    check(
+      "listing view enforces specialist-role + active + not-deleted + not-suspended",
+      /u\.role::text = 'specialist'/.test(listingView)
+        && /u\.is_active/.test(listingView)
+        && /u\.deleted_at IS NULL/.test(listingView)
+        && /u\.suspended_at IS NULL/.test(listingView)
+    );
 
   } finally {
     // Best-effort cleanup of everything THIS RUN inserted — including on a

@@ -2,14 +2,11 @@ import { pageMetadata } from "@/services/seo/metadata";
 import { publicPages } from "@/services/seo/publicPages";
 import { PageSeo } from "@/components/seo/PageSeo";
 import HomeClient from "@/components/landing/HomeClient";
-import { db } from "@/db";
-import { fetchCatalogTree } from "@/db/catalog";
+import { getPublicCatalogTree } from "@/services/catalog/publicCatalogCache";
 
 export const metadata = pageMetadata({ ...publicPages.home, dynamicImage: true });
-// ISR — featured categories are live DB rows; regenerate at most every 5 min.
-// If the DB is unreachable (e.g. build-time prerender without credentials),
-// the section renders empty rather than failing the build.
-export const revalidate = 300;
+// The root nonce CSP keeps HTML request-rendered. Cache the public DB projection
+// independently; never trade fresh CSP/HTML nonce alignment for page ISR.
 
 export default async function HomePage() {
   let featuredCategories: {
@@ -19,7 +16,7 @@ export default async function HomePage() {
     subcategoryCount: number;
   }[] = [];
   try {
-    const tree = await fetchCatalogTree(db, { activeOnly: true });
+    const tree = await getPublicCatalogTree();
     featuredCategories = tree.categories.slice(0, 8).map((category) => ({
       slug: category.slug,
       name: category.name,
@@ -27,7 +24,7 @@ export default async function HomePage() {
       subcategoryCount: category.subcategories.length,
     }));
   } catch {
-    // Build-time without a reachable DB — ISR will fill this in at runtime.
+    // Keep the page usable if the catalog database is temporarily unavailable.
   }
 
   return (

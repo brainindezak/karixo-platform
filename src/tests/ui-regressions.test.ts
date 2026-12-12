@@ -74,8 +74,9 @@ async function main() {
     /grid-cols-1/.test(heroSource) && /min-h-\[100svh\]/.test(heroSource)
   );
   check(
-    "Hero is reduced-motion aware (hook + CSS, never animates unconditionally)",
-    /useReducedMotion/.test(heroSource) && /motion-reduce:/.test(heroSource)
+    "Hero is reduced-motion aware (native media query + CSS, never animates unconditionally)",
+    /matchMedia\("\(prefers-reduced-motion: reduce\)"\)/.test(heroSource) &&
+      /motion-reduce:/.test(heroSource)
   );
   check(
     "Pointer parallax is fine-pointer-gated, throttled and cleaned up",

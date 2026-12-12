@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { categories, services, serviceRiskOverrides } from "@/db/schema";
 import { requireStaffAccess } from "../../../_lib/authorization";
 import { logActivity } from "../../../_lib/activity";
+import { invalidatePublicCatalogCache } from "@/services/catalog/publicCatalogCache";
 import {
   SERVICE_SLUG_PATTERN,
   serviceIdForSlug,
@@ -130,6 +131,7 @@ export async function POST(req: NextRequest) {
         createdBy: staff.ctx.user.id,
       });
     });
+    invalidatePublicCatalogCache();
 
     await logActivity({
       userId: staff.ctx.user.id,

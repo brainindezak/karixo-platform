@@ -10,14 +10,19 @@ import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { ShieldCheck, Award, Clock, Star, CheckCircle, AlertTriangle, Briefcase, TrendingUp, ArrowRight } from "lucide-react";
 import { formatJalaliDate } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
-import { isIdentityApproved } from "@/core/trust/identityStatus";
+import { deriveIdentityState, identityStateBadgeVariant, identityStateLabelFa } from "@/core/trust/identityStatus";
 
 interface TrustData {
   trustScore: number;
   trustLevel: string;
   trustLabelFa: string;
   verificationStatus: string;
+  identityState: string;
+  identityDocuments: Record<string, string>;
   verificationLevel: string;
+  verificationLevelLabel: string;
+  verificationLevelProgress: number;
+  verificationRequirements: { label: string; done: boolean }[];
   profileCompletionScore: number;
   accountAgeDays: number;
   lastVerificationAt?: string;
@@ -37,6 +42,12 @@ interface TrustData {
   restrictions?: { isLimited: boolean; isDisabled: boolean; reason?: string };
   factors?: Record<string, { value: number; weight: number; contribution: number; descriptionFa: string }>;
   explanations?: string[];
+}
+
+function identityStatusUi(status: string) {
+  if (status === "not_submitted") return { label: "بارگذاری نشده", variant: "default" as const };
+  const state = deriveIdentityState(status);
+  return { label: identityStateLabelFa(state), variant: identityStateBadgeVariant(state) };
 }
 
 export default function SpecialistTrustCenter() {
@@ -104,9 +115,9 @@ export default function SpecialistTrustCenter() {
                 سطح {data.trustLabelFa}
               </Badge>
             </div>
-            <p className="text-[10px] text-emerald-400 font-bold mt-2 flex items-center justify-center gap-1">
-              <CheckCircle size={12} />
-              <span>موقعیت عالی در رتبه‌بندی بازار</span>
+            <p className="text-[10px] text-zinc-300 font-bold mt-2 flex items-center justify-center gap-1">
+              <ShieldCheck size={12} />
+              <span>سطح احراز: {data.verificationLevelLabel} — {data.verificationLevelProgress}٪</span>
             </p>
           </div>
 
@@ -114,10 +125,18 @@ export default function SpecialistTrustCenter() {
             <h3 className="font-bold text-white text-sm mb-3">سطح احراز هویت و مدارک</h3>
             <div className="flex justify-between py-1 border-b border-zinc-800/60">
               <span className="text-zinc-400">وضعیت احراز:</span>
-              <Badge variant={isIdentityApproved(data.verificationStatus) ? "success" : "warning"} size="sm">
-                {isIdentityApproved(data.verificationStatus) ? "تایید شده" : "در حال بررسی"}
+              <Badge variant={identityStatusUi(data.identityState).variant} size="sm">
+                {identityStatusUi(data.identityState).label}
               </Badge>
             </div>
+            {([ ["کارت ملی", data.identityDocuments.nationalCard], ["عکس سلفی", data.identityDocuments.selfie] ] as const).map(([label, status]) => (
+              <div key={label} className="flex justify-between gap-3 py-1 border-b border-zinc-800/60">
+                <span className="text-zinc-400">{label}:</span>
+                <span className={identityStatusUi(status).variant === "success" ? "text-emerald-300" : "text-zinc-300"}>
+                  {identityStatusUi(status).label}
+                </span>
+              </div>
+            ))}
             <div className="flex justify-between py-1 border-b border-zinc-800/60">
               <span className="text-zinc-400">تکمیل پروفایل:</span>
               <span className="font-bold text-white">{data.profileCompletionScore}٪</span>
@@ -130,12 +149,17 @@ export default function SpecialistTrustCenter() {
 
           <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 card-lift space-y-2 text-xs">
             <h3 className="font-bold text-white text-sm mb-3">وضعیت دسترسی و ظرفیت</h3>
-            <div className="flex items-center gap-2 text-emerald-400 font-bold py-1">
-              <CheckCircle size={15} />
-              <span>حساب فعال و بدون هرگونه محدودیت</span>
+            <div className={`flex items-center gap-2 font-bold py-1 ${data.restrictions?.isDisabled || data.restrictions?.isLimited ? "text-amber-300" : "text-emerald-400"}`}>
+              {data.restrictions?.isDisabled || data.restrictions?.isLimited
+                ? <AlertTriangle size={15} />
+                : <CheckCircle size={15} />}
+              <span>{data.restrictions?.isDisabled ? "رزروها غیرفعال است" : data.restrictions?.isLimited ? "ظرفیت رزرو محدود است" : "محدودیت رزرو ثبت نشده است"}</span>
             </div>
+            {data.restrictions?.reason && (
+              <p className="text-[11px] text-zinc-400 leading-relaxed">دلیل ثبت‌شده: {data.restrictions.reason}</p>
+            )}
             <p className="text-[11px] text-zinc-400 leading-relaxed pt-2">
-              امتیاز شما بر اساس پروژه‌های موفق، نظرات مشتریان، عدم لغو سفارش و احراز هویت کامل محاسبه می‌شود.
+              امتیاز اعتماد از شاخص‌های عملکرد و داده‌های ثبت‌شده محاسبه می‌شود؛ نتیجهٔ احراز هویت جداگانه در بالا نمایش داده شده است.
             </p>
           </div>
         </div>

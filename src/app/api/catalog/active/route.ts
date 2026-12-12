@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/db";
-import { fetchCatalogTree } from "@/db/catalog";
+import { getPublicSelectableCatalogTree } from "@/services/catalog/publicCatalogCache";
 
 // ─── ACTIVE CATALOG (read-only) ─────────────────────────────────────────────
 // GET /api/catalog/active — the selectable catalog for pickers.
@@ -11,7 +10,7 @@ import { fetchCatalogTree } from "@/db/catalog";
 
 export async function GET(req: NextRequest) {
   void req;
-  const tree = await fetchCatalogTree(db, { activeOnly: true });
+  const tree = await getPublicSelectableCatalogTree();
   // Strip admin-facing decision notes; keep the public risk label.
   const categories = tree.categories.map((category) => ({
     ...category,

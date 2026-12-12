@@ -30,6 +30,7 @@ import { Modal } from "@/components/ui/Modal";
 import { showToast } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { processImage } from "@/core/utils/image";
+import { validateUploadFile } from "@/services/storage/file-limits";
 import { useCurrentUser, type CurrentUser } from "@/core/hooks/useCurrentUser";
 import { wsService } from "@/core/services/wsService";
 import { useQueryClient } from "@tanstack/react-query";
@@ -212,6 +213,12 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
   const handleAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !activeConv?.canSend || sending || uploading) return;
+    const validationError = validateUploadFile(file);
+    if (validationError) {
+      showToast("error", validationError);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
     setUploading(true);
     try {
       const upload = file.type.startsWith("image/")

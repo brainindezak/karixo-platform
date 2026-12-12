@@ -135,7 +135,11 @@ async function main() {
     "specialist_private_profiles",
     "user_auth_credentials",
   ]);
-  const approvedViews = new Set(["karixo_marketplace_requests"]);
+  // 0107 added the public marketplace listing view: the only user-facing route
+  // to a specialist's name once `users` is RLS-protected. Its ACL is set by the
+  // migration (SELECT to karixo_runtime + guarded karixo_backend_api), so it is
+  // approved here purely so the inventory guard recognises it.
+  const approvedViews = new Set(["karixo_marketplace_requests", "karixo_marketplace_specialist_accounts"]);
   const expected = new Set([...appTables, ...postBaselineNames, ...protectedTables, ...approvedViews,
     "_karixo_migrations", "_karixo_managed_migration_state"]);
   const { rows: relations } = await client.query(`
@@ -337,7 +341,33 @@ async function main() {
     await client.query("SET LOCAL statement_timeout = '10s'");
     await client.query("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM karixo_runtime");
     await client.query("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM karixo_runtime");
+    // Functions are part of the runtime contract, not just tables. Every RLS
+    // policy that scopes rows calls a helper (karixo_rls_user_id,
+    // karixo_rls_active_staff, the chat/marketplace counterpart predicates) and
+    // the pre-auth, revoke-all and activity lanes call signature-bound definer
+    // RPCs. Revoking EXECUTE wholesale and restoring only table privileges would
+    // leave each of those policies raising 42501 the first time the application
+    // queries the table. Snapshot exactly what the role could already execute,
+    // then re-apply that same set after the revoke — no widening beyond the
+    // state the reviewed migrations granted.
+    const { rows: runtimeFunctionGrants } = await client.query(`
+      SELECT format('public.%I(%s)', p.proname,
+                    pg_catalog.pg_get_function_identity_arguments(p.oid)) AS signature
+      FROM pg_catalog.pg_proc p
+      JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public'
+        AND p.proacl IS NOT NULL
+        AND pg_catalog.pg_function_is_visible(p.oid)
+        AND EXISTS (
+          SELECT 1 FROM pg_catalog.aclexplode(p.proacl) x
+          WHERE x.grantee = 'karixo_runtime'::regrole AND x.privilege_type = 'EXECUTE'
+        )
+      ORDER BY p.proname
+    `);
     await client.query("REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM karixo_runtime");
+    for (const { signature } of runtimeFunctionGrants) {
+      await client.query(`GRANT EXECUTE ON FUNCTION ${signature} TO karixo_runtime`);
+    }
     const grantList = appTables.map(name => `public.${quoteIdent(name)}`).join(", ");
     await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ${grantList} TO karixo_runtime`);
     for (const table of postBaselineAppTables) {

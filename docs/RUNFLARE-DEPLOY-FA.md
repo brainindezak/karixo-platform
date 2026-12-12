@@ -49,12 +49,24 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 |---|---|---|
 | `DATABASE_URL` | DSN نقش `karixo_runtime` (`postgresql://...`) | اتصال وب؛ DML لازم، بدون مالکیت schema/DDL یا CREATEROLE. |
 | `MIGRATION_DATABASE_URL` | DSN جداگانهٔ نقش `karixo_migrator` | فقط برای release/migration؛ محرمانه و هرگز به web runtime ندهید. |
-| `DATABASE_SSL` | `verify-full` | هر مقدار دیگری در Production رد می‌شود (`database_tls_must_be_verify_full`). |
+| `DATABASE_SSL` | `verify-full` — یا `disable` صریح فقط برای دیتابیس خصوصی بدون TLS (§۲.۳.۱) | در Production فقط `verify-full` یا `disable` پذیرفته می‌شود؛ هر مقدار دیگری رد می‌شود (`database_tls_must_be_verify_full`). با `disable` باید `sslmode=disable` (یا بدون `sslmode`) در هر دو DSN باشد؛ تناقض، رد می‌شود. |
+| `DATABASE_RLS_CONTEXT_ENABLED` | `true` | در production الزامی؛ startup/readiness بدون identity تراکنشی fail-closed می‌شود. |
+| `DATABASE_RLS_CONTEXT_SECRET` | secret تصادفی ۳۲ بایت، ۶۴ رقم hex | secret-manager برنامه؛ باید با کلید singleton provisionشده در DB برابر باشد. مقدار را log/CLI نکنید. |
+| `KARIXO_STARTUP_DB_CHECK` | `true` | بررسی واقعی DB در هر production startup اجباری است؛ `false` باعث رد فوری می‌شود. |
 | `NEXT_PUBLIC_SITE_URL` | `https://karixo.ir` (نمونه) | مبنای canonical، callback پرداخت و WebAuthn. |
 | `AUTH_PASSWORD_PEPPER` | حداقل ۱۶ کاراکتر تصادفی | verifierهای کارکنان؛ نبودِ آن `staff_pepper_unconfigured` است. |
 | `NODE_ENV` | `production` | خود سیستم آن را production تصور می‌کند؛ اگر پلتفرم مقدار دیگری تزریق کرد، این را ست کنید. |
 | `NEXT_PUBLIC_USE_MOCK_API` | `false` | mock در Production ممنوع است. |
 | `PORT` | `3000` | پلتفرم آن را تزریق می‌کند؛ فقط اگر نکرد، ست کنید. |
+
+### ۲.۱.۱ attestation مستقل Managed Target (الزامی برای Runflare)
+
+`KARIXO_MANAGED_RUNTIME=true` در Web و راه‌اندازی Worker الزام می‌کند که هر سرویس target marker مستقل را با شناسه، endpoint و هویت DB جاری اثبات کند؛ نبود یا عدم تطابق fail-closed است و Health با حذف این کنترل سبز نمی‌شود. این gate علاوه بر بررسی‌های موجود اتصال DB، schema/SELECT، release SHA و TLS/role عمل می‌کند. ابزارهای target-bound (مانند `migrate --managed-*`، backup و maintenance) نیز همین هویت را بررسی می‌کنند.
+
+| متغیر | کاربرد |
+|---|---|
+| `KARIXO_MANAGED_TARGET_ID` | UUID v4 مستقل همین DB؛ برای Runflare Web و Worker الزامی |
+| `KARIXO_MANAGED_TARGET_ENDPOINT` | `host:port` دقیق و مستقل از DSN؛ برای Runflare Web و Worker الزامی |
 
 ### ۲.۲ اختیاری ولی لازم برای قابلیت‌ها (هیچ‌کدام قربانی سادگی استقرار نمی‌شود)
 
@@ -65,17 +77,18 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 | SMS | `OTP_PROVIDER`، `MELIPAYAMAK_USERNAME`، `MELIPAYAMAK_PASSWORD`، `MELIPAYAMAK_PATTERN_ID` |
 | پرداخت | `PAYMENT_GATEWAY`، `PAYMENT_WEBHOOK_SECRET`، `ZIBAL_MERCHANT_KEY`، `ZARINPAL_MERCHANT_ID` |
 | Storage | `STORAGE_PROVIDER` + کلیدهای همان provider (روی Runflare می‌توانید S3 سازگار با `S3_FORCE_PATH_STYLE=true` استفاده کنید) |
+| اسکن فایل | `KARIXO_CLAMD_HOST`، `KARIXO_CLAMD_PORT`؛ نبود scanner در production آپلود را fail-closed می‌کند. `KARIXO_UPLOAD_SCAN_POLICY=allow-unscanned` فقط یک پذیرش ریسک صریح و صرفاً وقتی هیچ scanner enroll نشده است؛ scanner پیکربندی‌شدهٔ خراب همچنان fail-closed است. |
 | مشاهده‌پذیری | `SENTRY_DSN`، `SENTRY_ENVIRONMENT` (token آپلود فقط Build) |
 | Rate limit | `RATE_LIMIT_BACKEND`، `UPSTASH_REDIS_REST_URL`، `UPSTASH_REDIS_REST_TOKEN` (پیش‌فرض: پایدار روی DB) |
 
-فهرست کامل و دسته‌بندی‌شدهٔ همهٔ متغیرها در [`.env.example`](../.env.example) است. `MIGRATION_DATABASE_URL` فقط برای deploy command است؛ entrypoint وب آن را پیش از preflight از محیط process پاک می‌کند و فقط `DATABASE_URL` runtime به Next می‌رسد. سه متغیر کنترلی اختیاری برای عیب‌یابی preflight:
+فهرست کامل و دسته‌بندی‌شدهٔ همهٔ متغیرها در [`.env.example`](../.env.example) است. `MIGRATION_DATABASE_URL` فقط برای deploy command است؛ entrypoint وب آن را پیش از preflight از محیط process پاک می‌کند و فقط `DATABASE_URL` runtime به Next می‌رسد. چهار متغیر کنترلی برای عیب‌یابی preflight؛ غیرفعال‌کردن DB/Role check در production مجاز نیست:
 
 | متغیر | پیش‌فرض | کاربرد |
 |---|---|---|
-| `KARIXO_STARTUP_DB_CHECK` | `1` | `0` فقط برای دیباگ محلی؛ در Production خاموش نکنید. |
+| `KARIXO_STARTUP_DB_CHECK` | `1` | `0` فقط برای دیباگ محلی بدون RLS؛ production با RLS آن را رد می‌کند. |
 | `KARIXO_STARTUP_DB_BUDGET_MS` | `90000` | بودجهٔ انتظار برای آمادهٔ شدن دیتابیس هنگام بالا آمدن کانتینر. |
 | `KARIXO_STARTUP_REFERENCE_CHECK` | `1` | `0` فقط برای راه‌اندازی اضطراری؛ نبودِ دادهٔ مرجع در این حالت فقط هشدار می‌دهد. |
-| `KARIXO_STARTUP_ROLE_CHECK` | `1` | `0` فقط برای دیباگ محلی؛ در Production ممنوع است. نقش runtime هرگز نباید `SUPERUSER`/`BYPASSRLS`/`REPLICATION` یا `CREATEROLE`/`CREATEDB` داشته باشد؛ در غیر Production فقط هشدار ثبت می‌شود. |
+| `KARIXO_STARTUP_ROLE_CHECK` | `1` | `0` فقط برای دیباگ محلی؛ در Production ممنوع است. production باید دقیقاً `karixo_runtime` با `LOGIN NOINHERIT`، بدون عضویت role، مالکیت DB/schema/relation یا `CREATE` و بدون `SUPERUSER`/`BYPASSRLS`/`REPLICATION`/`CREATEROLE`/`CREATEDB` باشد؛ خارج production فقط هشدار ثبت می‌شود. |
 
 ### ۲.۳ گواهی CA دیتابیس
 
@@ -87,23 +100,33 @@ Start command:    (خالی — CMD تصویر؛ sh deploy/runflare/web-start.sh
 
 اگر Runflare PostgreSQL از CA عمومی استفاده می‌کند، هیچ کار اضافه‌ای لازم نیست. **راه‌حل ممنوع:** `NODE_TLS_REJECT_UNAUTHORIZED=0` یا `DATABASE_SSL=require` — preflight هر دو را رد می‌کند و این عمدی است.
 
+### ۲.۳.۱ دیتابیس خصوصی بدون TLS — انتخاب صریح `DATABASE_SSL=disable`
+
+اگر PostgreSQL داخلی Runflare TLS ندارد — یعنی `SHOW ssl` مقدار `off` برمی‌گرداند و `server.crt`/`server.key` در مسیر دیتابیس وجود ندارند — آنگاه `verify-full` هرگز برقرار نمی‌شود: سرور به SSLRequest پاسخ `N` می‌دهد و preflight با `database_unreachable` + `code: connection_failed` شکست می‌خورد، چون این خطا در لایهٔ پروتکل pg تولید می‌شود و هیچ `code` ندارد. برای این وضعیت، `disable` را **صریحاً** انتخاب کنید:
+
+1. `DATABASE_SSL=disable` را هم در سرویس web و هم در context اجرای دستور استقرار (`node scripts/release-runflare.mjs`) ست کنید؛ هر دو به همان دیتابیس وصل می‌شوند.
+2. در `DATABASE_URL` (نقش `karixo_runtime`) و `MIGRATION_DATABASE_URL` (نقش `karixo_migrator`) یا `sslmode=disable` بگذارید یا پارامتر `sslmode` را حذف کنید. تناقض در هر دو جهت رد می‌شود: `sslmode=verify-full` (یا هر مقدار دیگر) زیر دروازهٔ `disable`، و `sslmode=disable` زیر دروازهٔ `verify-full` — هر دو با `database_url_rejected` + `url_policy_violation` پیش از هر اتصال.
+3. فقط برای آدرس داخلی/خصوصی مجاز است (نام سرویس دیتابیس که به IP خصوصی resolve می‌شود، مثل `10.0.0.0/8`). هرگز برای میزبان عمومی استفاده نکنید.
+
+این یک انتخاب آگاهانه است، نه یک باگ و نه دور زدن رمزنگاری: ترافیک دیتابیس روی شبکهٔ خصوصی بدون رمزنگاری جابه‌جا می‌شود، چون سرور هیچ گواهی‌ای برای تأیید ندارد. چیزی جعل یا تضعیف نمی‌شود — `rejectUnauthorized` هرگز `false` نمی‌شود، `NODE_TLS_REJECT_UNAUTHORIZED=0` همچنان رد می‌شود و پیش‌فرض در همهٔ محیط‌های دیگر `verify-full` باقی می‌ماند. نقش‌ها و حداقل دسترسی‌ها دقیقاً مانند حالت قبل بدون تغییر می‌مانند: `karixo_runtime` فقط DML و `karixo_migrator` مالک DB/schema با `NOINHERIT` بدون superuser. startup هر بار خط `database_tls_disabled` را ثبت می‌کند تا این انتخاب در لاگ پلتفرم دیده شود. به‌محض اینکه provider به دیتابیس TLS بدهد، هر دو مقدار را به `verify-full` (به‌همراه CA در صورت نیاز، §۲.۳) برگردانید.
+
 ---
 
 ## ۳. آماده‌سازی داده‌ها (یک‌بار، از ماشین خودتان)
 
-مهاجرت و دادهٔ مرجع **فقط از داخل** شبکهٔ دیتابیس یا با یک اتصال TLS تأییدشده ممکن است. دو راه دارید:
+مهاجرت و دادهٔ مرجع **فقط از داخل** شبکهٔ دیتابیس یا با یک اتصال TLS تأییدشده (یا اتصال صریح private-network برای دیتابیس بدون TLS، §۲.۳.۱) ممکن است. دو راه دارید:
 
 ### راه الف — دستور استقرار روی Runflare (توصیه‌شده)
 
 دستور `node scripts/release-runflare.mjs` در همان تصویر اجرا می‌شود و مراحل را به ترتیب انجام می‌دهد:
 
 ```text
-1) node scripts/migrate.mjs --remote        → اسکیمای دیتابیس (۵۷ مهاجرت تا 0066، به ترتیب journal)
+1) node scripts/migrate.mjs --remote        → تمام migrationهای ثبت‌شده تا 0109، به ترتیب journal (فقط افزایشی)
 2) node scripts/.build/reference-data.cjs   → دادهٔ مرجع (استان/شهر، دسته/خدمت، هر دو مجموعهٔ RBAC، feature flag)
 3) node scripts/sync-workflow-mirror.mjs --apply → هم‌سان‌سازی service_booking_configs با منبع TS
 ```
 
-در حالت apply: idempotent (هر استقرار دوباره اجرا می‌شود)، تک‌مرحله‌ای و قابل مشاهده در لاگ، بدون چاپ DSN/رمز، و fail-closed (اگر `DATABASE_URL`، `MIGRATION_DATABASE_URL` یا bundle نباشد، **شکست** می‌دهد، نه no-op). حالت `--check` فقط به `DATABASE_URL` خواندنی نیاز دارد و هیچ مهاجرتی اجرا نمی‌کند.
+در حالت apply: idempotent (هر استقرار دوباره اجرا می‌شود)، تک‌مرحله‌ای و قابل مشاهده در لاگ، بدون چاپ DSN/رمز، و fail-closed (اگر `DATABASE_URL`، `MIGRATION_DATABASE_URL` یا bundle نباشد، **شکست** می‌دهد، نه no-op). migrationهای اعمال‌شده و journal قبلی را ویرایش نکنید؛ 0109 فقط اصلاح forward-only است. پیش از rollout سرویس Web با نسخهٔ جدید، تمام migrationهای journal را با migrator اعمال کنید، سپس کلید ۳۲‌بایتی RLS را با `scripts/provision-rls-context-key.mjs` در secret manager و singleton خصوصی DB همسان کنید؛ `DATABASE_RLS_CONTEXT_ENABLED=true` را فقط پس از provision موفق فعال کنید. کد startup این نسخه فعال بودن RLS و DB-probe را در production اجباری می‌کند. حالت `--check` فقط به `DATABASE_URL` خواندنی نیاز دارد و هیچ مهاجرتی اجرا نمی‌کند.
 
 > **RBAC:** هم کاتالوگ مدیریتی قدیمی (۲۳ مجوز) و هم ماتریس مجوزدهی برنامه (۳۶ مجوز، ۸ نقش) از منابع کد sync می‌شوند؛ هم‌پوشانی مجوزها حذف یا بازنویسی نمی‌شود. اگر نقش ماتریس موجود غیرفعال/غیرسیستمی باشد یا پیوند غیرمنتظره‌ای با یکی از مجوزهای ماتریس پیدا شود، انتشار fail-closed می‌شود تا مالک اختلاف را بازبینی کند. مجوزها/پیوندهای سفارشی خارج از ماتریس دست‌نخورده می‌مانند.
 
@@ -115,6 +138,11 @@ export DATABASE_URL="postgresql://karixo_runtime:PASS@DB_HOST:PORT/DB"
 export MIGRATION_DATABASE_URL="postgresql://karixo_migrator:PASS@DB_HOST:PORT/DB"
 export DATABASE_SSL=verify-full
 export NODE_EXTRA_CA_CERTS="/path/to/db-ca.pem"   # فقط اگر CA خصوصی است
+
+# جایگزین — دیتابیس خصوصی Runflare بدون TLS (SHOW ssl = off؛ §۲.۳.۱):
+# export DATABASE_URL="postgresql://karixo_runtime:PASS@DB_HOST:PORT/DB?sslmode=disable"
+# export MIGRATION_DATABASE_URL="postgresql://karixo_migrator:PASS@DB_HOST:PORT/DB?sslmode=disable"
+# export DATABASE_SSL=disable
 
 # 2) ساخت bundle (یک‌بار بعد از هر تغییر در taxonomy/rbac/feature flags)
 npm ci
@@ -131,6 +159,22 @@ node scripts/release-runflare.mjs
 {"component":"workflow_mirror","event":"applied",...,"consistent":true}
 {"component":"release","event":"done","mode":"apply"}
 ```
+
+### Enrollment اختیاری برای ابزارهای target-bound
+
+Migration `0108_managed_target_enrollment` فقط schema/table را با مالکیت `karixo_migrator` می‌سازد و به runtime فقط `SELECT` می‌دهد؛ marker عمداً خودکار ساخته نمی‌شود. چون Runflare Web/Worker readiness و startup آن را الزام می‌کنند، پس از migration باید با job عملیاتی زیر marker را ثبت کنید. UUID v4 را مستقل برای همین DB بسازید، endpoint را از provider به‌صورت `host:port` دقیق pin کنید و برای clone/restore دیتابیس UUID تازه انتخاب کنید؛ تا زمان enrollment، Health/Worker باید fail-closed بمانند:
+
+```bash
+# در one-off release job / secret manager؛ DSN فقط به job migrator داده شود.
+export NODE_ENV=production CONTEXT=production KARIXO_MANAGED_RUNTIME=true
+export KARIXO_MANAGED_TARGET_ID="<uuid-v4-for-this-database>"
+export KARIXO_MANAGED_TARGET_ENDPOINT="<db-host>:<port>"
+export KARIXO_MANAGED_TARGET_ENROLL_CONFIRM="ENROLL:<همان-uuid-v4>"
+# از قبل به secret manager افزوده شده: MIGRATION_DATABASE_URL, DATABASE_SSL
+npm run managed-target:enroll
+```
+
+Enrollment فقط با نقش دقیق `karixo_migrator` که مالک schema/table است، DB primary، DB OID جاری، endpoint مطابق DSN و تأیید متنی دقیق می‌پذیرد؛ نقش superuser/`CREATEROLE`/`CREATEDB`/`BYPASSRLS`/replication رد می‌شود. اجرای مجدد روی همان target idempotent است؛ marker موجود برای target/DB دیگر بازنویسی نمی‌شود. پس از موفقیت، envهای موقت/confirmation را از job حذف کنید و همان ID و endpoint مستقل را به Web و Worker بدهید. Health/Worker marker، DB OID، role و endpoint را بررسی می‌کنند و در نبود/عدم تطابق fail-closed می‌مانند.
 
 ### بررسی بدون نوشتن (rehearsal)
 
@@ -172,6 +216,8 @@ fixture محلیِ disposable پس از migration را می‌توان با `scr
 5. Environment Variables = بخش ۲.
 6. Start command را **خالی** بگذارید: `CMD` تصویر `sh deploy/runflare/web-start.sh` است.
 7. Deploy command (اگر فیلد دارد) = `node scripts/release-runflare.mjs`.
+
+> **یادداشت build (تجربهٔ deploy v1):** فاز «Collecting page data» در `next build` تعدادی فرآیند فرزند برای پیش‌ساخت صفحه‌ها می‌سازد و تعداد پیش‌فرض در Next.js 16.4.5 برابر «تعداد هستهٔ builder − ۱» است؛ روی builder ۸۰ هسته‌ای Runflare یعنی ۷۹ فرآیند هم‌زمان، که اوج مصرف حافظه باعث می‌شود سیستم‌عامل build را بکشد (OOM) — لاگ بدون هیچ خطی همان‌جا تمام می‌شود و کد خروجی هم ثبت نمی‌شود (SIGKILL/۱۳۷). در `next.config.ts` مقدار `experimental.cpus = 2` ست شده و یک تست قرارداد CI عدد آن را به بازهٔ امن ۱ تا ۴ قفل می‌کند. اگر لاگ build بدون خطا در «Collecting page data» متوقف شد: اول بررسی کنید این مقدار حذف نشده باشد، دوم مصرف RAM builder را ببینید (اوج build سرد حدود ۳٫۵ گیگابایت است، عمدتاً فاز کامپایل Turbopack).
 
 ### سرویس worker (اختیاری، فقط اگر jobهای زمان‌بندی‌شده لازم‌اند)
 
@@ -229,11 +275,16 @@ for p in / /services /specialists; do curl -s -o /dev/null -w "%{http_code} $p\n
 | `image_release_sha_missing` | در production هویت build ایمیج (`KARIXO_RELEASE_SHA`) خالی است | ایمیج را از Dockerfile این commit بسازید؛ مقدار دستی env را ست نکنید — مقدار معتبر فقط از `/app/image-release-sha` می‌آید |
 | `image_release_sha_invalid` | مقدار ۴۰ کاراکتر hex نیست | `RELEASE_SHA` (یا `GITHUB_SHA`) را در build بررسی کنید؛ ایمیج را دوباره بسازید |
 | `payment_rls_migration_missing` | migrationهای RLS پرداخت (۰۰۶۸–۰۰۷۱) یا privilegeهای `karixo_runtime` اعمال نشده | `node scripts/release-runflare.mjs` (یا `migrate:managed`) را اجرا کنید؛ grant گسترده ندهید |
-| `database_tls_must_be_verify_full` | `DATABASE_SSL` غیر از `verify-full` | مقدار را درست کنید؛ TLS را پایین نیاورید |
+| `privacy_rls_migration_missing` | migrationهای 0102–0109 یا قرارداد RLS/view لازم نصب نشده | release مجاز را تا انتهای journal اجرا کنید؛ schema/ACL را دستی گسترده نکنید |
+| `rls_context_required` | production بدون `DATABASE_RLS_CONTEXT_ENABLED=true` | secret برنامه و کلید DB را مطابق ترتیب انتشار provision کنید، سپس سرویس را restart کنید |
+| `runtime_database_role_required` | DSN production نقش دقیق `karixo_runtime` نیست | DSN را با secret نقش non-owner `karixo_runtime` اصلاح کنید |
+| `runtime_role_identity_invalid` | نقش جاری غیر از `karixo_runtime`، بدون LOGIN، دارای INHERIT یا عضویت role است | role separation و `DATABASE_URL` را با DBA بررسی کنید؛ role capability را به runtime ندهید |
+| `runtime_role_owner_bypass` | runtime مالک DB/schema/relation یا دارای CREATE است و می‌تواند RLS را دور بزند | مالکیت/ACL را با migrator/DBA اصلاح کنید؛ object ownership یا CREATE را به runtime ندهید |
+| `database_tls_must_be_verify_full` | `DATABASE_SSL` غیر از `verify-full` و غیر از `disable` صریح | مقدار را درست کنید؛ فقط برای دیتابیس خصوصی بدون TLS از `disable` + `sslmode=disable` استفاده کنید (§۲.۳.۱)، وگرنه TLS را پایین نیاورید |
 | `node_tls_verification_disabled` | `NODE_TLS_REJECT_UNAUTHORIZED=0` | حذف کنید |
 | `staff_pepper_unconfigured` | `AUTH_PASSWORD_PEPPER` کوتاه/خالی | ≥۱۶ کاراکتر تصادفی |
 | `mock_api_flag_forbidden_in_production` | `NEXT_PUBLIC_USE_MOCK_API` روشن | `false` |
-| `database_url_rejected` + `detail` | DSN پیش از اتصال رد شد | `detail` یکی از: `url_malformed` (رشتهٔ URL نامعتبر)، `url_policy_violation` (پارامتر ناشناخته یا `sslmode` غیر `verify-full`)، `tls_verification_failed` |
+| `database_url_rejected` + `detail` | DSN پیش از اتصال رد شد | `detail` یکی از: `url_malformed` (رشتهٔ URL نامعتبر)، `url_policy_violation` (پارامتر ناشناخته، `sslmode` ناسازگار با دروازهٔ `DATABASE_SSL`، یا تناقض `sslmode`/`DATABASE_SSL`)، `tls_verification_failed` |
 | `database_unreachable` + `code` | اتصال برقرار نشد | `code` = `ENOTFOUND`/`ECONNREFUSED`/`28P01`/`tls_verification_failed`/`connection_failed` — به‌ترتیب DNS، شبکه/پورت، رمز، CA، سایر |
 | `tls_verification_failed` | (داخل `code` یا `detail`) CA ناشناخته/self-signed | CA درست را mount و `NODE_EXTRA_CA_CERTS` را ست کنید |
 | `schema_not_migrated` | جدول/اسکیمای لازم نیست | `node scripts/release-runflare.mjs` را اجرا/بررسی کنید |
@@ -314,8 +365,8 @@ docker build --target backup -t karixo-backup .
 ## ۱۱. فهرست تأیید نهایی (checklist)
 
 - [ ] سرویس PostgreSQL ساخته و Connection گرفته شده
-- [ ] CA/TLS مشخص شده و `NODE_EXTRA_CA_CERTS` در صورت نیاز ست شده
-- [ ] `DATABASE_URL` (نقش runtime)، `MIGRATION_DATABASE_URL` (نقش migration)، `DATABASE_SSL=verify-full`، `NEXT_PUBLIC_SITE_URL`، `AUTH_PASSWORD_PEPPER` ست شده‌اند
+- [ ] CA/TLS مشخص شده و `NODE_EXTRA_CA_CERTS` در صورت نیاز ست شده — یا دیتابیس خصوصی بدون TLS به‌صراحت با `DATABASE_SSL=disable` انتخاب شده (§۲.۳.۱)
+- [ ] `DATABASE_URL` (نقش runtime)، `MIGRATION_DATABASE_URL` (نقش migration)، `DATABASE_SSL` (`verify-full`؛ یا `disable` صریح برای دیتابیس خصوصی بدون TLS با `sslmode=disable` در هر دو DSN)، `NEXT_PUBLIC_SITE_URL`، `AUTH_PASSWORD_PEPPER` ست شده‌اند
 - [ ] `SUPER_ADMIN_*` (ترجیحاً با hash) ست شده‌اند
 - [ ] Deploy command = `node scripts/release-runflare.mjs` و موفق بوده
 - [ ] سرویس وب: پورت 3000، healthcheck `/api/live`، healthy
