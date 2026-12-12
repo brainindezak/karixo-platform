@@ -254,6 +254,25 @@ select:not([multiple]) {
   0%, 100% { filter: drop-shadow(0 8px 22px rgba(37, 99, 235, 0.22)); }
   50% { filter: drop-shadow(0 14px 30px rgba(37, 99, 235, 0.38)); }
 }
+@keyframes assistant-panel-in {
+  from { opacity: 0; transform: translate3d(0, 25px, 0) scale(0.94); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes pipeline-detail-in {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.assistant-panel-enter {
+  animation: assistant-panel-in 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.pipeline-detail-enter {
+  animation: pipeline-detail-in 250ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .assistant-panel-enter,
+  .pipeline-detail-enter { animation: none; }
+}
 
 .animate-fade-in {
   animation: fadeIn 0.3s var(--ease-out-soft);
@@ -377,8 +396,9 @@ select:not([multiple]) {
 
 /* ─── Hero entrance (pure CSS, SSR-safe — never renders content hidden) ───── */
 @keyframes hero-in-up {
-  from { opacity: 0; transform: translateY(26px); }
-  to { opacity: 1; transform: translateY(0); }
+  /* Keep the LCP text/logo paintable immediately; animate position, not opacity. */
+  from { transform: translateY(26px); }
+  to { transform: translateY(0); }
 }
 .hero-in,
 .hero-visual {

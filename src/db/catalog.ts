@@ -223,32 +223,35 @@ export async function fetchCatalogTree(
   // SEO/search paths never read the risk columns off the tree — they opt out.
   const includeRisk = opts.includeRisk ?? true;
 
-  const categoryRows: RawCategoryRow[] = await db
-    .select({
-      id: categories.id,
-      slug: categories.slug,
-      name: categories.name,
-      icon: categories.icon,
-      parentId: categories.parentId,
-      isActive: categories.isActive,
-      sortOrder: categories.sortOrder,
-      attributes: categories.attributes,
-    })
-    .from(categories)
-    .orderBy(asc(categories.sortOrder), asc(categories.name));
-
-  const serviceRows: RawServiceRow[] = await db
-    .select({
-      id: services.id,
-      categoryId: services.categoryId,
-      slug: services.slug,
-      name: services.name,
-      isActive: services.isActive,
-      sortOrder: services.sortOrder,
-      attributes: services.attributes,
-    })
-    .from(services)
-    .orderBy(asc(services.sortOrder), asc(services.name));
+  // These independent, read-only lists share no transaction state. Run them
+  // concurrently so catalog reads pay one database round-trip, not two.
+  const [categoryRows, serviceRows]: [RawCategoryRow[], RawServiceRow[]] = await Promise.all([
+    db
+      .select({
+        id: categories.id,
+        slug: categories.slug,
+        name: categories.name,
+        icon: categories.icon,
+        parentId: categories.parentId,
+        isActive: categories.isActive,
+        sortOrder: categories.sortOrder,
+        attributes: categories.attributes,
+      })
+      .from(categories)
+      .orderBy(asc(categories.sortOrder), asc(categories.name)),
+    db
+      .select({
+        id: services.id,
+        categoryId: services.categoryId,
+        slug: services.slug,
+        name: services.name,
+        isActive: services.isActive,
+        sortOrder: services.sortOrder,
+        attributes: services.attributes,
+      })
+      .from(services)
+      .orderBy(asc(services.sortOrder), asc(services.name)),
+  ]);
 
   const riskMap = includeRisk
     ? await resolveRiskProfiles(db, serviceRows)

@@ -54,6 +54,25 @@ test("development-only eval stays out of production; nonce plumbing covers root 
   assert.match(proxy, /matcher: \["\/\(\(\?!_next\/static\|_next\/image\|favicon\.ico\)\.\*\)"\]/);
 });
 
+test("nonce-bearing public SEO routes are explicitly request-rendered, not ISR-cached HTML", () => {
+  const requestRenderedRoutes = [
+    "src/app/services/[slug]/page.tsx",
+    "src/app/service/[slug]/page.tsx",
+    "src/app/service/[slug]/[province]/page.tsx",
+    "src/app/service/[slug]/[province]/[city]/page.tsx",
+    "src/app/guides/page.tsx",
+    "src/app/guides/[slug]/page.tsx",
+  ];
+  for (const path of requestRenderedRoutes) {
+    const source = readFileSync(path, "utf8");
+    assert.match(source, /export const dynamic = [\"']force-dynamic[\"']/, `${path} must preserve per-response CSP nonce alignment`);
+    assert.doesNotMatch(source, /export const revalidate\s*=/, `${path} must not opt nonce-bearing HTML into ISR`);
+  }
+  for (const path of requestRenderedRoutes.slice(0, 4)) {
+    assert.doesNotMatch(readFileSync(path, "utf8"), /generateStaticParams/, `${path} must not prerender DB-backed HTML`);
+  }
+});
+
 test("invalid CSP nonce is rejected", () => {
   assert.throws(() => createContentSecurityPolicy("bad nonce", { production: true, env: {} }), /Invalid CSP nonce/);
 });

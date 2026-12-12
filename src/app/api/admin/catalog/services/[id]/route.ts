@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { services, serviceRiskOverrides } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
 import { logActivity } from "../../../../_lib/activity";
+import { invalidatePublicCatalogCache } from "@/services/catalog/publicCatalogCache";
 
 const RISK_LEVELS = ["LOW", "MEDIUM", "HIGH", "CRITICAL"] as const;
 type RiskLevel = (typeof RISK_LEVELS)[number];
@@ -120,6 +121,7 @@ export async function PATCH(
           });
       }
     });
+    invalidatePublicCatalogCache();
 
     await logActivity({
       userId: staff.ctx.user.id,

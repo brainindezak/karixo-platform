@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 902,
+    "typescriptFiles": 904,
     "drizzleAll": {
       "from": 62,
       "innerJoin": 13,
@@ -3490,7 +3490,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/taxonomy-integrity.test.ts",
-      "line": 312,
+      "line": 329,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -3515,7 +3515,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/taxonomy-integrity.test.ts",
-      "line": 389,
+      "line": 406,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -3529,7 +3529,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/taxonomy-integrity.test.ts",
-      "line": 395,
+      "line": 412,
       "operation": "delete",
       "category": "test-only",
       "function": "main",

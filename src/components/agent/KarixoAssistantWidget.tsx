@@ -3,7 +3,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { motion, AnimatePresence } from "framer-motion";
 import {
   Bot,
   X,
@@ -244,19 +243,14 @@ function AssistantLauncher() {
 
   return (
     <div className="fixed inset-0 z-50 pointer-events-none font-sans">
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: 25, scale: 0.94 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.94 }}
-            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-            className={`pointer-events-auto absolute h-[520px] max-h-[76vh] w-[94vw] max-w-[410px] sm:h-[570px] sm:max-h-[82vh] bg-zinc-950/95 border border-blue-500/40 rounded-3xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.9),0_0_30px_rgba(59,130,246,0.15)] flex flex-col overflow-hidden backdrop-blur-2xl ${
-              isMobile
-                ? "left-0 right-0 mx-auto bottom-[88px]"
-                : "left-6 bottom-24"
-            }`}
-          >
+      {isOpen && (
+        <div
+          className={`assistant-panel-enter pointer-events-auto absolute h-[520px] max-h-[76vh] w-[94vw] max-w-[410px] sm:h-[570px] sm:max-h-[82vh] bg-zinc-950/95 border border-blue-500/40 rounded-3xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.9),0_0_30px_rgba(59,130,235,0.15)] flex flex-col overflow-hidden backdrop-blur-2xl ${
+            isMobile
+              ? "left-0 right-0 mx-auto bottom-[88px]"
+              : "left-6 bottom-24"
+          }`}
+        >
             {/* Header Ambient Glow */}
             <div className="absolute top-0 left-0 right-0 h-28 bg-gradient-to-b from-blue-600/15 via-cyan-500/5 to-transparent pointer-events-none" />
 
@@ -384,9 +378,8 @@ function AssistantLauncher() {
                 </Button>
               </form>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
 
       {/* Floating AI Orb Button (draggable on mobile) */}
       <button

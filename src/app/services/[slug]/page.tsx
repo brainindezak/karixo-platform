@@ -11,22 +11,11 @@ import { pageMetadata, type PageSeoInput } from "@/services/seo/metadata";
 import { publicPages } from "@/services/seo/publicPages";
 import { PageSeo } from "@/components/seo/PageSeo";
 
-// ISR — the category page renders the live DB catalog; regenerate hourly.
-// Build-time prerender without a reachable DB emits no static params and the
-// page 404s until the first ISR pass — acceptable, and self-healing.
-export const revalidate = 3600;
-export const dynamicParams = true;
+// This route includes request-nonce JSON-LD through PageSeo. Keep its HTML
+// request-rendered; only independent, public DB projections may be cached.
+export const dynamic = "force-dynamic";
 
 const getTree = cache(() => fetchCatalogTree(db, { activeOnly: true }));
-
-export async function generateStaticParams() {
-  try {
-    const tree = await getTree();
-    return tree.categories.map((c) => ({ slug: c.slug }));
-  } catch {
-    return [];
-  }
-}
 
 function categorySeo(category: CatalogCategory): PageSeoInput {
   const samples = category.subcategories.flatMap((sub) => sub.specialties).slice(0, 3).map((s) => s.name).join("، ");

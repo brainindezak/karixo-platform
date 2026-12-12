@@ -7,9 +7,9 @@ import { PageSeo } from "@/components/seo/PageSeo";
 import { pageMetadata } from "@/services/seo/metadata";
 import { publicPages } from "@/services/seo/publicPages";
 
-// ISR — service display names come from the live DB catalog; degrade
-// gracefully to an empty list when the DB is unreachable (build-time).
-export const revalidate = 3600;
+// The shared nonce CSP requires request-rendered HTML. Only the public data
+// projection may be cached; do not use ISR for this nonce-bearing page.
+export const dynamic = "force-dynamic";
 
 const page = publicPages.guides;
 export const metadata = pageMetadata(page);
@@ -30,7 +30,7 @@ export default async function GuidesPage() {
       return service ? [{ slug, name: service.name }] : [];
     });
   } catch {
-    // Build-time without a reachable DB — ISR will fill this in at runtime.
+    // Keep the guide index usable if the catalog database is unavailable.
   }
   return (
     <AppPage footer maxWidth="5xl">

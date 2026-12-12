@@ -18,7 +18,6 @@
 
 import { useEffect, useRef } from "react";
 import Link from "next/link";
-import { useReducedMotion } from "framer-motion";
 import {
   ArrowLeft,
   ShieldCheck,
@@ -99,14 +98,13 @@ function BrandLockup() {
 }
 
 export function Hero() {
-  const reduce = useReducedMotion();
   const visualRef = useRef<HTMLDivElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
 
   // Pointer parallax on the brand lockup — rAF-throttled and idle-stopped.
   // Only on fine pointers, never under reduced motion, fully cleaned up.
   useEffect(() => {
-    if (reduce) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const fine = window.matchMedia("(pointer: fine)").matches;
     if (!fine) return;
 
@@ -148,7 +146,7 @@ export function Hero() {
       if (raf) cancelAnimationFrame(raf);
       if (visual) visual.style.transform = "";
     };
-  }, [reduce]);
+  }, []);
 
   return (
     <section
