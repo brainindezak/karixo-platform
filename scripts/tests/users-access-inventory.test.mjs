@@ -13,18 +13,20 @@ const inventory = JSON.parse(result.stdout);
 // inventory/authorization review, rather than silently widening direct access.
 test("users Drizzle access-site snapshot stays reviewed", () => {
   assert.deepEqual(inventory.counts.drizzleProduct, {
-    // innerJoin 9: the 0107 public-marketplace pass moved seventeen public
+    // innerJoin 8: the 0107 public-marketplace pass moved seventeen public
     // `users` joins onto the karixo_marketplace_specialist_accounts view —
     // ten in the directory/search/profile paths plus seven in the agent
     // matchmaker, the AI search tool and the SEO supply queries — so the
     // unauthenticated directory no longer touches an identity-bound table.
-    // from 46 / insert 3: the 0103 pre-auth pass moved five direct `users`
-    // reads (otp/request, otp/verify, recovery/verify, webauthn/login/verify)
+    // UUID-based document review no longer joins users just to fetch unused
+    // specialist names for the audit record. from 46 / insert 3: the 0103
+    // pre-auth pass moved five direct `users` reads (otp/request, otp/verify,
+    // recovery/verify, webauthn/login/verify)
     // and one pending-account insert behind signature-bound definer RPCs, and
     // the report-target existence check became karixo_rls_report_target_visible.
     // Every change here narrows direct access; nothing may be raised again
     // without a fresh authorization review.
-    from: 46, innerJoin: 9, leftJoin: 23, rightJoin: 0, fullJoin: 0,
+    from: 46, innerJoin: 8, leftJoin: 23, rightJoin: 0, fullJoin: 0,
     insert: 3, update: 17, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,

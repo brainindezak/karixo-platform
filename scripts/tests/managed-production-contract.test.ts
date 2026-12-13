@@ -90,8 +90,12 @@ test('active tags are unchanged before the additive queue; pending migration pre
   const files = [...readdirSync('drizzle'), ...readdirSync('drizzle/pending')].filter((name) => /(^\d{4}_.+)(?<!\.down)\.sql$/.test(name));
   assert.equal(new Set(files.map(name=>name.slice(0,4))).size, files.length);
   // 0099-0101 tighten catalog/reconciliation/audit writes; 0102-0108 are the
-  // user-privacy RLS and managed-target boundary; 0109 is additive hardening.
-  assert.deepEqual(entries.slice(-12).map(x=>x.tag), ['0099_catalog_groups_and_attributes','0100_reconciliation_records_append_only','0101_audit_activity_runtime_append_only','0102_user_privacy_rls_boundary','0103_preauth_signed_account_functions','0104_session_revoke_all_signed_rpc','0105_activity_log_signed_rpc','0106_users_marketplace_counterpart_policy','0107_users_public_listing_visibility','0108_managed_target_enrollment','0109_signed_rpc_role_and_managed_target_hardening','0110_signed_rpc_one_use_nonce']);
+  // user-privacy RLS and managed-target boundary; 0109-0110 harden signed RPCs.
+  // 0111 adds identity evidence RLS without rewriting that active history.
+  const activeTags = entries.map(x=>x.tag);
+  const identityReviewIndex = activeTags.indexOf('0111_identity_review_evidence_rls');
+  assert.notEqual(identityReviewIndex, -1, '0111 must be an active migration, not pending-only');
+  assert.deepEqual(activeTags.slice(identityReviewIndex - 12, identityReviewIndex + 1), ['0099_catalog_groups_and_attributes','0100_reconciliation_records_append_only','0101_audit_activity_runtime_append_only','0102_user_privacy_rls_boundary','0103_preauth_signed_account_functions','0104_session_revoke_all_signed_rpc','0105_activity_log_signed_rpc','0106_users_marketplace_counterpart_policy','0107_users_public_listing_visibility','0108_managed_target_enrollment','0109_signed_rpc_role_and_managed_target_hardening','0110_signed_rpc_one_use_nonce','0111_identity_review_evidence_rls']);
   assert(entries.every((row,index)=>row.idx===index));
   assert.deepEqual(entries.filter((row,index)=>index>0 && row.when<=entries[index-1].when).map(row=>row.tag), ['0028_scheduled_runs']);
 });
