@@ -22,6 +22,7 @@ export const RBAC_DEFAULT_PERMISSIONS: Array<{
   // متخصصین
   { key: "admin.specialists.view", name: "مشاهده متخصصین", module: "specialists", description: "دسترسی به لیست متخصصین" },
   { key: "admin.specialists.verify", name: "تایید احراز هویت", module: "specialists", description: "بررسی و تایید مدارک متخصصین" },
+  { key: "support.identity.review", name: "رسیدگی هویتی پشتیبانی", module: "support", description: "دسترسی محدود و ممیزی‌شده به صف هویتی پایلوت؛ مجوز تصمیم‌گیری جداست" },
   { key: "admin.specialists.edit", name: "ویرایش متخصص", module: "specialists", description: "ویرایش سوابق و شهرت متخصصین" },
   // مالی
   { key: "finance.transactions.view", name: "مشاهده تراکنش‌ها", module: "finance", description: "دسترسی به گزارش تراکنش‌ها" },

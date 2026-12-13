@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { verificationDocuments, specialistProfiles, users } from "@/db/schema";
-import { requireStaffAccess } from "../../../../../../_lib/authorization";
+import { verificationDocuments } from "@/db/schema";
+import { withStaffAccess } from "../../../../../../_lib/authorization";
 import { logActivity } from "../../../../../../_lib/activity";
 import { applyIdentityReviewOutcome } from "@/core/trust/identityReview";
 import { parseExpiresAtInput } from "@/core/trust/documentValidity";
+import { isUuid } from "@/core/validation/identifiers";
 
 // ─── VERIFICATION DOCUMENT REVIEW (admin) ───────────────────────────────────
 // POST /api/admin/specialists/[id]/documents/[docId]/review  { action, note }
@@ -22,14 +23,13 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string; docId: string }> }
 ) {
+  return withStaffAccess(req, "admin.specialists.verify", async (staff) => {
   const { id, docId } = await params;
-  const staff = await requireStaffAccess(req, "admin.specialists.verify");
-  if (!staff.ok) return staff.res;
-  // NOTE: `docId` is the document TYPE (national_card, selfie, …), which maps
-  // to the varchar `document_type` column — NOT a uuid primary key. An
-  // isUuid() guard here is therefore incorrect: it rejects every real request
-  // the admin UI makes. Unknown types are answered with a clean 404 by the
-  // lookup below (no 22P02 risk, since the column is varchar).
+  // Current clients address one uploaded row by UUID. A legacy type segment is
+  // accepted only when exactly one pending row matches; duplicates are
+  // ambiguous and must be reviewed by UUID so no file's decision is skipped or
+  // accidentally applied without its own identity outcome and audit.
+  const byId = isUuid(docId);
 
   try {
     const body = await req.json();
@@ -54,26 +54,38 @@ export async function POST(
       );
     }
 
-    // The route segment is the document TYPE (national_card, selfie, …) —
-    // resolved against the specialist's documents.
-    const [doc] = await db
+    const documentScope = byId
+      ? and(
+          eq(verificationDocuments.specialistId, id),
+          eq(verificationDocuments.id, docId),
+          eq(verificationDocuments.status, "pending"),
+        )
+      : and(
+          eq(verificationDocuments.specialistId, id),
+          eq(verificationDocuments.documentType, docId),
+          eq(verificationDocuments.status, "pending"),
+        );
+    const matchingDocs = await db
       .select()
       .from(verificationDocuments)
-      .where(
-        and(
-          eq(verificationDocuments.specialistId, id),
-          eq(verificationDocuments.documentType, docId)
-        )
-      )
-      .limit(1);
-    if (!doc) {
+      .where(documentScope)
+      .orderBy(desc(verificationDocuments.submittedAt), desc(verificationDocuments.createdAt))
+      .limit(byId ? 1 : 2);
+    if (!matchingDocs.length) {
       return NextResponse.json(
         { error: "NOT_FOUND", message: "مدرک یافت نشد" },
         { status: 404 }
       );
     }
+    if (!byId && matchingDocs.length > 1) {
+      return NextResponse.json(
+        { error: "AMBIGUOUS_DOCUMENT_TYPE", message: "چند مدرک در انتظار بررسی است؛ از شناسهٔ اختصاصی هر فایل استفاده کنید" },
+        { status: 409 }
+      );
+    }
+    const doc = matchingDocs[0];
 
-    await db
+    const updatedDocs = await db
       .update(verificationDocuments)
       .set({
         status: action === "approve" ? "approved" : "rejected",
@@ -82,12 +94,15 @@ export async function POST(
         reviewedAt: new Date(),
         ...(parsedExpiry.value !== undefined ? { expiresAt: parsedExpiry.value } : {}),
       })
-      .where(
-        and(
-          eq(verificationDocuments.specialistId, id),
-          eq(verificationDocuments.documentType, docId)
-        )
-      );
+      .where(and(
+        eq(verificationDocuments.specialistId, id),
+        eq(verificationDocuments.id, doc.id),
+        eq(verificationDocuments.status, "pending"),
+      ))
+      .returning({ id: verificationDocuments.id });
+    if (!updatedDocs.length) {
+      return NextResponse.json({ error: "REVIEW_CONFLICT", message: "این مدرک قبلاً بررسی شده است" }, { status: 409 });
+    }
 
     // Recompute identity state + level + audit trail + completion score and
     // promote LOW-risk claims — ONE shared writer, never a per-route copy.
@@ -112,19 +127,12 @@ export async function POST(
     }
     const nextStatus = outcome.verificationStatus;
 
-    const [specialist] = await db
-      .select({ firstName: users.firstName, lastName: users.lastName })
-      .from(specialistProfiles)
-      .innerJoin(users, eq(specialistProfiles.userId, users.id))
-      .where(eq(specialistProfiles.id, id))
-      .limit(1);
-
     await logActivity({
       userId: staff.ctx.user.id,
       action: `verification_document_${action === "approve" ? "approved" : "rejected"}`,
       entityType: "verification_document",
-      entityId: docId,
-      metadata: { specialistId: id, documentType: doc.documentType, note },
+      entityId: doc.id,
+      metadata: { specialistId: id, documentId: doc.id, affectedDocumentIds: updatedDocs.map((row) => row.id), documentType: doc.documentType, note },
     });
 
     return NextResponse.json({
@@ -151,4 +159,5 @@ export async function POST(
       { status: 500 }
     );
   }
+  });
 }

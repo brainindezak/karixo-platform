@@ -33,7 +33,7 @@ interface AdminSpecialist {
   verificationStatus: string;
   isAvailable: boolean;
   skills: string[];
-  documents: Array<{ documentType: string; status: string; expiresAt?: string | null }>;
+  documents: Array<{ id: string; documentType: string; status: string; expiresAt?: string | null; fileUrl?: string | null }>;
   qualifications: {
     approved: number;
     pending: number;
@@ -167,14 +167,14 @@ export default function AdminSpecialistsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, statusFilter]);
 
-  const reviewDocument = async (docType: string, action: "approve" | "reject") => {
+  const reviewDocument = async (documentId: string, action: "approve" | "reject") => {
     if (!reviewTarget) return;
-    const doc = reviewTarget.documents.find((d) => d.documentType === docType);
+    const doc = reviewTarget.documents.find((item) => item.id === documentId);
     if (!doc) return;
-    setBusyId(`${docType}:${action}`);
+    setBusyId(`${documentId}:${action}`);
     playClickTick();
     try {
-      const res = await fetch(`/api/admin/specialists/${reviewTarget.id}/documents/${encodeURIComponent(docType)}/review`, {
+      const res = await fetch(`/api/admin/specialists/${reviewTarget.id}/documents/${encodeURIComponent(documentId)}/review`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ action }),
@@ -199,19 +199,26 @@ export default function AdminSpecialistsPage() {
     setBusyId(`all:${spc.id}`);
     playClickTick();
     const pending = spc.documents.filter((d) => d.status === "pending");
+    if (pending.some((d) => !d.fileUrl)) {
+      showToast("error", "برخی مدارک فایل خصوصی قابل مشاهده ندارند و برای بررسی کنار گذاشته شدند");
+      setBusyId(null);
+      return;
+    }
     try {
       for (const doc of pending) {
-        await fetch(`/api/admin/specialists/${spc.id}/documents/${encodeURIComponent(doc.documentType)}/review`, {
+        const response = await fetch(`/api/admin/specialists/${spc.id}/documents/${encodeURIComponent(doc.id)}/review`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...authHeaders() },
           body: JSON.stringify({ action }),
         });
+        if (!response.ok) throw new Error("document review failed");
       }
       playSuccessChime();
       showToast("success", action === "approve" ? "تمام مدارک تایید شدند" : "تمام مدارک رد شدند");
       load();
     } catch {
-      showToast("error", "خطا در بررسی مدارک");
+      showToast("error", "برخی مدارک بررسی نشدند؛ وضعیت تازه می‌شود تا از تکرار ناخواسته جلوگیری شود");
+      load();
     } finally {
       setBusyId(null);
     }
@@ -352,7 +359,7 @@ export default function AdminSpecialistsPage() {
             reviewTarget?.documents.map((doc) => {
               const meta = statusMeta[doc.status] || statusMeta.pending;
               return (
-                <div key={doc.documentType} className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4">
+                <div key={doc.id} className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div className="flex items-center gap-2">
                       <FileText size={15} className="text-blue-400" />
@@ -364,17 +371,25 @@ export default function AdminSpecialistsPage() {
                         اعتبار تا {new Date(doc.expiresAt).toLocaleDateString("fa-IR")}
                       </span>
                     )}
-                    {doc.status === "pending" && (
+                    {doc.fileUrl && (
+                      <a href={doc.fileUrl} target="_blank" rel="noreferrer" className="font-bold text-accent hover:underline">
+                        مشاهدهٔ فایل خصوصی
+                      </a>
+                    )}
+                    {doc.status === "pending" && doc.fileUrl && (
                       <div className="flex items-center gap-2">
-                        <Button size="sm" variant="success" className="text-xs font-bold" loading={busyId === `${doc.documentType}:approve`} onClick={() => void reviewDocument(doc.documentType, "approve")}>
+                        <Button size="sm" variant="success" className="text-xs font-bold" loading={busyId === `${doc.id}:approve`} onClick={() => void reviewDocument(doc.id, "approve")}>
                           <CheckCircle size={13} className="ml-1" />
                           تایید مدرک
                         </Button>
-                        <Button size="sm" variant="danger" className="text-xs" loading={busyId === `${doc.documentType}:reject`} onClick={() => void reviewDocument(doc.documentType, "reject")}>
+                        <Button size="sm" variant="danger" className="text-xs" loading={busyId === `${doc.id}:reject`} onClick={() => void reviewDocument(doc.id, "reject")}>
                           <XCircle size={13} className="ml-1" />
                           رد مدرک
                         </Button>
                       </div>
+                    )}
+                    {doc.status === "pending" && !doc.fileUrl && (
+                      <p className="w-full text-warning">فایل خصوصی برای این مدرک قابل دسترسی نیست؛ تصمیم‌گیری متوقف شد.</p>
                     )}
                   </div>
                 </div>

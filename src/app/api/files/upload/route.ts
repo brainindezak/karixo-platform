@@ -126,7 +126,11 @@ export async function POST(req: NextRequest) {
     const bucket = bucketForFolder(folder);
     const provider = storageService.activeProviderName;
     const signedS3 = isS3WriteProvider(provider);
-    if (signedS3 || provider === "disk") {
+    // Verification uploads are evidence, not generic user media: always parse
+    // the actual image/PDF structure regardless of the selected storage backend.
+    // Public-media checks retain their existing provider-specific behavior.
+    const verificationEvidence = folder === "verification";
+    if (signedS3 || provider === "disk" || verificationEvidence) {
       if ((bucket === "avatars" || bucket === "portfolios") && !isSafeImage) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
       if (!await validateFileFormat(buf, mime)) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
     }

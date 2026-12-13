@@ -648,6 +648,52 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       UPDATE public.verification_documents SET review_note='reviewed',reviewed_by=${docModerator},reviewed_at=clock_timestamp()
       WHERE id=${docB}`));
     assert.equal(moderatorUpdate.rowCount,1,'authorized reviewer can write only granted review columns');
+
+    // Exercise Migration 0111 against the real pending identity-pilot tables and
+    // the actual karixo_runtime role. A narrow support grant can see one
+    // DOCUMENT on one active PROFESSIONAL/MANUAL_REVIEW case; classic, pending,
+    // wrong-kind, wrong-credential, and completed-case rows remain invisible.
+    await admin.query(`INSERT INTO public.identity_profiles(user_id,state) VALUES
+      ($1,'UNVERIFIED'),($2,'UNVERIFIED')`,[docOwnerA,docOwnerB]);
+    const pilotCase=crypto.randomUUID(), completedCase=crypto.randomUUID(), wrongKindCase=crypto.randomUUID(), wrongCredentialCase=crypto.randomUUID(), pendingCase=crypto.randomUUID();
+    await admin.query(`INSERT INTO public.identity_verification_cases
+      (id,user_id,profile_version,idempotency_key,claim_fingerprint,policy_version,consent_version,status,finished_at,kind,scope)
+      VALUES ($1,$2,1,$3,repeat('a',64),'fixture-policy','fixture-consent','MANUAL_REVIEW',clock_timestamp(),'PROFESSIONAL','active-document'),
+        ($4,$5,1,$6,repeat('b',64),'fixture-policy','fixture-consent','VERIFIED',clock_timestamp(),'PROFESSIONAL','completed-document'),
+        ($7,$8,1,$9,repeat('c',64),'fixture-policy','fixture-consent','MANUAL_REVIEW',clock_timestamp(),'SETTLEMENT','wrong-kind'),
+        ($10,$11,1,$12,repeat('d',64),'fixture-policy','fixture-consent','MANUAL_REVIEW',clock_timestamp(),'PROFESSIONAL','wrong-credential'),
+        ($13,$14,1,$15,repeat('e',64),'fixture-policy','fixture-consent','PENDING',NULL,'PROFESSIONAL','not-yet-reviewed')`,
+      [pilotCase,docOwnerB,crypto.randomUUID(),completedCase,docOwnerB,crypto.randomUUID(),wrongKindCase,docOwnerA,crypto.randomUUID(),
+        wrongCredentialCase,docOwnerA,crypto.randomUUID(),pendingCase,docOwnerA,crypto.randomUUID()]);
+    await admin.query(`INSERT INTO public.professional_credentials(case_id,service_slug,document_id,credential_type) VALUES
+      ($1,'fixture-service',$2,'DOCUMENT'),($3,'fixture-service',$4,'DOCUMENT'),
+      ($5,'fixture-service',$6,'DOCUMENT'),($7,'fixture-service',$8,'LICENSE'),($9,'fixture-service',$10,'DOCUMENT')`,
+      [pilotCase,docB,completedCase,docB,wrongKindCase,docA,wrongCredentialCase,docA,pendingCase,docA]);
+    const {rows:[supportPermission]}=await admin.query(`INSERT INTO public.permissions(key,name,module,description)
+      VALUES ('support.identity.review','Identity review fixture','support','Narrow pilot review read permission')
+      ON CONFLICT(key) DO UPDATE SET name=EXCLUDED.name RETURNING id`);
+    const supportRoleKey=`ir_${crypto.randomBytes(8).toString('hex')}`;
+    const {rows:[supportRole]}=await admin.query(`INSERT INTO public.roles(key,name,is_system,is_active)
+      VALUES ($1,'Identity review fixture',false,true) RETURNING id`,[supportRoleKey]);
+    await admin.query('INSERT INTO public.role_permissions(role_id,permission_id) VALUES ($1,$2)',[supportRole.id,supportPermission.id]);
+    await admin.query('INSERT INTO public.user_roles(user_id,role_id) VALUES ($1,$2)',[docSupport,supportRole.id]);
+    const supportPilotDocs=await withRlsUserTransaction(database,{kind:'user',subject:docSupport},tx=>tx.execute(sql`
+      SELECT id FROM public.verification_documents ORDER BY id`));
+    assert.deepEqual(supportPilotDocs.rows,[{id:docB}],
+      'support.identity.review reads only a DOCUMENT linked to an active PROFESSIONAL/MANUAL_REVIEW case');
+    const supportPilotFiles=await withRlsUserTransaction(database,{kind:'user',subject:docSupport},tx=>tx.execute(sql`
+      SELECT id FROM public.stored_files WHERE visibility='private' ORDER BY id`));
+    assert.deepEqual(supportPilotFiles.rows,[{id:fileB}],
+      'support identity permission does not expose classic, unlinked, completed, pending, wrong-kind, or wrong-credential files');
+    const identityAcl=(await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.identity_profiles','SELECT') AS profiles_read,
+      has_table_privilege('karixo_runtime','public.identity_verification_cases','SELECT') AS cases_read,
+      has_table_privilege('karixo_runtime','public.professional_credentials','SELECT') AS credentials_read,
+      has_table_privilege('karixo_runtime','public.identity_staff_access_logs','INSERT') AS access_log_write`)).rows[0];
+    assert.deepEqual(identityAcl,{profiles_read:false,cases_read:false,credentials_read:false,access_log_write:false},
+      'raw pilot fingerprints, cases, and credentials have no broad runtime table grants');
+    await assert.rejects(runtime.query('SELECT * FROM public.identity_verification_cases'),
+      error=>error.code==='42501','runtime cannot query pilot identity cases outside their reviewed access boundary');
     const publicCertCount=await runtime.query('SELECT public.karixo_profile_public_certificate_count($1) AS value',
       [`doc-profile-${docOwnerB}`]);
     assert.equal(Number(publicCertCount.rows[0].value),1,'public trust signal returns an aggregate only, without a file reference');

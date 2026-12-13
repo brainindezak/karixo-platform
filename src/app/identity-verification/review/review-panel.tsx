@@ -13,7 +13,7 @@ const actionFa:Record<string,string>={ ACCEPT_DOCUMENT:"پذیرش مدرک (ب�
 const datetime=new Intl.DateTimeFormat("fa-IR",{dateStyle:"short",timeStyle:"short"});
 const label="rounded-md border border-current px-3 py-2";
 const api="/api/identity/admin";
-export function ReviewPanel() {
+export function ReviewPanel({ canDecide, allowPasskey }: { canDecide: boolean; allowPasskey: boolean }) {
   const [mode,setMode]=useState("case"), [filter,setFilter]=useState(""),[kind,setKind]=useState(""),[selected,setSelected]=useState(""),[after,setAfter]=useState(""),[next,setNext]=useState("");
   const [cases,setCases]=useState<Case[]>([]),[changes,setChanges]=useState<Change[]>([]),[detail,setDetail]=useState<Detail>();
   const [error,setError]=useState(""),[notice,setNotice]=useState(""),[revision,setRevision]=useState(0),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[queueReady,setQueueReady]=useState(false);
@@ -44,6 +44,8 @@ export function ReviewPanel() {
   async function confirm(method:"totp"|"webauthn"){
     if(!pending||busy) return;
     const intent=pending, token=totp;
+    const isScopedRead = intent.type === "case-read" || intent.type === "change-read" || intent.type === "document";
+    if (!isScopedRead && !canDecide) { setError("دسترسی شما فقط برای مشاهدهٔ مجاز پایلوت است."); setPending(undefined); return; }
     const post=(url:string,body:object)=>fetch(url,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     setError("");setNotice("");setTotp("");setBusy(true);
     try{
@@ -74,15 +76,16 @@ export function ReviewPanel() {
   }
   const options=mode==="change"?["RECOMMEND_CHANGE","CONFIRM_CHANGE","REJECT","SUSPEND"]:[...(detail?.professional?.credential_type==="DOCUMENT"?["ACCEPT_DOCUMENT"]:[]),"REJECT","REFER","SUSPEND"];
   return <section className="space-y-4" aria-label="صف پرونده‌ها">
+    {!canDecide&&<p className="rounded-lg border border-border p-3 text-sm">دسترسی شما فقط مشاهدهٔ صف، جزئیات و مدارک مجاز پایلوت است؛ ثبت تصمیم در دسترس نیست.</p>}
     {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {download&&<a className="underline" href={download} target="_blank" rel="noreferrer">باز کردن پیوند موقت مدرک خصوصی</a>}
-    {pending&&<form className="space-y-2 rounded-lg border p-3" onSubmit={(e)=>{e.preventDefault();void confirm("totp");}}>
+    {pending&&(canDecide||pending.type==="case-read"||pending.type==="change-read"||pending.type==="document")&&<form className="space-y-2 rounded-lg border p-3" onSubmit={(e)=>{e.preventDefault();void confirm("totp");}}>
       <p className="font-bold">تأیید مجدد فقط برای این عملیات</p>
       <p>{pending.type==="document"?"مشاهدهٔ مدرک خصوصی":pending.type==="policy"?"الزام مسیر بررسی انسانی":pending.type==="case-read"||pending.type==="change-read"?"مشاهدهٔ جزئیات":actionFa[pending.action]} — <bdi>{pending.type==="policy"?pending.slug:pending.id}</bdi>{"reason" in pending&&<> — {reasonFa[pending.reason]??pending.reason}</>}</p>
       <label className="grid gap-1">کد امنیتی تازه<input aria-label="کد امنیتی تازه" className={label} autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={e=>setTotp(e.target.value)} maxLength={6} required disabled={busy}/></label>
       <div className="flex flex-wrap gap-2">
         <button className={label} disabled={busy}>تأیید با کد و انجام عملیات</button>
-        <button type="button" className={label} disabled={busy} onClick={()=>void confirm("webauthn")}>تأیید با کلید عبور و انجام عملیات</button>
+        {allowPasskey&&<button type="button" className={label} disabled={busy} onClick={()=>void confirm("webauthn")}>تأیید با کلید عبور و انجام عملیات</button>}
         <button type="button" className={label} disabled={busy} onClick={()=>{setPending(undefined);setTotp("");}}>انصراف</button>
       </div>
     </form>}
@@ -93,12 +96,12 @@ export function ReviewPanel() {
         <h2 className="text-lg font-bold">جزئیات پرونده</h2>
         {detail.case&&<><p>{kindFa[detail.case.kind]} — {statusFa[detail.case.status]}{detail.case.change_review?" — متوقف برای اصلاح":""}</p><p>سیاست: <bdi>{detail.case.policy_version}</bdi></p></>}
         {detail.change&&<><p>{changeFa[detail.change.state]}</p>{detail.change.dependency_snapshot&&<p>وابستگی‌ها هنگام ثبت: {detail.change.dependency_snapshot.payments} پرداخت، {detail.change.dependency_snapshot.settlements} برداشت، {detail.change.dependency_snapshot.qualifications} صلاحیت؛ KIV {detail.change.dependency_snapshot.kiv?"نیازمند تطبیق جداگانه":"در این محیط پیکربندی نشده"}.</p>}</>}
-        {detail.professional?.has_document&&<button type="button" className={label} disabled={busy} onClick={()=>{setError("");setDownload(undefined);setTotp("");setPending({type:"document",id:selected});}}>درخواست مشاهدهٔ مدرک خصوصی (ثبت ممیزی)</button>}
+        {detail.professional?.credential_type==="DOCUMENT"&&detail.professional.has_document&&<button type="button" className={label} disabled={busy} onClick={()=>{setError("");setDownload(undefined);setTotp("");setPending({type:"document",id:selected});}}>درخواست مشاهدهٔ مدرک خصوصی (ثبت ممیزی)</button>}
         <ul>{detail.steps?.map((s)=><li key={s.step}><bdi>{`${s.step}: ${s.status} (${s.source}; ${s.reason})`}{s.matching!=null?` — face ${s.matching}, liveness ${s.liveness}, speech ${s.speech}`:""}</bdi></li>)}</ul>
         <h3 className="font-bold">تاریخچه</h3>
         <ul>{detail.events?.map((e,i)=><li key={i}><time dateTime={e.occurred_at}>{datetime.format(new Date(e.occurred_at))}</time> — <bdi>{e.event}</bdi></li>)}</ul>
         <ul>{detail.decisions?.map((d,i)=><li key={i}><time dateTime={d.created_at}>{datetime.format(new Date(d.created_at))}</time> — {actionFa[d.decision]}: {reasonFa[d.reason]}</li>)}</ul>
-        {(mode==="change"||detail.case?.kind!=="BASIC")&&<form className="grid gap-3 sm:grid-cols-2" onSubmit={(e)=>action(e)}>
+        {canDecide&&(mode==="change"||detail.case?.kind!=="BASIC")&&<form className="grid gap-3 sm:grid-cols-2" onSubmit={(e)=>action(e)}>
           <label className="grid gap-1">تصمیم<select name="action" className={`${label} bg-transparent`}>{options.map((a)=><option key={a} value={a}>{actionFa[a]}</option>)}</select></label>
           <label className="grid gap-1">دلیل<select name="reason" className={`${label} bg-transparent`}>{Object.entries(reasonFa).map(([value,name])=><option key={value} value={value}>{name}</option>)}</select></label>
           <button className={label} disabled={busy}>ثبت تصمیم</button>
@@ -117,7 +120,7 @@ export function ReviewPanel() {
         <time dateTime={c.created_at}>{datetime.format(new Date(c.created_at))}</time> — {"status" in c?`${kindFa[c.kind]}: ${statusFa[c.status]}`:changeFa[c.state]}
         <button type="button" className={label} disabled={busy} onClick={()=>{clear();setSelected(c.id);setPending({type:mode==="change"?"change-read":"case-read",id:c.id});}}>جزئیات <bdi>{c.id.slice(0,8)}</bdi></button></li>)}</ul>
       {(after||next)&&<div className="flex gap-3">{after&&<button type="button" className={label} disabled={busy} onClick={resetQueue}>صفحهٔ اول</button>}{next&&<button type="button" className={label} disabled={busy} onClick={()=>{clear();setAfter(next);setNext("");}}>صفحهٔ بعد</button>}</div>}
-      {queueReady&&<details className="rounded-lg border p-3"><summary className="cursor-pointer font-medium">سخت‌تر کردن سیاست برای یک خدمت (فقط مدیر ارشد مجاز)</summary>
+      {queueReady&&canDecide&&<details className="rounded-lg border p-3"><summary className="cursor-pointer font-medium">سخت‌تر کردن سیاست برای یک خدمت (فقط مدیر ارشد مجاز)</summary>
         <form className="mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(e)=>void action(e,true)}>
           <label className="grid gap-1">شناسهٔ خدمت<input aria-label="شناسه خدمت" name="slug" maxLength={200} required className={label}/></label><label className="grid gap-1">دلیل<select name="reason" className={`${label} bg-transparent`}><option value="REGULATORY">الزام قانونی</option><option value="FRAUD_RISK">ریسک تقلب</option><option value="SAFETY">ایمنی</option></select></label>
           <button className={label} disabled={busy}>الزام مسیر بررسی انسانی</button>

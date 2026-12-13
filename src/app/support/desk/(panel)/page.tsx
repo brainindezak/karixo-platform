@@ -45,6 +45,7 @@ const QUEUE = "/support/desk/tickets";
 const navItems: PanelNavItem[] = [
   { href: "/support/desk", label: "میز کار پشتیبانی", icon: <LayoutDashboard size={18} /> },
   { href: QUEUE, label: "صف و بررسی تیکت‌ها", icon: <Ticket size={18} /> },
+  { href: "/support/desk/identity", label: "صف احراز هویت آزمایشی (دسترسی ویژه)", icon: <ShieldAlert size={18} /> },
   { href: "/admin/tickets", label: "همه تیکت‌ها", icon: <Inbox size={18} /> },
   { href: "/chat", label: "گفتگوها", icon: <MessageSquare size={18} /> },
 ];

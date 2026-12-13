@@ -9,7 +9,12 @@ export function stepUpBinding(req: NextRequest, user: {id:string;role:string}, b
   const token = getSessionToken(req);
   if (!token || !isSameOriginKivMutation(req)) return { response: NextResponse.json({ error: "ORIGIN_REQUIRED" },{status:403}) };
   const parsed = body.intent === undefined ? null : reviewActions.safeParse(body.intent);
-  if (parsed && (!parsed.success || !["admin","super_admin","moderator"].includes(user.role))) return { response: NextResponse.json({error:"INVALID_INTENT"},{status:400}) };
+  if (parsed && !parsed.success) return { response: NextResponse.json({error:"INVALID_INTENT"},{status:400}) };
+  const scopedSupportRead = parsed?.success && user.role === "support_agent" &&
+    ["case-read", "change-read", "document"].includes(parsed.data.type);
+  if (parsed?.success && !["admin","super_admin","moderator"].includes(user.role) && !scopedSupportRead) {
+    return { response: NextResponse.json({error:"INVALID_INTENT"},{status:400}) };
+  }
   return { actor: {id:user.id,role:user.role,tokenHash:hashToken(token)}, intent: parsed?.success ? reviewIntentHash(parsed.data) : null };
 }
 export async function stepUpAccountLimit(req: NextRequest, scope:string, id:string, max:number) {
