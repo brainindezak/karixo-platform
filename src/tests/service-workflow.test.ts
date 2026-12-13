@@ -346,13 +346,12 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
     (() => {
       const offenders: string[] = [];
       // The registry is the only definition site, so every consumer must read it.
-      const files = [
+      const registryConsumers = [
         "src/app/admin/(panel)/specialists/page.tsx",
         "src/app/specialist/profile/page.tsx",
-        "src/app/specialist/verification/page.tsx",
         "src/app/api/specialists/me/documents/route.ts",
       ];
-      for (const f of files) {
+      for (const f of registryConsumers) {
         const src = stripComments(readCode(f));
         // A local alias is fine ONLY if it spreads the registry; a literal map
         // is the divergent copy this consolidation removed.
@@ -366,6 +365,22 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
         if (!/@\/db\/service-requirements/.test(src)) {
           offenders.push(`${f}: does not import the registry at all`);
         }
+      }
+      const verificationPage = stripComments(readCode("src/app/specialist/verification/page.tsx"));
+      const submissionCard = stripComments(readCode("src/app/specialist/verification/document-submission.tsx"));
+      for (const [f, src] of [
+        ["src/app/specialist/verification/page.tsx", verificationPage],
+        ["src/app/specialist/verification/document-submission.tsx", submissionCard],
+      ] as const) {
+        if (/const DOC_LABELS\s*(?::[^=]*)?=\s*\{|const DOC_DEFS\s*=\s*\[\s*\{/.test(src)) {
+          offenders.push(`${f}: declares duplicate document metadata`);
+        }
+      }
+      if (!verificationPage.includes("verificationPolicy") || !verificationPage.includes("DocumentSubmissionCard")) {
+        offenders.push("verification page does not consume the server-resolved policy and submission card");
+      }
+      if (!submissionCard.includes("VerificationPolicyDocumentRequirement") || !submissionCard.includes("requirement.labelFa")) {
+        offenders.push("submission card does not render server-provided document requirements");
       }
       if (offenders.length) console.log("   offenders:", offenders);
       return offenders.length === 0;

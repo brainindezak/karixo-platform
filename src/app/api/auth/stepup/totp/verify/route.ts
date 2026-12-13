@@ -1,4 +1,5 @@
 import { pool } from "@/db";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { identityTransaction } from "@/services/identity/transactions";
 import { stepUpAccountLimit, stepUpBinding } from "../../_intent";
 import { NextRequest, NextResponse } from "next/server";
@@ -49,7 +50,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!(await isTotpEnrolled(user.id))) {
+    const rlsIdentity = { kind: "user" as const, subject: user.id };
+    if (!(await runWithRlsUserIdentity(rlsIdentity, () => isTotpEnrolled(user.id)))) {
       return NextResponse.json(
         {
           error: "TOTP_ENROLLMENT_REQUIRED",
@@ -59,10 +61,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const ok = await identityTransaction(pool, async (c) => {
+    const ok = await runWithRlsUserIdentity(rlsIdentity, () => identityTransaction(pool, async (c) => {
       if (!(await claimTotpStepUp(c,user.id,token))) return false;
       return recordBoundStepUp(bound.actor,"totp",bound.intent,c);
-    });
+    }));
     if (!ok) {
       return NextResponse.json(
         { error: "INVALID_TOTP", message: "کد امنیتی نامعتبر است" },

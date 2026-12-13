@@ -9,7 +9,7 @@
 //   - financial figures are computed from escrows/transactions/settlements —
 //     never from client-supplied numbers
 
-import { and, count, desc, eq, inArray } from "drizzle-orm";
+import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   users,
@@ -22,6 +22,7 @@ import {
   specialistPortfolio,
   specialistBankCards,
   verificationDocuments,
+  storedFiles,
   clientProfiles,
   categories,
   services,
@@ -281,8 +282,10 @@ export async function fetchSpecialistProfile(
         reviewNote: verificationDocuments.reviewNote,
         expiresAt: verificationDocuments.expiresAt,
         createdAt: verificationDocuments.createdAt,
+        contentType: storedFiles.contentType,
       })
       .from(verificationDocuments)
+      .leftJoin(storedFiles, sql`${verificationDocuments.fileUrl}=('/api/files/' || ${storedFiles.id}::text)`)
       .where(eq(verificationDocuments.specialistId, profile.id))
       .orderBy(desc(verificationDocuments.submittedAt), desc(verificationDocuments.createdAt)),
     db
@@ -413,6 +416,7 @@ export async function fetchSpecialistProfile(
       id: d.id,
       documentType: d.documentType,
       fileUrl: d.fileUrl,
+      contentType: d.contentType,
       status: d.status,
       reviewNote: d.reviewNote,
       expiresAt: d.expiresAt ? d.expiresAt.toISOString() : null,

@@ -97,20 +97,25 @@ CREATE INDEX identity_staff_access_recent ON identity_staff_access_logs(occurred
 
 -- Detect changes even if a legacy route updates the account and subsequently
 -- restores its old number. Never populate pilot proof from legacy settings.
-CREATE FUNCTION identity_pilot_account_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION public.identity_pilot_account_changed() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-  DELETE FROM identity_otp_session_proofs WHERE session_id IN (SELECT id FROM sessions WHERE user_id=NEW.id);
+  DELETE FROM public.identity_otp_session_proofs
+    WHERE session_id IN (SELECT id FROM public.sessions WHERE user_id=NEW.id);
   IF NEW.deleted_at IS NOT NULL THEN
-    DELETE FROM identity_profiles WHERE user_id=NEW.id;
+    DELETE FROM public.identity_profiles WHERE user_id=NEW.id;
   ELSIF OLD.phone IS DISTINCT FROM NEW.phone THEN
-    UPDATE identity_profiles SET version=version+1, state='CHANGE_REVIEW', expires_at=NULL WHERE user_id=NEW.id;
-    UPDATE identity_verification_cases SET status='CANCELLED', finished_at=now() WHERE user_id=NEW.id AND status='PENDING';
-    INSERT INTO identity_audit_logs(user_id,event) SELECT user_id,'LEGACY_PHONE_CHANGED' FROM identity_profiles WHERE user_id=NEW.id;
+    UPDATE public.identity_profiles SET version=version+1, state='CHANGE_REVIEW', expires_at=NULL WHERE user_id=NEW.id;
+    UPDATE public.identity_verification_cases SET status='CANCELLED', finished_at=pg_catalog.now()
+      WHERE user_id=NEW.id AND status='PENDING';
+    INSERT INTO public.identity_audit_logs(user_id,event)
+      SELECT user_id,'LEGACY_PHONE_CHANGED' FROM public.identity_profiles WHERE user_id=NEW.id;
   END IF;
   RETURN NEW;
 END;
 $$;
-CREATE TRIGGER identity_pilot_account_guard AFTER UPDATE OF phone,deleted_at ON users FOR EACH ROW
+CREATE TRIGGER identity_pilot_account_guard AFTER UPDATE OF phone,deleted_at ON public.users FOR EACH ROW
 WHEN (OLD.phone IS DISTINCT FROM NEW.phone OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at)
-EXECUTE FUNCTION identity_pilot_account_changed();
+EXECUTE FUNCTION public.identity_pilot_account_changed();
+REVOKE ALL ON FUNCTION public.identity_pilot_account_changed() FROM PUBLIC;
 COMMIT;

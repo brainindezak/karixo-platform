@@ -2,6 +2,7 @@ import { reviewActions, type ReviewAction } from "@/core/identity/review-intent"
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { pool } from "@/db";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { assuranceKinds, statuses } from "@/core/identity/domain";
 import { isSameOriginKivMutation } from "@/core/kiv/request-security";
 import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
     if (!parsed.success || q.has("case") || q.has("change")) return reject("INVALID_FILTER",400);
     const {status,kind,changes}=parsed.data;
     if (changes && (status || kind)) return reject("INVALID_FILTER",400);
-    return await readCases(actor,parsed.data);
+    return await runWithRlsUserIdentity({ kind: "user", subject: actor.id }, () => readCases(actor,parsed.data));
   } catch (e) { return identityError(e); }
 }
 
@@ -77,12 +78,14 @@ export async function POST(req: NextRequest) {
     const actor = await identityStaff(req,read ? "scoped-read" : "decision");
     if (actor.response) return actor.response;
     if (await enforceRateLimit(req,read ? "identity-admin-detail" : "identity-admin-decision",{max:read ? 45 : 12,windowMs:60_000},actor.id)) return reject("RATE_LIMITED",429);
-    if (read) return await readCases(actor,{status:null,kind:null,after:null,changes:null},d);
-    if (d.type === "policy") return reply(await setStricterPolicy(pool,actor,d.slug,d.reason));
-    if (d.type === "case") return reply(await decideAssurance(pool,actor,d.id,d.action,d.reason));
-    const key = pilotFingerprintKey(process.env);
-    const secret = key && changeKey(process.env,key);
-    if (!key || !secret) return reject("IDENTITY_TEMPORARILY_UNAVAILABLE",503);
-    return reply(await new IdentityChanges(pool,key,secret,apiIrForStaging()).review(actor,d.id,d.action,d.reason));
+    return await runWithRlsUserIdentity({ kind: "user", subject: actor.id }, async () => {
+      if (read) return await readCases(actor,{status:null,kind:null,after:null,changes:null},d);
+      if (d.type === "policy") return reply(await setStricterPolicy(pool,actor,d.slug,d.reason));
+      if (d.type === "case") return reply(await decideAssurance(pool,actor,d.id,d.action,d.reason));
+      const key = pilotFingerprintKey(process.env);
+      const secret = key && changeKey(process.env,key);
+      if (!key || !secret) return reject("IDENTITY_TEMPORARILY_UNAVAILABLE",503);
+      return reply(await new IdentityChanges(pool,key,secret,apiIrForStaging()).review(actor,d.id,d.action,d.reason));
+    });
   } catch (e) { return identityError(e); }
 }

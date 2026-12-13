@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionToken, hashToken, validateSessionAccount } from "@/app/api/_lib/session-manager";
-import { requireStaffAccess } from "@/app/api/_lib/authorization";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
+import { requireIdentityReviewAccess } from "@/app/api/_lib/authorization";
 import { requireRecentStepUp } from "@/app/api/_lib/step-up";
-import { identityTargetAttested, pilotEnvironment, pilotReviewer, pilotUser } from "@/services/identity/pilot-config";
+import { identityTargetAttested, pilotDecisionMaker, pilotEnvironment, pilotReviewer, pilotUser } from "@/services/identity/pilot-config";
 import { PilotError } from "@/services/identity/pilot";
 import { AssuranceError } from "@/services/identity/assurance";
 
@@ -19,11 +20,11 @@ export async function identityCaller(req: NextRequest) {
 }
 export async function identityStaff(req: NextRequest, mode: "read"|"decision"|"scoped-read" = "read") {
   if (!pilotEnvironment(process.env) || !(await identityTargetAttested(process.env))) return { response: reject("NOT_FOUND", 404) };
-  const auth = await requireStaffAccess(req, "admin.specialists.verify");
+  const auth = await requireIdentityReviewAccess(req);
   if (!auth.ok) return { response: reject("REVIEW_NOT_ALLOWED", auth.res.status) };
   const { id, role } = auth.ctx.user;
-  if (!pilotReviewer(process.env, id, role) || (mode === "decision" && !(process.env.IDENTITY_STAGING_DECISION_IDS ?? "").split(",").map((x) => x.trim()).includes(id))) return { response: reject("REVIEW_NOT_ALLOWED", 403) };
-  if (mode === "read" && !(await requireRecentStepUp(req, id)).ok) return { response: reject("STEP_UP_REQUIRED", 403) };
+  if (!pilotReviewer(process.env, id, role) || (mode === "decision" && !pilotDecisionMaker(process.env, id, role))) return { response: reject("REVIEW_NOT_ALLOWED", 403) };
+  if (mode === "read" && !(await runWithRlsUserIdentity({ kind: "user", subject: id }, () => requireRecentStepUp(req, id))).ok) return { response: reject("STEP_UP_REQUIRED", 403) };
   const token = getSessionToken(req);
   if (!token) return { response: reject("REVIEW_NOT_ALLOWED", 403) };
   return { id, role, tokenHash: hashToken(token) };

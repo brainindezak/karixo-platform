@@ -214,6 +214,17 @@ export async function withStaffAccess<T>(
   return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, () => work(staff));
 }
 
+/**
+ * Identity evidence is deliberately separate from ticket access. A staff
+ * member needs either the existing specialist-verification permission or the
+ * explicitly assigned, narrower support.identity.review permission.
+ */
+export async function requireIdentityReviewAccess(req: NextRequest) {
+  const verifier = await requireStaffAccess(req, "admin.specialists.verify");
+  if (verifier.ok) return verifier;
+  return requireStaffAccess(req, "support.identity.review");
+}
+
 export async function withPlatformAdminAccess<T>(
   req: NextRequest,
   work: (staff: { ok: true; ctx: AuthorizationContext }) => Promise<T>,

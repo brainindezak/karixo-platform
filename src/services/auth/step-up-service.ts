@@ -65,9 +65,14 @@ export async function freshSessionStepUp(userId: string, tokenHash: string) {
 
 /** Decision proof is consumed in the decision transaction; concurrent use cannot win twice. */
 export async function consumeReviewStepUp(c: PoolClient, actor: StepUpActor, action: ReviewAction) {
+  const scopedSupportRead = action.type === "case-read" || action.type === "change-read" || action.type === "document";
   const locked = await c.query(`SELECT s.id FROM users u JOIN sessions s ON s.user_id=u.id
-    WHERE u.id=$1 AND u.role=$3 AND u.role IN ('admin','super_admin','moderator') AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND NOT u.must_change_password
-      AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() FOR SHARE OF u,s`,[actor.id,actor.tokenHash,actor.role]);
+    WHERE u.id=$1 AND u.role=$3
+      AND (u.role IN ('admin','super_admin','moderator')
+        OR (u.role='support_agent' AND $4::boolean
+          AND (public.karixo_rls_has_permission('support.identity.review') OR public.karixo_rls_has_permission('admin.specialists.verify'))))
+      AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND NOT u.must_change_password
+      AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() FOR SHARE OF u,s`,[actor.id,actor.tokenHash,actor.role,scopedSupportRead]);
   if (!locked.rows[0]) return false;
   const claimed=await c.query(`UPDATE auth_step_ups SET consumed_at=clock_timestamp()
     WHERE session_id=$1 AND user_id=$2 AND role_at_verification=$3 AND intent_hash=$4 AND consumed_at IS NULL
