@@ -1,12 +1,14 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { breadcrumbLd } from "@/services/seo/jsonLd";
 import { webPageLd, type PageSeoInput } from "@/services/seo/metadata";
 import { serializeJsonLd, siteOrigin } from "@/services/seo/site";
 
 export type Crumb = { label: string; path: `/${string}` };
 
-export function JsonLd({ data }: { data: Record<string, unknown> }) {
-  return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(data) }} />;
+export async function JsonLd({ data }: { data: Record<string, unknown> }) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+  return <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(data) }} />;
 }
 
 export function PageSeo({ page, crumbs = [], showTrail = true }: { page: PageSeoInput; crumbs?: Crumb[]; showTrail?: boolean }) {

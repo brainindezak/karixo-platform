@@ -346,6 +346,34 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     await db.update(schema.users).set({ mustChangePassword: true }).where(eq(schema.users.id, "reviewer"));
     assert.equal((await readDoc("reviewer")).status, 403);
 
+    // KYC submission: the route must resolve the private upload and insert the
+    // verification document under the caller's RLS identity. Outside that
+    // identity `stored_files` is invisible, which previously turned every
+    // valid upload into a generic 400.
+    await db.insert(schema.users).values({ id: "other-specialist", phone: "00000000006", role: "specialist" });
+    await db.insert(schema.specialistProfiles).values({ id: "sp-other", userId: "other-specialist" });
+    cookies["other-specialist"] = `karixo_session=${(await createSession({ userId: "other-specialist" })).token}`;
+    const { POST: submitDocument } = await import("../../src/app/api/specialists/me/documents/route");
+    const submitDocumentReq = (user: string, body: object) =>
+      submitDocument(req("/api/specialists/me/documents", user, { method: "POST", body: JSON.stringify(body) }));
+    const kycUpload = await uploadFile("specialist", "verification");
+    assert.equal(kycUpload.status, 200);
+    const { data: kycFile } = await kycUpload.json();
+    const submittedKyc = await submitDocumentReq("specialist", { documentType: "license", fileUrl: kycFile.url });
+    assert.equal(submittedKyc.status, 200, "a private KYC upload is accepted under the caller's RLS identity");
+    const submittedKycBody = await submittedKyc.json();
+    assert.equal(submittedKycBody.data.status, "pending");
+    assert.equal(submittedKycBody.data.documentType, "license");
+    assert.equal(submittedKycBody.data.fileUrl, kycFile.url);
+    assert.equal((await submitDocumentReq("client", { documentType: "license", fileUrl: kycFile.url })).status, 403,
+      "non-specialists cannot submit KYC documents");
+    assert.equal((await submitDocumentReq("other-specialist", { documentType: "license", fileUrl: kycFile.url })).status, 400,
+      "another specialist's upload is invisible under RLS and rejected");
+    assert.equal((await submitDocumentReq("specialist", { documentType: "license", fileUrl: chatFile.url })).status, 400,
+      "a chat attachment cannot become a KYC document");
+    assert.equal((await submitDocumentReq("specialist", { documentType: "license", fileUrl: "https://evil.invalid/kyc.jpg" })).status, 400);
+    assert.equal((await submitDocumentReq("specialist", { documentType: "not-a-type", fileUrl: kycFile.url })).status, 400);
+
     await db.insert(schema.clientProfiles).values({ id: "cp", userId: "client" });
     await db.insert(schema.categories).values({ id: "category", name: "Fixture", slug: "fixture" });
     await db.insert(schema.requests).values({ id: "request", clientId: "cp", userId: "client", categoryId: "category", title: "Fixture", description: "Fixture", status: "waiting_payment" });

@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
@@ -30,8 +30,14 @@ async function freePort() {
   return port;
 }
 
+let fixtureEnv = process.env;
+
 function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout: 180_000, ...options });
+  const { env, ...spawnOptions } = options;
+  const result = spawnSync(command, args, {
+    encoding: "utf8", timeout: 180_000, ...spawnOptions,
+    env: { ...fixtureEnv, ...env },
+  });
   if (result.error) throw result.error;
   return result;
 }
@@ -41,6 +47,23 @@ function sqlId(value) { return `"${value.replaceAll('"', '""')}"`; }
 test("existing single-owner PostgreSQL adoption is resumable and preserves service data", { skip: !canRun }, async () => {
   const work = mkdtempSync(join(tmpdir(), "karixo-adopt-existing."));
   const dataDir = join(work, "data");
+  const nativeDir = resolve(pgBin, "..");
+  const packageDir = resolve(nativeDir, "..");
+  const compatibilityLibDir = join(work, "pg-compat-lib");
+  mkdirSync(compatibilityLibDir, { mode: 0o700 });
+  const symlinkManifest = join(nativeDir, "pg-symlinks.json");
+  if (existsSync(symlinkManifest)) {
+    for (const { source, target } of JSON.parse(readFileSync(symlinkManifest, "utf8"))) {
+      const sourcePath = resolve(packageDir, source);
+      const targetPath = join(compatibilityLibDir, target.split("/").at(-1));
+      if (existsSync(sourcePath) && !existsSync(targetPath)) symlinkSync(sourcePath, targetPath);
+    }
+  }
+  fixtureEnv = {
+    ...process.env,
+    LD_LIBRARY_PATH: [compatibilityLibDir, join(nativeDir, "lib"), process.env.LD_LIBRARY_PATH]
+      .filter(Boolean).join(":"),
+  };
   const logFile = join(work, "postgres.log");
   const port = await freePort();
   const database = "karixo_existing_security_test";
@@ -128,7 +151,11 @@ test("existing single-owner PostgreSQL adoption is resumable and preserves servi
     await legacy.end();
     runtime = new pg.Client(`postgresql://karixo_runtime:runtime-fixture@127.0.0.1:${port}/${database}`);
     await runtime.connect();
-    assert.equal((await runtime.query("SELECT id FROM public.users WHERE id='adopt_customer'")).rowCount, 1,
+    // 0102 made `users` fail-closed for an unbound connection, so reading it is
+    // no longer evidence that the runtime LOGIN survived an early stop. Probe a
+    // relation the runtime role is entitled to read without an identity.
+    const earlyProbe = await runtime.query("SELECT count(*)::int AS n FROM public.provinces");
+    assert.equal(typeof earlyProbe.rows[0].n, "number",
       "the existing runtime LOGIN remains available during a safe early stop");
     await runtime.end();
     runtime = null;
@@ -202,20 +229,35 @@ test("existing single-owner PostgreSQL adoption is resumable and preserves servi
     const runtimeUrl = `postgresql://karixo_runtime:runtime-fixture@127.0.0.1:${port}/${database}`;
     runtime = new pg.Client(runtimeUrl);
     await runtime.connect();
-    assert.equal((await runtime.query("SELECT id FROM public.users WHERE id='adopt_customer'")).rowCount, 1);
+    // 0102: with no bound identity the adopted runtime sees no `users` rows.
+    // That fail-closed behaviour is the contract, not an adoption failure, so
+    // the old "runtime can still read users" probe is replaced by an assertion
+    // that it cannot — and the row itself is verified through the app
+    // credential, whose adoption bridge keeps it working in this window.
+    assert.equal((await runtime.query("SELECT id FROM public.users WHERE id='adopt_customer'")).rowCount, 0,
+      'adopted runtime is fail-closed on users without a bound identity');
     assert.equal((await runtime.query("SELECT has_table_privilege(current_user,'public.users','DELETE') AS allowed")).rows[0].allowed, false,
       'adopted runtime excludes direct users hard-delete');
     await assert.rejects(runtime.query("DELETE FROM public.users WHERE id='adopt_customer'"), e => e.code === "42501");
-    assert.equal((await runtime.query("SELECT id FROM public.users WHERE id='adopt_customer'")).rowCount, 1,
+    const rowKeeper = new pg.Client(legacyUrl);
+    await rowKeeper.connect();
+    assert.equal((await rowKeeper.query("SELECT id FROM public.users WHERE id='adopt_customer'")).rowCount, 1,
       'denied user deletion preserves the row');
+    await rowKeeper.end();
     await assert.rejects(runtime.query("CREATE TABLE public.adopt_probe(id int)"), e => e.code === "42501");
     await assert.rejects(runtime.query("CREATE ROLE adopt_probe"), e => e.code === "42501");
     await assert.rejects(runtime.query("SELECT * FROM public._karixo_migrations"), e => e.code === "42501");
     await assert.rejects(runtime.query("UPDATE public.ledger_entries SET amount_minor=amount_minor WHERE false"), e => e.code === "42501");
     await assert.rejects(runtime.query("DELETE FROM public.financial_audit_logs WHERE false"), e => e.code === "42501");
+    // 0102/0105: an unbound runtime connection may append only an anonymous
+    // pre-session audit row. Attributing one to a resolved account requires the
+    // signature-bound definer RPC, so the attributed variant must be refused.
     assert.equal((await runtime.query(`INSERT INTO public.user_activity_logs(user_id,action,entity_type)
-      VALUES ('adopt_customer','runtime-adopt','fixture')`)).rowCount, 1,
-      'runtime continues an allowed application write while notifications remain signed-function-only');
+      VALUES (NULL,'runtime-adopt','fixture')`)).rowCount, 1,
+      'runtime continues an allowed anonymous application write');
+    await assert.rejects(runtime.query(`INSERT INTO public.user_activity_logs(user_id,action,entity_type)
+      VALUES ('adopt_customer','runtime-adopt-forged','fixture')`), e => e.code === "42501",
+      'an unbound runtime cannot attribute an audit row to another account');
     await runtime.end();
     runtime = null;
 

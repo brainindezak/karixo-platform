@@ -13,6 +13,7 @@ export type PilotCase = { id: string; status: IdentityStatus; claim_fingerprint:
 type PilotProfile = { version: number; state: "UNVERIFIED" | "VERIFIED" | "CHANGE_REVIEW"; phone_fingerprint: string | null;
   national_fingerprint: string | null; claim_fingerprint: string | null; policy_version: string | null; expires_at: Date | null; verified_at: Date | null };
 type Account = { identity_role_epoch: number; session_id: string; phone: string; phone_fingerprint: string | null; issued_at: Date | null };
+type JobSubjectLock = { invoiceId: string; sessionId: string; roleEpoch: number; profileVersion: number };
 export class PilotError extends Error {
   constructor(readonly code: "ACCOUNT_REQUIRED" | "FRESH_OTP_REQUIRED" | "REQUEST_KEY_REUSED" | "CHANGE_REVIEW" | "BUDGET_LIMIT" | "NO_IDENTITY_TO_CHANGE") { super(code); }
 }
@@ -40,12 +41,19 @@ export class IdentityPilot {
       client.release(destroy);
     }
   }
-  private async account(c: PoolClient, actor: PilotActor): Promise<Account | null> {
+  private async account(c: PoolClient, actor: PilotActor, jobLock?: JobSubjectLock): Promise<Account | null> {
+    if (jobLock) {
+      const { rows: [lock] } = await c.query<{ locked: boolean }>(
+        "SELECT public.karixo_identity_job_lock_subject($1::uuid,$2,$3,$4,$5) AS locked",
+        [jobLock.invoiceId, actor.id, jobLock.sessionId, jobLock.roleEpoch, jobLock.profileVersion]);
+      if (lock?.locked !== true) return null;
+    }
+    const lockClause = jobLock ? "" : " FOR UPDATE OF u";
     const { rows } = await c.query<Account>(`SELECT s.id AS session_id,u.identity_role_epoch,u.phone,p.phone_fingerprint,CASE WHEN p.live_delivery THEN p.issued_at END AS issued_at
       FROM users u JOIN sessions s ON s.user_id=u.id AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
       LEFT JOIN identity_otp_session_proofs p ON p.session_id=s.id
       WHERE u.id=$1 AND u.is_active AND u.is_verified AND u.deleted_at IS NULL AND u.suspended_at IS NULL
-        AND u.role='specialist' FOR UPDATE OF u`, [actor.id, actor.tokenHash]);
+        AND u.role='specialist'${lockClause}`, [actor.id, actor.tokenHash]);
     return rows[0] ?? null;
   }
   private async profile(c: PoolClient, user: string): Promise<PilotProfile | undefined> {
@@ -85,10 +93,11 @@ export class IdentityPilot {
       ON CONFLICT(case_id,step) DO UPDATE SET source=excluded.source,status=excluded.status,reason=excluded.reason,checked_at=now()`,
     [id, name, evidence.source, evidence.status, evidence.reason]);
   }
-  async verify(actor: PilotActor, claim: IdentityClaim, key: string, requiredVersion?: number, requiredRoleEpoch?: number): Promise<IdentityStatus> {
+  async verify(actor: PilotActor, claim: IdentityClaim, key: string, requiredVersion?: number, requiredRoleEpoch?: number,
+    jobLock?: JobSubjectLock): Promise<IdentityStatus> {
     const national = identityFingerprint(this.key, "national", claim.nationalCode);
     const reserved = await this.tx(async (c) => {
-      const account = await this.account(c, actor);
+      const account = await this.account(c, actor, jobLock);
       if (!account) throw new PilotError("ACCOUNT_REQUIRED");
       const mobile = canonicalMobile(account.phone);
       if (!mobile || !freshOtp(account, Date.now(), this.key)) throw new PilotError("FRESH_OTP_REQUIRED");
@@ -127,7 +136,7 @@ export class IdentityPilot {
     if (!reserved.id) return reserved.status;
     const { id, subject, fingerprint, phone, version, roleEpoch } = reserved;
     const active = async (c: PoolClient): Promise<boolean> => {
-      const account = await this.account(c, actor);
+      const account = await this.account(c, actor, jobLock);
       if (!account || account.identity_role_epoch!==roleEpoch || canonicalMobile(account.phone) !== subject.mobile) return false;
       const profile = await this.profile(c, actor.id);
       return !!profile && profile.version === version && profile.state !== "CHANGE_REVIEW" && !!(await c.query(`SELECT 1 FROM identity_verification_cases

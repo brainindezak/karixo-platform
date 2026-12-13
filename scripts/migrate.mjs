@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { localPgConfig, managedPgConfig, safePgCode } from "./managed-postgres.mjs";
+import { localPgConfig, managedPgConfig, privateNetworkPgConfig, safePgCode } from "./managed-postgres.mjs";
 import { managedTargetQuery, matchesManagedEndpoint, parseManagedTargetId } from "./managed-target.mjs";
 import { splitMigrationFile } from "./sql-statements.mjs";
 import { readWorkflowProfiles } from "./workflow-profile-source.mjs";
@@ -25,9 +25,12 @@ const args = process.argv.slice(2);
 //
 //   (no flag)        LOCAL development — loopback PostgreSQL only. This is the
 //                    default and cannot reach a remote host.
-//   --remote         REMOTE — a hosted database (Runflare and equivalents) over
-//                    a CA-verified TLS connection (DATABASE_SSL=verify-full),
-//                    using MIGRATION_DATABASE_URL. Web queries continue using
+//   --remote         REMOTE — a hosted database (Runflare and equivalents),
+//                    over a CA-verified TLS connection (DATABASE_SSL=verify-full),
+//                    or — only for a private-network PostgreSQL whose server TLS
+//                    is off — over an explicit plaintext connection
+//                    (DATABASE_SSL=disable with sslmode=disable or no sslmode in
+//                    MIGRATION_DATABASE_URL). Web queries continue using
 //                    DATABASE_URL. No enroll marker or managed-target state;
 //                    migration ledger rows are written only after every
 //                    statement in that migration succeeded.
@@ -82,20 +85,24 @@ if (managed) {
 }
 
 // Each statement runs as its own transaction. A remote host is only ever
-// reached in --remote / --managed-* mode, and only with CA-verified TLS.
+// reached in --remote / --managed-* mode: with CA-verified TLS, or — under an
+// explicit DATABASE_SSL=disable gate — with plaintext to a private-network
+// PostgreSQL that offers no TLS. The managed-target modes stay strict.
+const databaseSsl = (process.env.DATABASE_SSL ?? "").trim().toLowerCase();
 let client;
 let managedConnection;
 try {
-  if (managed || remote) managedConnection = managedPgConfig(databaseUrl);
+  if (remote && databaseSsl === "disable") managedConnection = privateNetworkPgConfig(databaseUrl);
+  else if (managed || remote) managedConnection = managedPgConfig(databaseUrl);
   client = new pg.Client(managedConnection ?? localPgConfig(databaseUrl));
 } catch (err) {
-  console.error("[migrate] invalid PostgreSQL connection configuration (loopback by default; remote requires --remote with DATABASE_SSL=verify-full)");
+  console.error("[migrate] invalid PostgreSQL connection configuration (loopback by default; remote requires --remote with DATABASE_SSL=verify-full, or an explicit DATABASE_SSL=disable for a private-network PostgreSQL without TLS)");
   process.exit(2);
 }
 
 if (remote) {
-  if ((process.env.DATABASE_SSL ?? "").trim().toLowerCase() !== "verify-full") {
-    console.error("[migrate] --remote requires DATABASE_SSL=verify-full for MIGRATION_DATABASE_URL (CA-verified TLS, no exceptions)");
+  if (databaseSsl !== "verify-full" && databaseSsl !== "disable") {
+    console.error("[migrate] --remote requires DATABASE_SSL=verify-full for MIGRATION_DATABASE_URL (CA-verified TLS), or an explicit DATABASE_SSL=disable for a private-network PostgreSQL without TLS");
     process.exit(2);
   }
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") {
@@ -238,7 +245,7 @@ try {
   } else if (remote) {
     // A hosted target: report the endpoint only, never the role or the DSN.
     const { host, port, database } = managedConnection;
-    console.log(`[migrate] connected (tls) to ${host}:${port}/${database}`);
+    console.log(`[migrate] connected (${databaseSsl === "disable" ? "private-network, no TLS" : "tls"}) to ${host}:${port}/${database}`);
   } else {
     console.log(`[migrate] connected to ${redactedTarget(databaseUrl)}`);
   }

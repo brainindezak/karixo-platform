@@ -13,18 +13,15 @@ import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import SpecialistsPageClient from "@/components/specialists/SpecialistsPageClient";
-import { db } from "@/db";
-import { fetchCatalogTree } from "@/db/catalog";
+import { getPublicCatalogTree } from "@/services/catalog/publicCatalogCache";
 
-// ISR — the category quick-nav renders the live DB catalog; regenerate at
-// most every 5 min. Without a reachable DB (build-time prerender) the nav
-// section renders empty rather than failing the build.
-export const revalidate = 300;
+// The root nonce CSP keeps HTML request-rendered. The public catalog projection
+// has its own cache; keeping CSP and HTML nonces aligned takes precedence over ISR.
 
 export default async function SpecialistsPage() {
   let categories: { slug: string; name: string; icon: string | null; subcategoryCount: number }[] = [];
   try {
-    const tree = await fetchCatalogTree(db, { activeOnly: true });
+    const tree = await getPublicCatalogTree();
     categories = tree.categories.map((c) => ({
       slug: c.slug,
       name: c.name,
@@ -32,7 +29,7 @@ export default async function SpecialistsPage() {
       subcategoryCount: c.subcategories.length,
     }));
   } catch {
-    // Build-time without a reachable DB — ISR will fill this in at runtime.
+    // Keep the page usable if the catalog database is temporarily unavailable.
   }
   return (
     <div className="min-h-screen flex flex-col bg-bg">

@@ -18,7 +18,6 @@ import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { db } from "@/db";
 import type { MaintenanceConnection } from "@/db/maintenance-connection";
 import {
-  userActivityLogs,
   adminActivityLogs,
   agentAuditLogs,
 } from "@/db/schema";
@@ -97,20 +96,15 @@ export async function cleanupOldNotifications(limit?: number, conn: MaintenanceC
  * Financial audit logs (financial_audit_logs) are NEVER deleted.
  */
 export async function cleanupOldActivityLogs(limit?: number, conn: MaintenanceConnection = db): Promise<CleanupResult> {
+  // The runtime/worker roles keep no DELETE on user_activity_logs (0102 RLS
+  // boundary): the definer function applies the retention cutoff, uses
+  // SKIP LOCKED for concurrent schedulers, and bounds every batch to at most
+  // 10 000 rows. The unbounded "delete everything" form no longer exists —
+  // a bounded, resumable batch is the only shape the database will accept.
   const cutoff = new Date(Date.now() - RETENTION.userActivityLogs);
-  let deletedCount: number;
-  if (limit && limit > 0) {
-    const rows = await conn.select({ id: userActivityLogs.id }).from(userActivityLogs).where(lt(userActivityLogs.createdAt, cutoff)).limit(limit);
-    if (rows.length === 0) {
-      deletedCount = 0;
-    } else {
-      const result = await conn.delete(userActivityLogs).where(inArray(userActivityLogs.id, rows.map((r) => r.id)));
-      deletedCount = result.rowCount ?? 0;
-    }
-  } else {
-    const result = await conn.delete(userActivityLogs).where(lt(userActivityLogs.createdAt, cutoff));
-    deletedCount = result.rowCount ?? 0;
-  }
+  const batch = Math.max(1, Math.min(10_000, Math.trunc(limit && limit > 0 ? limit : 1_000)));
+  const result = await conn.execute(sql`SELECT public.karixo_rls_prune_user_activity_logs(${cutoff.toISOString()}::timestamptz,${batch}) AS deleted`);
+  const deletedCount = Number((result as unknown as { rows?: Array<{ deleted: number | string }> }).rows?.[0]?.deleted ?? 0);
   return {
     table: "user_activity_logs",
     deletedCount,

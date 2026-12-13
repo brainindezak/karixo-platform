@@ -74,7 +74,6 @@
 | `/api/chat/messages` | GET, POST | requireCallerUser | `src/app/api/chat/messages/route.ts` |
 | `/api/chat/unblock` | POST | requireCallerUser | `src/app/api/chat/unblock/route.ts` |
 | `/api/client/trust` | GET | requireCallerUser | `src/app/api/client/trust/route.ts` |
-| `/api/debug/egress-ip` | GET | — | `src/app/api/debug/egress-ip/route.ts` |
 | `/api/explore/categories` | GET | — | `src/app/api/explore/categories/route.ts` |
 | `/api/explore/requests/[id]` | GET | — | `src/app/api/explore/requests/[id]/route.ts` |
 | `/api/explore/requests` | GET | — | `src/app/api/explore/requests/route.ts` |

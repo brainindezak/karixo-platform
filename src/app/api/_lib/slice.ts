@@ -721,6 +721,14 @@ export async function ensureClientProfile(userId: string): Promise<string> {
     .limit(1);
   if (existing) return existing.id;
   const id = `cli_${userId}`;
-  await db.insert(clientProfiles).values({ id, userId }).onConflictDoNothing();
+  // Drizzle 0.45 lists every table column on INSERT; `client_profiles` only
+  // grants the runtime role the columns this helper owns. Use an explicit
+  // two-column insert so the generated `default` placeholders cannot trip the
+  // column-level grant boundary.
+  await db.execute(sql`
+    insert into client_profiles (id, user_id)
+    values (${id}, ${userId})
+    on conflict do nothing
+  `);
   return id;
 }

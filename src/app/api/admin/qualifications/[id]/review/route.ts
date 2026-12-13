@@ -8,7 +8,7 @@ import {
   verificationEvents,
   users,
 } from "@/db/schema";
-import { requireStaffAccess } from "../../../../_lib/authorization";
+import { withStaffAccess } from "../../../../_lib/authorization";
 import { logActivity } from "../../../../_lib/activity";
 import { isUuid } from "@/core/validation/identifiers";
 import {
@@ -47,9 +47,9 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const staff = await requireStaffAccess(req, "admin.specialists.verify");
-  if (!staff.ok) return staff.res;
-
+  // users (actor audit read) and the qualification/verification tables run
+  // inside the caller's verified staff identity scope (0102 boundary).
+  return withStaffAccess(req, "admin.specialists.verify", async (staff) => {
   const { id } = await params;
   if (!isUuid(id)) {
     return NextResponse.json({ error: "NOT_FOUND", message: "تاییدیه یافت نشد" }, { status: 404 });
@@ -255,4 +255,5 @@ export async function POST(
     console.error("qualification review error", err);
     return NextResponse.json({ error: "REVIEW_ERROR", message: "خطا در بررسی تاییدیه" }, { status: 500 });
   }
+  });
 }

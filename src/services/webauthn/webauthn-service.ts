@@ -10,10 +10,11 @@
 //   - revocation is a soft delete (keeps audit intact)
 
 import { createHash, randomBytes, randomUUID } from "crypto";
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { webauthnChallenges, webauthnCredentials } from "@/db/webauthn-schema";
 import { ensureAuthSchema } from "@/db/ensure-auth-schema";
+import { signedAuthCall } from "@/services/auth/signed-auth-db";
 import type { WebAuthnCredential } from "@simplewebauthn/server";
 
 export const WEB_AUTHN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -71,9 +72,12 @@ export function hashWebAuthnChallenge(challenge: string): string {
   return createHash("sha256").update(challenge).digest("hex");
 }
 
-/** URL-safe base64 credential ids accepted by SimpleWebAuthn / WebAuthn. */
+/** URL-safe base64 credential ids accepted by SimpleWebAuthn / WebAuthn.
+ *  The 255 bound matches the SQL-side grammar in migration 0103: the
+ *  PostgreSQL regex engine refuses repetition counts above 255
+ *  (RE_DUP_MAX), and real credential ids are far shorter in practice. */
 export function isWebAuthnBase64UrlId(value: string): boolean {
-  return /^[A-Za-z0-9_-]{8,512}$/.test(value);
+  return /^[A-Za-z0-9_-]{8,255}$/.test(value);
 }
 
 /**
@@ -104,14 +108,14 @@ export async function createWebAuthnChallenge(input: {
 }): Promise<string> {
   await ensureAuthSchema();
   const challenge = randomBytes(32).toString("base64url");
-  await db.insert(webauthnChallenges).values({
-    id: `wc_${randomUUID()}`,
-    challengeHash: hashWebAuthnChallenge(challenge),
-    userId: input.userId ?? null,
-    purpose: input.purpose,
-    stepUpBinding: input.stepUpBinding ?? null,
-    expiresAt: new Date(Date.now() + WEB_AUTHN_CHALLENGE_TTL_MS),
-  });
+  const challengeHash = hashWebAuthnChallenge(challenge);
+  // 0102 revoked every direct grant on webauthn_challenges: issue/consume run
+  // through signed, transaction-bound definer functions (0103), exactly like
+  // the OTP challenge family. The raw challenge never reaches the database.
+  await signedAuthCall(
+    (xid, nonce) => `karixo.auth.webauthn.issue.v1|${xid}|${nonce}|${challengeHash}|${input.purpose}|${input.userId ?? "-"}|${input.stepUpBinding ?? "-"}|${WEB_AUTHN_CHALLENGE_TTL_MS}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_auth_webauthn_issue(${challengeHash},${input.purpose},${input.userId ?? null},${input.stepUpBinding ?? null},${WEB_AUTHN_CHALLENGE_TTL_MS},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
   return challenge;
 }
 
@@ -130,38 +134,24 @@ export async function consumeWebAuthnChallenge(input: {
   await ensureAuthSchema();
   const challengeHash = hashWebAuthnChallenge(input.challenge);
 
-  const [row] = await db
-    .select()
-    .from(webauthnChallenges)
-    .where(
-      and(
-        eq(webauthnChallenges.challengeHash, challengeHash),
-        eq(webauthnChallenges.purpose, input.purpose),
-        isNull(webauthnChallenges.consumedAt),
-        gt(webauthnChallenges.expiresAt, new Date())
-      )
-    )
-    .limit(1);
-
+  // Atomic claim inside the definer function (single UPDATE ... RETURNING):
+  // unexpired, unconsumed, purpose-bound, user-bound when provided, and
+  // step-up-binding-bound for the stepup purpose. A replay can never claim it.
+  const result = await signedAuthCall<{ rows: Array<Record<string, unknown>> }>(
+    (xid, nonce) => `karixo.auth.webauthn.consume.v1|${xid}|${nonce}|${challengeHash}|${input.purpose}|${input.userId ?? "-"}|${input.stepUpBinding ?? "-"}`,
+    (xid, nonce, signature) => sql`SELECT * FROM public.karixo_auth_webauthn_consume(${challengeHash},${input.purpose},${input.userId ?? null},${input.stepUpBinding ?? null},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
+  const row = result.rows[0];
   if (!row) return null;
-  if (input.userId && row.userId !== input.userId) return null;
-  if (input.purpose === "stepup" && (!input.stepUpBinding || row.stepUpBinding !== input.stepUpBinding)) return null;
-
-  // Atomic single-use claim. If another request claimed it first, fail.
-  const claimed = await db
-    .update(webauthnChallenges)
-    .set({ consumedAt: new Date() })
-    .where(
-      and(
-        eq(webauthnChallenges.id, row.id),
-        gt(webauthnChallenges.expiresAt, new Date()),
-        isNull(webauthnChallenges.consumedAt)
-      )
-    )
-    .returning();
-
-  if (claimed.length !== 1) return null;
-  return row as unknown as ChallengeRecord;
+  return {
+    id: String(row.challenge_id),
+    challengeHash: String(row.challenge_hash),
+    userId: (row.user_id as string | null) ?? null,
+    purpose: String(row.purpose),
+    expiresAt: row.expires_at as Date,
+    consumedAt: (row.consumed_at as Date | null) ?? null,
+    createdAt: row.created_at as Date,
+  };
 }
 
 export interface StoredWebAuthnCredential {
@@ -207,12 +197,29 @@ export async function findWebAuthnCredential(
   credentialId: string
 ): Promise<StoredWebAuthnCredential | null> {
   await ensureAuthSchema();
-  const [row] = await db
-    .select()
-    .from(webauthnCredentials)
-    .where(and(eq(webauthnCredentials.id, credentialId), isNull(webauthnCredentials.revokedAt)))
-    .limit(1);
-  return (row as unknown as StoredWebAuthnCredential) ?? null;
+  // Pre-authentication passkey login (and step-up) reads the credential
+  // through the signed definer lookup from 0103 — user_webauthn_credentials is
+  // owner-scoped under RLS and this call runs before any session exists.
+  const result = await signedAuthCall<{ rows: Array<Record<string, unknown>> }>(
+    (xid, nonce) => `karixo.auth.webauthn.login_credential.v1|${xid}|${nonce}|${credentialId}`,
+    (xid, nonce, signature) => sql`SELECT * FROM public.karixo_auth_webauthn_login_credential(${credentialId},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    id: String(row.credential_id),
+    userId: String(row.user_id),
+    publicKey: String(row.public_key),
+    counter: Number(row.counter),
+    transports: (row.transports as string[] | null) ?? [],
+    deviceType: String(row.device_type),
+    backedUp: row.backed_up === true,
+    name: (row.name as string | null) ?? null,
+    revokedAt: (row.revoked_at as Date | null) ?? null,
+    lastUsedAt: (row.last_used_at as Date | null) ?? null,
+    createdAt: row.created_at as Date,
+    updatedAt: row.updated_at as Date,
+  };
 }
 
 export async function saveWebAuthnCredential(input: {
@@ -240,10 +247,12 @@ export async function updateWebAuthnCredentialCounter(
   counter: number
 ): Promise<void> {
   await ensureAuthSchema();
-  await db
-    .update(webauthnCredentials)
-    .set({ counter, lastUsedAt: new Date(), updatedAt: new Date() })
-    .where(eq(webauthnCredentials.id, credentialId));
+  // The assertion was just verified; record the new counter through the
+  // signed definer write so pre-session callers do not depend on RLS identity.
+  await signedAuthCall(
+    (xid, nonce) => `karixo.auth.webauthn.credential_used.v1|${xid}|${nonce}|${credentialId}|${counter}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_auth_webauthn_credential_used(${credentialId},${counter},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
 }
 
 export async function revokeWebAuthnCredential(

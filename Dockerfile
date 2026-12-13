@@ -52,7 +52,7 @@ RUN test "$(grep -Ec '^[a-f0-9]{40}$' /app/image-release-sha)" = 1
 ENV NODE_ENV=production CONTEXT=production KARIXO_MANAGED_RUNTIME=true NEXT_TELEMETRY_DISABLED=1
 COPY --from=production-deps /app/node_modules ./node_modules
 COPY --from=deps /app/package.json ./package.json
-COPY scripts/managed-postgres.mjs scripts/managed-target.mjs scripts/release-jobs.mjs scripts/run-worker.mjs ./scripts/
+COPY scripts/managed-postgres.mjs scripts/managed-target.mjs scripts/release-jobs.mjs scripts/run-worker.mjs scripts/enroll-managed-target.mjs ./scripts/
 # ── Release surface (Runflare deploy command runs INSIDE this image) ─────────
 # `scripts/release-runflare.mjs` (migrate --remote → reference data → workflow
 # mirror) is executed as the platform's deploy command, after the image is
@@ -65,6 +65,10 @@ COPY --chown=node:node scripts/release-runflare.mjs scripts/migrate.mjs scripts/
      scripts/managed-target.mjs scripts/managed-migration-state.mjs scripts/managed-workflow-sync.mjs \
      scripts/workflow-profile-source.mjs scripts/sql-statements.mjs scripts/sync-workflow-mirror.mjs \
      ./scripts/
+# The Runflare persistent volume is mounted at /app/media. The directory is
+# created here so a non-volume runtime still has a fail-closed path; the
+# entrypoint re-checks the mount and ownership before dropping to node.
+RUN mkdir -p /app/media && chown node:node /app/media && chmod 0700 /app/media
 USER node
 
 FROM deps AS worker-build
@@ -107,6 +111,10 @@ CMD ["sh", "deploy/runflare/web-start.sh"]
 # lets you choose one (see docs/RUNFLARE-DEPLOY-FA.md); the default target below
 # is already this image.
 FROM web AS runflare-web
+# A Runflare disk is mounted as root:root. Start as root only long enough for
+# the entrypoint to prove the mount exists, hand /app/media to `node`, and
+# immediately drop all privileges before the preflight and Next start.
+USER root
 ENV PORT=3000 KARIXO_ENTRYPOINT=runflare
 CMD ["sh", "deploy/runflare/web-start.sh"]
 

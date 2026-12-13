@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { managedTargetQuery, matchesManagedEndpoint, parseManagedTargetId } from "../managed-target.mjs";
+import { managedTargetProof, managedTargetQuery, matchesManagedEndpoint, parseManagedTargetId } from "../managed-target.mjs";
 import { checkManagedAuth } from "../check-managed-auth.mjs";
+import { enrollmentSettings } from "../enroll-managed-target.mjs";
 
 const valid = {
   NODE_ENV: "production",
@@ -11,9 +12,19 @@ const valid = {
   WEB_AUTHN_ORIGIN: "https://app.invalid",
   WEB_AUTHN_RP_ID: "app.invalid",
 };
+const managedId = "00000000-0000-4000-8000-000000000001";
+
+test("managed Web/Worker target proof is mandatory and fails closed on missing or mismatched configuration", () => {
+  const config = { host: "db.invalid", port: 5432, database: "karixo", user: "karixo_runtime" };
+  assert.deepEqual(managedTargetProof({ KARIXO_MANAGED_TARGET_ID: managedId,
+    KARIXO_MANAGED_TARGET_ENDPOINT: "db.invalid:5432" }, config)?.values, [managedId, "karixo", "karixo_runtime"]);
+  assert.throws(() => managedTargetProof({}, config), /MANAGED_TARGET_CONFIG_REQUIRED/);
+  assert.throws(() => managedTargetProof({ KARIXO_MANAGED_TARGET_ID: managedId,
+    KARIXO_MANAGED_TARGET_ENDPOINT: "other.invalid:5432" }, config), /MANAGED_TARGET_CONFIG_REQUIRED/);
+});
 
 test("target identity is explicit UUID v4 and database query binds scope", () => {
-  const fixture = "00000000-0000-4000-8000-000000000001";
+  const fixture = managedId;
   assert.equal(parseManagedTargetId(fixture), fixture);
   for (const value of [undefined, "", "synthetic", `${fixture}\n`, "00000000-0000-0000-0000-000000000000"]) {
     assert.equal(parseManagedTargetId(value), null);
@@ -83,4 +94,28 @@ test("blocks old fallback inputs, malformed/mismatched origins and test auth", (
   for (const url of ["http://app.invalid", "https://app.invalid/admin", "https://fixture@app.invalid", "https://app.invalid?query"]) {
     assert.ok(checkManagedAuth({ ...valid, NEXT_PUBLIC_SITE_URL: url }).issues.includes("WEBAUTHN_ORIGIN_MISMATCH"));
   }
+});
+
+test("managed target enrollment requires explicit production, endpoint and operator confirmation", () => {
+  const env = {
+    NODE_ENV: "production", CONTEXT: "production", KARIXO_MANAGED_RUNTIME: "true",
+    MIGRATION_DATABASE_URL: "postgresql://karixo_migrator:secret@db.invalid:5432/karixo?sslmode=verify-full",
+    KARIXO_MANAGED_TARGET_ID: managedId,
+    KARIXO_MANAGED_TARGET_ENDPOINT: "db.invalid:5432",
+    KARIXO_MANAGED_TARGET_ENROLL_CONFIRM: `ENROLL:${managedId}`,
+    DATABASE_SSL: "verify-full",
+  };
+  const { config, targetId } = enrollmentSettings(env);
+  assert.equal(targetId, managedId);
+  assert.equal(config.user, "karixo_migrator");
+  assert.equal(config.host, "db.invalid");
+  assert.equal(config.port, 5432);
+  assert.equal(config.ssl.rejectUnauthorized, true);
+  for (const patch of [
+    { CONTEXT: "deploy-preview" },
+    { KARIXO_MANAGED_RUNTIME: "false" },
+    { KARIXO_MANAGED_TARGET_ENDPOINT: "clone.invalid:5432" },
+    { KARIXO_MANAGED_TARGET_ENROLL_CONFIRM: "" },
+    { MIGRATION_DATABASE_URL: "postgresql://karixo_runtime@db.invalid/karixo?sslmode=verify-full" },
+  ]) assert.throws(() => enrollmentSettings({ ...env, ...patch }));
 });

@@ -146,7 +146,7 @@ export default function SpecialistServicesPage() {
   // `form.serviceId` stays the canonical svc_ id sent to the API.
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [pickerCategory, setPickerCategory] = useState("");
-  const [pickerSubcategory, setPickerSubcategory] = useState("");
+  const [pickerSubcategories, setPickerSubcategories] = useState<string[]>([]);
 
   const load = () => {
     fetch("/api/specialists/me/service-booking-configs", { headers: authHeaders() })
@@ -205,11 +205,12 @@ export default function SpecialistServicesPage() {
     return [...seen.values()];
   }, [catalog, pickerCategory]);
   const specialtyOptions = useMemo(() => {
-    if (!pickerSubcategory) return [] as { id: string; label: string; sublabel?: string }[];
+    if (!pickerCategory) return [] as { id: string; label: string; sublabel?: string }[];
     return catalog
-      .filter((e) => e.subcategoryId === pickerSubcategory)
+      .filter((e) => e.categoryId === pickerCategory &&
+        (pickerSubcategories.length === 0 || pickerSubcategories.includes(e.subcategoryId)))
       .map((e) => ({ id: e.id, label: e.name, sublabel: e.subcategoryName }));
-  }, [catalog, pickerSubcategory]);
+  }, [catalog, pickerCategory, pickerSubcategories]);
 
   const selectedService = form.serviceId ? catalog.find((e) => e.id === form.serviceId) ?? null : null;
   const selectedRisk = selectedService;
@@ -237,14 +238,14 @@ export default function SpecialistServicesPage() {
   const resetForm = () => {
     setForm(EMPTY);
     setPickerCategory("");
-    setPickerSubcategory("");
+    setPickerSubcategories([]);
   };
 
   /** Syncs the drill-down state to a given canonical service id (DB-resolved). */
   const syncPickerToService = (serviceId: string) => {
     const entry = catalog.find((e) => e.id === serviceId);
     setPickerCategory(entry?.categoryId ?? "");
-    setPickerSubcategory(entry?.subcategoryId ?? "");
+    setPickerSubcategories(entry ? [entry.subcategoryId] : []);
   };
 
   const editConfig = (c: SavedConfig) => {
@@ -365,15 +366,16 @@ export default function SpecialistServicesPage() {
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-5">
           <h2 className="font-bold text-sm text-white">تنظیم یک خدمت</h2>
 
-          {/* DB-authoritative drill-down: Category → Subcategory → Service.
-              Active rows only (three-level rule enforced server-side). */}
+          {/* Category and service are required. Optional subcategories act as
+              a multi-select filter, so users can browse one or several areas
+              without making taxonomy navigation a prerequisite. */}
           <div className="space-y-3">
             <SearchPicker
               options={categoryOptions}
               value={pickerCategory}
               onChange={(opt) => {
                 setPickerCategory(opt?.id || "");
-                setPickerSubcategory("");
+                setPickerSubcategories([]);
                 setForm((f) => ({ ...f, serviceId: "" }));
               }}
               label="دسته‌بندی اصلی"
@@ -382,30 +384,42 @@ export default function SpecialistServicesPage() {
               emptyMessage="دسته‌بندی یافت نشد"
               required
             />
-            <SearchPicker
-              options={subcategoryOptions}
-              value={pickerSubcategory}
-              onChange={(opt) => {
-                setPickerSubcategory(opt?.id || "");
-                setForm((f) => ({ ...f, serviceId: "" }));
-              }}
-              label="زیرشاخه تخصصی"
-              placeholder={pickerCategory ? "انتخاب زیرشاخه" : "ابتدا دسته‌بندی را انتخاب کنید"}
-              searchPlaceholder="جستجوی زیرشاخه..."
-              emptyMessage="زیرشاخه‌ای یافت نشد"
-              disabled={!pickerCategory}
-            />
+            <fieldset disabled={!pickerCategory} className="space-y-2 disabled:opacity-50">
+              <legend className="text-xs font-medium text-zinc-300">زیرشاخه‌های تخصصی (اختیاری، چندانتخابی)</legend>
+              <p className="text-[11px] text-zinc-500">بدون انتخاب زیرشاخه، همهٔ خدمات دسته‌بندی نمایش داده می‌شوند.</p>
+              <div className="flex flex-wrap gap-2">
+                {subcategoryOptions.map((option) => {
+                  const checked = pickerSubcategories.includes(option.id);
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      aria-pressed={checked}
+                      onClick={() => {
+                        setPickerSubcategories((current) => checked
+                          ? current.filter((id) => id !== option.id)
+                          : [...current, option.id]);
+                        setForm((f) => ({ ...f, serviceId: "" }));
+                      }}
+                      className={`rounded-full border px-3 py-1.5 text-[11px] transition-colors ${checked
+                        ? "border-blue-500/50 bg-blue-500/10 text-blue-300"
+                        : "border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-500"}`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
             <SearchPicker
               options={specialtyOptions}
               value={form.serviceId}
-              onChange={(opt) =>
-                setForm((f) => ({ ...f, serviceId: opt?.id || "" }))
-              }
+              onChange={(opt) => setForm((f) => ({ ...f, serviceId: opt?.id || "" }))}
               label="خدمت"
-              placeholder={pickerSubcategory ? "انتخاب خدمت" : "ابتدا زیرشاخه را انتخاب کنید"}
+              placeholder={pickerCategory ? "انتخاب خدمت" : "ابتدا دسته‌بندی اصلی را انتخاب کنید"}
               searchPlaceholder="جستجوی خدمت..."
               emptyMessage="خدمتی یافت نشد"
-              disabled={!pickerSubcategory}
+              disabled={!pickerCategory}
               required
             />
           </div>

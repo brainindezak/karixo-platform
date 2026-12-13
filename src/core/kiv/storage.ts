@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { constants as fsConstants } from "node:fs";
 import { chmod, mkdir, open, realpath, rename, rm, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { MAX_UPLOAD_BYTES } from "@/services/storage/file-limits";
 
 export type KivArtifactKind =
   | "national_card_front"
@@ -33,7 +34,8 @@ export type KivStorageErrorCode =
   | "KIV_STORAGE_ROOT_INVALID"
   | "KIV_ARTIFACT_NOT_FOUND"
   | "KIV_ARTIFACT_CORRUPT"
-  | "KIV_ARTIFACT_KEY_UNAVAILABLE";
+  | "KIV_ARTIFACT_KEY_UNAVAILABLE"
+  | "KIV_ARTIFACT_SIZE_INVALID";
 
 export class KivStorageError extends Error {
   constructor(readonly code: KivStorageErrorCode, message: string) {
@@ -50,7 +52,9 @@ const ARTIFACT_KINDS = new Set<KivArtifactKind>([
 const MAGIC = Buffer.from("KIV1", "ascii");
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
+// Retain compatibility for previously stored ciphertext while bounding new uploads.
 const MAX_ARTIFACT_BYTES = 20 * 1024 * 1024;
+const MAX_NEW_ARTIFACT_BYTES = MAX_UPLOAD_BYTES;
 
 export function parseKivKeyring(raw: string | undefined, activeVersion: string | undefined): KivKeyring {
   if (!raw || !activeVersion || !/^[a-zA-Z0-9._-]{1,64}$/.test(activeVersion)) {
@@ -203,8 +207,8 @@ export async function writeEncryptedKivArtifact(input: {
   artifactKind: KivArtifactKind;
   plaintext: Buffer;
 }): Promise<StoredKivArtifact> {
-  if (!Buffer.isBuffer(input.plaintext) || input.plaintext.length <= 0 || input.plaintext.length > MAX_ARTIFACT_BYTES) {
-    throw new KivStorageError("KIV_STORAGE_CONFIG_INVALID", "KIV artifact size is outside the allowed limit");
+  if (!Buffer.isBuffer(input.plaintext) || input.plaintext.length <= 0 || input.plaintext.length > MAX_NEW_ARTIFACT_BYTES) {
+    throw new KivStorageError("KIV_ARTIFACT_SIZE_INVALID", "KIV artifact size is outside the allowed limit");
   }
   const objectKey = randomUUID();
   const encrypted = encryptBytes({ ...input, objectKey });

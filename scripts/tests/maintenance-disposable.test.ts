@@ -33,16 +33,28 @@ test("managed markers and scheduled mutation safety on a disposable PostgreSQL",
     const targetId = "00000000-0000-4000-8000-000000000001";
     const target = { database: db, targetId, databaseName: "karixo_disposable", role: "karixo_test" };
     const { managedTargetQuery } = await import("../managed-target.mjs");
+    const { enrollManagedTarget } = await import("../enroll-managed-target.mjs");
     const markerQuery = managedTargetQuery(targetId, target.databaseName, target.role);
     assert.deepEqual(await runManagedMaintenance("hourly", target), { status: "target_unverified" });
-    await pool.query(`
-      CREATE SCHEMA karixo_ops;
-      CREATE TABLE karixo_ops.managed_target (
-        singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-        target_id uuid NOT NULL, database_oid oid NOT NULL
-      )`);
-    await pool.query(`INSERT INTO karixo_ops.managed_target(target_id, database_oid)
-      SELECT $1::uuid, oid FROM pg_database WHERE datname = current_database()`, [targetId]);
+
+    // Simulate the production owner contract rather than inserting the row as
+    // the disposable superuser: the marker schema/table owner is migrator, who
+    // has no role-management, database-creation, RLS-bypass or replication power.
+    await pool.query(`CREATE ROLE karixo_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT NOREPLICATION`);
+    await pool.query(`GRANT CREATE ON DATABASE karixo_disposable TO karixo_migrator`);
+    await pool.query(`ALTER SCHEMA karixo_ops OWNER TO karixo_migrator;
+      ALTER TABLE karixo_ops.managed_target OWNER TO karixo_migrator`);
+    const migrator = new Client({ host: socket, user: "karixo_migrator", database: "karixo_disposable", ssl: false });
+    await migrator.connect();
+    try {
+      const enrollmentMigration = readFileSync("drizzle/0108_managed_target_enrollment.sql", "utf8");
+      for (const statement of enrollmentMigration.split("--> statement-breakpoint").map((part) => part.trim()).filter(Boolean)) {
+        await migrator.query(statement);
+      }
+      assert.deepEqual(await enrollManagedTarget(migrator, targetId), { enrolled: true });
+      assert.deepEqual(await enrollManagedTarget(migrator, targetId), { enrolled: false }, "same target is idempotent");
+      await assert.rejects(enrollManagedTarget(migrator, "00000000-0000-4000-8000-000000000002"), /TARGET_MARKER_ALREADY_ENROLLED/);
+    } finally { await migrator.end(); }
     assert.equal((await pool.query(markerQuery)).rows[0].matched, true);
     assert.deepEqual(await runManagedMaintenance("hourly", { ...target, targetId: "00000000-0000-4000-8000-000000000002" }), { status: "target_unverified" });
     assert.deepEqual(await runManagedMaintenance("hourly", { ...target, role: "another_role" }), { status: "target_unverified" });

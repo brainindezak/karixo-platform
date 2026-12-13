@@ -5,6 +5,8 @@ import { verifyAuthenticationResponse } from "@simplewebauthn/server";
 import { consumeRateLimit, RATE_LIMITS } from "@/core/security/rateLimiter";
 import { db } from "@/db";
 import { users } from "@/db/schema";
+import { enterRlsUserIdentity } from "@/db/rls-identity";
+import { lookupAccountStateById } from "@/services/auth/preauth-account";
 import {
   consumeWebAuthnChallenge,
   findWebAuthnCredential,
@@ -117,25 +119,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const [user] = await db.select({
-      id: users.id,
-      phone: users.phone,
-      firstName: users.firstName,
-      lastName: users.lastName,
-      role: users.role,
-      isActive: users.isActive,
-      isVerified: users.isVerified,
-      deletedAt: users.deletedAt,
-      suspendedAt: users.suspendedAt,
-      acceptedTerms: users.acceptedTerms,
-      termsVersion: users.termsVersion,
-    }).from(users).where(eq(users.id, credentialRow.userId)).limit(1);
+    // Pre-authentication resolution through the signed, transaction-bound
+    // definer function (0103): `users` is row-level secured (0102) and no
+    // session exists yet — the subject id comes from the server-side
+    // credential lookup, never from client input.
+    const user = await lookupAccountStateById(credentialRow.userId);
     if (!user || !isAccountUsable(user) || !isWebAuthnEligibleRole(user.role)) {
       return NextResponse.json(
         { error: "INVALID_CREDENTIAL", message: "ورود با کلید عبور ناموفق بود" },
         { status: 400 }
       );
     }
+
+    // The credential's owner is proven server-side; bind the rest of this
+    // request to exactly this account so later writes stay identity-scoped.
+    enterRlsUserIdentity({ kind: "user", subject: user.id });
 
     // The credential's owner must be accepted by THIS entry, exactly like the
     // OTP path. Generic on the way in, explicit only after the assertion has

@@ -178,6 +178,16 @@ for (const [route, budget] of [
     ["/specialists/me/booking-settings#PUT", "POST"],
     ["/specialists/me/service-booking-configs#PUT", "POST"],
   ]);
+  // The compatibility login adapter deliberately invokes only these guarded
+  // route handlers. Keep the import-and-dispatch contract explicit here: the
+  // adapter itself must not grow an independent authentication/session path.
+  const GUARDED_IMPORTED_DELEGATIONS = new Map([
+    ["/auth/login#POST", [
+      ["staffLogin", "@/app/api/auth/staff/login/route"],
+      ["otpRequest", "@/app/api/auth/otp/request/route"],
+      ["otpVerify", "@/app/api/auth/otp/verify/route"],
+    ]],
+  ]);
   // Public reads and deliberate no-state handlers are individually reviewed
   // exceptions. Adding a new handler with no recognized auth/control call must
   // update this list only after its data exposure has been reviewed.
@@ -187,6 +197,10 @@ for (const [route, budget] of [
     "/categories#GET", "/explore/categories#GET", "/explore/requests#GET",
     "/explore/requests/[id]#GET", "/explore/specialists#GET", "/explore/specialists/[id]#GET",
     "/catalog/active#GET", // public read-only active catalog — same data the public services directory renders; no PII, no admin justifications
+    // Signed, short-lived capability reads for the local disk provider:
+    // verifyDiskAccess checks key + expiry + HMAC before any file is opened;
+    // no session identity is involved and every response is private/no-store.
+    "/storage/disk#GET", "/storage/disk#HEAD",
     "/health#GET", "/health/dependencies#GET", "/live#GET", "/locations#GET",
     "/payments/rules#GET", "/reviews#GET", "/specialists#GET", "/specialists/[id]/availability#GET",
   ]);
@@ -210,6 +224,16 @@ for (const [route, budget] of [
       const name = handler.name?.text ?? "";
       if (!name || seen.has(name) || !handler.body) return false;
       seen.add(name);
+      const importedDelegates = GUARDED_IMPORTED_DELEGATIONS.get(`${route}#${name}`);
+      if (importedDelegates) {
+        const importsExactHandlers = importedDelegates.every(([delegate, modulePath]) =>
+          new RegExp(`import\\s*\\{\\s*POST\\s+as\\s+${delegate}\\s*\\}\\s*from\\s*[\"']${modulePath}[\"']`).test(source)
+        );
+        const dispatchesEachHandler = importedDelegates.every(([delegate]) =>
+          new RegExp(`\\b${delegate}\\s*\\(\\s*req\\s*\\)`).test(source)
+        );
+        if (importsExactHandlers && dispatchesEachHandler) return true;
+      }
       const delegatedName = GUARDED_DELEGATIONS.get(`${route}#${name}`);
       if (delegatedName && handler.body.statements.length === 1) {
         const [onlyStatement] = handler.body.statements;
@@ -248,7 +272,10 @@ for (const [route, budget] of [
     }
   }
 
-  check("route census matches the reviewed API surface", routes.length === 174 && handlerCount === 225, { routeFiles: routes.length, handlers: handlerCount });
+  // The reviewed legacy-login adapter adds one route file and one POST
+  // handler; the signed disk capability route adds GET + HEAD. Both delegate
+  // to handlers audited above instead of growing an independent auth path.
+  check("route census matches the reviewed API surface", routes.length === 175 && handlerCount === 227, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");
@@ -297,9 +324,12 @@ for (const [route, budget] of [
       registered
     );
 
-    // ...and the edge matcher must still run on every one of them.
-    const covered = privatePrefixes.filter((prefix) => src.includes(`"${prefix}/:path*"`));
-    check("edge proxy covers all 10 private prefixes", covered.length === 10, covered);
+    // The proxy now uses a single broad application matcher for nonce/CSP
+    // coverage, then performs private-area checks through the shared registry.
+    // Verify that matcher still covers app paths and excludes immutable assets.
+    const matcherCoversApp = /matcher:\s*\[\s*[\"']\/\(\(\?!/.test(src) &&
+      src.includes("_next/static") && src.includes("_next/image") && src.includes("favicon.ico");
+    check("edge proxy matcher covers private application paths", matcherCoversApp);
     check("edge proxy preserves the intended destination", src.includes("next"));
     // API routes must keep returning JSON 401s instead of an HTML redirect.
     // The proxy guarantees this with an explicit early-return guard (the

@@ -638,6 +638,72 @@
       "when": 1796230200000,
       "tag": "0100_reconciliation_records_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1796293490107,
+      "tag": "0101_audit_activity_runtime_append_only",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1796384404675,
+      "tag": "0102_user_privacy_rls_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1796384404676,
+      "tag": "0103_preauth_signed_account_functions",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "when": 1796385600000,
+      "tag": "0104_session_revoke_all_signed_rpc",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "when": 1796386200000,
+      "tag": "0105_activity_log_signed_rpc",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "when": 1796386800000,
+      "tag": "0106_users_marketplace_counterpart_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "when": 1796387400000,
+      "tag": "0107_users_public_listing_visibility",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1796388000000,
+      "tag": "0108_managed_target_enrollment",
+      "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1796388600000,
+      "tag": "0109_signed_rpc_role_and_managed_target_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1796389200000,
+      "tag": "0110_signed_rpc_one_use_nonce",
+      "breakpoints": true
     }
   ]
 }

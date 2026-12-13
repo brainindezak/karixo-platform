@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import sharp from "sharp";
 import { z } from "zod";
 import { getKivPool, type KivDbClient } from "@/core/kiv/database";
-import { KivMultipartError, MAX_KIV_MULTIPART_BYTES, parseKivMultipart } from "@/core/kiv/multipart";
+import { KivMultipartError, MAX_KIV_MULTIPART_BYTES, MAX_KIV_FILE_BYTES, parseKivMultipart } from "@/core/kiv/multipart";
 import { requireCallerUser } from "../../../../../_lib/slice";
 import { requireCapability } from "../../../../../_lib/capability";
 import { enforceKivRateLimit } from "@/core/kiv/rate-limit";
@@ -28,8 +28,6 @@ const artifactKindSchema = z.enum([
   "hand_challenge_video",
 ]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 30_000_000;
 
 function isMissingKivSchema(error: unknown): boolean {
@@ -152,7 +150,7 @@ export async function POST(
     return NextResponse.json({ error: "UNEXPECTED_CHALLENGE", message: "برای این نوع مدرک challenge مجاز نیست" }, { status: 400 });
   }
 
-  const byteLimit = video ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+  const byteLimit = MAX_KIV_FILE_BYTES;
   if (multipart.file.length <= 0 || multipart.file.length > byteLimit) {
     multipart.file.fill(0);
     return NextResponse.json({ error: "FILE_SIZE_INVALID", message: "حجم فایل خارج از محدودهٔ مجاز است" }, { status: 413 });

@@ -5,6 +5,7 @@ import { categories } from "@/db/schema";
 import { requireStaffAccess } from "../../../_lib/authorization";
 import { logActivity } from "../../../_lib/activity";
 import { CATEGORY_SLUG_PATTERN } from "@/db/catalog";
+import { invalidatePublicCatalogCache } from "@/services/catalog/publicCatalogCache";
 
 // ─── ADMIN: CREATE A CATEGORY OR SUBCATEGORY ───────────────────────────────
 // POST /api/admin/catalog/categories
@@ -69,6 +70,7 @@ export async function POST(req: NextRequest) {
       sortOrder: (maxSort ?? 0) + 1,
       isActive: true,
     });
+    invalidatePublicCatalogCache();
 
     await logActivity({
       userId: staff.ctx.user.id,

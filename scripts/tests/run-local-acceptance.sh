@@ -124,11 +124,30 @@ JS
   clean env \
     KARIXO_RLS_TEST_ADMIN_DATABASE_URL="postgresql://karixo_qa@localhost/karixo_security_test?host=$work/sock" \
     KARIXO_RLS_TEST_RUNTIME_DATABASE_URL="postgresql://karixo_runtime@localhost/karixo_security_test?host=$work/sock" \
+    KARIXO_RLS_TEST_SECRET="$rls_secret" \
     node --import tsx --test scripts/tests/realtime-rbac.integration.test.mjs scripts/tests/rls-identity-disposable.test.mjs
+  clean env \
+    KARIXO_RLS_TEST_ADMIN_DATABASE_URL="postgresql://karixo_qa@localhost/karixo_security_test?host=$work/sock" \
+    KARIXO_RLS_TEST_SECRET="$rls_secret" \
+    node --input-type=module <<'JS'
+import pg from 'pg';
+const db = new pg.Client({ connectionString: process.env.KARIXO_RLS_TEST_ADMIN_DATABASE_URL });
+await db.connect();
+try {
+  await db.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
+    ON CONFLICT(singleton) DO UPDATE SET secret=excluded.secret,updated_at=now()`,
+    [Buffer.from(process.env.KARIXO_RLS_TEST_SECRET,'hex')]);
+} finally { await db.end(); }
+JS
+  clean env \
+    KARIXO_RLS_TEST_ADMIN_DATABASE_URL="postgresql://karixo_qa@localhost/karixo_security_test?host=$work/sock" \
+    KARIXO_RLS_TEST_RUNTIME_DATABASE_URL="postgresql://karixo_runtime@localhost/karixo_security_test?host=$work/sock" \
+    KARIXO_RLS_TEST_SECRET="$rls_secret" \
+    node --import tsx scripts/tests/service-booking-http-disposable.mjs
   exit
 fi
 if [[ "$mode" == disposable ]]; then
-  dbs=(karixo_disposable karixo_worker_suite karixo_payable_writes_suite karixo_terminal_shadow_suite karixo_payout_shadow_suite karixo_capture_shadow_suite karixo_chat_payment_suite karixo_dispute_finance_suite karixo_payable_baseline_suite karixo_booking_preview_suite karixo_report_access_suite)
+  dbs=(karixo_disposable karixo_worker_suite karixo_payable_writes_suite karixo_terminal_shadow_suite karixo_payout_shadow_suite karixo_capture_shadow_suite karixo_chat_payment_suite karixo_dispute_finance_suite karixo_payable_baseline_suite karixo_booking_preview_suite karixo_report_access_suite karixo_audit_append_only_suite)
   clean PGHOST="$work/sock" node --input-type=module - "${dbs[@]}" <<'JS'
 import pg from 'pg';
 import { strict as assert } from 'node:assert';

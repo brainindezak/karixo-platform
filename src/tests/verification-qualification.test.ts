@@ -477,9 +477,13 @@ function testSpecialistSelfViewSourceLevel() {
   check("4b visit cannot be required for online-only delivery", !hasValidServiceRegistration({ ...registration, requiresVisit: true }));
   check("4b unknown delivery modes fail closed", !hasValidServiceRegistration({ ...registration, deliveryModes: ["remote"] }));
   const atomicBookingConfigRoute = readFileSync(join(process.cwd(), "src", "app", "api", "specialists", "me", "service-booking-configs", "route.ts"), "utf8");
-  check("4b service claim/config/qualification persistence shares one owner-bound transaction",
-    atomicBookingConfigRoute.includes("withRlsUserTransaction") && atomicBookingConfigRoute.includes("onConflictDoUpdate") &&
-    atomicBookingConfigRoute.indexOf("withRlsUserTransaction(db") < atomicBookingConfigRoute.indexOf("ensureQualificationRows(tx"));
+  const transactionBody = atomicBookingConfigRoute.slice(atomicBookingConfigRoute.indexOf("const persisted = await withRlsUserTransaction("));
+  check("4b service claim/config/qualification persistence shares one owner-bound transaction with explicit-grant upserts",
+    /withRlsUserTransaction\(\s*db,\s*\{ kind: "user", subject: staff\.userId \},\s*async \(tx\)/.test(transactionBody) &&
+    transactionBody.includes("await tx.execute(sql`INSERT INTO public.specialist_services") &&
+    /ON CONFLICT \(specialist_id,service_id\) DO UPDATE SET/.test(transactionBody) &&
+    transactionBody.indexOf("specialist_services") < transactionBody.indexOf("ensureQualificationRows(tx") &&
+    transactionBody.indexOf("ensureQualificationRows(tx") < transactionBody.indexOf("public.service_booking_configs"));
   const publicSpecialistRoute = readFileSync(
     join(process.cwd(), "src", "app", "api", "explore", "specialists", "[id]", "route.ts"),
     "utf8"

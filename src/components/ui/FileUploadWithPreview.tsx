@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import Image from "next/image";
 import { Upload, X, Image as ImageIcon, File as FileIcon, AlertCircle } from "lucide-react";
 import { Button } from "./Button";
+import { validateUploadFile } from "@/services/storage/file-limits";
 
 interface UploadedFile {
   id: string;
@@ -33,18 +34,25 @@ export function FileUploadWithPreview({
   error,
 }: FileUploadWithPreviewProps) {
   const [files, setFiles] = useState<UploadedFile[]>([]);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleFiles = useCallback(
     (fileList: FileList) => {
       const newFiles: UploadedFile[] = [];
+      const maxBytes = Math.min(maxSizeMB * 1024 * 1024, 5 * 1024 * 1024);
+      let firstError: string | null = null;
       for (const file of Array.from(fileList).slice(0, maxFiles - files.length)) {
-        if (file.size > maxSizeMB * 1024 * 1024) {
+        const validationError = validateUploadFile(file) ??
+          (file.size > maxBytes ? `حجم فایل باید حداکثر ${Math.min(maxSizeMB, 5)} مگابایت باشد` : null);
+        if (validationError) {
+          firstError ??= validationError;
           continue;
         }
         const preview = file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;
         newFiles.push({ id: `tmp_${Date.now()}_${file.name}`, file, preview });
       }
+      setUploadError(firstError);
       const updated = [...files, ...newFiles];
       setFiles(updated);
       onChange?.(updated.map((f) => f.file));
@@ -110,7 +118,7 @@ export function FileUploadWithPreview({
         aria-label={label ? `${label} — انتخاب فایل` : "انتخاب فایل"}
         className={`w-full border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all
           focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg ${
-          error ? "border-danger bg-danger/5" : "border-border hover:border-border-light bg-bg"
+          error || uploadError ? "border-danger bg-danger/5" : "border-border hover:border-border-light bg-bg"
         }`}
       >
         <input
@@ -126,12 +134,12 @@ export function FileUploadWithPreview({
         <Upload size={28} className="mx-auto text-text-muted mb-2" aria-hidden="true" />
         <p className="text-sm font-medium">فایل را اینجا رها کنید یا کلیک کنید</p>
         <p className="text-xs text-text-muted mt-1">
-          حداکثر {maxSizeMB} مگابایت • حداکثر {maxFiles} فایل
+          حداکثر {Math.min(maxSizeMB, 5)} مگابایت • حداکثر {maxFiles} فایل
           {hint && ` • ${hint}`}
         </p>
       </button>
 
-      {error && <p className="mt-2 text-xs text-danger">{error}</p>}
+      {(uploadError || error) && <p className="mt-2 text-xs text-danger">{uploadError || error}</p>}
 
       {files.length > 0 && (
         <div className="mt-3 space-y-2">

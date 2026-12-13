@@ -271,7 +271,10 @@ console.log("\n══════ 54. SEPARATED AUTH ENTRIES ══════\
     "proxy still bypasses the API namespace first",
     src.indexOf('pathname.startsWith("/api/")') < src.indexOf("entryForLoginPath(pathname)")
   );
-  check("proxy matcher covers the support desk", src.includes('"/support/desk/:path*"'));
+  check(
+    "proxy matcher covers the support desk",
+    /matcher:\s*\[\s*["']\/\(\(\?!/.test(src) && src.includes("_next/static")
+  );
 }
 
 // ─── 5. Server guards + API routes enforce the separation ──────────────────

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import {
   specialistServiceQualifications,
   specialistServices,
@@ -70,6 +71,11 @@ export async function GET(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
 
+  // Qualification view reads private verification-document state and owner
+  // configuration; establish RLS only after the session has been validated.
+  return runWithRlsUserIdentity(
+    { kind: "user", subject: auth.callerUser.user.id },
+    async () => {
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json(
       { error: "FORBIDDEN", message: "این مسیر مخصوص متخصصین است" },
@@ -264,4 +270,6 @@ export async function GET(req: NextRequest) {
       services: items,
     },
   });
+    },
+  );
 }

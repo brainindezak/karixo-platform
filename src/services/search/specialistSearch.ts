@@ -9,13 +9,22 @@
 // `identityApprovedFilter()` predicate, never a raw string comparison.
 // Search text uses buildPersianLikePattern (normalize query + ILIKE — ZWNJ /
 // Arabic letterform / digit tolerant, byte-safe on SQL_ASCII and UTF-8) over
-// users.first_name, users.last_name, specialist_profiles.bio and skills.
+// the public display name and surname from
+// karixo_marketplace_specialist_accounts, plus specialist_profiles.bio and
+// skills. `users` itself is identity-bound (0102), so public reads never touch
+// it directly — see drizzle/0107_users_public_listing_visibility.sql.
 //
 // All queries are parameterized (Drizzle); read-only; no auth surface.
 
 import { and, desc, eq, isNull, notInArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { specialistProfiles, users, provinces, cities, reviews } from "@/db/schema";
+import {
+  specialistProfiles,
+  marketplaceSpecialistAccounts,
+  provinces,
+  cities,
+  reviews,
+} from "@/db/schema";
 import { identityApprovedFilter } from "@/db/identity-status";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import { buildPersianLikePattern, normalizePersian } from "@/core/utils/persianSearch";
@@ -75,12 +84,20 @@ export const DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS: SQL[] = [
   sql`${specialistProfiles.id} !~ '^spc_.*_dev$'`,
 ];
 
-/** Verified + active + non-demo predicate shared by public specialist queries. */
+/**
+ * Verified + available + non-demo predicate shared by public specialist
+ * queries.
+ *
+ * The account-side half of public eligibility (role is `specialist`, account
+ * active, not soft-deleted, not suspended, and the account actually has a
+ * listed profile) is enforced by `karixo_marketplace_specialist_accounts`,
+ * which 0102 made the only user-facing route to a specialist's name. Joining
+ * that view is what makes a row public; the conditions that used to be stated
+ * here against `users.*` are now structurally guaranteed by the join, so they
+ * are deliberately not repeated. What remains here is the profile-side
+ * predicate, which still has to hold for the specific profile row selected.
+ */
 export const PUBLIC_SPECIALIST_CONDITIONS: SQL[] = [
-  eq(users.isActive, true),
-  isNull(users.deletedAt),
-  isNull(users.suspendedAt),
-  eq(users.role, "specialist"),
   identityApprovedFilter(),
   eq(specialistProfiles.isAvailable, true),
   ...DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS,
@@ -89,9 +106,9 @@ export const PUBLIC_SPECIALIST_CONDITIONS: SQL[] = [
 const SEARCH_SELECT = {
   id: specialistProfiles.id,
   userId: specialistProfiles.userId,
-  firstName: users.firstName,
-  lastName: users.lastName,
-  avatarUrl: users.avatarUrl,
+  firstName: marketplaceSpecialistAccounts.firstName,
+  lastName: marketplaceSpecialistAccounts.lastName,
+  avatarUrl: marketplaceSpecialistAccounts.avatarUrl,
   bio: specialistProfiles.bio,
   skills: specialistProfiles.skills,
   provinceId: specialistProfiles.provinceId,
@@ -176,8 +193,8 @@ export async function searchSpecialistsDb(opts: {
     const pattern = buildPersianLikePattern(q);
     conditions.push(
       sql`(
-        ${users.firstName} ilike ${pattern} or
-        ${users.lastName} ilike ${pattern} or
+        ${marketplaceSpecialistAccounts.firstName} ilike ${pattern} or
+        ${marketplaceSpecialistAccounts.lastName} ilike ${pattern} or
         ${specialistProfiles.bio} ilike ${pattern} or
         ${specialistProfiles.skills}::text ilike ${pattern}
       )`
@@ -188,7 +205,7 @@ export async function searchSpecialistsDb(opts: {
   const rows = await db
     .select(SEARCH_SELECT)
     .from(specialistProfiles)
-    .innerJoin(users, eq(specialistProfiles.userId, users.id))
+    .innerJoin(marketplaceSpecialistAccounts, eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId))
     .leftJoin(provinces, eq(specialistProfiles.provinceId, provinces.id))
     .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
     .where(and(...conditions))
@@ -210,7 +227,7 @@ export async function getSitemapSpecialists(opts?: {
   const rows = await db
     .select(SEARCH_SELECT)
     .from(specialistProfiles)
-    .innerJoin(users, eq(specialistProfiles.userId, users.id))
+    .innerJoin(marketplaceSpecialistAccounts, eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId))
     .leftJoin(provinces, eq(specialistProfiles.provinceId, provinces.id))
     .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
     .where(
@@ -226,7 +243,7 @@ export async function getSitemapSpecialists(opts?: {
 /** Lightweight gate for the non-indexable profile shell. No personal fields. */
 export async function hasPublicSpecialistProfile(id: string): Promise<boolean> {
   const rows = await db.select({ id: specialistProfiles.id }).from(specialistProfiles)
-    .innerJoin(users, eq(users.id, specialistProfiles.userId))
+    .innerJoin(marketplaceSpecialistAccounts, eq(marketplaceSpecialistAccounts.userId, specialistProfiles.userId))
     .where(and(eq(specialistProfiles.id, id), ...PUBLIC_SPECIALIST_CONDITIONS)).limit(1);
   return rows.length > 0;
 }
@@ -241,7 +258,7 @@ export async function getSpecialistByIdDb(id: string): Promise<SpecialistSearchR
     const rows = await db
       .select(SEARCH_SELECT)
       .from(specialistProfiles)
-      .innerJoin(users, eq(specialistProfiles.userId, users.id))
+      .innerJoin(marketplaceSpecialistAccounts, eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId))
       .leftJoin(provinces, eq(specialistProfiles.provinceId, provinces.id))
       .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
       .where(and(eq(specialistProfiles.id, id), ...PUBLIC_SPECIALIST_CONDITIONS))

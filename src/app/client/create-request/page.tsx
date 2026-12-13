@@ -22,6 +22,7 @@ interface CatalogSubcategory { id: string; slug: string; name: string; specialti
 interface CatalogCategory { id: string; slug: string; name: string; icon: string | null; subcategories: CatalogSubcategory[]; }
 import { canUploadDirect, uploadDirect } from "@/core/utils/direct-upload";
 import { processImage, uploadImage } from "@/core/utils/image";
+import { validateUploadFile } from "@/services/storage/file-limits";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
 function CreateRequestForm() {
@@ -34,6 +35,12 @@ function CreateRequestForm() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const uploadAttachment = async (file: File) => {
+    const validationError = validateUploadFile(file);
+    if (validationError) {
+      showToast("error", validationError);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
     setUploading(true);
     try {
       let url: string | null = null;

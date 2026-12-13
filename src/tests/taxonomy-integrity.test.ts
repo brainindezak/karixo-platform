@@ -207,6 +207,23 @@ async function main() {
     groupResults.map((r: { type: string; id: string }) => `${r.type}:${r.id}`)
   );
 
+  // Next's unstable_cache expects the framework's incremental cache, which is
+  // not installed when this suite invokes route handlers directly in Node.
+  // Provide a small process-local implementation so the route and cache wrapper
+  // exercise their normal code paths without depending on a running Next server.
+  const cacheEntries = new Map<string, unknown>();
+  (globalThis as typeof globalThis & { __incrementalCache?: unknown }).__incrementalCache = {
+    isOnDemandRevalidate: false,
+    generateSimpleCacheKey: async (key: string) => key,
+    get: async (key: string) => {
+      const value = cacheEntries.get(key);
+      return value === undefined ? null : { value, isStale: false };
+    },
+    set: async (key: string, value: unknown) => {
+      cacheEntries.set(key, value);
+    },
+  };
+
   const catsRes = await categoriesApi(new NextRequest("http://localhost:3000/api/categories"));
   const catsBody = await catsRes.json();
   const applianceCat = (catsBody?.data ?? []).find((c: { slug: string }) => c.slug === "home-electronics");
