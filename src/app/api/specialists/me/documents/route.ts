@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { verificationDocuments } from "@/db/schema";
 import { withCallerUser } from "../../../_lib/slice";
 import { requireCapability } from "../../../_lib/capability";
 import { logActivity } from "../../../_lib/activity";
@@ -84,15 +84,27 @@ export async function POST(req: NextRequest) {
           );
           if (!privateUrl) return { kind: "invalid-file" as const };
 
-          const [inserted] = await tx
-            .insert(verificationDocuments)
-            .values({
-              specialistId: profileId,
-              documentType,
-              fileUrl: privateUrl,
-              status: "pending",
-            })
-            .returning();
+          // Drizzle 0.45 writes every column on INSERT (omitted ones become
+          // `default`). verification_documents deliberately grants the runtime
+          // role only the four caller-owned columns, so the generated statement
+          // is rejected with 42501. Keep the column-level boundary and write
+          // exactly the columns the route is allowed to set.
+          const insertResult = await tx.execute(sql`
+            insert into verification_documents (specialist_id, document_type, file_url, status)
+            values (${profileId}, ${documentType}, ${privateUrl}, 'pending')
+            returning id, document_type as "documentType", file_url as "fileUrl",
+              status, created_at as "createdAt"
+          `);
+          const [inserted] = (insertResult as unknown as {
+            rows: Array<{
+              id: string;
+              documentType: string;
+              fileUrl: string;
+              status: string;
+              createdAt: Date;
+            }>;
+          }).rows;
+          if (!inserted) throw new Error("Verification document insert returned no row");
           return { kind: "ok" as const, inserted };
         }
       );

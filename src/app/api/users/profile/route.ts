@@ -1,6 +1,6 @@
 import { storedFileIdFromAccessPath } from "../../_lib/files";
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { users, clientProfiles, provinces, cities } from "@/db/schema";
 import { requireCallerUser } from "../../_lib/slice";
@@ -171,7 +171,18 @@ export async function PATCH(req: NextRequest) {
         }
 
         const clientId = existing?.id ?? `cli_${userId}`;
-        if (!existing) await tx.insert(clientProfiles).values({ id: clientId, userId }).onConflictDoNothing();
+        // Drizzle 0.45 emits every column (using `default` for omitted ones) on
+        // INSERT. The runtime role holds column-level INSERT grants only, so the
+        // generated statement would needlessly require grants on counters and
+        // identity fields the profile API never sets. Insert the two columns
+        // this route actually owns and keep the boundary tight.
+        if (!existing) {
+          await tx.execute(sql`
+            insert into client_profiles (id, user_id)
+            values (${clientId}, ${userId})
+            on conflict do nothing
+          `);
+        }
         const profilePatch: Partial<typeof clientProfiles.$inferInsert> = {};
         if (input.address !== undefined) profilePatch.address = String(input.address ?? "").trim().slice(0, MAX_ADDRESS) || null;
         if (provinceId !== undefined) profilePatch.provinceId = provinceId;
