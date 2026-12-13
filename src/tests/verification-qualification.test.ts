@@ -47,6 +47,7 @@ import {
 import { serviceIdFromSlug } from "@/db/taxonomy";
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
 import { getServiceRequirements } from "@/db/service-requirements";
+import { hasValidServiceRegistration } from "@/core/specialist/serviceRegistration";
 import {
   resolveVerificationPolicy,
   type VerificationPolicyServiceInput,
@@ -466,7 +467,19 @@ function testSpecialistSelfViewSourceLevel() {
     check("4b self API uses the shared engine (getServiceEligibility)", src.includes("getServiceEligibility"));
     check("4b self API never returns document file URLs (no fileUrl select)", !src.includes("verificationDocuments.fileUrl"));
     check("4b self API exposes a next-action hint", src.includes("nextActionFa"));
+    check("4b self API gates qualification on persisted service registration", src.includes("hasValidServiceRegistration") && src.includes("SERVICE_CONFIGURATION_REQUIRED"));
   }
+  const registration = { deliveryModes: ["online"], requiresVisit: false, serviceAreaCityIds: [], serviceRadiusKm: null };
+  check("4b no saved service config cannot enter qualification", !hasValidServiceRegistration(null));
+  check("4b a persisted valid online delivery choice satisfies registration", hasValidServiceRegistration(registration));
+  check("4b presence delivery without area is not a valid registration", !hasValidServiceRegistration({ ...registration, deliveryModes: ["on_site"] }));
+  check("4b existing profile city can satisfy presence delivery area", hasValidServiceRegistration({ ...registration, deliveryModes: ["in_person"] }, { cityId: "miami", maxTravelDistance: null }));
+  check("4b visit cannot be required for online-only delivery", !hasValidServiceRegistration({ ...registration, requiresVisit: true }));
+  check("4b unknown delivery modes fail closed", !hasValidServiceRegistration({ ...registration, deliveryModes: ["remote"] }));
+  const atomicBookingConfigRoute = readFileSync(join(process.cwd(), "src", "app", "api", "specialists", "me", "service-booking-configs", "route.ts"), "utf8");
+  check("4b service claim/config/qualification persistence shares one owner-bound transaction",
+    atomicBookingConfigRoute.includes("withRlsUserTransaction") && atomicBookingConfigRoute.includes("onConflictDoUpdate") &&
+    atomicBookingConfigRoute.indexOf("withRlsUserTransaction(db") < atomicBookingConfigRoute.indexOf("ensureQualificationRows(tx"));
   const publicSpecialistRoute = readFileSync(
     join(process.cwd(), "src", "app", "api", "explore", "specialists", "[id]", "route.ts"),
     "utf8"

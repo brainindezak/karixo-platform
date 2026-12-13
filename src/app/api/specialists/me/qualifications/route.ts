@@ -7,6 +7,7 @@ import {
   services,
   categories,
   verificationDocuments,
+  serviceBookingConfigs,
 } from "@/db/schema";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
 import {
@@ -20,6 +21,8 @@ import {
 import { latestEffectiveByType } from "@/core/trust/documentValidity";
 import { resolveRiskProfiles } from "@/db/catalog";
 import { riskLabelFa } from "@/db/service-risk";
+import { hasValidServiceRegistration } from "@/core/specialist/serviceRegistration";
+import { isDeliveryMode, type DeliveryMode } from "@/core/specialist/deliveryCapabilities";
 
 // ─── SPECIALIST SERVICE-QUALIFICATION CENTER (self view) ────────────────────
 // GET /api/specialists/me/qualifications
@@ -47,6 +50,8 @@ function nextActionFa(
   switch (code) {
     case "OK":
       return "این خدمت تایید شده و آماده ارائه است";
+    case "SERVICE_CONFIGURATION_REQUIRED":
+      return "ابتدا نحوه ارائه این خدمت را در صفحه خدمات ثبت و ذخیره کنید";
     case "VERIFICATION_REQUIRED":
       return "ابتدا احراز هویت خود را تکمیل کنید (کارت ملی و عکس سلفی)";
     case "LICENSE_REQUIRED":
@@ -105,6 +110,18 @@ export async function GET(req: NextRequest) {
     .where(eq(specialistServiceQualifications.specialistId, profile.id));
   const qualByService = new Map(qualRows.map((q) => [q.serviceId, q]));
 
+  const configRows = await db
+    .select({
+      serviceId: serviceBookingConfigs.serviceId,
+      deliveryModes: serviceBookingConfigs.deliveryModes,
+      requiresVisit: serviceBookingConfigs.requiresVisit,
+      serviceAreaCityIds: serviceBookingConfigs.serviceAreaCityIds,
+      serviceRadiusKm: serviceBookingConfigs.serviceRadiusKm,
+    })
+    .from(serviceBookingConfigs)
+    .where(eq(serviceBookingConfigs.specialistId, profile.id));
+  const configByService = new Map(configRows.map((config) => [config.serviceId, config]));
+
   // Identity documents — latest EFFECTIVE status per type; an approved but
   // expired document does not count (it is shown to the specialist as such).
   const docRows = await db
@@ -135,6 +152,15 @@ export async function GET(req: NextRequest) {
   const items = claimed.map((c) => {
     const risk = riskMap.get(c.serviceId)?.profile ?? null;
     const qualification = (qualByService.get(c.serviceId) ?? null) as QualificationRowLike | null;
+    const config = configByService.get(c.serviceId);
+    const deliveryConfigured = hasValidServiceRegistration(config, {
+      cityId: profile.cityId,
+      maxTravelDistance: profile.maxTravelDistance,
+    });
+    const deliveryModes = Array.isArray(config?.deliveryModes)
+      ? config.deliveryModes.filter((mode): mode is DeliveryMode => typeof mode === "string" && isDeliveryMode(mode))
+      : [];
+    const serviceRegistration = { configured: deliveryConfigured, deliveryModes };
 
     if (!risk) {
       return {
@@ -144,6 +170,7 @@ export async function GET(req: NextRequest) {
         categoryId: c.categoryId,
         categoryName: c.categoryName,
         claimActive: c.claimActive,
+        serviceRegistration,
         risk: null,
         riskLabelFa: null,
         requiresLicense: false,
@@ -155,20 +182,25 @@ export async function GET(req: NextRequest) {
         path: qualification?.path ?? null,
         pathLabelFa: qualification?.path ? qualificationPathLabelFa(qualification.path) : null,
         qualified: false,
-        eligibilityCode: "QUALIFICATION_REQUIRED",
-        nextActionFa: "این خدمت در طبقه‌بندی ریسک تعریف نشده است — با پشتیبانی تماس بگیرید",
+        eligibilityCode: deliveryConfigured ? "QUALIFICATION_REQUIRED" : "SERVICE_CONFIGURATION_REQUIRED",
+        nextActionFa: deliveryConfigured
+          ? "این خدمت در طبقه‌بندی ریسک تعریف نشده است — با پشتیبانی تماس بگیرید"
+          : nextActionFa("SERVICE_CONFIGURATION_REQUIRED", false, qualification?.status ?? "missing"),
         expiresAt: qualification?.expiresAt
           ? new Date(qualification.expiresAt as string | Date).toISOString()
           : null,
       };
     }
 
-    const eligibility = getServiceEligibility({
+    const qualificationEligibility = getServiceEligibility({
       identityApproved,
       risk,
       qualification,
       now,
     });
+    const eligibility = deliveryConfigured
+      ? qualificationEligibility
+      : { allowed: false, code: "SERVICE_CONFIGURATION_REQUIRED" };
 
     return {
       serviceId: c.serviceId,
@@ -177,6 +209,7 @@ export async function GET(req: NextRequest) {
       categoryId: c.categoryId,
       categoryName: c.categoryName,
       claimActive: c.claimActive,
+      serviceRegistration,
       risk: risk.risk,
       riskLabelFa: riskLabelFa(risk.risk),
       requiresLicense: risk.requiresLicense,
@@ -211,6 +244,7 @@ export async function GET(req: NextRequest) {
     rejected: items.filter((i) => i.status === "rejected").length,
     suspended: items.filter((i) => i.status === "suspended").length,
     needsLicense: items.filter((i) => i.eligibilityCode === "LICENSE_REQUIRED").length,
+    unconfiguredServices: items.filter((i) => !i.serviceRegistration.configured).length,
     actionRequired: items.filter((i) => !i.qualified).length,
   };
 
