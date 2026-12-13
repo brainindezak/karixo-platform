@@ -19,6 +19,16 @@ test("KYC upload resolution and insert share the caller's RLS transaction", () =
     "the global pool insert would be rejected by RLS in production");
 });
 
+test("qualification self-view runs owner and verification-document reads under the verified RLS identity", () => {
+  const source = read("src/app/api/specialists/me/qualifications/route.ts");
+  assert.match(source, /runWithRlsUserIdentity\(/,
+    "the self-view must install the verified session identity before querying RLS-protected rows");
+  assert.match(source, /subject:\s*auth\.callerUser\.user\.id/,
+    "the RLS subject must come from the validated session, never request input");
+  assert.match(source, /verificationDocuments/,
+    "the scoped read includes private verification-document status");
+});
+
 test("profile PATCH separates validation failures from internal failures", () => {
   const source = read("src/app/api/users/profile/route.ts");
   assert.match(source, /safeServiceErrorCode\(error\)/,

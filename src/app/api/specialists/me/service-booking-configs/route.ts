@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { runWithRlsUserIdentity } from "@/db/rls-identity";
+import { runWithRlsUserIdentity, withRlsUserTransaction } from "@/db/rls-identity";
 import {
   serviceBookingConfigs,
   specialistServices,
@@ -78,7 +78,10 @@ async function requireSpecialist(req: NextRequest) {
       res: NextResponse.json({ error: "FORBIDDEN", message: "مخصوص متخصصین" }, { status: 403 }),
     };
   }
-  const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
+  const profile = await runWithRlsUserIdentity(
+    { kind: "user", subject: auth.callerUser.user.id },
+    () => getSpecialistProfileForUser(auth.callerUser.user.id),
+  );
   if (!profile) {
     return {
       ok: false as const,
@@ -355,94 +358,82 @@ export async function POST(req: NextRequest) {
     updatedAt: new Date(),
   };
 
-  operation = "claim.lookup";
-  table = "specialist_services";
-  const [existingClaim] = await db
-    .select({ id: specialistServices.id })
-    .from(specialistServices)
-    .where(and(
-      eq(specialistServices.specialistId, staff.profile.id),
-      eq(specialistServices.serviceId, serviceId)
-    ))
-    .limit(1);
+  const persisted = await withRlsUserTransaction(
+    db,
+    { kind: "user", subject: staff.userId },
+    async (tx) => {
+      // Claim, deterministic qualification, and delivery config are committed
+      // together. Explicit column lists preserve the least-privilege grants in
+      // migration 0089; Drizzle INSERT would request DEFAULT columns too.
+      operation = "claim.upsert";
+      table = "specialist_services";
+      await tx.execute(sql`INSERT INTO public.specialist_services
+        (specialist_id,service_id,is_active)
+        VALUES (${staff.profile.id},${serviceId},${parsed.isActive})
+        ON CONFLICT (specialist_id,service_id)
+        DO UPDATE SET is_active=EXCLUDED.is_active`);
 
-  if (existingClaim) {
-    operation = "claim.synchronize";
-    await db
-      .update(specialistServices)
-      .set({ isActive: parsed.isActive })
-      .where(and(
-        eq(specialistServices.specialistId, staff.profile.id),
-        eq(specialistServices.serviceId, serviceId)
-      ));
-  } else {
-    operation = "claim.insert";
-    await db.execute(sql`INSERT INTO public.specialist_services
-      (specialist_id,service_id,is_active)
-      VALUES (${staff.profile.id},${serviceId},${parsed.isActive})`);
-  }
+      operation = "qualification.ensure";
+      table = "services/service_risk_overrides/specialist_service_qualifications";
+      await ensureQualificationRows(tx, {
+        specialistId: staff.profile.id,
+        identityApproved: isIdentityApproved(staff.profile.verificationStatus),
+        serviceIds: [serviceId],
+      });
 
-  // Every claimed service gets a deterministic qualification row via the
-  // shared engine — never a client-supplied status.
-  operation = "qualification.ensure";
-  table = "services/service_risk_overrides/specialist_service_qualifications";
-  await ensureQualificationRows(db, {
-    specialistId: staff.profile.id,
-    identityApproved: isIdentityApproved(staff.profile.verificationStatus),
-    serviceIds: [serviceId],
-  });
+      operation = "configuration.upsert";
+      table = "service_booking_configs";
+      await tx.execute(sql`INSERT INTO public.service_booking_configs
+        (specialist_id,service_id,booking_type,service_category,booking_mode,is_deposit_required,deposit_percentage,
+         duration_minutes,price_override,is_active,delivery_modes,requires_visit,requires_scheduling,accepts_urgent,
+         service_area_city_ids,service_radius_km,allows_outside_area,customer_prerequisites,accepts_milestone_work,updated_at)
+        VALUES (${staff.profile.id},${serviceId},${values.bookingType},${values.serviceCategory},${values.bookingMode},
+         ${workflow.supportsDeposit},${workflow.supportsDeposit ? DEFAULT_DEPOSIT_PERCENTAGE : 0},${values.durationMinutes},
+         ${values.priceOverride},${values.isActive},${JSON.stringify(values.deliveryModes)}::jsonb,${values.requiresVisit},
+         ${values.requiresScheduling},${values.acceptsUrgent},${JSON.stringify(values.serviceAreaCityIds)}::jsonb,
+         ${values.serviceRadiusKm},${values.allowsOutsideArea},${values.customerPrerequisites},
+         ${values.acceptsMilestoneWork},${values.updatedAt})
+        ON CONFLICT (specialist_id,service_id) DO UPDATE SET
+          booking_type=EXCLUDED.booking_type,
+          service_category=EXCLUDED.service_category,
+          booking_mode=EXCLUDED.booking_mode,
+          duration_minutes=EXCLUDED.duration_minutes,
+          price_override=EXCLUDED.price_override,
+          is_active=EXCLUDED.is_active,
+          delivery_modes=EXCLUDED.delivery_modes,
+          requires_visit=EXCLUDED.requires_visit,
+          requires_scheduling=EXCLUDED.requires_scheduling,
+          accepts_urgent=EXCLUDED.accepts_urgent,
+          service_area_city_ids=EXCLUDED.service_area_city_ids,
+          service_radius_km=EXCLUDED.service_radius_km,
+          allows_outside_area=EXCLUDED.allows_outside_area,
+          customer_prerequisites=EXCLUDED.customer_prerequisites,
+          accepts_milestone_work=EXCLUDED.accepts_milestone_work,
+          updated_at=EXCLUDED.updated_at`);
 
-  operation = "configuration.lookup";
-  table = "service_booking_configs";
-  const [existing] = await db
-    .select()
-    .from(serviceBookingConfigs)
-    .where(
-      and(eq(serviceBookingConfigs.specialistId, staff.profile.id), eq(serviceBookingConfigs.serviceId, serviceId))
-    )
-    .limit(1);
+      // Read the persisted row inside the same transaction so the returned id
+      // and view always describe the committed owner-bound configuration.
+      const [saved] = await tx
+        .select()
+        .from(serviceBookingConfigs)
+        .where(and(
+          eq(serviceBookingConfigs.specialistId, staff.profile.id),
+          eq(serviceBookingConfigs.serviceId, serviceId),
+        ))
+        .limit(1);
+      if (!saved) throw new Error("Service configuration upsert returned no row");
 
-  let saved: typeof serviceBookingConfigs.$inferSelect;
-  if (existing) {
-    operation = "configuration.update";
-    table = "service_booking_configs";
-    const [updated] = await db
-      .update(serviceBookingConfigs)
-      .set(values)
-      .where(eq(serviceBookingConfigs.id, existing.id))
-      .returning();
-    saved = updated;
-  } else {
-    operation = "configuration.insert";
-    table = "service_booking_configs";
-    // Name only the columns granted to karixo_runtime. Drizzle includes
-    // DEFAULT-valued id/created_at columns in INSERT; the least-privilege RLS
-    // contract intentionally does not grant INSERT on those columns.
-    await db.execute(sql`INSERT INTO public.service_booking_configs
-      (specialist_id,service_id,booking_type,service_category,booking_mode,is_deposit_required,deposit_percentage,
-       duration_minutes,price_override,is_active,delivery_modes,requires_visit,requires_scheduling,accepts_urgent,
-       service_area_city_ids,service_radius_km,allows_outside_area,customer_prerequisites,accepts_milestone_work,updated_at)
-      VALUES (${staff.profile.id},${serviceId},${values.bookingType},${values.serviceCategory},${values.bookingMode},
-       ${workflow.supportsDeposit},${workflow.supportsDeposit ? DEFAULT_DEPOSIT_PERCENTAGE : 0},${values.durationMinutes},
-       ${values.priceOverride},${values.isActive},${JSON.stringify(values.deliveryModes)}::jsonb,${values.requiresVisit},
-       ${values.requiresScheduling},${values.acceptsUrgent},${JSON.stringify(values.serviceAreaCityIds)}::jsonb,
-       ${values.serviceRadiusKm},${values.allowsOutsideArea},${values.customerPrerequisites},
-       ${values.acceptsMilestoneWork},${values.updatedAt})`);
-    const [inserted] = await db
-      .select()
-      .from(serviceBookingConfigs)
-      .where(and(
-        eq(serviceBookingConfigs.specialistId, staff.profile.id),
-        eq(serviceBookingConfigs.serviceId, serviceId)
-      ))
-      .limit(1);
-    if (!inserted) throw new Error("Inserted service configuration could not be read back");
-    saved = inserted;
-  }
-
-  operation = "configuration.response_category_lookup";
-  table = "categories";
-  const [category] = await db.select({ name: categories.name }).from(categories).where(eq(categories.id, resolvedService.categoryId)).limit(1);
+      operation = "configuration.response_category_lookup";
+      table = "categories";
+      const [category] = await tx
+        .select({ name: categories.name })
+        .from(categories)
+        .where(eq(categories.id, resolvedService.categoryId))
+        .limit(1);
+      return { saved, categoryName: category?.name ?? null };
+    },
+  );
+  const { saved, categoryName } = persisted;
 
   operation = "activity.append";
   table = "user_activity_logs";
@@ -474,7 +465,7 @@ export async function POST(req: NextRequest) {
       name: resolvedService.name,
       slug: resolvedService.slug,
       categoryId: resolvedService.categoryId,
-      categoryName: category?.name ?? null,
+      categoryName,
     }),
   });
     });

@@ -27,6 +27,7 @@ const slug = `http-service-${suffix}`;
 const phones = [`09${String(Date.now()).slice(-9)}`, `08${String(Date.now() + 1).slice(-9)}`];
 let server;
 let sessionA;
+let sessionAReauth;
 let sessionB;
 let appPool;
 let port;
@@ -41,6 +42,9 @@ try {
     VALUES ($1,'HTTP service fixture',$2,true)`, [category, category]);
   await admin.query(`INSERT INTO public.services(id,category_id,name,slug,min_price,is_active)
     VALUES ($1,$2,'HTTP service fixture',$3,100,true)`, [service, category, slug]);
+  // A legacy claim without delivery setup stays visible but cannot qualify.
+  await admin.query(`INSERT INTO public.specialist_services(specialist_id,service_id,is_active)
+    VALUES ($1,$2,true)`, [profileA, service]);
 
   process.env.DATABASE_URL = runtimeUrl;
   process.env.DATABASE_SSL = 'disable';
@@ -53,6 +57,7 @@ try {
   ]);
   appPool = pool;
   sessionA = await createSession({ userId: userA, ip: '127.0.0.1', userAgent: 'service-config-http-test' });
+  sessionAReauth = await createSession({ userId: userA, ip: '127.0.0.1', userAgent: 'service-config-reauth-test' });
   sessionB = await createSession({ userId: userB, ip: '127.0.0.1', userAgent: 'service-config-http-test' });
   await appPool.end();
   appPool = undefined;
@@ -98,6 +103,7 @@ try {
     },
   });
   const endpoint = '/api/specialists/me/service-booking-configs';
+  const qualificationEndpoint = '/api/specialists/me/qualifications';
 
   let ready = false;
   for (let attempt = 0; attempt < 120; attempt++) {
@@ -110,6 +116,15 @@ try {
   }
   assert.ok(ready, `Next HTTP server did not become ready:\n${logs}`);
 
+  let response = await request(qualificationEndpoint, sessionA.token);
+  let payload = await response.json();
+  assert.equal(response.status, 200, `qualification retrieval failed: ${JSON.stringify(payload)}\n${logs}`);
+  const beforeRegistration = payload.data.services.find(item => item.serviceId === service);
+  assert.ok(beforeRegistration, 'the pre-existing claim remains visible to its owner');
+  assert.equal(beforeRegistration.serviceRegistration.configured, false);
+  assert.equal(beforeRegistration.qualified, false);
+  assert.equal(beforeRegistration.eligibilityCode, 'SERVICE_CONFIGURATION_REQUIRED');
+
   const body = (active, priceOverride) => ({
     serviceId: service,
     deliveryModes: ['online'],
@@ -117,8 +132,8 @@ try {
     isActive: active,
     priceOverride,
   });
-  let response = await request(endpoint, sessionA.token, { method: 'POST', body: JSON.stringify(body(true, 1200)) });
-  let payload = await response.json();
+  response = await request(endpoint, sessionA.token, { method: 'POST', body: JSON.stringify(body(true, 1200)) });
+  payload = await response.json();
   assert.equal(response.status, 200, `owner HTTP insert failed (${response.status}): ${JSON.stringify(payload)}\n${logs}`);
   assert.equal(payload.success, true);
   assert.equal(payload.data.serviceId, service);
@@ -135,11 +150,32 @@ try {
   assert.equal(firstState.rows[0].claim_active, true);
   assert.equal(firstState.rows[0].qualification_status, 'review_required');
 
-  response = await request(endpoint, sessionA.token);
+  // Simultaneous retries must converge on the same unique config and claim.
+  const raceResponses = await Promise.all([
+    request(endpoint, sessionA.token, { method: 'POST', body: JSON.stringify(body(true, 1200)) }),
+    request(endpoint, sessionA.token, { method: 'POST', body: JSON.stringify(body(true, 1200)) }),
+  ]);
+  const racePayloads = await Promise.all(raceResponses.map((item) => item.json()));
+  assert.ok(raceResponses.every((item) => item.status === 200), 'both concurrent owner retries succeed');
+  assert.ok(racePayloads.every((item) => item.data.id === firstConfigId),
+    'concurrent upserts return one stable config identity');
+  assert.equal((await admin.query(`SELECT count(*)::int AS count FROM public.service_booking_configs
+    WHERE specialist_id=$1 AND service_id=$2`, [profileA, service])).rows[0].count, 1,
+  'concurrent retries never duplicate the owner configuration');
+
+  // A separate valid session for the same user sees the persisted owner row.
+  response = await request(endpoint, sessionAReauth.token);
   payload = await response.json();
   assert.equal(response.status, 200, `owner HTTP retrieval failed: ${JSON.stringify(payload)}\n${logs}`);
   assert.ok(payload.data.configs.some(config => config.id === firstConfigId && config.priceOverride === 1200));
   assert.ok(payload.data.offered.some(item => item.serviceId === service));
+  response = await request(qualificationEndpoint, sessionA.token);
+  payload = await response.json();
+  const registeredQualification = payload.data.services.find(item => item.serviceId === service);
+  assert.equal(registeredQualification.serviceRegistration.configured, true);
+  assert.deepEqual(registeredQualification.serviceRegistration.deliveryModes, ['online']);
+  assert.equal(registeredQualification.eligibilityCode, 'QUALIFICATION_REQUIRED',
+    'valid delivery registration opens qualification evaluation, not approval');
 
   // PUT is the same update contract as POST and must edit in place, not create a
   // duplicate. Turning the service off must also retire the claim used by other

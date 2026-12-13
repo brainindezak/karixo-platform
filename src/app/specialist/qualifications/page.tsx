@@ -22,6 +22,7 @@ import { AppPage } from "@/components/layout/AppPage";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { authHeaders } from "@/components/auth/session";
 import { playClickTick } from "@/core/sound/soundEngine";
+import { DELIVERY_MODE_LABELS, type DeliveryMode } from "@/core/specialist/deliveryCapabilities";
 
 interface QualService {
   serviceId: string;
@@ -30,6 +31,7 @@ interface QualService {
   categoryId: string;
   categoryName: string | null;
   claimActive: boolean;
+  serviceRegistration: { configured: boolean; deliveryModes: DeliveryMode[] };
   risk: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
   riskLabelFa: string | null;
   requiresLicense: boolean;
@@ -63,6 +65,7 @@ interface QualData {
     rejected: number;
     suspended: number;
     needsLicense: number;
+    unconfiguredServices: number;
     actionRequired: number;
   };
   services: QualService[];
@@ -262,9 +265,17 @@ export default function SpecialistQualificationsPage() {
                             {!svc.claimActive && (
                               <Badge variant="default" size="sm">غیرفعال</Badge>
                             )}
+                            {!svc.serviceRegistration.configured && (
+                              <Badge variant="warning" size="sm">نحوه ارائه ثبت نشده</Badge>
+                            )}
                           </div>
                           {svc.categoryName && (
                             <p className="mb-1 text-[11px] text-text-muted">{svc.categoryName}</p>
+                          )}
+                          {svc.serviceRegistration.configured && (
+                            <p className="mb-1 text-[11px] text-text-muted">
+                              روش ارائه: {svc.serviceRegistration.deliveryModes.map((mode) => DELIVERY_MODE_LABELS[mode]).join("، ")}
+                            </p>
                           )}
                           {svc.qualified && svc.pathLabelFa && (
                             <p className="text-[11px] text-success">{svc.pathLabelFa}</p>
@@ -283,13 +294,13 @@ export default function SpecialistQualificationsPage() {
                         </div>
                         {!svc.qualified && (
                           <Link
-                            href="/specialist/verification"
+                            href={svc.serviceRegistration.configured ? "/specialist/verification" : "/specialist/services"}
                             onClick={playClickTick}
                             className="shrink-0"
                           >
                             <Button size="sm" variant="outline">
                               <ChevronLeft size={14} />
-                              ادامه
+                              {svc.serviceRegistration.configured ? "ادامه احراز" : "ثبت نحوه ارائه"}
                             </Button>
                           </Link>
                         )}

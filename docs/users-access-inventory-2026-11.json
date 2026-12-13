@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 904,
+    "typescriptFiles": 905,
     "drizzleAll": {
       "from": 62,
       "innerJoin": 13,
@@ -3740,7 +3740,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 591,
+      "line": 608,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3766,7 +3766,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 660,
+      "line": 677,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3780,7 +3780,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 674,
+      "line": 691,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3807,7 +3807,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 756,
+      "line": 773,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -4577,14 +4577,14 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 35,
+      "line": 36,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 196,
+      "line": 232,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
