@@ -1246,7 +1246,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 184,
+      "line": 195,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",

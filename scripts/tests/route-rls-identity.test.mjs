@@ -10,8 +10,11 @@ test("KYC upload resolution and insert share the caller's RLS transaction", () =
     "the route must open an explicit caller-scoped transaction");
   assert.match(source, /resolveOwnedPrivateDocumentUrlIn\(\s*tx\b/,
     "the upload must be resolved through the transaction handle, never the global pool");
-  assert.match(source, /tx\s*\.insert\(verificationDocuments\)/,
+  assert.match(source, /tx\s*\.execute\(sql`\s*insert into verification_documents\b/,
     "the verification document must be inserted through the same transaction");
+  assert.match(source,
+    /insert into verification_documents \(specialist_id, document_type, file_url, status\)/,
+    "the insert must name only the caller-owned columns granted to the runtime role");
   assert.doesNotMatch(source, /(?:await\s+)?db\s*\.insert\(verificationDocuments\)/,
     "the global pool insert would be rejected by RLS in production");
 });

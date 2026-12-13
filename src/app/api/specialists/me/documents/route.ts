@@ -101,7 +101,9 @@ export async function POST(req: NextRequest) {
               documentType: string;
               fileUrl: string;
               status: string;
-              createdAt: Date;
+              // Raw Drizzle executes keep timestamptz values as strings (the
+              // driver's raw query config disables date parsing).
+              createdAt: string | Date;
             }>;
           }).rows;
           if (!inserted) throw new Error("Verification document insert returned no row");
@@ -132,7 +134,7 @@ export async function POST(req: NextRequest) {
           documentType: inserted.documentType,
           fileUrl: inserted.fileUrl,
           status: inserted.status,
-          createdAt: inserted.createdAt.toISOString(),
+          createdAt: new Date(inserted.createdAt).toISOString(),
         },
       });
     } catch (error) {
