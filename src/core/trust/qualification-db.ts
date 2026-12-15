@@ -104,12 +104,15 @@ export async function ensureQualificationRows(
     });
   }
   if (created.length === 0) return 0;
-  const inserted = await db
-    .insert(specialistServiceQualifications)
-    .values(created)
-    .onConflictDoNothing()
-    .returning({ id: specialistServiceQualifications.id });
-  return inserted.length;
+  const rows = created.map((row) => sql`(
+    ${row.specialistId},${row.serviceId},${row.status},${row.path},${JSON.stringify(row.evidenceSummary)}::jsonb
+  )`);
+  const result = await db.execute(sql`INSERT INTO public.specialist_service_qualifications
+    (specialist_id,service_id,status,path,evidence_summary)
+    VALUES ${sql.join(rows, sql`, `)}
+    ON CONFLICT (specialist_id,service_id) DO NOTHING
+    RETURNING id`);
+  return (result as unknown as { rows: unknown[] }).rows.length;
 }
 
 /**

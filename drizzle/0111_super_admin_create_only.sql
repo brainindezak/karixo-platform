@@ -36,7 +36,8 @@ BEGIN
 
   payload := 'karixo.auth.super-admin.bootstrap.create.v1|' || p_xid::text || '|' || p_nonce::text || '|' ||
     p_user_id || '|' || p_username || '|' || p_phone || '|' || p_first_name || '|' || p_last_name || '|' || p_password_hash;
-  IF NOT public.karixo_rls_verify_signature(payload,p_signature) THEN
+  IF public.karixo_rls_verify_signature(payload,p_signature) IS DISTINCT FROM TRUE OR
+     public.karixo_rls_consume_signed_proof(p_xid,p_nonce,p_signature) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'invalid super-admin bootstrap signature' USING ERRCODE='42501';
   END IF;
 
@@ -78,6 +79,39 @@ $function$;--> statement-breakpoint
 REVOKE ALL ON FUNCTION public.karixo_auth_super_admin_bootstrap_create(text,text,text,text,text,text,bigint,uuid,text) FROM PUBLIC,authenticated;--> statement-breakpoint
 GRANT EXECUTE ON FUNCTION public.karixo_auth_super_admin_bootstrap_create(text,text,text,text,text,text,bigint,uuid,text) TO karixo_runtime;--> statement-breakpoint
 
+-- Close the pre-0111 signed RPC's upsert behavior as well. This keeps older
+-- application instances during a rolling deploy from replacing an active or
+-- pending authenticator seed. The old signature/payload stays compatible, but
+-- a duplicate is now a non-mutating false result.
+CREATE OR REPLACE FUNCTION public.karixo_auth_totp_store(p_user_id text,p_cipher text,p_xid bigint,p_nonce uuid,p_signature text)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,public,pg_temp
+AS $function$
+DECLARE payload text;
+BEGIN
+  IF p_user_id IS NULL OR p_cipher IS NULL OR length(p_cipher)>4096 OR p_xid IS NULL
+     OR p_xid<>txid_current() OR p_nonce IS NULL THEN
+    RAISE EXCEPTION 'invalid totp enrollment' USING ERRCODE='42501';
+  END IF;
+  payload := 'karixo.auth.totp.store.v1|' || p_xid::text || '|' || p_nonce::text || '|' || p_user_id || '|' || p_cipher;
+  IF public.karixo_rls_verify_signature(payload,p_signature) IS DISTINCT FROM TRUE OR
+     public.karixo_rls_consume_signed_proof(p_xid,p_nonce,p_signature) IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'invalid totp enrollment signature' USING ERRCODE='42501';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.users u WHERE u.id=p_user_id
+      AND u.role::text IN ('moderator','support_agent','financial_manager','admin','super_admin')
+      AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL
+  ) THEN
+    RAISE EXCEPTION 'active staff required' USING ERRCODE='42501';
+  END IF;
+  INSERT INTO public.totp_secrets(user_id,secret_encrypted,enabled_at,last_verified_at,last_step_up_counter)
+  VALUES(p_user_id,p_cipher,NULL,NULL,NULL)
+  ON CONFLICT(user_id) DO NOTHING;
+  RETURN FOUND;
+END
+$function$;--> statement-breakpoint
+
 -- TOTP enrollment is also create-only. A second in-flight setup request cannot
 -- replace a pending secret; an administrator must use the audited reset path.
 CREATE OR REPLACE FUNCTION public.karixo_auth_totp_store_once(p_user_id text,p_cipher text,p_xid bigint,p_nonce uuid,p_signature text)
@@ -93,7 +127,8 @@ BEGIN
     RAISE EXCEPTION 'invalid one-time totp enrollment' USING ERRCODE='22023';
   END IF;
   payload := 'karixo.auth.totp.store.once.v1|' || p_xid::text || '|' || p_nonce::text || '|' || p_user_id || '|' || p_cipher;
-  IF NOT public.karixo_rls_verify_signature(payload,p_signature) THEN
+  IF public.karixo_rls_verify_signature(payload,p_signature) IS DISTINCT FROM TRUE OR
+     public.karixo_rls_consume_signed_proof(p_xid,p_nonce,p_signature) IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'invalid one-time totp enrollment signature' USING ERRCODE='42501';
   END IF;
   IF NOT EXISTS(SELECT 1 FROM public.users u WHERE u.id=p_user_id AND u.role::text IN ('moderator','support_agent','financial_manager','admin','super_admin')

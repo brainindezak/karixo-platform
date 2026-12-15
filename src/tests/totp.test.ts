@@ -13,6 +13,7 @@
 
 import { db } from "@/db";
 import { eq, sql } from "drizzle-orm";
+import { signedAuthCall } from "@/services/auth/signed-auth-db";
 import { users } from "@/db/schema";
 import { totpSecrets } from "@/db/otp-schema";
 import {
@@ -101,12 +102,29 @@ async function main() {
     });
     check("decrypt round-trips to the original secret", decryptTotpSecretForTest(row!.secretEncrypted) === secret);
 
+    // The legacy signed store RPC remains callable by rolling-deploy instances,
+    // but migration 0111 must make it create-only too.
+    const originalCipher = row!.secretEncrypted;
+    const legacyStore = await signedAuthCall<{ rows: Array<{ stored: boolean }> }>(
+      (xid, nonce) => `karixo.auth.totp.store.v1|${xid}|${nonce}|${adminId}|replacement-ciphertext`,
+      (xid, nonce, signature) => sql`SELECT public.karixo_auth_totp_store(${adminId},'replacement-ciphertext',${xid}::bigint,${nonce}::uuid,${signature}) AS stored`,
+    );
+    const [afterLegacyStore] = await db.select({ secretEncrypted: totpSecrets.secretEncrypted }).from(totpSecrets).where(eq(totpSecrets.userId, adminId));
+    check("legacy TOTP RPC refuses to overwrite an existing enrollment", legacyStore.rows[0]?.stored === false);
+    check("legacy TOTP RPC leaves the original encrypted seed byte-for-byte unchanged", afterLegacyStore?.secretEncrypted === originalCipher);
+
     // ── 3. Pending → verify activates ─────────────────────────────────────
     check("enrollment is pending until first verify", (await isTotpEnrolled(adminId)) === false);
 
     const token = await generate({ secret });
     check("valid token verifies and activates enrollment", (await verifyTotpCode(adminId, token)) === true);
     check("isTotpEnrolled now true", (await isTotpEnrolled(adminId)) === true);
+    const activeLegacyStore = await signedAuthCall<{ rows: Array<{ stored: boolean }> }>(
+      (xid, nonce) => `karixo.auth.totp.store.v1|${xid}|${nonce}|${adminId}|replacement-active-ciphertext`,
+      (xid, nonce, signature) => sql`SELECT public.karixo_auth_totp_store(${adminId},'replacement-active-ciphertext',${xid}::bigint,${nonce}::uuid,${signature}) AS stored`,
+    );
+    const [afterActiveLegacyStore] = await db.select({ secretEncrypted: totpSecrets.secretEncrypted }).from(totpSecrets).where(eq(totpSecrets.userId, adminId));
+    check("legacy TOTP RPC refuses to replace an active enrollment", activeLegacyStore.rows[0]?.stored === false && afterActiveLegacyStore?.secretEncrypted === originalCipher);
 
     // ── 4. Fail-closed login gate ─────────────────────────────────────────
     const gateNoTotp = await requireStaffTotp({ id: adminId, role: "admin" });

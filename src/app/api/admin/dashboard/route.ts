@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { guardAdminDashboard } from "../../_lib/guards";
 import { pool } from "@/db";
 import { db } from "@/db";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { and, count, eq, gte, inArray, sql } from "drizzle-orm";
 import {
   users,
@@ -24,6 +25,10 @@ export async function GET(req: NextRequest) {
   const guard = await guardAdminDashboard(req);
   if (!guard.ok) return guard.res;
 
+  // users and user_activity_logs are row-level secured (0102): the KPI
+  // counts and the audit feed only resolve under the caller's verified
+  // platform-admin identity.
+  return runWithRlsUserIdentity({ kind: "user", subject: guard.ctx.user.id }, async () => {
   let database = { ok: false, latencyMs: 0 };
   try {
     const start = Date.now();
@@ -204,7 +209,7 @@ export async function GET(req: NextRequest) {
           database: { ok: database.ok, label: database.ok ? "query موفق" : "اتصال ناموفق", latencyMs: database.latencyMs },
           storage: {
             ok: false,
-            label: ((process.env.STORAGE_PROVIDER === "arvan" && process.env.ARVAN_S3_ENDPOINT) || (process.env.STORAGE_PROVIDER === "s3" && process.env.KARIXO_S3_ENDPOINT)) || (process.env.STORAGE_PROVIDER === "supabase" && process.env.SUPABASE_URL && (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY))
+            label: ((process.env.STORAGE_PROVIDER === "arvan" && process.env.ARVAN_S3_ENDPOINT) || (process.env.STORAGE_PROVIDER === "s3" && process.env.KARIXO_S3_ENDPOINT)) || (process.env.STORAGE_PROVIDER === "disk") || (process.env.STORAGE_PROVIDER === "supabase" && process.env.SUPABASE_URL && (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY))
               ? "تنظیم شده؛ اتصال آزمون نشده"
               : "ذخیره‌سازی پایدار در دسترس نیست",
           },
@@ -232,4 +237,5 @@ export async function GET(req: NextRequest) {
       { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
+  });
 }

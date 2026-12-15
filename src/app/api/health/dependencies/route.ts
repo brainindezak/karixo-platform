@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { pool } from '@/db';
 import { configuredS3Provider, isS3WriteProvider } from '@/services/storage/arvan-s3';
+import { LocalDiskStorageProvider } from '@/services/storage/disk';
 
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -14,7 +15,11 @@ export async function GET(req: NextRequest) {
   }
   const release = process.env.KARIXO_RELEASE_SHA;
   const [storage, state] = await Promise.all([
-    Promise.resolve().then(() => isS3WriteProvider(process.env.STORAGE_PROVIDER) && configuredS3Provider().ready()).catch(() => false),
+    Promise.resolve().then(() => {
+      const provider = (process.env.STORAGE_PROVIDER || '').trim().toLowerCase();
+      if (provider === 'disk') return new LocalDiskStorageProvider().ready();
+      return isS3WriteProvider(provider) && configuredS3Provider().ready();
+    }).catch(() => false),
     pool.query(`SELECT h.seen_at IS NOT NULL AS worker, h.queue_overdue AS overdue, h.queue_recent_failure AS failed
       FROM (SELECT 1) AS one LEFT JOIN public.release_worker_heartbeat h
         ON h.release_sha=$1 AND h.seen_at > clock_timestamp() - interval '40 seconds'`, [release])

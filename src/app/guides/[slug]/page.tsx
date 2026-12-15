@@ -10,9 +10,9 @@ import { db } from "@/db";
 import { fetchCatalogSnapshot } from "@/db/catalog";
 
 type Props = { params: Promise<{ slug: string }> };
-// ISR — service display names come from the live DB catalog. Build without a
-// reachable DB degrades the link labels to the slug; ISR refills them.
-export const revalidate = 3600;
+// Guide articles are source-controlled, but their link labels can come from
+// the live catalog and PageSeo emits a request nonce. Render HTML per request.
+export const dynamic = "force-dynamic";
 export const dynamicParams = false;
 export function generateStaticParams() { return guideSlugs.map((slug) => ({ slug })); }
 
@@ -27,7 +27,7 @@ async function getGuide(slug: string) {
       service = { slug: match.slug, name: match.name, categorySlug: match.categorySlug ?? null, categoryName: match.categoryName ?? null };
     }
   } catch {
-    service = null; // build-time without a reachable DB
+    service = null; // keep source-controlled guide content available without the catalog DB
   }
   if (!service) service = { slug, name: slug, categorySlug: null, categoryName: null };
   const page: PageSeoInput = { path: `/guides/${guide.slug}`, title: `${guide.title} | کاریکسو`, description: guide.answer, dates: guide.dates };

@@ -27,9 +27,17 @@ const landingCursor = read("src/components/landing/InteractiveCursor.tsx");
 const marquee = read("src/components/landing/LandoMarquee.tsx");
 const estimator = read("src/components/landing/InstantPriceEstimator.tsx");
 const home = read("src/components/landing/HomeClient.tsx");
+const globalStyles = read("src/app/globals.css");
 const trust = read("src/components/landing/TrustStatsBento.tsx");
 const bento = read("src/components/landing/InteractiveBentoShowcase.tsx");
 const feed = read("src/components/landing/LiveCommunityFeed.tsx");
+const publicCatalogCache = read("src/services/catalog/publicCatalogCache.ts");
+const catalogQuerySource = read("src/db/catalog.ts");
+const landingMotionSources = [
+  "src/components/landing/Hero.tsx",
+  "src/components/landing/InteractiveCursor.tsx",
+  "src/components/landing/EscrowInteractivePipeline.tsx",
+];
 
 console.log("\n⚡ Performance contracts");
 console.log("=".repeat(58));
@@ -41,8 +49,12 @@ check(
     !/requestIdleCallback|IntersectionObserver/.test(hero)
 );
 check(
+  "hero headline and logo are never opacity-hidden while their entrance transition runs",
+  !/@keyframes hero-in-up\s*\{[^}]*from\s*\{[^}]*opacity\s*:\s*0/s.test(globalStyles)
+);
+check(
   "the hero honours reduced motion and never animates unconditionally",
-  /useReducedMotion/.test(hero) && /motion-reduce:/.test(hero)
+  /matchMedia\("\(prefers-reduced-motion: reduce\)"\)/.test(hero) && /motion-reduce:/.test(hero)
 );
 check(
   "pointer parallax is pointer-fine-gated, rAF-throttled and cleaned up",
@@ -78,6 +90,10 @@ check(
     !/function raf\([^)]*\)[\s\S]*requestAnimationFrame\(raf\)/.test(smoothScroll)
 );
 check(
+  "the homepage interaction layer does not import the heavyweight Framer Motion runtime",
+  landingMotionSources.every((path) => !/from ["']framer-motion["']/.test(read(path)))
+);
+check(
   "the custom cursor RAF wakes on pointer movement and stops at rest",
   /if \(!raf\) raf = requestAnimationFrame\(animate\)/.test(cursor) &&
     /if \(Math\.abs\(mouseX - cursorX\) > 0\.35[\s\S]*?raf = requestAnimationFrame\(animate\)/.test(cursor) &&
@@ -86,6 +102,34 @@ check(
 check(
   "homepage data loading no longer updates the whole page from the hero",
   !/fetch\("\/api\/explore\/specialists"\)/.test(home) && !/setSpecialists/.test(home)
+);
+check(
+  "independent catalog table reads execute concurrently instead of serial database round-trips",
+  /Promise\.all\(\[\s*db[\s\S]*?\.from\(categories\)[\s\S]*?db[\s\S]*?\.from\(services\)/.test(catalogQuerySource)
+);
+check(
+  "public catalogue pages share a one-minute DB cache and skip unused risk-resolution queries",
+  /unstable_cache/.test(publicCatalogCache) &&
+    /revalidate:\s*60/.test(publicCatalogCache) &&
+    /activeOnly:\s*true,\s*includeRisk:\s*false/.test(publicCatalogCache) &&
+    /tags:\s*\["public-catalog"\]/.test(publicCatalogCache)
+);
+check(
+  "the specialist picker reuses its independently cached risk-aware public catalogue projection",
+  /getPublicSelectableCatalogTree/.test(read("src/app/api/catalog/active/route.ts")) &&
+    /includeRisk:\s*true/.test(publicCatalogCache)
+);
+check(
+  "admin category and service writes invalidate the shared public catalogue cache",
+  [
+    "src/app/api/admin/catalog/categories/route.ts",
+    "src/app/api/admin/catalog/categories/[id]/route.ts",
+    "src/app/api/admin/catalog/services/route.ts",
+    "src/app/api/admin/catalog/services/[id]/route.ts",
+  ].every((path) => {
+    const source = read(path);
+    return /invalidatePublicCatalogCache\(\)/.test(source);
+  })
 );
 check(
   "featured-specialist data waits until its section approaches the viewport",

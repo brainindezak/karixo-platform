@@ -4,7 +4,7 @@ import { pageMetadata, type PageSeoInput } from "@/services/seo/metadata";
 import { publicPages } from "@/services/seo/publicPages";
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
-import { resolveServiceSlug, getServiceSeoData, getIndexableServiceSlugs } from "@/services/seo/serviceSeo";
+import { resolveServiceSlug, getServiceSeoData } from "@/services/seo/serviceSeo";
 import {
   serviceTitle,
   serviceDescription,
@@ -12,15 +12,9 @@ import {
 import { serviceLd } from "@/services/seo/jsonLd";
 import { ServiceSeoPageBody } from "@/components/seo/ServiceSeoPage";
 
-// Static generation + hourly ISR: supply changes are picked up without a
-// redeploy, but crawlers get a fast cached HTML response.
-export const revalidate = 3600;
-export const dynamicParams = true;
-
-export async function generateStaticParams() {
-  const slugs = await getIndexableServiceSlugs(200);
-  return slugs.map((slug) => ({ slug }));
-}
+// Service SEO data depends on live public supply, and PageSeo emits a request
+// nonce. Cache data independently; never cache nonce-bearing HTML with ISR.
+export const dynamic = "force-dynamic";
 
 type Params = { slug: string };
 type Props = { params: Promise<Params> };

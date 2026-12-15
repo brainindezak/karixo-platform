@@ -15,7 +15,7 @@ import {
   provinces,
   cities,
   agentAuditLogs,
-  users,
+  marketplaceSpecialistAccounts,
   escrows,
 } from "@/db/schema";
 import { and, desc, eq, exists, inArray, sql } from "drizzle-orm";
@@ -140,12 +140,22 @@ export class KarixoAgentCore {
           trustScore: specialistProfiles.trustScore,
           skills: specialistProfiles.skills,
         },
-        user: { id: users.id, firstName: users.firstName, lastName: users.lastName },
+        // Public listing fields come from the marketplace view, never from
+        // `users`: the view is the only user-facing route to a specialist's
+        // name and it already enforces account eligibility.
+        user: {
+          id: marketplaceSpecialistAccounts.userId,
+          firstName: marketplaceSpecialistAccounts.firstName,
+          lastName: marketplaceSpecialistAccounts.lastName,
+        },
         province: provinces,
         city: cities,
       })
       .from(specialistProfiles)
-      .innerJoin(users, eq(specialistProfiles.userId, users.id))
+      .innerJoin(
+        marketplaceSpecialistAccounts,
+        eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId)
+      )
       .leftJoin(provinces, eq(specialistProfiles.provinceId, provinces.id))
       .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
       .where(conditions.length > 0 ? and(...conditions) : undefined)
@@ -578,10 +588,17 @@ export class KarixoAgentCore {
             trustScore: specialistProfiles.trustScore,
             skills: specialistProfiles.skills,
           },
-          user: { id: users.id, firstName: users.firstName, lastName: users.lastName },
+          // Only the recipient id is needed here — deliberately not the name
+          // columns. The view join keeps account eligibility (active, not
+          // suspended, not soft-deleted) so a removed specialist is never
+          // notified about a new request.
+          user: { id: marketplaceSpecialistAccounts.userId },
         })
         .from(specialistProfiles)
-        .innerJoin(users, eq(specialistProfiles.userId, users.id))
+        .innerJoin(
+          marketplaceSpecialistAccounts,
+          eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId)
+        )
         .where(and(...conditions))
         .orderBy(desc(specialistProfiles.trustScore), desc(specialistProfiles.completedJobs))
         .limit(5);

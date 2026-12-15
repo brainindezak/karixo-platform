@@ -26,7 +26,7 @@ import { RequestCard } from "@/components/marketplace/RequestCard";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { formatToman } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
-import { isIdentityApproved } from "@/core/trust/identityStatus";
+import { deriveIdentityState, identityStateBadgeVariant, identityStateLabelFa } from "@/core/trust/identityStatus";
 import {
   useSpecialistSummaryQuery,
   useSpecialistQualificationsQuery,
@@ -156,7 +156,7 @@ function LegacySpecialistDashboard() {
   const qualifications = qualificationsQuery.data ?? null;
   const loading = summaryQuery.isPending;
 
-  const isVerified = isIdentityApproved(summary?.verificationStatus);
+  const identityState = deriveIdentityState(summary?.verificationStatus);
   const firstName = summary?.name?.split(" ")[0] || session.user?.firstName || "متخصص";
 
   const kpis = [
@@ -222,18 +222,13 @@ function LegacySpecialistDashboard() {
           description="فرصت‌های جدید را بررسی کنید، برای درخواست‌ها آفر ارسال کنید و درآمد ثبت‌شده و تسویه را شفاف پیگیری کنید."
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant={isVerified ? "success" : "warning"} size="sm">
-                {isVerified ? (
-                  <>
-                    <CheckCircle size={12} className="ml-1" />
-                    متخصص تایید شده
-                  </>
-                ) : (
-                  <>
-                    <Clock size={12} className="ml-1" />
-                    در انتظار تایید مدارک
-                  </>
-                )}
+              <Badge variant={identityStateBadgeVariant(identityState)} size="sm">
+                {identityState === "approved"
+                  ? <CheckCircle size={12} className="ml-1" />
+                  : identityState === "pending" || identityState === "under_review"
+                    ? <Clock size={12} className="ml-1" />
+                    : <AlertTriangle size={12} className="ml-1" />}
+                {identityStateLabelFa(identityState)}
               </Badge>
               <Badge variant="info" size="sm">
                 <ShieldCheck size={12} className="ml-1" />

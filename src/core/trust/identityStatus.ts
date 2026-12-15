@@ -72,3 +72,24 @@ export function deriveIdentityState(status: string | null | undefined): Identity
 export function isIdentityApproved(status: string | null | undefined): boolean {
   return (IDENTITY_APPROVED_STATUSES as readonly string[]).includes(status ?? "");
 }
+
+/** Human-facing label and severity for the shared identity-state vocabulary. */
+export function identityStateLabelFa(state: IdentityState): string {
+  switch (state) {
+    case "approved": return "تأیید شده";
+    case "pending": return "در انتظار بررسی";
+    case "under_review": return "در حال بررسی";
+    case "rejected": return "رد شده";
+    case "suspended": return "تعلیق شده";
+    case "expired": return "منقضی شده";
+    case "not_started": return "شروع نشده";
+    default: return "نامشخص";
+  }
+}
+
+export function identityStateBadgeVariant(state: IdentityState): "success" | "warning" | "danger" | "default" {
+  if (state === "approved") return "success";
+  if (state === "pending" || state === "under_review") return "warning";
+  if (state === "rejected" || state === "suspended" || state === "expired") return "danger";
+  return "default";
+}

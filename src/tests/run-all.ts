@@ -105,7 +105,18 @@ for (const suite of suites) {
   const suiteEnv = ["src/tests/identity-assurance.test.ts", "src/tests/identity-pilot.test.ts"].includes(suite.file)
     ? { ...process.env, NODE_ENV: "test" as const }
     : process.env;
-  const result = spawnSync(process.execPath, ["--import", "tsx", suite.file], {
+  // The taxonomy suite imports a Next.js route in a plain Node process. Mark
+  // that process as a React server environment so the server-only marker uses
+  // its intentional no-op export rather than its client-import guard.
+  const isTaxonomySuite = suite.file === "src/tests/taxonomy-integrity.test.ts";
+  const suiteArgs = [
+    ...(isTaxonomySuite ? ["--conditions=react-server"] : []),
+    "--import",
+    "tsx",
+    ...(isTaxonomySuite ? ["--import", "scripts/tests/next-server-test-runtime.mjs"] : []),
+    suite.file,
+  ];
+  const result = spawnSync(process.execPath, suiteArgs, {
     stdio: "inherit",
     env: suiteEnv,
     timeout: 120_000,

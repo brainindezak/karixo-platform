@@ -4,11 +4,10 @@
 // row created by a verified second factor exists and has not expired.
 
 import { createHash, randomUUID } from "crypto";
-import { lt } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import type { PoolClient } from "pg";
 import type { ReviewAction } from "@/core/identity/review-intent";
-import { authStepUps } from "@/db/stepup-schema";
 
 export type StepUpMethod = "webauthn" | "totp";
 
@@ -21,8 +20,16 @@ export function stepUpWindowMs(): number {
 }
 
 export async function cleanupExpiredStepUps(): Promise<number> {
-  const result = await db.delete(authStepUps).where(lt(authStepUps.expiresAt, new Date())).catch(() => null);
-  return result?.rowCount ?? 0;
+  // auth_step_ups is RLS-protected (0102) and the runtime role keeps no
+  // DELETE on it: expired rows are pruned exclusively through the signed
+  // definer function, which deletes only rows past expires_at in a bounded
+  // SKIP LOCKED batch. Same swallow-and-report-zero posture as before.
+  try {
+    const result = await db.execute(sql`SELECT public.karixo_rls_prune_expired_step_ups(1000) AS deleted`);
+    return Number((result as unknown as { rows?: Array<{ deleted: number | string }> }).rows?.[0]?.deleted ?? 0);
+  } catch {
+    return 0;
+  }
 }
 
 const digest = (...values: (string|null)[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex");

@@ -34,7 +34,7 @@ import { SpecialtySelector } from "@/components/specialist/SpecialtySelector";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { showToast } from "@/components/ui/Toast";
 import { PROVINCE_BY_SLUG, CITY_BY_SLUG } from "@/db/geography";
-import { isIdentityApproved } from "@/core/trust/identityStatus";
+import { deriveIdentityState, identityStateBadgeVariant, identityStateLabelFa } from "@/core/trust/identityStatus";
 import { useCurrentUser, broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
@@ -420,7 +420,7 @@ export default function SpecialistProfilePage() {
     );
   }
 
-  const isVerified = isIdentityApproved(profile.verificationStatus);
+  const identityState = deriveIdentityState(profile.verificationStatus);
 
   return (
     <AppPage maxWidth="4xl">
@@ -476,12 +476,10 @@ export default function SpecialistProfilePage() {
                 <h2 className="text-xl font-bold text-white">
                   {profile.firstName} {profile.lastName}
                 </h2>
-                {isVerified && (
-                  <Badge variant="success" size="sm">
-                    <CheckCircle size={12} className="ml-1" />
-                    احراز هویت شده
-                  </Badge>
-                )}
+                <Badge variant={identityStateBadgeVariant(identityState)} size="sm">
+                  {identityState === "approved" ? <CheckCircle size={12} className="ml-1" /> : <Clock size={12} className="ml-1" />}
+                  {identityStateLabelFa(identityState)}
+                </Badge>
                 <Badge
                   variant={
                     profile.verificationLevel.level === "professional"

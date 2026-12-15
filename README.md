@@ -127,9 +127,11 @@ Copy `.env.example` to `.env` and configure:
 - Public accounts: phone + OTP. Organizational accounts: username + password
   (scrypt verifier + server-side pepper, per-account lockout + per-IP throttles,
   TOTP second factor, session regeneration on every login).
-- The first super admin is defined by the environment
-  (`SUPER_ADMIN_USERNAME` + `SUPER_ADMIN_PASSWORD_HASH`); every other staff
-  account is provisioned from the panel with role + username + password.
+- The environment bootstrap for the first super admin is create-only:
+  existing usernames or any existing `super_admin` identity cause a conflict
+  without changing that account. Super-admin login always requires an active
+  TOTP code; the initial account also requires password change. Other staff
+  accounts are provisioned from the panel with role + username + password.
 - Role-based access control (RBAC).
 - Contact information locked until payment confirmed.
 - CSRF-protected API routes.

@@ -31,7 +31,9 @@
 //              is still wrong after the write
 //
 // Authorization: like every other write path to a hosted database in this
-// repository, `--apply` requires `DATABASE_SSL=verify-full`.
+// repository, `--apply` requires `DATABASE_SSL=verify-full` (CA-verified TLS)
+// or an explicit `DATABASE_SSL=disable` for a private-network PostgreSQL
+// without server TLS; the URL must then agree (sslmode=disable or absent).
 
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -56,7 +58,8 @@ if (!databaseUrl) {
   process.exit(2);
 }
 
-if (apply && (process.env.DATABASE_SSL ?? "").trim().toLowerCase() !== "verify-full") {
+const databaseSsl = (process.env.DATABASE_SSL ?? "").trim().toLowerCase();
+if (apply && !["verify-full", "disable"].includes(databaseSsl)) {
   log("blocked", { reason: "database_tls_must_be_verify_full" });
   process.exit(2);
 }

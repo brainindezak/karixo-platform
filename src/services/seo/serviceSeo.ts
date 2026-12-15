@@ -10,7 +10,7 @@
 //   The DB catalog tree (categories/services, groups since migration 0099)
 //   is the ONLY source for which entities exist and what they are called.
 //   specialist_services (is_active)    → which specialists offer a service
-//   specialist_profiles + users        → PUBLIC gate (approved + available + active)
+//   specialist_profiles + listing view → PUBLIC gate (approved + available + active)
 //   specialist_profiles.province_id    → provable location supply (province level)
 //   provinces                          → geography.PROVINCES (31, clean slugs)
 //
@@ -34,7 +34,7 @@ import {
   services,
   specialistProfiles,
   specialistServices,
-  users,
+  marketplaceSpecialistAccounts,
   provinces as provincesTable,
 } from "@/db/schema";
 import {
@@ -179,7 +179,7 @@ async function fetchServiceLocationSupply(
     .from(specialistServices)
     .innerJoin(services, eq(services.id, specialistServices.serviceId))
     .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
-    .innerJoin(users, eq(users.id, specialistProfiles.userId))
+    .innerJoin(marketplaceSpecialistAccounts, eq(marketplaceSpecialistAccounts.userId, specialistProfiles.userId))
     .innerJoin(provincesTable, and(eq(provincesTable.id, specialistProfiles.provinceId), eq(provincesTable.isActive, true)))
     .where(
       and(
@@ -213,7 +213,7 @@ async function fetchServiceCitySupply(
     .from(specialistServices)
     .innerJoin(services, eq(services.id, specialistServices.serviceId))
     .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
-    .innerJoin(users, eq(users.id, specialistProfiles.userId))
+    .innerJoin(marketplaceSpecialistAccounts, eq(marketplaceSpecialistAccounts.userId, specialistProfiles.userId))
     .innerJoin(provincesTable, and(eq(provincesTable.id, specialistProfiles.provinceId), eq(provincesTable.isActive, true)))
     .where(and(...conds))
     .groupBy(specialistProfiles.cityId, provincesTable.slug);
@@ -260,7 +260,7 @@ async function fetchServiceSupplyCount(serviceId: string) {
     .from(specialistServices)
     .innerJoin(services, eq(services.id, specialistServices.serviceId))
     .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
-    .innerJoin(users, eq(users.id, specialistProfiles.userId))
+    .innerJoin(marketplaceSpecialistAccounts, eq(marketplaceSpecialistAccounts.userId, specialistProfiles.userId))
     .where(and(PUBLIC_AND, eq(specialistServices.serviceId, serviceId), ACTIVE_OFFER));
   return row?.count ?? 0;
 }
@@ -423,7 +423,7 @@ export async function getIndexableServiceMatrix(): Promise<SitemapServiceEntry[]
     .from(specialistServices)
     .innerJoin(services, eq(services.id, specialistServices.serviceId))
     .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistServices.specialistId))
-    .innerJoin(users, eq(users.id, specialistProfiles.userId))
+    .innerJoin(marketplaceSpecialistAccounts, eq(marketplaceSpecialistAccounts.userId, specialistProfiles.userId))
     .leftJoin(provincesTable, and(eq(provincesTable.id, specialistProfiles.provinceId), eq(provincesTable.isActive, true)))
     .where(
       and(

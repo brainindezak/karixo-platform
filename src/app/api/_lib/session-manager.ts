@@ -221,6 +221,19 @@ export async function revokeSession(token: string): Promise<void> {
 
 /** Revokes all sessions for a user (force logout everywhere). */
 export async function revokeAllUserSessions(userId: string): Promise<void> {
+  if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+    // sessions is RLS-protected since 0077 and runtime holds only a
+    // column-level UPDATE behind owner/admin policies: a direct UPDATE for a
+    // different user (or without an identity) would silently match zero rows.
+    // The signed, transaction-bound definer function (0104) makes the revoke
+    // explicit; route-level staff/self authorization is enforced by the
+    // caller before this point.
+    await signedAuthCall(
+      (xid, nonce) => `karixo.auth.session.revoke_all.v1|${xid}|${nonce}|${userId}`,
+      (xid, nonce, signature) => sql`SELECT public.karixo_auth_revoke_all_user_sessions(${userId},${xid}::bigint,${nonce}::uuid,${signature})`,
+    );
+    return;
+  }
   await db
     .update(sessions)
     .set({ revokedAt: new Date() })

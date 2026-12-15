@@ -73,8 +73,13 @@ const tests: TestCase[] = [
   {
     name: "Storage provider unavailable → normalized error result",
     test: async () => {
-      const result = await storageService.upload({ key: "t.txt", data: Buffer.from("x") });
-      return result.success === true && result.key === "t.txt";
+      const result = await storageService.upload({
+        key: "t.png",
+        bucket: "avatars",
+        contentType: "image/png",
+        data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
+      });
+      return result.success === true && result.key === "t.png";
     },
   },
   {

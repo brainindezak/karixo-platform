@@ -6,8 +6,16 @@ test("specialist search precedes indexable categories immediately before the foo
   await page.route("https://trustseal.enamad.ir/**", (route) => route.abort());
   for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
     await page.setViewportSize(viewport);
+    // Wait for the client island's first request before typing. WebKit may
+    // otherwise accept input in server-rendered markup just before hydration,
+    // then correctly reconcile it back to the controlled React state.
+    const initialSpecialists = page.waitForResponse((candidate) => {
+      try { return new URL(candidate.url()).pathname === "/api/specialists"; }
+      catch { return false; }
+    });
     const response = await page.goto("/specialists", { waitUntil: "domcontentloaded" });
     expect(response?.status()).toBe(200);
+    await initialSpecialists;
 
     const search = page.getByPlaceholder("جستجو: مثلا لوله‌کش در شیراز، برقکار تهران...");
     const categories = page.locator("#specialist-categories");

@@ -6,7 +6,6 @@ import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
 import {
   resolveServiceSlug, getServiceLocationSeoData,
-  getIndexableServiceMatrix,
 } from "@/services/seo/serviceSeo";
 import {
   serviceLocationTitle,
@@ -15,24 +14,8 @@ import {
 import { serviceLd } from "@/services/seo/jsonLd";
 import { ServiceLocationSeoPageBody } from "@/components/seo/ServiceSeoPage";
 
-export const revalidate = 3600;
-export const dynamicParams = true;
-
-// Only PRERENDER combos that genuinely have supply — never the blind matrix.
-export async function generateStaticParams() {
-  try {
-    const matrix = await getIndexableServiceMatrix();
-    const params: { slug: string; province: string }[] = [];
-    for (const entry of matrix) {
-      for (const province of entry.provinceSlugs) {
-        params.push({ slug: entry.slug, province });
-      }
-    }
-    return params.slice(0, 500);
-  } catch {
-    return [];
-  }
-}
+// SEO output uses request-nonce scripts; keep HTML per-request and avoid ISR.
+export const dynamic = "force-dynamic";
 
 type Params = { slug: string; province: string };
 type Props = { params: Promise<Params> };

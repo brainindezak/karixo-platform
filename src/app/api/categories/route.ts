@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/db";
-import { fetchCatalogTree } from "@/db/catalog";
+import { getPublicCatalogTree } from "@/services/catalog/publicCatalogCache";
 
 /**
  * Public catalog endpoint — the API face of the SELECTABLE catalog.
@@ -33,7 +32,7 @@ export async function GET(req: NextRequest) {
   const categorySlug = url.searchParams.get("category");
   const flat = url.searchParams.get("flat");
 
-  const tree = await fetchCatalogTree(db, { activeOnly: true });
+  const tree = await getPublicCatalogTree();
   const allSpecialties = tree.categories.flatMap((category) =>
     category.subcategories.flatMap((sub) =>
       sub.specialties.map((s) => ({

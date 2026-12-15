@@ -2,7 +2,6 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { motion, AnimatePresence } from "framer-motion";
 import {
   ShieldCheck,
   Lock,
@@ -127,15 +126,10 @@ export function EscrowInteractivePipeline() {
         </div>
 
         {/* Detailed Stage Exploration View */}
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={activeStage.id}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.25 }}
-            className="bg-zinc-950/90 border border-blue-500/25 rounded-2xl p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6"
-          >
+        <div
+          key={activeStage.id}
+          className="pipeline-detail-enter bg-zinc-950/90 border border-blue-500/25 rounded-2xl p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6"
+        >
             <div className="flex-1 space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-bold text-blue-400">
                 <activeStage.icon size={16} />
@@ -156,8 +150,7 @@ export function EscrowInteractivePipeline() {
                 </Button>
               </Link>
             </div>
-          </motion.div>
-        </AnimatePresence>
+        </div>
       </div>
     </section>
   );

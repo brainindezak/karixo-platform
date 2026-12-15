@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { runWithRlsUserIdentity } from "@/db/rls-identity";
+import { runWithRlsUserIdentity, withRlsUserTransaction } from "@/db/rls-identity";
 import {
   serviceBookingConfigs,
   specialistServices,
@@ -28,6 +28,7 @@ import {
   type ServiceBookingMode,
 } from "@/db/service-workflow";
 import { DEFAULT_DEPOSIT_PERCENTAGE } from "@/db/service-deposit";
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 
 function serializeConfig(
   row: typeof serviceBookingConfigs.$inferSelect,
@@ -77,7 +78,10 @@ async function requireSpecialist(req: NextRequest) {
       res: NextResponse.json({ error: "FORBIDDEN", message: "مخصوص متخصصین" }, { status: 403 }),
     };
   }
-  const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
+  const profile = await runWithRlsUserIdentity(
+    { kind: "user", subject: auth.callerUser.user.id },
+    () => getSpecialistProfileForUser(auth.callerUser.user.id),
+  );
   if (!profile) {
     return {
       ok: false as const,
@@ -207,10 +211,43 @@ export async function GET(req: NextRequest) {
   });
 }
 
+function safeDatabaseErrorFields(error: unknown): Record<string, string | string[]> {
+  const fields: Record<string, string | string[]> = {};
+  const chain: string[] = [];
+  let current = error;
+  for (let depth = 0; depth < 5 && typeof current === "object" && current !== null; depth++) {
+    const value = current as Record<string, unknown>;
+    const name = value.name ?? (value.constructor as { name?: unknown } | undefined)?.name;
+    if (typeof name === "string" && /^[A-Za-z0-9_.-]{1,80}$/.test(name)) chain.push(name);
+    const message = value.message;
+    if (typeof message === "string") {
+      const deniedTable = message.match(/^permission denied for table "?([A-Za-z0-9_]+)"?$/i);
+      const deniedColumn = message.match(/^permission denied for column "?([A-Za-z0-9_]+)"? of relation "?([A-Za-z0-9_]+)"?$/i);
+      const rlsTable = message.match(/^new row violates row-level security policy for table "?([A-Za-z0-9_]+)"?$/i);
+      if (deniedTable) chain.push(`PERMISSION_DENIED_TABLE_${deniedTable[1]}`);
+      else if (deniedColumn) chain.push(`PERMISSION_DENIED_COLUMN_${deniedColumn[1]}_ON_${deniedColumn[2]}`);
+      else if (rlsTable) chain.push(`RLS_POLICY_DENIED_${rlsTable[1]}`);
+      else if (/^[A-Z][A-Z0-9_]{0,80}$/.test(message)) chain.push(message);
+    }
+    for (const key of ["schema", "table", "column", "constraint", "routine"]) {
+      const field = value[key];
+      if (typeof field === "string" && /^[A-Za-z0-9_.-]{1,128}$/.test(field)) fields[key] ??= field;
+    }
+    current = value.cause;
+  }
+  if (chain.length) fields.errorChain = chain;
+  return fields;
+}
+
 export async function POST(req: NextRequest) {
-  const staff = await requireSpecialist(req);
-  if (!staff.ok) return staff.res;
-  return runWithRlsUserIdentity({ kind: "user", subject: staff.userId }, async () => {
+  let operation = "session.resolve";
+  let table = "sessions/users/specialist_profiles";
+  try {
+    const staff = await requireSpecialist(req);
+    if (!staff.ok) return staff.res;
+    operation = "capability.resolve";
+    table = "capability_context";
+    return await runWithRlsUserIdentity({ kind: "user", subject: staff.userId }, async () => {
 
   // Capability gate (§I.3.1 / §I.3.4). `services` is a BASELINE capability —
   // enabled at registration, because claiming a service is the first rung of the
@@ -238,6 +275,8 @@ export async function POST(req: NextRequest) {
   if (!requestedServiceId) {
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "شناسه خدمت الزامی است" }, { status: 400 });
   }
+  operation = "catalog.resolve_service_and_risk";
+  table = "services/categories/service_risk_overrides";
   const resolvedService = await resolveServiceBookingProfile(db, requestedServiceId);
   if (!resolvedService || !resolvedService.selectable) {
     return NextResponse.json({ error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" }, { status: 404 });
@@ -319,57 +358,85 @@ export async function POST(req: NextRequest) {
     updatedAt: new Date(),
   };
 
-  await db
-    .insert(specialistServices)
-    .values({
-      specialistId: staff.profile.id,
-      serviceId,
-      isActive: parsed.isActive,
-    })
-    .onConflictDoNothing();
+  const persisted = await withRlsUserTransaction(
+    db,
+    { kind: "user", subject: staff.userId },
+    async (tx) => {
+      // Claim, deterministic qualification, and delivery config are committed
+      // together. Explicit column lists preserve the least-privilege grants in
+      // migration 0089; Drizzle INSERT would request DEFAULT columns too.
+      operation = "claim.upsert";
+      table = "specialist_services";
+      await tx.execute(sql`INSERT INTO public.specialist_services
+        (specialist_id,service_id,is_active)
+        VALUES (${staff.profile.id},${serviceId},${parsed.isActive})
+        ON CONFLICT (specialist_id,service_id)
+        DO UPDATE SET is_active=EXCLUDED.is_active`);
 
-  // Every claimed service gets a deterministic qualification row via the
-  // shared engine — never a client-supplied status.
-  await ensureQualificationRows(db, {
-    specialistId: staff.profile.id,
-    identityApproved: isIdentityApproved(staff.profile.verificationStatus),
-    serviceIds: [serviceId],
-  });
-
-  const [existing] = await db
-    .select()
-    .from(serviceBookingConfigs)
-    .where(
-      and(eq(serviceBookingConfigs.specialistId, staff.profile.id), eq(serviceBookingConfigs.serviceId, serviceId))
-    )
-    .limit(1);
-
-  let saved: typeof serviceBookingConfigs.$inferSelect;
-  if (existing) {
-    const [updated] = await db
-      .update(serviceBookingConfigs)
-      .set(values)
-      .where(eq(serviceBookingConfigs.id, existing.id))
-      .returning();
-    saved = updated;
-  } else {
-    const [inserted] = await db
-      .insert(serviceBookingConfigs)
-      .values({
+      operation = "qualification.ensure";
+      table = "services/service_risk_overrides/specialist_service_qualifications";
+      await ensureQualificationRows(tx, {
         specialistId: staff.profile.id,
-        serviceId,
-        ...values,
-        // Deposit defaults derived from the taxonomy policy on first write only;
-        // an existing specialist-chosen deposit is never overwritten below.
-        isDepositRequired: workflow.supportsDeposit,
-        depositPercentage: workflow.supportsDeposit ? DEFAULT_DEPOSIT_PERCENTAGE : 0,
-      })
-      .returning();
-    saved = inserted;
-  }
+        identityApproved: isIdentityApproved(staff.profile.verificationStatus),
+        serviceIds: [serviceId],
+      });
 
-  const [category] = await db.select({ name: categories.name }).from(categories).where(eq(categories.id, resolvedService.categoryId)).limit(1);
+      operation = "configuration.upsert";
+      table = "service_booking_configs";
+      await tx.execute(sql`INSERT INTO public.service_booking_configs
+        (specialist_id,service_id,booking_type,service_category,booking_mode,is_deposit_required,deposit_percentage,
+         duration_minutes,price_override,is_active,delivery_modes,requires_visit,requires_scheduling,accepts_urgent,
+         service_area_city_ids,service_radius_km,allows_outside_area,customer_prerequisites,accepts_milestone_work,updated_at)
+        VALUES (${staff.profile.id},${serviceId},${values.bookingType},${values.serviceCategory},${values.bookingMode},
+         ${workflow.supportsDeposit},${workflow.supportsDeposit ? DEFAULT_DEPOSIT_PERCENTAGE : 0},${values.durationMinutes},
+         ${values.priceOverride},${values.isActive},${JSON.stringify(values.deliveryModes)}::jsonb,${values.requiresVisit},
+         ${values.requiresScheduling},${values.acceptsUrgent},${JSON.stringify(values.serviceAreaCityIds)}::jsonb,
+         ${values.serviceRadiusKm},${values.allowsOutsideArea},${values.customerPrerequisites},
+         ${values.acceptsMilestoneWork},${values.updatedAt})
+        ON CONFLICT (specialist_id,service_id) DO UPDATE SET
+          booking_type=EXCLUDED.booking_type,
+          service_category=EXCLUDED.service_category,
+          booking_mode=EXCLUDED.booking_mode,
+          duration_minutes=EXCLUDED.duration_minutes,
+          price_override=EXCLUDED.price_override,
+          is_active=EXCLUDED.is_active,
+          delivery_modes=EXCLUDED.delivery_modes,
+          requires_visit=EXCLUDED.requires_visit,
+          requires_scheduling=EXCLUDED.requires_scheduling,
+          accepts_urgent=EXCLUDED.accepts_urgent,
+          service_area_city_ids=EXCLUDED.service_area_city_ids,
+          service_radius_km=EXCLUDED.service_radius_km,
+          allows_outside_area=EXCLUDED.allows_outside_area,
+          customer_prerequisites=EXCLUDED.customer_prerequisites,
+          accepts_milestone_work=EXCLUDED.accepts_milestone_work,
+          updated_at=EXCLUDED.updated_at`);
 
+      // Read the persisted row inside the same transaction so the returned id
+      // and view always describe the committed owner-bound configuration.
+      const [saved] = await tx
+        .select()
+        .from(serviceBookingConfigs)
+        .where(and(
+          eq(serviceBookingConfigs.specialistId, staff.profile.id),
+          eq(serviceBookingConfigs.serviceId, serviceId),
+        ))
+        .limit(1);
+      if (!saved) throw new Error("Service configuration upsert returned no row");
+
+      operation = "configuration.response_category_lookup";
+      table = "categories";
+      const [category] = await tx
+        .select({ name: categories.name })
+        .from(categories)
+        .where(eq(categories.id, resolvedService.categoryId))
+        .limit(1);
+      return { saved, categoryName: category?.name ?? null };
+    },
+  );
+  const { saved, categoryName } = persisted;
+
+  operation = "activity.append";
+  table = "user_activity_logs";
   await logActivity({
     userId: staff.userId,
     action: "service_capability_saved",
@@ -398,10 +465,22 @@ export async function POST(req: NextRequest) {
       name: resolvedService.name,
       slug: resolvedService.slug,
       categoryId: resolvedService.categoryId,
-      categoryName: category?.name ?? null,
+      categoryName,
     }),
   });
-  });
+    });
+  } catch (error) {
+    console.error("[service-config] save failed", {
+      operation,
+      table,
+      sqlstate: safeServiceErrorCode(error),
+      ...safeDatabaseErrorFields(error),
+    });
+    return NextResponse.json(
+      { error: "SERVICE_CONFIG_SAVE_FAILED", message: "ذخیره تنظیم خدمت انجام نشد؛ خطای امن سرور ثبت شد" },
+      { status: 500 }
+    );
+  }
 }
 
 export async function PUT(req: NextRequest) {

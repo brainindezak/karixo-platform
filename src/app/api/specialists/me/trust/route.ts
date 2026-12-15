@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { specialistPrivateProfiles, specialistBookingStats, verificationEvents, reputationEvents, specialistTrustBadges } from "@/db/schema";
+import { specialistPrivateProfiles, specialistBookingStats, verificationEvents, reputationEvents, specialistTrustBadges, verificationDocuments } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
 import { calculateTrustScore } from "@/core/trust/trustEngine";
 import { generateTrustBadges } from "@/core/booking/trustBadge";
 import { resolveProfileCompletion } from "@/core/specialist/profileCompletion-db";
+import { deriveIdentityState } from "@/core/trust/identityStatus";
+import { latestEffectiveByType } from "@/core/trust/documentValidity";
+import { computeVerificationLevel } from "../../../_lib/specialist";
 
 // ─── SPECIALIST TRUST CENTER — SERVER-SIDE TRUST ──────────────────────────
 // All calculations server-side, no client-controlled score.
@@ -20,11 +23,34 @@ export async function GET(req: NextRequest) {
   const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
   if (!profile) return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل یافت نشد" }, { status: 404 });
 
-  const [[bookingStats], [privateState]] = await Promise.all([
+  const [[bookingStats], [privateState], documentRows] = await Promise.all([
     db.select().from(specialistBookingStats).where(eq(specialistBookingStats.specialistId, profile.id)).limit(1),
     db.select({ lastVerificationAt: specialistPrivateProfiles.lastVerificationAt }).from(specialistPrivateProfiles)
       .where(eq(specialistPrivateProfiles.specialistId, profile.id)).limit(1),
+    db.select({
+      documentType: verificationDocuments.documentType,
+      status: verificationDocuments.status,
+      submittedAt: verificationDocuments.submittedAt,
+      createdAt: verificationDocuments.createdAt,
+      expiresAt: verificationDocuments.expiresAt,
+    }).from(verificationDocuments)
+      .where(eq(verificationDocuments.specialistId, profile.id))
+      .orderBy(desc(verificationDocuments.submittedAt), desc(verificationDocuments.createdAt)),
   ]);
+
+  // Match /me/qualifications and capability gates: newest effective evidence
+  // is authoritative, and an expired approval is not presented as current.
+  const effectiveDocuments = latestEffectiveByType(documentRows);
+  const verificationLevel = computeVerificationLevel({
+    verificationStatus: profile.verificationStatus,
+    nationalCardApproved: effectiveDocuments.national_card === "approved",
+    selfieApproved: effectiveDocuments.selfie === "approved",
+    licenseOrCertificateApproved:
+      effectiveDocuments.license === "approved" || effectiveDocuments.certificate === "approved",
+  });
+  const trustVerificationLevel = verificationLevel.level === "professional"
+    ? "PROFESSIONALLY_VERIFIED"
+    : verificationLevel.level.toUpperCase() as "BASIC" | "VERIFIED";
 
   // Profile completion — the SAME 8-item score the profile endpoint returns and
   // the booking ladder gates on. This used to be a separate 5-factor formula
@@ -41,7 +67,7 @@ export async function GET(req: NextRequest) {
   const cancellationRate = totalJobs > 0 ? Math.round(((profile.cancelledJobs || 0) / totalJobs) * 100) : 0;
 
   const trustCalc = calculateTrustScore({
-    verificationLevel: profile.verificationLevel || "BASIC",
+    verificationLevel: trustVerificationLevel,
     verificationStatus: profile.verificationStatus,
     profileCompletionScore,
     accountAgeDays,
@@ -96,7 +122,17 @@ export async function GET(req: NextRequest) {
       trustLevel: trustCalc.level,
       trustLabelFa: trustCalc.labelFa,
       verificationStatus: profile.verificationStatus,
-      verificationLevel: profile.verificationLevel || "BASIC",
+      identityState: deriveIdentityState(profile.verificationStatus),
+      identityDocuments: {
+        nationalCard: effectiveDocuments.national_card ?? "not_submitted",
+        selfie: effectiveDocuments.selfie ?? "not_submitted",
+        license: effectiveDocuments.license ?? "not_submitted",
+        certificate: effectiveDocuments.certificate ?? "not_submitted",
+      },
+      verificationLevel: trustVerificationLevel,
+      verificationLevelLabel: verificationLevel.label,
+      verificationLevelProgress: verificationLevel.progress,
+      verificationRequirements: verificationLevel.requirements,
       profileCompletionScore,
       accountAgeDays,
       lastVerificationAt: privateState?.lastVerificationAt ?? null,

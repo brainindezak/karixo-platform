@@ -47,6 +47,24 @@ check("shared public specialist predicate has demo exclusions", /DEVELOPMENT_ONL
 check("explore specialist API uses shared active/verified/demo predicate", /PUBLIC_SPECIALIST_CONDITIONS/.test(exploreSpecialists));
 check("general specialist API excludes demo IDs", /DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS/.test(specialists));
 check("public profile fetcher gates on active/verified/available and demo IDs", /PUBLIC_SPECIALIST_CONDITIONS/.test(publicProfile) && /\.where\(and\(eq\(specialistProfiles.id, id\), \.\.\.PUBLIC_SPECIALIST_CONDITIONS/.test(publicProfile));
+// 0107 hardcodes the reserved demo-profile exclusions inside the listing view,
+// because an unauthenticated connection reaches a specialist's name only
+// through that view. The SQL list must stay in lockstep with the TypeScript
+// constant: a newly reserved demo ID missing from the view would become
+// publicly readable, and a stale extra would silently hide a real specialist.
+// The `*_dev` suffix rule is asserted separately so future test-account
+// profiles are covered before they are ever enumerated.
+const listingView = source("drizzle/0107_users_public_listing_visibility.sql");
+const viewDemoExclusions = [...listingView.matchAll(/'(spc_[a-z0-9_]+)'/g)].map((m) => m[1]);
+check("listing view excludes exactly the reserved demo specialist IDs",
+  viewDemoExclusions.length === DEVELOPMENT_ONLY_SPECIALIST_PROFILE_IDS.length &&
+  DEVELOPMENT_ONLY_SPECIALIST_PROFILE_IDS.every((id) => viewDemoExclusions.includes(id)));
+check("listing view blocks future *_dev specialist IDs by pattern",
+  /sp\.id !~ '\^spc_\.\*_dev\$'/.test(listingView));
+check("listing view exposes only the five public account columns",
+  /SELECT u\.id AS user_id, u\.first_name, u\.last_name, u\.avatar_url, u\.is_active/.test(listingView) &&
+  !/\b(u\.phone|u\.email|u\.last_login_at)\b/.test(listingView));
+
 const requestRls = source("drizzle/0088_request_booking_support_runtime_rls.sql");
 check("public request list uses the safe marketplace projection and excludes demo IDs", /\.from\(marketplaceRequests\)/.test(requestList) && /DEVELOPMENT_ONLY_REQUEST_IDS/.test(requestList) && /r\.id <> 'req_001'/.test(requestRls) && /'usr_customer_dev'/.test(requestRls));
 check("public request detail uses the safe marketplace projection and excludes demo IDs", /\.from\(marketplaceRequests\)/.test(requestDetail) && /DEVELOPMENT_ONLY_REQUEST_IDS/.test(requestDetail) && /r\.id <> 'req_001'/.test(requestRls) && /'usr_customer_dev'/.test(requestRls));

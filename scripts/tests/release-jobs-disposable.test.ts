@@ -58,9 +58,9 @@ test('Managed maintenance uses least-privilege role and commits the real jobs wi
   try {
     const {rows:[bound]}=await admin.query("SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses')='' isolated");
     assert.equal(bound.isolated,true);
-    await admin.query(`CREATE ROLE karixo_worker NOLOGIN; CREATE ROLE worker_fixture LOGIN IN ROLE karixo_worker;
-      CREATE SCHEMA karixo_ops; CREATE TABLE karixo_ops.managed_target(singleton bool, target_id uuid, database_oid oid)`);
-    await admin.query(`INSERT INTO karixo_ops.managed_target SELECT true,$1,oid FROM pg_database WHERE datname=current_database()`,[target]);
+    await admin.query(`CREATE ROLE karixo_worker NOLOGIN; CREATE ROLE worker_fixture LOGIN IN ROLE karixo_worker`);
+    await admin.query(`INSERT INTO karixo_ops.managed_target(target_id,database_oid)
+      SELECT $1,oid FROM pg_database WHERE datname=current_database()`,[target]);
     for (const statement of readFileSync('drizzle/pending/0043_platform_schema_health.sql','utf8').split('--> statement-breakpoint')) { if (statement.trim()) await admin.query(statement); }
     await admin.query(readFileSync('deploy/runflare/worker-grants.sql','utf8'));
     const proof=managedTargetQuery(target,config.database,'worker_fixture');

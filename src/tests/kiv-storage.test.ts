@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MAX_UPLOAD_BYTES } from "@/services/storage/file-limits";
 import {
   KivStorageError,
   deleteEncryptedKivArtifact,
@@ -44,6 +45,13 @@ async function main() {
   try {
     const key = randomBytes(32);
     const keyring = parseKivKeyring(JSON.stringify({ k1: key.toString("base64") }), "k1");
+    check("low-level KIV writer rejects artifacts above the shared 5 MiB ceiling", await expectCode(writeEncryptedKivArtifact({
+      root,
+      keyring,
+      caseId: "123e4567-e89b-42d3-a456-426614174000",
+      artifactKind: "selfie",
+      plaintext: Buffer.alloc(MAX_UPLOAD_BYTES + 1),
+    }), "KIV_ARTIFACT_SIZE_INVALID"));
     const plaintext = Buffer.from("private KIV test artifact — نباید روی دیسک plaintext بماند");
     const stored = await writeEncryptedKivArtifact({
       root,

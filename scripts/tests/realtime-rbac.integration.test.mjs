@@ -148,10 +148,19 @@ test("PostgreSQL authenticated RLS and karixo_runtime least privilege", { skip: 
 
     await runtimeClient.connect();
     assert.equal((await runtimeClient.query("SELECT current_user")).rows[0].current_user, "karixo_runtime");
-    assert.equal((await runtimeClient.query("SELECT id FROM public.users WHERE id = $1", [customer])).rowCount, 1,
-      "runtime read should cover the explicit application allowlist");
-    assert.equal((await runtimeClient.query("UPDATE public.users SET first_name = 'runtime-probe' WHERE id = $1", [customer])).rowCount, 1,
-      "runtime should retain application row-update functionality");
+    // 0102 bound every users read/write to a verified transaction identity.
+    // This connection has none, so the account table is invisible: the
+    // enumeration read and the silent no-op update the audit reported are
+    // both closed. The positive (identity-bound) path is asserted in
+    // rls-identity-disposable.test.mjs, which holds the signing secret.
+    assert.equal((await runtimeClient.query("SELECT id FROM public.users WHERE id = $1", [customer])).rowCount, 0,
+      "unscoped runtime cannot read an account row (0102 identity-bound users policy)");
+    assert.equal((await runtimeClient.query("SELECT count(*)::int AS n FROM public.users")).rows[0].n, 0,
+      "unscoped runtime cannot enumerate the account table");
+    assert.equal((await runtimeClient.query("UPDATE public.users SET first_name = 'runtime-probe' WHERE id = $1", [customer])).rowCount, 0,
+      "unscoped runtime update matches no row instead of silently succeeding");
+    assert.equal((await runtimeClient.query("SELECT has_table_privilege(current_user,'public.users','SELECT') AS can_select, has_table_privilege(current_user,'public.users','DELETE') AS can_delete")).rows[0].can_delete, false,
+      "table-level hard-delete stays revoked; SELECT remains for bound identities");
     assert.equal((await runtimeClient.query("SELECT has_table_privilege(current_user,'public.notifications','INSERT') AS can_insert")).rows[0].can_insert, false,
       "runtime cannot insert notification rows directly");
     assert.equal((await runtimeClient.query("SELECT has_table_privilege(current_user,'public.notifications','DELETE') AS can_delete")).rows[0].can_delete, false,

@@ -1,103 +1,155 @@
 import { NextRequest, NextResponse } from "next/server";
+import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { verificationDocuments } from "@/db/schema";
-import { requireCallerUser } from "../../../_lib/slice";
+import { withCallerUser } from "../../../_lib/slice";
 import { requireCapability } from "../../../_lib/capability";
 import { logActivity } from "../../../_lib/activity";
-import { resolveOwnedPrivateDocumentUrl } from "../../../_lib/files";
+import { resolveOwnedPrivateDocumentUrlIn } from "../../../_lib/files";
+import { withRlsUserTransaction } from "@/db/rls-identity";
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { ALLOWED_DOCUMENT_TYPES } from "@/db/service-requirements";
 
 // ─── SPECIALIST VERIFICATION DOCUMENTS ─────────────────────────────────────
 // POST /api/specialists/me/documents
 //   { documentType, fileUrl }  → adds a document pending staff review.
 // Files themselves go through the global upload endpoint (/api/files/upload).
+//
+// `stored_files` and `verification_documents` are both RLS-protected. The
+// upload must be resolved and the document inserted inside the same
+// transaction that carries the caller's verified identity; a global `db`
+// lookup sees no row and turns every valid upload into a 400.
 
 // One definition, shared with the verification form the specialist fills in and
 // with the `document_type` CHECK constraint added in migration 0032 — the
 // accepted types, their labels and their descriptions can no longer diverge.
 const ALLOWED_TYPES: readonly string[] = ALLOWED_DOCUMENT_TYPES;
 
+function validationError(message: string) {
+  return NextResponse.json(
+    { error: "VALIDATION_ERROR", message },
+    { status: 400 }
+  );
+}
+
 export async function POST(req: NextRequest) {
-  const auth = await requireCallerUser(req);
-  if (!auth.ok) return auth.res;
+  return withCallerUser(req, async ({ callerUser }) => {
+    // ── Central capability gate (F-2 remediation) ────────────────────────
+    // The gate is the OUTER authorization check and runs BEFORE the request
+    // body is parsed (defense in depth: an unauthorized caller cannot
+    // consume server resources to parse a malicious body). The gate reads
+    // only the SESSION and the database, so it does not need the body.
+    //
+    // The `documents` capability is baseline (enabled at registration), so
+    // the gate is functionally a no-op for legitimate specialists in the
+    // middle of verification. Its job is to refuse `ACCOUNT_BLOCKED`
+    // explicitly: a suspended account that still has a live session
+    // cookie cannot upload documents while suspended. The session cookie
+    // is independent of `users.suspendedAt`; `requireCallerUser` already
+    // re-checks suspension (returning 401), but the central gate is the
+    // single source of truth and is defense-in-depth on top.
+    const capGate = await requireCapability(callerUser, "documents");
+    if (!capGate.ok) return capGate.res;
+    const profileId = capGate.specialistId;
 
-  // ── Central capability gate (F-2 remediation) ────────────────────────
-  // The gate is the OUTER authorization check and runs BEFORE the request
-  // body is parsed (defense in depth: an unauthorized caller cannot
-  // consume server resources to parse a malicious body). The gate reads
-  // only the SESSION and the database, so it does not need the body.
-  //
-  // The `documents` capability is baseline (enabled at registration), so
-  // the gate is functionally a no-op for legitimate specialists in the
-  // middle of verification. Its job is to refuse `ACCOUNT_BLOCKED`
-  // explicitly: a suspended account that still has a live session
-  // cookie cannot upload documents while suspended. The session cookie
-  // is independent of `users.suspendedAt`; `requireCallerUser` already
-  // re-checks suspension (returning 401), but the central gate is the
-  // single source of truth and is defense-in-depth on top.
-  const capGate = await requireCapability(auth.callerUser, "documents");
-  if (!capGate.ok) return capGate.res;
-  const profileId = capGate.specialistId;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return validationError("بدنه درخواست معتبر نیست");
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return validationError("بدنه درخواست معتبر نیست");
+    }
 
-  try {
-    const body = await req.json();
-    const documentType = String(body.documentType ?? "");
-    const fileUrl = String(body.fileUrl ?? "").trim();
+    const input = body as Record<string, unknown>;
+    const documentType = String(input.documentType ?? "");
+    const fileUrl = String(input.fileUrl ?? "").trim();
 
     if (!ALLOWED_TYPES.includes(documentType)) {
-      return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "نوع مدرک معتبر نیست" },
-        { status: 400 }
-      );
+      return validationError("نوع مدرک معتبر نیست");
     }
     if (!fileUrl || fileUrl.length > 500) {
-      return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "فایل مدرک معتبر نیست" },
-        { status: 400 }
-      );
+      return validationError("فایل مدرک معتبر نیست");
     }
 
-    const privateUrl = await resolveOwnedPrivateDocumentUrl(fileUrl, auth.callerUser.user.id);
-    if (!privateUrl) {
+    try {
+      const result = await withRlsUserTransaction(
+        db,
+        { kind: "user", subject: callerUser.user.id },
+        async (tx) => {
+          const privateUrl = await resolveOwnedPrivateDocumentUrlIn(
+            tx,
+            fileUrl,
+            callerUser.user.id
+          );
+          if (!privateUrl) return { kind: "invalid-file" as const };
+
+          // Drizzle 0.45 writes every column on INSERT (omitted ones become
+          // `default`). verification_documents deliberately grants the runtime
+          // role only the four caller-owned columns, so the generated statement
+          // is rejected with 42501. Keep the column-level boundary and write
+          // exactly the columns the route is allowed to set.
+          const insertResult = await tx.execute(sql`
+            insert into verification_documents (specialist_id, document_type, file_url, status)
+            values (${profileId}, ${documentType}, ${privateUrl}, 'pending')
+            returning id, document_type as "documentType", file_url as "fileUrl",
+              status, created_at as "createdAt"
+          `);
+          const [inserted] = (insertResult as unknown as {
+            rows: Array<{
+              id: string;
+              documentType: string;
+              fileUrl: string;
+              status: string;
+              // Raw Drizzle executes keep timestamptz values as strings (the
+              // driver's raw query config disables date parsing).
+              createdAt: string | Date;
+            }>;
+          }).rows;
+          if (!inserted) throw new Error("Verification document insert returned no row");
+          return { kind: "ok" as const, inserted };
+        }
+      );
+
+      if (result.kind === "invalid-file") {
+        return validationError(
+          "مدرک باید از مسیر بارگذاری خصوصی کاریکسو باشد"
+        );
+      }
+
+      const { inserted } = result;
+      await logActivity({
+        userId: callerUser.user.id,
+        action: "verification_document_uploaded",
+        entityType: "verification_document",
+        entityId: inserted.id,
+        metadata: { documentType },
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: "مدرک بارگذاری شد و در انتظار بررسی است",
+        data: {
+          id: inserted.id,
+          documentType: inserted.documentType,
+          fileUrl: inserted.fileUrl,
+          status: inserted.status,
+          createdAt: new Date(inserted.createdAt).toISOString(),
+        },
+      });
+    } catch (error) {
+      // Never expose driver messages or bound SQL values. A DB/internal
+      // failure is a server error, not a validation failure.
+      console.error("Verification document submission failed", {
+        code: safeServiceErrorCode(error),
+      });
       return NextResponse.json(
-        { error: "VALIDATION_ERROR", message: "مدرک باید از مسیر بارگذاری خصوصی کاریکسو باشد" },
-        { status: 400 }
+        {
+          error: "INTERNAL_ERROR",
+          message: "ثبت مدرک با خطا مواجه شد؛ دوباره تلاش کنید",
+        },
+        { status: 500 }
       );
     }
-
-    const [inserted] = await db
-      .insert(verificationDocuments)
-      .values({
-        specialistId: profileId,
-        documentType,
-        fileUrl: privateUrl,
-        status: "pending",
-      })
-      .returning();
-
-    await logActivity({
-      userId: auth.callerUser.user.id,
-      action: "verification_document_uploaded",
-      entityType: "verification_document",
-      entityId: inserted.id,
-      metadata: { documentType },
-    });
-
-    return NextResponse.json({
-      success: true,
-      message: "مدرک بارگذاری شد و در انتظار بررسی است",
-      data: {
-        id: inserted.id,
-        documentType: inserted.documentType,
-        fileUrl: inserted.fileUrl,
-        status: inserted.status,
-        createdAt: inserted.createdAt.toISOString(),
-      },
-    });
-  } catch {
-    return NextResponse.json(
-      { error: "VALIDATION_ERROR", message: "اطلاعات مدرک معتبر نیست" },
-      { status: 400 }
-    );
-  }
+  });
 }

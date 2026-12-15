@@ -25,10 +25,24 @@ async function main() {
   pool.on("error",()=>console.error("[identity-worker] connection lost"));
   try {
     const proof=await pool.query(managedTargetQuery(target,config.database,config.user));
-    const privilege=await pool.query("SELECT rolsuper FROM pg_roles WHERE rolname=current_user");
-    if(proof.rows[0]?.matched!==true || privilege.rows[0]?.rolsuper!==false) throw Error("IDENTITY_WORKER_TARGET_REFUSED");
+    const privilege=await pool.query(`SELECT current_user AS name,
+      NOT (r.rolsuper OR r.rolbypassrls OR r.rolreplication OR r.rolcreaterole OR r.rolcreatedb)
+      AND d.datdba<>r.oid
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','karixo_ops') AND n.nspowner=r.oid)
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname IN ('public','karixo_ops') AND c.relowner=r.oid)
+      AND NOT has_database_privilege(current_user,current_database(),'CREATE')
+      AND NOT has_schema_privilege(current_user,'public','CREATE')
+      AND CASE WHEN to_regnamespace('karixo_ops') IS NULL THEN true
+        ELSE NOT has_schema_privilege(current_user,'karixo_ops','CREATE') END
+      AS non_owner FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_database d ON d.datname=current_database()
+      WHERE r.rolname=current_user`);
+    if(proof.rows[0]?.matched!==true || privilege.rows[0]?.non_owner!==true) throw Error("IDENTITY_WORKER_TARGET_REFUSED");
     if(paid && !(await pool.query(`SELECT CASE WHEN to_regrole('karixo_identity_job') IS NOT NULL THEN
-      pg_has_role(current_user,'karixo_identity_job','MEMBER') AND (SELECT NOT (rolbypassrls OR rolsuper OR rolcreaterole OR rolcreatedb) FROM pg_roles WHERE rolname=current_user)
+      pg_has_role(current_user,'karixo_identity_job','USAGE')
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=current_user)
+        AND m.roleid<>to_regrole('karixo_identity_job'))
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=to_regrole('karixo_identity_job'))
       ELSE false END AS allowed`)).rows[0]?.allowed) throw Error("IDENTITY_BILLING_ROLE_REQUIRED");
     const attest=()=>identityTargetAttested(process.env,(query)=>pool.query(query.text,query.values));
     if(paid){
