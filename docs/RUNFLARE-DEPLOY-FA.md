@@ -142,14 +142,15 @@ node scripts/release-runflare.mjs --check
 
 ### مدیر ارشد
 
-مدیر ارشد **در دیتابیس ساخته نمی‌شود**؛ با متغیرهای محیطی تعریف و در اولین ورود به‌صورت idempotent ساخته می‌شود (`ensureSuperAdminFromEnv`). هش را از قبل بسازید:
+Bootstrap مدیر ارشد اکنون فقط Create-only است: اگر username یا هر حساب
+`super_admin` از قبل وجود داشته باشد، با Conflict متوقف می‌شود و هیچ حساب،
+verifier، وضعیت یا profile را تغییر نمی‌دهد. Adopt و چرخش رمز از env پشتیبانی
+نمی‌شود. ورود `super_admin` همیشه به TOTP فعال و کد معتبر نیاز دارد؛ اولین
+راه‌اندازی TOTP فقط برای حساب تازه و با تغییر رمز اجباری انجام می‌شود و قبل از
+تأیید عامل دوم session صادر نمی‌کند.
 
-```bash
-AUTH_PASSWORD_PEPPER='<همان pepper سرویس>' node scripts/hash-password.mjs '<رمز قوی>'
-# خروجی: verifier کامل → در SUPER_ADMIN_PASSWORD_HASH قرار دهید
-```
-
-ورود: `/super-admin/login` با `SUPER_ADMIN_USERNAME` + رمز.
+این راهنمای Runflare عمداً دستور ساخت حساب یا تغییر env ارائه نمی‌کند. پیش از
+استفاده، سازگاری target و فرایند عملیاتی باید جداگانه بازبینی شود.
 
 ---
 

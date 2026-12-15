@@ -139,7 +139,11 @@ async function main() {
 
     // ── 7. STAFF_TOTP_REQUIRED blocks un-enrolled staff (flag test) ───────
     const unEnrolledStaff = `usr_p10_totp_unenrolled_${stamp}`;
-    await db.insert(users).values({ id: unEnrolledStaff, phone: phoneFromId(unEnrolledStaff), role: "support_agent", isActive: true, isVerified: true }).onConflictDoNothing();
+    const unEnrolledSuperAdmin = `usr_p10_totp_sa_${stamp}`;
+    await db.insert(users).values([
+      { id: unEnrolledStaff, phone: phoneFromId(unEnrolledStaff), role: "support_agent", isActive: true, isVerified: true },
+      { id: unEnrolledSuperAdmin, phone: phoneFromId(unEnrolledSuperAdmin), role: "super_admin", isActive: true, isVerified: true },
+    ]).onConflictDoNothing();
 
     const prev = process.env.STAFF_TOTP_REQUIRED;
     process.env.STAFF_TOTP_REQUIRED = "true";
@@ -155,7 +159,9 @@ async function main() {
       else process.env.STAFF_TOTP_REQUIRED = prev;
     }
     const gateFlagOff = await requireStaffTotp({ id: unEnrolledStaff, role: "support_agent" });
-    check("STAFF_TOTP_REQUIRED=false (default) allows un-enrolled staff", gateFlagOff.allowed === true, gateFlagOff);
+    check("STAFF_TOTP_REQUIRED=false (default) allows un-enrolled non-super-admin staff", gateFlagOff.allowed === true, gateFlagOff);
+    const superAdminGateFlagOff = await requireStaffTotp({ id: unEnrolledSuperAdmin, role: "super_admin" });
+    check("un-enrolled super_admin is denied even when STAFF_TOTP_REQUIRED=false", superAdminGateFlagOff.allowed === false && superAdminGateFlagOff.reason === "totp_enrollment_required", superAdminGateFlagOff);
     check("isStaffTotpRequired() reflects the env", isStaffTotpRequired() === false);
 
     console.log(`\nTOTP suite: ${passed} passed, ${failed} failed`);
@@ -169,6 +175,7 @@ async function main() {
     await db.delete(users).where(eq(users.id, clientId)).catch(() => {});
     await db.delete(users).where(eq(users.id, `usr_p10_totp_c2_${stamp}`)).catch(() => {});
     await db.delete(users).where(eq(users.id, `usr_p10_totp_unenrolled_${stamp}`)).catch(() => {});
+    await db.delete(users).where(eq(users.id, `usr_p10_totp_sa_${stamp}`)).catch(() => {});
     console.log(`\nTOTP suite: ${passed} passed, ${failed} failed`);
     process.exit(failed > 0 ? 1 : 0);
   }

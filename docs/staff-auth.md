@@ -9,7 +9,7 @@ which covers the per-audience login addresses.
 | Audience | Entry | Credential | Second factor |
 | --- | --- | --- | --- |
 | Clients & specialists | `/login` | phone number + SMS code | — |
-| Staff | `/admin/login`, `/super-admin/login`, `/moderator/login`, `/finance/login`, `/support/desk/login` | **username + password** | TOTP (mandatory once enrolled) |
+| Staff | `/admin/login`, `/super-admin/login`, `/moderator/login`, `/finance/login`, `/support/desk/login` | **username + password** | TOTP always for `super_admin`; for other staff, mandatory once enrolled (and when rollout is enabled) |
 
 A phone number can never produce a staff session and a password is never
 accepted on the public screen. This is enforced in five places, not one:
@@ -68,8 +68,9 @@ N=32768, r=8, p=1, salt=16 random bytes, key=64 bytes
   the same scrypt work** (a real dummy verifier is used when there is no row)
   and return the identical `401 INVALID_CREDENTIALS`.
 
-Helper: `node scripts/hash-password.mjs` (or `npm run hash-password`) prints a
-verifier for `SUPER_ADMIN_PASSWORD_HASH` without ever writing the plaintext.
+The repository hash helper is `scripts/hash-password.mjs`. It is intended for a
+controlled operator environment, is not included in the web runtime image, and
+refuses password values passed in argv.
 
 ## The first super admin comes from the environment
 
@@ -83,22 +84,19 @@ SUPER_ADMIN_LAST_NAME        optional
 ```
 
 `ensureSuperAdminFromEnv()` (in `src/services/auth/super-admin-bootstrap.ts`)
-runs once per instance, inside a Postgres advisory-lock transaction:
+is create-only. A signed PostgreSQL operation takes an advisory transaction lock,
+checks every row (including soft-deleted rows), and atomically inserts the
+`users`, verifier, and linked `system_users` profile. Any existing username or
+any existing `super_admin` row returns a conflict; there is no adoption,
+upsert, reactivation, verifier rotation, or profile repair. Re-running it or
+changing environment values cannot mutate an existing account. The function
+never logs or returns credentials. If the env pair is absent, it does nothing.
 
-* looks up the account **by username**, then adopts the oldest existing
-  `super_admin`, and only then creates one;
-* re-asserts `role = super_admin`, `is_active = true`, `deleted_at = null`,
-  `suspended_at = null` on every run, so a half-broken row cannot keep a
-  demoted account alive;
-* keeps the `system_users` profile row in sync;
-* never logs or returns the password;
-* when the env pair is absent, it does nothing (deployments that provision staff
-  through the panel do not need it).
-
-The environment is **authoritative**: with `SUPER_ADMIN_PASSWORD` set, the
-plaintext is re-hashed on every process start, so a panel-side change to that
-account cannot survive a restart. That is intentional — it is the break-glass
-account.
+A newly created account has `must_change_password=true` and cannot receive a
+session until TOTP has been enrolled and verified. Initial enrollment is a
+first-factor-only setup flow limited to that forced-change account; it does not
+mint a session. The next login requires a fresh TOTP code and directs the user
+to change the initial password.
 
 ## Provisioning the rest of the staff from the panel
 
@@ -141,8 +139,11 @@ Server-side rules (never the UI):
      verifier is upgraded if the parameters changed.
 5. Entry/role pairing is re-checked (`WRONG_ENTRY` + the correct `loginPath`),
    now that the credential is proven — never before, so it is not an oracle.
-6. TOTP gate (`requireStaffTotp`): an enrolled account always needs a code; with
-   `STAFF_TOTP_REQUIRED=true` an un-enrolled account cannot log in at all.
+6. TOTP gate (`requireStaffTotp`): `super_admin` always requires an active
+   enrollment and valid code, independent of `STAFF_TOTP_REQUIRED`; all enrolled
+   staff need a code. The rollout flag additionally blocks un-enrolled staff.
+   The initial super-admin setup endpoint verifies the first factor, creates a
+   pending seed without a session, and activates it only after a valid code.
 7. **Session regeneration**: a session cookie presented with the request is
    revoked first, then a new session row + HttpOnly cookie is issued (no session
    fixation).
@@ -172,35 +173,15 @@ uses for live validation, so the UI can never disagree with the server:
 * usernames: 3–32 characters, `[a-z0-9._-]`, canonicalised with NFKC +
   lower-case, never all digits (that is a phone number), never mixed-script.
 
-## Operations runbook
+## Operational status
 
-**First deploy**
-
-```bash
-# 1. generate the pepper once and store it in the host's env
-openssl rand -hex 32                      # → AUTH_PASSWORD_PEPPER
-
-# 2. generate the super-admin verifier (with the SAME pepper exported)
-AUTH_PASSWORD_PEPPER='…' npm run hash-password
-#    → scrypt$1$32768$8$1$…   paste into SUPER_ADMIN_PASSWORD_HASH
-
-# 3. set SUPER_ADMIN_USERNAME + SUPER_ADMIN_PASSWORD_HASH, deploy.
-#    The account is created on the first staff login (or first request that
-#    calls ensureSuperAdminFromEnv).
-
-# 4. log in at /super-admin/login, open /admin/system-users and create the
-#    rest of the staff: role + username + password.
-```
-
-**Someone is locked out** → `/admin/system-users` → «رفع قفل».
-
-**A password leaked** → the same screen → «رمز عبور» → set a new one (every
-session dies immediately). For the super admin, rotate
-`SUPER_ADMIN_PASSWORD_HASH` in the hosting environment and restart.
-
-**Never rotate `AUTH_PASSWORD_PEPPER` casually** — it invalidates every stored
-verifier. Rotate it only together with a forced re-credentialing of every staff
-account.
+This document intentionally contains **no super-admin creation command or
+Runflare change procedure**. The bootstrap path is create-only and requires an
+independent operational review before use. Do not rotate or replace environment
+credentials to update an existing account; the application will refuse that
+operation without changing the account. `AUTH_PASSWORD_PEPPER` is part of the
+verifier contract and must not be rotated casually because that invalidates
+stored verifiers.
 
 ## Threat model summary
 
@@ -223,7 +204,7 @@ account.
 | `src/core/auth/staff-credentials.ts` | username/password policy + generator (isomorphic, no `node:`) |
 | `src/core/security/password.ts` | scrypt hashing/verification, pepper, constant-time compare (node-only) |
 | `src/services/auth/staff-auth-service.ts` | authenticate + lockout ledger + credential preparation |
-| `src/services/auth/super-admin-bootstrap.ts` | env-defined super admin (idempotent) |
+| `src/services/auth/super-admin-bootstrap.ts` | signed, atomic, create-only env bootstrap |
 | `src/core/auth/super-admin-env.ts` | env contract, pure and testable |
 | `src/services/auth/staff-provisioning.ts` | create / re-credential / retire staff pairs |
 | `src/app/api/auth/staff/login/route.ts` | the only staff session endpoint |

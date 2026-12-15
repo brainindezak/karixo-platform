@@ -58,6 +58,12 @@ export function readSuperAdminEnv(): SuperAdminEnvConfig {
       problem: `SUPER_ADMIN_USERNAME is invalid: ${usernameCheck.error ?? "unknown"}`,
     };
   }
+  if (base.phone && !/^\d{8,15}$/.test(base.phone)) {
+    return { ...base, configured: false, credentialSource: "none", problem: "SUPER_ADMIN_PHONE must contain 8 to 15 digits" };
+  }
+  if (base.firstName.length > 100 || base.lastName.length > 100) {
+    return { ...base, configured: false, credentialSource: "none", problem: "super-admin display names exceed the supported length" };
+  }
 
   if (typeof passwordHash === "string" && passwordHash.trim().length > 0) {
     if (!isPasswordVerifier(passwordHash.trim())) {

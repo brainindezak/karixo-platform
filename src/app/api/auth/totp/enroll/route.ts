@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCallerUser } from "../../../_lib/slice";
 import { logActivity } from "../../../_lib/activity";
-import { enrollTotp, isTotpEnrolled, isStaffRole } from "@/services/otp/totp";
+import { enrollTotp, hasTotpEnrollmentState, isStaffRole } from "@/services/otp/totp";
 
 // ─── STAFF TOTP ENROLLMENT (P10) ───────────────────────────────────────────
 // Authenticated STAFF user starts TOTP enrollment. Returns the plaintext
 // secret + otpauth URL exactly once; the row stays pending until the first
-// valid code is verified (POST /api/auth/totp/verify). Enrolled users cannot
-// re-enroll without going through the (audit-logged) reset path.
+// valid code is verified (POST /api/auth/totp/verify). Existing pending or
+// active enrollments cannot be replaced without the audit-logged reset path.
 
 export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (await isTotpEnrolled(auth.callerUser.user.id)) {
+  if (await hasTotpEnrollmentState(auth.callerUser.user.id)) {
     return NextResponse.json(
       { error: "ALREADY_ENROLLED", message: "احراز دومرحله‌ای قبلاً فعال شده است" },
       { status: 409 }

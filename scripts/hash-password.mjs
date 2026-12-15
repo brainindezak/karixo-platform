@@ -4,8 +4,7 @@
 // operational rotation) WITHOUT ever writing the plaintext anywhere.
 //
 //   node scripts/hash-password.mjs                 # prompt (hidden input)
-//   node scripts/hash-password.mjs 'my secret'     # from argv (visible in shell history!)
-//   printf '%s' 'my secret' | node scripts/hash-password.mjs
+//   password-producing tools may pipe to stdin; never pass a password in argv
 //
 // Output format (identical to src/core/security/password.ts):
 //
@@ -102,13 +101,13 @@ function readStdin() {
 async function main() {
   const { pepper, source } = resolvePepper();
 
-  let password = process.argv[2] ?? "";
-  let from = "argv";
-
-  if (!password) {
-    password = await readStdin();
-    from = "stdin";
+  if (process.argv.length > 2) {
+    console.error("❌ Password arguments are refused; use the hidden prompt or stdin.");
+    process.exit(1);
   }
+
+  let password = await readStdin();
+  let from = "stdin";
 
   if (!password && stdin.isTTY) {
     password = await readHidden("Password: ");

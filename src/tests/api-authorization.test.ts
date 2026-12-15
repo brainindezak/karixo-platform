@@ -248,7 +248,8 @@ for (const [route, budget] of [
     }
   }
 
-  check("route census matches the reviewed API surface", routes.length === 174 && handlerCount === 225, { routeFiles: routes.length, handlers: handlerCount });
+  // The bootstrap-only staff TOTP setup adds one guarded route and POST handler.
+  check("route census matches the reviewed API surface", routes.length === 175 && handlerCount === 226, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");
