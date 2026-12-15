@@ -19,15 +19,14 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     // matchmaker, the AI search tool and the SEO supply queries — so the
     // unauthenticated directory no longer touches an identity-bound table.
     // UUID-based document review no longer joins users just to fetch unused
-    // specialist names for the audit record. from 46 / insert 3: the 0103
-    // pre-auth pass moved five direct `users` reads (otp/request, otp/verify,
-    // recovery/verify, webauthn/login/verify)
-    // and one pending-account insert behind signature-bound definer RPCs, and
-    // the report-target existence check became karixo_rls_report_target_visible.
-    // Every change here narrows direct access; nothing may be raised again
-    // without a fresh authorization review.
-    from: 46, innerJoin: 8, leftJoin: 23, rightJoin: 0, fullJoin: 0,
-    insert: 3, update: 17, delete: 0,
+    // specialist names for the audit record. The 0111 identity-review RLS
+    // migration moves remaining pre-auth account-state reads and the
+    // super-admin bootstrap insert behind signed SECURITY DEFINER RPCs.
+    // Together with the earlier marketplace/report-target reductions this
+    // brings product access to from 44 / insert 2 / update 16. Every change
+    // narrows direct access; nothing may be raised without a fresh review.
+    from: 44, innerJoin: 8, leftJoin: 23, rightJoin: 0, fullJoin: 0,
+    insert: 2, update: 16, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,
     "no production/service file may issue direct DELETE users");
@@ -39,23 +38,29 @@ test("product queries never return complete user rows", () => {
   assert.deepEqual(wildcard, [], "use reviewed column projections, especially before authentication");
 });
 
-test("pre-auth and privileged bootstrap user reads expose only their reviewed fields", () => {
+test("pre-auth account state and super-admin bootstrap stay on signed RPCs", () => {
   const product = inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "from");
-  const preAuthPaths = [
-    "src/app/api/auth/otp/request/route.ts",
+  const directReadPaths = [
     "src/app/api/auth/otp/verify/route.ts",
-    "src/app/api/auth/recovery/verify/route.ts",
-    "src/app/api/auth/webauthn/login/verify/route.ts",
     "src/services/auth/staff-provisioning.ts",
-    "src/services/auth/super-admin-bootstrap.ts",
   ];
-  const reads = product.filter(entry => preAuthPaths.includes(entry.file));
-  assert.ok(reads.length >= preAuthPaths.length, "each reviewed authentication/bootstrap path remains inventoried");
+  const reads = product.filter(entry => directReadPaths.includes(entry.file));
+  assert.ok(reads.length >= directReadPaths.length, "remaining direct reads stay inventoried");
   for (const entry of reads) {
     assert.equal(entry.wildcardProjection, false, `${entry.file}:${entry.line}`);
     assert.ok(!entry.referencedColumns.some(column => ["avatarUrl", "lastLoginAt", "otpCode", "refreshToken"].includes(column)),
       `${entry.file}:${entry.line} must not select unrelated contact, profile or credential fields`);
   }
+
+  const preauth = readFileSync("src/services/auth/preauth-account.ts", "utf8");
+  assert.match(preauth, /signedAuthCall/);
+  assert.match(preauth, /karixo_auth_account_state\(/);
+  assert.match(preauth, /karixo_auth_account_state_by_id\(/);
+  const bootstrap = readFileSync("src/services/auth/super-admin-bootstrap.ts", "utf8");
+  assert.match(bootstrap, /signedAuthTxCall/);
+  assert.match(bootstrap, /karixo_auth_super_admin_bootstrap_create\(/);
+  assert.doesNotMatch(bootstrap, /db\.select\([^)]*\)\.from\(users\)/,
+    "bootstrap must not bypass its signed create-only database function");
 });
 
 test("the checked-in JSON inventory matches the current source scan", () => {
