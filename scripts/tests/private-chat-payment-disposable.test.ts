@@ -148,12 +148,33 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal(admitted.filter(Boolean).length, 1, "concurrent attempts across pool connections cannot oversubscribe the byte limit");
     await releaseRejectedChatUpload(races[admitted.indexOf(true)]);
     await db.delete(schema.storedFiles).where(eq(schema.storedFiles.objectKey, legacyQuotaKey));
+    function minimalPdf(): Uint8Array {
+      const objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1 1] /Contents 4 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+      ];
+      let pdf = "%PDF-1.4\n";
+      const offsets: number[] = [];
+      for (const [index, object] of objects.entries()) {
+        offsets.push(Buffer.byteLength(pdf, "ascii"));
+        pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+      }
+      const xrefOffset = Buffer.byteLength(pdf, "ascii");
+      pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+      for (const offset of offsets) pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+      pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+      return new Uint8Array(Buffer.from(pdf, "ascii"));
+    }
     function uploadFile(user: string, folder: string, bytes = 100) {
       const form = new FormData();
       form.append("folder", folder);
-      const data = new Uint8Array(bytes);
-      data.set([0x25, 0x50, 0x44, 0x46]);
-      form.append("file", new Blob([data], { type: "application/pdf" }), "sample.pdf");
+      const data = folder.toLowerCase() === "verification" ? minimalPdf() : new Uint8Array(bytes);
+      if (folder.toLowerCase() !== "verification") data.set([0x25, 0x50, 0x44, 0x46]);
+      const bytesForBlob = new ArrayBuffer(data.byteLength);
+      new Uint8Array(bytesForBlob).set(data);
+      form.append("file", new Blob([bytesForBlob], { type: "application/pdf" }), "sample.pdf");
       return upload(req("/api/files/upload", user, { method: "POST", body: form }));
     }
     const oversized = await uploadFile("outsider", "chat", 10 * 1024 * 1024 + 128 * 1024);
@@ -369,9 +390,9 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
       "non-specialists cannot submit KYC documents");
     assert.equal((await submitDocumentReq("other-specialist", { documentType: "license", fileUrl: kycFile.url })).status, 400,
       "another specialist's upload is invisible under RLS and rejected");
-    assert.equal((await submitDocumentReq("specialist", { documentType: "license", fileUrl: chatFile.url })).status, 400,
+    assert.equal((await submitDocumentReq("specialist", { documentType: "certificate", fileUrl: chatFile.url })).status, 400,
       "a chat attachment cannot become a KYC document");
-    assert.equal((await submitDocumentReq("specialist", { documentType: "license", fileUrl: "https://evil.invalid/kyc.jpg" })).status, 400);
+    assert.equal((await submitDocumentReq("specialist", { documentType: "selfie", fileUrl: "https://evil.invalid/kyc.jpg" })).status, 400);
     assert.equal((await submitDocumentReq("specialist", { documentType: "not-a-type", fileUrl: kycFile.url })).status, 400);
 
     await db.insert(schema.clientProfiles).values({ id: "cp", userId: "client" });

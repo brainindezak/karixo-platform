@@ -121,6 +121,20 @@ try {
   }
 } finally { await db.end(); }
 JS
+  # The identity pilot/assurance schema is intentionally pending rather than
+  # journaled for production. Install it only in this disposable RLS fixture so
+  # 0111's dynamic case-scoped predicates are exercised against the real tables.
+  clean DATABASE_URL="$rls_migrator_url" node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs';
+import pg from 'pg';
+const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+await db.connect();
+try {
+  for (const tag of ['0053_identity_pilot', '0054_identity_assurance']) {
+    await db.query(readFileSync(`drizzle/pending/${tag}.sql`, 'utf8'));
+  }
+} finally { await db.end(); }
+JS
   clean env \
     KARIXO_RLS_TEST_ADMIN_DATABASE_URL="postgresql://karixo_qa@localhost/karixo_security_test?host=$work/sock" \
     KARIXO_RLS_TEST_RUNTIME_DATABASE_URL="postgresql://karixo_runtime@localhost/karixo_security_test?host=$work/sock" \

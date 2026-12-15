@@ -103,7 +103,7 @@ async function main() {
     check("decrypt round-trips to the original secret", decryptTotpSecretForTest(row!.secretEncrypted) === secret);
 
     // The legacy signed store RPC remains callable by rolling-deploy instances,
-    // but migration 0111 must make it create-only too.
+    // but migration 0112 must make it create-only too.
     const originalCipher = row!.secretEncrypted;
     const legacyStore = await signedAuthCall<{ rows: Array<{ stored: boolean }> }>(
       (xid, nonce) => `karixo.auth.totp.store.v1|${xid}|${nonce}|${adminId}|replacement-ciphertext`,

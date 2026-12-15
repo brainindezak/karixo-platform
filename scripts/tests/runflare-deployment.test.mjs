@@ -113,7 +113,7 @@ test("the web image contains everything the release command needs", () => {
 
 test("managed target enrollment is mandatory for managed Web/Worker readiness and fails closed", () => {
   const journal = JSON.parse(read("drizzle/meta/_journal.json"));
-  assert.equal(journal.entries.at(-1).tag, "0110_signed_rpc_one_use_nonce");
+  assert.ok(journal.entries.some(({ tag }) => tag === "0108_managed_target_enrollment"), "managed-target enrollment remains active");
   const migration = read("drizzle/0108_managed_target_enrollment.sql");
   assert.match(migration, /CREATE SCHEMA IF NOT EXISTS karixo_ops AUTHORIZATION CURRENT_USER/);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS karixo_ops\.managed_target/);
@@ -159,7 +159,7 @@ test("isolated container fixture supplies the required signed RLS context to pro
 
 test("forward-only 0109 hardens signed RPCs, runtime role checks, and managed-target ACLs", () => {
   const journal = JSON.parse(read("drizzle/meta/_journal.json"));
-  assert.equal(journal.entries.at(-1).tag, "0110_signed_rpc_one_use_nonce");
+  assert.ok(journal.entries.some(({ tag }) => tag === "0109_signed_rpc_role_and_managed_target_hardening"), "0109 remains active");
   const migration = read("drizzle/0109_signed_rpc_role_and_managed_target_hardening.sql");
   assert.match(migration, /CREATE OR REPLACE FUNCTION public\.karixo_rls_verify_signature/);
   assert.match(migration, /p_payload IS NULL OR p_signature IS NULL/);
@@ -186,7 +186,7 @@ test("forward-only 0109 hardens signed RPCs, runtime role checks, and managed-ta
 
 test("0110 consumes signed nonces once per transaction across signed RPC entry points", () => {
   const journal = JSON.parse(read("drizzle/meta/_journal.json"));
-  assert.equal(journal.entries.at(-1).tag, "0110_signed_rpc_one_use_nonce");
+  assert.ok(journal.entries.some(({ tag }) => tag === "0110_signed_rpc_one_use_nonce"), "0110 remains active after additive migrations");
   const migration = read("drizzle/0110_signed_rpc_one_use_nonce.sql");
   assert.match(migration, /CREATE OR REPLACE FUNCTION public\.karixo_rls_consume_signed_proof/);
   assert.match(migration, /ON COMMIT DELETE ROWS/);

@@ -1,57 +1,22 @@
 "use client";
 
-import { useState, useEffect, type ReactNode } from "react";
-import {
-  Upload,
-  CheckCircle,
-  Clock,
-  Camera,
-  FileText,
-  Award,
-  XCircle,
-} from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { useState, useEffect, useCallback } from "react";
+import { CheckCircle, Clock } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
 import { Alert } from "@/components/ui/Alert";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { AppPage } from "@/components/layout/AppPage";
-import { showToast } from "@/components/ui/Toast";
-import { formatJalaliDate } from "@/core/utils/jalali";
 import { authHeaders } from "@/components/auth/session";
-import { processImage, uploadImage } from "@/core/utils/image";
-import { validateUploadFile } from "@/services/storage/file-limits";
-import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
-import type { DocumentType } from "@/db/service-requirements";
 import type {
   VerificationPolicy,
   VerificationPolicyRequirement,
 } from "@/core/trust/verificationPolicy";
-
-interface VerificationDoc {
-  id: string;
-  documentType: string;
-  fileUrl: string;
-  status: "pending" | "approved" | "rejected";
-  reviewNote: string | null;
-  createdAt: string;
-}
-
-const DOC_ICONS: Record<DocumentType, ReactNode> = {
-  national_card: <FileText size={20} />,
-  selfie: <Camera size={20} />,
-  license: <Award size={20} />,
-  certificate: <Award size={20} />,
-};
+import { DocumentSubmissionCard, type VerificationDoc } from "./document-submission";
 
 // The requirement set, the required/optional flag and the fulfilled state all
 // come from the server-resolved `verificationPolicy`. The page never re-derives
 // risk, classifies a service or decides what a service needs.
-
-const statusMap: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" }> = {
-  approved: { label: "تایید شده", variant: "success" },
-  pending: { label: "در حال بررسی", variant: "warning" },
-  rejected: { label: "رد شده", variant: "danger" },
-};
 
 // Presentation routing only. The policy already tells us what is required and
 // whether it is done; this map only sends the specialist to the EXISTING
@@ -95,88 +60,38 @@ export default function VerificationPage() {
   const [policy, setPolicy] = useState<VerificationPolicy | null>(null);
   const [policyError, setPolicyError] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [uploadingType, setUploadingType] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetch("/api/specialists/me", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) {
-          setDocs(d.data.documents || []);
-          setPolicy(d.data.verificationPolicy || null);
-          if (!d.data.verificationPolicy) setPolicyError(true);
-        } else {
-          setPolicyError(true);
-        }
-      })
-      .catch(() => setPolicyError(true))
-      .finally(() => setLoading(false));
+  const fetchProfile = useCallback(async (): Promise<{ documents: VerificationDoc[]; policy: VerificationPolicy }> => {
+    const response = await fetch("/api/specialists/me", { headers: authHeaders(), cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok || !data.success || !data.data?.verificationPolicy) throw new Error("verification state unavailable");
+    return {
+      documents: (data.data.documents ?? []) as VerificationDoc[],
+      policy: data.data.verificationPolicy as VerificationPolicy,
+    };
   }, []);
 
-  const getDoc = (type: string) => docs.find((d) => d.documentType === type);
+  const refreshProfile = useCallback(async (): Promise<VerificationDoc[]> => {
+    const next = await fetchProfile();
+    setDocs(next.documents);
+    setPolicy(next.policy);
+    setPolicyError(false);
+    return next.documents;
+  }, [fetchProfile]);
 
-  const handleUpload = async (type: string) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = "image/*,.pdf";
-    input.onchange = async (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
-      if (!file) return;
-      const validationError = validateUploadFile(file);
-      if (validationError) {
-        showToast("error", validationError);
-        return;
-      }
-      setUploadingType(type);
-      playClickTick();
-      try {
-        let url: string | null = null;
-        if (file.type.startsWith("image/")) {
-          const processed = await processImage(file, { maxDimension: 1280, quality: 0.8 });
-          url = await uploadImage(processed.blob, "verification", authHeaders);
-        } else {
-          const form = new FormData();
-          form.append("file", file);
-          form.append("folder", "verification");
-          const res = await fetch("/api/files/upload", { method: "POST", headers: authHeaders(), body: form });
-          const data = await res.json();
-          if (res.ok && data.success) url = data.data.url;
-        }
-        if (!url) {
-          showToast("error", "خطا در بارگذاری فایل");
-          return;
-        }
-        const res = await fetch("/api/specialists/me/documents", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders() },
-          body: JSON.stringify({ documentType: type, fileUrl: url }),
-        });
-        const data = await res.json();
-        if (res.ok) {
-          playSuccessChime();
-          showToast("success", "مدرک بارگذاری شد و در نوبت تایید قرار گرفت");
-          setDocs((prev) => [
-            ...prev.filter((d) => d.documentType !== type),
-            {
-              id: data.data.id,
-              documentType: type,
-              fileUrl: url,
-              status: "pending",
-              reviewNote: null,
-              createdAt: data.data.createdAt,
-            },
-          ]);
-        } else {
-          showToast("error", data.message || "خطا در ثبت مدرک");
-        }
-      } catch {
-        showToast("error", "فایل نامعتبر است");
-      } finally {
-        setUploadingType(null);
-      }
-    };
-    input.click();
-  };
+  useEffect(() => {
+    let active = true;
+    void fetchProfile()
+      .then((next) => {
+        if (!active) return;
+        setDocs(next.documents);
+        setPolicy(next.policy);
+        setPolicyError(false);
+      })
+      .catch(() => { if (active) setPolicyError(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [fetchProfile]);
 
   const isVerified = policy?.identityApproved ?? false;
   const requiredTotal = policy?.documentSummary?.required ?? 0;
@@ -286,69 +201,14 @@ export default function VerificationPage() {
 
             <div className="space-y-3">
               <h3 className="text-sm font-bold text-text">مدارک شناسایی و مهارتی</h3>
-              {policy.documentRequirements.map((def) => {
-                const doc = getDoc(def.documentType);
-                const status = doc
-                  ? statusMap[doc.status] || statusMap.pending
-                  : { label: "بارگذاری نشده", variant: "default" as const };
-                const isUploading = uploadingType === def.documentType;
-                return (
-                  <div key={def.documentType} className="surface-card surface-card-hover p-5">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex flex-1 items-start gap-3.5">
-                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-border bg-surface-muted text-accent">
-                          {DOC_ICONS[def.documentType]}
-                        </div>
-                        <div className="flex-1">
-                          <div className="mb-1 flex flex-wrap items-center gap-2">
-                            <h4 className="text-sm font-bold text-text">{def.labelFa}</h4>
-                            {def.required ? (
-                              <Badge variant="danger" size="sm">الزامی</Badge>
-                            ) : (
-                              <Badge variant="default" size="sm">اختیاری</Badge>
-                            )}
-                            <Badge variant={status.variant} size="sm">{status.label}</Badge>
-                          </div>
-                          <p className="mb-2 text-xs text-text-muted">{def.descriptionFa}</p>
-                          {doc && (
-                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-text-faint">
-                              <span>تاریخ ثبت: {formatJalaliDate(doc.createdAt)}</span>
-                              {doc.fileUrl && (
-                                <a
-                                  href={doc.fileUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="font-bold text-accent hover:underline"
-                                >
-                                  مشاهده فایل مدرک
-                                </a>
-                              )}
-                            </div>
-                          )}
-                          {doc?.reviewNote && (
-                            <div className="mt-2 rounded-xl border border-danger/20 bg-danger/10 p-2.5 text-xs text-danger">
-                              <XCircle size={13} className="ml-1 inline" />
-                              علت رد: {doc.reviewNote}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <Button
-                        variant={doc?.status === "approved" ? "outline" : "primary"}
-                        size="sm"
-                        onClick={() => handleUpload(def.documentType)}
-                        loading={isUploading}
-                        disabled={doc?.status === "pending"}
-                        className="shrink-0"
-                      >
-                        <Upload size={14} />
-                        {!doc ? "بارگذاری مدرک" : doc.status === "approved" ? "به‌روزرسانی" : "در حال بررسی"}
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
+              {policy.documentRequirements.map((requirement) => (
+                <DocumentSubmissionCard
+                  key={requirement.documentType}
+                  requirement={requirement}
+                  documents={docs}
+                  onSubmitted={refreshProfile}
+                />
+              ))}
             </div>
 
             {policy.evidenceRequirements.length > 0 && (

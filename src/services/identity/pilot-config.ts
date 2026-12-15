@@ -43,6 +43,12 @@ export function pilotFingerprintKey(env: Readonly<Record<string, string | undefi
 }
 
 export function pilotReviewer(env: Readonly<Record<string, string | undefined>>, id: string, role: string): boolean {
-  return pilotEnvironment(env) && ["admin", "super_admin", "moderator"].includes(role) &&
+  return pilotEnvironment(env) && ["admin", "super_admin", "moderator", "support_agent"].includes(role) &&
     (env.IDENTITY_STAGING_REVIEWER_IDS ?? "").split(",").some((user) => user.trim() === id);
+}
+
+/** Decisions are a distinct staging privilege; support reviewers remain read-only. */
+export function pilotDecisionMaker(env: Readonly<Record<string, string | undefined>>, id: string, role: string): boolean {
+  return pilotReviewer(env, id, role) && ["admin", "super_admin", "moderator"].includes(role) &&
+    (env.IDENTITY_STAGING_DECISION_IDS ?? "").split(",").some((user) => user.trim() === id);
 }

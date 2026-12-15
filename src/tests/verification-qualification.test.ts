@@ -529,11 +529,11 @@ function testSpecialistSelfViewSourceLevel() {
       IDENTITY_REQUIRED_DOCUMENT_TYPES.includes("selfie"),
     JSON.stringify(IDENTITY_REQUIRED_DOCUMENT_TYPES)
   );
-  // REGRESSION: the [docId] segment is the document TYPE (national_card, …),
-  // resolved against the varchar `document_type` column — NOT a uuid PK. A
-  // leftover isUuid(docId) guard rejected every real admin call with a 404,
-  // making document review (and therefore ALL identity approval) impossible.
-  check("4b canonical doc-review does NOT gate documentType with isUuid (would 404 every real call)", !/isUuid\s*\(\s*docId\s*\)/.test(canonicalReview));
+  // The admin UI now addresses a single uploaded file by UUID. The route keeps
+  // a safe legacy type-based branch for older clients, but UUIDs must be
+  // constrained by both specialist id and pending state so a duplicate/stale
+  // review cannot rewrite history or unrelated rows.
+  check("4b canonical doc-review scopes UUID decisions to one pending row and rejects ambiguous legacy type reviews", /isUuid\s*\(\s*docId\s*\)/.test(canonicalReview) && canonicalReview.includes("verificationDocuments.id") && canonicalReview.includes("verificationDocuments.documentType") && canonicalReview.includes('eq(verificationDocuments.status, "pending")') && canonicalReview.includes("matchingDocs.length > 1") && canonicalReview.includes("AMBIGUOUS_DOCUMENT_TYPE"));
   check("4b legacy review no longer hard-codes verificationStatus:approved on any doc", !/verificationStatus:\s*"approved"/.test(legacyReview));
   // A document review must never be able to grant the TRUSTED tier — that is a
   // trust-engine level, not an identity level (privilege-escalation guard).

@@ -172,19 +172,20 @@ There is **no** central "service → required documents" registry. The requireme
 
 Meanwhile `verification_documents.document_type` is a free `varchar(50)` (`schema.ts:1485`) whose comment advertises types (`business`, `portfolio`) that **no route accepts**. And requirements are **global**, not per-service: a `CRITICAL` licensed service and a `LOW` cleaning service present the identical 4-slot form. `evidenceHints` from `service-risk.ts` is the only per-service signal, and it is a flat Persian **string array** — not machine-checkable, so no "3 of 4 prerequisites complete" surface is possible today.
 
-### C.4 ❌ Two review endpoints that persist different state
+### C.4 Historical finding — review-path drift remediated; per-file review is current
 
-| | `admin/specialists/[id]/documents/[docId]/review` (canonical) | `admin/verification/review` (legacy) |
+The original audit found two review routes with different identity consequences. The current implementation has since converged on the shared `applyIdentityReviewOutcome()` writer:
+
+| | `admin/specialists/[id]/documents/[docId]/review` (canonical) | `admin/verification/review` (legacy alias) |
 |---|---|---|
-| Guard | `requireStaffAccess(req,"admin.specialists.verify")` | inline `["admin","super_admin","moderator"].includes(role)` |
-| Doc lookup | by `(specialistId, documentType)` — `docId` is a **type string**, not a uuid | by `documentId` (uuid) |
-| Writes `verification_documents` | ✅ | ✅ (+ `rejectionReason`) |
-| Writes `verification_events` | ❌ **no audit row** | ✅ |
-| Recomputes `verification_status` from `REQUIRED_DOCS` | ✅ (line 88-92) | ✅ (line 68-77) |
-| Writes `verification_level` / `verification_level_updated_at` / `last_verification_at` | ❌ **NEVER** | ✅ |
-| Calls `reconcileQualificationsOnIdentityApproval` | ✅ | ✅ |
+| Guard | `withStaffAccess(req,"admin.specialists.verify")` | `withStaffAccess(req,"admin.specialists.verify")` |
+| Doc lookup | UUID row scoped by `(specialistId, id, pending)`; a legacy type segment is accepted only if exactly one pending row matches, otherwise `409 AMBIGUOUS_DOCUMENT_TYPE` | `documentId` UUID and `pending` state |
+| Document update | Exactly one row, pending-only; concurrent/stale decisions conflict | Exactly one row, pending-only; concurrent/stale decisions conflict |
+| Identity status + level + `verification_events` + completion score + LOW-risk reconciliation | Shared `applyIdentityReviewOutcome()` | Shared `applyIdentityReviewOutcome()` |
 
-**Consequence (state drift, verified by grep):** `specialist_profiles.verification_level` is written by **exactly one** code path — the legacy endpoint (`grep -rn "verificationLevel" src` shows no other writer outside seeds). But `verification_level` is *read* by `trustEngine.calculateTrustScore` (weight 15/100, `BASIC→40 … TRUSTED→100`) via `/api/specialists/me/trust/route.ts:42`. So a specialist approved through the **canonical** admin UI keeps `verification_level = 'BASIC'` forever, suppressing their trust score, which in turn suppresses the booking ladder (§C.5). The two endpoints are not interchangeable, and the admin UI uses both.
+The admin UI now keys each uploaded file by UUID and submits a separate review request for each row. Same-type files remain independent: a type-only legacy request never updates multiple rows, and previously reviewed rows are not rewritten by either path. This supersedes the point-in-time lookup assertion above; it does not claim that historical profiles were backfilled.
+
+`specialist_profiles.verification_level` is read by `trustEngine.calculateTrustScore` (weight 15/100, `BASIC→40 … TRUSTED→100`) via `/api/specialists/me/trust/route.ts:42`. The shared writer now derives and persists it for both review routes, eliminating the route-dependent state drift identified in the original audit.
 
 ### C.5 ❌ Three contradictory "level ladders" + one split identity vocabulary
 
@@ -214,7 +215,7 @@ This is precisely the class of bug a capability layer must eliminate by having *
 | Ladder | Source | Values | Consumers |
 |---|---|---|---|
 | Identity level | `deriveIdentityLevel()` (`qualification.ts:80`) | `basic / verified / professional` (33/66/100) | profile UI, verification UI |
-| DB verification level | `specialist_profiles.verification_level` | `BASIC / VERIFIED / PROFESSIONALLY_VERIFIED / TRUSTED` | `trustEngine` (weight 15) — **written only by the legacy admin route** |
+| DB verification level | `specialist_profiles.verification_level` | `BASIC / VERIFIED / PROFESSIONALLY_VERIFIED / TRUSTED` | `trustEngine` (weight 15) — derived and written by the shared `applyIdentityReviewOutcome()` review path |
 | Booking permission level | `getSpecialistPermissionLevel()` (`permissionSystem.ts:31`) | `new / verified / trusted` + `canEnableBooking / canDirectBooking / canApprovalBooking` | `booking-settings` POST, `bookings` POST |
 
 **(c) Two trust-score formulas, both live:**

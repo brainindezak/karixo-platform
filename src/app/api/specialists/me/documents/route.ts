@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { storedFiles, verificationDocuments } from "@/db/schema";
 import { withCallerUser } from "../../../_lib/slice";
 import { requireCapability } from "../../../_lib/capability";
 import { logActivity } from "../../../_lib/activity";
-import { resolveOwnedPrivateDocumentUrlIn } from "../../../_lib/files";
+import { resolveOwnedPrivateDocumentUrlIn, storedFileIdFromAccessPath } from "../../../_lib/files";
+import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
 import { withRlsUserTransaction } from "@/db/rls-identity";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { ALLOWED_DOCUMENT_TYPES } from "@/db/service-requirements";
+import { isAllowedUploadMime } from "@/services/storage/file-limits";
 
 // ─── SPECIALIST VERIFICATION DOCUMENTS ─────────────────────────────────────
 // POST /api/specialists/me/documents
@@ -33,6 +36,8 @@ function validationError(message: string) {
 
 export async function POST(req: NextRequest) {
   return withCallerUser(req, async ({ callerUser }) => {
+    const limited = await enforceRateLimit(req, "specialist:verification-document", { max: 12, windowMs: 60_000 }, callerUser.user.id);
+    if (limited) return limited;
     // ── Central capability gate (F-2 remediation) ────────────────────────
     // The gate is the OUTER authorization check and runs BEFORE the request
     // body is parsed (defense in depth: an unauthorized caller cannot
@@ -77,12 +82,35 @@ export async function POST(req: NextRequest) {
         db,
         { kind: "user", subject: callerUser.user.id },
         async (tx) => {
-          const privateUrl = await resolveOwnedPrivateDocumentUrlIn(
-            tx,
-            fileUrl,
-            callerUser.user.id
-          );
-          if (!privateUrl) return { kind: "invalid-file" as const };
+          // Match the batch endpoint's owner lock so two tabs cannot submit a
+          // replacement while an earlier copy of this type is still pending.
+          const locked = await tx.execute(sql`SELECT id FROM specialist_profiles WHERE id = ${profileId} FOR UPDATE`);
+          const lockRows = (locked as unknown as { rows?: unknown[] }).rows ?? [];
+          if (!lockRows.length) return { kind: "profile-missing" as const };
+          const pending = await tx.select({ id: verificationDocuments.id })
+            .from(verificationDocuments)
+            .where(and(
+              eq(verificationDocuments.specialistId, profileId),
+              eq(verificationDocuments.documentType, documentType),
+              eq(verificationDocuments.status, "pending"),
+            ))
+            .limit(1);
+          if (pending.length) return { kind: "pending" as const };
+
+          const fileId = storedFileIdFromAccessPath(fileUrl);
+          if (!fileId) return { kind: "invalid-file" as const };
+          const [file] = await tx.select({ id: storedFiles.id, ownerUserId: storedFiles.ownerUserId,
+            folder: storedFiles.folder, bucket: storedFiles.bucket, visibility: storedFiles.visibility,
+            contentType: storedFiles.contentType })
+            .from(storedFiles)
+            .where(eq(storedFiles.id, fileId))
+            .limit(1);
+          const privateUrl = await resolveOwnedPrivateDocumentUrlIn(tx, fileUrl, callerUser.user.id);
+          if (!file || !privateUrl || file.ownerUserId !== callerUser.user.id ||
+              file.folder.toLowerCase() !== "verification" || file.bucket !== "documents" ||
+              file.visibility !== "private" || !isAllowedUploadMime(file.contentType)) {
+            return { kind: "invalid-file" as const };
+          }
 
           // Drizzle 0.45 writes every column on INSERT (omitted ones become
           // `default`). verification_documents deliberately grants the runtime
@@ -111,6 +139,12 @@ export async function POST(req: NextRequest) {
         }
       );
 
+      if (result.kind === "profile-missing") {
+        return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" }, { status: 404 });
+      }
+      if (result.kind === "pending") {
+        return NextResponse.json({ error: "DOCUMENT_REVIEW_PENDING", message: "برای این نوع مدرک، نسخه‌ای در انتظار بررسی است" }, { status: 409 });
+      }
       if (result.kind === "invalid-file") {
         return validationError(
           "مدرک باید از مسیر بارگذاری خصوصی کاریکسو باشد"
