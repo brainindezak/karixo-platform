@@ -1,12 +1,12 @@
 import type { PoolClient } from "pg";
 // ─── KARIXO STAFF TOTP (P10) ───────────────────────────────────────────────
-// Optional second factor for staff roles (moderator / support_agent /
+// Second factor for staff roles (moderator / support_agent /
 // financial_manager / admin / super_admin), implemented with otplib
 // (RFC 6238, HMAC-SHA1, base32) and enforced fail-closed at login:
-//   - an ENROLLED staff member must present a valid TOTP code — an OTP-only
-//     login attempt never succeeds for them (no downgrade path);
-//   - `STAFF_TOTP_REQUIRED` (default OFF) additionally REQUIRES enrollment
-//     before staff can log in at all — flipped only after a rollout period;
+//   - an ENROLLED staff member must present a valid TOTP code — no downgrade;
+//   - super_admin always requires enrollment and a valid code;
+//   - `STAFF_TOTP_REQUIRED` (default OFF) additionally requires enrollment
+//     for every other staff role, allowing a staged rollout;
 //   - the TOTP secret is encrypted at rest with AES-256-GCM under a key
 //     derived from the existing OTP HMAC secret (never stored plaintext);
 //   - enrollment is pending (enabled_at NULL) until first successful verify.
@@ -42,6 +42,13 @@ export const STAFF_TOTP_REQUIRED: boolean = isStaffTotpRequired();
 const TOTP_ISSUER = "Karixo";
 const TOTP_PERIOD_SECONDS = 30;
 const TOTP_WINDOW = 1; // allow ±1 step (30 s) to avoid clock-skew lockouts
+
+export class TotpEnrollmentExistsError extends Error {
+  constructor() {
+    super("TOTP enrollment already exists");
+    this.name = "TotpEnrollmentExistsError";
+  }
+}
 
 // ── Secret encryption (AES-256-GCM, key derived from the OTP HMAC secret) ──
 
@@ -97,10 +104,13 @@ export async function enrollTotp(userId: string, label: string): Promise<{ secre
   const secret = otplibGenerateSecret();
   const encrypted = encryptSecret(secret);
   const otpauthUrl = generateURI({ label, issuer: TOTP_ISSUER, secret });
-  await signedAuthCall(
-    (xid, nonce) => `karixo.auth.totp.store.v1|${xid}|${nonce}|${userId}|${encrypted}`,
-    (xid, nonce, signature) => sql`SELECT public.karixo_auth_totp_store(${userId},${encrypted},${xid}::bigint,${nonce}::uuid,${signature})`,
+  const stored = await signedAuthCall<{ rows: Array<{ stored: boolean }> }>(
+    (xid, nonce) => `karixo.auth.totp.store.once.v1|${xid}|${nonce}|${userId}|${encrypted}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_auth_totp_store_once(${userId},${encrypted},${xid}::bigint,${nonce}::uuid,${signature}) AS stored`,
   );
+  if (stored.rows[0]?.stored !== true) {
+    throw new TotpEnrollmentExistsError();
+  }
   return { secret, otpauthUrl };
 }
 
@@ -135,12 +145,28 @@ export async function isTotpEnrolled(userId: string): Promise<boolean> {
   return !!row?.enabledAt;
 }
 
+/** Includes pending setup; callers must not replace an abandoned seed silently. */
+export async function hasTotpEnrollmentState(userId: string): Promise<boolean> {
+  return !!(await loadTotpState(userId));
+}
+
+/** Re-display only an unactivated seed after first-factor reauthentication. */
+export async function getPendingTotpEnrollment(userId: string, label: string): Promise<{ secret: string; otpauthUrl: string } | null> {
+  const row = await loadTotpState(userId);
+  if (!row || row.enabledAt) return null;
+  try {
+    const secret = decryptSecret(row.secretEncrypted);
+    return { secret, otpauthUrl: generateURI({ label: label.slice(0, 64), issuer: TOTP_ISSUER, secret }) };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Login gate (called from /api/auth/otp/verify AFTER the OTP itself is
- * verified and the user is resolved). Fail-closed:
- *   - enrolled staff MUST present a valid TOTP code → otherwise deny;
- *   - STAFF_TOTP_REQUIRED=true additionally denies un-enrolled staff.
- * Returns true when login may proceed.
+ * Login gate (called only after the first factor and account are resolved).
+ * Enrolled staff must present a valid TOTP code. super_admin must enroll and
+ * present TOTP regardless of STAFF_TOTP_REQUIRED; other un-enrolled staff are
+ * additionally blocked when that rollout flag is enabled.
  */
 export async function requireStaffTotp(
   user: { id: string; role: string },
@@ -150,7 +176,10 @@ export async function requireStaffTotp(
 
   const enrolled = await isTotpEnrolled(user.id);
   if (!enrolled) {
-    return isStaffTotpRequired()
+    // The break-glass super admin is never allowed to downgrade to password
+    // only, regardless of the deployment-wide staged rollout flag.
+    const required = user.role === "super_admin" || isStaffTotpRequired();
+    return required
       ? { allowed: false, reason: "totp_enrollment_required" }
       : { allowed: true };
   }

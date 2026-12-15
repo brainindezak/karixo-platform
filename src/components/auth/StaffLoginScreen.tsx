@@ -104,6 +104,9 @@ function StaffLoginForm({
   const [totp, setTotp] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [totpRequired, setTotpRequired] = useState(false);
+  const [totpSetup, setTotpSetup] = useState(false);
+  const [totpSetupSecret, setTotpSetupSecret] = useState("");
+  const [totpSetupUri, setTotpSetupUri] = useState("");
   const [usernameError, setUsernameError] = useState("");
   const [passwordError, setPasswordError] = useState("");
   const [totpError, setTotpError] = useState("");
@@ -158,6 +161,32 @@ function StaffLoginForm({
     setFormError("");
 
     try {
+      if (totpSetup) {
+        const setupResponse = await fetch("/api/auth/staff/totp/setup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({
+            step: "verify",
+            username: trimmedUsername,
+            password,
+            totp,
+          }),
+        });
+        const setupResult = (await setupResponse.json()) as StaffLoginResponse;
+        if (setupResponse.ok) {
+          setTotpSetup(false);
+          setTotpSetupSecret("");
+          setTotpSetupUri("");
+          setTotp("");
+          setTotpError("TOTP فعال شد؛ کد جدید بعدی را برای ورود وارد کنید.");
+          showToast("success", "احراز دومرحله‌ای فعال شد");
+        } else {
+          setTotpError(setupResult.message || "کد احراز دومرحله‌ای نامعتبر است");
+        }
+        return;
+      }
+
       const res = await fetch("/api/auth/staff/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -176,14 +205,35 @@ function StaffLoginForm({
 
       // ── Second factor needed ────────────────────────────────────────────
       if (data.error === "TOTP_REQUIRED") {
-        const required = data.reason !== "totp_enrollment_required";
-        setTotpRequired(required);
+        const needsEnrollment = data.reason === "totp_enrollment_required";
+        setTotpRequired(true);
         setTotp("");
         setTotpError(data.message || "کد احراز دومرحله‌ای را وارد کنید");
-        if (!required) {
-          // The account has no authenticator yet and the deployment requires
-          // one: re-sending the password cannot fix it.
-          setFormError(data.message || "ابتدا احراز دومرحله‌ای را فعال کنید");
+        if (needsEnrollment && entry.key === "super-admin") {
+          const setupResponse = await fetch("/api/auth/staff/totp/setup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            cache: "no-store",
+            body: JSON.stringify({ step: "begin", username: trimmedUsername, password }),
+          });
+          const setupResult = (await setupResponse.json()) as StaffLoginResponse & {
+            data?: { secret?: string; otpauthUrl?: string };
+          };
+          if (setupResponse.ok && setupResult.data?.secret && setupResult.data.otpauthUrl) {
+            setTotpSetupSecret(setupResult.data.secret);
+            setTotpSetupUri(setupResult.data.otpauthUrl);
+            setTotpSetup(true);
+            setTotpError("این اطلاعات را در Authenticator ثبت کنید، سپس کد ۶ رقمی را وارد کنید.");
+            setFormError("");
+          } else if (setupResponse.status === 409 && setupResult.error === "TOTP_SETUP_EXISTS") {
+            setTotpSetup(true);
+            setTotpError("راه‌اندازی قبلاً آغاز شده؛ کد دستگاهی را که قبلاً ثبت کرده‌اید وارد کنید.");
+            setFormError("");
+          } else {
+            setFormError(setupResult.message || "راه‌اندازی امن TOTP انجام نشد");
+          }
+        } else if (needsEnrollment) {
+          setFormError(data.message || "ابتدا احراز دومرحله‌ای را از مسیر امن سازمان فعال کنید");
         }
         return;
       }
@@ -258,10 +308,16 @@ function StaffLoginForm({
     return q ? `${path}?${q}` : path;
   };
 
-  const heading = totpRequired ? "تأیید دومرحله‌ای" : entry.title;
-  const subheading = totpRequired
-    ? "رمز عبور تأیید شد؛ کد ۶ رقمی برنامه Authenticator را وارد کنید"
-    : entry.subtitle;
+  const heading = totpSetup
+    ? "راه‌اندازی احراز دومرحله‌ای"
+    : totpRequired
+      ? "تأیید دومرحله‌ای"
+      : entry.title;
+  const subheading = totpSetup
+    ? "ورود هنوز انجام نشده است؛ ابتدا Authenticator را ثبت و کد آن را تأیید کنید."
+    : totpRequired
+      ? "رمز عبور تأیید شد؛ کد ۶ رقمی برنامه Authenticator را وارد کنید"
+      : entry.subtitle;
 
   return (
     <div className="flex min-h-screen w-full min-w-0 max-w-full">
@@ -296,6 +352,16 @@ function StaffLoginForm({
             >
               {notice}
             </p>
+          )}
+
+          {totpSetup && totpSetupSecret && totpSetupUri && (
+            <div className="mb-4 space-y-2 rounded-xl border border-accent/30 bg-accent/5 p-3 text-xs" role="status">
+              <p className="font-semibold">Authenticator را با این نشانی ثبت کنید:</p>
+              <code className="block break-all text-[10px]" dir="ltr">{totpSetupUri}</code>
+              <p className="pt-1 font-semibold">کلید دستی:</p>
+              <code className="block break-all font-mono" dir="ltr">{totpSetupSecret}</code>
+              <p className="text-text-muted">این کلید فقط در همین مرحله نمایش داده می‌شود؛ آن را در دستگاه امن خود ثبت کنید.</p>
+            </div>
           )}
 
           <form method="post" onSubmit={handleSubmit} className="space-y-4" noValidate>
@@ -353,7 +419,7 @@ function StaffLoginForm({
 
             {totpRequired && (
               <Input
-                label="کد احراز دومرحله‌ای"
+                label={totpSetup ? "کد تأیید راه‌اندازی TOTP" : "کد احراز دومرحله‌ای"}
                 placeholder="۱۲۳۴۵۶"
                 value={totp}
                 onChange={(e) => {
@@ -368,7 +434,7 @@ function StaffLoginForm({
                 required
                 disabled={!hydrated || loading}
                 error={totpError}
-                hint="کد ۶ رقمی برنامه Authenticator روی دستگاه شما"
+                hint={totpSetup ? "پس از ثبت کلید، کد جاری برنامه Authenticator را وارد کنید" : "کد ۶ رقمی برنامه Authenticator روی دستگاه شما"}
               />
             )}
 
@@ -379,7 +445,7 @@ function StaffLoginForm({
             )}
 
             <Button type="submit" className="w-full" size="lg" loading={loading} disabled={!hydrated}>
-              {totpRequired ? "تأیید و ورود" : "ورود امن"}
+              {totpSetup ? "فعال‌سازی TOTP" : totpRequired ? "تأیید و ورود" : "ورود امن"}
               <ArrowLeft size={18} className="mr-1" />
             </Button>
           </form>

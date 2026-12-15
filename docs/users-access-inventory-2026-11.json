@@ -1,25 +1,25 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 909,
+    "typescriptFiles": 910,
     "drizzleAll": {
-      "from": 62,
+      "from": 66,
       "innerJoin": 12,
       "leftJoin": 23,
       "rightJoin": 0,
       "fullJoin": 0,
-      "insert": 40,
-      "update": 26,
-      "delete": 44
+      "insert": 39,
+      "update": 25,
+      "delete": 45
     },
     "drizzleProduct": {
-      "from": 46,
+      "from": 44,
       "innerJoin": 8,
       "leftJoin": 23,
       "rightJoin": 0,
       "fullJoin": 0,
-      "insert": 3,
-      "update": 17,
+      "insert": 2,
+      "update": 16,
       "delete": 0
     },
     "rawSqlCandidates": 132
@@ -1503,106 +1503,6 @@
           ],
           "wildcard": false,
           "reference": null
-        }
-      ],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/services/auth/super-admin-bootstrap.ts",
-      "line": 107,
-      "operation": "from",
-      "category": "staff-or-administration",
-      "function": "<anonymous>",
-      "referencedColumns": [
-        "firstName",
-        "id",
-        "lastName",
-        "username"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/services/auth/super-admin-bootstrap.ts",
-      "line": 118,
-      "operation": "from",
-      "category": "staff-or-administration",
-      "function": "<anonymous>",
-      "referencedColumns": [
-        "createdAt",
-        "firstName",
-        "id",
-        "lastName",
-        "role"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/services/auth/super-admin-bootstrap.ts",
-      "line": 132,
-      "operation": "insert",
-      "category": "staff-or-administration",
-      "function": "<anonymous>",
-      "referencedColumns": [],
-      "wildcardProjection": false,
-      "writeProjections": [
-        {
-          "method": "values",
-          "fields": [
-            "id",
-            "phone",
-            "username",
-            "firstName",
-            "lastName",
-            "role",
-            "isActive",
-            "isVerified",
-            "mustChangePassword",
-            "acceptedTerms",
-            "phoneVerifiedAt",
-            "createdAt",
-            "updatedAt"
-          ],
-          "wildcard": false,
-          "reference": null
-        }
-      ],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/services/auth/super-admin-bootstrap.ts",
-      "line": 162,
-      "operation": "update",
-      "category": "staff-or-administration",
-      "function": "<anonymous>",
-      "referencedColumns": [
-        "id"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [
-        {
-          "method": "set",
-          "fields": [
-            "username",
-            "role",
-            "isActive",
-            "isVerified",
-            "suspendedAt",
-            "deletedAt",
-            "updatedAt",
-            "firstName",
-            "lastName"
-          ],
-          "wildcard": false,
-          "reference": "patch",
-          "assignedProperties": []
         }
       ],
       "identityHints": []
@@ -3403,10 +3303,80 @@
     {
       "kind": "drizzle",
       "file": "src/tests/super-admin-bootstrap.test.ts",
-      "line": 59,
+      "line": 80,
+      "operation": "insert",
+      "category": "test-only",
+      "function": "insertFixture",
+      "referencedColumns": [],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "values",
+          "fields": [
+            "id",
+            "phone",
+            "username",
+            "firstName",
+            "lastName",
+            "role",
+            "isActive",
+            "isVerified",
+            "suspendedAt",
+            "deletedAt",
+            "mustChangePassword"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/super-admin-bootstrap.test.ts",
+      "line": 97,
       "operation": "from",
       "category": "test-only",
-      "function": "listSuperAdminIds",
+      "function": "snapshotAccount",
+      "referencedColumns": [
+        "deletedAt",
+        "firstName",
+        "id",
+        "isActive",
+        "isVerified",
+        "lastName",
+        "mustChangePassword",
+        "phone",
+        "role",
+        "suspendedAt",
+        "updatedAt",
+        "username"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/super-admin-bootstrap.test.ts",
+      "line": 124,
+      "operation": "delete",
+      "category": "test-only",
+      "function": "cleanup",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/super-admin-bootstrap.test.ts",
+      "line": 174,
+      "operation": "from",
+      "category": "test-only",
+      "function": "main",
       "referencedColumns": [
         "id",
         "role"
@@ -3418,54 +3388,91 @@
     {
       "kind": "drizzle",
       "file": "src/tests/super-admin-bootstrap.test.ts",
-      "line": 126,
-      "operation": "insert",
-      "category": "test-only",
-      "function": "main",
-      "referencedColumns": [],
-      "wildcardProjection": false,
-      "writeProjections": [
-        {
-          "method": "values",
-          "fields": [
-            "id",
-            "phone",
-            "username",
-            "role",
-            "isActive",
-            "isVerified",
-            "acceptedTerms",
-            "termsVersion"
-          ],
-          "wildcard": false,
-          "reference": null
-        }
-      ],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/tests/super-admin-bootstrap.test.ts",
-      "line": 140,
+      "line": 183,
       "operation": "from",
       "category": "test-only",
       "function": "main",
       "referencedColumns": [
+        "id",
+        "isActive",
+        "mustChangePassword",
+        "role",
         "username"
       ],
-      "wildcardProjection": true,
+      "wildcardProjection": false,
       "writeProjections": [],
       "identityHints": []
     },
     {
       "kind": "drizzle",
       "file": "src/tests/super-admin-bootstrap.test.ts",
-      "line": 219,
-      "operation": "delete",
+      "line": 203,
+      "operation": "from",
       "category": "test-only",
       "function": "main",
       "referencedColumns": [
-        "id"
+        "id",
+        "role"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/super-admin-bootstrap.test.ts",
+      "line": 218,
+      "operation": "from",
+      "category": "test-only",
+      "function": "main",
+      "referencedColumns": [
+        "id",
+        "role"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/super-admin-bootstrap.test.ts",
+      "line": 274,
+      "operation": "from",
+      "category": "test-only",
+      "function": "main",
+      "referencedColumns": [
+        "id",
+        "username"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/super-admin-bootstrap.test.ts",
+      "line": 296,
+      "operation": "from",
+      "category": "test-only",
+      "function": "main",
+      "referencedColumns": [
+        "id",
+        "username"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/super-admin-bootstrap.test.ts",
+      "line": 298,
+      "operation": "from",
+      "category": "test-only",
+      "function": "main",
+      "referencedColumns": [
+        "id",
+        "role"
       ],
       "wildcardProjection": false,
       "writeProjections": [],
@@ -3599,7 +3606,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/totp.test.ts",
-      "line": 88,
+      "line": 89,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -3618,7 +3625,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/totp.test.ts",
-      "line": 135,
+      "line": 153,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -3643,7 +3650,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/totp.test.ts",
-      "line": 142,
+      "line": 161,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -3652,13 +3659,7 @@
       "writeProjections": [
         {
           "method": "values",
-          "fields": [
-            "id",
-            "phone",
-            "role",
-            "isActive",
-            "isVerified"
-          ],
+          "fields": [],
           "wildcard": false,
           "reference": null
         }
@@ -3668,7 +3669,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/totp.test.ts",
-      "line": 168,
+      "line": 192,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -3682,7 +3683,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/totp.test.ts",
-      "line": 169,
+      "line": 193,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -3696,7 +3697,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/totp.test.ts",
-      "line": 170,
+      "line": 194,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -3710,7 +3711,21 @@
     {
       "kind": "drizzle",
       "file": "src/tests/totp.test.ts",
-      "line": 171,
+      "line": 195,
+      "operation": "delete",
+      "category": "test-only",
+      "function": "main",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/totp.test.ts",
+      "line": 196,
       "operation": "delete",
       "category": "test-only",
       "function": "main",

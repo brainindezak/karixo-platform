@@ -272,10 +272,9 @@ for (const [route, budget] of [
     }
   }
 
-  // The reviewed legacy-login adapter adds one route file and one POST
-  // handler; the signed disk capability route adds GET + HEAD. Both delegate
-  // to handlers audited above instead of growing an independent auth path.
-  check("route census matches the reviewed API surface", routes.length === 176 && handlerCount === 228, { routeFiles: routes.length, handlers: handlerCount });
+  // The legacy-login adapter adds route + POST; the disk capability adds GET
+  // + HEAD; identity-document batch and bootstrap TOTP each add a guarded POST.
+  check("route census matches the reviewed API surface", routes.length === 177 && handlerCount === 229, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");

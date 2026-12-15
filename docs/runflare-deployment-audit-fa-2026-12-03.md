@@ -160,12 +160,12 @@ Internet ── HTTPS ───▶│ Runflare Web: karixo-web          │
 | `MELIPAYAMAK_PASSWORD` | لازم SMS واقعی؛ Secret | همان؛ provider panel password/API key. | Secret موجود؛ key درست. |
 | `MELIPAYAMAK_PATTERN_ID` | لازم SMS واقعی؛ Manual عدد bodyId | Web; `provider.ts:107-141`. | مقدار `520085` گزارش شده؛ تأیید اینکه template approved، متن و placeholder درست‌اند بر عهدهٔ owner/provider. |
 | `MELIPAYAMAK_API_URL` | اختیاری؛ Manual HTTPS فقط در Production، default endpoint رسمی در کد | Web outbound SMS; `provider.ts:108,141`; `.env.example` SMS. | لازم نیست اگر از endpoint built-in استفاده می‌شود. Endpoint سفارشی فقط اگر mirror/proxy تأیید شده دارید. |
-| `STAFF_TOTP_REQUIRED` | قابلیت/سیاست مشروط؛ Manual true/false؛ default false | Web staff login; `.env.example` auth section. | وضعیت نامشخص؛ rollout به enroll کارکنان وابسته است، نه dependency بیرونی. |
+| `STAFF_TOTP_REQUIRED` | قابلیت/سیاست مشروط؛ Manual true/false؛ default false | Web staff login; `.env.example` auth section. | برای `super_admin` مستقل از این flag اجباری است؛ برای سایر کارکنان، rollout وابسته به enrollment آن‌هاست. |
 | `STAFF_PASSKEY_LOGIN` | اختیاری false؛ Manual | Web; `webauthn-service.ts:65-68`; staff login passkey only if enabled. | فعال نکنید مگر تصمیم صریح؛ WebAuthn step-up جدا از این است. |
-| `SUPER_ADMIN_USERNAME` | مشروط به provisioning break-glass؛ non-secret | Web `super-admin-env.ts:36-49`; اولین ورود idempotently account را ایجاد می‌کند، نه database seed. | وضعیت نامشخص؛ provisioning اولیه باید owner-approved باشد. |
-| `SUPER_ADMIN_PASSWORD_HASH` | مشروط؛ Secret-like verifier (هش، نه plaintext) | Web, preferred over plaintext; `docs/RUNFLARE-DEPLOY-FA.md:158-167`, `super-admin-env.ts`. | وضعیت نامشخص. فقط اگر bootstrap مدیر لازم است؛ ترجیح verifier تولیدشده با همان pepper. |
-| `SUPER_ADMIN_PASSWORD` | جایگزین ناامن‌تر؛ Secret، از HASH استفاده شود | Web bootstrap hash-on-first-request. | پیشنهاد نمی‌شود؛ اگر hash متغیر باشد، unset. |
-| `SUPER_ADMIN_PHONE`, `SUPER_ADMIN_FIRST_NAME`, `SUPER_ADMIN_LAST_NAME` | اختیاری، profile/display | Web; `.env.example` Super-admin section. | لازم نیست مگر مقداردهی profile از پنل. |
+| `SUPER_ADMIN_USERNAME` | مشروط به bootstrap create-only؛ non-secret | Web `super-admin-env.ts`; فقط در نبود هر username تکراری و هر `super_admin` موجود درج می‌شود. | تغییر env حساب موجود را adopt یا اصلاح نمی‌کند؛ Conflict می‌دهد و هیچ account موجودی را تغییر نمی‌دهد. |
+| `SUPER_ADMIN_PASSWORD_HASH` | مشروط؛ Secret-like verifier (هش، نه plaintext) | Web bootstrap; verifier باید با قرارداد scrypt و pepper جاری سازگار باشد. | سیاست رمز اولیه و رویهٔ استقرار نیازمند تأیید مستقل owner است؛ سند حاضر دستور ساخت/تغییر env نمی‌دهد. |
+| `SUPER_ADMIN_PASSWORD` | جایگزین plaintext؛ Secret | فقط برای hash کردن در حافظه هنگام bootstrap create-only. | استفاده توصیه نمی‌شود؛ hash متغیر را برای چرخش verifier به‌کار نبرید. |
+| `SUPER_ADMIN_PHONE`, `SUPER_ADMIN_FIRST_NAME`, `SUPER_ADMIN_LAST_NAME` | اختیاری، profile/display | Web; `.env.example` Super-admin section. | فقط هنگام ایجاد اولیه مصرف می‌شوند؛ اجرای مجدد profile موجود را تغییر نمی‌دهد. |
 | `RECOVERY_CODES_ENABLED` | اختیاری؛ پیش‌فرض `true` در کد | Web recovery-code feature; `src/app/api/auth/recovery/generate/route.ts:18`. | تنظیم لازم نیست، مگر سیاست امنیتی سازمان disable کند. |
 | `STEP_UP_WINDOW_SECONDS` | اختیاری؛ Manual عدد 60–3600 ثانیه؛ پیش‌فرض 300 ثانیه | Web step-up freshness (`src/services/auth/step-up-service.ts:14-20`). | لازم نیست تنظیم شود؛ اگر مقدار می‌گذارید داخل دامنهٔ پذیرفته‌شده باشد. |
 

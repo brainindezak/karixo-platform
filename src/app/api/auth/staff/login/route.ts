@@ -137,7 +137,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // ── Environment-defined super admin (idempotent, once per instance) ────
+    // ── Create-only environment bootstrap ──────────────────────────────────
+    // A conflict is expected after the first creation (including on a later
+    // process start); it never mutates the account and does not block normal
+    // authentication against the existing database identity.
     await ensureSuperAdminFromEnv();
 
     // ── Credential verification ───────────────────────────────────────────
@@ -192,9 +195,8 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Second factor (TOTP) ──────────────────────────────────────────────
-    // Enrolled staff must always present a code; un-enrolled staff are barred
-    // when STAFF_TOTP_REQUIRED=true. A correct password alone is never enough
-    // for an account that has an authenticator.
+    // Every super_admin must enroll and present a valid code, regardless of
+    // STAFF_TOTP_REQUIRED. Every enrolled staff account also requires a code.
     const totpGate = await requireStaffTotp(user, totp);
     if (!totpGate.allowed) {
       await logActivity({
