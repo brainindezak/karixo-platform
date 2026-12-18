@@ -2849,6 +2849,44 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     await sessionManager.revokeSession(appSession.token);
     assert.equal(await sessionManager.validateSessionAccount(appSession.token),null,'app logout revokes the bearer credential');
     await admin.query("DELETE FROM public.users WHERE id='session-app-smoke'");
+
+    // Step-up assurance sits behind RLS-protected sessions/auth_step_ups and the
+    // runtime role has no column grant on the session digest. Exercise record,
+    // freshness and review consumption through the same restricted runtime DSN.
+    const stepUp = await import('../../src/services/auth/step-up-service.ts');
+    const { pool: appPool } = await import('../../src/db/index.ts');
+    try {
+      await admin.query("INSERT INTO public.users(id,phone,role,is_active,is_verified) VALUES ('stepup-app-smoke','09990000997','admin',true,true)");
+      const stepSession=await sessionManager.createSession({userId:'stepup-app-smoke',ip:'127.0.0.1',userAgent:'rls-stepup'});
+      const stepActor={id:'stepup-app-smoke',tokenHash:sessionManager.hashToken(stepSession.token),role:'admin'};
+      const stepIdentity={kind:'user',subject:'stepup-app-smoke'};
+      assert.equal(await runWithRlsUserIdentity(stepIdentity,()=>stepUp.recordBoundStepUp(stepActor,'totp')),true,
+        'runtime records a bound step-up without selecting the restricted session digest');
+      assert.equal((await runWithRlsUserIdentity(stepIdentity,()=>stepUp.freshSessionStepUp('stepup-app-smoke',stepActor.tokenHash)))?.method,'totp',
+        'runtime reads its fresh step-up through the definer session bootstrap');
+      const secondStep=await sessionManager.createSession({userId:'stepup-app-smoke',ip:'127.0.0.1',userAgent:'rls-stepup-2'});
+      assert.equal(await runWithRlsUserIdentity(stepIdentity,()=>stepUp.freshSessionStepUp('stepup-app-smoke',sessionManager.hashToken(secondStep.token))),null,
+        'a second live session cannot borrow step-up freshness');
+      const reviewAction={type:'policy',slug:'stepup-rls-fixture',reason:'SAFETY'};
+      assert.equal(await runWithRlsUserIdentity(stepIdentity,()=>stepUp.recordBoundStepUp(stepActor,'totp',stepUp.reviewIntentHash(reviewAction))),true,
+        'an intent-bound review step-up records under runtime RLS');
+      const claimed=await runWithRlsUserIdentity(stepIdentity,async()=>{
+        const c=await appPool.connect();
+        try {
+          await c.query('BEGIN');
+          const first=await stepUp.consumeReviewStepUp(c,stepActor,reviewAction);
+          const second=await stepUp.consumeReviewStepUp(c,stepActor,reviewAction);
+          await c.query('ROLLBACK');
+          return {first,second};
+        } finally { c.release(); }
+      });
+      assert.deepEqual(claimed,{first:true,second:false},'review step-up consumption works and stays single-use under runtime RLS');
+      await admin.query("DELETE FROM public.auth_step_ups WHERE user_id='stepup-app-smoke'");
+      await admin.query("DELETE FROM public.sessions WHERE user_id='stepup-app-smoke'");
+      await admin.query("DELETE FROM public.users WHERE id='stepup-app-smoke'");
+    } finally {
+      await appPool.end().catch(() => {});
+    }
   } finally {
     await runtime.query('DROP TABLE IF EXISTS public.rls_identity_fixture').catch(() => {});
     await admin.query("DELETE FROM public.identity_invoices WHERE id='00000000-0000-4000-8000-000000000901'").catch(() => {});

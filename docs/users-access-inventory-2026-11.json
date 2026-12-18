@@ -22,7 +22,7 @@
       "update": 16,
       "delete": 0
     },
-    "rawSqlCandidates": 132
+    "rawSqlCandidates": 134
   },
   "drizzle": [
     {
@@ -4539,7 +4539,21 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2855,
+      "line": 2859,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2886,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/rls-identity-disposable.test.mjs",
+      "line": 2893,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
@@ -4616,22 +4630,22 @@
     {
       "kind": "raw-sql-candidate",
       "file": "src/services/auth/step-up-service.ts",
-      "line": 49,
-      "sqlVerb": "FROM",
-      "category": "application-service-review"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "src/services/auth/step-up-service.ts",
-      "line": 58,
+      "line": 55,
       "sqlVerb": "JOIN",
       "category": "application-service-review"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "src/services/auth/step-up-service.ts",
-      "line": 69,
-      "sqlVerb": "FROM",
+      "line": 67,
+      "sqlVerb": "JOIN",
+      "category": "application-service-review"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "src/services/auth/step-up-service.ts",
+      "line": 82,
+      "sqlVerb": "JOIN",
       "category": "application-service-review"
     },
     {

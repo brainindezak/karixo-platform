@@ -38,3 +38,17 @@ test("profile PATCH separates validation failures from internal failures", () =>
   assert.match(source, /from\(provinces\)/, "province ids are checked against the reference table");
   assert.match(source, /from\(cities\)/, "city ids are checked against the reference table");
 });
+
+test("step-up assurance resolves the restricted session digest through the definer bootstrap", () => {
+  const source = read("src/services/auth/step-up-service.ts");
+  assert.doesNotMatch(source, /s\.token_hash\b/,
+    "runtime has no SELECT grant on sessions.token_hash after 0077; direct predicates fail with 42501");
+  const bootstraps = source.match(/public\.karixo_authenticate_session\(\$\d\)/g) ?? [];
+  assert.equal(bootstraps.length, 3,
+    "record, freshness read, and review consumption each resolve the live session by server-held digest");
+  assert.match(source, /FROM public\.karixo_authenticate_session\(\$3\) AS valid_session[\s\S]*?WHERE u\.id=\$2 AND u\.role=\$7/);
+  assert.match(source, /FROM public\.karixo_authenticate_session\(\$2\) AS valid_session[\s\S]*?WHERE u\.id=\$1 AND s\.user_id=\$1/);
+  assert.match(source, /FROM public\.karixo_authenticate_session\(\$2\) AS valid_session[\s\S]*?WHERE u\.id=\$1 AND u\.role=\$3/);
+  assert.match(source, /s\.revoked_at IS NULL AND s\.expires_at>clock_timestamp\(\)/);
+  assert.match(source, /u\.must_change_password/);
+});

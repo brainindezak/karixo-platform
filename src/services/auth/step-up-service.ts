@@ -44,9 +44,16 @@ export type StepUpActor = { id: string; tokenHash: string; role: string };
 /** Called only after verified MFA. A stale/revoked/different-role session cannot mint assurance. */
 export async function recordBoundStepUp(actor: StepUpActor, method: "webauthn"|"totp", intentHash: string|null = null, database: Pick<PoolClient,"query"> = pool) {
   const ttl = intentHash ? Math.min(stepUpWindowMs(),120_000) : stepUpWindowMs();
+  // The session token digest column is never granted to karixo_runtime (0077
+  // stores only a digest and keeps it behind signed/definer helpers). Resolve
+  // the live session through the existing definer bootstrap by digest, then
+  // bind the proof to that exact session/account in the caller's transaction.
   const result = await database.query(`INSERT INTO auth_step_ups(id,user_id,session_id,role_at_verification,method,assurance,intent_hash,expires_at)
     SELECT $1,u.id,s.id,u.role,$4,$4,$5,least(s.expires_at,clock_timestamp()+make_interval(secs=>$6))
-    FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$2 AND s.token_hash=$3 AND u.role=$7
+    FROM public.karixo_authenticate_session($3) AS valid_session
+    JOIN sessions s ON s.id=valid_session.session_id
+    JOIN users u ON u.id=s.user_id
+    WHERE u.id=$2 AND u.role=$7
       AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND NOT u.must_change_password
       AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() RETURNING id`,
     [`step_${randomUUID()}`,actor.id,actor.tokenHash,method,intentHash,ttl/1000,actor.role]);
@@ -55,8 +62,11 @@ export async function recordBoundStepUp(actor: StepUpActor, method: "webauthn"|"
 
 export async function freshSessionStepUp(userId: string, tokenHash: string) {
   const {rows:[row]} = await pool.query<{method:"totp"|"webauthn";expires_at:Date}>(`SELECT a.method,a.expires_at
-    FROM sessions s JOIN users u ON u.id=s.user_id JOIN auth_step_ups a ON a.session_id=s.id AND a.user_id=u.id AND a.role_at_verification=u.role::text
-    WHERE u.id=$1 AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+    FROM public.karixo_authenticate_session($2) AS valid_session
+    JOIN sessions s ON s.id=valid_session.session_id
+    JOIN users u ON u.id=s.user_id
+    JOIN auth_step_ups a ON a.session_id=s.id AND a.user_id=u.id AND a.role_at_verification=u.role::text
+    WHERE u.id=$1 AND s.user_id=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
       AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND NOT u.must_change_password
       AND a.intent_hash IS NULL AND a.consumed_at IS NULL AND a.expires_at>clock_timestamp() AND a.method IN ('totp','webauthn')
     ORDER BY a.created_at DESC LIMIT 1`,[userId,tokenHash]);
@@ -66,13 +76,16 @@ export async function freshSessionStepUp(userId: string, tokenHash: string) {
 /** Decision proof is consumed in the decision transaction; concurrent use cannot win twice. */
 export async function consumeReviewStepUp(c: PoolClient, actor: StepUpActor, action: ReviewAction) {
   const scopedSupportRead = action.type === "case-read" || action.type === "change-read" || action.type === "document";
-  const locked = await c.query(`SELECT s.id FROM users u JOIN sessions s ON s.user_id=u.id
+  const locked = await c.query(`SELECT s.id
+    FROM public.karixo_authenticate_session($2) AS valid_session
+    JOIN sessions s ON s.id=valid_session.session_id
+    JOIN users u ON u.id=s.user_id
     WHERE u.id=$1 AND u.role=$3
       AND (u.role IN ('admin','super_admin','moderator')
         OR (u.role='support_agent' AND $4::boolean
           AND (public.karixo_rls_has_permission('support.identity.review') OR public.karixo_rls_has_permission('admin.specialists.verify'))))
       AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND NOT u.must_change_password
-      AND s.token_hash=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() FOR SHARE OF u,s`,[actor.id,actor.tokenHash,actor.role,scopedSupportRead]);
+      AND s.user_id=u.id AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() FOR SHARE OF u,s`,[actor.id,actor.tokenHash,actor.role,scopedSupportRead]);
   if (!locked.rows[0]) return false;
   const claimed=await c.query(`UPDATE auth_step_ups SET consumed_at=clock_timestamp()
     WHERE session_id=$1 AND user_id=$2 AND role_at_verification=$3 AND intent_hash=$4 AND consumed_at IS NULL
