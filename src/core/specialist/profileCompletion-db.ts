@@ -8,6 +8,7 @@
 
 import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { PgDatabase } from "drizzle-orm/pg-core";
 import {
   specialistProfiles,
   specialistPortfolio,
@@ -24,6 +25,8 @@ import {
 } from "./profileCompletion";
 
 type Db = NodePgDatabase;
+type QueryableDb = PgDatabase<any, any, any>;
+type DatabaseTx = Parameters<typeof signedProfileTxCall>[0];
 
 /** Document types that satisfy the "certificates" completion item. */
 const CERTIFICATE_DOCUMENT_TYPES = ["certificate", "license"];
@@ -39,7 +42,7 @@ export interface ResolvedProfileCompletion {
  * Returns `null` when the profile does not exist.
  */
 export async function resolveProfileCompletion(
-  db: Db,
+  db: QueryableDb,
   specialistId: string
 ): Promise<ResolvedProfileCompletion | null> {
   const [profile] = await db
@@ -119,16 +122,29 @@ export async function refreshProfileCompletionScore(
   specialistId: string,
   identity: RlsUserIdentity,
 ): Promise<number | null> {
-  const resolved = await resolveProfileCompletion(db, specialistId);
-  if (!resolved) return null;
-  const result = await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     await setRlsUserIdentity(tx, identity);
-    return signedProfileTxCall<{ rows: Array<{ karixo_profile_store_completion: boolean }> }>(
-      tx,
-      (xid, nonce) => `karixo.profile.completion.store.v1|${xid}|${nonce}|${specialistId}|${resolved.score}`,
-      (xid, nonce, signature) => sql`SELECT public.karixo_profile_store_completion(${specialistId},${resolved.score},${xid}::bigint,${nonce}::uuid,${signature})`,
-    );
+    return refreshProfileCompletionScoreInTransaction(tx, specialistId);
   });
+}
+
+/**
+ * Transaction-scoped completion refresh for callers that already own the
+ * transaction and have bound the acting staff/owner identity on it. The
+ * caller's document decision, audit row and completion score then commit or
+ * roll back together.
+ */
+export async function refreshProfileCompletionScoreInTransaction(
+  tx: DatabaseTx,
+  specialistId: string,
+): Promise<number | null> {
+  const resolved = await resolveProfileCompletion(tx, specialistId);
+  if (!resolved) return null;
+  const result = await signedProfileTxCall<{ rows: Array<{ karixo_profile_store_completion: boolean }> }>(
+    tx,
+    (xid, nonce) => `karixo.profile.completion.store.v1|${xid}|${nonce}|${specialistId}|${resolved.score}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_profile_store_completion(${specialistId},${resolved.score},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
   if (result.rows[0]?.karixo_profile_store_completion !== true) throw new Error("PROFILE_COMPLETION_NOT_AUTHORIZED");
   return resolved.score;
 }

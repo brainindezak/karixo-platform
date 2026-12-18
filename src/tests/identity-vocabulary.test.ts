@@ -556,10 +556,20 @@ function main() {
   ];
   for (const route of reviewRoutes) {
     const src = readCode(route);
-    check(`3a ${route} delegates to applyIdentityReviewOutcome`, src.includes("applyIdentityReviewOutcome("));
+    check(
+      `3a ${route} delegates to the shared in-transaction identity-review writer`,
+      /applyIdentityReviewOutcome(?:InTransaction)?\(/.test(src)
+    );
     check(`3a ${route} keeps no local REQUIRED_DOCS copy`, !src.includes("REQUIRED_DOCS"));
+    check(
+      `3a ${route} commits the document decision and identity outcome atomically`,
+      src.includes("db.transaction(") &&
+        /applyIdentityReviewOutcomeInTransaction\(\s*tx\b/.test(src) &&
+        src.includes("ReviewRollbackResponse") &&
+        src.includes("instanceof ReviewRollbackResponse")
+    );
   }
-  const reviewCallers = files.filter((f) => /applyIdentityReviewOutcome\(/.test(readCode(f)));
+  const reviewCallers = files.filter((f) => /applyIdentityReviewOutcome(?:InTransaction)?\(/.test(readCode(f)));
   check(
     "3a both (and only both) review endpoints call the shared writer",
     reviewCallers.length === 3, // 2 routes + the definition module

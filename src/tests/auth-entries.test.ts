@@ -292,6 +292,18 @@ console.log("\n══════ 54. SEPARATED AUTH ENTRIES ══════\
     "server page guard preserves ?next= safely",
     guard.includes("sanitizeRedirectUrl") && guard.includes("x-karixo-path")
   );
+  check(
+    "server page guard resolves the session account through the signed bootstrap (RLS-safe)",
+    guard.includes("validateSessionAccount") &&
+      !guard.includes("validateSession(") &&
+      !guard.includes(".from(users)")
+  );
+  check(
+    "server page permission lookup binds the verified RLS identity",
+    guard.includes("runWithRlsUserIdentity") &&
+      guard.includes("resolvePermissionsForUser") &&
+      guard.includes("mustChangePassword")
+  );
 
   const otpVerify = stripComments(read("src/app/api/auth/otp/verify/route.ts"));
   check("OTP verify resolves the entry server-side", otpVerify.includes("isAuthEntryKey(rawEntry)"));

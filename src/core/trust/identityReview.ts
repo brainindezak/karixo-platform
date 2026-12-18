@@ -26,7 +26,7 @@
 // third review surface means calling this function, not re-deriving the rules.
 
 import { desc, eq, sql } from "drizzle-orm";
-import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { PgDatabase } from "drizzle-orm/pg-core";
 import {
   specialistProfiles,
   verificationDocuments,
@@ -36,11 +36,13 @@ import { deriveIdentityLevel, isIdentityApproved } from "./qualification";
 import { latestEffectiveByType } from "./documentValidity";
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "./identityStatus";
 import { reconcileQualificationsOnIdentityApproval } from "./qualification-db";
-import { refreshProfileCompletionScore } from "@/core/specialist/profileCompletion-db";
+import { refreshProfileCompletionScoreInTransaction } from "@/core/specialist/profileCompletion-db";
 import { setRlsUserIdentity } from "@/db/rls-identity";
 import { signedProfileTxCall } from "@/services/profile/signed-profile-db";
+import type { db as rootDb } from "@/db";
 
-type Db = NodePgDatabase;
+type Db = PgDatabase<any, any, any>;
+type DatabaseTx = Parameters<Parameters<typeof rootDb.transaction>[0]>[0];
 
 /**
  * Re-exported so review routes and tests import it from the review writer.
@@ -124,7 +126,28 @@ export async function applyIdentityReviewOutcome(
   actor: IdentityReviewActor,
   event?: IdentityReviewEventContext
 ): Promise<IdentityReviewOutcome | null> {
-  const [profile] = await db
+  return db.transaction((tx) =>
+    applyIdentityReviewOutcomeInTransaction(tx as unknown as DatabaseTx, specialistId, actor, event)
+  );
+}
+
+/**
+ * Transaction-scoped variant: the caller owns the transaction boundary so the
+ * document decision and every derived consequence commit or roll back
+ * together. The caller must have bound the acting staff identity on `tx`.
+ */
+export async function applyIdentityReviewOutcomeInTransaction(
+  tx: DatabaseTx,
+  specialistId: string,
+  actor: IdentityReviewActor,
+  event?: IdentityReviewEventContext
+): Promise<IdentityReviewOutcome | null> {
+  // Bind the acting reviewer before any RLS-protected read. Callers normally
+  // run inside `withStaffAccess`, but direct/service callers must not depend on
+  // ambient identity surviving into this transaction.
+  await setRlsUserIdentity(tx, { kind: "user", subject: actor.id });
+
+  const [profile] = await tx
     .select({
       verificationStatus: specialistProfiles.verificationStatus,
       verificationLevel: specialistProfiles.verificationLevel,
@@ -134,7 +157,7 @@ export async function applyIdentityReviewOutcome(
     .limit(1);
   if (!profile) return null;
 
-  const docRows = await db
+  const docRows = await tx
     .select({
       documentType: verificationDocuments.documentType,
       status: verificationDocuments.status,
@@ -178,19 +201,16 @@ export async function applyIdentityReviewOutcome(
   const now = new Date();
 
   const lastVerificationAt = requiredApproved ? now : null;
-  await db.transaction(async (tx) => {
-    await setRlsUserIdentity(tx, { kind: "user", subject: actor.id });
-    await signedProfileTxCall(
-      tx,
-      (xid, nonce) => `karixo.profile.identity.review.v1|${xid}|${nonce}|${specialistId}|${verificationStatus}|${verificationLevel}|${lastVerificationAt?.getTime() ?? ""}`,
-      (xid, nonce, signature) => sql`SELECT public.karixo_profile_apply_identity_review(
-        ${specialistId},${verificationStatus},${verificationLevel},${lastVerificationAt},${xid}::bigint,${nonce}::uuid,${signature})`,
-    );
-  });
+  await signedProfileTxCall(
+    tx,
+    (xid, nonce) => `karixo.profile.identity.review.v1|${xid}|${nonce}|${specialistId}|${verificationStatus}|${verificationLevel}|${lastVerificationAt?.getTime() ?? ""}`,
+    (xid, nonce, signature) => sql`SELECT public.karixo_profile_apply_identity_review(
+      ${specialistId},${verificationStatus},${verificationLevel},${lastVerificationAt},${xid}::bigint,${nonce}::uuid,${signature})`,
+  );
 
   // Audit trail — written by EVERY review path now, including the canonical
   // admin document review, which previously persisted no event at all.
-  await db.insert(verificationEvents).values({
+  await tx.insert(verificationEvents).values({
     specialistId,
     actorId: actor.id,
     actorRole: actor.role ?? null,
@@ -214,16 +234,19 @@ export async function applyIdentityReviewOutcome(
   // approved. Manual-review rows are never touched by the shared engine.
   let qualificationsReconciled = false;
   if (isIdentityApproved(verificationStatus)) {
-    await reconcileQualificationsOnIdentityApproval(db, {
-      specialistId,
-      identityApproved: true,
-    });
+    await reconcileQualificationsOnIdentityApproval(
+      tx as unknown as Parameters<typeof reconcileQualificationsOnIdentityApproval>[0],
+      {
+        specialistId,
+        identityApproved: true,
+      }
+    );
     qualificationsReconciled = true;
   }
 
   // The "verification" completion item just changed → recompute and persist the
-  // score the booking ladder reads (H-4).
-  const profileCompletionScore = await refreshProfileCompletionScore(db, specialistId, { kind: "user", subject: actor.id });
+  // score the booking ladder reads (H-4). Runs in the SAME transaction.
+  const profileCompletionScore = await refreshProfileCompletionScoreInTransaction(tx, specialistId);
 
   return {
     specialistId,

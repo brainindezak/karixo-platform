@@ -17,39 +17,17 @@
 
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { db } from "@/db";
-import { users } from "@/db/schema";
-import { eq } from "drizzle-orm";
-import { validateSession, SESSION_COOKIE } from "./session-manager";
+import { validateSessionAccount, SESSION_COOKIE } from "./session-manager";
 import { resolvePermissionsForUser } from "./authorization";
 import { isStaffRole } from "@/core/security/accountStatus";
 import { homeForRole } from "@/core/auth/destination";
 import { authEntry, type AuthEntryKey } from "@/core/auth/entries";
 import { sanitizeRedirectUrl } from "@/core/security/redirect-url";
+import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import type { Role } from "@/core/auth/rbac";
 
 /** Where a staff member goes to replace a password the platform issued. */
 export const PASSWORD_CHANGE_PATH = "/admin/account/password";
-
-/**
- * True when the identity still has to replace its password.
- *
- * Fails OPEN on a database error (returns false): the guard above already
- * proved the session and the role, and a drifted schema without the column must
- * not lock every staff member out of the panel.
- */
-async function hasPendingPasswordChange(userId: string): Promise<boolean> {
-  try {
-    const [row] = await db
-      .select({ mustChangePassword: users.mustChangePassword })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
-    return row?.mustChangePassword === true;
-  } catch {
-    return false;
-  }
-}
 
 export interface AuthorizedPageUser {
   id: string;
@@ -97,12 +75,12 @@ export async function requireServerPageRole(
     redirect(await entryLoginUrl(entry));
   }
 
-  const sessionUser = await validateSession(token);
-  if (!sessionUser) {
+  const account = await validateSessionAccount(token);
+  if (!account) {
     redirect(await entryLoginUrl(entry));
   }
 
-  const role = sessionUser.role as Role;
+  const role = account.role as Role;
   if (!allow.includes(role)) {
     redirect(homeForRole(role));
   }
@@ -110,15 +88,17 @@ export async function requireServerPageRole(
   // A password issued by a super admin (or expired by policy) must be replaced
   // before the panel is usable. This is the server-side enforcement of
   // `users.must_change_password`; the login response only *points* here, it
-  // does not enforce anything on its own.
+  // does not enforce anything on its own. The signed session bootstrap returns
+  // the authoritative account row, so this check does not depend on a direct
+  // RLS-protected `users` query (which would silently return no rows outside
+  // the verified identity scope).
   // Only organizational accounts can carry a platform-issued password; public
-  // accounts never do, so they do not pay for the extra query.
-  if (!options.allowPendingPasswordChange && isStaffRole(role)) {
-    const pendingChange = await hasPendingPasswordChange(sessionUser.id);
-    if (pendingChange) redirect(PASSWORD_CHANGE_PATH);
+  // accounts never do.
+  if (!options.allowPendingPasswordChange && isStaffRole(role) && account.mustChangePassword) {
+    redirect(PASSWORD_CHANGE_PATH);
   }
 
-  return { id: sessionUser.id, role };
+  return { id: account.id, role };
 }
 
 /** Any authenticated user (all roles except guest). */
@@ -146,22 +126,22 @@ export async function requireServerPagePermission(
   const token = cookieStore.get(SESSION_COOKIE)?.value;
   if (!token) redirect(await entryLoginUrl(entry));
 
-  const sessionUser = await validateSession(token);
-  if (!sessionUser) redirect(await entryLoginUrl(entry));
+  const account = await validateSessionAccount(token);
+  if (!account) redirect(await entryLoginUrl(entry));
 
-  const [user] = await db
-    .select({ id: users.id, role: users.role })
-    .from(users)
-    .where(eq(users.id, sessionUser.id))
-    .limit(1);
-  if (!user) redirect(await entryLoginUrl(entry));
-
-  const role = user.role as Role;
-  const permissions = await resolvePermissionsForUser(user);
+  const role = account.role as Role;
+  // `user_roles` is RLS-protected. Bind the verified session identity for the
+  // permission lookup; the previous direct `users` re-query ran without a
+  // usable identity scope under the pool adapter and redirected legitimate
+  // staff to the login screen.
+  const permissions = await runWithRlsUserIdentity(
+    { kind: "user", subject: account.id },
+    () => resolvePermissionsForUser({ id: account.id, role }),
+  );
   const allowed =
     permissions.includes("*") ||
     permissionKeys.some((k) => permissions.includes(k));
   if (!allowed) redirect(homeForRole(role));
 
-  return { id: user.id, role };
+  return { id: account.id, role };
 }

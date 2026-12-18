@@ -4,9 +4,20 @@ import { db } from "@/db";
 import { verificationDocuments } from "@/db/schema";
 import { withStaffAccess } from "../../../../../../_lib/authorization";
 import { logActivity } from "../../../../../../_lib/activity";
-import { applyIdentityReviewOutcome } from "@/core/trust/identityReview";
+import { applyIdentityReviewOutcomeInTransaction } from "@/core/trust/identityReview";
 import { parseExpiresAtInput } from "@/core/trust/documentValidity";
 import { isUuid } from "@/core/validation/identifiers";
+
+/**
+ * Carries a ready HTTP error out of the review transaction. Throwing rolls the
+ * document update back instead of committing a decision that could not be
+ * paired with its identity consequence.
+ */
+class ReviewRollbackResponse extends Error {
+  constructor(readonly response: NextResponse) {
+    super("IDENTITY_REVIEW_ROLLBACK");
+  }
+}
 
 // ─── VERIFICATION DOCUMENT REVIEW (admin) ───────────────────────────────────
 // POST /api/admin/specialists/[id]/documents/[docId]/review  { action, note }
@@ -65,7 +76,8 @@ export async function POST(
           eq(verificationDocuments.documentType, docId),
           eq(verificationDocuments.status, "pending"),
         );
-    const matchingDocs = await db
+    const result = await db.transaction(async (tx) => {
+    const matchingDocs = await tx
       .select()
       .from(verificationDocuments)
       .where(documentScope)
@@ -85,7 +97,7 @@ export async function POST(
     }
     const doc = matchingDocs[0];
 
-    const updatedDocs = await db
+    const updatedDocs = await tx
       .update(verificationDocuments)
       .set({
         status: action === "approve" ? "approved" : "rejected",
@@ -109,7 +121,7 @@ export async function POST(
     // Previously this route skipped `verification_events` entirely and never
     // wrote `verification_level`, so a specialist approved here stayed BASIC
     // forever and had their trust score (weight 15/100) permanently suppressed.
-    const outcome = await applyIdentityReviewOutcome(db, id, {
+    const outcome = await applyIdentityReviewOutcomeInTransaction(tx, id, {
       id: staff.ctx.user.id,
       role: staff.ctx.user.role,
     }, {
@@ -120,11 +132,15 @@ export async function POST(
       reason: note ?? undefined,
     });
     if (!outcome) {
-      return NextResponse.json(
+      throw new ReviewRollbackResponse(NextResponse.json(
         { error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" },
         { status: 404 }
-      );
+      ));
     }
+    return { doc, updatedDocs, outcome };
+    });
+    if (result instanceof NextResponse) return result;
+    const { doc, updatedDocs, outcome } = result;
     const nextStatus = outcome.verificationStatus;
 
     await logActivity({
@@ -153,7 +169,8 @@ export async function POST(
         qualificationsReconciled: outcome.qualificationsReconciled,
       },
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof ReviewRollbackResponse) return error.response;
     return NextResponse.json(
       { error: "REVIEW_ERROR", message: "خطا در بررسی مدرک" },
       { status: 500 }
