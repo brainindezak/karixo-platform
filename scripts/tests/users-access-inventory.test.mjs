@@ -22,10 +22,13 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     // specialist names for the audit record. The 0111 identity-review RLS
     // migration moves remaining pre-auth account-state reads and the
     // super-admin bootstrap insert behind signed SECURITY DEFINER RPCs.
-    // Together with the earlier marketplace/report-target reductions this
-    // brings product access to from 44 / insert 2 / update 16. Every change
-    // narrows direct access; nothing may be raised without a fresh review.
-    from: 44, innerJoin: 8, leftJoin: 23, rightJoin: 0, fullJoin: 0,
+    // Server page guards now resolve the session account through that signed
+    // bootstrap and bind the verified RLS identity for permission lookup, so
+    // both direct `users` reads leave page-guard. Together with the earlier
+    // marketplace/report-target reductions this narrows product access to
+    // from 42 / insert 2 / update 16. Every change narrows direct access;
+    // nothing may be raised without a fresh review.
+    from: 42, innerJoin: 8, leftJoin: 23, rightJoin: 0, fullJoin: 0,
     insert: 2, update: 16, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,

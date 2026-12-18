@@ -3,7 +3,7 @@
   "counts": {
     "typescriptFiles": 910,
     "drizzleAll": {
-      "from": 66,
+      "from": 64,
       "innerJoin": 12,
       "leftJoin": 23,
       "rightJoin": 0,
@@ -13,7 +13,7 @@
       "delete": 45
     },
     "drizzleProduct": {
-      "from": 44,
+      "from": 42,
       "innerJoin": 8,
       "leftJoin": 23,
       "rightJoin": 0,
@@ -38,36 +38,6 @@
         "isActive",
         "role",
         "suspendedAt"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/app/api/_lib/page-guard.ts",
-      "line": 43,
-      "operation": "from",
-      "category": "application-service-review",
-      "function": "hasPendingPasswordChange",
-      "referencedColumns": [
-        "id",
-        "mustChangePassword"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/app/api/_lib/page-guard.ts",
-      "line": 152,
-      "operation": "from",
-      "category": "application-service-review",
-      "function": "requireServerPagePermission",
-      "referencedColumns": [
-        "id",
-        "role"
       ],
       "wildcardProjection": false,
       "writeProjections": [],
@@ -1284,7 +1254,7 @@
     {
       "kind": "drizzle",
       "file": "src/core/specialist/profileCompletion-db.ts",
-      "line": 61,
+      "line": 64,
       "operation": "from",
       "category": "application-service-review",
       "function": "resolveProfileCompletion",
@@ -2256,35 +2226,35 @@
     {
       "kind": "drizzle",
       "file": "src/tests/identity-vocabulary.test.ts",
-      "line": 712,
-      "operation": "delete",
-      "category": "test-only",
-      "function": "cleanup",
-      "referencedColumns": [
-        "id"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/tests/identity-vocabulary.test.ts",
-      "line": 716,
-      "operation": "delete",
-      "category": "test-only",
-      "function": "cleanup",
-      "referencedColumns": [
-        "id"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/tests/identity-vocabulary.test.ts",
       "line": 722,
+      "operation": "delete",
+      "category": "test-only",
+      "function": "cleanup",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/identity-vocabulary.test.ts",
+      "line": 726,
+      "operation": "delete",
+      "category": "test-only",
+      "function": "cleanup",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/identity-vocabulary.test.ts",
+      "line": 732,
       "operation": "insert",
       "category": "test-only",
       "function": "insertPair",
@@ -2303,7 +2273,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/identity-vocabulary.test.ts",
-      "line": 736,
+      "line": 746,
       "operation": "insert",
       "category": "test-only",
       "function": "insertPair",
