@@ -80,11 +80,6 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/specialists" className="text-text-secondary transition-colors hover:text-accent">
-                  فهرست متخصصان احراز شده
-                </Link>
-              </li>
-              <li>
                 <Link href="/about" className="text-text-secondary transition-colors hover:text-accent">
                   درباره کاریکسو
                 </Link>

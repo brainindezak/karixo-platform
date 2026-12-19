@@ -11,6 +11,7 @@ import { parseLimit } from "../_lib/pagination";
 import { enforceRateLimit } from "../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 import { extractIp } from "@/core/utils/userAgent";
+import { requireCallerUser } from "../_lib/slice";
 
 export interface SearchResult {
   id: string;
@@ -122,18 +123,22 @@ export async function GET(req: NextRequest) {
   // catalog walk reads live rows, so nothing is missed and nothing is matched
   // twice.)
 
-  // Specialists: live PostgreSQL, always filtered to verified + active,
-  // Persian-robust ILIKE (ZWNJ / letterform / digits).
-  const specialists = await searchSpecialistsDb({ search: query, limit });
-  for (const specialist of specialists) {
-    pushResult({
-      id: specialist.id,
-      type: "specialist",
-      title: specialist.fullName,
-      subtitle: `${specialist.skills[0] ?? ""} • ${specialist.cityName ?? ""}`,
-      icon: "👤",
-      href: `/specialists/${specialist.id}`,
-    });
+  // Specialist discovery is a customer-only feature. Catalog/geography search
+  // remains available, but specialist names and profile URLs are never emitted
+  // to guests, providers, or staff from this generic endpoint.
+  const auth = await requireCallerUser(req);
+  if (auth.ok && auth.callerUser.user.role === "client") {
+    const specialists = await searchSpecialistsDb({ search: query, limit });
+    for (const specialist of specialists) {
+      pushResult({
+        id: specialist.id,
+        type: "specialist",
+        title: specialist.fullName,
+        subtitle: `${specialist.skills[0] ?? ""} • ${specialist.cityName ?? ""}`,
+        icon: "👤",
+        href: `/specialists/${specialist.id}`,
+      });
+    }
   }
 
   // Provinces

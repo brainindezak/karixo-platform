@@ -15,15 +15,20 @@ import {
 } from "@/db/schema";
 
 import { identityApprovedFilter } from "@/db/identity-status";
-import { DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
+import {
+  DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS,
+  PUBLIC_QUALIFIED_SERVICE_CONDITION,
+} from "@/services/search/specialistSearch";
+import { activeServiceCategoryChain } from "@/db/catalog";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
 import { parseLimit, parsePage } from "../_lib/pagination";
+import { requireMarketplaceClient } from "../_lib/slice";
 
 /**
- * Public specialist search — Customer Marketplace DB-FIRST.
- * 100% PostgreSQL + Drizzle, no mock registry, real pagination/sorting/filtering.
- * All filtering is done in SQL, never by fetching whole dataset to Node.
+ * Customer-only specialist search — DB-FIRST.
+ * 100% PostgreSQL + Drizzle, with role enforcement before query execution.
+ * All filtering is done in SQL, never by fetching the whole dataset to Node.
  */
 
 const ALLOWED_SORT_BY = ["rating", "jobs", "reviews", "experience", "price"] as const;
@@ -74,6 +79,8 @@ function inCategorySubtree(serviceCategoryId: unknown, rootSlug: string) {
 }
 
 export async function GET(req: NextRequest) {
+  const auth = await requireMarketplaceClient(req);
+  if (!auth.ok) return auth.res;
   const url = new URL(req.url);
 
   const search = url.searchParams.get("search")?.trim() || "";
@@ -111,6 +118,7 @@ export async function GET(req: NextRequest) {
   // Public marketplace searches must never reveal unapproved specialist profiles.
   // Staff review queues use the separately authorized /api/admin/specialists API.
   conditions.push(identityApprovedFilter());
+  conditions.push(PUBLIC_QUALIFIED_SERVICE_CONDITION);
 
   if (availableParam === "true") {
     conditions.push(eq(specialistProfiles.isAvailable, true));
@@ -149,14 +157,17 @@ export async function GET(req: NextRequest) {
 
   if (search) {
     const like = `%${search}%`;
-    conditions.push(
-      sql`(
-        ${marketplaceSpecialistAccounts.firstName} ilike ${like} or
-        ${marketplaceSpecialistAccounts.lastName} ilike ${like} or
-        ${specialistProfiles.bio} ilike ${like} or
-        ${specialistProfiles.skills}::text ilike ${like}
-      )`
-    );
+    conditions.push(sql`exists (
+      select 1 from ${specialistServices} ss
+      inner join ${services} svc on ss.service_id = svc.id
+      inner join ${specialistServiceQualifications} q
+        on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
+      where ss.specialist_id = ${specialistProfiles.id}
+        and ss.is_active = true and svc.is_active = true
+        and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+        and (${activeServiceChain(sql`svc.category_id`)} )
+        and (svc.name ilike ${like} or svc.slug ilike ${like} or svc.attributes::text ilike ${like})
+    )`);
   }
 
   // Category / specialty / subcategory via EXISTS subqueries — real DB
@@ -264,12 +275,21 @@ export async function GET(req: NextRequest) {
         id: specialistProfiles.id,
         firstName: marketplaceSpecialistAccounts.firstName,
         lastName: marketplaceSpecialistAccounts.lastName,
-        avatarUrl: marketplaceSpecialistAccounts.avatarUrl,
         bio: specialistProfiles.bio,
         rating: specialistProfiles.rating,
         totalReviews: specialistProfiles.totalReviews,
         completedJobs: specialistProfiles.completedJobs,
-        skills: specialistProfiles.skills,
+        skills: sql<string[]>`coalesce(array(
+          select distinct svc.name from ${specialistServices} ss
+          inner join ${services} svc on svc.id = ss.service_id
+          inner join ${specialistServiceQualifications} q
+            on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
+          where ss.specialist_id = ${specialistProfiles.id}
+            and ss.is_active = true and svc.is_active = true
+            and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+            and ${activeServiceCategoryChain(sql`svc.category_id`)}
+          order by svc.name
+        ), ARRAY[]::text[])`,
         provinceId: specialistProfiles.provinceId,
         cityId: specialistProfiles.cityId,
         provinceName: provinces.name,
@@ -296,7 +316,8 @@ export async function GET(req: NextRequest) {
       firstName: r.firstName ?? "",
       lastName: r.lastName ?? "",
       fullName: `${r.firstName ?? ""} ${r.lastName ?? ""}`.trim() || "متخصص",
-      avatarUrl: r.avatarUrl,
+      // No reviewer-approved specialist avatar publication path exists yet.
+      avatarUrl: null,
       bio: r.bio ?? "",
       rating: r.rating == null || r.totalReviews <= 0 ? null : Number(r.rating),
       totalReviews: r.totalReviews,

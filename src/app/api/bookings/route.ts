@@ -13,6 +13,7 @@ import {
   conversations,
   specialistProfiles,
   bookingRiskAssessments,
+  serviceContracts,
 } from "@/db/schema";
 import { eq, and, desc, count, sql } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser, withCallerUser } from "../_lib/slice";
@@ -35,6 +36,7 @@ import { calculateCustomerReliability, shouldRequireDepositForCustomer, getCusto
 import { assessBookingRisk } from "@/core/booking/riskEngine";
 import { calculateDeposit } from "@/core/booking/depositSystem";
 import { bookingTypeForMode } from "@/db/service-workflow";
+import { createContractForDirectBooking } from "@/services/finance/contract-service";
 import { resolveServiceBookingProfile } from "@/db/service-booking-db";
 import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
 import { checkServiceEligibility } from "@/core/trust/qualification-db";
@@ -70,7 +72,9 @@ export async function GET(req: NextRequest) {
     id:bookings.id,specialistId:bookings.specialistId,clientId:bookings.clientId,serviceId:bookings.serviceId,
     bookingDate:bookings.bookingDate,startTime:bookings.startTime,endTime:bookings.endTime,status:bookings.status,
     price:bookings.price,clientNotes:bookings.clientNotes,createdAt:bookings.createdAt,
+    contractId:serviceContracts.id,contractCurrency:serviceContracts.currency,
   }).from(bookings)
+    .leftJoin(serviceContracts, eq(serviceContracts.bookingId, bookings.id))
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(desc(bookings.createdAt))
     .limit(50);
@@ -387,6 +391,8 @@ export async function POST(req: NextRequest) {
 
   const id = generateBookingId();
   const endTime = targetSlot.endTime;
+  let directContractId: string | undefined;
+  let directContractCurrency: "TOMAN" | "IRR" | undefined;
 
   try {
     // The booking, its audit event, its risk log, the conversation and both
@@ -447,6 +453,25 @@ export async function POST(req: NextRequest) {
       remainingAmount:bookings.remainingAmount,isDepositRequired:bookings.isDepositRequired,
       createdAt:bookings.createdAt,updatedAt:bookings.updatedAt,
     });
+
+    // Attach priced direct bookings to the same versioned contract/commission
+    // evidence model used by accepted marketplace offers. The legacy booking
+    // deposit/payment columns remain authoritative for this booking; this
+    // snapshot does not initiate or recalculate a charge.
+    if (finalBookingType === "direct" && auth.callerUser.user.role === "client" && basePrice > 0) {
+      const directContract = await createContractForDirectBooking(tx as never, {
+        bookingId: id,
+        customerUserId: auth.callerUser.user.id,
+        specialistId,
+        price: basePrice,
+        categoryId: service?.categoryId,
+        serviceId: resolvedBooking.serviceId,
+        depositAmount: depositCalc.depositAmount,
+        remainingAmount: depositCalc.remainingAmount,
+      });
+      directContractId = directContract.contractId;
+      directContractCurrency = directContract.quote.currency;
+    }
 
     const [bookingEvent] = await tx.insert(bookingEvents).values({
       bookingId: id,
@@ -522,6 +547,7 @@ export async function POST(req: NextRequest) {
       success: true,
       data: {
         ...inserted,
+        ...(directContractId && directContractCurrency ? { contractId: directContractId, contractCurrency: directContractCurrency } : {}),
         deposit: depositCalc,
         permission,
       },

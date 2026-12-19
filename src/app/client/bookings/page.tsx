@@ -13,6 +13,7 @@ import { AppPage } from "@/components/layout/AppPage";
 import { Calendar } from "lucide-react";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
+import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
 
 interface Booking {
   id: string;
@@ -23,6 +24,8 @@ interface Booking {
   endTime: string;
   status: string;
   price: string;
+  contractId: string | null;
+  contractCurrency: "TOMAN" | "IRR" | null;
   createdAt: string;
 }
 
@@ -109,6 +112,7 @@ export default function ClientBookingsPage() {
                       <p className="text-sm text-text-secondary">پرداخت آنلاین این رزرو فعال نیست. برای بررسی وضعیت با پشتیبانی تماس بگیرید.</p>
                     )}
                   </div>
+                  {b.contractId && <div className="mt-4"><ContractAmountPanel contractId={b.contractId} currency={b.contractCurrency ?? "TOMAN"} participantRole="client" /></div>}
                 </div>
               );
             })}

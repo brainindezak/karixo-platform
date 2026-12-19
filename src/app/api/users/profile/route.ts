@@ -122,7 +122,12 @@ export async function PATCH(req: NextRequest) {
   }
   if (input.avatarUrl !== undefined) {
     if (input.avatarUrl === null) patch.avatarUrl = null;
-    else if (typeof input.avatarUrl === "string" && input.avatarUrl.length <= MAX_AVATAR && isSafeAvatarUrl(input.avatarUrl)) patch.avatarUrl = input.avatarUrl;
+    else if (auth.callerUser.user.role === "specialist") {
+      return NextResponse.json({
+        error: "PHOTO_REVIEW_REQUIRED",
+        message: "انتشار یا تغییر تصویر پروفایل متخصص تا اتصال مسیر بازبینی انسانی مجاز نیست",
+      }, { status: 403 });
+    } else if (typeof input.avatarUrl === "string" && input.avatarUrl.length <= MAX_AVATAR && isSafeAvatarUrl(input.avatarUrl)) patch.avatarUrl = input.avatarUrl;
     else return validationError("آدرس تصویر پروفایل نامعتبر است");
   }
 

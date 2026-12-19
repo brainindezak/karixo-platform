@@ -549,11 +549,11 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:authA},tx=>tx.execute(sql`UPDATE public.direct_upload_intents SET status='processing' WHERE id=${uploadIntentA}`))).rowCount,1,
       'owner can advance their direct upload lifecycle');
     const anonymousFileRows=await runtime.query('SELECT id FROM public.stored_files ORDER BY id');
-    assert.deepEqual(anonymousFileRows.rows,[{id:publicRequestFile},{id:publicFileA}].sort((a,b)=>a.id.localeCompare(b.id)),
-      'an unscoped runtime query sees only explicitly public media, not any private object key');
+    assert.deepEqual(anonymousFileRows.rows,[{id:publicRequestFile}],
+      'an unscoped runtime query sees only public non-specialist-owned media, not specialist avatars or private object keys');
     const ownerFileRows=await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`SELECT id,object_key FROM public.stored_files ORDER BY id`));
-    assert.deepEqual(ownerFileRows.rows.sort((a,b)=>a.id.localeCompare(b.id)),[{id:fileA,object_key:'documents/private-a.pdf'},{id:publicFileA,object_key:'avatars/public-a.png'},{id:publicRequestFile,object_key:'requests/public-a.pdf'},{id:privateRequestFile,object_key:'requests/private-a.pdf'}].sort((a,b)=>a.id.localeCompare(b.id)),
-      'file owner sees their private document and public media, but not another specialist’s object key');
+    assert.deepEqual(ownerFileRows.rows.sort((a,b)=>a.id.localeCompare(b.id)),[{id:fileA,object_key:'documents/private-a.pdf'},{id:publicRequestFile,object_key:'requests/public-a.pdf'},{id:privateRequestFile,object_key:'requests/private-a.pdf'}].sort((a,b)=>a.id.localeCompare(b.id)),
+      'specialist-owned public avatar metadata stays hidden even from its owner; private files and allowed request media retain their scoped access');
     const supportFileRows=await withRlsUserTransaction(database,{kind:'user',subject:docSupport},tx=>tx.execute(sql`SELECT id FROM public.stored_files WHERE visibility='private'`));
     assert.equal(supportFileRows.rowCount,0,'support without verification permission cannot enumerate private files');
     const {rows:[bankCardAcl]}=await admin.query(`SELECT
@@ -589,8 +589,8 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     const unrelatedRequestRows=await withRlsUserTransaction(database,{kind:'user',subject:docUnrelatedSpecialist},tx=>tx.execute(sql`SELECT id FROM public.stored_files WHERE id=${privateRequestFile}`));
     assert.equal(unrelatedRequestRows.rowCount,0,'an unrelated specialist cannot enumerate another client’s private request attachment');
     const reviewerFileRows=await withRlsUserTransaction(database,{kind:'user',subject:docModerator},tx=>tx.execute(sql`SELECT id FROM public.stored_files ORDER BY id`));
-    assert.deepEqual(reviewerFileRows.rows.map(row=>row.id).sort(),[fileA,fileB,publicFileA,publicRequestFile].sort(),
-      'document reviewer sees only submitted evidence files and public media, not unrelated private uploads');
+    assert.deepEqual(reviewerFileRows.rows.map(row=>row.id).sort(),[fileA,fileB,publicRequestFile].sort(),
+      'document reviewer sees only submitted evidence files and permitted public media, not specialist avatars or unrelated private uploads');
     const backendRoleExists=await admin.query("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='karixo_backend_api'");
     if (backendRoleExists.rowCount) {
       await admin.query('BEGIN');
@@ -601,8 +601,8 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
         await admin.query('SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)',
           [proof.subject,proof.issuedAt,proof.nonce,proof.transactionId,proof.signature]);
         const backendRows=await admin.query('SELECT id FROM public.stored_files ORDER BY id');
-        assert.deepEqual(backendRows.rows.map(row=>row.id).sort(),[fileA,publicFileA,publicRequestFile,privateRequestFile].sort(),
-          'independent backend role path accepts verified transaction identity and enforces file row policy');
+        assert.deepEqual(backendRows.rows.map(row=>row.id).sort(),[fileA,publicRequestFile,privateRequestFile].sort(),
+          'independent backend role path accepts verified transaction identity and enforces specialist avatar privacy');
         await admin.query('COMMIT');
       } catch (error) { await admin.query('ROLLBACK'); throw error; }
     }
@@ -614,6 +614,10 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       INSERT INTO public.stored_files(owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
       VALUES (${docOwnerA},'documents','documents/public.pdf','documents','application/pdf',100,'public')`)),
       error=>(error.cause?.code??error.code)==='42501','private document upload cannot be published through direct SQL');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`
+      INSERT INTO public.stored_files(owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES (${docOwnerA},'avatars',${`avatars/public-specialist-${crypto.randomUUID()}.png`},'avatars','image/png',100,'public')`)),
+      error=>(error.cause?.code??error.code)==='42501','specialist public avatar publication is denied by the database boundary');
     const validPublicUpload=await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>tx.execute(sql`
       INSERT INTO public.stored_files(owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
       VALUES (${docOwnerA},'attachments',${`general/${crypto.randomUUID()}.png`},'general','image/png',100,'public') RETURNING id`));
@@ -2895,4 +2899,43 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     await admin.query('DELETE FROM karixo_private.rls_signing_key WHERE singleton=true').catch(() => {});
     await Promise.all([admin.end(), tableOwner.end(), runtime.end(), otherRuntime.end(), pool.end()]);
   }
+});
+
+test('versioned commission policies and contract evidence are append-only and retain scope on target deletion', async () => {
+  assert.ok(adminUrl && runtimeUrl, 'isolated local runner must supply admin/runtime DSNs');
+  const admin = new pg.Client(adminUrl);
+  const runtime = new pg.Client(runtimeUrl);
+  await Promise.all([admin.connect(), runtime.connect()]);
+  try {
+    const { rows: [rls] } = await admin.query(`SELECT
+      (SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid='public.fee_policies'::regclass) AS fee_rls,
+      (SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid='public.service_contracts'::regclass) AS contract_rls,
+      NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polrelid='public.fee_policies'::regclass AND polcmd IN ('w','d')) AS fee_no_update_delete,
+      NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polrelid='public.service_contracts'::regclass AND polcmd IN ('w','d')) AS contract_no_update_delete,
+      EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polrelid='public.fee_policies'::regclass AND polcmd='r' AND (SELECT oid FROM pg_catalog.pg_roles WHERE rolname='karixo_runtime')=ANY(polroles)) AS fee_read_policy,
+      EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polrelid='public.fee_policies'::regclass AND polcmd='a' AND (SELECT oid FROM pg_catalog.pg_roles WHERE rolname='karixo_runtime')=ANY(polroles)) AS fee_insert_policy`);
+    assert.deepEqual(rls, { fee_rls: true, contract_rls: true, fee_no_update_delete: true,
+      contract_no_update_delete: true, fee_read_policy: true, fee_insert_policy: true });
+
+    await runtime.query('BEGIN');
+    try {
+      const changed = await runtime.query("UPDATE public.fee_policies SET name=name WHERE id='fee_policy_default_v1'");
+      assert.equal(changed.rowCount, 0, 'runtime cannot rewrite an existing policy or its historical meaning');
+      const deleted = await runtime.query("DELETE FROM public.fee_policies WHERE id='fee_policy_default_v1'");
+      assert.equal(deleted.rowCount, 0, 'runtime cannot delete policy history');
+      await assert.rejects(runtime.query(`INSERT INTO public.fee_policies(id,version,name)
+        VALUES ($1,2147483000,'unprivileged fixture')`, [`rls-policy-${crypto.randomUUID()}`]),
+        error => error.code === '42501', 'policy publication requires verified finance staff RLS identity');
+    } finally { await runtime.query('ROLLBACK'); }
+
+    const { rows: [fk] } = await admin.query(`SELECT
+      (SELECT confdeltype FROM pg_catalog.pg_constraint WHERE conrelid='public.fee_policies'::regclass AND conname='fee_policies_specialist_id_fk') AS specialist_scope_delete,
+      (SELECT confdeltype FROM pg_catalog.pg_constraint WHERE conrelid='public.fee_policies'::regclass AND conname='fee_policies_category_id_categories_id_fk') AS category_scope_delete,
+      (SELECT confdeltype FROM pg_catalog.pg_constraint WHERE conrelid='public.fee_policies'::regclass AND conname='fee_policies_service_id_services_id_fk') AS service_scope_delete,
+      (SELECT confdeltype FROM pg_catalog.pg_constraint WHERE conrelid='public.service_contracts'::regclass AND conname='service_contracts_request_id_requests_id_fk') AS contract_request_delete,
+      (SELECT confdeltype FROM pg_catalog.pg_constraint WHERE conrelid='public.service_contracts'::regclass AND conname='service_contracts_offer_id_offers_id_fk') AS contract_offer_delete`);
+    assert.deepEqual(fk, { specialist_scope_delete: 'r', category_scope_delete: 'r', service_scope_delete: 'r',
+      contract_request_delete: 'r', contract_offer_delete: 'r' },
+      'deleting a scope target cannot broaden a fee policy, and request/offer cleanup cannot erase contract evidence');
+  } finally { await Promise.all([admin.end(), runtime.end()]); }
 });

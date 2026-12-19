@@ -88,7 +88,7 @@ check(
 {
   const src = readFileSync(join(API_ROOT, "payments", "commission", "route.ts"), "utf8");
 
-  check("commission: requires an authenticated caller", src.includes("requireCallerUser"));
+  check("commission: requires an authenticated caller and runs reads under its verified RLS identity", src.includes("withCallerUser"));
 
   // The regression we are guarding: reading the rate table off the request.
   const clientControlled = [
@@ -105,10 +105,9 @@ check(
   );
 
   check(
-    "commission: uses server-side constants",
-    src.includes("DEFAULT_COMMISSION_PERCENTAGE") &&
-      src.includes("MIN_TRANSACTION_AMOUNT") &&
-      src.includes("MAX_TRANSACTION_AMOUNT")
+    "commission: quote is derived from a persisted offer and the shared versioned policy resolver",
+    src.includes("quoteForOffer") && src.includes("offerId") &&
+      !src.includes("body.amount") && src.includes("chargeAuthorized: false")
   );
 }
 
@@ -274,7 +273,8 @@ for (const [route, budget] of [
 
   // The legacy-login adapter adds route + POST; the disk capability adds GET
   // + HEAD; identity-document batch and bootstrap TOTP each add a guarded POST.
-  check("route census matches the reviewed API surface", routes.length === 177 && handlerCount === 229, { routeFiles: routes.length, handlers: handlerCount });
+  // Contract amount negotiation, invoice issue/list, and finance invoice review add 4 routes / 6 handlers.
+  check("route census matches the reviewed API surface", routes.length === 183 && handlerCount === 238, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");

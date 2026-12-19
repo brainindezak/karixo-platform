@@ -55,6 +55,7 @@ import {
 } from "@/core/trust/verificationPolicy";
 import { GET as specialistsApi } from "@/app/api/specialists/route";
 import { GET as exploreSpecialistApi } from "@/app/api/explore/specialists/[id]/route";
+import { createSession } from "@/app/api/_lib/session-manager";
 
 let passed = 0;
 let failed = 0;
@@ -700,6 +701,16 @@ async function testMigrationAndDb() {
     })
     .onConflictDoNothing();
 
+  const marketplaceClientId = `usr_qual_client_${Date.now()}`;
+  await db.insert(users).values({
+    id: marketplaceClientId,
+    phone: `0913${String(Date.now()).slice(-7)}`,
+    role: "client",
+    isActive: true,
+  });
+  const { token: marketplaceToken } = await createSession({ userId: marketplaceClientId });
+  const marketplaceHeaders = { cookie: `karixo_session=${marketplaceToken}` };
+
   const lowSvc = serviceIdFromSlug("home-cleaning");
   const highSvc = serviceIdFromSlug("ac-repair");
   await db
@@ -728,21 +739,21 @@ async function testMigrationAndDb() {
 
   // 5.3 /api/specialists service filter — only approved-qualified specialists match.
   const itemsOf = (body: any): any[] => (Array.isArray(body?.data) ? body.data : body?.data?.items ?? []);
-  const okRes = await specialistsApi(new NextRequest(`http://localhost:3000/api/specialists?specialty=home-cleaning`));
+  const okRes = await specialistsApi(new NextRequest(`http://localhost:3000/api/specialists?specialty=home-cleaning`, { headers: marketplaceHeaders }));
   const okBody = await okRes.json();
   check("5.3 marketplace specialty filter includes qualified specialist", itemsOf(okBody).some((s: any) => s.id === tmpId), okBody?.data);
-  const blockedRes = await specialistsApi(new NextRequest(`http://localhost:3000/api/specialists?specialty=ac-repair`));
+  const blockedRes = await specialistsApi(new NextRequest(`http://localhost:3000/api/specialists?specialty=ac-repair`, { headers: marketplaceHeaders }));
   const blockedBody = await blockedRes.json();
   check("5.3 marketplace specialty filter excludes unqualified (review_required)", !itemsOf(blockedBody).some((s: any) => s.id === tmpId), blockedBody?.data);
 
   // 5.4 explore public profile — server-derived qualification badges, no PII.
-  const expRes = await exploreSpecialistApi(new NextRequest(`http://localhost:3000/api/explore/specialists/${tmpId}`), { params: Promise.resolve({ id: tmpId }) } as any);
+  const expRes = await exploreSpecialistApi(new NextRequest(`http://localhost:3000/api/explore/specialists/${tmpId}`, { headers: marketplaceHeaders }), { params: Promise.resolve({ id: tmpId }) } as any);
   const expBody = await expRes.json();
   const quals = expBody?.data?.qualifications ?? [];
   const lowBadge = quals.find((q: any) => q.serviceSlug === "home-cleaning");
   const highBadge = quals.find((q: any) => q.serviceSlug === "ac-repair");
   check("5.4 profile shows LOW service as qualified", lowBadge?.qualified === true, lowBadge);
-  check("5.4 profile shows HIGH service as not qualified", highBadge?.qualified === false, highBadge);
+  check("5.4 profile omits a non-approved service from public qualification claims", highBadge === undefined, highBadge);
   check("5.4 profile badges are public-safe (no URLs, no doc ids)", !JSON.stringify(expBody).includes("file_url") && !JSON.stringify(expBody).includes("http"), "ok");
 
   // 5.6 reconcileQualificationsOnIdentityApproval: a LOW claim made BEFORE
@@ -771,6 +782,7 @@ async function testMigrationAndDb() {
   await db.delete(specialistServiceQualifications).where(eq(specialistServiceQualifications.specialistId, tmpId));
   await db.delete(specialistProfiles).where(eq(specialistProfiles.id, tmpId));
   await db.delete(users).where(eq(users.id, tmpUserId));
+  await db.delete(users).where(eq(users.id, marketplaceClientId));
   check("5.5 temp fixtures cleaned up", true);
 }
 

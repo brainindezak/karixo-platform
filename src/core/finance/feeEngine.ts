@@ -1,8 +1,8 @@
 // ─── KARIXO FEE ENGINE ─────────────────────────────────────────────────────
-// Versioned, snapshot-friendly fee quotes. Rates are NEVER invented here:
-// they come from an explicit FeePolicy (seeded from the existing 10% default
-// + category commission rules). Contract snapshots freeze the version so a
-// later policy change cannot rewrite an old deal.
+// Versioned, snapshot-friendly fee quotes. New contract rates are selected by
+// the database-backed versioned policy resolver in contract-service. The
+// static commissionEngine rules remain only for legacy compatibility/tests;
+// accepted contracts snapshot a policy version so later edits are non-retroactive.
 
 import {
   PLATFORM_CURRENCY,
@@ -57,9 +57,8 @@ export interface FeeQuote {
 }
 
 /**
- * Default policy = repository seed, not a newly invented rate.
- * Specialist % ← SEED_SYSTEM_SETTINGS["commission.default_percentage"] (10).
- * Customer % ← 0 because no customer-fee key exists in seed/product.
+ * Code fallback for bootstrap/test cases only. Production contracts resolve
+ * the published fee_policies version. Customer commission is always zero.
  */
 export const DEFAULT_FEE_POLICY: FeePolicy = {
   id: "fee_policy_default_v1",

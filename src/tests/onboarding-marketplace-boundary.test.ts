@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { resolveOnboardingState } from "@/core/specialist/onboardingState";
+import { resolvePostAuthDestination } from "@/core/auth/destination";
+
+const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
+
+const noService = {
+  identityApproved: true,
+  hasClaimedService: false,
+  hasSubmittedDocuments: true,
+  identityDocumentsComplete: true,
+};
+const selectedOnly = {
+  identityApproved: false,
+  hasClaimedService: true,
+  hasSubmittedDocuments: true,
+  identityDocumentsComplete: false,
+};
+const ready = { ...selectedOnly, identityApproved: true, identityDocumentsComplete: true };
+
+assert.equal(resolveOnboardingState({ step: "complete" }, noService).state.step, "services",
+  "stored complete must not override a missing active service claim");
+assert.equal(resolveOnboardingState({ step: "complete" }, selectedOnly).state.step, "identity",
+  "stored complete must not override an unapproved identity");
+assert.equal(resolveOnboardingState({ step: "services" }, ready).state.step, "complete",
+  "legacy/stale stored progress is repaired from real persisted facts");
+assert.equal(resolvePostAuthDestination({
+  role: "specialist", requestedPath: "/specialist/dashboard", specialistOnboardingComplete: false,
+  specialistOnboardingPath: "/specialist/verification",
+}), "/specialist/verification", "crafted next cannot bypass onboarding");
+
+const pageGuard = read("src/app/api/_lib/page-guard.ts");
+const capabilityGate = read("src/app/api/_lib/capability.ts");
+const marketLayout = read("src/app/specialists/layout.tsx");
+const directory = read("src/app/api/specialists/route.ts");
+const explore = read("src/app/api/explore/specialists/route.ts");
+const exploreProfile = read("src/app/api/explore/specialists/[id]/route.ts");
+const agentSearch = read("src/app/api/agent/search/route.ts");
+const availability = read("src/app/api/specialists/[id]/availability/route.ts");
+const search = read("src/app/api/search/route.ts");
+const searchService = read("src/services/search/specialistSearch.ts");
+const selector = read("src/components/specialist/SpecialtySelector.tsx");
+const runtimeDocker = read("Dockerfile");
+const fileUpload = read("src/app/api/files/upload/route.ts");
+const profileApi = read("src/app/api/specialists/me/route.ts");
+const userProfileApi = read("src/app/api/users/profile/route.ts");
+const directUpload = read("src/app/api/files/direct/route.ts");
+const onboardingApi = read("src/app/api/specialists/me/onboarding/route.ts");
+const specialtyApi = read("src/app/api/specialists/me/specialties/route.ts");
+const avatarBoundaryMigration = read("drizzle/0113_specialist_avatar_publication_boundary.sql");
+const bankCardsApi = read("src/app/api/specialists/me/cards/route.ts");
+const serviceConfigsApi = read("src/app/api/specialists/me/service-booking-configs/route.ts");
+
+assert.match(pageGuard, /resolveSpecialistOnboardingComplete/);
+assert.match(pageGuard, /allowedForOnboarding/);
+assert.match(capabilityGate, /ONBOARDING_REQUIRED/);
+assert.match(capabilityGate, /allowDuringOnboarding/);
+assert.doesNotMatch(capabilityGate, /new Set\(\[\s*"profile"/);
+assert.match(marketLayout, /requireServerPageRole\(\["client"\]\)/);
+for (const route of [directory, explore, exploreProfile, availability, agentSearch]) {
+  assert.match(route, /requireMarketplaceClient/);
+}
+assert.match(search, /auth\.callerUser\.user\.role === "client"/,
+  "global search must not disclose specialist names to other audiences");
+assert.match(searchService, /PUBLIC_QUALIFIED_SERVICE_CONDITION/);
+assert.match(searchService, /q\.status = 'approved'/);
+assert.match(searchService, /svc\.attributes::text ilike/);
+assert.match(selector, /جستجوی یکپارچه در همه خدمات/);
+assert.match(selector, /service\.keywords/);
+assert.match(runtimeDocker, /scripts\/hash-password\.mjs/);
+assert.match(fileUpload, /bucketForFolder\(folder\) === "avatars" && auth\.callerUser\.user\.role === "specialist"/);
+assert.match(fileUpload, /scan === "unavailable" && \(isProductionRuntime\(\) \|\| hasConfiguredScanner\(\)/);
+assert.match(directUpload, /!isProductionRuntime\(\) && !hasConfiguredScanner\(\)/);
+assert.match(selector, /selectionError/);
+assert.match(selector, /برای جلوگیری از حذف ناخواسته/);
+assert.match(selector, /disabled=\{saving \|\| loadingSelection \|\| selectionError\}/);
+assert.doesNotMatch(bankCardsApi, /allowDuringOnboarding: true/);
+assert.doesNotMatch(serviceConfigsApi, /allowDuringOnboarding: true/);
+assert.match(directUpload, /folder === 'avatars' && user\.role === 'specialist'/);
+assert.match(userProfileApi, /auth\.callerUser\.user\.role === "specialist"/);
+assert.match(onboardingApi, /enterRlsUserIdentity/);
+assert.match(specialtyApi, /enterRlsUserIdentity/);
+assert.match(specialtyApi, /for\("update"\)/);
+assert.match(avatarBoundaryMigration, /AS RESTRICTIVE FOR SELECT TO karixo_runtime/);
+assert.match(avatarBoundaryMigration, /AS RESTRICTIVE FOR INSERT TO karixo_runtime/);
+assert.match(avatarBoundaryMigration, /karixo_rls_is_specialist_account/);
+assert.match(profileApi, /PHOTO_REVIEW_REQUIRED/);
+assert.match(profileApi, /body\.avatarUrl !== undefined && body\.avatarUrl !== null/);
+
+console.log("Onboarding, marketplace, media privacy, ClamAV and customer-boundary contracts passed.");

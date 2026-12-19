@@ -11,8 +11,12 @@ import {
   marketplaceSpecialistAccounts,
 } from "@/db/schema";
 import { identityApprovedFilter } from "@/db/identity-status";
+import { PUBLIC_QUALIFIED_SERVICE_CONDITION } from "@/services/search/specialistSearch";
+import { activeServiceCategoryChain } from "@/db/catalog";
+import { specialistServices, specialistServiceQualifications, services } from "@/db/schema";
 import { generateAvailableSlots, getNextAvailableSlot } from "@/core/booking/availabilityEngine";
 import { isDevelopmentOnlySpecialistId } from "@/core/dev/testData";
+import { requireMarketplaceClient } from "../../../_lib/slice";
 
 const MAX_RANGE_DAYS = 31;
 
@@ -29,6 +33,8 @@ function error(message: string, status: number) {
 // ─── PUBLIC AVAILABILITY — CUSTOMER VIEW ──────────────────────────────────
 // GET /api/specialists/[id]/availability?from=YYYY-MM-DD&to=YYYY-MM-DD&serviceId=...
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const auth = await requireMarketplaceClient(req);
+  if (!auth.ok) return auth.res;
   const { id: specialistId } = await params;
   if (isDevelopmentOnlySpecialistId(specialistId)) {
     return NextResponse.json({ success: false, error: "NOT_FOUND" }, { status: 404 });
@@ -55,7 +61,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     .select({ isAvailable: specialistProfiles.isAvailable, isActive: marketplaceSpecialistAccounts.isActive })
     .from(specialistProfiles)
     .innerJoin(marketplaceSpecialistAccounts, eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId))
-    .where(and(eq(specialistProfiles.id, specialistId), identityApprovedFilter()))
+    .where(and(eq(specialistProfiles.id, specialistId), identityApprovedFilter(), PUBLIC_QUALIFIED_SERVICE_CONDITION))
     .limit(1);
   if (!profile || !profile.isActive || !profile.isAvailable) {
     return NextResponse.json({ success: false, error: "NOT_FOUND" }, { status: 404 });
@@ -78,10 +84,23 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const [config] = await db
       .select({ bookingType: serviceBookingConfigs.bookingType })
       .from(serviceBookingConfigs)
+      .innerJoin(specialistServices, and(
+        eq(specialistServices.specialistId, serviceBookingConfigs.specialistId),
+        eq(specialistServices.serviceId, serviceBookingConfigs.serviceId),
+        eq(specialistServices.isActive, true),
+      ))
+      .innerJoin(services, and(eq(services.id, serviceBookingConfigs.serviceId), eq(services.isActive, true)))
+      .innerJoin(specialistServiceQualifications, and(
+        eq(specialistServiceQualifications.specialistId, specialistServices.specialistId),
+        eq(specialistServiceQualifications.serviceId, specialistServices.serviceId),
+        eq(specialistServiceQualifications.status, "approved"),
+      ))
       .where(and(
         eq(serviceBookingConfigs.specialistId, specialistId),
         eq(serviceBookingConfigs.serviceId, serviceId),
         eq(serviceBookingConfigs.isActive, true),
+        sql`(${specialistServiceQualifications.expiresAt} is null or ${specialistServiceQualifications.expiresAt} > now())`,
+        activeServiceCategoryChain(services.categoryId),
       ))
       .limit(1);
     if (!config) {

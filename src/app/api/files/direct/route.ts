@@ -5,7 +5,8 @@ import { db } from '@/db';
 import { isUuid } from '@/core/validation/identifiers';
 import { RATE_LIMITS } from '@/core/security/rateLimiter';
 import { configuredS3Provider, isS3WriteProvider } from '@/services/storage/arvan-s3';
-import { scanUpload, uploadScanPolicy } from '@/services/storage/upload-scan';
+import { hasConfiguredScanner, scanUpload, uploadScanPolicy } from '@/services/storage/upload-scan';
+import { isProductionRuntime } from '@/core/dev/devMode';
 import { MAX_UPLOAD_BYTES } from '@/services/storage/file-limits';
 import { extFromMime, validateFileFormat } from '@/services/storage/file-signature';
 import { storedFiles } from '@/db/schema';
@@ -31,6 +32,7 @@ export async function POST(req: NextRequest) {
     if (body.action === 'prepare') {
       const { folder, mime, bytes, sha256 } = body;
       if (typeof folder !== 'string' || !['avatars','portfolios','requests'].includes(folder) ||
+          (folder === 'avatars' && user.role === 'specialist') ||
           (folder === 'portfolios' && user.role !== 'specialist') || (folder === 'requests' && user.role !== 'client') ||
           typeof mime !== 'string' || !(imageTypes.has(mime) || (folder === 'requests' && mime === 'application/pdf')) ||
           !Number.isSafeInteger(bytes) || Number(bytes) < 12 || Number(bytes) > MAX_UPLOAD_BYTES ||
@@ -56,12 +58,17 @@ export async function POST(req: NextRequest) {
         SET status='processing' WHERE id=${id} AND owner_user_id=${user.id} AND status='pending' AND expires_at>clock_timestamp()
         RETURNING *`);
       if (!intent) {
-        const { rows: [current] } = await db.execute<Intent>(sql`SELECT stored_file_id,status FROM public.direct_upload_intents WHERE id=${id} AND owner_user_id=${user.id}`);
+        const { rows: [current] } = await db.execute<Intent>(sql`SELECT stored_file_id,status,folder FROM public.direct_upload_intents WHERE id=${id} AND owner_user_id=${user.id}`);
+        if (current?.folder === 'avatars' && user.role === 'specialist') return chatError(403, 'PHOTO_REVIEW_REQUIRED');
         return current?.status === 'published' && current.stored_file_id
           ? ok({ id: current.stored_file_id, url: accessUrlForFile(current.stored_file_id) }) : chatError(409, 'UPLOAD_NOT_AVAILABLE');
       }
       const mark = (status: 'rejected' | 'pending' | 'unconfirmed') => db.execute(sql`UPDATE public.direct_upload_intents
         SET status=${status} WHERE id=${id} AND owner_user_id=${user.id} AND status='processing'`);
+      if (intent.folder === 'avatars' && user.role === 'specialist') {
+        await mark('rejected');
+        return chatError(403, 'PHOTO_REVIEW_REQUIRED');
+      }
       try {
         const bucket = bucketForFolder(intent.folder);
         const bytes = await adapter.readStagedUpload(intent.object_key, bucket, intent.byte_size);
@@ -70,7 +77,7 @@ export async function POST(req: NextRequest) {
           await mark('rejected'); return chatError(400, 'INVALID_FILE');
         }
         const scan = await scanUpload(bytes);
-        if (scan !== 'clean' && !(scan === 'unavailable' && uploadScanPolicy() === 'allow-unscanned')) {
+        if (scan !== 'clean' && !(scan === 'unavailable' && !isProductionRuntime() && !hasConfiguredScanner() && uploadScanPolicy() === 'allow-unscanned')) {
           await mark(scan === 'infected' ? 'rejected' : 'pending');
           return chatError(scan === 'infected' ? 400 : 503, scan === 'infected' ? 'INVALID_FILE' : 'UPLOAD_SCAN_UNAVAILABLE');
         }

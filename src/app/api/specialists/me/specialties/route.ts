@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
+import { enterRlsUserIdentity } from "@/db/rls-identity";
 import {
   services,
   categories,
@@ -35,6 +36,10 @@ const MAX_SELECTION = 40;
 export async function GET(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
+  if (auth.callerUser.user.role !== "specialist") {
+    return NextResponse.json({ error: "FORBIDDEN", message: "این مسیر مخصوص متخصصین است" }, { status: 403 });
+  }
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
   const ctx = await getSpecialistContext(auth.callerUser);
   if (!ctx) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل متخصص برای این حساب یافت نشد" }, { status: 404 });
@@ -113,6 +118,7 @@ export async function PUT(req: NextRequest) {
   if (auth.callerUser.user.role !== "specialist") {
     return NextResponse.json({ error: "FORBIDDEN", message: "این مسیر مخصوص متخصصین است" }, { status: 403 });
   }
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
   const ctx = await getSpecialistContext(auth.callerUser);
   if (!ctx) {
     return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل متخصص برای این حساب یافت نشد" }, { status: 404 });
@@ -142,17 +148,28 @@ export async function PUT(req: NextRequest) {
   }
   const serviceIds = selectable.map((s) => s.id);
 
-  const currentRows = await db
-    .select({ serviceId: specialistServices.serviceId, isActive: specialistServices.isActive })
-    .from(specialistServices)
-    .where(eq(specialistServices.specialistId, ctx.profile.id));
-  const currentById = new Map(currentRows.map((r) => [r.serviceId, r.isActive]));
+  let toDeactivate: string[] = [];
+  let toInsert: string[] = [];
+  let toReactivate: string[] = [];
+  const profileLocked = await db.transaction(async (tx) => {
+    const [lockedProfile] = await tx.select({ id: specialistProfiles.id })
+      .from(specialistProfiles)
+      .where(and(eq(specialistProfiles.id, ctx.profile.id), eq(specialistProfiles.userId, auth.callerUser.user.id)))
+      .for("update").limit(1);
+    if (!lockedProfile) return false;
 
-  const toDeactivate = currentRows.filter((r) => r.isActive && !serviceIds.includes(r.serviceId)).map((r) => r.serviceId);
-  const toInsert = serviceIds.filter((id) => !currentById.has(id));
-  const toReactivate = serviceIds.filter((id) => currentById.get(id) === false);
+    // Serialize replace-set operations per specialist before taking the
+    // current snapshot; concurrent tabs can no longer overwrite each other's
+    // claim set from stale reads.
+    const currentRows = await tx
+      .select({ serviceId: specialistServices.serviceId, isActive: specialistServices.isActive })
+      .from(specialistServices)
+      .where(eq(specialistServices.specialistId, ctx.profile.id));
+    const currentById = new Map(currentRows.map((r) => [r.serviceId, r.isActive]));
+    toDeactivate = currentRows.filter((r) => r.isActive && !serviceIds.includes(r.serviceId)).map((r) => r.serviceId);
+    toInsert = serviceIds.filter((id) => !currentById.has(id));
+    toReactivate = serviceIds.filter((id) => currentById.get(id) === false);
 
-  await db.transaction(async (tx) => {
     if (toDeactivate.length > 0) {
       await tx
         .update(specialistServices)
@@ -180,8 +197,10 @@ export async function PUT(req: NextRequest) {
     await tx
       .update(specialistProfiles)
       .set({ skills: [...new Set(activeNames.map((r) => r.name))], updatedAt: new Date() })
-      .where(eq(specialistProfiles.id, ctx.profile.id));
+      .where(and(eq(specialistProfiles.id, ctx.profile.id), eq(specialistProfiles.userId, auth.callerUser.user.id)));
+    return true;
   });
+  if (!profileLocked) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
 
   // Qualification rows for newly (re)activated claims — deterministic engine,
   // existing rows are never overwritten.

@@ -62,10 +62,10 @@ function exists(rel: string): boolean {
   const rule = Array.isArray(rules) ? rules[0] : rules;
   const entries = Array.isArray(rule.disallow) ? rule.disallow : [rule.disallow ?? ""];
   for (const path of ["api", "admin", "client", "specialist", "chat", "payment-gateway", "finance",
-    "moderator", "super-admin", "support/desk", "notifications", "profile", "requests"]) {
+    "moderator", "super-admin", "support/desk", "notifications", "profile", "requests", "specialists"]) {
     check(`robots blocks bare /${path} and descendants`, entries.includes(`/${path}$`) && entries.includes(`/${path}/`));
   }
-  for (const p of ["/login", "/register", "/search", "/specialists", "/specialists/compare", "/guides", "/support"]) {
+  for (const p of ["/login", "/register", "/search", "/guides", "/support"]) {
     check(`robots permits crawling ${p}`, !entries.some((e) => e.endsWith("$") ? p === e.slice(0, -1) : p.startsWith(e)));
   }
   check("robots disallow list has no duplicates", new Set(entries).size === entries.length);
@@ -82,6 +82,7 @@ function exists(rel: string): boolean {
     check(`sitemap includes exactly one canonical ${path}`, entries.filter((e) => e.url === `${siteOrigin}${path}`).length === 1);
   }
   check("sitemap never emits unsupported geography or user profiles", !entries.some((e) => /\/specialists\/|home-cleaning\/fars/.test(e.url)));
+  check("authenticated specialist marketplace is not published in the public sitemap", !entries.some((e) => e.url.endsWith("/specialists") || e.url.includes("/specialists/")));
   check("empty supply yields no market-specific URLs but retains guides", buildSitemapEntries([]).every((e) => !/\/(service|specialists)\//.test(e.url)));
   check("DB-supplied category slugs appear as canonical /services/<slug> URLs", buildSitemapEntries(matrix, ["facilities", "auto"]).filter((e) => /\/services\/(facilities|auto)$/.test(e.url)).length === 2);
   check("category URLs are omitted only when slugs are omitted (unit fixtures)", buildSitemapEntries(matrix).every((e) => !/\/services\//.test(e.url)));

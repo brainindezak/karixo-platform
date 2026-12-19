@@ -13,6 +13,7 @@ import {
   MoneyError,
 } from "@/core/finance/money";
 import { DEFAULT_FEE_POLICY, quoteFees, resolveFeePolicy } from "@/core/finance/feeEngine";
+import { resolveCommissionPolicy, type CommissionPolicyCandidate } from "@/core/finance/commission-policy";
 import { calculateCommission, DEFAULT_COMMISSION_RULES, validateTransactionAmount } from "@/core/finance/commissionEngine";
 import {
   DEFAULT_PAYMENT_POLICY,
@@ -72,12 +73,12 @@ const tests: TestCase[] = [
     test: () => percentOf(1_000_000n, 8) === 80_000n,
   },
   {
-    name: "10% default specialist fee: 10_000_000 → fee 1_000_000 net 9_000_000",
+    name: "5% new-contract fallback fee: 10_000_000 → fee 500_000 net 9_500_000",
     test: () => {
       const q = quoteFees(10_000_000n, DEFAULT_FEE_POLICY);
       return (
-        q.specialistFeeMinor === 1_000_000n &&
-        q.specialistNetMinor === 9_000_000n &&
+        q.specialistFeeMinor === 500_000n &&
+        q.specialistNetMinor === 9_500_000n &&
         q.customerFeeMinor === 0n &&
         q.customerPayableMinor === 10_000_000n &&
         q.currency === "TOMAN"
@@ -267,17 +268,39 @@ const tests: TestCase[] = [
     test: () => subMinor(1000n, 300n) === 700n,
   },
   {
-    name: "Default 10% specialist fee comes from SEED_SYSTEM_SETTINGS, not a new invention",
+    name: "New commercial fallback is 5%; historical 10% seed remains untouched and customer fee is zero",
     test: () => {
       const seeded = SEED_SYSTEM_SETTINGS.find((s) => s.key === "commission.default_percentage");
       const p = resolveFeePolicy({ amountMinor: 1_000_000n });
-      return (
-        Number(seeded?.value) === 10 &&
-        PLATFORM_DEFAULT_COMMISSION_PERCENTAGE === 10 &&
+      return Number(seeded?.value) === 10 &&
+        PLATFORM_DEFAULT_COMMISSION_PERCENTAGE === 5 &&
         PLATFORM_CUSTOMER_FEE_PERCENTAGE === 0 &&
-        p.specialistFeeValue === PLATFORM_DEFAULT_COMMISSION_PERCENTAGE &&
-        p.customerFeeValue === PLATFORM_CUSTOMER_FEE_PERCENTAGE
-      );
+        p.specialistFeeValue === 5 && p.customerFeeValue === 0 &&
+        DEFAULT_FEE_POLICY.specialistFeeValue === 5;
+    },
+  },
+  {
+    name: "Commission policy precedence is specialist > service > category > global with time bounds",
+    test: () => {
+      const now = new Date("2026-12-03T12:00:00.000Z");
+      const candidate = (id: string, version: number, scope: Partial<CommissionPolicyCandidate>, priority = 0): CommissionPolicyCandidate => ({
+        id, version, priority, specialistId: null, serviceId: null, categoryId: null,
+        isActive: true, effectiveFrom: new Date("2026-01-01T00:00:00.000Z"), effectiveUntil: null, ...scope,
+      });
+      const rows = [
+        candidate("global", 4, {}),
+        candidate("category", 9, { categoryId: "cat" }),
+        candidate("service", 2, { categoryId: "cat", serviceId: "svc" }),
+        candidate("specialist", 1, { specialistId: "spc" }),
+        candidate("expired-specialist", 99, { specialistId: "spc", effectiveUntil: new Date("2026-12-03T11:59:00.000Z") }),
+      ];
+      const resolved = resolveCommissionPolicy(rows, { specialistId: "spc", serviceId: "svc", categoryId: "cat", asOf: now });
+      const noSpecialist = resolveCommissionPolicy(rows, { serviceId: "svc", categoryId: "cat", asOf: now });
+      const noService = resolveCommissionPolicy(rows, { categoryId: "cat", asOf: now });
+      const global = resolveCommissionPolicy(rows, { asOf: now });
+      return resolved.policy?.id === "specialist" && resolved.scope === "specialist" &&
+        noSpecialist.policy?.id === "service" && noService.policy?.id === "category" &&
+        global.policy?.id === "global";
     },
   },
   {
@@ -331,10 +354,12 @@ const tests: TestCase[] = [
         "src/app/api/specialists/me/withdrawals/route.ts",
         "src/app/api/admin/finance/adjustments/route.ts",
         "src/app/api/admin/finance/fee-policies/route.ts",
+        "src/app/api/admin/finance/first-contract-benefit/route.ts",
       ];
-      return files.every((f) =>
-        readFileSync(join(process.cwd(), f), "utf8").includes("writeFinancialAudit")
-      );
+      return files.every((f) => {
+        const route = readFileSync(join(process.cwd(), f), "utf8");
+        return route.includes("writeFinancialAudit") || route.includes("appendFinancialAudit");
+      });
     },
   },
   {

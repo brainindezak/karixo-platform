@@ -52,7 +52,7 @@ export async function computePayables(conn: Conn, userId: string): Promise<Payab
   return { userId, availableMinor, pendingMinor, currency: PLATFORM_CURRENCY };
 }
 
-export async function writeFinancialAudit(input: {
+export interface FinancialAuditInput {
   actorId: string;
   actorRole?: string | null;
   action: string;
@@ -64,35 +64,45 @@ export async function writeFinancialAudit(input: {
   currency?: string;
   reason?: string;
   metadata?: Record<string, unknown>;
-}): Promise<void> {
+}
+
+/** Append a signed audit row using the caller's transaction. High-risk writes
+ * can include their audit atomically and fail closed if signing or persistence
+ * fails. */
+export async function appendFinancialAudit(conn: Conn, input: FinancialAuditInput): Promise<void> {
+  const keyHex = process.env.DATABASE_RLS_CONTEXT_SECRET;
+  if (!keyHex || !/^[a-fA-F0-9]{64}$/.test(keyHex) || !input.actorId) {
+    throw new Error("financial_audit_signing_unavailable");
+  }
+  const amountMinor = input.amountMinor == null ? null : Number(input.amountMinor);
+  if (amountMinor !== null && !Number.isSafeInteger(amountMinor)) throw new Error("financial_audit_amount_invalid");
+  const id = randomUUID();
+  const nonce = randomUUID();
+  const beforeState = input.beforeState == null ? null : JSON.stringify(input.beforeState);
+  const afterState = input.afterState == null ? null : JSON.stringify(input.afterState);
+  const metadata = JSON.stringify(input.metadata ?? {});
+  const proofResult = await conn.execute(sql`SELECT txid_current()::text AS xid,
+    jsonb_build_array('karixo.financial.audit.v1'::text,txid_current()::text,${nonce}::text,${id}::text,
+      ${input.actorId}::text,${input.actorRole ?? null}::text,${input.action}::text,${input.entityType}::text,
+      ${input.entityId ?? null}::text,${beforeState}::jsonb,${afterState}::jsonb,${amountMinor}::integer,
+      ${input.currency ?? PLATFORM_CURRENCY}::text,${input.reason ?? null}::text,${metadata}::jsonb)::text AS payload`);
+  const proof = proofResult.rows[0] as { xid?: string; payload?: string } | undefined;
+  if (!proof?.xid || !proof.payload) throw new Error("financial_audit_proof_unavailable");
+  const signature = createHmac("sha256", Buffer.from(keyHex, "hex")).update(proof.payload, "utf8").digest("hex");
+  await conn.execute(sql`SELECT public.karixo_rls_append_financial_audit(
+    ${id}::uuid,${input.actorId}::text,${input.actorRole ?? null}::text,${input.action}::text,
+    ${input.entityType}::text,${input.entityId ?? null}::text,${beforeState}::jsonb,${afterState}::jsonb,
+    ${amountMinor}::integer,${input.currency ?? PLATFORM_CURRENCY}::text,${input.reason ?? null}::text,
+    ${metadata}::jsonb,${nonce}::uuid,${proof.xid}::bigint,${signature}::text)`);
+}
+
+/** Best-effort audit helper for ordinary operations. Critical configuration
+ * changes should call appendFinancialAudit inside the state-change transaction. */
+export async function writeFinancialAudit(input: FinancialAuditInput): Promise<void> {
   try {
-    const keyHex = process.env.DATABASE_RLS_CONTEXT_SECRET;
-    if (!keyHex || !/^[a-fA-F0-9]{64}$/.test(keyHex) || !input.actorId) return;
-    const amountMinor = input.amountMinor == null ? null : Number(input.amountMinor);
-    if (amountMinor !== null && !Number.isSafeInteger(amountMinor)) return;
-    const id = randomUUID();
-    const nonce = randomUUID();
-    const beforeState = input.beforeState == null ? null : JSON.stringify(input.beforeState);
-    const afterState = input.afterState == null ? null : JSON.stringify(input.afterState);
-    const metadata = JSON.stringify(input.metadata ?? {});
-    await db.transaction(async (tx) => {
-      const proofResult = await tx.execute(sql`SELECT txid_current()::text AS xid,
-        jsonb_build_array('karixo.financial.audit.v1'::text,txid_current()::text,${nonce}::text,${id}::text,
-          ${input.actorId}::text,${input.actorRole ?? null}::text,${input.action}::text,${input.entityType}::text,
-          ${input.entityId ?? null}::text,${beforeState}::jsonb,${afterState}::jsonb,${amountMinor}::integer,
-          ${input.currency ?? PLATFORM_CURRENCY}::text,${input.reason ?? null}::text,${metadata}::jsonb)::text AS payload`);
-      const proof = proofResult.rows[0] as { xid?: string; payload?: string } | undefined;
-      if (!proof?.xid || !proof.payload) throw new Error("financial_audit_proof_unavailable");
-      const signature = createHmac("sha256", Buffer.from(keyHex, "hex")).update(proof.payload, "utf8").digest("hex");
-      await tx.execute(sql`SELECT public.karixo_rls_append_financial_audit(
-        ${id}::uuid,${input.actorId}::text,${input.actorRole ?? null}::text,${input.action}::text,
-        ${input.entityType}::text,${input.entityId ?? null}::text,${beforeState}::jsonb,${afterState}::jsonb,
-        ${amountMinor}::integer,${input.currency ?? PLATFORM_CURRENCY}::text,${input.reason ?? null}::text,
-        ${metadata}::jsonb,${nonce}::uuid,${proof.xid}::bigint,${signature}::text)`);
-    });
+    await db.transaction((tx) => appendFinancialAudit(tx, input));
   } catch {
-    // Audit failure remains non-fatal for the originating operation, but no
-    // unsigned/direct table write is attempted as a fallback.
+    // Ordinary operational writes remain non-fatal; no unsigned/direct write is attempted.
   }
 }
 
