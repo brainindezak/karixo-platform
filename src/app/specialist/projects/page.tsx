@@ -29,10 +29,13 @@ import { AppPage } from "@/components/layout/AppPage";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
+import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
 
 interface Project {
   id: string;
   requestId: string;
+  contractId?: string;
+  contractCurrency?: "TOMAN" | "IRR";
   price: number;
   estimatedDays: number | null;
   description: string | null;
@@ -400,6 +403,7 @@ export default function SpecialistProjectsPage() {
                       </Button>
                     </div>
                   )}
+                  {project.contractId && <div className="mt-4"><ContractAmountPanel contractId={project.contractId} currency={project.contractCurrency ?? "TOMAN"} participantRole="specialist" /></div>}
                 </div>
               );
             })}

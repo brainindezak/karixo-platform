@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
     // is independent of `users.suspendedAt`; `requireCallerUser` already
     // re-checks suspension (returning 401), but the central gate is the
     // single source of truth and is defense-in-depth on top.
-    const capGate = await requireCapability(callerUser, "documents");
+    const capGate = await requireCapability(callerUser, "documents", { allowDuringOnboarding: true });
     if (!capGate.ok) return capGate.res;
     const profileId = capGate.specialistId;
 

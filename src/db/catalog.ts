@@ -14,13 +14,32 @@
 // Consumers: /api/catalog/active (specialist pickers), /api/admin/catalog/*
 // (admin panel), /api/specialists/me/specialties (replace-set write path).
 
-import { asc, eq, inArray } from "drizzle-orm";
+import { asc, eq, inArray, sql, type SQLWrapper } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { categories, services, serviceRiskOverrides } from "@/db/schema";
 import { getServiceRiskProfile, riskProfileFromOverride, type ServiceRiskLevel, type ServiceRiskProfile } from "@/db/service-risk";
 import { serviceSlugFromId, serviceIdForSlug } from "@/db/service-ids";
 
 type Db = NodePgDatabase;
+
+/**
+ * SQL predicate for a catalog service's full category ancestry: every node
+ * must be active and the walk must reach a root. Depth is bounded so cycles
+ * and malformed trees fail closed instead of recursing indefinitely.
+ */
+export function activeServiceCategoryChain(serviceCategoryId: SQLWrapper): SQLWrapper {
+  return sql`(
+    with recursive category_path(id,parent_id,is_active,depth) as (
+      select id,parent_id,is_active,0 from ${categories} where id=${serviceCategoryId}
+      union all
+      select c.id,c.parent_id,(p.is_active and c.is_active),p.depth+1
+        from ${categories} c inner join category_path p on c.id=p.parent_id
+       where p.depth < 10
+    )
+    select coalesce(bool_and(is_active),false) and coalesce(bool_or(parent_id is null),false)
+      from category_path
+  )`;
+}
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 

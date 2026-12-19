@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Phone, User, Briefcase, ArrowLeft, ShieldCheck, Check, AlertCircle } from "lucide-react";
@@ -37,6 +37,7 @@ function RegisterForm() {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [termsError, setTermsError] = useState<string | null>(null);
   const [timer, setTimer] = useState(0);
+  const verifyInFlight = useRef(false);
 
   useEffect(() => {
     if (timer <= 0) return;
@@ -98,6 +99,8 @@ function RegisterForm() {
     }
     if (!validateTerms()) return;
 
+    if (verifyInFlight.current) return;
+    verifyInFlight.current = true;
     setLoading(true);
     setOtpError(false);
     try {
@@ -145,6 +148,7 @@ function RegisterForm() {
     } catch {
       showToast("error", "خطا در ارتباط با سرور");
     } finally {
+      verifyInFlight.current = false;
       setLoading(false);
     }
   };

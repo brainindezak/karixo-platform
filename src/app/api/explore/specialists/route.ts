@@ -5,10 +5,16 @@ import {
   specialistProfiles,
   users,
   marketplaceSpecialistAccounts,
+  specialistServices,
+  specialistServiceQualifications,
+  services,
 } from "@/db/schema";
 import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
+import { activeServiceCategoryChain } from "@/db/catalog";
+import { buildPersianLikePattern } from "@/core/utils/persianSearch";
 import { parseBoundedInt, parsePage } from "../../_lib/pagination";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
+import { requireMarketplaceClient } from "../../_lib/slice";
 
 // ─── KARIXO EXPLORE SPECIALISTS (PUBLIC) ───────────────────────────────────
 // Public specialist discovery: verified + available specialists only.
@@ -18,6 +24,8 @@ import { computeTrustScore } from "@/core/trust/marketplaceTrust";
 const PAGE_SIZE = 8;
 
 export async function GET(req: NextRequest) {
+  const auth = await requireMarketplaceClient(req);
+  if (!auth.ok) return auth.res;
   const url = new URL(req.url);
   const page = parsePage(url.searchParams.get("page"));
   const search = url.searchParams.get("q")?.trim() || "";
@@ -33,9 +41,18 @@ export async function GET(req: NextRequest) {
   if (province) conditions.push(eq(specialistProfiles.provinceId, province));
   if (city) conditions.push(eq(specialistProfiles.cityId, city));
   if (search) {
-    conditions.push(
-      sql`(${marketplaceSpecialistAccounts.firstName} ilike ${`%${search}%`} or ${marketplaceSpecialistAccounts.lastName} ilike ${`%${search}%`} or ${specialistProfiles.bio} ilike ${`%${search}%`})`
-    );
+    const pattern = buildPersianLikePattern(search);
+    conditions.push(sql`exists (
+      select 1 from ${specialistServices} ss
+      inner join ${services} svc on svc.id = ss.service_id
+      inner join ${specialistServiceQualifications} q
+        on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
+      where ss.specialist_id = ${specialistProfiles.id}
+        and ss.is_active = true and svc.is_active = true
+        and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+        and ${activeServiceCategoryChain(sql`svc.category_id`)}
+        and (svc.name ilike ${pattern} or svc.slug ilike ${pattern} or svc.attributes::text ilike ${pattern})
+    )`);
   }
 
   const orderBy =
@@ -62,7 +79,17 @@ export async function GET(req: NextRequest) {
       completedJobs: specialistProfiles.completedJobs,
       experienceYears: specialistProfiles.experienceYears,
       responseTimeMinutes: specialistProfiles.responseTimeMinutes,
-      skills: specialistProfiles.skills,
+      skills: sql<string[]>`coalesce(array(
+        select distinct svc.name from ${specialistServices} ss
+        inner join ${services} svc on svc.id = ss.service_id
+        inner join ${specialistServiceQualifications} q
+          on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
+        where ss.specialist_id = ${specialistProfiles.id}
+          and ss.is_active = true and svc.is_active = true
+          and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+          and ${activeServiceCategoryChain(sql`svc.category_id`)}
+        order by svc.name
+      ), ARRAY[]::text[])`,
     })
     .from(specialistProfiles)
     .innerJoin(marketplaceSpecialistAccounts, eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId))

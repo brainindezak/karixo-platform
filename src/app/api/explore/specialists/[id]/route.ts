@@ -17,6 +17,8 @@ import { isIdentityApproved, buildPublicQualificationSummary } from "@/core/trus
 import { resolveRiskProfiles } from "@/db/catalog";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
 import { getRealReviewStats, PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
+import { activeServiceCategoryChain } from "@/db/catalog";
+import { requireMarketplaceClient } from "../../../_lib/slice";
 
 // ─── KARIXO PUBLIC SPECIALIST PROFILE ──────────────────────────────────────
 // Professional marketplace profile for a specialist. Public data only:
@@ -25,9 +27,11 @@ import { getRealReviewStats, PUBLIC_SPECIALIST_CONDITIONS } from "@/services/sea
 // Never exposes contact details.
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const auth = await requireMarketplaceClient(req);
+  if (!auth.ok) return auth.res;
   const { id } = await params;
 
   const [row] = await db
@@ -35,12 +39,21 @@ export async function GET(
       id: specialistProfiles.id,
       firstName: marketplaceSpecialistAccounts.firstName,
       lastName: marketplaceSpecialistAccounts.lastName,
-      avatarUrl: marketplaceSpecialistAccounts.avatarUrl,
       bio: specialistProfiles.bio,
       completedJobs: specialistProfiles.completedJobs,
       experienceYears: specialistProfiles.experienceYears,
       responseTimeMinutes: specialistProfiles.responseTimeMinutes,
-      skills: specialistProfiles.skills,
+      skills: sql<string[]>`coalesce(array(
+        select distinct svc.name from ${specialistServices} ss
+        inner join ${services} svc on svc.id = ss.service_id
+        inner join ${specialistServiceQualifications} q
+          on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
+        where ss.specialist_id = ${specialistProfiles.id}
+          and ss.is_active = true and svc.is_active = true
+          and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+          and ${activeServiceCategoryChain(sql`svc.category_id`)}
+        order by svc.name
+      ), ARRAY[]::text[])`,
       isAvailable: specialistProfiles.isAvailable,
       verificationStatus: specialistProfiles.verificationStatus,
       minProjectPrice: specialistProfiles.minProjectPrice,
@@ -138,7 +151,14 @@ export async function GET(
       sql`${specialistServiceQualifications.specialistId} = ${specialistServices.specialistId}
         and ${specialistServiceQualifications.serviceId} = ${specialistServices.serviceId}`
     )
-    .where(eq(specialistServices.specialistId, id))
+    .where(and(
+      eq(specialistServices.specialistId, id),
+      eq(specialistServices.isActive, true),
+      eq(services.isActive, true),
+      eq(specialistServiceQualifications.status, "approved"),
+      sql`(${specialistServiceQualifications.expiresAt} is null or ${specialistServiceQualifications.expiresAt} > now())`,
+      activeServiceCategoryChain(services.categoryId),
+    ))
     .orderBy(services.name);
 
   // DB-authoritative risk per claimed service (override → seeded rule →
@@ -188,7 +208,8 @@ export async function GET(
     data: {
       id: row.id,
       name: `${row.firstName ?? ""} ${row.lastName ?? ""}`.trim() || "متخصص",
-      avatarUrl: row.avatarUrl,
+      // No reviewer-approved specialist avatar publication path exists yet.
+      avatarUrl: null,
       bio: row.bio,
       rating,
       totalReviews: stats.count,

@@ -24,12 +24,13 @@
 //
 // This file only renders the form and shows the server's answer.
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, ShieldCheck, User } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, Lock, ShieldCheck, User } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { OtpInput } from "@/components/ui/OtpInput";
 import { showToast } from "@/components/ui/Toast";
 import { KarixoLogo } from "@/components/ui/KarixoLogo";
 import { LoginHeroPanel, LoginPageBackground } from "@/components/auth/LoginHeroPanel";
@@ -112,6 +113,7 @@ function StaffLoginForm({
   const [totpError, setTotpError] = useState("");
   const [formError, setFormError] = useState("");
   const [loading, setLoading] = useState(false);
+  const submitInFlight = useRef(false);
   const [notice, setNotice] = useState("");
 
   // The other organizational entries, minus the one being viewed.
@@ -129,7 +131,7 @@ function StaffLoginForm({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!hydrated || loading) return;
+    if (!hydrated || loading || submitInFlight.current) return;
 
     const trimmedUsername = username.trim();
     let invalid = false;
@@ -157,6 +159,7 @@ function StaffLoginForm({
 
     if (invalid) return;
 
+    submitInFlight.current = true;
     setLoading(true);
     setFormError("");
 
@@ -294,6 +297,7 @@ function StaffLoginForm({
       setFormError("خطا در ارتباط با سرور");
       showToast("error", "خطا در ارتباط با سرور");
     } finally {
+      submitInFlight.current = false;
       setLoading(false);
     }
   };
@@ -418,24 +422,23 @@ function StaffLoginForm({
             </div>
 
             {totpRequired && (
-              <Input
-                label={totpSetup ? "کد تأیید راه‌اندازی TOTP" : "کد احراز دومرحله‌ای"}
-                placeholder="۱۲۳۴۵۶"
-                value={totp}
-                onChange={(e) => {
-                  setTotp(e.target.value.replace(/\D/g, "").slice(0, 6));
-                  if (totpError) setTotpError("");
-                }}
-                icon={<KeyRound size={18} />}
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                dir="ltr"
-                required
-                disabled={!hydrated || loading}
-                error={totpError}
-                hint={totpSetup ? "پس از ثبت کلید، کد جاری برنامه Authenticator را وارد کنید" : "کد ۶ رقمی برنامه Authenticator روی دستگاه شما"}
-              />
+              <div className="space-y-2">
+                <label className="block text-sm font-medium text-text">
+                  {totpSetup ? "کد تأیید راه‌اندازی TOTP" : "کد احراز دومرحله‌ای"}
+                </label>
+                <OtpInput
+                  value={Array.from({ length: 6 }, (_, index) => totp[index] ?? "")}
+                  onChange={(next) => {
+                    setTotp(next.join(""));
+                    if (totpError) setTotpError("");
+                  }}
+                  disabled={!hydrated || loading}
+                  error={/نامعتبر|خطا|الزامی|وارد کنید/i.test(totpError)}
+                />
+                <p className={`text-xs ${/نامعتبر|خطا|الزامی|وارد کنید/i.test(totpError) ? "text-danger" : "text-text-muted"}`} role={totpError ? "status" : undefined}>
+                  {totpError || (totpSetup ? "پس از ثبت کلید، کد جاری برنامه Authenticator را وارد کنید" : "کد ۶ رقمی برنامه Authenticator روی دستگاه شما")}
+                </p>
+              </div>
             )}
 
             {formError && (

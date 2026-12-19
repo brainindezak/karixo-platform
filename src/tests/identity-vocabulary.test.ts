@@ -35,6 +35,7 @@ import {
   specialistProfiles,
   specialistPrivateProfiles,
   specialistServices,
+  specialistServiceQualifications,
   verificationDocuments,
   verificationEvents,
 } from "@/db/schema";
@@ -716,6 +717,7 @@ async function cleanup() {
     try {
       await db.delete(verificationDocuments).where(eq(verificationDocuments.specialistId, id));
       await db.delete(verificationEvents).where(eq(verificationEvents.specialistId, id));
+      await db.delete(specialistServiceQualifications).where(eq(specialistServiceQualifications.specialistId, id));
       await db.delete(specialistServices).where(eq(specialistServices.specialistId, id));
       await db.delete(specialistPrivateProfiles).where(eq(specialistPrivateProfiles.specialistId, id));
       await db.delete(specialistProfiles).where(eq(specialistProfiles.id, id));
@@ -790,9 +792,19 @@ async function setClaims(specs: string[]) {
     await db
       .delete(specialistServices)
       .where(and(eq(specialistServices.specialistId, id), eq(specialistServices.serviceId, serviceId)));
+    await db.delete(specialistServiceQualifications).where(and(
+      eq(specialistServiceQualifications.specialistId, id),
+      eq(specialistServiceQualifications.serviceId, serviceId),
+    ));
   }
   for (const specialistId of specs) {
     await db.insert(specialistServices).values({ specialistId, serviceId } as never);
+    await db.insert(specialistServiceQualifications).values({
+      specialistId, serviceId, status: "approved", path: "auto",
+    } as never).onConflictDoUpdate({
+      target: [specialistServiceQualifications.specialistId, specialistServiceQualifications.serviceId],
+      set: { status: "approved", path: "auto" },
+    });
   }
 }
 
@@ -811,6 +823,7 @@ async function fixtureServiceIsUnclaimedByOthers(): Promise<boolean> {
 
 async function main2Db() {
   await insertPair();
+  await setClaims([SPEC_A, SPEC_B]);
 
   // 2c. Public search / marketplace listing is spelling-independent.
   // Under the old `eq(verification_status,'approved')` gate the 'verified'

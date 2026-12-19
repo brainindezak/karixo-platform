@@ -86,6 +86,8 @@ export interface PostAuthDestinationInput {
   isRegistration?: boolean;
   /** For specialists: whether onboarding is complete/can be skipped. */
   specialistOnboardingComplete?: boolean;
+  /** Server-resolved first incomplete step (only services or verification). */
+  specialistOnboardingPath?: string;
 }
 
 /**
@@ -100,23 +102,23 @@ export interface PostAuthDestinationInput {
 export function resolvePostAuthDestination(input: PostAuthDestinationInput): string {
   const { role, requestedPath } = input;
 
-  // 1. A next-path the caller is allowed to enter. This is where an admin who
-  //    was redirected from /admin/dashboard logs back in and lands there.
+  // Incomplete specialists cannot use a crafted `next` path to skip onboarding.
+  // The step/path comes from server-resolved database facts, never request state.
+  if (role === "specialist" && input.specialistOnboardingComplete === false) {
+    const path = input.specialistOnboardingPath ?? "/specialist/services";
+    return path === "/specialist/services" ? `${path}?onboarding=1` : path;
+  }
+
+  // A next-path the caller is allowed to enter. This is where staff who were
+  // redirected from a private area return after login.
   if (requestedPath && canRoleAccessPath(role, requestedPath)) {
     return requestedPath;
   }
 
-  // 2. Fresh registration: a new specialist must choose services before the
-  //    dashboard. Keep the canonical onboarding query used by register today.
+  // Fresh registration starts with service selection.
   if (input.isRegistration && role === "specialist") {
     return "/specialist/services?onboarding=1";
   }
 
-  // 3. Existing specialist whose onboarding is not complete (server-derived).
-  if (role === "specialist" && input.specialistOnboardingComplete === false) {
-    return "/specialist/services?onboarding=1";
-  }
-
-  // 4. Role home.
   return homeForRole(role);
 }

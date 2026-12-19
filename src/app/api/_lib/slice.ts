@@ -22,6 +22,7 @@ import {
   cities,
   services,
   payments,
+  serviceContracts,
 } from "@/db/schema";
 import type { Caller } from "./session";
 import { getSessionToken, validateSessionAccount } from "./session-manager";
@@ -113,6 +114,21 @@ export async function requireCallerUser(
   return { ok: true, callerUser: { caller: { id: user.id, role: user.role }, user } };
 }
 
+/** Marketplace discovery is a customer-only surface, enforced from the session role. */
+export async function requireMarketplaceClient(req: NextRequest): Promise<
+  { ok: true; callerUser: CallerUser } | { ok: false; res: NextResponse }
+> {
+  const auth = await requireCallerUser(req);
+  if (!auth.ok) return auth;
+  if (auth.callerUser.user.role !== "client") {
+    return { ok: false, res: NextResponse.json(
+      { error: "CUSTOMER_ONLY", message: "بازار متخصصان فقط برای حساب مشتری در دسترس است" },
+      { status: 403 },
+    ) };
+  }
+  return auth;
+}
+
 /** Run an authenticated route's database work under the verified session identity. */
 export async function withCallerUser<T>(
   req: NextRequest,
@@ -180,6 +196,9 @@ export async function getSpecialistProfileForUser(
 
 export interface RequestOutput {
   id: string;
+  /** Financial contract id is included only on an accepted/selected request. */
+  contractId?: string;
+  contractCurrency?: string;
   /** Owner identity — only the owner and staff see it (masked in the marketplace feed). */
   userId: string | null;
   clientId: string | null;
@@ -281,6 +300,8 @@ export async function fetchRequestDetail(
     .where(eq(offers.requestId, r.id));
 
   let selectedOffer: RequestOutput["selectedOffer"];
+  let contractId: string | undefined;
+  let contractCurrency: string | undefined;
   if (r.selectedOfferId) {
     const [offer] = await db
       .select({
@@ -297,6 +318,8 @@ export async function fetchRequestDetail(
       .limit(1);
     if (offer) {
       const contract = await getContractByRequest(r.id);
+      contractId = contract?.id;
+      contractCurrency = contract?.currency;
       const unlocked = isContactUnlocked({
         requestStatus: r.status,
         contactUnlockRule: contract?.contactUnlockRule,
@@ -318,6 +341,7 @@ export async function fetchRequestDetail(
 
   const output: RequestOutput = {
     id: r.id,
+    ...(isMarketplaceBrowser ? {} : contractId ? { contractId, contractCurrency } : {}),
     userId: isMarketplaceBrowser ? null : r.userId,
     clientId: isMarketplaceBrowser ? null : r.clientId,
     title: r.title,
@@ -555,6 +579,8 @@ export async function fetchRequestsForCaller(
 export interface OfferOutput {
   id: string;
   requestId: string;
+  contractId?: string;
+  contractCurrency?: string;
   specialistId: string;
   specialistName: string;
   specialistRating?: number;
@@ -678,6 +704,13 @@ export async function fetchOffersForCaller(
     .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(desc(offers.createdAt));
 
+  const acceptedRequestIds = [...new Set(rows.filter((row) => row.offer.status === "accepted").map((row) => row.offer.requestId))];
+  const contractRows = acceptedRequestIds.length > 0
+    ? await db.select({ id: serviceContracts.id, requestId: serviceContracts.requestId, currency: serviceContracts.currency })
+        .from(serviceContracts).where(inArray(serviceContracts.requestId, acceptedRequestIds))
+    : [];
+  const contractByRequest = new Map(contractRows.map((row) => [row.requestId, row]));
+
   return {
     offers: rows.map((row) => {
       // The customer's identity is revealed only after acceptance (the
@@ -689,6 +722,9 @@ export async function fetchOffersForCaller(
       return {
         id: row.offer.id,
         requestId: row.offer.requestId,
+        ...(row.offer.status === "accepted" && contractByRequest.has(row.offer.requestId)
+          ? { contractId: contractByRequest.get(row.offer.requestId)!.id, contractCurrency: contractByRequest.get(row.offer.requestId)!.currency }
+          : {}),
         specialistId: row.offer.specialistId,
         specialistName:
           `${row.specialistFirstName ?? ""} ${row.specialistLastName ?? ""}`.trim() || "متخصص",

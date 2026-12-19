@@ -185,7 +185,12 @@ export default function AdminFinancePage() {
 
   return (
     <StaffPage title="عملیات مالی بازار (مشاهده و بررسی)" maxWidth="full">
-      <Link href="/admin/finance/identity-billing" className="mb-4 inline-block rounded-lg border px-3 py-2 text-sm font-bold">صورتحساب استعلام هویت (محیط آزمایش)</Link>
+      <div className="mb-4 flex flex-wrap gap-2">
+        <Link href="/admin/finance/identity-billing" className="inline-block rounded-lg border px-3 py-2 text-sm font-bold">صورتحساب استعلام هویت (محیط آزمایش)</Link>
+        <Link href="/admin/finance/fee-policies" className="inline-block rounded-lg border px-3 py-2 text-sm font-bold">سیاست نسخه‌دار کمیسیون</Link>
+        <Link href="/admin/finance/first-contract-benefit" className="inline-block rounded-lg border px-3 py-2 text-sm font-bold">سهمیهٔ اولین قرارداد رایگان</Link>
+        <Link href="/admin/finance/commission-invoices" className="inline-block rounded-lg border px-3 py-2 text-sm font-bold">صورتحساب کمیسیون قراردادها</Link>
+      </div>
       <div className="space-y-6">
         {loading ? (
           <div className="space-y-4">

@@ -85,6 +85,15 @@ export async function POST(req: NextRequest) {
     const rawFolder = typeof field === "string" ? field.trim().toLowerCase() : "general";
     const folder = /^[a-z0-9_-]{1,40}$/i.test(rawFolder) && UPLOAD_FOLDERS.has(rawFolder) ? rawFolder : "general";
 
+    // Specialist identity photos must use the private verification-document
+    // flow and its existing reviewer/ClamAV boundary, never public avatar media.
+    if (bucketForFolder(folder) === "avatars" && auth.callerUser.user.role === "specialist") {
+      return NextResponse.json({
+        error: "PHOTO_REVIEW_REQUIRED",
+        message: "تصویر هویتی باید از مسیر خصوصی مدارک احراز ارسال و بررسی شود",
+      }, { status: 403 });
+    }
+
     if (!(file instanceof File) || formData.getAll("file").length !== 1 || formData.getAll("folder").length > 1 || (field !== null && typeof field !== "string")) {
       return NextResponse.json(
         { error: "NO_FILE", message: "فایلی ارسال نشده است" },
@@ -144,7 +153,7 @@ export async function POST(req: NextRequest) {
     if (scan === "infected") {
       return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
     }
-    if (scan === "unavailable" && scanPolicy !== "allow-unscanned" && (hasConfiguredScanner() || isProductionRuntime())) {
+    if (scan === "unavailable" && (isProductionRuntime() || hasConfiguredScanner() || scanPolicy !== "allow-unscanned")) {
       return NextResponse.json({ error: "UPLOAD_SCAN_UNAVAILABLE" }, { status: 503 });
     }
     if (scan !== "clean") {

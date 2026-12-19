@@ -24,6 +24,7 @@ import { isAccountUsable } from "@/core/security/accountStatus";
 import {
   resolveAuthRedirectPath,
   resolveSpecialistOnboardingComplete,
+  resolveSpecialistOnboardingPath,
 } from "@/app/api/_lib/auth-redirect";
 import {
   PUBLIC_ENTRY_PATH,
@@ -223,10 +224,14 @@ export async function POST(req: NextRequest) {
       user.role === "specialist"
         ? await resolveSpecialistOnboardingComplete(user.id)
         : undefined;
+    const specialistOnboardingPath = specialistOnboardingComplete === false
+      ? await resolveSpecialistOnboardingPath(user.id)
+      : undefined;
     const redirectPath = resolveAuthRedirectPath({
       role: user.role as never,
       requestedPath: next,
       specialistOnboardingComplete,
+      specialistOnboardingPath,
     });
 
     const responseBody = NextResponse.json({

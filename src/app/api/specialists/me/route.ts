@@ -1,8 +1,7 @@
-import { storedFileIdFromAccessPath } from "../../_lib/files";
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { withRlsUserTransaction } from "@/db/rls-identity";
+import { enterRlsUserIdentity, withRlsUserTransaction } from "@/db/rls-identity";
 import { users, specialistProfiles, specialistPrivateProfiles, cities } from "@/db/schema";
 import { requireCallerUser } from "../../_lib/slice";
 import {
@@ -32,6 +31,7 @@ export async function GET(req: NextRequest) {
       { status: 403 }
     );
   }
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
 
   const ctx = await getSpecialistContext(auth.callerUser);
   if (!ctx) {
@@ -46,16 +46,6 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ success: true, data: { ...data, verificationPolicy } });
 }
 
-const MAX_AVATAR_LENGTH = 500;
-
-/** Only mock-storage or https URLs are accepted as avatar sources. */
-function isSafeAvatarUrl(url: string): boolean {
-  return (
-    !!storedFileIdFromAccessPath(url) || url.startsWith("/mock-storage/") ||
-    url.startsWith("https://")
-  );
-}
-
 export async function PATCH(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
@@ -66,12 +56,13 @@ export async function PATCH(req: NextRequest) {
       { status: 403 }
     );
   }
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
 
   // Capability gate (§I.3.1 / §I.3.4): re-resolved on EVERY call and never
   // cached, so an account suspended mid-flight loses this action at the next
   // request rather than at the next page load. `hidden` is refused exactly
   // like `locked` — hiding a module in the UI never permits it by URL.
-  const capGate = await requireCapability(auth.callerUser, "profile");
+  const capGate = await requireCapability(auth.callerUser, "profile", { allowDuringOnboarding: true });
   if (!capGate.ok) return capGate.res;
 
   const ctx = await getSpecialistContext(auth.callerUser);
@@ -220,23 +211,19 @@ export async function PATCH(req: NextRequest) {
     // ── Avatar handling (users table) ─────────────────────────────────────
     let avatarChanged = false;
     let avatarValue: string | null | undefined;
+    if (body.avatarUrl !== undefined && body.avatarUrl !== null) {
+      // No reviewer-approved public-avatar promotion exists yet. Fail closed
+      // instead of publishing a newly-uploaded or externally-hosted photo.
+      return NextResponse.json({
+        error: "PHOTO_REVIEW_REQUIRED",
+        message: "انتشار یا تغییر تصویر پروفایل تا اتصال مسیر بازبینی انسانی مجاز نیست",
+      }, { status: 403 });
+    }
     if (body.avatarUrl !== undefined) {
-      if (body.avatarUrl === null) {
-        avatarValue = null;
-        avatarChanged = true;
-      } else if (
-        typeof body.avatarUrl === "string" &&
-        body.avatarUrl.length <= MAX_AVATAR_LENGTH &&
-        isSafeAvatarUrl(body.avatarUrl)
-      ) {
-        avatarValue = body.avatarUrl;
-        avatarChanged = true;
-      } else {
-        return NextResponse.json(
-          { error: "VALIDATION_ERROR", message: "آدرس تصویر پروفایل نامعتبر است" },
-          { status: 400 }
-        );
-      }
+      // The only accepted mutation is removal; new/replacement photos remain
+      // private until a reviewer-approved promotion path is available.
+      avatarValue = null;
+      avatarChanged = true;
     }
 
     patch.updatedAt = new Date();

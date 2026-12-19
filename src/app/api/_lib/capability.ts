@@ -36,6 +36,10 @@ import {
 import { buildCapabilityContext } from "@/core/specialist/capabilities/context";
 import { getSpecialistContext } from "./specialist";
 import type { CallerUser } from "./slice";
+import {
+  resolveSpecialistOnboardingComplete,
+  resolveSpecialistOnboardingPath,
+} from "@/app/api/_lib/auth-redirect";
 
 export type CapabilityGateResult =
   | { ok: true; specialistId: string; capability: CapabilityState }
@@ -72,7 +76,8 @@ function publicCapability(capability: CapabilityState) {
  */
 export async function requireCapability(
   callerUser: CallerUser,
-  key: CapabilityKey | string
+  key: CapabilityKey | string,
+  options: { allowDuringOnboarding?: boolean } = {}
 ): Promise<CapabilityGateResult> {
   if (!isValidCapabilityKey(key)) {
     return {
@@ -92,6 +97,22 @@ export async function requireCapability(
         { error: "ROLE_MISMATCH", message: "این مسیر مخصوص متخصصین است" },
         { status: 403 }
       ),
+    };
+  }
+
+  // Capability keys are intentionally broader than endpoint actions (for
+  // example `profile` also guards bank-card management). Therefore onboarding
+  // access is an explicit per-endpoint opt-in; every operation fails closed by
+  // default until persisted service + reviewer-approved identity facts exist.
+  if (!options.allowDuringOnboarding && !(await resolveSpecialistOnboardingComplete(callerUser.user.id))) {
+    const nextAction = await resolveSpecialistOnboardingPath(callerUser.user.id);
+    return {
+      ok: false,
+      res: NextResponse.json({
+        error: "ONBOARDING_REQUIRED",
+        message: "برای دسترسی عملیاتی، مراحل ثبت‌نام متخصص را کامل کنید",
+        nextAction,
+      }, { status: 403 }),
     };
   }
 

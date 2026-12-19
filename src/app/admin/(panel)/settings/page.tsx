@@ -51,7 +51,6 @@ export default function AdminSettingsPage() {
   });
 
   const [financial, setFinancial] = useState({
-    defaultCommissionPercent: 10,
     prePaymentPercent: 100,
     minTransactionAmount: 50000,
     maxTransactionAmount: 100000000,
@@ -165,14 +164,11 @@ export default function AdminSettingsPage() {
               <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4">
                 <h3 className="font-bold text-sm text-white mb-2">قوانین کمیسیون و پرداخت</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <Input
-                    label="درصد کمیسیون پیش‌فرض پلتفرم (%)"
-                    type="number"
-                    value={financial.defaultCommissionPercent}
-                    onChange={(e) => setFinancial({ ...financial, defaultCommissionPercent: Number(e.target.value) })}
-                    hint="کارمزد استاندارد کاریکسو از پروژه‌ها"
-                    className="bg-zinc-950"
-                  />
+                  <div className="flex flex-col justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950 p-4">
+                    <span className="text-xs font-bold text-zinc-200">سیاست کمیسیون نسخه‌دار</span>
+                    <span className="text-[11px] text-zinc-400">نرخ جدید پایه ۵٪ است؛ نسخه‌های قبلی برای قراردادهای تاریخی حفظ می‌شوند.</span>
+                    <Link href="/admin/finance/fee-policies" className="text-xs font-bold text-blue-400 hover:text-blue-300">مدیریت سیاست‌ها و تاریخچه</Link>
+                  </div>
                   <Input
                     label="درصد پیش‌پرداخت پیش‌فرض سیاست خدمت (%)"
                     type="number"

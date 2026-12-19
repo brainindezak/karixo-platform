@@ -56,6 +56,33 @@ interface Earnings {
   }>;
 }
 
+interface CommissionInvoice {
+  id: string;
+  invoiceNumber: string;
+  contractId: string;
+  amountMinor: string;
+  currency: string;
+  status: string;
+  issuedAt: string;
+  dueAt: string;
+}
+
+interface FirstContractBenefit {
+  benefit: {
+    state: "consumed" | "eligible_snapshot" | "available" | "inactive";
+    remaining: number;
+    campaignActive: boolean;
+    campaignVersion: number | null;
+    eligibleContractCountAtSnapshot: number;
+    redeemedContractId: string | null;
+    redeemedFinalAmountMinor: string | null;
+    redeemedCurrency: string | null;
+    redeemedAt: string | null;
+    redemptionPolicyVersion: number | null;
+  };
+  futureCommissionPolicy: { rateType: "percentage" | "fixed"; rateValue: number; currency: string; scope: string | null; note: string } | null;
+}
+
 interface BankCard {
   id: string;
   bankName: string;
@@ -86,6 +113,8 @@ const withdrawalStatusMap: Record<string, { label: string; variant: "success" | 
 export default function EarningsPage() {
   const [earnings, setEarnings] = useState<Earnings | null>(null);
   const [cards, setCards] = useState<BankCard[]>([]);
+  const [commissionInvoices, setCommissionInvoices] = useState<CommissionInvoice[]>([]);
+  const [firstContractBenefit, setFirstContractBenefit] = useState<FirstContractBenefit | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("escrows");
   const [withdrawOpen, setWithdrawOpen] = useState(false);
@@ -97,9 +126,13 @@ export default function EarningsPage() {
     Promise.all([
       fetch("/api/specialists/me/earnings", { headers: authHeaders() }).then((r) => r.json()),
       fetch("/api/specialists/me/cards", { headers: authHeaders() }).then((r) => r.json()),
+      fetch("/api/specialists/me/commission-invoices", { headers: authHeaders(), cache: "no-store" }).then((r) => r.json()),
+      fetch("/api/specialists/me/first-contract-benefit", { headers: authHeaders(), cache: "no-store" }).then((r) => r.json()),
     ])
-      .then(([earn, cardsData]) => {
+      .then(([earn, cardsData, invoiceData, benefitData]) => {
         if (earn.success) setEarnings(earn.data);
+        if (invoiceData.success) setCommissionInvoices(invoiceData.data || []);
+        if (benefitData.success) setFirstContractBenefit(benefitData.data as FirstContractBenefit);
         if (cardsData.success) {
           setCards(cardsData.data || []);
           const def = (cardsData.data || []).find((c: BankCard) => c.isDefault);
@@ -164,6 +197,29 @@ export default function EarningsPage() {
           }
         />
 
+        {firstContractBenefit && (
+          <section className="surface-card space-y-3 rounded-2xl border border-accent/30 p-5" dir="rtl" aria-labelledby="first-contract-benefit-title">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="first-contract-benefit-title" className="font-bold text-text">سهمیهٔ معافیت کمیسیون اولین قرارداد</h2>
+              <Badge variant={firstContractBenefit.benefit.state === "consumed" ? "success" : firstContractBenefit.benefit.state === "eligible_snapshot" || firstContractBenefit.benefit.state === "available" ? "info" : "default"} size="sm">
+                {firstContractBenefit.benefit.state === "consumed" ? "مصرف‌شده" : firstContractBenefit.benefit.state === "eligible_snapshot" ? "snapshot واجدشرایط ثبت شده" : firstContractBenefit.benefit.state === "available" ? "۱ سهمیه برای قراردادهای تازه" : "کمپین غیرفعال"}
+              </Badge>
+            </div>
+            <p className="text-xs leading-6 text-text-secondary">
+              سهمیه فقط برای قراردادی اعمال می‌شود که هنگام ایجاد، واجدشرایط‌بودنش snapshot شده باشد و سپس خدمت تکمیل، مبلغ نهایی مثبت به‌طور مستقل توسط هر دو طرف تأیید و نبود اختلاف باز احراز شود. تکمیل جزئی بر مبنای همان مبلغ توافق‌شده بررسی می‌شود.
+            </p>
+            {firstContractBenefit.benefit.state === "consumed" && (
+              <p className="text-xs text-success">سهمیه در قرارداد {firstContractBenefit.benefit.redeemedContractId} مصرف شد؛ مبلغ نهایی ثبت‌شده: {firstContractBenefit.benefit.redeemedFinalAmountMinor ? BigInt(firstContractBenefit.benefit.redeemedFinalAmountMinor).toLocaleString("fa-IR") : "—"} {firstContractBenefit.benefit.redeemedCurrency ?? ""}.</p>
+            )}
+            {firstContractBenefit.futureCommissionPolicy && (
+              <p className="text-xs text-text-muted">نرخ policy فعلی برای قراردادهای آتی در دامنهٔ متخصص: {firstContractBenefit.futureCommissionPolicy.rateType === "percentage"
+                ? `${firstContractBenefit.futureCommissionPolicy.rateValue.toLocaleString("fa-IR")}٪`
+                : `${firstContractBenefit.futureCommissionPolicy.rateValue.toLocaleString("fa-IR")} ${firstContractBenefit.futureCommissionPolicy.currency} مبلغ ثابت`}؛ {firstContractBenefit.futureCommissionPolicy.note}</p>
+            )}
+            <p className="text-[11px] leading-5 text-text-muted">معافیت فقط کمیسیون متخصص است و برای مشتری هزینه‌ای ایجاد نمی‌کند. ثبت معافیت نه invoice می‌سازد و نه به معنی پرداخت یا تسویه است؛ invoiceهای پایین‌تر نیز صرفاً صورتحساب‌اند و وضعیت پرداخت واقعی جداگانه نمایش داده می‌شود.</p>
+          </section>
+        )}
+
         {loading ? (
           <div className="py-10 text-center text-xs text-text-muted">در حال بارگذاری اطلاعات مالی...</div>
         ) : earnings ? (
@@ -211,6 +267,26 @@ export default function EarningsPage() {
                 </div>
               ))}
             </div>
+
+            {commissionInvoices.length > 0 && (
+              <section className="surface-card p-5" aria-labelledby="commission-invoices-title">
+                <h2 id="commission-invoices-title" className="mb-3 text-sm font-bold text-text">صورتحساب کمیسیون قراردادها</h2>
+                <div className="space-y-3">
+                  {commissionInvoices.map((invoice) => (
+                    <div key={invoice.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3 text-xs">
+                      <div>
+                        <div className="font-bold text-text">{invoice.invoiceNumber}</div>
+                        <div className="mt-1 text-text-muted">سررسید: {formatJalaliDate(invoice.dueAt)}</div>
+                      </div>
+                      <div className="text-left">
+                        <div className="font-bold text-warning" dir="ltr">{BigInt(invoice.amountMinor).toLocaleString("fa-IR")} {invoice.currency}</div>
+                        <div className="mt-1 text-text-muted">وضعیت: {invoice.status === "issued" ? "صادرشده" : invoice.status}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             <Tabs
               tabs={[

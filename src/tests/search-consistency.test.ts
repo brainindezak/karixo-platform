@@ -23,7 +23,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { users, specialistProfiles, specialistServices, provinces, cities } from "@/db/schema";
+import { users, specialistProfiles, specialistServices, specialistServiceQualifications, provinces, cities } from "@/db/schema";
 import { PROVINCES } from "@/db/geography";
 import { buildSpecialistSeedRows } from "@/db/specialist-seed-data";
 import {
@@ -38,6 +38,7 @@ import { buildSitemapEntries } from "@/services/seo/sitemapEntries";
 import { getIndexableServiceMatrix } from "@/services/seo/serviceSeo";
 import { metadata as profileMetadata } from "@/app/specialists/[id]/layout";
 import { karixoAgent } from "@/core/agent/KarixoAgentCore";
+import { createSession } from "@/app/api/_lib/session-manager";
 
 let passed = 0;
 let failed = 0;
@@ -91,6 +92,13 @@ async function insertSpecialist(opts: {
     provinceId: "tehran",
     cityId: "tehran-city-0",
   } as any);
+  await db.insert(specialistServices).values({ specialistId: opts.id, serviceId: "svc_ac_repair", isActive: true }).onConflictDoNothing();
+  await db.insert(specialistServiceQualifications).values({
+    specialistId: opts.id, serviceId: "svc_ac_repair", status: "approved", path: "auto",
+  }).onConflictDoUpdate({
+    target: [specialistServiceQualifications.specialistId, specialistServiceQualifications.serviceId],
+    set: { status: "approved", path: "auto" },
+  });
 }
 
 async function deleteSpecialist(id: string): Promise<void> {
@@ -122,6 +130,7 @@ async function main() {
   // early exception): nothing user-visible is ever removed.
   const curated = buildSpecialistSeedRows();
   let previouslyExistingCurated = new Set(curated.profiles.map((p) => p.id ?? ""));
+  let customerId: string | null = null;
 
   try {
     // ── 0. Registry retired: no runtime importer left ──────────────────────
@@ -220,6 +229,11 @@ async function main() {
     check("sitemap rows expose lastModified timestamps", sitemapRows.every((s) => s.updatedAt instanceof Date));
 
     // ── 4. Acceptance: NEW approved specialist appears with no code change ─
+    customerId = `usr_search_client_${stamp}`;
+    await db.insert(users).values({ id: customerId, phone: phoneFromId(customerId, "0936"), role: "client", isActive: true });
+    const { token: customerToken } = await createSession({ userId: customerId });
+    const customerCookie = `karixo_session=${customerToken}`;
+
     const freshName = "آرمین";
     const freshBio = `متخصص تعمیر ${zwj} با تجربهٔ عیب‌یابی و سرویس تجهیزات خانگی`;
     await insertSpecialist({
@@ -239,15 +253,18 @@ async function main() {
     const bySearchSpaced = await searchSpecialistsDb({ search: "کولر گازی" });
     check("space-typed query also matches half-spaced storage", bySearchSpaced.some((s) => s.id === freshId));
 
-    const apiRes = await searchApi(new NextRequest(`http://localhost:3000/api/search?q=${encodeURIComponent("نوآزمون")}`));
+    const apiRes = await searchApi(new NextRequest(`http://localhost:3000/api/search?q=${encodeURIComponent("تعمیر کولر گازی")}`, { headers: { cookie: customerCookie } }));
+    const anonymousApiRes = await searchApi(new NextRequest(`http://localhost:3000/api/search?q=${encodeURIComponent("تعمیر کولر گازی")}`));
+    const anonymousApiBody = await anonymousApiRes.json();
+    check("anonymous global search omits specialist results", !(anonymousApiBody?.data?.results ?? []).some((r: { type: string }) => r.type === "specialist"));
     const apiBody = await apiRes.json();
-    const apiSpecialist = apiBody?.data?.results?.find((r: { type: string }) => r.type === "specialist");
+    const apiSpecialist = apiBody?.data?.results?.find((r: { type: string; id: string }) => r.type === "specialist" && r.id === freshId);
     check("global search API returns the new specialist", apiSpecialist && apiSpecialist.id === freshId, apiBody?.data?.results);
     check("search API result shape (id/type/title/subtitle/href)", (() => {
       const r = apiSpecialist;
       return r && typeof r.id === "string" && r.type === "specialist" && typeof r.title === "string" && typeof r.href === "string" && r.href === `/specialists/${freshId}`;
     })());
-    const apiZwjRes = await searchApi(new NextRequest(`http://localhost:3000/api/search?q=${encodeURIComponent(zwj)}`));
+    const apiZwjRes = await searchApi(new NextRequest(`http://localhost:3000/api/search?q=${encodeURIComponent(zwj)}`, { headers: { cookie: customerCookie } }));
     const apiZwjBody = await apiZwjRes.json();
     check(
       "global search API matches half-spaced queries (کولر‌گازی finds the profile)",
@@ -292,7 +309,7 @@ async function main() {
       isActive: true,
     });
 
-    const hiddenQuery = await searchSpecialistsDb({ search: "مخفی" });
+    const hiddenQuery = await searchSpecialistsDb({ search: "تعمیر کولر گازی" });
     check(
       "pending/inactive/unavailable never appear in DB search",
       !hiddenQuery.some((s) => [hiddenPendingId, hiddenInactiveId, hiddenUnavailableId].includes(s.id)),
@@ -305,9 +322,10 @@ async function main() {
       !hiddenSitemap.some((s) => [hiddenPendingId, hiddenInactiveId, hiddenUnavailableId].includes(s.id))
     );
 
-    const hiddenApiRes = await searchApi(new NextRequest(`http://localhost:3000/api/search?q=${encodeURIComponent("مخفی غیرقابلرزرو")}`));
+    const hiddenApiRes = await searchApi(new NextRequest(`http://localhost:3000/api/search?q=${encodeURIComponent("تعمیر کولر گازی")}`, { headers: { cookie: customerCookie } }));
     const hiddenApiBody = await hiddenApiRes.json();
-    const hiddenApiHits = (hiddenApiBody?.data?.results ?? []).filter((r: { type: string }) => r.type === "specialist");
+    const hiddenApiHits = (hiddenApiBody?.data?.results ?? []).filter((r: { type: string; id: string }) =>
+      r.type === "specialist" && [hiddenPendingId, hiddenInactiveId, hiddenUnavailableId].includes(r.id));
     check("hidden specialists never surface via the search API", hiddenApiHits.length === 0, hiddenApiHits);
 
     // Public metadata lookup is now gated by the same eligibility predicate.
@@ -326,9 +344,10 @@ async function main() {
 
     // ── 7. Agent matchmaker regression (still DB-backed) ───────────────────
     // Intent filters by an active service link, not merely text in the bio.
+    await db.update(specialistServices).set({ isActive: false }).where(eq(specialistServices.specialistId, freshId));
     const unlinked = await karixoAgent.parseAndSearch(zwj);
     check("agent does not infer category membership from a bio", !unlinked.specialists.some((s) => s.id === freshId));
-    await db.insert(specialistServices).values({ specialistId: freshId, serviceId: "svc_ac_repair", isActive: true });
+    await db.update(specialistServices).set({ isActive: true }).where(eq(specialistServices.specialistId, freshId));
     const agentRes = await karixoAgent.parseAndSearch(zwj);
     check(
       "agent parseAndSearch returns DB specialists after registry removal",
@@ -385,6 +404,7 @@ async function main() {
       await deleteSpecialist(hiddenPendingId).catch(() => {});
       await deleteSpecialist(hiddenInactiveId).catch(() => {});
       await deleteSpecialist(hiddenUnavailableId).catch(() => {});
+      if (customerId) await db.delete(users).where(eq(users.id, customerId)).catch(() => {});
       for (const p of curated.profiles) {
         if (previouslyExistingCurated.has(p.id ?? "")) continue;
         try {

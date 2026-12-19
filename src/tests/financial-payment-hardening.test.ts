@@ -91,7 +91,37 @@ const tests: Array<{ name: string; test: () => Promise<boolean> | boolean }> = [
     test: () => {
       const contracts = source("src/services/finance/contract-service.ts");
       const quote = source("src/app/api/payments/quote/route.ts");
-      return contracts.includes("servicePolicy ?? categoryPolicy") && contracts.includes("PAYMENT_BELOW_MINIMUM") && contracts.includes("minPaymentMinor: policy.minPaymentMinor.toString()") && quote.includes("built.paymentPolicy") && quote.includes("minPayment: minorToNumber(policy.minPaymentMinor)");
+      return contracts.includes("resolveCommissionPolicy(rows") && contracts.includes("specialistId") &&
+        contracts.includes("PAYMENT_BELOW_MINIMUM") && contracts.includes("minPaymentMinor: policy.minPaymentMinor.toString()") &&
+        quote.includes("built.paymentPolicy") && quote.includes("minPayment: minorToNumber(policy.minPaymentMinor)");
+    },
+  },
+  {
+    name: "Invoice creation serializes on the same contract lock as amount proposals and decisions",
+    test: () => {
+      const invoice = source("src/services/finance/commission-invoice-service.ts");
+      const proposal = source("src/app/api/contracts/[contractId]/amount-versions/route.ts");
+      const decision = source("src/app/api/contracts/[contractId]/amount-versions/[versionId]/decision/route.ts");
+      const lock = "contract-amount:${contractId}";
+      return invoice.includes(lock) && proposal.includes(lock) && decision.includes(lock);
+    },
+  },
+  {
+    name: "High-risk financial policy writes and signed audit events share one transaction",
+    test: () => {
+      const feePolicy = source("src/app/api/admin/finance/fee-policies/route.ts");
+      const benefitPolicy = source("src/app/api/admin/finance/first-contract-benefit/route.ts");
+      return feePolicy.includes("appendFinancialAudit(tx") && benefitPolicy.includes("appendFinancialAudit(tx") &&
+        !feePolicy.includes("writeFinancialAudit(") && !benefitPolicy.includes("writeFinancialAudit(");
+    },
+  },
+  {
+    name: "Admin invoice and campaign-history reads run under the verified staff RLS identity",
+    test: () => {
+      const invoices = source("src/app/api/admin/finance/commission-invoices/route.ts");
+      const campaign = source("src/app/api/admin/finance/first-contract-benefit/route.ts");
+      return invoices.includes("runWithRlsUserIdentity") && campaign.includes("runWithRlsUserIdentity") &&
+        campaign.includes("orderBy(desc(firstContractCommissionPolicies.version))");
     },
   },
   {

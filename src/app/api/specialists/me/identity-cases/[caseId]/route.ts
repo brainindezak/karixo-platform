@@ -22,7 +22,7 @@ async function requireCaseOwner(req: NextRequest, caseId: string) {
   if (!isKivCaseManagementEnabled()) {
     return { ok: false as const, response: NextResponse.json({ error: "NOT_FOUND", message: "این قابلیت در حال حاضر فعال نیست" }, { status: 404 }) };
   }
-  const gate = await requireCapability(auth.callerUser, "documents");
+  const gate = await requireCapability(auth.callerUser, "documents", { allowDuringOnboarding: true });
   if (!gate.ok) return { ok: false as const, response: gate.res };
   if (!isUuid(caseId)) {
     return { ok: false as const, response: NextResponse.json({ error: "NOT_FOUND", message: "پرونده یافت نشد" }, { status: 404 }) };

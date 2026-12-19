@@ -44,7 +44,7 @@ function main() {
   check("KIV API handlers do not log request/error bodies", !/console\.(?:log|warn|error)\s*\(/.test(routes));
   check("the only KIV database pool log emits the error name, not message/stack/parameters", /console\.error\("\[kiv-db\] private PostgreSQL pool error:", error instanceof Error \? error\.name : "unknown"\)/.test(core) && !/error\.(?:message|stack|detail)|console\.(?:log|warn)/.test(core));
   check("all KIV routes use Node runtime (never Edge runtime)", routeFiles.every((path) => readFileSync(path, "utf8").includes('runtime = "nodejs"')));
-  check("all KIV route handlers require authenticated caller and document capability", routes.includes("requireCallerUser") && routes.includes('requireCapability(auth.callerUser, "documents")'));
+  check("all KIV route handlers require authenticated caller and document capability", routes.includes("requireCallerUser") && routes.includes('requireCapability(auth.callerUser, "documents", { allowDuringOnboarding: true })'));
   check("artifact upload binds scope to the server-derived specialist id", routes.includes("specialistId: gate.specialistId") && !routes.includes("specialistId: multipart"));
   check("case reads are scoped by both case id and specialist id", /getKivCaseForSpecialist\(\{\s*caseId,\s*specialistId:/s.test(routes) && /WHERE id = \$1 AND specialist_id = \$2/.test(core));
   check("artifact endpoint is upload-only; no HTTP handler streams stored artifacts back", !/export async function (?:GET|PUT|PATCH)/.test(readFileSync(routeFiles[3], "utf8")) && !/readDecryptedKivArtifact/.test(routes));

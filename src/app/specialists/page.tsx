@@ -1,13 +1,7 @@
-// ─── /specialists — Server Component Shell ─────────────────────────────────
-// The interactive specialist directory (search, filters, paginated list) is a
-// client component (`SpecialistsPageClient`) because it depends on
-// `useSearchParams` + fetch. To make the page meaningful for crawlers AND for
-// users who land with JavaScript disabled, this server component renders the
-// H1 + intro, then the client island (search + list) takes the page's top —
-// categories sit AFTER the marketplace, just before the footer.
+// ─── /specialists — authenticated customer marketplace ─────────────────────
+// The server layout performs database-backed customer-role authorization before
+// this shell or its interactive directory is rendered.
 
-import { PageSeo } from "@/components/seo/PageSeo";
-import { publicPages } from "@/services/seo/publicPages";
 import { Suspense } from "react";
 import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
@@ -34,7 +28,6 @@ export default async function SpecialistsPage() {
   return (
     <div className="min-h-screen flex flex-col bg-bg">
       <Navbar />
-      <PageSeo page={publicPages.specialists} crumbs={[publicPages.specialists]} />
 
       <section className="border-b border-border bg-gradient-to-b from-accent/10 to-transparent">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-14">

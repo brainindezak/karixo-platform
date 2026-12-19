@@ -7,12 +7,11 @@
 // Public eligibility requires an active account, approved identity, current
 // availability, and a non-demo profile ID. Identity approval is the shared
 // `identityApprovedFilter()` predicate, never a raw string comparison.
-// Search text uses buildPersianLikePattern (normalize query + ILIKE — ZWNJ /
-// Arabic letterform / digit tolerant, byte-safe on SQL_ASCII and UTF-8) over
-// the public display name and surname from
-// karixo_marketplace_specialist_accounts, plus specialist_profiles.bio and
-// skills. `users` itself is identity-bound (0102), so public reads never touch
-// it directly — see drizzle/0107_users_public_listing_visibility.sql.
+// Service search uses buildPersianLikePattern against active, qualified,
+// published catalog service names/keywords. Names are returned only to
+// authenticated customers by the API/UI boundary; the DB helper remains a
+// shared projection for sitemap/agent callers. `users` itself is identity-bound
+// (0102); public display fields come only from the narrow 0107 listing view.
 //
 // All queries are parameterized (Drizzle); read-only; no auth surface.
 
@@ -24,7 +23,11 @@ import {
   provinces,
   cities,
   reviews,
+  specialistServices,
+  specialistServiceQualifications,
+  services,
 } from "@/db/schema";
+import { activeServiceCategoryChain } from "@/db/catalog";
 import { identityApprovedFilter } from "@/db/identity-status";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import { buildPersianLikePattern, normalizePersian } from "@/core/utils/persianSearch";
@@ -84,22 +87,26 @@ export const DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS: SQL[] = [
   sql`${specialistProfiles.id} !~ '^spc_.*_dev$'`,
 ];
 
+/** At least one active claim with an approved, current qualification and an active full category chain. */
+export const PUBLIC_QUALIFIED_SERVICE_CONDITION = sql`exists (
+  select 1 from ${specialistServices} ss
+  inner join ${services} svc on svc.id = ss.service_id
+  inner join ${specialistServiceQualifications} q
+    on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
+  where ss.specialist_id = ${specialistProfiles.id}
+    and ss.is_active = true and svc.is_active = true
+    and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+    and ${activeServiceCategoryChain(sql`svc.category_id`)}
+)`;
+
 /**
- * Verified + available + non-demo predicate shared by public specialist
- * queries.
- *
- * The account-side half of public eligibility (role is `specialist`, account
- * active, not soft-deleted, not suspended, and the account actually has a
- * listed profile) is enforced by `karixo_marketplace_specialist_accounts`,
- * which 0102 made the only user-facing route to a specialist's name. Joining
- * that view is what makes a row public; the conditions that used to be stated
- * here against `users.*` are now structurally guaranteed by the join, so they
- * are deliberately not repeated. What remains here is the profile-side
- * predicate, which still has to hold for the specific profile row selected.
+ * Verified + available + currently publishable service + non-demo predicate.
+ * Account activity/role is structurally enforced by the narrow public view.
  */
 export const PUBLIC_SPECIALIST_CONDITIONS: SQL[] = [
   identityApprovedFilter(),
   eq(specialistProfiles.isAvailable, true),
+  PUBLIC_QUALIFIED_SERVICE_CONDITION,
   ...DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS,
 ];
 
@@ -108,9 +115,19 @@ const SEARCH_SELECT = {
   userId: specialistProfiles.userId,
   firstName: marketplaceSpecialistAccounts.firstName,
   lastName: marketplaceSpecialistAccounts.lastName,
-  avatarUrl: marketplaceSpecialistAccounts.avatarUrl,
   bio: specialistProfiles.bio,
-  skills: specialistProfiles.skills,
+  skills: sql<string[]>`coalesce(array(
+    select distinct svc.name
+      from ${specialistServices} ss
+      inner join ${services} svc on svc.id = ss.service_id
+      inner join ${specialistServiceQualifications} q
+        on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
+     where ss.specialist_id = ${specialistProfiles.id}
+       and ss.is_active = true and svc.is_active = true
+       and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+       and ${activeServiceCategoryChain(sql`svc.category_id`)}
+     order by svc.name
+  ), ARRAY[]::text[])`,
   provinceId: specialistProfiles.provinceId,
   provinceName: provinces.name,
   cityId: specialistProfiles.cityId,
@@ -131,7 +148,6 @@ interface SpecialistRawRow {
   userId: string;
   firstName: string | null;
   lastName: string | null;
-  avatarUrl: string | null;
   bio: string | null;
   skills: unknown;
   provinceId: string | null;
@@ -156,7 +172,8 @@ function toRow(r: SpecialistRawRow): SpecialistSearchRow {
     firstName: r.firstName ?? "",
     lastName: r.lastName ?? "",
     fullName: `${r.firstName ?? ""} ${r.lastName ?? ""}`.trim() || "متخصص",
-    avatarUrl: r.avatarUrl,
+    // Specialist profile photos have no reviewer-approved public promotion path.
+    avatarUrl: null,
     bio: r.bio ?? "",
     skills: (r.skills as string[]) ?? [],
     provinceId: r.provinceId,
@@ -176,9 +193,9 @@ function toRow(r: SpecialistRawRow): SpecialistSearchRow {
 }
 
 /**
- * Global-search specialist lookup: verified + active, optional Persian-robust
- * free-text, bounded. Ordered by rating then completed jobs (same default as
- * /api/specialists). Never throws on missing filters — only on DB failure.
+ * Global-search specialist lookup: identity-approved + available + at least
+ * one publishable qualified service, with optional Persian-robust service
+ * matching. Bounded and ordered by rating then completed jobs.
  */
 export async function searchSpecialistsDb(opts: {
   search?: string;
@@ -191,14 +208,17 @@ export async function searchSpecialistsDb(opts: {
   // row and the "empty query" contract would leak all specialists.
   if (q && normalizePersian(q).trim()) {
     const pattern = buildPersianLikePattern(q);
-    conditions.push(
-      sql`(
-        ${marketplaceSpecialistAccounts.firstName} ilike ${pattern} or
-        ${marketplaceSpecialistAccounts.lastName} ilike ${pattern} or
-        ${specialistProfiles.bio} ilike ${pattern} or
-        ${specialistProfiles.skills}::text ilike ${pattern}
-      )`
-    );
+    conditions.push(sql`exists (
+      select 1 from ${specialistServices} ss
+      inner join ${services} svc on svc.id = ss.service_id
+      inner join ${specialistServiceQualifications} q
+        on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
+     where ss.specialist_id = ${specialistProfiles.id}
+       and ss.is_active = true and svc.is_active = true
+       and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+       and ${activeServiceCategoryChain(sql`svc.category_id`)}
+       and (svc.name ilike ${pattern} or svc.slug ilike ${pattern} or svc.attributes::text ilike ${pattern})
+    )`);
   }
   const limit = Math.min(Math.max(1, opts.limit ?? 20), SEARCH_SPECIALIST_LIMIT);
 

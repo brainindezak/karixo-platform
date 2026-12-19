@@ -86,7 +86,7 @@ test("owner-scoped previews and booking status guards do not create payment stat
     assert.equal(direct.headers.get("cache-control"), "private, no-store");
     const { data: b } = await direct.json();
     assert.equal(b.terms.serviceAmount, 120000, "booking price beats current service minimum and client input");
-    assert.equal(b.terms.totalPayable, 126000);
+    assert.equal(b.terms.totalPayable, 120000, "new-policy customer fee is zero; specialist commission is not charged to the customer");
     assert.equal(b.feePolicyVersion, 2);
     assert.equal(b.chargeAuthorized, false);
     await assertError(await marketplacePreview(request("/api/payments/quote?requestId=request", "outsider")), 404, "NOT_FOUND");

@@ -24,6 +24,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
+import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
 
 interface RequestData {
   id: string;
@@ -37,6 +38,8 @@ interface RequestData {
   budgetMin?: number;
   budgetMax?: number;
   status: string;
+  contractId?: string;
+  contractCurrency?: "TOMAN" | "IRR";
   offerCount: number;
   attachments?: string[];
   isUrgent: boolean;
@@ -273,6 +276,8 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
             </div>
           </div>
         )}
+
+        {request.contractId && <ContractAmountPanel contractId={request.contractId} currency={request.contractCurrency ?? "TOMAN"} participantRole="client" />}
 
         {/* Offers list */}
         {canAcceptOffer && (

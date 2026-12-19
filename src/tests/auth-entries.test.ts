@@ -400,8 +400,8 @@ console.log("\n══════ 54. SEPARATED AUTH ENTRIES ══════\
   );
   check("the staff screen handles WRONG_ENTRY via the server's loginPath", screen.includes("WRONG_ENTRY"));
   check(
-    "the staff screen never asks for a phone number or an SMS code",
-    !screen.includes("/api/auth/otp/") && !screen.includes("OtpInput") && !screen.includes("phone")
+    "the staff screen never asks for a phone number or an SMS code, while sharing the numeric input for its TOTP factor",
+    !screen.includes("/api/auth/otp/") && screen.includes("OtpInput") && !screen.includes("phone")
   );
   check(
     "the staff screen never guesses a destination from localStorage",

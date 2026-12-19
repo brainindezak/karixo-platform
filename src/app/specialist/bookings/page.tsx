@@ -12,6 +12,7 @@ import { Calendar } from "lucide-react";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import { showToast } from "@/components/ui/Toast";
+import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
 
 interface Booking {
   id: string;
@@ -21,6 +22,8 @@ interface Booking {
   endTime: string;
   status: string;
   price: string;
+  contractId: string | null;
+  contractCurrency: "TOMAN" | "IRR" | null;
   clientNotes?: string;
   createdAt: string;
 }
@@ -144,6 +147,7 @@ export default function SpecialistBookingsPage() {
                       <Button size="sm" variant="outline" className="text-danger" onClick={() => handleAction(b.id, "cancel_by_specialist")}>لغو رزرو</Button>
                     )}
                   </div>
+                  {b.contractId && <div className="mt-4"><ContractAmountPanel contractId={b.contractId} currency={b.contractCurrency ?? "TOMAN"} participantRole="specialist" /></div>}
                 </div>
               );
             })}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 function toAsciiDigits(value: string): string {
   return value
@@ -18,6 +18,10 @@ interface OtpInputProps {
   length?: number;
 }
 
+interface WebOtpCredential extends Credential {
+  code: string;
+}
+
 export function OtpInput({
   value,
   onChange,
@@ -27,16 +31,61 @@ export function OtpInput({
   length = 6,
 }: OtpInputProps) {
   const refs = useRef<(HTMLInputElement | null)[]>([]);
+  const completedCode = useRef<string | null>(null);
   const digits = Array.from({ length }, (_, i) => value[i] ?? "");
+  const isComplete = digits.every(Boolean);
 
-  const commit = (next: string[]) => {
+  useEffect(() => {
+    if (!disabled) refs.current[0]?.focus();
+  }, [disabled]);
+
+  // WebOTP is progressive enhancement: unsupported browsers and denied
+  // permissions continue to use the same manual entry and paste experience.
+  useEffect(() => {
+    if (disabled || isComplete) return;
+    const controller = new AbortController();
+    const credentials = navigator.credentials as CredentialsContainer & {
+      get(options: CredentialRequestOptions & { otp: { transport: string[] } }): Promise<Credential | null>;
+    };
+    if (typeof credentials?.get !== "function") return;
+
+    void credentials.get({
+      otp: { transport: ["sms"] },
+      signal: controller.signal,
+    } as CredentialRequestOptions & { otp: { transport: string[] } })
+      .then((credential) => {
+        const code = toAsciiDigits((credential as WebOtpCredential | null)?.code ?? "").slice(0, length);
+        if (code.length !== length || controller.signal.aborted) return;
+        commit(code.split(""));
+        refs.current[length - 1]?.focus();
+      })
+      .catch(() => {
+        // Unsupported, denied, timed out or aborted: manual input remains available.
+      });
+
+    return () => controller.abort();
+    // Partial edits do not restart the browser prompt; completing the code
+    // aborts it so a late SMS cannot overwrite manually entered digits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [disabled, isComplete, length]);
+
+  useEffect(() => {
+    if (error) completedCode.current = null;
+  }, [error]);
+
+  function commit(next: string[]) {
     const padded = Array.from({ length }, (_, i) => next[i] ?? "");
     onChange(padded);
     const code = padded.join("");
     if (code.length === length && padded.every(Boolean)) {
-      onComplete?.(code);
+      if (completedCode.current !== code) {
+        completedCode.current = code;
+        onComplete?.(code);
+      }
+    } else {
+      completedCode.current = null;
     }
-  };
+  }
 
   const handleChange = (index: number, raw: string) => {
     const cleaned = toAsciiDigits(raw);
@@ -67,13 +116,13 @@ export function OtpInput({
     if (event.key === "Backspace" && !digits[index] && index > 0) {
       refs.current[index - 1]?.focus();
     }
-    if (event.key === "ArrowLeft" && index < length - 1) {
-      event.preventDefault();
-      refs.current[index + 1]?.focus();
-    }
-    if (event.key === "ArrowRight" && index > 0) {
+    if (event.key === "ArrowLeft" && index > 0) {
       event.preventDefault();
       refs.current[index - 1]?.focus();
+    }
+    if (event.key === "ArrowRight" && index < length - 1) {
+      event.preventDefault();
+      refs.current[index + 1]?.focus();
     }
   };
 
@@ -87,7 +136,7 @@ export function OtpInput({
   };
 
   return (
-    <div className="flex justify-center gap-2" dir="ltr" role="group" aria-label="کد تایید شش رقمی">
+    <div className="flex justify-center gap-2" dir="ltr" role="group" aria-label={length === 6 ? "کد تایید شش رقمی" : `کد تأیید ${length} رقمی`}>
       {digits.map((digit, index) => (
         <input
           key={index}

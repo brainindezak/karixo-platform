@@ -1,11 +1,13 @@
 import {
   pgTable,
   pgView,
+  check,
   pgEnum,
   uuid,
   varchar,
   text,
   integer,
+  bigint,
   decimal,
   boolean,
   timestamp,
@@ -1156,8 +1158,14 @@ export const feePolicies = pgTable(
     specialistFeeValue: decimal("specialist_fee_value", { precision: 15, scale: 2 }).notNull().default("10"),
     minFee: decimal("min_fee", { precision: 15, scale: 2 }).notNull().default("0"),
     maxFee: decimal("max_fee", { precision: 15, scale: 2 }),
-    categoryId: text("category_id").references(() => categories.id, { onDelete: "set null" }),
-    serviceId: text("service_id").references(() => services.id, { onDelete: "set null" }),
+    categoryId: text("category_id").references(() => categories.id, { onDelete: "restrict" }),
+    serviceId: text("service_id").references(() => services.id, { onDelete: "restrict" }),
+    specialistId: text("specialist_id").references(() => specialistProfiles.id, { onDelete: "restrict" }),
+    priority: integer("priority").notNull().default(0),
+    changeReason: text("change_reason"),
+    commissionInvoiceDueHours: integer("commission_invoice_due_hours").notNull().default(48),
+    commissionGraceHours: integer("commission_grace_hours"),
+    visitFeeCommissionable: boolean("visit_fee_commissionable").notNull().default(false),
     currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
     effectiveFrom: timestamp("effective_from", { withTimezone: true }).notNull().defaultNow(),
     effectiveUntil: timestamp("effective_until", { withTimezone: true }),
@@ -1169,6 +1177,7 @@ export const feePolicies = pgTable(
     uniqueIndex("idx_fee_policies_version_unique").on(table.version, table.categoryId),
     index("idx_fee_policies_category_id").on(table.categoryId),
     index("idx_fee_policies_service_id").on(table.serviceId),
+    index("idx_fee_policies_specialist_id").on(table.specialistId),
     index("idx_fee_policies_created_by").on(table.createdBy),
   ]
 );
@@ -1209,10 +1218,10 @@ export const serviceContracts = pgTable(
   {
     id: text("id").primaryKey(),
     requestId: text("request_id")
-      .notNull()
       .unique()
-      .references(() => requests.id, { onDelete: "cascade" }),
-    offerId: text("offer_id").references(() => offers.id, { onDelete: "set null" }),
+      .references(() => requests.id, { onDelete: "restrict" }),
+    bookingId: text("booking_id").references(() => bookings.id, { onDelete: "restrict" }),
+    offerId: text("offer_id").references(() => offers.id, { onDelete: "restrict" }),
     customerUserId: text("customer_user_id")
       .notNull()
       .references(() => users.id),
@@ -1239,11 +1248,112 @@ export const serviceContracts = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    check("service_contracts_exactly_one_origin_check", sql`(${table.requestId} IS NOT NULL) <> (${table.bookingId} IS NOT NULL)`),
+    uniqueIndex("service_contracts_booking_id_unique").on(table.bookingId).where(sql`${table.bookingId} IS NOT NULL`),
+    index("idx_service_contracts_booking_id").on(table.bookingId),
     index("idx_service_contracts_offer_id").on(table.offerId),
     index("idx_service_contracts_customer_user_id").on(table.customerUserId),
     index("idx_service_contracts_specialist_id").on(table.specialistId),
   ]
 );
+
+// Immutable financial terms are proposed as numbered versions. Only explicit
+// participant decisions may advance a pending version; old terms never update.
+export const contractAmountVersions = pgTable("contract_amount_versions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  contractId: text("contract_id").notNull().references(() => serviceContracts.id, { onDelete: "restrict" }),
+  revision: integer("revision").notNull(),
+  pricingModel: varchar("pricing_model", { length: 24 }).notNull(),
+  amountKind: varchar("amount_kind", { length: 16 }).notNull(),
+  amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
+  currency: varchar("currency", { length: 16 }).notNull().default("TOMAN"),
+  budgetCapMinor: bigint("budget_cap_minor", { mode: "bigint" }),
+  visitFeeMinor: bigint("visit_fee_minor", { mode: "bigint" }).notNull().default(0n),
+  visitFeeTreatment: varchar("visit_fee_treatment", { length: 16 }).notNull().default("included"),
+  serviceOutcome: varchar("service_outcome", { length: 16 }).notNull().default("planned"),
+  pricingDetails: jsonb("pricing_details").$type<Record<string, unknown>>().notNull().default({}),
+  proposedByUserId: text("proposed_by_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  status: varchar("status", { length: 16 }).notNull().default("pending"),
+  customerApprovedAt: timestamp("customer_approved_at", { withTimezone: true }),
+  specialistApprovedAt: timestamp("specialist_approved_at", { withTimezone: true }),
+  decisionBy: text("decision_by").references(() => users.id, { onDelete: "restrict" }),
+  decisionReason: text("decision_reason"),
+  supersededByRevision: integer("superseded_by_revision"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("contract_amount_versions_revision_unique").on(table.contractId, table.revision),
+  uniqueIndex("contract_amount_versions_one_pending_per_contract").on(table.contractId).where(sql`${table.status} = 'pending'`),
+  index("idx_contract_amount_versions_contract_revision").on(table.contractId, table.revision),
+  index("idx_contract_amount_versions_proposed_by").on(table.proposedByUserId),
+  index("idx_contract_amount_versions_decision_by").on(table.decisionBy),
+]);
+
+export const commissionInvoices = pgTable("commission_invoices", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  invoiceNumber: varchar("invoice_number", { length: 180 }).notNull().unique(),
+  contractId: text("contract_id").notNull().unique().references(() => serviceContracts.id, { onDelete: "restrict" }),
+  amountVersionId: uuid("amount_version_id").notNull().unique().references(() => contractAmountVersions.id, { onDelete: "restrict" }),
+  specialistId: text("specialist_id").notNull().references(() => specialistProfiles.id, { onDelete: "restrict" }),
+  specialistUserId: text("specialist_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  feePolicyId: text("fee_policy_id").notNull().references(() => feePolicies.id, { onDelete: "restrict" }),
+  feePolicyVersion: integer("fee_policy_version").notNull(),
+  feeType: varchar("fee_type", { length: 20 }).notNull(),
+  feeValue: decimal("fee_value", { precision: 15, scale: 2 }).notNull(),
+  serviceAmountMinor: bigint("service_amount_minor", { mode: "bigint" }).notNull(),
+  visitFeeMinor: bigint("visit_fee_minor", { mode: "bigint" }).notNull(),
+  commissionBaseMinor: bigint("commission_base_minor", { mode: "bigint" }).notNull(),
+  amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
+  currency: varchar("currency", { length: 16 }).notNull(),
+  issuedAt: timestamp("issued_at", { withTimezone: true }).notNull().defaultNow(),
+  dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+  graceUntil: timestamp("grace_until", { withTimezone: true }),
+  status: varchar("status", { length: 24 }).notNull().default("issued"),
+  createdBy: text("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  idempotencyKey: varchar("idempotency_key", { length: 220 }).notNull().unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("idx_commission_invoices_specialist_due").on(table.specialistId, table.status, table.dueAt),
+  index("idx_commission_invoices_contract").on(table.contractId),
+  index("idx_commission_invoices_specialist_user").on(table.specialistUserId),
+  index("idx_commission_invoices_fee_policy").on(table.feePolicyId),
+  index("idx_commission_invoices_created_by").on(table.createdBy),
+]);
+
+export const firstContractCommissionPolicies = pgTable("first_contract_commission_policies", {
+  version: integer("version").primaryKey(),
+  name: varchar("name", { length: 200 }).notNull(),
+  enabled: boolean("enabled").notNull(),
+  effectiveFrom: timestamp("effective_from", { withTimezone: true }).notNull(),
+  effectiveUntil: timestamp("effective_until", { withTimezone: true }),
+  changeReason: text("change_reason").notNull(),
+  createdBy: text("created_by").references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("first_contract_commission_policy_effective_idx").on(table.effectiveFrom, table.version),
+  index("first_contract_commission_policies_created_by_idx").on(table.createdBy),
+]);
+
+export const contractFirstCommissionSnapshots = pgTable("contract_first_commission_snapshots", {
+  contractId: text("contract_id").primaryKey().references(() => serviceContracts.id, { onDelete: "restrict" }),
+  specialistId: text("specialist_id").notNull().references(() => specialistProfiles.id, { onDelete: "restrict" }),
+  policyVersion: integer("policy_version").references(() => firstContractCommissionPolicies.version, { onDelete: "restrict" }),
+  eligible: boolean("eligible").notNull(),
+  snapshotReason: varchar("snapshot_reason", { length: 32 }).notNull(),
+  snapshottedAt: timestamp("snapshotted_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("contract_first_commission_snapshots_specialist_idx").on(table.specialistId, table.eligible, table.snapshottedAt),
+  index("contract_first_commission_snapshots_policy_version_idx").on(table.policyVersion),
+]);
+
+export const specialistFirstCommissionRedemptions = pgTable("specialist_first_commission_redemptions", {
+  specialistId: text("specialist_id").primaryKey().references(() => specialistProfiles.id, { onDelete: "restrict" }),
+  contractId: text("contract_id").notNull().unique().references(() => serviceContracts.id, { onDelete: "restrict" }),
+  amountVersionId: uuid("amount_version_id").notNull().unique().references(() => contractAmountVersions.id, { onDelete: "restrict" }),
+  policyVersion: integer("policy_version").notNull().references(() => firstContractCommissionPolicies.version, { onDelete: "restrict" }),
+  finalAmountMinor: bigint("final_amount_minor", { mode: "bigint" }).notNull(),
+  currency: varchar("currency", { length: 16 }).notNull(),
+  redeemedAt: timestamp("redeemed_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [index("specialist_first_commission_redemptions_policy_version_idx").on(table.policyVersion)]);
 
 // ─── PAYMENT PLANS / MILESTONES ────────────────────────────────────────────
 export const paymentPlans = pgTable(
