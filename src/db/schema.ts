@@ -535,7 +535,7 @@ export const services = pgTable("services", {
   ]
 );
 
-// ─── SPECIALIST SERVICES (many-to-many) ─────────────────────────────────────
+// ─── SPECIALIST SERVICES (one active primary + inactive history) ───────────
 
 export const specialistServices = pgTable(
   "specialist_services",
@@ -547,6 +547,7 @@ export const specialistServices = pgTable(
     serviceId: text("service_id")
       .notNull()
       .references(() => services.id, { onDelete: "cascade" }),
+    subcategoryIds: text("subcategory_ids").array().notNull().default(sql`ARRAY[]::text[]`),
     price: decimal("price", { precision: 15, scale: 2 }),
     isActive: boolean("is_active").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -558,6 +559,13 @@ export const specialistServices = pgTable(
     uniqueIndex("idx_specialist_service_unique").on(
       table.specialistId,
       table.serviceId
+    ),
+    uniqueIndex("idx_specialist_services_one_active_primary")
+      .on(table.specialistId)
+      .where(sql`${table.isActive} = true`),
+    check(
+      "specialist_services_subcategory_ids_max",
+      sql`cardinality(${table.subcategoryIds}) <= 40`,
     ),
   ]
 );

@@ -194,7 +194,7 @@ const retentionRelations = [
 ] as const;
 const managedJobs = {
   hourly: { jobs: HOURLY_JOBS, relations: ["public.bookings", "public.booking_events", "public.system_settings", "public.otp_challenges", "public.slot_reservations"] },
-  daily: { jobs: DAILY_JOBS, relations: ["public.requests", "public.offers", "public.payments", "public.disputes", ...retentionRelations] },
+  daily: { jobs: DAILY_JOBS, relations: ["public.requests", "public.offers", "public.payments", "public.transactions", "public.escrows", "public.disputes", ...retentionRelations] },
   heavy: { jobs: HEAVY_JOBS, relations: retentionRelations },
 } as const;
 

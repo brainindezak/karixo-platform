@@ -367,9 +367,9 @@ const SPECIALIST_SEEDS: SpecialistSeedRecord[] = [
 export interface SpecialistSeedRows {
   users: Array<typeof users.$inferInsert>;
   profiles: Array<typeof specialistProfiles.$inferInsert>;
-  /** specialist_services rows resolved from each record's taxonomy slugs
-   *  (canonical svc_ ids) so marketplace filters match the curated seeds. */
-  specialistServices: Array<{ specialistId: string; serviceId: string }>;
+  /** One active primary claim per record; additional legacy mappings remain
+   *  inactive so fixture generation cannot create multi-service offers. */
+  specialistServices: Array<{ specialistId: string; serviceId: string; isActive: boolean }>;
 }
 
 /** Deterministic pseudo-phone (unique per id) for seed users. */
@@ -409,7 +409,8 @@ export function buildSpecialistSeedRows(): SpecialistSeedRows {
       experienceYears: s.experienceYears,
       skills: s.specialtySlugs
         .map((slug) => SPECIALTY_BY_SLUG.get(slug)?.name)
-        .filter((n): n is string => Boolean(n)),
+        .filter((n): n is string => Boolean(n))
+        .slice(0, 1),
       verificationStatus: s.isVerified ? "approved" : "pending",
       isAvailable: s.isActive,
       rating: String(s.rating),
@@ -423,11 +424,17 @@ export function buildSpecialistSeedRows(): SpecialistSeedRows {
     });
   }
 
-  const specialistServices: Array<{ specialistId: string; serviceId: string }> = [];
+  const specialistServices: Array<{ specialistId: string; serviceId: string; isActive: boolean }> = [];
   for (const s of SPECIALIST_SEEDS) {
+    let primaryAssigned = false;
     for (const slug of s.specialtySlugs) {
       if (SPECIALTY_BY_SLUG.has(slug)) {
-        specialistServices.push({ specialistId: s.id, serviceId: serviceIdFromSlug(slug) });
+        specialistServices.push({
+          specialistId: s.id,
+          serviceId: serviceIdFromSlug(slug),
+          isActive: !primaryAssigned,
+        });
+        primaryAssigned = true;
       }
     }
   }

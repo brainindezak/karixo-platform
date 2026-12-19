@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { runWithRlsUserIdentity, withRlsUserTransaction } from "@/db/rls-identity";
 import {
@@ -18,10 +18,12 @@ import {
 } from "@/core/specialist/deliveryCapabilities";
 import { DEFAULT_PAYMENT_POLICY } from "@/core/finance/paymentPolicy";
 import { resolveServiceBookingProfile } from "@/db/service-booking-db";
-import { resolveRiskProfiles } from "@/db/catalog";
+import { fetchCatalogTree, validatePrimaryServiceSubcategories } from "@/db/catalog";
+import { flattenSpecialistServiceCatalog } from "@/core/specialist/serviceCatalog";
 import { riskLabelFa } from "@/db/service-risk";
-import { ensureQualificationRows } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
+import { parsePrimaryServiceSelectionPayload } from "@/core/specialist/primaryServiceSelection";
+import { persistPrimaryServiceSelection } from "@/services/specialist/primary-service-selection";
 import {
   bookingTypeForMode,
   workflowLabelFa,
@@ -125,77 +127,45 @@ export async function GET(req: NextRequest) {
       serviceSlug: services.slug,
       categoryId: services.categoryId,
       categoryName: categories.name,
+      subcategoryIds: specialistServices.subcategoryIds,
+      createdAt: specialistServices.createdAt,
       isActive: specialistServices.isActive,
     })
     .from(specialistServices)
     .innerJoin(services, eq(specialistServices.serviceId, services.id))
     .leftJoin(categories, eq(services.categoryId, categories.id))
-    .where(eq(specialistServices.specialistId, staff.profile.id));
+    .where(eq(specialistServices.specialistId, staff.profile.id))
+    .orderBy(desc(specialistServices.createdAt));
 
-  // DB-authoritative catalog for the picker: active service + active
-  // subcategory + active top-level category only, with the DB-resolved risk
-  // decision (override → seeded rule → fail-closed). Seed-only fields are not
-  // exposed; this is the same data /api/catalog/active serves publicly, plus
-  // the evidence hints the specialist needs for the requirement preview.
-  const allCategoryRows = await db
-    .select({ id: categories.id, slug: categories.slug, name: categories.name, icon: categories.icon, parentId: categories.parentId, isActive: categories.isActive })
-    .from(categories);
-  const categoryById = new Map(allCategoryRows.map((c) => [c.id, c]));
-  const activeServiceRows = await db
-    .select({ id: services.id, name: services.name, slug: services.slug, categoryId: services.categoryId })
-    .from(services)
-    .where(eq(services.isActive, true));
-  const riskMap = await resolveRiskProfiles(db, activeServiceRows);
-  const catalog: Array<{
-    id: string;
-    name: string;
-    slug: string;
-    categoryId: string;
-    categoryName: string;
-    categoryIcon: string;
-    subcategoryId: string;
-    subcategoryName: string;
-    risk: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
-    requiresLicense: boolean;
-    riskLabelFa: string | null;
-    evidenceHints: string[];
-  }> = [];
-  for (const svc of activeServiceRows) {
-    const sub = categoryById.get(svc.categoryId);
-    if (!sub || !sub.isActive) continue;
-    const top = sub.parentId ? categoryById.get(sub.parentId) : undefined;
-    if (top && !top.isActive) continue;
-    const main = top ?? sub;
-    const resolved = riskMap.get(svc.id);
-    catalog.push({
-      id: svc.id,
-      name: svc.name,
-      slug: svc.slug,
-      categoryId: main.id,
-      categoryName: main.name,
-      categoryIcon: main.icon ?? "🗂️",
-      subcategoryId: sub.id,
-      subcategoryName: sub.name,
-      risk: resolved?.risk ?? null,
-      requiresLicense: resolved?.requiresLicense ?? false,
-      riskLabelFa: resolved?.risk ? riskLabelFa(resolved.risk) : null,
-      evidenceHints: resolved?.profile?.evidenceHints ?? [],
-    });
-  }
+  // DB-authoritative selectable tree. The shared tree resolver checks the full
+  // active ancestry (root → subcategory → optional group), then the pure
+  // projection retains those levels so dependent picker tags never collapse a
+  // grouped service into a misleading category.
+  const catalogTree = await fetchCatalogTree(db, { activeOnly: true, includeRisk: true });
+  const catalog = flattenSpecialistServiceCatalog(catalogTree.categories).map((entry) => ({
+    ...entry,
+    riskLabelFa: entry.risk ? riskLabelFa(entry.risk) : null,
+  }));
+  const activeOffers = offered.filter((item) => item.isActive);
+  const primaryService = activeOffers[0] ?? null;
 
   return NextResponse.json({
     success: true,
     data: {
-      configs: rows.map((r) =>
-        serializeConfig(r.config, {
-          id: r.serviceId,
-          name: r.serviceName,
-          slug: r.serviceSlug,
-          categoryId: r.categoryId,
-          categoryName: r.categoryName,
-        })
-      ),
+      configs: primaryService ? rows
+        .filter((row) => row.serviceId === primaryService.serviceId)
+        .map((r) =>
+          serializeConfig(r.config, {
+            id: r.serviceId,
+            name: r.serviceName,
+            slug: r.serviceSlug,
+            categoryId: r.categoryId,
+            categoryName: r.categoryName,
+          })
+        ) : [],
       offered,
+      primaryService,
+      activeServiceCount: activeOffers.length,
       catalog,
       platformPayment: {
         paymentMode: DEFAULT_PAYMENT_POLICY.paymentMode,
@@ -249,39 +219,56 @@ export async function POST(req: NextRequest) {
     table = "capability_context";
     return await runWithRlsUserIdentity({ kind: "user", subject: staff.userId }, async () => {
 
-  // Capability gate (§I.3.1 / §I.3.4). `services` is a BASELINE capability —
-  // enabled at registration, because claiming a service is the first rung of the
-  // ladder and locking it would be a dead-end. What this adds over the old
-  // role-only check is that a SUSPENDED or deleted account can no longer claim
-  // services (F-13: §D.5 flagged this endpoint as having no gate at all, so any
-  // specialist could claim any service including CRITICAL ones). The per-service
-  // risk decision stays where it belongs: the claim creates a `review_required`
-  // qualification row, and `getServiceEligibility` refuses the transaction until
-  // an admin approves it.
-  const capGate = await requireCapability(staff.callerUser, "services");
+  // Capability gate (§I.3.1 / §I.3.4). `services` is a BASELINE capability,
+  // and this endpoint is the persisted first step of onboarding as well as the
+  // service-configuration writer. Opt in to onboarding here only: the central
+  // gate still resolves the session role/profile and the baseline capability,
+  // while every unrelated operation continues to fail closed until onboarding
+  // is complete. The DB catalog resolver, owner-bound RLS transaction and
+  // server-derived qualification remain authoritative; selecting a CRITICAL
+  // service never approves it, and `getServiceEligibility` refuses operations
+  // until the required review is complete.
+  const capGate = await requireCapability(staff.callerUser, "services", { allowDuringOnboarding: true });
   if (!capGate.ok) return capGate.res;
 
   let body: Record<string, unknown>;
   try {
-    body = await req.json();
+    const parsedBody: unknown = await req.json();
+    if (typeof parsedBody !== "object" || parsedBody === null || Array.isArray(parsedBody)) {
+      return NextResponse.json({ error: "VALIDATION_ERROR", message: "بدنه نامعتبر است" }, { status: 400 });
+    }
+    body = parsedBody as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "VALIDATION_ERROR", message: "بدنه نامعتبر است" }, { status: 400 });
   }
 
-  // Accept a slug ("ac-repair") OR a canonical svc_ id ("svc_ac_repair") —
-  // seeded or admin-created. DB-authoritative: the row must exist and be
-  // active, and the whole tree (service+subcategory+category) must be active.
-  const requestedServiceId = String(body.serviceId ?? "").trim();
-  if (!requestedServiceId) {
-    return NextResponse.json({ error: "VALIDATION_ERROR", message: "شناسه خدمت الزامی است" }, { status: 400 });
+  // The configuration writer also carries the one primary service selection,
+  // but never accepts a multi-service list. Optional subcategories are validated
+  // separately against the selected service's active root category.
+  const selection = parsePrimaryServiceSelectionPayload(body);
+  if (!selection.ok) {
+    return NextResponse.json({ error: selection.error, message: selection.messageFa }, { status: 400 });
   }
+  const requestedServiceId = selection.value.serviceId;
   operation = "catalog.resolve_service_and_risk";
   table = "services/categories/service_risk_overrides";
   const resolvedService = await resolveServiceBookingProfile(db, requestedServiceId);
   if (!resolvedService || !resolvedService.selectable) {
-    return NextResponse.json({ error: "NOT_FOUND", message: "خدمت در کاتالوگ یافت نشد" }, { status: 404 });
+    return NextResponse.json({ error: "NOT_FOUND", message: "خدمت اصلی در کاتالوگ فعال یافت نشد" }, { status: 404 });
   }
   const serviceId = resolvedService.serviceId;
+  const subcategoryCheck = await validatePrimaryServiceSubcategories(
+    db,
+    serviceId,
+    selection.value.subcategoryIds,
+  );
+  if (!subcategoryCheck.ok) {
+    return NextResponse.json({
+      error: "INVALID_SUBCATEGORY_SELECTION",
+      message: "زیرشاخه‌ها باید از زیرشاخه‌های فعال و مرتبط با خدمت اصلی انتخاب شوند",
+      rejected: subcategoryCheck.rejectedIds,
+    }, { status: 400 });
+  }
 
   let parsed;
   try {
@@ -362,23 +349,20 @@ export async function POST(req: NextRequest) {
     db,
     { kind: "user", subject: staff.userId },
     async (tx) => {
-      // Claim, deterministic qualification, and delivery config are committed
-      // together. Explicit column lists preserve the least-privilege grants in
-      // migration 0089; Drizzle INSERT would request DEFAULT columns too.
-      operation = "claim.upsert";
-      table = "specialist_services";
-      await tx.execute(sql`INSERT INTO public.specialist_services
-        (specialist_id,service_id,is_active)
-        VALUES (${staff.profile.id},${serviceId},${parsed.isActive})
-        ON CONFLICT (specialist_id,service_id)
-        DO UPDATE SET is_active=EXCLUDED.is_active`);
-
-      operation = "qualification.ensure";
-      table = "services/service_risk_overrides/specialist_service_qualifications";
-      await ensureQualificationRows(tx, {
+      // Replace the one active primary service, its optional subcategory tags,
+      // and stale active configs in the same owner-bound transaction. The
+      // selected config below is the only one left active for this specialist.
+      await persistPrimaryServiceSelection(tx, {
         specialistId: staff.profile.id,
+        userId: staff.userId,
+        serviceId,
+        serviceName: resolvedService.name,
+        subcategoryIds: subcategoryCheck.subcategoryIds,
         identityApproved: isIdentityApproved(staff.profile.verificationStatus),
-        serviceIds: [serviceId],
+        onStage: (stage) => {
+          operation = stage.operation;
+          table = stage.table;
+        },
       });
 
       operation = "configuration.upsert";
@@ -442,12 +426,12 @@ export async function POST(req: NextRequest) {
     action: "service_capability_saved",
     entityType: "service_booking_config",
     entityId: saved.id,
-    metadata: { serviceId, deliveryModes: parsed.deliveryModes },
+    metadata: { serviceId, subcategoryIds: subcategoryCheck.subcategoryIds, deliveryModes: parsed.deliveryModes },
   });
 
   return NextResponse.json({
     success: true,
-    message: "نحوه ارائه این خدمت ذخیره شد",
+    message: "تنظیم نحوه ارائهٔ خدمت اصلی ذخیره شد",
     workflow: {
       serviceCategory: workflow.defaultServiceCategory,
       serviceCategoryLabelFa: workflowLabelFa(workflow.defaultServiceCategory),
@@ -460,13 +444,16 @@ export async function POST(req: NextRequest) {
       // and the caller is told which modes ARE available.
       rejectedBookingMode,
     },
-    data: serializeConfig(saved, {
-      id: resolvedService.serviceId,
-      name: resolvedService.name,
-      slug: resolvedService.slug,
-      categoryId: resolvedService.categoryId,
-      categoryName,
-    }),
+    data: {
+      ...serializeConfig(saved, {
+        id: resolvedService.serviceId,
+        name: resolvedService.name,
+        slug: resolvedService.slug,
+        categoryId: resolvedService.categoryId,
+        categoryName,
+      }),
+      subcategoryIds: subcategoryCheck.subcategoryIds,
+    },
   });
     });
   } catch (error) {
@@ -481,6 +468,22 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+}
+
+export async function DELETE(req: NextRequest) {
+  const staff = await requireSpecialist(req);
+  if (!staff.ok) return staff.res;
+  return runWithRlsUserIdentity({ kind: "user", subject: staff.userId }, async () => {
+    const capGate = await requireCapability(staff.callerUser, "services", { allowDuringOnboarding: true });
+    if (!capGate.ok) return capGate.res;
+    return NextResponse.json(
+      {
+        error: "PRIMARY_SERVICE_REQUIRED",
+        message: "خدمت اصلی حذف نمی‌شود؛ برای تغییر، خدمت اصلی دیگری از کاتالوگ فعال انتخاب کنید",
+      },
+      { status: 409 },
+    );
+  });
 }
 
 export async function PUT(req: NextRequest) {

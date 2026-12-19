@@ -1026,7 +1026,6 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       has_function_privilege('karixo_backend_api','public.karixo_rls_append_financial_audit(uuid,text,text,text,text,text,jsonb,jsonb,integer,text,text,jsonb,uuid,bigint,text)','EXECUTE') AS backend_append`);
     assert.deepEqual(auditAcl, { runtime_read: false, runtime_insert: false, runtime_update: false,
       runtime_delete: false, runtime_append: true, backend_append: true });
-    await admin.query('GRANT SELECT(id,request_id) ON public.payments TO karixo_worker');
     const { rows: [paymentAcl] } = await admin.query(`SELECT
       has_table_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_runtime'),'public.payments','DELETE') AS can_delete_payment,
       has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_runtime'),'public.payments','amount','UPDATE') AS can_edit_amount,
@@ -1039,11 +1038,25 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       has_function_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_backend_api'),
         'public.karixo_rls_authorize_payment_mutation(text,text,bigint,uuid,text)','EXECUTE') AS backend_can_authorize,
       has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_worker'),'public.payments','id','SELECT') AS worker_can_read_id,
-      has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_worker'),'public.payments','amount','SELECT') AS worker_can_read_amount`);
+      has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_worker'),'public.payments','amount','SELECT') AS worker_can_read_amount,
+      has_table_privilege('karixo_worker','public.transactions','SELECT') AS worker_can_read_all_transactions,
+      has_column_privilege('karixo_worker','public.transactions','id','SELECT') AS worker_can_read_transaction_id,
+      has_column_privilege('karixo_worker','public.transactions','request_id','SELECT') AS worker_can_read_transaction_request,
+      has_column_privilege('karixo_worker','public.transactions','type','SELECT') AS worker_can_read_transaction_type,
+      has_column_privilege('karixo_worker','public.transactions','amount','SELECT') AS worker_can_read_transaction_amount,
+      has_table_privilege('karixo_worker','public.escrows','SELECT') AS worker_can_read_all_escrows,
+      has_column_privilege('karixo_worker','public.escrows','id','SELECT') AS worker_can_read_escrow_id,
+      has_column_privilege('karixo_worker','public.escrows','request_id','SELECT') AS worker_can_read_escrow_request,
+      has_column_privilege('karixo_worker','public.escrows','amount','SELECT') AS worker_can_read_escrow_amount`);
     assert.deepEqual(paymentAcl, { can_delete_payment: false, can_edit_amount: false,
       can_transition_status: true, can_delete_transaction: false, can_edit_transaction_amount: false,
       can_forge_attempt: false, backend_can_delete: false, backend_can_edit_amount: false,
-      backend_can_authorize: true, worker_can_read_id: true, worker_can_read_amount: false });
+      backend_can_authorize: true, worker_can_read_id: true, worker_can_read_amount: false,
+      worker_can_read_all_transactions: false, worker_can_read_transaction_id: true,
+      worker_can_read_transaction_request: true, worker_can_read_transaction_type: true,
+      worker_can_read_transaction_amount: false, worker_can_read_all_escrows: false,
+      worker_can_read_escrow_id: true, worker_can_read_escrow_request: true,
+      worker_can_read_escrow_amount: false });
     const { rows: [settlementAcl] } = await admin.query(`SELECT
       has_table_privilege('karixo_runtime','public.settlements','SELECT') AS runtime_read,
       has_table_privilege('karixo_runtime','public.settlements','INSERT') AS runtime_insert,
@@ -1136,10 +1149,20 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       await admin.query('SET LOCAL ROLE karixo_worker');
       assert.equal((await admin.query('SELECT id,request_id FROM public.payments')).rowCount,2,
         'isolated expiry worker can inspect only opaque payment/request links');
+      await admin.query('SELECT id,request_id,type FROM public.transactions LIMIT 0');
+      await admin.query('SELECT id,request_id FROM public.escrows LIMIT 0');
       await admin.query('SAVEPOINT worker_amount');
       await assert.rejects(admin.query('SELECT amount FROM public.payments'), error => error.code==='42501',
-        'worker cannot read financial values');
+        'worker cannot read payment amounts');
       await admin.query('ROLLBACK TO SAVEPOINT worker_amount');
+      await admin.query('SAVEPOINT worker_transaction_amount');
+      await assert.rejects(admin.query('SELECT amount FROM public.transactions'), error => error.code==='42501',
+        'worker cannot read transaction amounts');
+      await admin.query('ROLLBACK TO SAVEPOINT worker_transaction_amount');
+      await admin.query('SAVEPOINT worker_escrow_amount');
+      await assert.rejects(admin.query('SELECT amount FROM public.escrows'), error => error.code==='42501',
+        'worker cannot read escrow amounts');
+      await admin.query('ROLLBACK TO SAVEPOINT worker_escrow_amount');
     } finally { await admin.query('ROLLBACK'); }
     await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
       INSERT INTO public.payments(id,request_id,user_id,amount,status,currency,amount_minor,idempotency_key,provider)
@@ -2626,10 +2649,14 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       has_table_privilege('karixo_runtime','public.booking_settings','DELETE') AS can_delete_settings,
       has_column_privilege('karixo_runtime','public.booking_settings','id','INSERT') AS can_choose_settings_id,
       has_table_privilege('karixo_runtime','public.specialist_services','DELETE') AS can_delete_claims,
+      has_column_privilege('karixo_runtime','public.specialist_services','subcategory_ids','SELECT') AS can_read_subcategories,
+      has_column_privilege('karixo_runtime','public.specialist_services','subcategory_ids','INSERT') AS can_insert_subcategories,
+      has_column_privilege('karixo_runtime','public.specialist_services','subcategory_ids','UPDATE') AS can_update_subcategories,
       (SELECT relrowsecurity FROM pg_class WHERE oid='public.booking_settings'::regclass) AS settings_rls,
       (SELECT relrowsecurity FROM pg_class WHERE oid='public.specialist_services'::regclass) AS claims_rls`)).rows[0];
     assert.deepEqual(calendarAcl, { can_delete_settings:false, can_choose_settings_id:false,
-      can_delete_claims:false, settings_rls:true, claims_rls:true });
+      can_delete_claims:false, can_read_subcategories:true, can_insert_subcategories:true,
+      can_update_subcategories:true, settings_rls:true, claims_rls:true });
     assert.deepEqual((await runtime.query(`SELECT specialist_id FROM public.booking_settings ORDER BY specialist_id`)).rows,
       [{specialist_id:scheduleOwnerProfile}], 'public runtime reads only enabled schedules for approved, available profiles');
     const calendarAsOwner = await runWithRlsUserIdentity({kind:'user',subject:scheduleOwner}, () => database.transaction(async tx => {
@@ -2641,11 +2668,11 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       const ownUpdate = await tx.execute(sql`UPDATE public.booking_settings SET daily_capacity=9 WHERE specialist_id=${scheduleOwnerProfile} RETURNING id`);
       const ownInsert = await tx.execute(sql`INSERT INTO public.availability_exceptions(specialist_id,exception_date,reason)
         VALUES (${scheduleOwnerProfile},'2099-01-01','owner fixture') RETURNING id`);
-      // Reproduce the specialist service-save write sequence with the real
-      // least-privilege runtime role and a signed owner identity. This is a
-      // PostgreSQL integration check, not a mocked permission assertion.
-      const ownClaimInsert = await tx.execute(sql`INSERT INTO public.specialist_services(specialist_id,service_id,is_active)
-        VALUES (${scheduleOwnerProfile},${scheduleWriteService},true) RETURNING id`);
+      // Reproduce a non-primary specialist-service insert with the real
+      // least-privilege runtime role and a signed owner identity. Only the
+      // dedicated selection transaction is allowed to replace the active row.
+      const ownClaimInsert = await tx.execute(sql`INSERT INTO public.specialist_services(specialist_id,service_id,is_active,subcategory_ids)
+        VALUES (${scheduleOwnerProfile},${scheduleWriteService},false,ARRAY[]::text[]) RETURNING id`);
       const ownQualificationInsert = await tx.execute(sql`INSERT INTO public.specialist_service_qualifications
         (specialist_id,service_id,status,path,evidence_summary)
         VALUES (${scheduleOwnerProfile},${scheduleWriteService},'review_required','documented','{}'::jsonb) RETURNING id`);

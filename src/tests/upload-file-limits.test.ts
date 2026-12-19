@@ -14,14 +14,18 @@ test("client upload contract accepts supported types at 5 MiB and rejects oversi
   assert.match(validateUploadFile({ type: "application/pdf", size: MIN_UPLOAD_BYTES - 1 }) ?? "", /خالی/);
 });
 
-test("service setup requires main category and service but keeps subcategories optional and multi-select", () => {
+test("service setup requires one primary service and keeps related subcategories optional and multi-select", () => {
   const page = readFileSync("src/app/specialist/services/page.tsx", "utf8");
-  assert.match(page, /label="دسته‌بندی اصلی"[\s\S]{0,300}required/);
-  assert.match(page, /label="خدمت"[\s\S]{0,300}required/);
-  assert.match(page, /pickerSubcategories:|pickerSubcategories\]/);
-  assert.match(page, /زیرشاخه‌های تخصصی \(اختیاری، چندانتخابی\)/);
-  assert.match(page, /pickerSubcategories\.length === 0 \|\| pickerSubcategories\.includes/);
-  assert.doesNotMatch(page, /value=\{pickerSubcategory\}/);
+  const selector = readFileSync("src/components/specialist/SpecialtySelector.tsx", "utf8");
+  assert.match(page, /انتخاب یک خدمت اصلی/);
+  assert.match(page, /صفر، یک یا چند زیرشاخهٔ مرتبط[\s\S]{0,100}خالی بودن زیرشاخه‌ها مانع ذخیره/);
+  assert.match(page, /disabled=\{!primaryServiceId\}/,
+    "delivery configuration cannot be submitted before the required primary service is selected");
+  assert.match(selector, /زیرشاخه‌های مرتبط با خدمت اصلی \(اختیاری، چندانتخابی\)/);
+  assert.match(selector, /خالی گذاشتن این بخش مانع ذخیره یا ادامهٔ ثبت‌نام نیست/,
+    "an empty related-subcategory selection is explicitly allowed");
+  assert.doesNotMatch(page, /SearchPicker|pickerGroups|specialtyOptions/,
+    "delivery settings no longer expose a second service picker");
 });
 
 test("every upload ingress and S3 staging path references the shared maximum", () => {

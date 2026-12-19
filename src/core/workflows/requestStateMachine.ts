@@ -162,7 +162,7 @@ export function transitionRequest(
   action: RequestAction,
   actorRole: Role
 ): TransitionResult {
-  const rule = requestTransitions[action];
+  const rule = Object.hasOwn(requestTransitions, action) ? requestTransitions[action] : undefined;
 
   if (!rule) {
     return {

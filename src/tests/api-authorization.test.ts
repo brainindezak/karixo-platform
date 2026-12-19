@@ -274,7 +274,7 @@ for (const [route, budget] of [
   // The legacy-login adapter adds route + POST; the disk capability adds GET
   // + HEAD; identity-document batch and bootstrap TOTP each add a guarded POST.
   // Contract amount negotiation, invoice issue/list, and finance invoice review add 4 routes / 6 handlers.
-  check("route census matches the reviewed API surface", routes.length === 183 && handlerCount === 238, { routeFiles: routes.length, handlers: handlerCount });
+  check("route census matches the reviewed API surface", routes.length === 183 && handlerCount === 239, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");

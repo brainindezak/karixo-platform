@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -157,7 +157,7 @@ export default function SpecialistProfilePage() {
   const [portfolioSaving, setPortfolioSaving] = useState(false);
   const [portfolioDeleteTarget, setPortfolioDeleteTarget] = useState<string | null>(null);
 
-  const loadProfile = () => {
+  const loadProfile = useCallback(() => {
     fetch("/api/specialists/me", { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => {
@@ -181,11 +181,11 @@ export default function SpecialistProfilePage() {
       })
       .catch(() => undefined)
       .finally(() => setLoading(false));
-  };
+  }, []);
 
   useEffect(() => {
     loadProfile();
-  }, []);
+  }, [loadProfile]);
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -626,7 +626,7 @@ export default function SpecialistProfilePage() {
         {/* Specialty selection — the ONLY write path is the structured selector */}
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="font-bold text-sm text-zinc-200">مهارت‌ها و تخصص‌های شما</h3>
+            <h3 className="font-bold text-sm text-zinc-200">خدمت اصلی و زیرشاخه‌های مرتبط</h3>
           </div>
           <SpecialtySelector onSaved={loadProfile} />
         </div>

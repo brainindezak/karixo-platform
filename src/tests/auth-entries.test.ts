@@ -33,6 +33,7 @@ import {
   isStaffEntry,
   isStaffRole,
   loginPathForRole,
+  showsInitialTotpInput,
 } from "@/core/auth/entries";
 import type { Role } from "@/core/auth/rbac";
 import { ROLE_HOME } from "@/core/auth/destination";
@@ -372,6 +373,13 @@ console.log("\n══════ 54. SEPARATED AUTH ENTRIES ══════\
     ["src/app/finance/login/page.tsx", "finance"],
     ["src/app/support/desk/login/page.tsx", "support"],
   ];
+  check(
+    "admin and super-admin entries show TOTP at first paint while other staff entries remain challenge-driven",
+    showsInitialTotpInput("admin") && showsInitialTotpInput("super-admin") &&
+      !showsInitialTotpInput("moderator") && !showsInitialTotpInput("finance") &&
+      !showsInitialTotpInput("support") && !showsInitialTotpInput("public")
+  );
+
   for (const [page, key] of pages) {
     check(`${page} exists`, exists(page));
     if (exists(page)) {
@@ -397,6 +405,21 @@ console.log("\n══════ 54. SEPARATED AUTH ENTRIES ══════\
   check(
     "the staff screen handles the second factor (TOTP_REQUIRED)",
     screen.includes("TOTP_REQUIRED") && screen.includes("totp")
+  );
+  check(
+    "the admin TOTP input is present before submission, included when entered, and required only after a server challenge",
+    screen.includes("totpRequired || showsInitialTotpInput(entry.key)") &&
+      screen.includes("...(totp ? { totp } : {})") &&
+      screen.includes("if (totpRequired && !/^\\d{6}$/.test(totp))") &&
+      screen.includes("focusOnActivation={totpRequired}") &&
+      screen.includes("enableWebOtp={false}")
+  );
+  const subheadingStart = screen.indexOf("const subheading =");
+  const subheadingEnd = screen.indexOf("\n\n  return (", subheadingStart);
+  const initialCopy = screen.slice(subheadingStart, subheadingEnd);
+  check(
+    "the initial login subheading stays entry-defined so server render and hydration use identical copy",
+    initialCopy.includes(": entry.subtitle;") && !initialCopy.includes("showsInitialTotpInput")
   );
   check("the staff screen handles WRONG_ENTRY via the server's loginPath", screen.includes("WRONG_ENTRY"));
   check(

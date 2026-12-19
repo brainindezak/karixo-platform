@@ -13,6 +13,7 @@ import {
   type RequestAction,
   type RequestStatus,
 } from "@/core/workflows/requestStateMachine";
+import { isServerOwnedRequestAction } from "@/core/workflows/request-transition-boundary";
 import type { Role } from "@/core/auth/rbac";
 
 const actionLabels: Record<RequestAction, string> = {
@@ -53,7 +54,10 @@ export function RequestWorkflowActions({ requestId, status, role, onTransitioned
       getAllowedRequestActions(status, role).filter(
         (a) =>
           a !== "receive_offer" &&
-          !(role === "client" && (a === "request_payment" || a === "confirm_payment"))
+          // Specialist selection and dispute opening use their real, coupled
+          // workflows below; all other server-owned transitions are hidden
+          // from this generic status-only component.
+          (a === "select_specialist" || a === "open_dispute" || !isServerOwnedRequestAction(a))
       ),
     [status, role]
   );
@@ -68,6 +72,11 @@ export function RequestWorkflowActions({ requestId, status, role, onTransitioned
     if (!pending) return;
     if (pending === "select_specialist") {
       handleSelectSpecialist();
+      setPending(null);
+      return;
+    }
+    if (pending === "open_dispute") {
+      router.push(role === "client" ? `/client/requests/${encodeURIComponent(requestId)}/dispute` : "/support");
       setPending(null);
       return;
     }

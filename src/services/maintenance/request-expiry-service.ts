@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, isNull, lt, ne, notExists } from "drizzle-orm";
 import { db } from "@/db";
 import type { MaintenanceConnection } from "@/db/maintenance-connection";
-import { requests, offers, payments, disputes } from "@/db/schema";
+import { requests, offers, payments, transactions, escrows, disputes } from "@/db/schema";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 100;
@@ -32,8 +32,15 @@ export async function expireStaleRequests(conn: MaintenanceConnection = db, call
         notExists(tx.select({ id: offers.id }).from(offers).where(and(
           eq(offers.requestId, requests.id), inArray(offers.status, ["pending", "accepted"]),
         ))),
-        // Block expiry on any payment, even when legacy statuses disagree.
+        // Keep the worker's financial boundary at least as strict as
+        // karixo_rls_request_payment_boundary (0118). Any payment attempt is
+        // conservatively retained, including failed legacy attempts; also
+        // cover orphaned capture rows and escrows whose payment row is absent.
         notExists(tx.select({ id: payments.id }).from(payments).where(eq(payments.requestId, requests.id))),
+        notExists(tx.select({ id: transactions.id }).from(transactions).where(and(
+          eq(transactions.requestId, requests.id), eq(transactions.type, "payment"),
+        ))),
+        notExists(tx.select({ id: escrows.id }).from(escrows).where(eq(escrows.requestId, requests.id))),
         notExists(tx.select({ id: disputes.id }).from(disputes).where(and(
           eq(disputes.requestId, requests.id), ne(disputes.status, "closed"),
         ))),

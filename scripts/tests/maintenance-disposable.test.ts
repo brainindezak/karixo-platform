@@ -93,20 +93,31 @@ test("managed markers and scheduled mutation safety on a disposable PostgreSQL",
     }
 
     await pool.query(`
-      INSERT INTO users(id, phone, role) VALUES ('fixture-client','09170000001','client'),('fixture-specialist','09350000001','specialist');
+      INSERT INTO users(id, phone, role) VALUES
+        ('fixture-client','09170000001','client'),
+        ('fixture-specialist','09350000001','specialist'),
+        ('fixture-unknown-specialist','09350000002','specialist');
       INSERT INTO client_profiles(id,user_id) VALUES ('fixture-client-profile','fixture-client');
-      INSERT INTO specialist_profiles(id,user_id) VALUES ('fixture-specialist-profile','fixture-specialist');
+      INSERT INTO specialist_profiles(id,user_id) VALUES
+        ('fixture-specialist-profile','fixture-specialist'),
+        ('fixture-unknown-specialist-profile','fixture-unknown-specialist');
       INSERT INTO categories(id,name,slug) VALUES ('fixture-category','Fixture','fixture-category');
       INSERT INTO services(id,category_id,name,slug) VALUES ('fixture-service','fixture-category','Fixture','fixture-service');
       INSERT INTO requests(id,user_id,client_id,category_id,title,description,status,created_at)
         SELECT id,'fixture-client','fixture-client-profile','fixture-category','Fixture','Fixture',status::request_status,created_at
         FROM (VALUES ('expired','waiting_for_offers', now()-interval '40 days'),
           ('offer','waiting_for_offers', now()-interval '40 days'), ('payment','created', now()-interval '40 days'),
+          ('transaction','created', now()-interval '40 days'), ('escrow','created', now()-interval '40 days'),
           ('dispute','offers_received', now()-interval '40 days'), ('locked','created', now()-interval '40 days'),
           ('recent','created',now())) AS fixture(id,status,created_at);
       INSERT INTO offers(id,request_id,specialist_id,user_id,price,estimated_days,status)
         VALUES ('fixture-offer','offer','fixture-specialist-profile','fixture-specialist',100,1,'pending');
       INSERT INTO payments(id,request_id,user_id,amount) VALUES ('fixture-payment','payment','fixture-client',100);
+      INSERT INTO transactions(id,user_id,request_id,amount,type) VALUES
+        ('00000000-0000-4000-8000-000000000001','fixture-client','transaction',100,'payment'),
+        ('00000000-0000-4000-8000-000000000002','fixture-client','escrow',100,'refund');
+      INSERT INTO escrows(transaction_id,request_id,client_id,specialist_id,amount,commission_rate,commission_amount,settlement_amount)
+        VALUES ('00000000-0000-4000-8000-000000000002','escrow','fixture-client-profile','fixture-specialist-profile',100,0,0,100);
       INSERT INTO disputes(request_id,filed_by_id,filed_by_role,reason) VALUES ('dispute','fixture-client','client','Fixture');
     `);
     const { inspectManagedWorkflow, reconcileManagedWorkflow } = await import("../managed-workflow-sync.mjs");
@@ -118,7 +129,7 @@ test("managed markers and scheduled mutation safety on a disposable PostgreSQL",
       INSERT INTO specialist_services(specialist_id,service_id,is_active) VALUES
         ('fixture-specialist-profile','fixture-new-service',true),
         ('fixture-specialist-profile','fixture-inactive-service',false),
-        ('fixture-specialist-profile','fixture-unknown-service',true);
+        ('fixture-unknown-specialist-profile','fixture-unknown-service',true);
       INSERT INTO service_booking_configs(specialist_id,service_id,booking_type,booking_mode,is_deposit_required,deposit_percentage,updated_at)
         VALUES ('fixture-specialist-profile','fixture-service','direct','consultation_only',false,0,'2026-01-01Z');
     `);
@@ -185,8 +196,8 @@ test("managed markers and scheduled mutation safety on a disposable PostgreSQL",
     assert.equal((await expireStaleRequests()).expiredCount, 0);
     const { rows: statusRows } = await pool.query(`SELECT id,status FROM requests ORDER BY id`);
     assert.deepEqual(Object.fromEntries(statusRows.map(({ id, status }) => [id, status])), {
-      dispute: "offers_received", expired: "cancelled", locked: "specialist_selected", offer: "waiting_for_offers",
-      payment: "created", recent: "created",
+      dispute: "offers_received", escrow: "created", expired: "cancelled", locked: "specialist_selected",
+      offer: "waiting_for_offers", payment: "created", recent: "created", transaction: "created",
     });
 
     await pool.query(`

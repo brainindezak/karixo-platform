@@ -172,6 +172,20 @@ export interface OnboardingFacts {
 }
 
 /**
+ * The single first-incomplete route used after authentication and by page/API
+ * gates. The verification status is the reviewed source of truth: its shared
+ * writer only marks identity approved after the required identity evidence is
+ * accepted, while legacy `approved`/`verified` accounts remain compatible.
+ */
+export function firstIncompleteSpecialistOnboardingPath(
+  facts: Pick<OnboardingFacts, "identityApproved" | "hasClaimedService">,
+): "/specialist/services" | "/specialist/verification" | null {
+  if (!facts.hasClaimedService) return "/specialist/services";
+  if (!facts.identityApproved) return "/specialist/verification";
+  return null;
+}
+
+/**
  * Reproduce onboarding progress from rows that already exist.
  *
  * This is what makes the feature additive: a specialist who onboarded before

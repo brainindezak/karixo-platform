@@ -12,10 +12,11 @@
 //      mapping logic the unit tests exercise (src/core/specialist/
 //      skills-mapping.ts) — exact match on normalized name / slug / svc_ id.
 //      Nothing is fuzzy-matched and nothing is guessed.
-//   2. Mapped skills → `specialist_services` rows (INSERT ... ON CONFLICT
-//      DO NOTHING; existing claims are never modified).
-//   3. A deterministic qualification row is ensured for mapped services via
-//      the shared engine (see ensureQualificationRows).
+//   2. The first mapped service (or an existing active claim) remains the
+//      single primary. Additional mapped skills are retained only as inactive
+//      historical claims; no migration path creates multiple active services.
+//   3. A deterministic qualification row is ensured for the active primary
+//      service via the shared engine (see ensureQualificationRows).
 //   4. Unmapped skills → `specialist_skills_unmapped` (status 'unmapped') for
 //      explicit admin review. NOTHING is deleted from `profile.skills`.
 //   5. Finally, derived display cache `profile.skills` is re-derived from the
@@ -43,20 +44,39 @@ if (!["localhost", "127.0.0.1"].includes(url.hostname) && process.env.MIGRATION_
   process.exit(2);
 }
 
-const { ALL_SPECIALTIES, serviceIdFromSlug } = await import(resolve(root, "src/db/taxonomy.ts"));
-
-const canon = ALL_SPECIALTIES.map((s) => ({
-  id: serviceIdFromSlug(s.slug),
-  slug: s.slug,
-  name: s.name,
-}));
-
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
 await client.connect();
 try {
-  // DB-created (admin) services join the candidate set too.
-  const svcRows = await client.query(`SELECT id, slug, name FROM services`);
-  const index = buildSkillIndex([...canon, ...svcRows.rows]);
+  // Match only services a specialist can actually select: an active service
+  // under an active, complete root → subcategory → optional group chain. This
+  // also admits DB-created services without consulting the static seed.
+  const svcRows = await client.query(`
+    WITH RECURSIVE category_path(service_id,category_id,parent_id,all_active,depth) AS (
+      SELECT s.id,c.id,c.parent_id,(s.is_active AND c.is_active),0
+        FROM public.services s
+        JOIN public.categories c ON c.id=s.category_id
+       WHERE s.is_active=true
+      UNION ALL
+      SELECT path.service_id,c.id,c.parent_id,(path.all_active AND c.is_active),path.depth+1
+        FROM public.categories c
+        JOIN category_path path ON c.id=path.parent_id
+       WHERE path.depth < 2
+    ), selectable_service_ids AS (
+      SELECT service_id
+        FROM category_path
+       GROUP BY service_id
+      HAVING count(*) BETWEEN 2 AND 3
+         AND bool_and(all_active)
+         AND bool_or(parent_id IS NULL)
+    )
+    SELECT s.id,s.slug,s.name
+      FROM public.services s
+      JOIN selectable_service_ids selectable ON selectable.service_id=s.id
+     WHERE s.is_active=true
+     ORDER BY s.id
+  `);
+  const index = buildSkillIndex(svcRows.rows);
+  const selectableServiceIds = svcRows.rows.map((row) => row.id);
 
   const specialists = await client.query(
     `SELECT id, skills FROM specialist_profiles WHERE jsonb_typeof(skills) = 'array' AND jsonb_array_length(skills) > 0`
@@ -80,12 +100,54 @@ try {
     if (apply) {
       await client.query("BEGIN");
       try {
-        for (const serviceId of new Set(claimIds)) {
+        await client.query(`SELECT id FROM specialist_profiles WHERE id=$1 FOR UPDATE`, [spec.id]);
+        const existingPrimary = await client.query(
+          `SELECT claim.service_id
+             FROM public.specialist_services claim
+             LEFT JOIN public.service_booking_configs config
+               ON config.specialist_id=claim.specialist_id
+              AND config.service_id=claim.service_id
+              AND config.is_active=true
+            WHERE claim.specialist_id=$1
+              AND claim.is_active=true
+              AND claim.service_id=ANY($2::text[])
+            ORDER BY coalesce(config.updated_at,claim.created_at) DESC,
+                     claim.created_at DESC,claim.service_id DESC
+            LIMIT 1`,
+          [spec.id, selectableServiceIds]
+        );
+        const mappedServiceIds = [...new Set(claimIds)];
+        const primaryServiceId = existingPrimary.rows[0]?.service_id ?? mappedServiceIds[0] ?? null;
+
+        // Reconcile every existing active claim, including claims unrelated to
+        // the free-text skills array. Preserve one selectable existing primary
+        // where possible; otherwise promote only the first deterministically
+        // mapped selectable service. Retire all other claims and their active
+        // delivery settings before inserting/upserting the mapped history.
+        await client.query(
+          `UPDATE public.specialist_services
+              SET is_active=false
+            WHERE specialist_id=$1 AND is_active=true
+              AND ($2::text IS NULL OR service_id<>$2::text)`,
+          [spec.id, primaryServiceId]
+        );
+        await client.query(
+          `UPDATE public.service_booking_configs
+              SET is_active=false,updated_at=clock_timestamp()
+            WHERE specialist_id=$1 AND is_active=true
+              AND ($2::text IS NULL OR service_id<>$2::text)`,
+          [spec.id, primaryServiceId]
+        );
+
+        for (const serviceId of mappedServiceIds) {
+          const isPrimary = serviceId === primaryServiceId;
           await client.query(
-            `INSERT INTO specialist_services (specialist_id, service_id, is_active)
-             VALUES ($1, $2, true)
-             ON CONFLICT (specialist_id, service_id) DO NOTHING`,
-            [spec.id, serviceId]
+            `INSERT INTO public.specialist_services
+               (specialist_id,service_id,is_active,subcategory_ids)
+             VALUES ($1,$2,$3,ARRAY[]::text[])
+             ON CONFLICT (specialist_id,service_id)
+             DO UPDATE SET is_active=EXCLUDED.is_active`,
+            [spec.id, serviceId, isPrimary]
           );
         }
         for (const row of unmappedRows) {

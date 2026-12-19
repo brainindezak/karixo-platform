@@ -15,6 +15,7 @@ const reportDetail = read("src/app/api/admin/reports/[id]/route.ts");
 const disputeDetail = read("src/app/api/admin/disputes/[id]/route.ts");
 const disputeList = read("src/app/api/admin/disputes/route.ts");
 const disputeDecision = read("src/app/api/admin/disputes/[id]/decision/route.ts");
+const reconciliationRoute = read("src/app/api/admin/reconciliation/route.ts");
 const permissionMatrix = read("src/core/auth/rbac.ts");
 const staffPermissionCatalog = read("src/db/rbacSeed.ts");
 const matrixModerator = permissionMatrix.split("  moderator:")[1]?.split("  support_agent:")[0] ?? "";
@@ -39,6 +40,7 @@ const checks: Array<[string, boolean]> = [
   ["dispute details and decisions require disputes.manage, granted to moderators but not support/finance", builtinModerator.includes("disputes.manage") && !builtinSupport.includes("disputes.manage") && !builtinFinance.includes("disputes.manage") && disputeDetail.includes('withStaffAccess(req, "disputes.manage"') && disputeList.includes('withStaffAccess(req, "disputes.manage"') && disputeDecision.includes('withStaffAccess(req, "disputes.manage"')],
   ["support and finance built-ins cannot read or decide disputes", !builtinSupport.includes("disputes.manage") && !builtinFinance.includes("disputes.manage")],
   ["dispute closure requires step-up and refuses financial actions without writing money tables", disputeDecision.includes("requireRecentStepUp(req, staff.ctx.user.id)") && disputeDecision.includes('action !== "close"') && disputeDecision.includes('kind: "review_required"') && !/\.update\((?:escrows|payments|refunds|transactions|ledgerEntries)\)/.test(disputeDecision)],
+  ["cross-user financial reconciliation runs inside the verified staff RLS identity", reconciliationRoute.includes('withStaffAccess(req, "finance.settlement.manage"') && reconciliationRoute.includes("runAndRecordReconciliation()") && !reconciliationRoute.includes("requireStaffAccess(req")],
   ["the mirrored staff permission catalog seeds report moderation for moderator/admin only", staffPermissionCatalog.includes('{ key: "reports.manage"') && seedAdmin.includes("reports.manage") && seedModerator.includes("reports.manage") && !seedSupport.includes("reports.manage")],
   ["user directory read is restricted to platform administrators", listRoute.includes("withPlatformAdminAccess(req,") && !listRoute.includes("requireStaffAccess(req,")],
   // 0102 made `users` identity-bound, so the admin wrappers must both enforce

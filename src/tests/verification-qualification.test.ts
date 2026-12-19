@@ -284,11 +284,12 @@ function testMandatedScenarios() {
   const s5b = verdict({ identityApproved: true, risk: critMedical, path: "documented", evidence: buildEvidenceSnapshot({ approvedDocTypes: ["license"] }) });
   check("5b. unscoped legacy license → qualifies (backward compatible)", s5b.pass);
 
-  // (6) multi-service specialist → per-service independence
-  const multiClean = getServiceEligibility({ identityApproved: true, risk: low, qualification: { status: "approved", path: "auto" } });
-  const multiInj = getServiceEligibility({ identityApproved: true, risk: risk("injection"), qualification: { status: "review_required", path: "legacy" } });
-  check("6a. multi-service: LOW service approved → allowed", multiClean.allowed);
-  check("6b. multi-service: CRITICAL service without license → blocked", !multiInj.allowed && multiInj.code === "LICENSE_REQUIRED");
+  // (6) each service-specific eligibility decision remains independent; this
+  // engine does not create extra active specialist service claims.
+  const lowEligibility = getServiceEligibility({ identityApproved: true, risk: low, qualification: { status: "approved", path: "auto" } });
+  const criticalEligibility = getServiceEligibility({ identityApproved: true, risk: risk("injection"), qualification: { status: "review_required", path: "legacy" } });
+  check("6a. approved LOW primary-service qualification → allowed", lowEligibility.allowed);
+  check("6b. CRITICAL qualification without license → blocked", !criticalEligibility.allowed && criticalEligibility.code === "LICENSE_REQUIRED");
 
   // (7) expired license → blocked (LICENSE_REQUIRED)
   const s7 = getServiceEligibility({
@@ -479,12 +480,14 @@ function testSpecialistSelfViewSourceLevel() {
   check("4b unknown delivery modes fail closed", !hasValidServiceRegistration({ ...registration, deliveryModes: ["remote"] }));
   const atomicBookingConfigRoute = readFileSync(join(process.cwd(), "src", "app", "api", "specialists", "me", "service-booking-configs", "route.ts"), "utf8");
   const transactionBody = atomicBookingConfigRoute.slice(atomicBookingConfigRoute.indexOf("const persisted = await withRlsUserTransaction("));
-  check("4b service claim/config/qualification persistence shares one owner-bound transaction with explicit-grant upserts",
+  const primarySelectionDb = readFileSync(join(process.cwd(), "src", "services", "specialist", "primary-service-selection.ts"), "utf8");
+  check("4b primary claim, qualification and delivery config share one owner-bound transaction",
     /withRlsUserTransaction\(\s*db,\s*\{ kind: "user", subject: staff\.userId \},\s*async \(tx\)/.test(transactionBody) &&
-    transactionBody.includes("await tx.execute(sql`INSERT INTO public.specialist_services") &&
-    /ON CONFLICT \(specialist_id,service_id\) DO UPDATE SET/.test(transactionBody) &&
-    transactionBody.indexOf("specialist_services") < transactionBody.indexOf("ensureQualificationRows(tx") &&
-    transactionBody.indexOf("ensureQualificationRows(tx") < transactionBody.indexOf("public.service_booking_configs"));
+    transactionBody.includes("await persistPrimaryServiceSelection(tx,") &&
+    transactionBody.indexOf("persistPrimaryServiceSelection(tx,") < transactionBody.indexOf("public.service_booking_configs") &&
+    primarySelectionDb.includes("INSERT INTO public.specialist_services") &&
+    /ON CONFLICT \(specialist_id,service_id\)/.test(primarySelectionDb) &&
+    primarySelectionDb.indexOf("specialist_services") < primarySelectionDb.indexOf("ensureQualificationRows(tx"));
   const publicSpecialistRoute = readFileSync(
     join(process.cwd(), "src", "app", "api", "explore", "specialists", "[id]", "route.ts"),
     "utf8"
@@ -716,8 +719,8 @@ async function testMigrationAndDb() {
   await db
     .insert(specialistServices)
     .values([
-      { specialistId: tmpId, serviceId: lowSvc },
-      { specialistId: tmpId, serviceId: highSvc },
+      { specialistId: tmpId, serviceId: lowSvc, isActive: true },
+      { specialistId: tmpId, serviceId: highSvc, isActive: false },
     ])
     .onConflictDoNothing();
 
@@ -741,10 +744,17 @@ async function testMigrationAndDb() {
   const itemsOf = (body: any): any[] => (Array.isArray(body?.data) ? body.data : body?.data?.items ?? []);
   const okRes = await specialistsApi(new NextRequest(`http://localhost:3000/api/specialists?specialty=home-cleaning`, { headers: marketplaceHeaders }));
   const okBody = await okRes.json();
-  check("5.3 marketplace specialty filter includes qualified specialist", itemsOf(okBody).some((s: any) => s.id === tmpId), okBody?.data);
+  check("5.3 marketplace specialty filter includes the sole qualified primary service", itemsOf(okBody).some((s: any) => s.id === tmpId), okBody?.data);
+  // Switch the one active claim before exercising the HIGH service gate; a
+  // specialist never has both primary services active at once.
+  await db.update(specialistServices).set({ isActive: false }).where(eq(specialistServices.specialistId, tmpId));
+  await db.update(specialistServices).set({ isActive: true }).where(sql`${specialistServices.specialistId}=${tmpId} AND ${specialistServices.serviceId}=${highSvc}`);
   const blockedRes = await specialistsApi(new NextRequest(`http://localhost:3000/api/specialists?specialty=ac-repair`, { headers: marketplaceHeaders }));
   const blockedBody = await blockedRes.json();
-  check("5.3 marketplace specialty filter excludes unqualified (review_required)", !itemsOf(blockedBody).some((s: any) => s.id === tmpId), blockedBody?.data);
+  check("5.3 marketplace specialty filter excludes the HIGH primary service while review_required", !itemsOf(blockedBody).some((s: any) => s.id === tmpId), blockedBody?.data);
+
+  await db.update(specialistServices).set({ isActive: false }).where(eq(specialistServices.specialistId, tmpId));
+  await db.update(specialistServices).set({ isActive: true }).where(sql`${specialistServices.specialistId}=${tmpId} AND ${specialistServices.serviceId}=${lowSvc}`);
 
   // 5.4 explore public profile — server-derived qualification badges, no PII.
   const expRes = await exploreSpecialistApi(new NextRequest(`http://localhost:3000/api/explore/specialists/${tmpId}`, { headers: marketplaceHeaders }), { params: Promise.resolve({ id: tmpId }) } as any);

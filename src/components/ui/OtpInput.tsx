@@ -16,6 +16,12 @@ interface OtpInputProps {
   disabled?: boolean;
   error?: boolean;
   length?: number;
+  /** Focus on activation for a challenge; keep initial admin render unfocused. */
+  focusOnActivation?: boolean;
+  /** WebOTP is for SMS codes; authenticator TOTP inputs must disable it. */
+  enableWebOtp?: boolean;
+  /** Override the numeric group's accessible name for non-SMS OTP factors. */
+  ariaLabel?: string;
 }
 
 interface WebOtpCredential extends Credential {
@@ -29,6 +35,9 @@ export function OtpInput({
   disabled,
   error,
   length = 6,
+  focusOnActivation = true,
+  enableWebOtp = true,
+  ariaLabel,
 }: OtpInputProps) {
   const refs = useRef<(HTMLInputElement | null)[]>([]);
   const completedCode = useRef<string | null>(null);
@@ -36,13 +45,13 @@ export function OtpInput({
   const isComplete = digits.every(Boolean);
 
   useEffect(() => {
-    if (!disabled) refs.current[0]?.focus();
-  }, [disabled]);
+    if (focusOnActivation && !disabled) refs.current[0]?.focus();
+  }, [focusOnActivation, disabled]);
 
   // WebOTP is progressive enhancement: unsupported browsers and denied
   // permissions continue to use the same manual entry and paste experience.
   useEffect(() => {
-    if (disabled || isComplete) return;
+    if (!enableWebOtp || disabled || isComplete) return;
     const controller = new AbortController();
     const credentials = navigator.credentials as CredentialsContainer & {
       get(options: CredentialRequestOptions & { otp: { transport: string[] } }): Promise<Credential | null>;
@@ -67,7 +76,7 @@ export function OtpInput({
     // Partial edits do not restart the browser prompt; completing the code
     // aborts it so a late SMS cannot overwrite manually entered digits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disabled, isComplete, length]);
+  }, [disabled, enableWebOtp, isComplete, length]);
 
   useEffect(() => {
     if (error) completedCode.current = null;
@@ -136,7 +145,7 @@ export function OtpInput({
   };
 
   return (
-    <div className="flex justify-center gap-2" dir="ltr" role="group" aria-label={length === 6 ? "کد تایید شش رقمی" : `کد تأیید ${length} رقمی`}>
+    <div className="flex justify-center gap-2" dir="ltr" role="group" aria-label={ariaLabel ?? (length === 6 ? "کد تایید شش رقمی" : `کد تأیید ${length} رقمی`)}>
       {digits.map((digit, index) => (
         <input
           key={index}

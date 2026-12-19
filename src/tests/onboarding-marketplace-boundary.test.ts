@@ -49,12 +49,17 @@ const userProfileApi = read("src/app/api/users/profile/route.ts");
 const directUpload = read("src/app/api/files/direct/route.ts");
 const onboardingApi = read("src/app/api/specialists/me/onboarding/route.ts");
 const specialtyApi = read("src/app/api/specialists/me/specialties/route.ts");
+const primarySelectionDb = read("src/services/specialist/primary-service-selection.ts");
 const avatarBoundaryMigration = read("drizzle/0113_specialist_avatar_publication_boundary.sql");
 const bankCardsApi = read("src/app/api/specialists/me/cards/route.ts");
 const serviceConfigsApi = read("src/app/api/specialists/me/service-booking-configs/route.ts");
 
 assert.match(pageGuard, /resolveSpecialistOnboardingComplete/);
 assert.match(pageGuard, /allowedForOnboarding/);
+  assert.match(pageGuard, /pathname === "\/specialist\/services"/,
+  "the single-primary-service picker is placed on an onboarding-accessible server-guarded page");
+assert.doesNotMatch(pageGuard, /pathname === "\/specialist\/profile"/,
+  "the picker cannot rely on the profile page, which remains protected until onboarding completes");
 assert.match(capabilityGate, /ONBOARDING_REQUIRED/);
 assert.match(capabilityGate, /allowDuringOnboarding/);
 assert.doesNotMatch(capabilityGate, /new Set\(\[\s*"profile"/);
@@ -67,22 +72,27 @@ assert.match(search, /auth\.callerUser\.user\.role === "client"/,
 assert.match(searchService, /PUBLIC_QUALIFIED_SERVICE_CONDITION/);
 assert.match(searchService, /q\.status = 'approved'/);
 assert.match(searchService, /svc\.attributes::text ilike/);
-assert.match(selector, /جستجوی یکپارچه در همه خدمات/);
+assert.match(selector, /جستجو در خدمات فعال کاتالوگ/);
 assert.match(selector, /service\.keywords/);
+assert.match(selector, /زیرشاخه‌های مرتبط با خدمت اصلی \(اختیاری، چندانتخابی\)/);
+assert.doesNotMatch(selector, /removeSpecialty|toggleSpecialty/,
+  "the required primary service has no remove/clear control");
 assert.match(runtimeDocker, /scripts\/hash-password\.mjs/);
 assert.match(fileUpload, /bucketForFolder\(folder\) === "avatars" && auth\.callerUser\.user\.role === "specialist"/);
 assert.match(fileUpload, /scan === "unavailable" && \(isProductionRuntime\(\) \|\| hasConfiguredScanner\(\)/);
 assert.match(directUpload, /!isProductionRuntime\(\) && !hasConfiguredScanner\(\)/);
 assert.match(selector, /selectionError/);
-assert.match(selector, /برای جلوگیری از حذف ناخواسته/);
+assert.match(selector, /برای جلوگیری از تغییر ناخواسته/);
 assert.match(selector, /disabled=\{saving \|\| loadingSelection \|\| selectionError\}/);
 assert.doesNotMatch(bankCardsApi, /allowDuringOnboarding: true/);
-assert.doesNotMatch(serviceConfigsApi, /allowDuringOnboarding: true/);
+assert.match(serviceConfigsApi, /requireCapability\(staff\.callerUser, "services", \{ allowDuringOnboarding: true \}\)/,
+  "the service-claim/configuration endpoint is the explicit first onboarding write; other capability routes remain gated");
 assert.match(directUpload, /folder === 'avatars' && user\.role === 'specialist'/);
 assert.match(userProfileApi, /auth\.callerUser\.user\.role === "specialist"/);
 assert.match(onboardingApi, /enterRlsUserIdentity/);
 assert.match(specialtyApi, /enterRlsUserIdentity/);
-assert.match(specialtyApi, /for\("update"\)/);
+assert.match(primarySelectionDb, /for\("update"\)/,
+  "the primary-service replacement locks the owner profile before changing claims");
 assert.match(avatarBoundaryMigration, /AS RESTRICTIVE FOR SELECT TO karixo_runtime/);
 assert.match(avatarBoundaryMigration, /AS RESTRICTIVE FOR INSERT TO karixo_runtime/);
 assert.match(avatarBoundaryMigration, /karixo_rls_is_specialist_account/);
