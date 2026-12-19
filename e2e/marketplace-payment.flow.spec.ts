@@ -17,7 +17,7 @@ import {
 //   request → offer → accept → mock gateway payment (UI!) → escrow held →
 //   service completion → customer confirmation → staff settlement.
 // Financial assertions run against the real ledger/escrow/payment model:
-// append-only ledger rows, facilities commission (850000 → 8% / 68000 fee → 782000 net),
+// append-only ledger rows, versioned new-contract commission (850000 → 5% / 42500 fee → 807500 net),
 // escrow state machine, and the staff-only settlement gate.
 //
 // This spec is the safety net for future financial changes — it never touches
@@ -60,8 +60,8 @@ test.describe("marketplace payment flow", () => {
     expect(payment?.status).toBe("paid");
     expect(payment?.provider).toBe("mock");
     expect(Number(payment?.amount)).toBe(850000);
-    expect(Number(payment?.commission_amount)).toBe(68000);
-    expect(Number(payment?.settlement_amount)).toBe(782000);
+    expect(Number(payment?.commission_amount)).toBe(42500);
+    expect(Number(payment?.settlement_amount)).toBe(807500);
 
     const escrow = await getEscrowByRequest(flow.requestId);
     expect(escrow?.status).toBe("held_in_escrow");
@@ -72,9 +72,9 @@ test.describe("marketplace payment flow", () => {
     expect(succeeded?.direction).toBe("credit");
     expect(Number(succeeded?.amount_minor)).toBe(850000);
     expect(fee?.direction).toBe("credit");
-    expect(Number(fee?.amount_minor)).toBe(68000);
+    expect(Number(fee?.amount_minor)).toBe(42500);
     const payable = ledger.find((l) => l.entry_type === "specialist_payable");
-    expect(payable).toMatchObject({ direction: "credit", account: "specialist_payable_pending", amount_minor: "782000" });
+    expect(payable).toMatchObject({ direction: "credit", account: "specialist_payable_pending", amount_minor: "807500" });
     expect(ledger).toHaveLength(3);
 
     // ── Complete the service and request settlement (API) ──
@@ -101,15 +101,15 @@ test.describe("marketplace payment flow", () => {
     expect(settlementTxn).toBeTruthy();
     expect(settlementTxn?.type).toBe("settlement");
     expect(settlementTxn?.status).toBe("settled");
-    expect(Number(settlementTxn?.settlement_amount)).toBe(782000);
+    expect(Number(settlementTxn?.settlement_amount)).toBe(807500);
 
     const ledgerAfter = await getLedgerForPayment(flow.paymentId);
     const releases = ledgerAfter.filter((l) => l.entry_type === "settlement_completed");
     expect(ledgerAfter.filter((l) => l.entry_type !== "settlement_completed")).toEqual(ledger);
     expect(releases).toHaveLength(2);
     expect(releases).toEqual(expect.arrayContaining([
-      expect.objectContaining({ account: "specialist_payable_pending", direction: "debit", amount_minor: "782000" }),
-      expect.objectContaining({ account: "specialist_payable_settled", direction: "credit", amount_minor: "782000" }),
+      expect.objectContaining({ account: "specialist_payable_pending", direction: "debit", amount_minor: "807500" }),
+      expect.objectContaining({ account: "specialist_payable_settled", direction: "credit", amount_minor: "807500" }),
     ]));
   });
 });

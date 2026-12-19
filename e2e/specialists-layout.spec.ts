@@ -1,6 +1,14 @@
 import { expect, test } from "@playwright/test";
+import { loginAsFixturePage } from "./helpers/isolated-auth";
 
 test("specialist search precedes indexable categories immediately before the footer", async ({ page }) => {
+  // The specialist directory is a customer-only marketplace, so use the
+  // synthetic isolated customer session required by its real API boundary.
+  const customer = await loginAsFixturePage(page, "client");
+  await page.addInitScript((user) => {
+    window.localStorage.setItem("karixo_user", JSON.stringify({ ...user, avatarUrl: null }));
+  }, customer);
+
   // The layout is local; do not make it depend on the third-party footer seal
   // responding to the browser's load event (especially on CI WebKit).
   await page.route("https://trustseal.enamad.ir/**", (route) => route.abort());

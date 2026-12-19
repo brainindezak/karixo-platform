@@ -65,8 +65,23 @@ if (appTables.length !== 89) {
 const postBaselineAppTables = [
   { name: "service_risk_overrides", privileges: "SELECT, INSERT, UPDATE, DELETE" },
   { name: "specialist_skills_unmapped", privileges: "SELECT, INSERT, UPDATE" },
+  // 0115/0117 financial evidence tables have deliberately narrow runtime
+  // grants; preserve those grants across adoption instead of treating these
+  // relations as unknown or widening them to the 0062 table-wide allowlist.
+  { name: "contract_amount_versions", privileges: "SELECT, INSERT" },
+  { name: "commission_invoices", privileges: "SELECT, INSERT" },
+  { name: "first_contract_commission_policies", privileges: "SELECT, INSERT" },
+  { name: "contract_first_commission_snapshots", privileges: "SELECT" },
+  { name: "specialist_first_commission_redemptions", privileges: "SELECT" },
 ];
 const postBaselineNames = new Set(postBaselineAppTables.map((t) => t.name));
+const postBaselineColumnGrants = [
+  {
+    table: "contract_amount_versions",
+    privilege: "UPDATE",
+    columns: ["status", "customer_approved_at", "specialist_approved_at", "decision_by", "decision_reason", "superseded_by_revision"],
+  },
+];
 
 async function oneObject(statement) {
   await client.query("BEGIN");
@@ -172,6 +187,11 @@ async function main() {
     JOIN pg_catalog.pg_class c ON c.relname=p.tablename
     JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace AND n.nspname=p.schemaname
     WHERE n.nspname='public' AND c.relowner=$1 AND c.relrowsecurity AND p.permissive='RESTRICTIVE'
+      AND NOT (
+        p.tablename='stored_files'
+        AND p.policyname IN ('karixo_specialist_avatar_public_select_guard','karixo_specialist_avatar_public_insert_guard')
+        AND cardinality(p.roles)=1 AND p.roles[1] IN ('karixo_runtime','karixo_backend_api')
+      )
   `, [legacy.oid]);
   if (restrictiveLegacyPolicies.rows[0].count) {
     throw new Error(`RESTRICTIVE_RLS_OWNER_BRIDGE_REQUIRES_MANUAL_REVIEW:${restrictiveLegacyPolicies.rows[0].count}`);
@@ -340,6 +360,20 @@ async function main() {
     await client.query("SET LOCAL lock_timeout = '250ms'");
     await client.query("SET LOCAL statement_timeout = '10s'");
     await client.query("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM karixo_runtime");
+    // REVOKE ALL ON TABLES does not reliably express the intended boundary
+    // for column-level ACLs; clear any pre-existing column grants before
+    // restoring the one reviewed approval-only UPDATE surface below.
+    const { rows: columnPrivileges } = await client.query(`
+      SELECT table_name,column_name,privilege_type
+      FROM information_schema.column_privileges
+      WHERE table_schema='public' AND grantee='karixo_runtime'
+    `);
+    for (const { table_name, column_name, privilege_type } of columnPrivileges) {
+      if (!["SELECT", "INSERT", "UPDATE", "REFERENCES"].includes(privilege_type)) {
+        throw new Error(`UNEXPECTED_RUNTIME_COLUMN_PRIVILEGE:${privilege_type}`);
+      }
+      await client.query(`REVOKE ${privilege_type} (${quoteIdent(column_name)}) ON TABLE public.${quoteIdent(table_name)} FROM karixo_runtime`);
+    }
     await client.query("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM karixo_runtime");
     // Functions are part of the runtime contract, not just tables. Every RLS
     // policy that scopes rows calls a helper (karixo_rls_user_id,
@@ -372,6 +406,10 @@ async function main() {
     await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ${grantList} TO karixo_runtime`);
     for (const table of postBaselineAppTables) {
       await client.query(`GRANT ${table.privileges} ON TABLE public.${quoteIdent(table.name)} TO karixo_runtime`);
+    }
+    for (const grant of postBaselineColumnGrants) {
+      const columns = grant.columns.map(quoteIdent).join(", ");
+      await client.query(`GRANT ${grant.privilege} (${columns}) ON TABLE public.${quoteIdent(grant.table)} TO karixo_runtime`);
     }
     // Public account hard-delete is not used by product flows (account closure
     // is an explicit anonymizing update). Keep it out of the runtime allowlist.
@@ -426,7 +464,19 @@ async function main() {
           can_delete: allowlisted && !appendOnly && acl.relname !== "users",
         };
     if (Object.keys(expected).some(key => acl[key] !== expected[key])) {
-      throw new Error(`RUNTIME_ACL_OUTSIDE_ALLOWLIST:${acl.relname}`);
+      throw new Error(`RUNTIME_ACL_OUTSIDE_ALLOWLIST:${acl.relname}:${JSON.stringify({actual:{select:acl.can_select,insert:acl.can_insert,update:acl.can_update,delete:acl.can_delete},expected})}`);
+    }
+  }
+  for (const grant of postBaselineColumnGrants) {
+    const { rows: columns } = await client.query(`
+      SELECT column_name, has_column_privilege('karixo_runtime',format('public.%I',table_name),column_name,$2) AS granted
+      FROM information_schema.columns
+      WHERE table_schema='public' AND table_name=$1
+    `, [grant.table, grant.privilege]);
+    const actual = columns.filter(column => column.granted).map(column => column.column_name).sort();
+    const expected = [...grant.columns].sort();
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      throw new Error(`RUNTIME_COLUMN_ACL_OUTSIDE_ALLOWLIST:${grant.table}`);
     }
   }
   const { rows: publicDefiners } = await client.query(`

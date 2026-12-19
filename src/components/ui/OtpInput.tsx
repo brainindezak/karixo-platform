@@ -136,7 +136,7 @@ export function OtpInput({
   };
 
   return (
-    <div className="flex justify-center gap-2" dir="ltr" role="group" aria-label={`کد تأیید ${length} رقمی`}>
+    <div className="flex justify-center gap-2" dir="ltr" role="group" aria-label={length === 6 ? "کد تایید شش رقمی" : `کد تأیید ${length} رقمی`}>
       {digits.map((digit, index) => (
         <input
           key={index}

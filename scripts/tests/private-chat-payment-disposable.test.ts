@@ -21,6 +21,9 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
   process.env.DATABASE_URL = `postgresql://karixo_test@localhost/${database}?host=${encodeURIComponent(socket)}`;
   process.env.DATABASE_SSL = "false";
   process.env.STORAGE_PROVIDER = "supabase";
+  // This fixture verifies storage failure handling without a live scanner;
+  // non-production uploads may proceed only with this explicit opt-in.
+  process.env.KARIXO_UPLOAD_SCAN_POLICY = "allow-unscanned";
   process.env.SUPABASE_URL = origin;
   process.env.SUPABASE_SERVICE_ROLE_KEY = "fixture";
 
@@ -199,8 +202,8 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     // scan too. With a scanner enrolled an infected verdict is rejected
     // before any storage call; a configured-but-unreachable scanner fails
     // closed (503) instead of silently storing unscanned bytes; and an
-    // unenrolled scanner in this non-production runtime keeps the historical
-    // warn-and-allow behaviour.
+    // unenrolled scanner in this non-production test fixture is allowed only
+    // because the fixture explicitly opts into allow-unscanned mode.
     const stubReply = async (reply: string) => {
       let phase = 0, declared = 0, framed = Buffer.alloc(0);
       const server = createServer((conn) => {
@@ -413,7 +416,11 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal((await requestThread()).counterpartPhone, null, "a block applies to all chats for the pair, including contact visibility");
     assert.equal((await unblock(requestBody("/api/chat/unblock", "specialist", { conversationId: "thread" }))).status, 200);
     assert.equal((await requestThread()).counterpartPhone, "00000000002");
-    await db.delete(schema.serviceContracts).where(eq(schema.serviceContracts.id, "contract"));
+    await assert.rejects(
+      () => db.delete(schema.serviceContracts).where(eq(schema.serviceContracts.id, "contract")),
+      () => true,
+      "runtime must not hard-delete a contract or its contract-time evidence"
+    );
     await db.update(schema.requests).set({ status: "waiting_payment", selectedSpecialistId: "sp" }).where(eq(schema.requests.id, "request"));
     await db.insert(schema.payments).values({ id: "payment", requestId: "request", userId: "client", amount: "10000",
       amountMinor: 10000, commissionAmount: "1000", settlementAmount: "9000", customerFeeAmount: "500",
