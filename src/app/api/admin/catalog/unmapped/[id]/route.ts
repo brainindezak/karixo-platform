@@ -1,16 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   services,
   specialistServices,
   specialistSkillsUnmapped,
   specialistProfiles,
+  serviceBookingConfigs,
 } from "@/db/schema";
-import { requireStaffAccess } from "../../../../_lib/authorization";
+import { withStaffAccess } from "../../../../_lib/authorization";
 import { logActivity } from "../../../../_lib/activity";
 import { ensureQualificationRows } from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
+import { checkSelectableServices } from "@/db/catalog";
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 
 // ─── ADMIN: RESOLVE ONE UNMAPPED LEGACY SKILL ─────────────────────────────
 // PATCH /api/admin/catalog/unmapped/[id]
@@ -25,9 +28,7 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const staff = await requireStaffAccess(req, "admin.services.manage");
-  if (!staff.ok) return staff.res;
-
+  return withStaffAccess(req, "admin.services.manage", async (staff) => {
   const { id } = await params;
   const [entry] = await db
     .select()
@@ -77,20 +78,72 @@ export async function PATCH(
       return NextResponse.json({ error: "NOT_FOUND", message: "خدمت یافت نشد" }, { status: 404 });
     }
 
-    const [profile] = await db
-      .select({ verificationStatus: specialistProfiles.verificationStatus })
-      .from(specialistProfiles)
-      .where(eq(specialistProfiles.id, entry.specialistId))
-      .limit(1);
+    const mapping = await db.transaction(async (tx) => {
+      // Serialize admin mapping with the specialist's own primary-service
+      // updates. Mapping an additional legacy skill never creates a second
+      // active primary claim.
+      const [lockedProfile] = await tx
+        .select({
+          id: specialistProfiles.id,
+          verificationStatus: specialistProfiles.verificationStatus,
+        })
+        .from(specialistProfiles)
+        .where(eq(specialistProfiles.id, entry.specialistId))
+        .for("update")
+        .limit(1);
+      if (!lockedProfile) throw new Error("SPECIALIST_PROFILE_NOT_FOUND");
 
-    await db.transaction(async (tx) => {
-      await tx
-        .insert(specialistServices)
-        .values({ specialistId: entry.specialistId, serviceId: service.id, isActive: true })
-        .onConflictDoUpdate({
-          target: [specialistServices.specialistId, specialistServices.serviceId],
-          set: { isActive: true },
-        });
+      const [activePrimary] = await tx
+        .select({ serviceId: specialistServices.serviceId })
+        .from(specialistServices)
+        .where(and(
+          eq(specialistServices.specialistId, entry.specialistId),
+          eq(specialistServices.isActive, true),
+        ))
+        .limit(1);
+      const targetIsSelectable = (await checkSelectableServices(tx, [service.id])).selectable.length === 1;
+      const activePrimaryIsSelectable = activePrimary
+        ? (await checkSelectableServices(tx, [activePrimary.serviceId])).selectable.length === 1
+        : false;
+      if (activePrimary && !activePrimaryIsSelectable) {
+        await tx
+          .update(specialistServices)
+          .set({ isActive: false })
+          .where(and(
+            eq(specialistServices.specialistId, entry.specialistId),
+            eq(specialistServices.serviceId, activePrimary.serviceId),
+            eq(specialistServices.isActive, true),
+          ));
+        await tx
+          .update(serviceBookingConfigs)
+          .set({ isActive: false, updatedAt: new Date() })
+          .where(and(
+            eq(serviceBookingConfigs.specialistId, entry.specialistId),
+            eq(serviceBookingConfigs.serviceId, activePrimary.serviceId),
+            eq(serviceBookingConfigs.isActive, true),
+          ));
+      }
+      const hasSelectableActivePrimary = Boolean(activePrimary && activePrimaryIsSelectable);
+      const isPrimary = targetIsSelectable &&
+        (!hasSelectableActivePrimary || activePrimary?.serviceId === service.id);
+
+      // Explicitly name the least-privilege insert columns; a mapping while a
+      // different primary exists is retained as inactive historical evidence.
+      await tx.execute(sql`INSERT INTO public.specialist_services
+        (specialist_id,service_id,is_active,subcategory_ids)
+        VALUES (${entry.specialistId},${service.id},${isPrimary},ARRAY[]::text[])
+        ON CONFLICT (specialist_id,service_id)
+        DO UPDATE SET is_active=EXCLUDED.is_active`);
+      if (!isPrimary) {
+        await tx
+          .update(serviceBookingConfigs)
+          .set({ isActive: false, updatedAt: new Date() })
+          .where(and(
+            eq(serviceBookingConfigs.specialistId, entry.specialistId),
+            eq(serviceBookingConfigs.serviceId, service.id),
+            eq(serviceBookingConfigs.isActive, true),
+          ));
+      }
       await tx
         .update(specialistSkillsUnmapped)
         .set({
@@ -111,12 +164,16 @@ export async function PATCH(
         .update(specialistProfiles)
         .set({ skills: [...new Set(activeNames.map((r) => r.name))] })
         .where(eq(specialistProfiles.id, entry.specialistId));
-    });
-
-    await ensureQualificationRows(db, {
-      specialistId: entry.specialistId,
-      identityApproved: isIdentityApproved(profile?.verificationStatus),
-      serviceIds: [service.id],
+      await ensureQualificationRows(tx, {
+        specialistId: entry.specialistId,
+        identityApproved: isIdentityApproved(lockedProfile.verificationStatus),
+        serviceIds: [service.id],
+      });
+      return {
+        isPrimary,
+        isSelectable: targetIsSelectable,
+        hasActivePrimary: hasSelectableActivePrimary || isPrimary,
+      };
     });
 
     await logActivity({
@@ -127,8 +184,29 @@ export async function PATCH(
       metadata: { rawSkill: entry.rawSkill, serviceId: service.id, specialistId: entry.specialistId, note },
     });
 
-    return NextResponse.json({ success: true, message: "به خدمت رسمی متصل شد" });
-  } catch {
+    return NextResponse.json({
+      success: true,
+      message: mapping.isPrimary
+        ? "به خدمت اصلی رسمی متصل شد"
+        : !mapping.isSelectable
+          ? mapping.hasActivePrimary
+            ? "مهارت نگاشت شد؛ این خدمت در مسیر فعال کاتالوگ نیست و خدمت اصلی فعلی حفظ شد"
+            : "مهارت نگاشت شد؛ این خدمت از کاتالوگ فعال قابل‌انتخاب نیست، یک خدمت اصلی فعال انتخاب کنید"
+          : mapping.hasActivePrimary
+            ? "مهارت به خدمت رسمی نگاشت شد؛ متخصص فقط یک خدمت اصلی فعال دارد و برای جایگزینی باید از صفحهٔ خدمت اصلی اقدام کند"
+            : "مهارت نگاشت شد؛ برای ادامهٔ ثبت‌نام، یک خدمت اصلی فعال از کاتالوگ انتخاب کنید",
+      data: {
+        isPrimary: mapping.isPrimary,
+        isSelectable: mapping.isSelectable,
+        hasActivePrimary: mapping.hasActivePrimary,
+      },
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "SPECIALIST_PROFILE_NOT_FOUND") {
+      return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل متخصص یافت نشد" }, { status: 404 });
+    }
+    console.error("[admin/catalog/unmapped] mapping failed", { code: safeServiceErrorCode(error) });
     return NextResponse.json({ error: "RESOLVE_ERROR", message: "خطا در ثبت تصمیم" }, { status: 500 });
   }
+  });
 }

@@ -132,7 +132,7 @@ export async function resolveServiceBookingProfile(
   const chain = await fetchServiceCategoryChain(db, row.categoryId);
   const subSlug = chain.sub?.slug ?? chain.top?.slug ?? "";
   const topSlug = chain.top?.slug ?? "";
-  const selectable = row.isActive && chain.fullyActive;
+  const selectable = row.isActive && chain.fullyActive && Boolean(chain.top && chain.sub);
 
   const riskMap = await resolveRiskProfiles(db, [{ id: row.id, slug: row.slug, name: row.name }]);
   const resolved = riskMap.get(row.id);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -17,35 +17,23 @@ import { Button } from "@/components/ui/Button";
 import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { Badge } from "@/components/ui/Badge";
 import { LocationPicker } from "@/components/ui/LocationPicker";
-import { SearchPicker } from "@/components/ui/SearchPicker";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
+import { SpecialtySelector } from "@/components/specialist/SpecialtySelector";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import { CITY_BY_SLUG } from "@/db/geography";
 import { DELIVERY_MODE_LABELS, type DeliveryMode, PRICE_OVERRIDE_BOUNDS } from "@/core/specialist/deliveryCapabilities";
 import { ShieldCheck } from "lucide-react";
+import type { SpecialistServiceCatalogEntry } from "@/core/specialist/serviceCatalog";
+import type { PrimaryServiceSelection } from "@/components/specialist/SpecialtySelector";
 
-// The picker is DB-authoritative: options come from the service-booking-configs
-// GET payload (`/api/specialists/me/service-booking-configs`), which serves the
-// active catalog (service + subcategory + top-level category all active) with
-// the DB-resolved risk decision. The seed taxonomy is never read at runtime.
-interface CatalogEntry {
-  id: string;
-  name: string;
-  slug: string;
-  categoryId: string;
-  categoryName: string;
-  categoryIcon: string;
-  subcategoryId: string;
-  subcategoryName: string;
-  risk: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
-  requiresLicense: boolean;
+// The picker is DB-authoritative and retains root category, subcategory, optional
+// catalog group, service risk, and public catalog keywords for robust search.
+interface CatalogEntry extends SpecialistServiceCatalogEntry {
   riskLabelFa: string | null;
-  evidenceHints: string[];
 }
 
 interface CapabilityForm {
-  serviceId: string;
   deliveryModes: DeliveryMode[];
   requiresVisit: boolean;
   requiresScheduling: boolean;
@@ -69,13 +57,40 @@ interface CapabilityForm {
 
 interface SavedConfig extends CapabilityForm {
   id: string;
+  serviceId: string;
   serviceName: string;
   categoryName: string | null;
   isHybrid: boolean;
 }
 
+interface ServiceBookingConfigRow {
+  id: string;
+  serviceId: string;
+  serviceName: string;
+  categoryName: string | null;
+  deliveryModes: DeliveryMode[];
+  requiresVisit: boolean;
+  requiresScheduling: boolean;
+  acceptsUrgent: boolean;
+  serviceArea?: { cityIds?: string[]; radiusKm?: number | null; allowsOutsideArea?: boolean } | null;
+  durationMinutes?: number | null;
+  customerPrerequisites?: string | null;
+  acceptsMilestoneWork: boolean;
+  isActive: boolean;
+  priceOverride?: number | null;
+  isHybrid: boolean;
+}
+
+interface ServiceBookingConfigSnapshot {
+  success: boolean;
+  data: {
+    catalog?: CatalogEntry[];
+    configs?: ServiceBookingConfigRow[];
+    platformPayment?: { note?: string | null };
+  };
+}
+
 const EMPTY: CapabilityForm = {
-  serviceId: "",
   deliveryModes: [],
   requiresVisit: false,
   requiresScheduling: false,
@@ -136,83 +151,136 @@ function Toggle({
 
 export default function SpecialistServicesPage() {
   const [loading, setLoading] = useState(true);
+  const [configLoading, setConfigLoading] = useState(true);
+  const [configLoadError, setConfigLoadError] = useState(false);
+  const configLoadSequence = useRef(0);
   const [saving, setSaving] = useState(false);
   const [configs, setConfigs] = useState<SavedConfig[]>([]);
-  const [form, setForm] = useState<CapabilityForm>(EMPTY);
+  const [configRevision, setConfigRevision] = useState(0);
+  const [draftForm, setDraftForm] = useState<{
+    serviceId: string;
+    revision: number;
+    value: CapabilityForm;
+  } | null>(null);
   const [areaProvince, setAreaProvince] = useState("");
   const [areaCity, setAreaCity] = useState("");
   const [platformNote, setPlatformNote] = useState("");
-  // DB-driven drill-down (Category → Subcategory → Service).
-  // `form.serviceId` stays the canonical svc_ id sent to the API.
+  const [primaryService, setPrimaryService] = useState<PrimaryServiceSelection | null>(null);
+  const primaryServiceIdRef = useRef<string | null>(null);
+  // The DB-backed active catalog powers the qualification preview. The one
+  // primary service itself is selected and persisted by SpecialtySelector.
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
-  const [pickerCategory, setPickerCategory] = useState("");
-  const [pickerSubcategories, setPickerSubcategories] = useState<string[]>([]);
 
-  const load = () => {
-    fetch("/api/specialists/me/service-booking-configs", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d) => {
-        if (!d.success) return;
-        setCatalog(d.data.catalog ?? []);
-        setPlatformNote(d.data.platformPayment?.note ?? "");
-        setConfigs(
-          (d.data.configs ?? []).map((c: Omit<SavedConfig, "priceOverride"> & { priceOverride: number | null; serviceArea: { cityIds: string[]; radiusKm: number | null; allowsOutsideArea: boolean } }) => ({
-            id: c.id,
-            serviceId: c.serviceId,
-            serviceName: c.serviceName,
-            categoryName: c.categoryName,
-            deliveryModes: c.deliveryModes,
-            requiresVisit: c.requiresVisit,
-            requiresScheduling: c.requiresScheduling,
-            acceptsUrgent: c.acceptsUrgent,
-            cityIds: c.serviceArea?.cityIds ?? [],
-            radiusKm: c.serviceArea?.radiusKm != null ? String(c.serviceArea.radiusKm) : "",
-            allowsOutsideArea: Boolean(c.serviceArea?.allowsOutsideArea),
-            durationMinutes: c.durationMinutes != null ? String(c.durationMinutes) : "",
-            customerPrerequisites: c.customerPrerequisites ?? "",
-            acceptsMilestoneWork: c.acceptsMilestoneWork,
-            isActive: c.isActive,
-            priceOverride: c.priceOverride != null ? String(c.priceOverride) : "",
-            isHybrid: c.isHybrid,
-          }))
-        );
+  const fetchConfigSnapshot = useCallback(async () => {
+    const response = await fetch("/api/specialists/me/service-booking-configs", { headers: authHeaders() });
+    const data = await response.json().catch(() => null) as ServiceBookingConfigSnapshot | null;
+    if (!response.ok || !data?.success) throw new Error("service_config_unavailable");
+    return data;
+  }, []);
+
+  const applyConfigSnapshot = useCallback((data: ServiceBookingConfigSnapshot) => {
+    setCatalog(data.data.catalog ?? []);
+    setPlatformNote(data.data.platformPayment?.note ?? "");
+    setConfigs(
+      (data.data.configs ?? []).map((config) => ({
+        id: config.id,
+        serviceId: config.serviceId,
+        serviceName: config.serviceName,
+        categoryName: config.categoryName,
+        deliveryModes: config.deliveryModes,
+        requiresVisit: config.requiresVisit,
+        requiresScheduling: config.requiresScheduling,
+        acceptsUrgent: config.acceptsUrgent,
+        cityIds: config.serviceArea?.cityIds ?? [],
+        radiusKm: config.serviceArea?.radiusKm != null ? String(config.serviceArea.radiusKm) : "",
+        allowsOutsideArea: Boolean(config.serviceArea?.allowsOutsideArea),
+        durationMinutes: config.durationMinutes != null ? String(config.durationMinutes) : "",
+        customerPrerequisites: config.customerPrerequisites ?? "",
+        acceptsMilestoneWork: config.acceptsMilestoneWork,
+        isActive: config.isActive,
+        priceOverride: config.priceOverride != null ? String(config.priceOverride) : "",
+        isHybrid: config.isHybrid,
+      })),
+    );
+    setConfigRevision((revision) => revision + 1);
+  }, []);
+
+  const load = useCallback(() => {
+    const sequence = ++configLoadSequence.current;
+    setConfigLoading(true);
+    setConfigLoadError(false);
+    fetchConfigSnapshot()
+      .then((data) => {
+        if (sequence === configLoadSequence.current) applyConfigSnapshot(data);
       })
-      .catch(() => undefined)
-      .finally(() => setLoading(false));
-  };
+      .catch(() => {
+        if (sequence === configLoadSequence.current) setConfigLoadError(true);
+      })
+      .finally(() => {
+        if (sequence !== configLoadSequence.current) return;
+        setConfigLoading(false);
+        setLoading(false);
+      });
+  }, [applyConfigSnapshot, fetchConfigSnapshot]);
 
   useEffect(() => {
-    load();
-  }, []);
+    let cancelled = false;
+    const sequence = ++configLoadSequence.current;
+    fetchConfigSnapshot()
+      .then((data) => {
+        if (!cancelled && sequence === configLoadSequence.current) applyConfigSnapshot(data);
+      })
+      .catch(() => {
+        if (!cancelled && sequence === configLoadSequence.current) setConfigLoadError(true);
+      })
+      .finally(() => {
+        if (cancelled || sequence !== configLoadSequence.current) return;
+        setConfigLoading(false);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      // Invalidate any reload started while this initial effect was mounted too.
+      configLoadSequence.current += 1;
+    };
+  }, [applyConfigSnapshot, fetchConfigSnapshot]);
+
+  const primaryServiceId = primaryService?.serviceId ?? "";
+  const savedConfig = configs.find((config) => config.serviceId === primaryServiceId);
+  const savedForm = useMemo<CapabilityForm>(() => savedConfig ? {
+    deliveryModes: savedConfig.deliveryModes,
+    requiresVisit: savedConfig.requiresVisit,
+    requiresScheduling: savedConfig.requiresScheduling,
+    acceptsUrgent: savedConfig.acceptsUrgent,
+    cityIds: savedConfig.cityIds,
+    radiusKm: savedConfig.radiusKm,
+    allowsOutsideArea: savedConfig.allowsOutsideArea,
+    durationMinutes: savedConfig.durationMinutes,
+    customerPrerequisites: savedConfig.customerPrerequisites,
+    acceptsMilestoneWork: savedConfig.acceptsMilestoneWork,
+    isActive: savedConfig.isActive,
+    priceOverride: savedConfig.priceOverride,
+  } : EMPTY, [savedConfig]);
+  const form = draftForm?.serviceId === primaryServiceId && draftForm.revision === configRevision
+    ? draftForm.value
+    : savedForm;
+  const setForm = useCallback<Dispatch<SetStateAction<CapabilityForm>>>((nextValue) => {
+    if (!primaryServiceId) return;
+    setDraftForm((currentDraft) => {
+      const currentForm = currentDraft?.serviceId === primaryServiceId && currentDraft.revision === configRevision
+        ? currentDraft.value
+        : savedForm;
+      return {
+        serviceId: primaryServiceId,
+        revision: configRevision,
+        value: typeof nextValue === "function" ? nextValue(currentForm) : nextValue,
+      };
+    });
+  }, [configRevision, primaryServiceId, savedForm]);
 
   const needsArea = form.deliveryModes.includes("on_site") || form.deliveryModes.includes("in_person");
   const isOnlineOnly = form.deliveryModes.includes("online") && !needsArea;
-
-  // ── DB-driven option lists (Category → Subcategory → Service) ─────────────
-  const categoryOptions = useMemo(() => {
-    const seen = new Map<string, { id: string; label: string }>();
-    for (const e of catalog) {
-      if (!seen.has(e.categoryId)) seen.set(e.categoryId, { id: e.categoryId, label: `${e.categoryIcon} ${e.categoryName}` });
-    }
-    return [...seen.values()];
-  }, [catalog]);
-  const subcategoryOptions = useMemo(() => {
-    const seen = new Map<string, { id: string; label: string }>();
-    for (const e of catalog) {
-      if (e.categoryId !== pickerCategory) continue;
-      if (!seen.has(e.subcategoryId)) seen.set(e.subcategoryId, { id: e.subcategoryId, label: e.subcategoryName });
-    }
-    return [...seen.values()];
-  }, [catalog, pickerCategory]);
-  const specialtyOptions = useMemo(() => {
-    if (!pickerCategory) return [] as { id: string; label: string; sublabel?: string }[];
-    return catalog
-      .filter((e) => e.categoryId === pickerCategory &&
-        (pickerSubcategories.length === 0 || pickerSubcategories.includes(e.subcategoryId)))
-      .map((e) => ({ id: e.id, label: e.name, sublabel: e.subcategoryName }));
-  }, [catalog, pickerCategory, pickerSubcategories]);
-
-  const selectedService = form.serviceId ? catalog.find((e) => e.id === form.serviceId) ?? null : null;
+  const selectedService = primaryServiceId ? catalog.find((entry) => entry.id === primaryServiceId) ?? null : null;
   const selectedRisk = selectedService;
 
   const toggleMode = (mode: DeliveryMode) => {
@@ -235,43 +303,30 @@ export default function SpecialistServicesPage() {
     setAreaCity("");
   };
 
-  const resetForm = () => {
-    setForm(EMPTY);
-    setPickerCategory("");
-    setPickerSubcategories([]);
-  };
+  const handlePrimarySelectionLoaded = useCallback((selection: PrimaryServiceSelection | null) => {
+    primaryServiceIdRef.current = selection?.serviceId ?? null;
+    setPrimaryService(selection);
+  }, []);
 
-  /** Syncs the drill-down state to a given canonical service id (DB-resolved). */
-  const syncPickerToService = (serviceId: string) => {
-    const entry = catalog.find((e) => e.id === serviceId);
-    setPickerCategory(entry?.categoryId ?? "");
-    setPickerSubcategories(entry ? [entry.subcategoryId] : []);
-  };
-
-  const editConfig = (c: SavedConfig) => {
-    playClickTick();
-    setForm({
-      serviceId: c.serviceId,
-      deliveryModes: c.deliveryModes,
-      requiresVisit: c.requiresVisit,
-      requiresScheduling: c.requiresScheduling,
-      acceptsUrgent: c.acceptsUrgent,
-      cityIds: c.cityIds,
-      radiusKm: c.radiusKm,
-      allowsOutsideArea: c.allowsOutsideArea,
-      durationMinutes: c.durationMinutes,
-      customerPrerequisites: c.customerPrerequisites,
-      acceptsMilestoneWork: c.acceptsMilestoneWork,
-      isActive: c.isActive,
-      priceOverride: c.priceOverride,
-    });
-    syncPickerToService(c.serviceId);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
+  const handlePrimarySelectionSaved = useCallback((selection: PrimaryServiceSelection | null) => {
+    const nextId = selection?.serviceId ?? null;
+    const changed = primaryServiceIdRef.current !== nextId;
+    primaryServiceIdRef.current = nextId;
+    setPrimaryService(selection);
+    if (changed) load();
+  }, [load]);
 
   const handleSave = async () => {
-    if (!form.serviceId) {
-      showToast("error", "ابتدا خدمت را انتخاب کنید");
+    if (!primaryService?.serviceId) {
+      showToast("error", "ابتدا یک خدمت اصلی انتخاب و ذخیره کنید");
+      return;
+    }
+    if (configLoading || configLoadError) {
+      showToast("error", "برای جلوگیری از جایگزینی ناخواسته، ابتدا تنظیمات ذخیره‌شده را دوباره بارگذاری کنید");
+      return;
+    }
+    if (!primaryService.serviceActive) {
+      showToast("error", "این خدمت از کاتالوگ فعال خارج شده است؛ ابتدا خدمت اصلی دیگری انتخاب کنید");
       return;
     }
     setSaving(true);
@@ -281,7 +336,8 @@ export default function SpecialistServicesPage() {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({
-          serviceId: form.serviceId,
+          serviceId: primaryService.serviceId,
+          subcategoryIds: primaryService.subcategoryIds,
           deliveryModes: form.deliveryModes,
           requiresVisit: form.requiresVisit,
           requiresScheduling: form.requiresScheduling,
@@ -306,7 +362,6 @@ export default function SpecialistServicesPage() {
       if (res.ok) {
         playSuccessChime();
         showToast("success", data.message || "ذخیره شد");
-        resetForm();
         load();
       } else {
         showToast("error", data.message || "خطا در ذخیره");
@@ -317,6 +372,7 @@ export default function SpecialistServicesPage() {
       setSaving(false);
     }
   };
+
 
   if (loading) {
     return (
@@ -341,7 +397,7 @@ export default function SpecialistServicesPage() {
               <span>بازگشت به میز کار</span>
             </Link>
           </div>
-          <h1 className="font-bold text-sm text-white">نحوه ارائه خدمات</h1>
+          <h1 className="font-bold text-sm text-white">تنظیم خدمت اصلی</h1>
           <div className="w-16" />
         </div>
       </header>
@@ -349,7 +405,7 @@ export default function SpecialistServicesPage() {
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full min-w-0">
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <p className="text-xs text-zinc-300 leading-relaxed">
-            ابتدا خدماتی را که ارائه می‌دهید از طبقه‌بندی رسمی کاریکسو انتخاب کنید و مشخص کنید هر خدمت را چطور انجام می‌دهید. پس از انتخاب، سطح احراز صلاحیت هر خدمت مشخص می‌شود و می‌توانید وضعیت آن را در{" "}
+            یک خدمت اصلی را از طبقه‌بندی فعال کاریکسو انتخاب کنید و فقط نحوهٔ ارائهٔ همان خدمت را تنظیم کنید. سطح احراز صلاحیت آن خدمت مشخص می‌شود و می‌توانید وضعیت را در{" "}
             <Link href="/specialist/qualifications" className="font-bold text-blue-400 hover:underline">
               صفحهٔ احراز صلاحیت خدمات
             </Link>{" "}
@@ -363,70 +419,44 @@ export default function SpecialistServicesPage() {
           )}
         </div>
 
-        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-5">
-          <h2 className="font-bold text-sm text-white">تنظیم یک خدمت</h2>
-
-          {/* Category and service are required. Optional subcategories act as
-              a multi-select filter, so users can browse one or several areas
-              without making taxonomy navigation a prerequisite. */}
-          <div className="space-y-3">
-            <SearchPicker
-              options={categoryOptions}
-              value={pickerCategory}
-              onChange={(opt) => {
-                setPickerCategory(opt?.id || "");
-                setPickerSubcategories([]);
-                setForm((f) => ({ ...f, serviceId: "" }));
-              }}
-              label="دسته‌بندی اصلی"
-              placeholder="انتخاب دسته‌بندی..."
-              searchPlaceholder="جستجوی دسته‌بندی..."
-              emptyMessage="دسته‌بندی یافت نشد"
-              required
-            />
-            <fieldset disabled={!pickerCategory} className="space-y-2 disabled:opacity-50">
-              <legend className="text-xs font-medium text-zinc-300">زیرشاخه‌های تخصصی (اختیاری، چندانتخابی)</legend>
-              <p className="text-[11px] text-zinc-500">بدون انتخاب زیرشاخه، همهٔ خدمات دسته‌بندی نمایش داده می‌شوند.</p>
-              <div className="flex flex-wrap gap-2">
-                {subcategoryOptions.map((option) => {
-                  const checked = pickerSubcategories.includes(option.id);
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={checked}
-                      onClick={() => {
-                        setPickerSubcategories((current) => checked
-                          ? current.filter((id) => id !== option.id)
-                          : [...current, option.id]);
-                        setForm((f) => ({ ...f, serviceId: "" }));
-                      }}
-                      className={`rounded-full border px-3 py-1.5 text-[11px] transition-colors ${checked
-                        ? "border-blue-500/50 bg-blue-500/10 text-blue-300"
-                        : "border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-500"}`}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </fieldset>
-            <SearchPicker
-              options={specialtyOptions}
-              value={form.serviceId}
-              onChange={(opt) => setForm((f) => ({ ...f, serviceId: opt?.id || "" }))}
-              label="خدمت"
-              placeholder={pickerCategory ? "انتخاب خدمت" : "ابتدا دسته‌بندی اصلی را انتخاب کنید"}
-              searchPlaceholder="جستجوی خدمت..."
-              emptyMessage="خدمتی یافت نشد"
-              disabled={!pickerCategory}
-              required
-            />
+        <section className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4" aria-labelledby="specialty-claims-title">
+          <div>
+            <h2 id="specialty-claims-title" className="font-bold text-sm text-white">انتخاب یک خدمت اصلی</h2>
+            <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+              انتخاب دقیقاً یک خدمت از کاتالوگ فعال الزامی است. می‌توانید صفر، یک یا چند زیرشاخهٔ مرتبط را به‌صورت اختیاری انتخاب کنید؛ خالی بودن زیرشاخه‌ها مانع ذخیره یا ادامهٔ ثبت‌نام نمی‌شود.
+            </p>
           </div>
+          <SpecialtySelector
+            onSelectionLoaded={handlePrimarySelectionLoaded}
+            onSaved={handlePrimarySelectionSaved}
+          />
+        </section>
 
-          {selectedService && (
-            <p className="text-[11px] text-zinc-500">
-              خدمت انتخاب‌شده: {selectedService.name}
+        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-5">
+          <h2 className="font-bold text-sm text-white">تنظیم نحوهٔ ارائهٔ خدمت اصلی</h2>
+          {primaryService ? (
+            <p className="text-[11px] text-zinc-400">
+              روش ارائه، قیمت و محدودهٔ زیر فقط برای «{primaryService.serviceName}» ذخیره می‌شود. برای خدمت اصلی دیگری باید انتخاب خود را در بخش بالا تغییر دهید.
+            </p>
+          ) : (
+            <p className="text-[11px] text-amber-200">
+              ابتدا یک خدمت اصلی را در بخش بالا انتخاب کنید. تنظیم این بخش فقط پس از انتخاب خدمت اصلی ذخیره می‌شود.
+            </p>
+          )}
+          {configLoading && (
+            <p className="text-[11px] text-zinc-400" role="status">در حال بارگذاری تنظیمات ذخیره‌شدهٔ خدمت...</p>
+          )}
+          {configLoadError && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3" role="alert">
+              <p className="text-[11px] text-amber-100">تنظیمات ذخیره‌شده دریافت نشد؛ تا بارگذاری موفق، ذخیرهٔ تغییرات غیرفعال است.</p>
+              <Button type="button" size="sm" variant="outline" onClick={() => load()} disabled={configLoading}>
+                تلاش دوباره
+              </Button>
+            </div>
+          )}
+          {primaryService && !primaryService.serviceActive && (
+            <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-[11px] text-amber-100" role="alert">
+              خدمت اصلی فعلی از کاتالوگ فعال خارج شده است؛ تنظیمات آن دیگر قابل ویرایش نیست. برای ادامه، یک خدمت فعال دیگر انتخاب کنید.
             </p>
           )}
 
@@ -476,6 +506,11 @@ export default function SpecialistServicesPage() {
             </div>
           )}
 
+          <fieldset
+            disabled={saving || configLoading || configLoadError || !primaryServiceId || !primaryService?.serviceActive}
+            aria-label="تنظیمات نحوهٔ ارائهٔ خدمت اصلی"
+            className="space-y-5 disabled:opacity-60"
+          >
           <div>
             <p className="text-xs font-medium text-zinc-300 mb-2">روش ارائه</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -668,55 +703,41 @@ export default function SpecialistServicesPage() {
           <Button
             onClick={handleSave}
             loading={saving}
-            disabled={!form.serviceId}
+            disabled={!primaryServiceId}
             className="w-full cta-shine bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl py-3.5 text-xs"
           >
             <Save size={14} className="ml-1" />
-            ذخیره نحوه ارائه این خدمت
+            ذخیره نحوه ارائهٔ خدمت اصلی
           </Button>
+          </fieldset>
         </div>
 
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
-          <h2 className="font-bold text-sm text-white mb-4">خدمات تنظیم‌شده</h2>
-          {configs.length === 0 ? (
-            <p className="text-xs text-zinc-500">هنوز خدمتی تنظیم نشده. تا آن زمان در بازار مثل قبل دیده می‌شوید.</p>
+          <h2 className="font-bold text-sm text-white mb-4">وضعیت تنظیمات خدمت اصلی</h2>
+          {configLoading ? (
+            <p className="text-xs text-zinc-500">در حال دریافت وضعیت تنظیمات...</p>
+          ) : configLoadError ? (
+            <p className="text-xs text-amber-200">وضعیت تنظیمات تا بارگذاری موفق از سرور قابل تأیید نیست.</p>
+          ) : !primaryServiceId ? (
+            <p className="text-xs text-zinc-500">پس از انتخاب خدمت اصلی، تنظیمات نحوهٔ ارائه در اینجا نمایش داده می‌شود.</p>
+          ) : configs.length === 0 ? (
+            <p className="text-xs text-zinc-500">برای «{primaryService?.serviceName}» هنوز نحوهٔ ارائه‌ای ذخیره نشده است.</p>
           ) : (
-            <div className="space-y-3">
-              {configs.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => editConfig(c)}
-                  aria-label={`ویرایش نحوه ارائه ${c.serviceName}`}
-                  className="w-full text-right bg-zinc-950 border border-zinc-800 rounded-2xl p-4 hover:border-blue-500/30 transition-colors"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="font-bold text-sm text-white">{c.serviceName}</div>
-                      {c.categoryName && <div className="text-[11px] text-zinc-500 mt-0.5">{c.categoryName}</div>}
-                      <div className="flex flex-wrap gap-1.5 mt-2">
-                        {c.deliveryModes.map((m) => (
-                          <Badge key={m} variant="info" size="sm">
-                            {DELIVERY_MODE_LABELS[m]}
-                          </Badge>
-                        ))}
-                        {!c.isActive && (
-                          <Badge variant="default" size="sm">
-                            غیرفعال
-                          </Badge>
-                        )}
-                        {c.acceptsUrgent && (
-                          <Badge variant="warning" size="sm">
-                            <Zap size={10} className="ml-0.5" />
-                            فوری
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
+            configs.map((config) => (
+              <div key={config.id} className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4">
+                <div className="font-bold text-sm text-white">{config.serviceName}</div>
+                {config.categoryName && <div className="mt-0.5 text-[11px] text-zinc-500">{config.categoryName}</div>}
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {config.deliveryModes.map((mode) => (
+                    <Badge key={mode} variant="info" size="sm">{DELIVERY_MODE_LABELS[mode]}</Badge>
+                  ))}
+                  {!config.isActive && <Badge variant="default" size="sm">غیرفعال</Badge>}
+                  {config.acceptsUrgent && (
+                    <Badge variant="warning" size="sm"><Zap size={10} className="ml-0.5" /> فوری</Badge>
+                  )}
+                </div>
+              </div>
+            ))
           )}
         </div>
       </main>

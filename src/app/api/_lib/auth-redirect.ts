@@ -6,110 +6,67 @@
 // onboarding facts from the database. It never reads localStorage, never
 // accepts a client-declared role, and never consults a client timestamp.
 
-import { and, eq, inArray, sql, count } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
-import { specialistProfiles, specialistPrivateProfiles, specialistServices, services, verificationDocuments } from "@/db/schema";
+import { specialistProfiles, specialistServices, services } from "@/db/schema";
 import { activeServiceCategoryChain } from "@/db/catalog";
-import {
-  normalizeOnboardingState,
-  resolveOnboardingState,
-  type OnboardingFacts,
-} from "@/core/specialist/onboardingState";
-import { isIdentityApproved, IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
+import { firstIncompleteSpecialistOnboardingPath } from "@/core/specialist/onboardingState";
+import { isIdentityApproved } from "@/core/trust/identityStatus";
 import { sanitizeRedirectUrl } from "@/core/security/redirect-url";
 import { resolvePostAuthDestination } from "@/core/auth/destination";
 import type { Role } from "@/core/auth/rbac";
 
-/**
- * True when the specialist profile is onboarding-complete.
- *
- * Uses the shared onboarding state resolver so the answer matches what the
- * specialist onboarding UI shows. The stored value is NOT trusted as an
- * authorization source — it is only used for a UX redirect. If a profile has
- * never written `onboarding_state`, facts are inferred from identity + claimed
- * services, exactly like `resolveOnboardingState` does.
- */
-export async function resolveSpecialistOnboardingComplete(
-  userId: string
-): Promise<boolean> {
+/** Server-resolved facts used by both login redirects and enforcement gates. */
+interface SpecialistOnboardingFacts {
+  identityApproved: boolean;
+  hasClaimedService: boolean;
+}
+
+async function readSpecialistOnboardingFacts(userId: string): Promise<SpecialistOnboardingFacts | null> {
   return runWithRlsUserIdentity({ kind: "user", subject: userId }, async () => {
     const [profile] = await db
       .select({ id: specialistProfiles.id, verificationStatus: specialistProfiles.verificationStatus })
       .from(specialistProfiles)
       .where(eq(specialistProfiles.userId, userId))
       .limit(1);
-    if (!profile) return false;
-    const [privateState] = await db.select({ onboardingState: specialistPrivateProfiles.onboardingState })
-      .from(specialistPrivateProfiles).where(eq(specialistPrivateProfiles.specialistId, profile.id)).limit(1);
+    if (!profile) return null;
 
-    const stored = normalizeOnboardingState(privateState?.onboardingState);
+    const [claimRow] = await db
+      .select({ value: sql<number>`count(*)`.mapWith(Number) })
+      .from(specialistServices)
+      .innerJoin(services, eq(specialistServices.serviceId, services.id))
+      .where(and(
+        eq(specialistServices.specialistId, profile.id),
+        eq(specialistServices.isActive, true),
+        eq(services.isActive, true),
+        activeServiceCategoryChain(services.categoryId),
+      ));
 
-    // Stored progress is UX-only; even `step: complete` is rechecked against
-    // current identity review and active service rows before authentication.
-
-    const [claimRow, docRow, approvedRow] = await Promise.all([
-      db
-        .select({ value: sql<number>`count(*)`.mapWith(Number) })
-        .from(specialistServices)
-        .innerJoin(services, eq(specialistServices.serviceId, services.id))
-        .where(
-          and(
-            eq(specialistServices.specialistId, profile.id),
-            eq(specialistServices.isActive, true),
-            eq(services.isActive, true),
-            activeServiceCategoryChain(services.categoryId)
-          )
-        )
-        .then((r) => r[0]),
-      db
-        .select({ value: sql<number>`count(*)`.mapWith(Number) })
-        .from(verificationDocuments)
-        .where(eq(verificationDocuments.specialistId, profile.id))
-        .then((r) => r[0]),
-      db
-        .select({ documentType: verificationDocuments.documentType })
-        .from(verificationDocuments)
-        .where(
-          and(
-            eq(verificationDocuments.specialistId, profile.id),
-            eq(verificationDocuments.status, "approved"),
-            inArray(
-              verificationDocuments.documentType,
-              IDENTITY_REQUIRED_DOCUMENT_TYPES as unknown as string[]
-            )
-          )
-        ),
-    ]);
-
-    const approvedTypes = new Set(approvedRow.map((r) => r.documentType));
-    const facts: OnboardingFacts = {
+    return {
       identityApproved: isIdentityApproved(profile.verificationStatus ?? null),
       hasClaimedService: Number(claimRow?.value ?? 0) > 0,
-      hasSubmittedDocuments: Number(docRow?.value ?? 0) > 0,
-      identityDocumentsComplete: IDENTITY_REQUIRED_DOCUMENT_TYPES.every((t) =>
-        approvedTypes.has(t)
-      ),
     };
-
-    const { state } = resolveOnboardingState(stored, facts);
-    return state.step === "complete";
   });
 }
 
-/** First persisted onboarding requirement still missing for this account. */
+/**
+ * True when the specialist has an active DB-catalog service and reviewer-approved
+ * identity. `onboarding_state` and the document row list are not reinterpreted
+ * here: the shared identity writer is authoritative, including legacy approved
+ * profiles, and keeping this predicate aligned with capability eligibility
+ * prevents verified specialists from being trapped on a redirect loop.
+ */
+export async function resolveSpecialistOnboardingComplete(userId: string): Promise<boolean> {
+  const facts = await readSpecialistOnboardingFacts(userId);
+  return Boolean(facts && firstIncompleteSpecialistOnboardingPath(facts) === null);
+}
+
+/** First persisted onboarding requirement still missing; dashboard when done. */
 export async function resolveSpecialistOnboardingPath(userId: string): Promise<string> {
-  return runWithRlsUserIdentity({ kind: "user", subject: userId }, async () => {
-    const [profile] = await db.select({ id: specialistProfiles.id, verificationStatus: specialistProfiles.verificationStatus })
-      .from(specialistProfiles).where(eq(specialistProfiles.userId, userId)).limit(1);
-    if (!profile) return "/specialist/services";
-    const [claimCount] = await db.select({ value: count() }).from(specialistServices)
-      .innerJoin(services, eq(specialistServices.serviceId, services.id))
-      .where(and(eq(specialistServices.specialistId, profile.id), eq(specialistServices.isActive, true), eq(services.isActive, true), activeServiceCategoryChain(services.categoryId)));
-    if (Number(claimCount?.value ?? 0) === 0) return "/specialist/services";
-    if (!isIdentityApproved(profile.verificationStatus ?? null)) return "/specialist/verification";
-    return "/specialist/dashboard";
-  });
+  const facts = await readSpecialistOnboardingFacts(userId);
+  if (!facts) return "/specialist/services";
+  return firstIncompleteSpecialistOnboardingPath(facts) ?? "/specialist/dashboard";
 }
 
 export interface AuthDestinationContext {

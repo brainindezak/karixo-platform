@@ -61,7 +61,7 @@ export async function POST(req: NextRequest, { params }: Params) {
         .where(and(eq(contractAmountVersions.id, versionId), eq(contractAmountVersions.contractId, contractId)))
         .limit(1);
       if (!version) return { kind: "not_found" as const };
-      if (version.status === "approved" && decision === "approve") return { kind: "done" as const, row: version };
+      if (version.status === "approved" && decision === "approve") return { kind: "already_approved" as const, row: version };
       if (version.status !== "pending") return { kind: "conflict" as const, row: version };
       if (decision === "approve" && version.amountKind === "final") {
         let workflowStatus: string | null = null;

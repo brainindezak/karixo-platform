@@ -24,6 +24,7 @@ import {
   ledgerEntries,
   reconciliationRecords,
   settlements,
+  commissionInvoices,
 } from "@/db/schema";
 
 export interface Discrepancy {
@@ -37,7 +38,8 @@ export interface Discrepancy {
     | "uncertain_provider_outcome"
     | "stuck_refund"
     | "unreconciled_payout"
-    | "wallet_cache_mismatch";
+    | "wallet_cache_mismatch"
+    | "commission_invoice_past_due_review";
   severity: "low" | "medium" | "high" | "critical";
   entityType: string;
   entityId: string;
@@ -326,6 +328,49 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
     });
   }
 
+  // ── Check 10: Commission invoices past their due date need human review ──
+  // Invoice rows have no verified collection/payment-attempt linkage yet.
+  // Surface the immutable due/grace snapshot, but never infer gateway payment,
+  // change invoice status, create an attempt, or issue a debt consequence here.
+  const invoiceReviewCutoff = new Date();
+  const pastDueInvoices = await db
+    .select({
+      id: commissionInvoices.id,
+      invoiceNumber: commissionInvoices.invoiceNumber,
+      specialistId: commissionInvoices.specialistId,
+      amountMinor: commissionInvoices.amountMinor,
+      currency: commissionInvoices.currency,
+      dueAt: commissionInvoices.dueAt,
+      graceUntil: commissionInvoices.graceUntil,
+      status: commissionInvoices.status,
+    })
+    .from(commissionInvoices)
+    .where(and(
+      inArray(commissionInvoices.status, ["issued", "overdue"]),
+      lt(commissionInvoices.dueAt, invoiceReviewCutoff),
+    ))
+    .orderBy(commissionInvoices.dueAt)
+    .limit(500);
+
+  for (const invoice of pastDueInvoices) {
+    discrepancies.push({
+      type: "commission_invoice_past_due_review",
+      severity: "high",
+      entityType: "commission_invoice",
+      entityId: invoice.id,
+      details: `Commission invoice ${invoice.invoiceNumber} remains ${invoice.status} after its due date; confirm provider/owner evidence before changing its status`,
+      metadata: {
+        invoiceNumber: invoice.invoiceNumber,
+        specialistId: invoice.specialistId,
+        amountMinor: invoice.amountMinor.toString(),
+        currency: invoice.currency,
+        dueAt: invoice.dueAt.toISOString(),
+        graceUntil: invoice.graceUntil?.toISOString() ?? null,
+        status: invoice.status,
+      },
+    });
+  }
+
   // ── Summary ───────────────────────────────────────────────────────────
   const summary = {
     critical: discrepancies.filter((d) => d.severity === "critical").length,
@@ -336,7 +381,7 @@ export async function runReconciliation(): Promise<ReconciliationReport> {
 
   return {
     runAt: new Date().toISOString(),
-    totalChecks: 9,
+    totalChecks: 10,
     discrepancies,
     summary,
   };

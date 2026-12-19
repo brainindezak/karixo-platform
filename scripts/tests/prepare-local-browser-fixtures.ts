@@ -65,10 +65,15 @@ async function main() {
     await pool.query(`INSERT INTO specialist_private_profiles(specialist_id,onboarding_state)
       VALUES ('spc_e2e_specialist_dev','{"step":"complete"}'::jsonb)
       ON CONFLICT(specialist_id) DO UPDATE SET onboarding_state=excluded.onboarding_state`);
+    await pool.query(`UPDATE specialist_services SET is_active=false
+      WHERE specialist_id='spc_e2e_specialist_dev' AND service_id<>'svc_ac_repair' AND is_active=true`);
+    await pool.query(`UPDATE service_booking_configs SET is_active=false,updated_at=now()
+      WHERE specialist_id='spc_e2e_specialist_dev' AND service_id<>'svc_ac_repair' AND is_active=true`);
     await pool.query(
-      `INSERT INTO specialist_services (specialist_id, service_id, is_active, created_at)
-       VALUES ('spc_e2e_specialist_dev', 'svc_ac_repair', true, now())
-       ON CONFLICT (specialist_id, service_id) DO NOTHING`
+      `INSERT INTO specialist_services (specialist_id, service_id, is_active, subcategory_ids, created_at)
+       VALUES ('spc_e2e_specialist_dev', 'svc_ac_repair', true, ARRAY[]::text[], now())
+       ON CONFLICT (specialist_id, service_id) DO UPDATE
+         SET is_active=true,subcategory_ids=EXCLUDED.subcategory_ids`
     );
     // Qualification rows for the claim (same path the seed refinement uses).
     const { db: appDb } = await import("../../src/db/index");

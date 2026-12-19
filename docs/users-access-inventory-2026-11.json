@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 926,
+    "typescriptFiles": 937,
     "drizzleAll": {
       "from": 64,
       "innerJoin": 12,
@@ -22,7 +22,7 @@
       "update": 16,
       "delete": 0
     },
-    "rawSqlCandidates": 138
+    "rawSqlCandidates": 142
   },
   "drizzle": [
     {
@@ -3747,7 +3747,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 609,
+      "line": 612,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3773,7 +3773,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 678,
+      "line": 681,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3787,7 +3787,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 692,
+      "line": 695,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3814,7 +3814,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 705,
+      "line": 708,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3838,7 +3838,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 784,
+      "line": 794,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3852,7 +3852,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 785,
+      "line": 795,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -4293,7 +4293,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/prepare-local-browser-fixtures.ts",
-      "line": 87,
+      "line": 92,
       "sqlVerb": "JOIN",
       "category": "test-only"
     },
@@ -4587,91 +4587,119 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2837,
+      "line": 2841,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2848,
+      "line": 2852,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2849,
+      "line": 2853,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2855,
+      "line": 2859,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2863,
+      "line": 2867,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2890,
+      "line": 2894,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2897,
+      "line": 2901,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 55,
+      "line": 105,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 58,
+      "line": 108,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 60,
+      "line": 110,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 62,
+      "line": 112,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 64,
+      "line": 114,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 686,
+      "line": 116,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/service-booking-http-disposable.mjs",
+      "line": 118,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/service-booking-http-disposable.mjs",
+      "line": 1851,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/skills-migration-disposable.mjs",
+      "line": 49,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/skills-migration-disposable.mjs",
+      "line": 139,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
@@ -4734,21 +4762,21 @@
     {
       "kind": "raw-sql-candidate",
       "file": "src/services/auth/step-up-service.ts",
-      "line": 55,
+      "line": 56,
       "sqlVerb": "JOIN",
       "category": "application-service-review"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "src/services/auth/step-up-service.ts",
-      "line": 67,
+      "line": 76,
       "sqlVerb": "JOIN",
       "category": "application-service-review"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "src/services/auth/step-up-service.ts",
-      "line": 82,
+      "line": 92,
       "sqlVerb": "JOIN",
       "category": "application-service-review"
     },

@@ -6,6 +6,7 @@
 import { createHash, randomUUID } from "crypto";
 import { sql } from "drizzle-orm";
 import { db, pool } from "@/db";
+import { currentRlsUserIdentity, runWithRlsUserIdentity } from "@/db/rls-identity";
 import type { PoolClient } from "pg";
 import type { ReviewAction } from "@/core/identity/review-intent";
 
@@ -61,16 +62,25 @@ export async function recordBoundStepUp(actor: StepUpActor, method: "webauthn"|"
 }
 
 export async function freshSessionStepUp(userId: string, tokenHash: string) {
-  const {rows:[row]} = await pool.query<{method:"totp"|"webauthn";expires_at:Date}>(`SELECT a.method,a.expires_at
-    FROM public.karixo_authenticate_session($2) AS valid_session
-    JOIN sessions s ON s.id=valid_session.session_id
-    JOIN users u ON u.id=s.user_id
-    JOIN auth_step_ups a ON a.session_id=s.id AND a.user_id=u.id AND a.role_at_verification=u.role::text
-    WHERE u.id=$1 AND s.user_id=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
-      AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND NOT u.must_change_password
-      AND a.intent_hash IS NULL AND a.consumed_at IS NULL AND a.expires_at>clock_timestamp() AND a.method IN ('totp','webauthn')
-    ORDER BY a.created_at DESC LIMIT 1`,[userId,tokenHash]);
-  return row ? {method:row.method,expiresAt:row.expires_at} : null;
+  const currentIdentity = currentRlsUserIdentity();
+  if (currentIdentity && currentIdentity.subject !== userId) return null;
+
+  // Authentication is awaited before this lookup in route handlers, so an
+  // identity entered inside validateSessionAccount does not reliably survive
+  // back into the caller's async context. Bind the already-verified user here
+  // explicitly so the RLS-protected session and assurance rows are visible.
+  return runWithRlsUserIdentity({ kind: "user", subject: userId }, async () => {
+    const {rows:[row]} = await pool.query<{method:"totp"|"webauthn";expires_at:Date}>(`SELECT a.method,a.expires_at
+      FROM public.karixo_authenticate_session($2) AS valid_session
+      JOIN sessions s ON s.id=valid_session.session_id
+      JOIN users u ON u.id=s.user_id
+      JOIN auth_step_ups a ON a.session_id=s.id AND a.user_id=u.id AND a.role_at_verification=u.role::text
+      WHERE u.id=$1 AND s.user_id=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+        AND u.is_active AND u.deleted_at IS NULL AND u.suspended_at IS NULL AND NOT u.must_change_password
+        AND a.intent_hash IS NULL AND a.consumed_at IS NULL AND a.expires_at>clock_timestamp() AND a.method IN ('totp','webauthn')
+      ORDER BY a.created_at DESC LIMIT 1`,[userId,tokenHash]);
+    return row ? {method:row.method,expiresAt:row.expires_at} : null;
+  });
 }
 
 /** Decision proof is consumed in the decision transaction; concurrent use cannot win twice. */

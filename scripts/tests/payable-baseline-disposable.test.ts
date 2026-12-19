@@ -66,7 +66,7 @@ test("payable baseline only classifies scoped ledger/cache differences; it canno
       { slot: 6, findings: ["cache_missing"] },
     ]);
     const reconciliation = await runReconciliation();
-    assert.equal(reconciliation.totalChecks, 9);
+    assert.equal(reconciliation.totalChecks, 10);
     const cacheFindings = reconciliation.discrepancies.filter((item) => item.type === "wallet_cache_mismatch");
     const findingIds = new Set(cacheFindings.map((item) => item.entityId));
     for (const id of ["cache_private", "negative_private", "legacy_currency_private", "bad_amount_private", "missing_cache_private", "out_of_scope"]) {

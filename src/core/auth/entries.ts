@@ -258,6 +258,16 @@ export function isPasswordEntry(entry: AuthEntryKey | string | null | undefined)
   return isAuthEntryKey(entry) && AUTH_ENTRIES[entry].credential === "username-password";
 }
 
+/**
+ * Admin-facing login screens render the TOTP input before the first-factor
+ * request, so enrolled admins can submit both factors in one pass. This is a
+ * generic presentation rule, not an enrollment lookup or a relaxation of the
+ * server-side TOTP gate.
+ */
+export function showsInitialTotpInput(entry: AuthEntryKey | string | null | undefined): boolean {
+  return entry === "admin" || entry === "super-admin";
+}
+
 /** All organizational entry paths (used by the edge proxy to exempt its logins). */
 export function passwordEntryPaths(): string[] {
   return AUTH_ENTRY_LIST.filter((entry) => entry.credential === "username-password").map(

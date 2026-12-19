@@ -2626,10 +2626,14 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       has_table_privilege('karixo_runtime','public.booking_settings','DELETE') AS can_delete_settings,
       has_column_privilege('karixo_runtime','public.booking_settings','id','INSERT') AS can_choose_settings_id,
       has_table_privilege('karixo_runtime','public.specialist_services','DELETE') AS can_delete_claims,
+      has_column_privilege('karixo_runtime','public.specialist_services','subcategory_ids','SELECT') AS can_read_subcategories,
+      has_column_privilege('karixo_runtime','public.specialist_services','subcategory_ids','INSERT') AS can_insert_subcategories,
+      has_column_privilege('karixo_runtime','public.specialist_services','subcategory_ids','UPDATE') AS can_update_subcategories,
       (SELECT relrowsecurity FROM pg_class WHERE oid='public.booking_settings'::regclass) AS settings_rls,
       (SELECT relrowsecurity FROM pg_class WHERE oid='public.specialist_services'::regclass) AS claims_rls`)).rows[0];
     assert.deepEqual(calendarAcl, { can_delete_settings:false, can_choose_settings_id:false,
-      can_delete_claims:false, settings_rls:true, claims_rls:true });
+      can_delete_claims:false, can_read_subcategories:true, can_insert_subcategories:true,
+      can_update_subcategories:true, settings_rls:true, claims_rls:true });
     assert.deepEqual((await runtime.query(`SELECT specialist_id FROM public.booking_settings ORDER BY specialist_id`)).rows,
       [{specialist_id:scheduleOwnerProfile}], 'public runtime reads only enabled schedules for approved, available profiles');
     const calendarAsOwner = await runWithRlsUserIdentity({kind:'user',subject:scheduleOwner}, () => database.transaction(async tx => {
@@ -2641,11 +2645,11 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       const ownUpdate = await tx.execute(sql`UPDATE public.booking_settings SET daily_capacity=9 WHERE specialist_id=${scheduleOwnerProfile} RETURNING id`);
       const ownInsert = await tx.execute(sql`INSERT INTO public.availability_exceptions(specialist_id,exception_date,reason)
         VALUES (${scheduleOwnerProfile},'2099-01-01','owner fixture') RETURNING id`);
-      // Reproduce the specialist service-save write sequence with the real
-      // least-privilege runtime role and a signed owner identity. This is a
-      // PostgreSQL integration check, not a mocked permission assertion.
-      const ownClaimInsert = await tx.execute(sql`INSERT INTO public.specialist_services(specialist_id,service_id,is_active)
-        VALUES (${scheduleOwnerProfile},${scheduleWriteService},true) RETURNING id`);
+      // Reproduce a non-primary specialist-service insert with the real
+      // least-privilege runtime role and a signed owner identity. Only the
+      // dedicated selection transaction is allowed to replace the active row.
+      const ownClaimInsert = await tx.execute(sql`INSERT INTO public.specialist_services(specialist_id,service_id,is_active,subcategory_ids)
+        VALUES (${scheduleOwnerProfile},${scheduleWriteService},false,ARRAY[]::text[]) RETURNING id`);
       const ownQualificationInsert = await tx.execute(sql`INSERT INTO public.specialist_service_qualifications
         (specialist_id,service_id,status,path,evidence_summary)
         VALUES (${scheduleOwnerProfile},${scheduleWriteService},'review_required','documented','{}'::jsonb) RETURNING id`);

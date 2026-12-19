@@ -10,8 +10,11 @@
 //   /support/desk/login     (support_agent, admin, super_admin)
 //
 // CREDENTIAL: username + password (plus a TOTP code when the account has an
-// authenticator enrolled). Phone + SMS code is NOT accepted here — the server
-// refuses it — and a password is never accepted on the public /login screen.
+// authenticator enrolled). Admin-facing entries show the TOTP control from
+// first paint; whether a code is required remains a server-side decision, so
+// the UI never looks up or leaks per-account enrollment state. Phone + SMS
+// code is NOT accepted here — the server refuses it — and a password is never
+// accepted on the public /login screen.
 // The two audiences therefore cannot authenticate through each other's entry.
 //
 // Everything security-relevant is decided by the server:
@@ -42,6 +45,7 @@ import {
   PUBLIC_ENTRY_PATH,
   type AuthEntryDefinition,
   type AuthEntryKey,
+  showsInitialTotpInput,
 } from "@/core/auth/entries";
 
 /** Response body of `POST /api/auth/staff/login`. */
@@ -115,6 +119,7 @@ function StaffLoginForm({
   const [loading, setLoading] = useState(false);
   const submitInFlight = useRef(false);
   const [notice, setNotice] = useState("");
+  const showTotpInput = totpRequired || showsInitialTotpInput(entry.key);
 
   // The other organizational entries, minus the one being viewed.
   const siblingEntries = useMemo(
@@ -317,6 +322,9 @@ function StaffLoginForm({
     : totpRequired
       ? "تأیید دومرحله‌ای"
       : entry.title;
+  // Keep the initial copy derived only from the serialized entry definition.
+  // The server and browser must paint the same text before hydration; the TOTP
+  // challenge copy changes only after the server answers the first-factor POST.
   const subheading = totpSetup
     ? "ورود هنوز انجام نشده است؛ ابتدا Authenticator را ثبت و کد آن را تأیید کنید."
     : totpRequired
@@ -421,7 +429,7 @@ function StaffLoginForm({
               />
             </div>
 
-            {totpRequired && (
+            {showTotpInput && (
               <div className="space-y-2">
                 <label className="block text-sm font-medium text-text">
                   {totpSetup ? "کد تأیید راه‌اندازی TOTP" : "کد احراز دومرحله‌ای"}
@@ -434,9 +442,16 @@ function StaffLoginForm({
                   }}
                   disabled={!hydrated || loading}
                   error={/نامعتبر|خطا|الزامی|وارد کنید/i.test(totpError)}
+                  focusOnActivation={totpRequired}
+                  enableWebOtp={false}
+                  ariaLabel="کد احراز دومرحله‌ای ۶ رقمی"
                 />
                 <p className={`text-xs ${/نامعتبر|خطا|الزامی|وارد کنید/i.test(totpError) ? "text-danger" : "text-text-muted"}`} role={totpError ? "status" : undefined}>
-                  {totpError || (totpSetup ? "پس از ثبت کلید، کد جاری برنامه Authenticator را وارد کنید" : "کد ۶ رقمی برنامه Authenticator روی دستگاه شما")}
+                  {totpError || (totpSetup
+                    ? "پس از ثبت کلید، کد جاری برنامه Authenticator را وارد کنید"
+                    : totpRequired
+                      ? "کد ۶ رقمی برنامه Authenticator روی دستگاه شما"
+                      : "اگر احراز دومرحله‌ای برای حساب شما فعال است، کد Authenticator را وارد کنید")}
                 </p>
               </div>
             )}

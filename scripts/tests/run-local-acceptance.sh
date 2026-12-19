@@ -204,6 +204,9 @@ base() {
     NOTIFICATION_CHANNELS=in_app RATE_LIMIT_BACKEND=postgres DATABASE_POOL_MAX="${KARIXO_FIXTURE_POOL_MAX:-10}" "$@"
 }
 base node --import tsx src/db/seed-db.ts > "$work/seed.log" 2>&1 || { tail -25 "$work/seed.log" >&2; exit 1; }
+if [[ "$mode" == active ]]; then
+  base NODE_ENV=test node scripts/tests/skills-migration-disposable.mjs
+fi
 if [[ "$mode" == candidate || "$mode" == browser ]]; then
   # This Unix-socket database belongs to this script, never a deployment target.
   clean PGHOST="$work/sock" node --input-type=module - "$mode" <<'JS'

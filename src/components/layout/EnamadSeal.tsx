@@ -10,9 +10,8 @@
 //   1. The mark-up is not ours to "improve". eNamad's verifier looks for the
 //      exact anchor target and the `code` attribute on the image, so the seal is
 //      rendered as a plain <img> (not next/image, which would proxy and rename
-//      the request) and the official attributes are kept verbatim:
-//      `referrerpolicy="origin"` on both the link and the image — eNamad matches
-//      the referrer against the registered domain.
+//      the request). React's JSX spelling is `referrerPolicy`; the browser's
+//      HTML DOM exposes the verifier-required `referrerpolicy="origin"` on both elements.
 //
 //   2. It must not hurt the page: the image is a dynamic endpoint, so it is
 //      lazy-loaded and its box is sized in CSS to keep the layout stable, and
@@ -61,10 +60,10 @@ export function EnamadSeal({ className = "", withCaption = true, size = "md" }: 
           loading="lazy"
           decoding="async"
           className="h-full w-full object-contain"
-          // eNamad's verifier reads these two off the <img>; lower-case keys are
-          // spread (not camelCase props) so the emitted HTML is byte-identical
-          // to the official snippet: referrerpolicy="origin" code="…".
-          {...({ referrerpolicy: "origin", code: ENAMAD_CODE } as Record<string, string>)}
+          // React maps `referrerPolicy` to the HTML `referrerpolicy` attribute;
+          // `code` is eNamad-specific and must be forwarded unchanged.
+          referrerPolicy="origin"
+          {...({ code: ENAMAD_CODE } as Record<string, string>)}
         />
       </a>
 

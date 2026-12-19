@@ -97,7 +97,10 @@ test('active tags are unchanged before the additive queue; pending migration pre
   assert.notEqual(identityReviewIndex, -1, '0111 must be an active migration, not pending-only');
   assert.deepEqual(activeTags.slice(identityReviewIndex - 12, identityReviewIndex + 1), ['0099_catalog_groups_and_attributes','0100_reconciliation_records_append_only','0101_audit_activity_runtime_append_only','0102_user_privacy_rls_boundary','0103_preauth_signed_account_functions','0104_session_revoke_all_signed_rpc','0105_activity_log_signed_rpc','0106_users_marketplace_counterpart_policy','0107_users_public_listing_visibility','0108_managed_target_enrollment','0109_signed_rpc_role_and_managed_target_hardening','0110_signed_rpc_one_use_nonce','0111_identity_review_evidence_rls']);
   assert(entries.every((row,index)=>row.idx===index));
-  assert.deepEqual(entries.filter((row,index)=>index>0 && row.when<=entries[index-1].when).map(row=>row.tag), ['0028_scheduled_runs']);
+  // Drizzle compares journal timestamps when deciding what remains pending.
+  // The historical 0028/0029 timestamps were out of order; their monotonic
+  // repair must not change the immutable migration tags or array order.
+  assert.deepEqual(entries.filter((row,index)=>index>0 && row.when<=entries[index-1].when).map(row=>row.tag), []);
 });
 
 test('Managed S3 candidate uses a separate namespace, keys and buckets without moving legacy objects', async () => {

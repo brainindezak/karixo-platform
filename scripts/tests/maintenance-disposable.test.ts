@@ -93,9 +93,14 @@ test("managed markers and scheduled mutation safety on a disposable PostgreSQL",
     }
 
     await pool.query(`
-      INSERT INTO users(id, phone, role) VALUES ('fixture-client','09170000001','client'),('fixture-specialist','09350000001','specialist');
+      INSERT INTO users(id, phone, role) VALUES
+        ('fixture-client','09170000001','client'),
+        ('fixture-specialist','09350000001','specialist'),
+        ('fixture-unknown-specialist','09350000002','specialist');
       INSERT INTO client_profiles(id,user_id) VALUES ('fixture-client-profile','fixture-client');
-      INSERT INTO specialist_profiles(id,user_id) VALUES ('fixture-specialist-profile','fixture-specialist');
+      INSERT INTO specialist_profiles(id,user_id) VALUES
+        ('fixture-specialist-profile','fixture-specialist'),
+        ('fixture-unknown-specialist-profile','fixture-unknown-specialist');
       INSERT INTO categories(id,name,slug) VALUES ('fixture-category','Fixture','fixture-category');
       INSERT INTO services(id,category_id,name,slug) VALUES ('fixture-service','fixture-category','Fixture','fixture-service');
       INSERT INTO requests(id,user_id,client_id,category_id,title,description,status,created_at)
@@ -118,7 +123,7 @@ test("managed markers and scheduled mutation safety on a disposable PostgreSQL",
       INSERT INTO specialist_services(specialist_id,service_id,is_active) VALUES
         ('fixture-specialist-profile','fixture-new-service',true),
         ('fixture-specialist-profile','fixture-inactive-service',false),
-        ('fixture-specialist-profile','fixture-unknown-service',true);
+        ('fixture-unknown-specialist-profile','fixture-unknown-service',true);
       INSERT INTO service_booking_configs(specialist_id,service_id,booking_type,booking_mode,is_deposit_required,deposit_percentage,updated_at)
         VALUES ('fixture-specialist-profile','fixture-service','direct','consultation_only',false,0,'2026-01-01Z');
     `);

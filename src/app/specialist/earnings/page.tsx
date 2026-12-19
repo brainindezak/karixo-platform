@@ -271,6 +271,9 @@ export default function EarningsPage() {
             {commissionInvoices.length > 0 && (
               <section className="surface-card p-5" aria-labelledby="commission-invoices-title">
                 <h2 id="commission-invoices-title" className="mb-3 text-sm font-bold text-text">صورتحساب کمیسیون قراردادها</h2>
+                <p role="note" className="mb-3 rounded-xl border border-warning/20 bg-warning/5 p-3 text-[11px] leading-5 text-text-muted">
+                  این فهرست فقط صورتحساب‌های صادرشده را نشان می‌دهد؛ پرداخت آنلاین و تأیید خودکار پرداخت کمیسیون در این نسخه فعال نیست. وضعیت «صادرشده» رسید پرداخت نیست و صدور صورتحساب به‌معنی وصول وجه نیست.
+                </p>
                 <div className="space-y-3">
                   {commissionInvoices.map((invoice) => (
                     <div key={invoice.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3 text-xs">

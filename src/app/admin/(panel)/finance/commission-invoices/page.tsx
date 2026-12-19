@@ -48,6 +48,9 @@ export default function CommissionInvoicesPage() {
         <header>
           <h1 className="text-xl font-bold text-text">صورتحساب‌های کمیسیون متخصصان</h1>
           <p className="mt-1 text-sm text-text-muted">سوابق فقط‌خواندنی؛ هر صورتحساب به نسخهٔ نهایی مبلغ و snapshot سیاست زمان قرارداد پیوند دارد.</p>
+          <p role="note" className="mt-2 rounded-xl border border-warning/20 bg-warning/5 p-3 text-xs leading-6 text-text-secondary">
+            این صفحه مسیر وصول، callback یا تأیید پرداخت صورتحساب را اجرا نمی‌کند. وضعیت ثبت‌شده به‌تنهایی سند مستقل درگاه نیست؛ موارد سررسیدگذشته در تطبیق مالی برای بررسی انسانی گزارش می‌شوند.
+          </p>
         </header>
         {loading ? <div className="py-12 text-center text-sm text-text-muted">در حال بارگذاری...</div>
           : rows.length === 0 ? <div className="rounded-2xl border border-border p-8 text-center text-sm text-text-muted">صورتحسابی صادر نشده است.</div>

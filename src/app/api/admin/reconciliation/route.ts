@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaffAccess } from "../../_lib/authorization";
+import { withStaffAccess } from "../../_lib/authorization";
 import { requireRecentStepUp } from "../../_lib/step-up";
 import { runAndRecordReconciliation } from "@/services/finance/reconciliation-service";
 import { logAdminAction, clientIp } from "../../_lib/audit";
@@ -19,40 +19,44 @@ import { logAdminAction, clientIp } from "../../_lib/audit";
 //   - Auto-correct discrepancies
 
 export async function POST(req: NextRequest) {
-  const staff = await requireStaffAccess(req, "finance.settlement.manage");
-  if (!staff.ok) return staff.res;
-  const stepUp = await requireRecentStepUp(req, staff.ctx.user.id);
-  if (!stepUp.ok) return stepUp.res;
+  return withStaffAccess(req, "finance.settlement.manage", async (staff) => {
+    const stepUp = await requireRecentStepUp(req, staff.ctx.user.id);
+    if (!stepUp.ok) return stepUp.res;
 
-  try {
-    const report = await runAndRecordReconciliation();
+    try {
+      // Reconciliation spans cross-user payment, ledger, invoice and settlement
+      // rows. Keep all queries and append-only discrepancy writes inside the
+      // verified staff RLS identity rather than relying on route authorization
+      // alone.
+      const report = await runAndRecordReconciliation();
 
-    await logAdminAction({
-      actorId: staff.ctx.user.id,
-      actorName: `${staff.ctx.user.firstName ?? ""} ${staff.ctx.user.lastName ?? ""}`.trim() || staff.ctx.user.id,
-      roleName: staff.ctx.user.role,
-      action: "reconciliation.run",
-      module: "finance",
-      ip: clientIp(req),
-      metadata: {
-        totalChecks: report.totalChecks,
-        discrepancyCount: report.discrepancies.length,
-        summary: report.summary,
-      },
-    });
+      await logAdminAction({
+        actorId: staff.ctx.user.id,
+        actorName: `${staff.ctx.user.firstName ?? ""} ${staff.ctx.user.lastName ?? ""}`.trim() || staff.ctx.user.id,
+        roleName: staff.ctx.user.role,
+        action: "reconciliation.run",
+        module: "finance",
+        ip: clientIp(req),
+        metadata: {
+          totalChecks: report.totalChecks,
+          discrepancyCount: report.discrepancies.length,
+          summary: report.summary,
+        },
+      });
 
-    return NextResponse.json({
-      success: true,
-      message: report.discrepancies.length === 0
-        ? "بررسی مالی انجام شد — مغایرتی یافت نشد"
-        : `بررسی مالی انجام شد — ${report.discrepancies.length} مغایرت یافت شد`,
-      data: report,
-    });
-  } catch (err) {
-    console.error("[reconciliation] Error:", err);
-    return NextResponse.json(
-      { error: "RECONCILIATION_ERROR", message: "خطا در بررسی مالی" },
-      { status: 500 }
-    );
-  }
+      return NextResponse.json({
+        success: true,
+        message: report.discrepancies.length === 0
+          ? "بررسی مالی انجام شد — مغایرتی یافت نشد"
+          : `بررسی مالی انجام شد — ${report.discrepancies.length} مغایرت یافت شد`,
+        data: report,
+      });
+    } catch (err) {
+      console.error("[reconciliation] Error:", err);
+      return NextResponse.json(
+        { error: "RECONCILIATION_ERROR", message: "خطا در بررسی مالی" },
+        { status: 500 }
+      );
+    }
+  });
 }

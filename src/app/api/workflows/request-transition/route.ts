@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requests, escrows } from "@/db/schema";
 import { analyticsService } from "@/core/services/analyticsService";
 import { transitionRequest, type RequestAction, type RequestStatus } from "@/core/workflows/requestStateMachine";
+import { isServerOwnedRequestAction } from "@/core/workflows/request-transition-boundary";
 import { transitionEscrow } from "@/core/workflows/escrowStateMachine";
 import { getSpecialistProfileForUser, withCallerUser } from "../../_lib/slice";
 import { requireCapability } from "../../_lib/capability";
@@ -28,9 +29,15 @@ export async function POST(req: NextRequest) {
   try {
 
     const body = await req.json();
-    const currentStatus = body.currentStatus as RequestStatus;
-    const action = body.action as RequestAction;
-    const reqId: string = body.requestId || "";
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "اطلاعات تغییر وضعیت نامعتبر است" },
+        { status: 400 }
+      );
+    }
+    const currentStatus = typeof body.currentStatus === "string" ? body.currentStatus as RequestStatus : null;
+    const action = typeof body.action === "string" ? body.action as RequestAction : null;
+    const reqId = typeof body.requestId === "string" ? body.requestId.trim() : "";
     const completionNote = typeof body.completionNote === "string" ? body.completionNote.trim().slice(0, 2000) : undefined;
     const completionEvidence: string[] = Array.isArray(body.completionEvidence)
       ? body.completionEvidence
@@ -66,6 +73,17 @@ export async function POST(req: NextRequest) {
         { success: false, message: result.message, data: result },
         { status: 403 }
       );
+    }
+
+    // These actions change a second authoritative record (offer, payment,
+    // escrow, dispute or expiry state). A status-only write here would let a
+    // caller synthesize payment/settlement or corrupt the linked workflow, so
+    // they must go through the dedicated atomic endpoint/worker instead.
+    if (isServerOwnedRequestAction(action)) {
+      return NextResponse.json({
+        error: "SERVER_OWNED_ACTION",
+        message: "این عملیات باید از مسیر اختصاصی و کنترل‌شده انجام شود",
+      }, { status: 409 });
     }
 
     // ── OWNERSHIP GATE (security pass) ────────────────────────────────────
@@ -158,21 +176,87 @@ export async function POST(req: NextRequest) {
       updateData.completedAt = now;
     }
 
-    // Compare-and-swap: only the request whose status still matches the
-    // status we validated is updated. If a concurrent transition won the
-    // race, we report 409 instead of silently applying a transition from
-    // stale state.
-    const [updatedRow] = await db
-      .update(requests)
-      .set(updateData)
-      .where(and(eq(requests.id, reqId), eq(requests.status, currentStatus)))
-      .returning({ id: requests.id, status: requests.status });
-    if (!updatedRow) {
+    // Lock, revalidate and transition as one unit. Cancellation additionally
+    // checks the private payment/escrow boundary while holding the request row:
+    // payment reservation takes the same request lock, so cancellation cannot
+    // race a newly created or in-flight provider attempt. Completion locks and
+    // advances any linked escrow in this transaction too; post-completion
+    // payment flows without an escrow remain valid.
+    const persisted = await db.transaction(async (tx) => {
+      const [locked] = await tx.select({
+        status: requests.status,
+        userId: requests.userId,
+        selectedSpecialistId: requests.selectedSpecialistId,
+      }).from(requests).where(eq(requests.id, reqId)).for("update").limit(1);
+      if (!locked) return { kind: "not_found" as const };
+      if (locked.status !== currentStatus) return { kind: "conflict" as const };
+      if (role === "client" && locked.userId !== auth.callerUser.user.id) return { kind: "forbidden" as const };
+      if (role === "specialist" && locked.selectedSpecialistId !== request.selectedSpecialistId) {
+        return { kind: "forbidden" as const };
+      }
+
+      if (action === "cancel") {
+        const result = await tx.execute(sql`SELECT public.karixo_rls_request_payment_boundary(${reqId},${action}) AS boundary`);
+        const boundary = (result as unknown as { rows: Array<{ boundary?: string | null }> }).rows[0]?.boundary;
+        // An unknown/null-suppressed database result fails closed.
+        if (boundary !== null) return { kind: "payment_review" as const };
+      }
+
+      let escrowToComplete: string | null = null;
+      if (action === "complete_service") {
+        const [escrow] = await tx.select({ id: escrows.id, status: escrows.status })
+          .from(escrows).where(eq(escrows.requestId, reqId)).for("update").limit(1);
+        if (escrow && escrow.status !== "service_completed") {
+          const escrowTransition = transitionEscrow(escrow.status as never, "complete_service", role);
+          if (!escrowTransition.allowed || escrowTransition.nextStatus !== "service_completed") {
+            return { kind: "escrow_conflict" as const };
+          }
+          escrowToComplete = escrow.id;
+        }
+      }
+
+      const [updatedRow] = await tx.update(requests).set(updateData)
+        .where(and(eq(requests.id, reqId), eq(requests.status, currentStatus)))
+        .returning({ id: requests.id, status: requests.status });
+      if (!updatedRow) return { kind: "conflict" as const };
+
+      if (escrowToComplete) {
+        const [updatedEscrow] = await tx.update(escrows)
+          .set({ status: "service_completed", updatedAt: now })
+          .where(eq(escrows.id, escrowToComplete))
+          .returning({ id: escrows.id });
+        // Any unexpected missing/hidden row throws so the request update rolls
+        // back instead of committing a split request/escrow state.
+        if (!updatedEscrow) throw new Error("REQUEST_ESCROW_SYNC_FAILED");
+      }
+
+      return { kind: "updated" as const, updatedRow };
+    });
+    if (persisted.kind === "not_found") {
+      return NextResponse.json({ error: "NOT_FOUND", message: "درخواست یافت نشد" }, { status: 404 });
+    }
+    if (persisted.kind === "forbidden") {
+      return NextResponse.json({ error: "FORBIDDEN", message: "این درخواست متعلق به شما نیست" }, { status: 403 });
+    }
+    if (persisted.kind === "payment_review") {
+      return NextResponse.json({
+        error: "REQUEST_PAYMENT_REVIEW_REQUIRED",
+        message: "برای لغو درخواست دارای تلاش یا سابقه مالی، بررسی امن پرداخت لازم است",
+      }, { status: 409 });
+    }
+    if (persisted.kind === "escrow_conflict") {
+      return NextResponse.json({
+        error: "ESCROW_STATE_CONFLICT",
+        message: "وضعیت امانت اجازه ثبت پایان خدمت را نمی‌دهد؛ بررسی مالی لازم است",
+      }, { status: 409 });
+    }
+    if (persisted.kind === "conflict") {
       return NextResponse.json(
         { error: "STATE_CONFLICT", message: "وضعیت درخواست همزمان تغییر کرده است؛ دوباره تلاش کنید" },
         { status: 409 }
       );
     }
+    const updatedRow = persisted.updatedRow;
 
     // Audit log — every transition is recorded with actor + before/after.
     // Admin and staff transitions on a financial workflow were previously
@@ -190,30 +274,6 @@ export async function POST(req: NextRequest) {
         role: auth.callerUser.user.role,
       },
     });
-
-    // ── Escrow state sync: when request moves to service_completed, move escrow to same ──
-    // This keeps payment/escrow in sync with project lifecycle (held_in_escrow → service_completed)
-    // and is idempotent (escrow may already be service_completed).
-    if (action === "complete_service") {
-      try {
-        const [escrow] = await db.select().from(escrows).where(eq(escrows.requestId, reqId)).limit(1);
-        if (escrow) {
-          const escrowTransition = transitionEscrow(escrow.status as never, "complete_service", auth.callerUser.user.role);
-          if (escrowTransition.allowed && escrowTransition.nextStatus) {
-            await db
-              .update(escrows)
-              .set({ status: escrowTransition.nextStatus, updatedAt: now })
-              .where(eq(escrows.id, escrow.id));
-          }
-        }
-      } catch (err) {
-        // Non-fatal: escrow sync failure shouldn't block request transition,
-        // but it MUST be visible — a desynced escrow (request service_completed
-        // while escrow still held) blocks the specialist's release request
-        // with a confusing state error. Log it so ops can reconcile.
-        console.error(`[request-transition] escrow sync failed for ${reqId}`, err);
-      }
-    }
 
     // Track analytics for key transitions
     if (action === "publish") analyticsService.trackRequestCreated(reqId, body.categoryId || "");

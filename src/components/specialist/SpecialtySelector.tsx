@@ -1,26 +1,15 @@
 "use client";
 
-// ─── SPECIALTY SELECTOR — structured, hierarchical, multi-select ────────────
-// The ONLY way a specialist selects specialties (free-text skills are gone).
-// دسته اصلی → زیر‌دسته → تخصص‌های ریز (multi-select, تگ‌وار)
-//
-// Data contract (both server-authoritative):
-//   GET /api/catalog/active          — the selectable tree (service + subcategory
-//                                       + category must ALL be active server-side)
-//   GET/PUT /api/specialists/me/specialties — the caller's claim set
-//
-// The component never trusts local state as truth: after every PUT it reloads
-// the selection from the server. Invalid/irrelevant selections are impossible —
-// the server revalidates every id on each write (all-or-nothing).
+// A specialist selects exactly one required primary service. Optional
+// subcategory tags are stored on that single claim; they never create extra
+// service claims or delivery configurations.
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronLeft,
   Search,
-  X,
   ShieldCheck,
-  BadgeAlert,
   Plus,
   Loader2,
 } from "lucide-react";
@@ -37,11 +26,22 @@ interface CatalogSpecialty {
   requiresLicense: boolean;
   keywords?: string[];
 }
+interface CatalogGroup {
+  id: string;
+  slug: string;
+  name: string;
+  isActive: boolean;
+  keywords?: string[];
+  specialties: CatalogSpecialty[];
+}
 interface CatalogSubcategory {
   id: string;
   slug: string;
   name: string;
   isActive: boolean;
+  keywords?: string[];
+  groups: CatalogGroup[];
+  /** Direct and grouped services in a flat compatibility list. */
   specialties: CatalogSpecialty[];
 }
 interface CatalogCategory {
@@ -50,20 +50,44 @@ interface CatalogCategory {
   name: string;
   icon: string | null;
   isActive: boolean;
+  keywords?: string[];
   subcategories: CatalogSubcategory[];
 }
+interface CatalogSpecialtyWithPath extends CatalogSpecialty {
+  categoryId: string;
+  categoryName: string;
+  categoryKeywords: string[];
+  subcategoryId: string;
+  subcategoryName: string;
+  subcategoryKeywords: string[];
+  groupId: string | null;
+  groupName: string | null;
+  groupKeywords: string[];
+}
 
-export interface SelectedSpecialty {
+export interface PrimaryServiceSelection {
   serviceId: string;
+  serviceSlug: string;
   serviceName: string;
-  subcategoryName: string | null;
+  categoryId: string | null;
   categoryName: string | null;
+  subcategoryId: string | null;
+  subcategoryName: string | null;
+  groupId: string | null;
+  groupName: string | null;
+  subcategoryIds: string[];
   claimActive: boolean;
   serviceActive: boolean;
   risk: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
   riskLabelFa: string | null;
   requiresLicense: boolean;
   qualificationStatus: string;
+  qualificationExpiresAt: string | null;
+}
+
+interface SpecialtySelectorProps {
+  onSelectionLoaded?: (selection: PrimaryServiceSelection | null) => void;
+  onSaved?: (selection: PrimaryServiceSelection | null) => void;
 }
 
 const RISK_STYLE: Record<string, string> = {
@@ -79,32 +103,53 @@ const RISK_LABEL: Record<string, string> = {
   CRITICAL: "مجوزی",
 };
 
-export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
+type SelectionPayload = {
+  serviceId: string;
+  subcategoryIds: string[];
+};
+
+export function SpecialtySelector({ onSelectionLoaded, onSaved }: SpecialtySelectorProps) {
   const [catalog, setCatalog] = useState<CatalogCategory[] | null>(null);
   const [catalogError, setCatalogError] = useState(false);
-  const [selected, setSelected] = useState<SelectedSpecialty[]>([]);
+  const [selected, setSelected] = useState<PrimaryServiceSelection | null>(null);
   const [loadingSelection, setLoadingSelection] = useState(true);
   const [selectionError, setSelectionError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-
-  // Drill-down state.
-  const [activeCategory, setActiveCategory] = useState<string>("");
-  const [activeSubcategory, setActiveSubcategory] = useState<string>("");
+  const [activeCategory, setActiveCategory] = useState("");
+  const [activeSubcategory, setActiveSubcategory] = useState("");
+  const [activeGroup, setActiveGroup] = useState("");
   const [search, setSearch] = useState("");
+  const selectionCallbacks = useRef({ onSelectionLoaded, onSaved });
 
-  const loadSelection = () => {
+  useEffect(() => {
+    selectionCallbacks.current = { onSelectionLoaded, onSaved };
+  }, [onSelectionLoaded, onSaved]);
+
+  const fetchSelection = useCallback(async () => {
+    const response = await fetch("/api/specialists/me/specialties", { headers: authHeaders() });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.success) throw new Error("selection_unavailable");
+    return (data.data?.primaryService ?? data.data?.selected?.[0] ?? null) as PrimaryServiceSelection | null;
+  }, []);
+
+  const loadSelection = useCallback(async (saved = false) => {
     setLoadingSelection(true);
     setSelectionError(false);
-    fetch("/api/specialists/me/specialties", { headers: authHeaders() })
-      .then(async (r) => {
-        const data = await r.json().catch(() => null);
-        if (!r.ok || !data?.success || !Array.isArray(data?.data?.selected)) throw new Error("selection_unavailable");
-        setSelected(data.data.selected);
-      })
-      .catch(() => setSelectionError(true))
-      .finally(() => setLoadingSelection(false));
-  };
+    try {
+      const next = await fetchSelection();
+      setSelected(next);
+      if (saved) selectionCallbacks.current.onSaved?.(next);
+      else selectionCallbacks.current.onSelectionLoaded?.(next);
+    } catch {
+      setSelected(null);
+      if (saved) selectionCallbacks.current.onSaved?.(null);
+      else selectionCallbacks.current.onSelectionLoaded?.(null);
+      setSelectionError(true);
+    } finally {
+      setLoadingSelection(false);
+    }
+  }, [fetchSelection]);
 
   useEffect(() => {
     let cancelled = false;
@@ -116,210 +161,295 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
         else setCatalogError(true);
       })
       .catch(() => !cancelled && setCatalogError(true));
-    fetch("/api/specialists/me/specialties", { headers: authHeaders() })
-      .then(async (r) => {
-        const data = await r.json().catch(() => null);
-        if (!r.ok || !data?.success || !Array.isArray(data?.data?.selected)) throw new Error("selection_unavailable");
-        if (!cancelled) setSelected(data.data.selected);
+    fetchSelection()
+      .then((next) => {
+        if (cancelled) return;
+        setSelected(next);
+        selectionCallbacks.current.onSelectionLoaded?.(next);
       })
-      .catch(() => !cancelled && setSelectionError(true))
-      .finally(() => !cancelled && setLoadingSelection(false));
+      .catch(() => {
+        if (cancelled) return;
+        setSelected(null);
+        selectionCallbacks.current.onSelectionLoaded?.(null);
+        setSelectionError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSelection(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [fetchSelection]);
 
   const selectedActiveIds = useMemo(
-    () => new Set(selected.filter((s) => s.claimActive).map((s) => s.serviceId)),
-    [selected]
+    () => new Set(selected?.claimActive ? [selected.serviceId] : []),
+    [selected],
   );
-  const selectedCount = selectedActiveIds.size;
+  const category = catalog?.find((item) => item.id === activeCategory) ?? null;
+  const subcategory = category?.subcategories.find((item) => item.id === activeSubcategory) ?? null;
+  const group = subcategory?.groups.find((item) => item.id === activeGroup) ?? null;
+  const selectableGroups = subcategory?.groups.filter((item) =>
+    item.isActive && item.specialties.some((service) => service.isActive),
+  ) ?? [];
+  const primaryCategory = selected?.categoryId
+    ? catalog?.find((item) => item.id === selected.categoryId) ?? null
+    : null;
 
-  const category = catalog?.find((c) => c.id === activeCategory) ?? null;
-  const subcategory = category?.subcategories.find((s) => s.id === activeSubcategory) ?? null;
-
-  const allSpecialties = useMemo(() => (catalog ?? []).flatMap((c) =>
-    c.subcategories.flatMap((sub) => sub.specialties.map((service) => ({
-      ...service,
-      categoryName: c.name,
-      subcategoryName: sub.name,
-    }))),
+  const allSpecialties = useMemo(() => (catalog ?? []).flatMap((root) =>
+    root.subcategories.flatMap((sub) => {
+      const paths = [
+        ...sub.groups.flatMap((catalogGroup) => catalogGroup.specialties.map((service) => ({
+          service,
+          groupId: catalogGroup.id,
+          groupName: catalogGroup.name,
+        }))),
+        ...sub.specialties
+          .filter((service) => !sub.groups.some((catalogGroup) => catalogGroup.specialties.some((grouped) => grouped.id === service.id)))
+          .map((service) => ({ service, groupId: null, groupName: null })),
+      ];
+      return paths.map(({ service, groupId, groupName }) => ({
+        ...service,
+        categoryId: root.id,
+        categoryName: root.name,
+        categoryKeywords: root.keywords ?? [],
+        subcategoryId: sub.id,
+        subcategoryName: sub.name,
+        subcategoryKeywords: sub.keywords ?? [],
+        groupId,
+        groupName,
+        groupKeywords: sub.groups.find((item) => item.id === groupId)?.keywords ?? [],
+      }));
+    }),
   ), [catalog]);
   const globalSearchResults = useMemo(() => {
-    const q = search.trim();
-    if (!q) return [];
-    return allSpecialties.filter((service) =>
-      [service.name, ...(service.keywords ?? [])].some((term) => matchesQuery(term, q))
-    ).slice(0, 60);
+    const query = search.trim();
+    if (!query) return [];
+    // Keep every match reachable. Capping here made services after the first
+    // 60 disappear even when the active catalog contained 901 valid choices.
+    return allSpecialties.filter((service) => [
+      service.name,
+      service.categoryName,
+      service.subcategoryName,
+      service.groupName ?? "",
+      ...(service.keywords ?? []),
+      ...(service.categoryKeywords ?? []),
+      ...(service.subcategoryKeywords ?? []),
+      ...(service.groupKeywords ?? []),
+    ].some((term) => matchesQuery(term, query)));
   }, [allSpecialties, search]);
   const filteredSpecialties = useMemo(() => {
-    if (!subcategory) return [];
-    const q = search.trim();
-    if (!q) return subcategory.specialties;
-    return subcategory.specialties.filter((s) =>
-      [s.name, ...(s.keywords ?? [])].some((term) => matchesQuery(term, q))
+    if (!activeCategory || !activeSubcategory) return [];
+    const query = search.trim();
+    return allSpecialties.filter((service) =>
+      service.categoryId === activeCategory &&
+      service.subcategoryId === activeSubcategory &&
+      (activeGroup ? service.groupId === activeGroup : service.groupId === null) &&
+      (!query || [service.name, ...(service.keywords ?? [])].some((term) => matchesQuery(term, query))),
     );
-  }, [subcategory, search]);
+  }, [activeCategory, activeGroup, activeSubcategory, allSpecialties, search]);
 
-  const persist = async (nextIds: string[]) => {
-    if (loadingSelection || selectionError || saving) return;
+  const persist = async ({ serviceId, subcategoryIds }: SelectionPayload): Promise<boolean> => {
+    if (loadingSelection || selectionError || saving) return false;
     setSaving(true);
     try {
-      const res = await fetch("/api/specialists/me/specialties", {
+      const response = await fetch("/api/specialists/me/specialties", {
         method: "PUT",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ serviceIds: nextIds }),
+        body: JSON.stringify({ serviceId, subcategoryIds }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showToast("error", data?.message || "ذخیره تخصص‌ها ناموفق بود");
-        // The catalog may have changed under us — reload both sides.
-        loadSelection();
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        showToast("error", data?.message || "ذخیرهٔ انتخاب خدمت ناموفق بود");
+        await loadSelection();
         fetch("/api/catalog/active")
           .then((r) => r.json())
-          .then((d) => d?.success && setCatalog(d.data.categories ?? []))
+          .then((result) => result?.success && setCatalog(result.data.categories ?? []))
           .catch(() => undefined);
-        return;
+        return false;
       }
-      showToast("success", data?.message || "تخصص‌های شما ذخیره شد");
-      loadSelection();
-      onSaved?.();
+      showToast("success", data?.message || "خدمت اصلی ذخیره شد");
+      await loadSelection(true);
+      return true;
     } catch {
-      showToast("error", "خطا در ارتباط با سرور");
+      showToast("error", "خطا در ارتباط با سرور؛ وضعیت خدمت دوباره بررسی می‌شود");
+      // The request may have committed even if the response was lost. Refresh
+      // the canonical DB state so the picker never presents a stale selection.
+      await loadSelection();
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
-  const toggleSpecialty = (id: string) => {
-    if (saving || loadingSelection || selectionError) return;
-    const next = new Set(selectedActiveIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    void persist([...next]);
+  const choosePrimaryService = (service: CatalogSpecialtyWithPath) => {
+    const relatedSubcategoryIds = selected?.categoryId === service.categoryId
+      ? (selected.subcategoryIds ?? []).filter((id) =>
+          primaryCategory?.subcategories.some((item) => item.id === id && item.isActive),
+        )
+      : [];
+    void persist({ serviceId: service.id, subcategoryIds: relatedSubcategoryIds })
+      .then((saved) => saved && setPickerOpen(false));
   };
 
-  const removeSpecialty = (id: string) => toggleSpecialty(id);
+  const toggleRelatedSubcategory = (subcategoryId: string) => {
+    if (!selected) return;
+    const currentIds = new Set(selected.subcategoryIds ?? []);
+    if (currentIds.has(subcategoryId)) currentIds.delete(subcategoryId);
+    else currentIds.add(subcategoryId);
+    void persist({ serviceId: selected.serviceId, subcategoryIds: [...currentIds] });
+  };
 
-  const activeClaims = selected.filter((s) => s.claimActive);
-  const inactiveClaims = selected.filter((s) => !s.claimActive);
+  const activeSubcategoryNames = new Map(
+    (primaryCategory?.subcategories ?? []).map((item) => [item.id, item.name]),
+  );
+  const selectedRelatedSubcategories = (selected?.subcategoryIds ?? [])
+    .map((id) => activeSubcategoryNames.get(id))
+    .filter((name): name is string => Boolean(name));
+
+  const primaryServicePath = selected
+    ? [selected.categoryName, selected.subcategoryName, selected.groupName].filter(Boolean).join(" · ")
+    : "";
+
+  const renderServiceChoice = (service: CatalogSpecialtyWithPath) => {
+    const checked = selectedActiveIds.has(service.id);
+    return (
+      <button
+        key={service.id}
+        type="button"
+        onClick={() => choosePrimaryService(service)}
+        disabled={saving}
+        aria-pressed={checked}
+        title={service.risk ? RISK_LABEL[service.risk] : undefined}
+        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors ${checked
+          ? "border-blue-500 bg-blue-600/25 text-blue-200"
+          : "border-zinc-800 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:text-white"}`}
+      >
+        {checked && <Check size={12} />}
+        {service.name}
+        {service.requiresLicense && <ShieldCheck size={11} className="text-amber-400" aria-label="نیازمند مجوز" />}
+      </button>
+    );
+  };
 
   return (
     <div className="space-y-4">
-      {/* ── Current selection (chips) ─────────────────────────── */}
       {loadingSelection ? (
-        <p className="text-[11px] text-zinc-500 flex items-center gap-2">
-          <Loader2 size={12} className="animate-spin" /> در حال بارگذاری تخصص‌های شما...
+        <p className="flex items-center gap-2 text-[11px] text-zinc-500">
+          <Loader2 size={12} className="animate-spin" /> در حال بارگذاری خدمت اصلی ذخیره‌شده...
         </p>
       ) : selectionError ? (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 px-4 py-5 text-center" role="alert">
-          <p className="text-xs text-amber-200">دریافت تخصص‌های ذخیره‌شده ممکن نشد؛ برای جلوگیری از حذف ناخواسته، ویرایش موقتاً غیرفعال است.</p>
-          <button type="button" onClick={loadSelection} className="mt-3 rounded-lg border border-amber-500/40 px-3 py-2 text-xs text-amber-100 hover:bg-amber-500/10">
+          <p className="text-xs text-amber-200">دریافت انتخاب ذخیره‌شده ممکن نشد؛ برای جلوگیری از تغییر ناخواسته، ویرایش موقتاً غیرفعال است.</p>
+          <button type="button" onClick={() => void loadSelection()} className="mt-3 rounded-lg border border-amber-500/40 px-3 py-2 text-xs text-amber-100 hover:bg-amber-500/10">
             تلاش دوباره
           </button>
         </div>
-      ) : activeClaims.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-zinc-800 px-4 py-6 text-center">
-          <p className="text-xs text-zinc-400">هنوز هیچ تخصصی انتخاب نکرده‌اید.</p>
-          <p className="text-[11px] text-zinc-500 mt-1">از فهرست رسمی کاریکسو انتخاب کنید تا مشتریان مربوطه شما را پیدا کنند.</p>
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          {activeClaims.map((s) => (
-            <span
-              key={s.serviceId}
-              className="inline-flex items-center gap-2 ps-3 pe-1.5 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/25 text-blue-300 text-[11px] font-medium"
-            >
-              <span className="max-w-44 sm:max-w-none truncate">
-                {s.serviceName}
-                {s.categoryName ? <span className="text-blue-400/60"> · {s.categoryName}</span> : null}
-              </span>
-              {s.risk && (
-                <span
-                  className={`hidden sm:inline text-[9px] px-1.5 py-0.5 rounded-full border ${RISK_STYLE[s.risk] ?? ""}`}
-                  title={s.riskLabelFa ?? s.risk ?? undefined}
-                >
-                  {RISK_LABEL[s.risk] ?? s.risk}
+      ) : selected ? (
+        <div className="rounded-2xl border border-blue-500/25 bg-blue-500/5 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold text-blue-300">خدمت اصلی الزامی</p>
+              <p className="mt-1 text-sm font-bold text-white">{selected.serviceName}</p>
+              {primaryServicePath && <p className="mt-1 text-[10px] text-zinc-400">{primaryServicePath}</p>}
+            </div>
+            <div className="flex items-center gap-2">
+              {selected.risk && (
+                <span className={`rounded-full border px-2 py-1 text-[9px] ${RISK_STYLE[selected.risk] ?? ""}`}>
+                  {selected.riskLabelFa ?? RISK_LABEL[selected.risk] ?? selected.risk}
                 </span>
               )}
-              {s.requiresLicense && <ShieldCheck size={12} className="text-amber-400" aria-label="نیازمند مجوز" />}
-              <button
-                type="button"
-                onClick={() => removeSpecialty(s.serviceId)}
-                disabled={saving}
-                aria-label={`حذف ${s.serviceName}`}
-                className="w-6 h-6 rounded-full hover:bg-blue-500/20 flex items-center justify-center text-blue-300 hover:text-white transition-colors"
-              >
-                <X size={12} />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
-      {inactiveClaims.length > 0 && (
-        <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 px-4 py-2">
-          <p className="text-[10px] text-amber-400/90 flex items-center gap-1.5">
-            <BadgeAlert size={12} />
-            {inactiveClaims.length} تخصص غیرفعال در فهرست ادمین (انتخاب‌شدهٔ قبلی شما):
-            {" "}{inactiveClaims.slice(0, 4).map((s) => s.serviceName).join("، ")}
-            {inactiveClaims.length > 4 ? "…" : ""} — امکان انتخاب دوباره ندارند؛ می‌توانید حذف کنید.
-          </p>
-          <div className="mt-1.5 flex flex-wrap gap-2">
-            {inactiveClaims.map((s) => (
-              <button
-                key={s.serviceId}
-                type="button"
-                onClick={() => removeSpecialty(s.serviceId)}
-                className="text-[10px] px-2 py-1 rounded-full border border-amber-500/30 text-amber-300 hover:bg-amber-500/10"
-              >
-                حذف {s.serviceName}
-              </button>
-            ))}
+              {selected.requiresLicense && <ShieldCheck size={14} className="text-amber-400" aria-label="نیازمند مجوز" />}
+            </div>
           </div>
+          {selectedRelatedSubcategories.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] text-zinc-500">زیرشاخه‌های مرتبط:</span>
+              {selectedRelatedSubcategories.map((name) => (
+                <span key={name} className="rounded-full border border-blue-500/20 px-2 py-1 text-[9px] text-blue-200">{name}</span>
+              ))}
+            </div>
+          )}
+          <p className="mt-3 text-[10px] leading-relaxed text-zinc-500">
+            سطح احراز صلاحیت خدمت جداگانه بررسی می‌شود؛ انتخاب خدمت به‌معنای تأیید هویت یا صلاحیت حرفه‌ای نیست.
+          </p>
+        </div>
+      ) : (
+        <div className="rounded-2xl border border-dashed border-amber-500/40 bg-amber-500/5 px-4 py-5 text-center">
+          <p className="text-xs font-bold text-amber-100">انتخاب یک خدمت اصلی الزامی است</p>
+          <p className="mt-1 text-[11px] text-zinc-400">برای ادامهٔ ثبت‌نام، دقیقاً یک خدمت از کاتالوگ فعال انتخاب کنید.</p>
         </div>
       )}
 
-      {/* ── Picker toggle ─────────────────────────────────────── */}
+      {selected && primaryCategory && (
+        <fieldset disabled={saving || loadingSelection || selectionError} className="space-y-2 disabled:opacity-60">
+          <legend className="text-xs font-medium text-zinc-200">زیرشاخه‌های مرتبط با خدمت اصلی (اختیاری، چندانتخابی)</legend>
+          <p className="text-[10px] leading-relaxed text-zinc-500">
+            می‌توانید هیچ زیرشاخه‌ای یا چند مورد را انتخاب کنید؛ خالی گذاشتن این بخش مانع ذخیره یا ادامهٔ ثبت‌نام نیست.
+          </p>
+          {primaryCategory.subcategories.length === 0 ? (
+            <p className="text-[10px] text-zinc-600">زیرشاخهٔ فعالی برای این دسته در کاتالوگ وجود ندارد.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {primaryCategory.subcategories.filter((item) => item.isActive).map((item) => {
+                const checked = selected.subcategoryIds?.includes(item.id) ?? false;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => toggleRelatedSubcategory(item.id)}
+                    disabled={saving || loadingSelection || selectionError}
+                    aria-pressed={checked}
+                    className={`rounded-full border px-3 py-1.5 text-[10px] transition-colors ${checked
+                      ? "border-cyan-500/50 bg-cyan-500/10 text-cyan-200"
+                      : "border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-500"}`}
+                  >
+                    {checked && <Check size={11} className="me-1 inline" />}
+                    {item.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </fieldset>
+      )}
+
       <button
         type="button"
-        onClick={() => setPickerOpen((v) => !v)}
+        onClick={() => setPickerOpen((current) => !current)}
         disabled={saving || loadingSelection || selectionError}
-        className="inline-flex items-center gap-2 rounded-xl border border-blue-600/40 bg-blue-600/10 px-4 py-2 text-[11px] font-bold text-blue-300 hover:bg-blue-600/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+        className="inline-flex items-center gap-2 rounded-xl border border-blue-600/40 bg-blue-600/10 px-4 py-2 text-[11px] font-bold text-blue-300 transition-colors hover:bg-blue-600/20 disabled:cursor-not-allowed disabled:opacity-50"
         aria-expanded={pickerOpen}
       >
         {saving ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-        {pickerOpen ? "بستن فهرست" : `افزودن تخصص ${selectedCount > 0 ? `(${selectedCount} انتخاب‌شده)` : ""}`}
+        {pickerOpen ? "بستن فهرست" : selected ? "تغییر خدمت اصلی" : "انتخاب خدمت اصلی"}
       </button>
 
-      {/* ── Stepwise drill-down ───────────────────────────────── */}
       {pickerOpen && (
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-3 sm:p-4 space-y-3">
+        <div className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950/60 p-3 sm:p-4">
           {catalogError ? (
             <p className="text-[11px] text-red-400">بارگذاری فهرست خدمات ناموفق بود — صفحه را تازه کنید.</p>
           ) : !catalog ? (
-            <p className="text-[11px] text-zinc-500 flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> در حال بارگذاری فهرست رسمی...</p>
+            <p className="flex items-center gap-2 text-[11px] text-zinc-500"><Loader2 size={12} className="animate-spin" /> در حال بارگذاری فهرست رسمی...</p>
           ) : (
             <>
               <div className="relative">
                 <Search size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-zinc-500" />
                 <input
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="جستجوی یکپارچه در همه خدمات..."
-                  aria-label="جستجوی یکپارچه خدمات رسمی"
-                  className="w-full bg-zinc-900 border border-zinc-800 rounded-xl ps-9 pe-3 py-2.5 text-[11px] text-white outline-none focus:border-blue-500"
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="جستجو در خدمات فعال کاتالوگ..."
+                  aria-label="جستجوی خدمات رسمی"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900 py-2.5 ps-9 pe-3 text-[11px] text-white outline-none focus:border-blue-500"
                 />
               </div>
-              {/* Breadcrumb */}
-              <div className="flex items-center gap-2 text-[11px] text-zinc-400 flex-wrap">
-                <button type="button" onClick={() => { setActiveCategory(""); setActiveSubcategory(""); setSearch(""); }} className="hover:text-white">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+                <button type="button" onClick={() => { setActiveCategory(""); setActiveSubcategory(""); setActiveGroup(""); setSearch(""); }} className="hover:text-white">
                   دسته‌بندی‌ها
                 </button>
                 {category && (
                   <>
                     <ChevronLeft size={12} />
-                    <button type="button" onClick={() => { setActiveSubcategory(""); setSearch(""); }} className="hover:text-white">
+                    <button type="button" onClick={() => { setActiveSubcategory(""); setActiveGroup(""); setSearch(""); }} className="hover:text-white">
                       {category.icon} {category.name}
                     </button>
                   </>
@@ -327,119 +457,132 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
                 {subcategory && (
                   <>
                     <ChevronLeft size={12} />
-                    <span className="text-white">{subcategory.name}</span>
+                    <button type="button" onClick={() => { setActiveGroup(""); setSearch(""); }} className={group ? "hover:text-white" : "text-white"}>
+                      {subcategory.name}
+                    </button>
+                  </>
+                )}
+                {group && (
+                  <>
+                    <ChevronLeft size={12} />
+                    <span className="text-white">{group.name}</span>
                   </>
                 )}
               </div>
 
-              {search.trim() && (
+              {search.trim() ? (
                 <div className="space-y-2">
-                  <div className="flex flex-wrap gap-2 max-h-72 overflow-y-auto pe-1">
+                  <p className="text-[10px] text-zinc-500" aria-live="polite">
+                    {globalSearchResults.length.toLocaleString("fa-IR")} خدمت در کاتالوگ فعال یافت شد
+                  </p>
+                  <div className="flex max-h-72 flex-wrap gap-2 overflow-y-auto pe-1">
                     {globalSearchResults.length === 0 ? (
                       <p className="text-[11px] text-zinc-500">خدمت فعالی با این عبارت در کاتالوگ رسمی یافت نشد.</p>
-                    ) : globalSearchResults.map((s) => {
-                      const checked = selectedActiveIds.has(s.id);
+                    ) : globalSearchResults.map((service) => {
+                      const checked = selectedActiveIds.has(service.id);
                       return (
                         <button
-                          key={s.id}
+                          key={service.id}
                           type="button"
-                          onClick={() => toggleSpecialty(s.id)}
+                          onClick={() => choosePrimaryService(service)}
                           disabled={saving}
                           aria-pressed={checked}
-                          className={`flex flex-col items-start rounded-xl border px-3 py-2 text-right transition-colors ${checked ? "border-blue-500 bg-blue-600/20 text-blue-100" : "border-zinc-800 bg-zinc-900/60 text-zinc-200 hover:border-blue-500/50"}`}
+                          className={`flex flex-col items-start rounded-xl border px-3 py-2 text-right transition-colors ${checked
+                            ? "border-blue-500 bg-blue-600/20 text-blue-100"
+                            : "border-zinc-800 bg-zinc-900/60 text-zinc-200 hover:border-blue-500/50"}`}
                         >
                           <span className="inline-flex items-center gap-1.5 text-[11px] font-medium">
-                            {checked && <Check size={12} />}{s.name}
-                            {s.requiresLicense && <ShieldCheck size={11} className="text-amber-400" aria-label="نیازمند مجوز" />}
+                            {checked && <Check size={12} />}{service.name}
+                            {service.requiresLicense && <ShieldCheck size={11} className="text-amber-400" aria-label="نیازمند مجوز" />}
                           </span>
-                          <span className="text-[9px] text-zinc-500">{s.categoryName} · {s.subcategoryName}</span>
+                          <span className="text-[9px] text-zinc-500">{[service.categoryName, service.subcategoryName, service.groupName].filter(Boolean).join(" · ")}</span>
                         </button>
                       );
                     })}
                   </div>
-                  <p className="text-[9px] text-zinc-600">نتایج فقط از خدمات فعال کاتالوگ رسمی پایگاه داده می‌آیند؛ انتخاب خدمت به‌معنای تأیید هویت یا صلاحیت نیست.</p>
+                  <p className="text-[9px] text-zinc-600">انتخاب هر مورد، خدمت اصلی قبلی را جایگزین می‌کند؛ در هر زمان فقط یک خدمت اصلی نگه داشته می‌شود.</p>
                 </div>
-              )}
-
-              {/* Level 1: categories */}
-              {!search.trim() && !category && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-80 overflow-y-auto pe-1">
-                  {catalog.map((c) => {
-                    const count = c.subcategories.reduce((sum, s) => sum + s.specialties.length, 0);
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => { setActiveCategory(c.id); setActiveSubcategory(""); setSearch(""); }}
-                        className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 text-right hover:border-blue-500/50 hover:bg-zinc-900 transition-colors"
-                      >
-                        <span className="text-lg shrink-0">{c.icon ?? "🗂️"}</span>
-                        <span className="min-w-0">
-                          <span className="block text-[11px] font-bold text-white truncate">{c.name}</span>
-                          <span className="block text-[9px] text-zinc-500">{count} خدمت</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Level 2: subcategories */}
-              {!search.trim() && category && !subcategory && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto pe-1">
-                  {category.subcategories.length === 0 && (
-                    <p className="text-[11px] text-zinc-500 col-span-full">زیرشاخهٔ فعالی برای این دسته وجود ندارد.</p>
-                  )}
-                  {category.subcategories.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => { setActiveSubcategory(s.id); setSearch(""); }}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 text-right hover:border-blue-500/50 hover:bg-zinc-900 transition-colors"
-                    >
-                      <span className="text-[11px] font-bold text-white truncate">{s.name}</span>
-                      <span className="text-[9px] text-zinc-500 shrink-0">{s.specialties.length} خدمت</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Level 3: specialties (tag multi-select) */}
-              {!search.trim() && subcategory && (
+              ) : (
                 <>
-                  <div className="flex flex-wrap gap-2 max-h-64 overflow-y-auto pe-1">
-                    {filteredSpecialties.length === 0 && (
-                      <p className="text-[11px] text-zinc-500">تخصصی با این عبارت یافت نشد.</p>
-                    )}
-                    {filteredSpecialties.map((s) => {
-                      const checked = selectedActiveIds.has(s.id);
-                      return (
+                  {!category && (
+                    <div className="grid max-h-80 grid-cols-2 gap-2 overflow-y-auto pe-1 sm:grid-cols-3">
+                      {(catalog ?? []).map((item) => {
+                        const count = item.subcategories.reduce((sum, sub) => sum + sub.specialties.length, 0);
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => { setActiveCategory(item.id); setActiveSubcategory(""); setActiveGroup(""); setSearch(""); }}
+                            className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 text-right transition-colors hover:border-blue-500/50 hover:bg-zinc-900"
+                          >
+                            <span className="shrink-0 text-lg">{item.icon ?? "🗂️"}</span>
+                            <span className="min-w-0">
+                              <span className="block truncate text-[11px] font-bold text-white">{item.name}</span>
+                              <span className="block text-[9px] text-zinc-500">{count} خدمت</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {category && !subcategory && (
+                    <div className="grid max-h-80 grid-cols-1 gap-2 overflow-y-auto pe-1 sm:grid-cols-2">
+                      {category.subcategories.length === 0 && <p className="col-span-full text-[11px] text-zinc-500">زیرشاخهٔ فعالی برای این دسته وجود ندارد.</p>}
+                      {category.subcategories.map((item) => (
                         <button
-                          key={s.id}
+                          key={item.id}
                           type="button"
-                          onClick={() => toggleSpecialty(s.id)}
-                          disabled={saving}
-                          aria-pressed={checked}
-                          title={s.risk ? RISK_LABEL[s.risk] : undefined}
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors ${
-                            checked
-                              ? "border-blue-500 bg-blue-600/25 text-blue-200"
-                              : "border-zinc-800 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:text-white"
-                          }`}
+                          onClick={() => { setActiveSubcategory(item.id); setActiveGroup(""); setSearch(""); }}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 text-right transition-colors hover:border-blue-500/50 hover:bg-zinc-900"
                         >
-                          {checked && <Check size={12} />}
-                          {s.name}
-                          {s.requiresLicense && <ShieldCheck size={11} className="text-amber-400" aria-label="نیازمند مجوز" />}
+                          <span className="truncate text-[11px] font-bold text-white">{item.name}</span>
+                          <span className="shrink-0 text-[9px] text-zinc-500">{item.specialties.length} خدمت</span>
                         </button>
-                      );
-                    })}
-                  </div>
-                  <p className="text-[9px] text-zinc-600 leading-relaxed">
-                    انتخاب تخصص به‌معنای تایید هویت یا صلاحیت حرفه‌ای نیست؛ سطح احراز صلاحیت هر خدمت جداگانه بررسی می‌شود.
-                    خدمات کم‌ریسک با تأیید هویت به‌صورت خودکار تایید می‌شوند؛ سایر خدمات به بررسی کارشناسی نیاز دارند.
-                  </p>
+                      ))}
+                    </div>
+                  )}
+                  {category && subcategory && !group && (
+                    <div className="space-y-4">
+                      {selectableGroups.length > 0 && (
+                        <section className="space-y-2" aria-label="گروه‌های تخصصی">
+                          <p className="text-[10px] font-medium text-zinc-400">گروه تخصصی</p>
+                          <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pe-1 sm:grid-cols-2">
+                            {selectableGroups.map((item) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => { setActiveGroup(item.id); setSearch(""); }}
+                                className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 text-right transition-colors hover:border-blue-500/50 hover:bg-zinc-900"
+                              >
+                                <span className="truncate text-[11px] font-bold text-white">{item.name}</span>
+                                <span className="shrink-0 text-[9px] text-zinc-500">{item.specialties.length} خدمت</span>
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+                      {(filteredSpecialties.length > 0 || selectableGroups.length === 0) && (
+                        <section className="space-y-2" aria-label="خدمات این زیرشاخه">
+                          {selectableGroups.length > 0 && <p className="text-[10px] font-medium text-zinc-400">خدمات مستقیم این زیرشاخه</p>}
+                          <div className="flex max-h-64 flex-wrap gap-2 overflow-y-auto pe-1">
+                            {filteredSpecialties.length === 0 && <p className="text-[11px] text-zinc-500">خدمتی در این زیرشاخه یافت نشد.</p>}
+                            {filteredSpecialties.map(renderServiceChoice)}
+                          </div>
+                        </section>
+                      )}
+                    </div>
+                  )}
+                  {category && subcategory && group && (
+                    <div className="flex max-h-64 flex-wrap gap-2 overflow-y-auto pe-1">
+                      {filteredSpecialties.length === 0 && <p className="text-[11px] text-zinc-500">خدمتی در این گروه یافت نشد.</p>}
+                      {filteredSpecialties.map(renderServiceChoice)}
+                    </div>
+                  )}
                 </>
               )}
+              <p className="text-[9px] leading-relaxed text-zinc-600">
+                کاتالوگ فقط خدمات فعال را نشان می‌دهد. انتخاب خدمت به‌معنای تأیید هویت یا صلاحیت نیست؛ صلاحیت حرفه‌ای هر خدمت جداگانه بررسی می‌شود.
+              </p>
             </>
           )}
         </div>

@@ -23,9 +23,9 @@ import { serviceSlugFromId, serviceIdForSlug } from "@/db/service-ids";
 type Db = NodePgDatabase;
 
 /**
- * SQL predicate for a catalog service's full category ancestry: every node
- * must be active and the walk must reach a root. Depth is bounded so cycles
- * and malformed trees fail closed instead of recursing indefinitely.
+ * SQL predicate for a selectable service's complete category ancestry:
+ * exactly root → subcategory → optional group, with every node active. Depth
+ * is bounded and malformed/deeper trees fail closed instead of recursing.
  */
 export function activeServiceCategoryChain(serviceCategoryId: SQLWrapper): SQLWrapper {
   return sql`(
@@ -36,7 +36,9 @@ export function activeServiceCategoryChain(serviceCategoryId: SQLWrapper): SQLWr
         from ${categories} c inner join category_path p on c.id=p.parent_id
        where p.depth < 10
     )
-    select coalesce(bool_and(is_active),false) and coalesce(bool_or(parent_id is null),false)
+    select coalesce(bool_and(is_active),false)
+       and coalesce(bool_or(parent_id is null),false)
+       and count(*) between 2 and 3
       from category_path
   )`;
 }
@@ -51,6 +53,8 @@ export interface CatalogSpecialty {
   isActive: boolean;
   /** Presentation keywords from services.attributes (empty when absent). */
   keywords: string[];
+  /** Evidence hints for the specialist-facing verification preview. */
+  evidenceHints: string[];
   risk: ServiceRiskLevel | null;
   requiresLicense: boolean;
   riskSource: "override" | "taxonomy" | "none";
@@ -290,6 +294,7 @@ export async function fetchCatalogTree(
       sortOrder: svc.sortOrder,
       isActive: svc.isActive,
       keywords: presentationKeywords(svc.attributes),
+      evidenceHints: riskMap.get(svc.id)?.profile?.evidenceHints ?? [],
       risk: resolved.risk,
       requiresLicense: resolved.requiresLicense,
       riskSource: resolved.riskSource,
@@ -426,7 +431,7 @@ export interface ServiceCategoryChain {
   sub: CategoryChainLink | null;
   /** Depth-2 ancestor (4th-level group) — null when the service is ungrouped. */
   group: CategoryChainLink | null;
-  /** False when any link is missing or inactive (fail-closed for bookability). */
+  /** False when any link is missing/inactive or the chain is not a selectable root → subcategory → optional group. */
   fullyActive: boolean;
 }
 
@@ -447,10 +452,14 @@ export async function fetchServiceCategoryChain(
     currentId = row.parentId;
   }
   const byDepth = [...links].reverse(); // root → leaf
-  const top = byDepth[0] ?? null;
+  const root = byDepth[0] ?? null;
+  const validShape = currentId === null && byDepth.length >= 2 && byDepth.length <= 3 && root?.parentId === null;
+  if (!validShape) return { top: null, sub: null, group: null, fullyActive: false };
+
+  const top = root;
   const sub = byDepth[1] ?? null;
   const group = byDepth[2] ?? null;
-  const fullyActive = links.length > 0 && links.every((l) => l.isActive);
+  const fullyActive = byDepth.every((link) => link.isActive);
   return { top, sub, group, fullyActive };
 }
 
@@ -580,9 +589,9 @@ export interface SelectableCheck {
 
 /**
  * Validates client-supplied service ids for the specialist selection write
- * path. A service is selectable only when service + subcategory + top-level
- * category are all active. Unknown ids are rejected explicitly — never
- * silently dropped. Fails closed.
+ * path. A service is selectable only under an active root → subcategory →
+ * optional group path. Unknown ids are rejected explicitly — never silently
+ * dropped. Fails closed.
  */
 export async function checkSelectableServices(
   db: Db,
@@ -620,7 +629,7 @@ export async function checkSelectableServices(
     // subcategory → top-level) must exist and be active — a deactivated
     // group hides its specialties exactly like a deactivated subcategory.
     const chain = await fetchServiceCategoryChain(db, row.parentId);
-    if (!chain.top) {
+    if (!chain.top || !chain.sub) {
       rejected.push({ id, reason: "SUBCATEGORY_MISSING" });
       continue;
     }
@@ -640,6 +649,49 @@ export async function checkSelectableServices(
   }
 
   return { selectable, rejected };
+}
+
+export type PrimarySubcategoryValidation =
+  | { ok: true; subcategoryIds: string[] }
+  | { ok: false; rejectedIds: string[] };
+
+/**
+ * Validates optional subcategory tags for one primary service. Tags must be
+ * active level-two categories under the primary service's active root; they
+ * are metadata for that one service and never create additional service claims.
+ */
+export async function validatePrimaryServiceSubcategories(
+  db: Db,
+  serviceId: string,
+  requestedIds: readonly string[],
+): Promise<PrimarySubcategoryValidation> {
+  const subcategoryIds = [...new Set(requestedIds)];
+  if (subcategoryIds.length === 0) return { ok: true, subcategoryIds: [] };
+
+  const [service] = await db
+    .select({ categoryId: services.categoryId, isActive: services.isActive })
+    .from(services)
+    .where(eq(services.id, serviceId))
+    .limit(1);
+  if (!service?.isActive) return { ok: false, rejectedIds: subcategoryIds };
+
+  const chain = await fetchServiceCategoryChain(db, service.categoryId);
+  if (!chain.fullyActive || !chain.top || !chain.sub) {
+    return { ok: false, rejectedIds: subcategoryIds };
+  }
+
+  const rows = await db
+    .select({ id: categories.id, parentId: categories.parentId, isActive: categories.isActive })
+    .from(categories)
+    .where(inArray(categories.id, subcategoryIds));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const rejectedIds = subcategoryIds.filter((id) => {
+    const row = byId.get(id);
+    return !row || !row.isActive || row.parentId !== chain.top!.id;
+  });
+  return rejectedIds.length > 0
+    ? { ok: false, rejectedIds }
+    : { ok: true, subcategoryIds };
 }
 
 // ─── Slug / id conventions ──────────────────────────────────────────────────

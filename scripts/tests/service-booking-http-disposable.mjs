@@ -1,17 +1,20 @@
 #!/usr/bin/env node
-// End-to-end service configuration test against a real Next HTTP server and the
-// least-privilege karixo_runtime PostgreSQL role. The caller/session is created
-// through the production signed-session path; only fixture setup/inspection uses
-// the isolated test admin connection.
+// End-to-end service configuration and contract amount workflow tests against
+// a real Next HTTP server and the least-privilege karixo_runtime PostgreSQL
+// role. Callers/sessions use the production signed-session path; only fixture
+// setup and inspection use the isolated test admin connection.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
+import { generate } from 'otplib';
 
 const adminUrl = process.env.KARIXO_RLS_TEST_ADMIN_DATABASE_URL;
 const runtimeUrl = process.env.KARIXO_RLS_TEST_RUNTIME_DATABASE_URL;
 const secret = process.env.KARIXO_RLS_TEST_SECRET;
+process.env.OTP_HMAC_SECRET ??= randomBytes(32).toString('hex');
 assert.ok(adminUrl && runtimeUrl && /^[a-f0-9]{64}$/i.test(secret ?? ''), 'isolated RLS fixture inputs required');
 
 const admin = new pg.Client({ connectionString: adminUrl });
@@ -21,9 +24,13 @@ const userA = `http-service-owner-${suffix}`;
   const userB = `http-service-other-${suffix}`;
   const userC = `http-marketplace-specialist-${suffix}`;
   const userD = `http-nonqualifying-specialist-${suffix}`;
+  const userE = `http-onboarding-specialist-${suffix}`;
+  const userF = `http-commission-specialist-${suffix}`;
   const userAdmin = `http-benefit-admin-${suffix}`;
   const customerUser = `http-booking-client-${suffix}`;
 const clientProfile = `http-booking-client-profile-${suffix}`;
+const profileE = `http-onboarding-profile-${suffix}`;
+const profileF = `http-commission-profile-${suffix}`;
   const directBookingId = `bk_direct_${suffix.replaceAll('-', '')}`;
   const secondDirectBookingId = `bk_direct_second_${suffix.replaceAll('-', '')}`;
   const raceBookingA = `bk_race_a_${suffix.replaceAll('-', '')}`;
@@ -32,22 +39,68 @@ const clientProfile = `http-booking-client-profile-${suffix}`;
   const pendingApprovalBooking = `bk_pending_approval_${suffix.replaceAll('-', '')}`;
   const rejectedBooking = `bk_rejected_${suffix.replaceAll('-', '')}`;
   const lockRaceBooking = `bk_lock_race_${suffix.replaceAll('-', '')}`;
+  const amountApiBookingId = `bk_amount_api_${suffix.replaceAll('-', '')}`;
+  const commissionBookingId = `bk_http_commission_${suffix.replaceAll('-', '')}`;
+  const workflowCommissionRequestId = `req_http_commission_${suffix.replaceAll('-', '')}`;
+  const workflowCommissionOfferId = `offer_http_commission_${suffix.replaceAll('-', '')}`;
+  const workflowPaymentRequestId = `req_workflow_payment_${suffix.replaceAll('-', '')}`;
+  const workflowPendingPaymentId = `pay_workflow_pending_${suffix.replaceAll('-', '')}`;
+  const workflowSelectionRequestId = `req_workflow_select_${suffix.replaceAll('-', '')}`;
+  const workflowSettlementRequestId = `req_workflow_settle_${suffix.replaceAll('-', '')}`;
+  const workflowCancelRequestId = `req_workflow_cancel_${suffix.replaceAll('-', '')}`;
+  const workflowPaymentRaceRequestId = `req_workflow_payment_race_${suffix.replaceAll('-', '')}`;
+  const workflowPaymentRaceOfferId = `offer_workflow_payment_race_${suffix.replaceAll('-', '')}`;
+  const workflowPaymentRaceId = `pay_workflow_payment_race_${suffix.replaceAll('-', '')}`;
+  const workflowCancelFirstRequestId = `req_workflow_cancel_first_${suffix.replaceAll('-', '')}`;
+  const workflowCancelFirstOfferId = `offer_workflow_cancel_first_${suffix.replaceAll('-', '')}`;
+  const workflowCompleteRequestId = `req_workflow_complete_${suffix.replaceAll('-', '')}`;
+  const workflowCompletePaymentId = `pay_workflow_complete_${suffix.replaceAll('-', '')}`;
+  const workflowCompleteTransactionId = crypto.randomUUID();
 const profileA = `http-service-profile-${suffix}`;
 const profileB = `http-service-profile-${suffix}-b`;
 const profileC = `http-marketplace-profile-${suffix}`;
 const profileD = `http-nonqualifying-profile-${suffix}`;
+const unmappedSkillId = crypto.randomUUID();
+const unmappedInactiveSkillId = crypto.randomUUID();
+const unmappedRepairSkillId = crypto.randomUUID();
 const marketplaceRequestId = `req_market_${suffix.replaceAll('-', '')}`;
 const marketplaceOfferId = `offer_market_${suffix.replaceAll('-', '')}`;
 const category = `http-service-category-${suffix}`;
+const subcategory = `http-service-subcategory-${suffix}`;
+const relatedSubcategory = `http-service-related-subcategory-${suffix}`;
+const serviceGroup = `http-service-group-${suffix}`;
+const inactiveGroup = `http-service-inactive-group-${suffix}`;
+const deepCategory = `http-service-too-deep-category-${suffix}`;
+const repairCategory = `http-service-repair-category-${suffix}`;
+const repairSubcategory = `http-service-repair-subcategory-${suffix}`;
 const service = `svc_http_${suffix.replaceAll('-', '')}`;
+const serviceName = `HTTP service fixture ${suffix}`;
 const slug = `http-service-${suffix}`;
 const backupService = `svc_http_keep_${suffix.replaceAll('-', '')}`;
 const backupSlug = `http-service-keep-${suffix}`;
-const phones = [`09${String(Date.now()).slice(-9)}`, `08${String(Date.now() + 1).slice(-9)}`, `07${String(Date.now() + 2).slice(-9)}`, `06${String(Date.now() + 3).slice(-9)}`, `09${String(Date.now() + 4).slice(-9)}`, `09${String(Date.now() + 5).slice(-9)}`];
+const groupedService = `svc_http_group_${suffix.replaceAll('-', '')}`;
+const groupedSlug = `http-service-grouped-${suffix}`;
+const inactiveService = `svc_http_inactive_${suffix.replaceAll('-', '')}`;
+const inactiveSlug = `http-service-inactive-${suffix}`;
+const deepService = `svc_http_deep_${suffix.replaceAll('-', '')}`;
+const deepSlug = `http-service-deep-${suffix}`;
+const repairService = `svc_http_repair_${suffix.replaceAll('-', '')}`;
+const repairSlug = `http-service-repair-${suffix}`;
+const repairServiceName = `HTTP service repair fixture ${suffix}`;
+const phones = [`09${String(Date.now()).slice(-9)}`, `08${String(Date.now() + 1).slice(-9)}`, `07${String(Date.now() + 2).slice(-9)}`, `06${String(Date.now() + 3).slice(-9)}`, `09${String(Date.now() + 4).slice(-9)}`, `09${String(Date.now() + 5).slice(-9)}`, `09${String(Date.now() + 6).slice(-9)}`, `09${String(Date.now() + 7).slice(-9)}`];
 let server;
 let sessionA;
 let sessionAReauth;
 let sessionB;
+let sessionCustomer;
+let amountApiContractId;
+let commissionContractId;
+let sessionE;
+let sessionF;
+let sessionEReauth;
+let sessionAdmin;
+let sessionAdminNoStepUp;
+let reconciliationInvoiceId;
 let appPool;
 let port;
 
@@ -63,14 +116,41 @@ try {
     VALUES ($1,$2,'super_admin',true,true,now())`, [userAdmin, phones[4]]);
   await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at)
     VALUES ($1,$2,'specialist',true,true,now())`, [userD, phones[5]]);
+  await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at)
+    VALUES ($1,$2,'specialist',true,true,now())`, [userE, phones[6]]);
+  await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at)
+    VALUES ($1,$2,'specialist',true,true,now())`, [userF, phones[7]]);
   await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES ($1,$2)`, [clientProfile, customerUser]);
   await admin.query(`INSERT INTO public.specialist_profiles(id,user_id,verification_status,is_available)
-    VALUES ($1,$2,'approved',true),($3,$4,'approved',true),($5,$6,'approved',true),($7,$8,'approved',true)`, [profileA, userA, profileB, userB, profileC, userC, profileD, userD]);
-  await admin.query(`INSERT INTO public.categories(id,name,slug,is_active)
-    VALUES ($1,'HTTP service fixture',$2,true)`, [category, category]);
+    VALUES ($1,$2,'approved',true),($3,$4,'approved',true),($5,$6,'approved',true),($7,$8,'approved',true),
+      ($9,$10,'pending',false),($11,$12,'approved',true)`,
+    [profileA, userA, profileB, userB, profileC, userC, profileD, userD, profileE, userE, profileF, userF]);
+  await admin.query(`INSERT INTO public.categories(id,name,slug,is_active,parent_id)
+    VALUES ($1,'HTTP service fixture',$2,true,NULL),
+      ($3,'HTTP service subcategory',$4,true,$1),
+      ($5,'HTTP related service subcategory',$6,true,$1),
+      ($7,'HTTP service group',$8,true,$3),
+      ($9,'HTTP inactive service group',$10,false,$3),
+      ($11,'HTTP invalid fourth-level category',$12,true,$7)`,
+    [category, category, subcategory, subcategory, relatedSubcategory, relatedSubcategory,
+      serviceGroup, serviceGroup, inactiveGroup, inactiveGroup, deepCategory, deepCategory]);
+  await admin.query(`INSERT INTO public.categories(id,name,slug,is_active,parent_id)
+    VALUES ($1,'HTTP repair root',$2,true,NULL),($3,'HTTP repair subcategory',$4,true,$1)`,
+    [repairCategory, repairCategory, repairSubcategory, repairSubcategory]);
   await admin.query(`INSERT INTO public.services(id,category_id,name,slug,min_price,is_active)
-    VALUES ($1,$2,'HTTP service fixture',$3,100,true),
-      ($4,$2,'HTTP service continuity fixture',$5,100,true)`, [service, category, slug, backupService, backupSlug]);
+    VALUES ($1,$2,$12,$3,100,true),
+      ($4,$2,'HTTP service continuity fixture',$5,100,true),
+      ($6,$7,'HTTP grouped service fixture',$8,100,true),
+      ($9,$10,'HTTP service in inactive group',$11,100,true)`,
+    [service, subcategory, slug, backupService, backupSlug, groupedService, serviceGroup, groupedSlug,
+      inactiveService, inactiveGroup, inactiveSlug, serviceName]);
+  await admin.query(`INSERT INTO public.services(id,category_id,name,slug,min_price,is_active)
+    VALUES ($1,$2,$3,$4,100,true)`, [repairService, repairSubcategory, repairServiceName, repairSlug]);
+  await admin.query(`INSERT INTO public.services(id,category_id,name,slug,min_price,is_active)
+    VALUES ($1,$2,'HTTP service under an invalid fourth-level category',$3,100,true)`,
+    [deepService, deepCategory, deepSlug]);
+  await admin.query(`INSERT INTO public.service_risk_overrides(service_id,risk_level,requires_license,reason_fa)
+    VALUES ($1,'HIGH',false,'Private catalog evidence redaction fixture')`, [groupedService]);
   const bookingDate = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   await admin.query(`INSERT INTO public.bookings(id,specialist_id,client_id,user_id,service_id,booking_date,
       start_time,end_time,status,booking_type,price)
@@ -84,23 +164,35 @@ try {
     [marketplaceOfferId, marketplaceRequestId, profileC, userC]);
   await admin.query(`UPDATE public.requests SET selected_offer_id=$2 WHERE id=$1`, [marketplaceRequestId, marketplaceOfferId]);
   // A legacy claim without delivery setup stays visible but cannot qualify.
-  // Keep a second active service so disabling this fixture's booking config
-  // does not turn the account back into an onboarding-only specialist mid-test.
+  // The backup service is retained as inactive history: every specialist may
+  // have exactly one active primary service, even in disposable fixtures.
   await admin.query(`INSERT INTO public.specialist_services(specialist_id,service_id,is_active)
-    VALUES ($1,$2,true),($1,$3,true),($4,$3,true)`, [profileA, service, backupService, profileB]);
+    VALUES ($1,$2,true),($1,$3,false),($4,$3,true),($5,$6,true),($7,$6,true)`,
+    [profileA, service, backupService, profileB, profileC, service, profileD]);
+  await admin.query(`INSERT INTO public.specialist_service_qualifications(specialist_id,service_id,status,path)
+    VALUES ($1,$2,'approved','auto'),($3,$2,'review_required','legacy')`, [profileC, service, profileD]);
+  await admin.query(`INSERT INTO public.service_booking_configs(specialist_id,service_id,is_active)
+    VALUES ($1,$2,true),($1,$3,true)`, [profileD, backupService, inactiveService]);
+  await admin.query(`INSERT INTO public.specialist_skills_unmapped(id,specialist_id,raw_skill)
+    VALUES ($1,$2,$4),($3,$2,$5),($6,$2,$7)`,
+    [unmappedSkillId, profileD, unmappedInactiveSkillId, `legacy secondary skill ${suffix}`,
+      `legacy inactive service ${suffix}`, unmappedRepairSkillId, `legacy service requiring replacement ${suffix}`]);
 
   process.env.DATABASE_URL = runtimeUrl;
   process.env.DATABASE_SSL = 'disable';
   process.env.DATABASE_RLS_CONTEXT_ENABLED = 'true';
   process.env.DATABASE_RLS_CONTEXT_SECRET = secret;
   process.env.NODE_ENV = 'test';
-  const [{ createSession }, { pool, db }, { withRlsUserTransaction }, { createContractFromAcceptance, createContractForDirectBooking },
-    { issueCommissionInvoice }, { commissionInvoices, contractAmountVersions, contractFirstCommissionSnapshots, firstContractCommissionPolicies, specialistFirstCommissionRedemptions }, { eq, sql }] = await Promise.all([
+  const [{ createSession, hashToken }, { pool, db }, { withRlsUserTransaction, runWithRlsUserIdentity },
+    { resolveSpecialistOnboardingComplete, resolveSpecialistOnboardingPath }, { createContractFromAcceptance, createContractForDirectBooking },
+    { issueCommissionInvoice }, { enrollTotp, verifyTotpCode }, { commissionInvoices, contractAmountVersions, contractFirstCommissionSnapshots, firstContractCommissionPolicies, specialistFirstCommissionRedemptions }, { eq, sql }] = await Promise.all([
     import('../../src/app/api/_lib/session-manager.ts'),
     import('../../src/db/index.ts'),
     import('../../src/db/rls-identity.ts'),
+    import('../../src/app/api/_lib/auth-redirect.ts'),
     import('../../src/services/finance/contract-service.ts'),
     import('../../src/services/finance/commission-invoice-service.ts'),
+    import('../../src/services/otp/totp.ts'),
     import('../../src/db/schema.ts'),
     import('drizzle-orm'),
   ]);
@@ -108,6 +200,21 @@ try {
   sessionA = await createSession({ userId: userA, ip: '127.0.0.1', userAgent: 'service-config-http-test' });
   sessionAReauth = await createSession({ userId: userA, ip: '127.0.0.1', userAgent: 'service-config-reauth-test' });
   sessionB = await createSession({ userId: userB, ip: '127.0.0.1', userAgent: 'service-config-http-test' });
+  sessionCustomer = await createSession({ userId: customerUser, ip: '127.0.0.1', userAgent: 'contract-amount-http-test' });
+  sessionE = await createSession({ userId: userE, ip: '127.0.0.1', userAgent: 'first-service-onboarding-http-test' });
+  sessionEReauth = await createSession({ userId: userE, ip: '127.0.0.1', userAgent: 'specialty-selection-reauth-http-test' });
+  assert.equal(await resolveSpecialistOnboardingComplete(userE), false,
+    'RLS-bound onboarding facts do not treat an unclaimed specialist as complete');
+  assert.equal(await resolveSpecialistOnboardingPath(userE), '/specialist/services',
+    'the first persisted onboarding route is service selection');
+  sessionF = await createSession({ userId: userF, ip: '127.0.0.1', userAgent: 'commission-benefit-http-test' });
+  sessionAdmin = await createSession({ userId: userAdmin, ip: '127.0.0.1', userAgent: 'finance-reconciliation-http-test' });
+  sessionAdminNoStepUp = await createSession({ userId: userAdmin, ip: '127.0.0.1', userAgent: 'commission-policy-unstepped-test' });
+  const { secret: adminTotpSecret } = await runWithRlsUserIdentity({ kind: 'user', subject: userAdmin }, () =>
+    enrollTotp(userAdmin, 'first-contract-benefit-http-test'));
+  const activationCode = await generate({ secret: adminTotpSecret });
+  assert.equal(await runWithRlsUserIdentity({ kind: 'user', subject: userAdmin }, () =>
+    verifyTotpCode(userAdmin, activationCode)), true, 'the isolated Super Admin enrolls a working TOTP second factor');
 
   const bookingIdentity = { kind: 'user', subject: customerUser };
   const createDirectContract = () => withRlsUserTransaction(db, bookingIdentity, (tx) => createContractForDirectBooking(tx, {
@@ -261,6 +368,27 @@ try {
   assert.equal(invoiceRows.rows[0].amount_minor, '5000');
   assert.equal(invoiceRows.rows[0].currency, 'TOMAN');
   assert.equal(invoiceRows.rows[0].status, 'issued');
+  const invoiceStatusPrivileges = await admin.query(`SELECT
+    has_column_privilege('karixo_runtime','public.commission_invoices','status','UPDATE') AS runtime_can_update_status,
+    has_column_privilege('karixo_backend_api','public.commission_invoices','status','UPDATE') AS backend_can_update_status`);
+  assert.deepEqual(invoiceStatusPrivileges.rows[0], {
+    runtime_can_update_status: false,
+    backend_can_update_status: false,
+  }, 'neither application database role receives direct invoice status-update privilege');
+  let specialistForgedPaymentStatusDenied = false;
+  try {
+    const changed = await withRlsUserTransaction(db, specialistIdentity, (tx) => tx.update(commissionInvoices)
+      .set({ status: 'paid' }).where(eq(commissionInvoices.id, invoiceA.invoice.id))
+      .returning({ id: commissionInvoices.id }));
+    specialistForgedPaymentStatusDenied = changed.length === 0;
+  } catch (error) {
+    const code = error?.cause?.code ?? error?.code;
+    specialistForgedPaymentStatusDenied = code === '42501';
+  }
+  assert.equal(specialistForgedPaymentStatusDenied, true,
+    'runtime specialists cannot mark an invoice paid without a verified invoice-payment boundary');
+  assert.equal((await admin.query(`SELECT status FROM public.commission_invoices WHERE id=$1`, [invoiceA.invoice.id])).rows[0].status,
+    'issued', 'a rejected payment-status write leaves the invoice open and honest');
   const customerInvoiceRows = await withRlsUserTransaction(db, bookingIdentity, (tx) => tx.select({ id: commissionInvoices.id })
     .from(commissionInvoices).where(eq(commissionInvoices.contractId, invoiceContractId)));
   const unrelatedSpecialistInvoiceRows = await withRlsUserTransaction(db, { kind: 'user', subject: userB }, (tx) => tx.select({ id: commissionInvoices.id })
@@ -508,9 +636,85 @@ try {
   } catch { outsiderDenied = true; }
   assert.equal(outsiderDenied, true, 'a non-participant cannot attach or read a direct-booking contract');
 
-  await appPool.end();
-  appPool = undefined;
+  // A separate active contract is reserved for exercising the real amount
+  // version handlers over HTTP without colliding with the service/invoice race
+  // fixtures above. Its workflow starts incomplete so the API's final-amount
+  // gate is observable before the test advances it to completed.
+  const amountApiDate = new Date(Date.now() + 25 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  await admin.query(`INSERT INTO public.bookings(id,specialist_id,client_id,user_id,service_id,booking_date,
+      start_time,end_time,status,booking_type,price)
+    VALUES ($1,$2,$3,$4,$5,$6,'17:00','18:00','confirmed','direct','100000')`,
+    [amountApiBookingId, profileA, clientProfile, customerUser, service, amountApiDate]);
+  const amountApiContract = await withRlsUserTransaction(db, bookingIdentity, (tx) => createContractForDirectBooking(tx, {
+    bookingId: amountApiBookingId, customerUserId: customerUser, specialistId: profileA,
+    price: '100000', categoryId: category, serviceId: service,
+  }));
+  amountApiContractId = amountApiContract.contractId;
 
+  // A separate direct booking is reserved for the complete HTTP lifecycle
+  // (start → complete → customer confirmation → final amount → invoice). It is
+  // independent of the amount-version rejection/dispute history above.
+  const commissionBookingDate = new Date(Date.now() + 26 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  await admin.query(`INSERT INTO public.bookings(id,specialist_id,client_id,user_id,service_id,booking_date,
+      start_time,end_time,status,booking_type,price)
+    VALUES ($1,$2,$3,$4,$5,$6,'19:00','20:00','confirmed','direct','100000')`,
+    [commissionBookingId, profileA, clientProfile, customerUser, service, commissionBookingDate]);
+  const commissionBookingContract = await withRlsUserTransaction(db, bookingIdentity, (tx) => createContractForDirectBooking(tx, {
+    bookingId: commissionBookingId, customerUserId: customerUser, specialistId: profileA,
+    price: '100000', categoryId: category, serviceId: service,
+  }));
+  commissionContractId = commissionBookingContract.contractId;
+
+  // Marketplace flow for the real HTTP offer-acceptance and payment endpoints.
+  // The payment provider is explicitly mocked by the disposable Next server;
+  // no real charge or PSP credentials are involved.
+  await admin.query(`INSERT INTO public.requests(id,client_id,user_id,category_id,service_id,title,description,status)
+    VALUES ($1,$2,$3,$4,$5,'HTTP commission benefit lifecycle','Disposable end-to-end first-contract benefit fixture','offers_received')`,
+    [workflowCommissionRequestId, clientProfile, customerUser, category, service]);
+  await admin.query(`INSERT INTO public.offers(id,request_id,specialist_id,user_id,price,status,description)
+    VALUES ($1,$2,$3,$4,'100000','pending','HTTP commission lifecycle accepted offer')`,
+    [workflowCommissionOfferId, workflowCommissionRequestId, profileF, userF]);
+
+  const insertWorkflowFixture = (id, status, selectedSpecialistId = profileA) => admin.query(`
+    INSERT INTO public.requests(id,client_id,user_id,category_id,service_id,title,description,status,selected_specialist_id)
+    VALUES ($1,$2,$3,$4,$5,'HTTP workflow boundary fixture','isolated route regression',$6,$7)`,
+    [id, clientProfile, customerUser, category, service, status, selectedSpecialistId]);
+  await insertWorkflowFixture(workflowPaymentRequestId, 'waiting_payment');
+  await insertWorkflowFixture(workflowSelectionRequestId, 'offers_received', null);
+  await insertWorkflowFixture(workflowSettlementRequestId, 'waiting_settlement');
+  await insertWorkflowFixture(workflowCancelRequestId, 'waiting_for_offers', null);
+  await insertWorkflowFixture(workflowPaymentRaceRequestId, 'specialist_selected');
+  await insertWorkflowFixture(workflowCancelFirstRequestId, 'specialist_selected');
+  await insertWorkflowFixture(workflowCompleteRequestId, 'service_started');
+  await admin.query(`INSERT INTO public.payments(id,request_id,user_id,amount,amount_minor,status)
+    VALUES ($1,$2,$3,'10000',10000,'payment_pending')`,
+    [workflowPendingPaymentId, workflowPaymentRequestId, customerUser]);
+  await admin.query(`INSERT INTO public.offers(id,request_id,specialist_id,user_id,price,status,description)
+    VALUES ($1,$2,$3,$4,'10000','accepted','Payment reservation race fixture'),
+      ($5,$6,$3,$4,'10000','accepted','Cancellation wins before payment reservation fixture')`,
+    [workflowPaymentRaceOfferId, workflowPaymentRaceRequestId, profileA, userA,
+      workflowCancelFirstOfferId, workflowCancelFirstRequestId]);
+  await admin.query(`UPDATE public.requests SET selected_offer_id=CASE id
+      WHEN $1 THEN $2 WHEN $3 THEN $4 END
+    WHERE id=ANY($5::text[])`,
+    [workflowPaymentRaceRequestId, workflowPaymentRaceOfferId, workflowCancelFirstRequestId,
+      workflowCancelFirstOfferId, [workflowPaymentRaceRequestId, workflowCancelFirstRequestId]]);
+  await admin.query(`INSERT INTO public.payments(id,request_id,user_id,amount,commission_amount,settlement_amount,
+      status,currency,amount_minor,idempotency_key,provider,customer_fee_amount,specialist_fee_amount,platform_fee_amount)
+    VALUES ($1,$2,$3,'10000','1000','9000','held_in_escrow','TOMAN',10000,$4,'mock','0','1000','1000')`,
+    [workflowCompletePaymentId, workflowCompleteRequestId, customerUser, `pay:${workflowCompleteRequestId}:completed`]);
+  await admin.query(`INSERT INTO public.transactions(id,user_id,request_id,payment_id,amount,commission_amount,
+      settlement_amount,type,method,status,gateway_ref,paid_at)
+    VALUES ($1,$2,$3,$4,'10000','1000','9000','payment','online_gateway','paid',$5,now())`,
+    [workflowCompleteTransactionId, customerUser, workflowCompleteRequestId, workflowCompletePaymentId,
+      `workflow-complete-${suffix}`]);
+  await admin.query(`INSERT INTO public.escrows(transaction_id,request_id,client_id,specialist_id,amount,
+      commission_rate,commission_amount,settlement_amount,status)
+    VALUES ($1,$2,$3,$4,'10000','10','1000','9000','held_in_escrow')`,
+    [workflowCompleteTransactionId, workflowCompleteRequestId, clientProfile, profileA]);
+
+  // Keep the parent pool available for isolated lock-race setup while the
+  // Next HTTP child runs; the child owns a separate runtime pool.
   const portProbe = createServer();
   await new Promise((resolve, reject) => {
     portProbe.once('error', reject);
@@ -552,6 +756,8 @@ try {
     },
   });
   const endpoint = '/api/specialists/me/service-booking-configs';
+  const specialtyEndpoint = '/api/specialists/me/specialties';
+  const publicSpecialistsEndpoint = '/api/specialists';
   const qualificationEndpoint = '/api/specialists/me/qualifications';
 
   let ready = false;
@@ -564,6 +770,553 @@ try {
     await delay(500);
   }
   assert.ok(ready, `Next HTTP server did not become ready:\n${logs}`);
+
+  // Regress the original first-paint bug over real SSR HTML: admin TOTP inputs
+  // must exist before any password request or client hydration challenge.
+  for (const loginPath of ['/admin/login', '/super-admin/login']) {
+    const loginPage = await fetch(`${baseUrl}${loginPath}`);
+    const loginHtml = await loginPage.text();
+    assert.equal(loginPage.status, 200, `${loginPath} renders without an authenticated session`);
+    assert.ok(loginHtml.includes('aria-label="کد احراز دومرحله‌ای ۶ رقمی"'),
+      `${loginPath} includes the authenticator-code control in the initial server-rendered HTML`);
+  }
+
+  const stepUpCode = await generate({
+    secret: adminTotpSecret,
+    epoch: Math.floor(Date.now() / 30_000) * 30 + 30,
+  });
+  const stepUpResponse = await request('/api/auth/stepup/totp/verify', sessionAdmin.token, {
+    method: 'POST', body: JSON.stringify({ token: stepUpCode }),
+  });
+  const stepUpPayload = await stepUpResponse.json();
+  assert.equal(stepUpResponse.status, 200,
+    `the isolated Super Admin establishes step-up through the real TOTP route: ${JSON.stringify(stepUpPayload)}\\n${logs}`);
+  const { freshSessionStepUp } = await import('../../src/services/auth/step-up-service.ts');
+  const freshAdminStepUp = await runWithRlsUserIdentity({ kind: 'user', subject: userAdmin }, () =>
+    freshSessionStepUp(userAdmin, hashToken(sessionAdmin.token)));
+  assert.equal(freshAdminStepUp?.method, 'totp',
+    'the real TOTP route writes fresh assurance for the exact isolated staff session');
+  const stepUpStatusResponse = await request('/api/auth/stepup/status', sessionAdmin.token);
+  const stepUpStatusPayload = await stepUpStatusResponse.json();
+  assert.equal(stepUpStatusPayload.data?.fresh, true,
+    `the real status route sees the exact-session assurance: ${JSON.stringify(stepUpStatusPayload)}\\n${logs}`);
+
+  // Real authenticated HTTP coverage for amount proposal and bilateral
+  // decisions. In particular, GET/participant preflight uses direct `db`
+  // queries inside withCallerUser; under this least-privilege runtime role it
+  // succeeds only when the ambient verified session is bound by the pool's
+  // transaction-scoped RLS adapter.
+  const amountPath = `/api/contracts/${encodeURIComponent(amountApiContractId)}/amount-versions`;
+  const decisionPath = (versionId) => `${amountPath}/${encodeURIComponent(versionId)}/decision`;
+  let amountResponse = await request(amountPath, sessionCustomer.token);
+  let amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 200,
+    `customer can read their amount history through the RLS-bound direct-query preflight: ${JSON.stringify(amountPayload)}\\n${logs}`);
+  const amountCacheControl = amountResponse.headers.get('cache-control')?.toLowerCase() ?? '';
+  assert.ok(amountCacheControl.includes('private') && amountCacheControl.includes('no-store'),
+    `amount history must remain private and uncached (got: ${amountCacheControl})`);
+  assert.equal(amountPayload.data.length, 1);
+  assert.equal(amountPayload.data[0].revision, 1);
+  assert.equal(amountPayload.data[0].status, 'pending');
+
+  amountResponse = await request(amountPath, sessionA.token);
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 200, 'the linked specialist can read the same amount history');
+  assert.equal(amountPayload.data[0].contractId, amountApiContractId);
+  amountResponse = await request(amountPath, sessionB.token);
+  assert.equal(amountResponse.status, 404, 'an unrelated specialist cannot read or enumerate a contract amount history');
+  amountResponse = await fetch(`${baseUrl}${amountPath}`);
+  assert.equal(amountResponse.status, 401, 'amount history requires the signed-in session');
+
+  const estimateProposal = {
+    pricingModel: 'estimate', amountKind: 'estimate', amountMinor: '110000', budgetCapMinor: '120000',
+    currency: 'TOMAN', serviceOutcome: 'planned', visitFeeMinor: '0',
+    visitFeeTreatment: 'included', pricingDetails: { source: 'authenticated-http-regression' },
+  };
+  amountResponse = await request(amountPath, sessionB.token, {
+    method: 'POST', body: JSON.stringify(estimateProposal),
+  });
+  assert.equal(amountResponse.status, 404, 'an unrelated specialist cannot propose an amount for another contract');
+
+  const finalProposal = {
+    pricingModel: 'fixed', amountKind: 'final', amountMinor: '75000', currency: 'TOMAN',
+    serviceOutcome: 'completed', visitFeeMinor: '0', visitFeeTreatment: 'included', pricingDetails: {},
+  };
+  amountResponse = await request(amountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify(finalProposal),
+  });
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 409, 'a final amount is refused until the booking workflow records completion');
+  assert.equal(amountPayload.error, 'SERVICE_NOT_COMPLETED');
+  amountResponse = await request(amountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ ...estimateProposal, amountMinor: '1.5' }),
+  });
+  assert.equal(amountResponse.status, 400, 'fractional Toman values are rejected before persistence');
+  assert.equal((await admin.query(`SELECT count(*)::int AS count FROM public.contract_amount_versions WHERE contract_id=$1`,
+    [amountApiContractId])).rows[0].count, 1, 'invalid and premature requests do not mutate amount history');
+
+  amountResponse = await request(amountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify(estimateProposal),
+  });
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 201, `valid amount estimate is created: ${JSON.stringify(amountPayload)}\\n${logs}`);
+  assert.equal(amountPayload.data.revision, 2);
+  const supersededEstimate = await admin.query(`SELECT status,superseded_by_revision FROM public.contract_amount_versions
+    WHERE contract_id=$1 AND revision=1`, [amountApiContractId]);
+  assert.deepEqual(supersededEstimate.rows[0], { status: 'superseded', superseded_by_revision: 2 },
+    'the HTTP proposal supersedes the prior pending estimate atomically');
+
+  await admin.query(`UPDATE public.bookings SET status='completed',completed_at=now(),updated_at=now() WHERE id=$1`,
+    [amountApiBookingId]);
+  amountResponse = await request(amountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify(finalProposal),
+  });
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 201,
+    `final amount is accepted only after workflow completion: ${JSON.stringify(amountPayload)}\\n${logs}`);
+  const finalVersionId = amountPayload.data.id;
+  assert.equal(amountPayload.data.revision, 3);
+  assert.equal(amountPayload.data.amountMinor, '75000');
+
+  amountResponse = await request(decisionPath(finalVersionId), sessionB.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+  });
+  assert.equal(amountResponse.status, 404, 'an unrelated specialist cannot approve a participant amount');
+  amountResponse = await request(decisionPath(finalVersionId), sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'not-a-decision' }),
+  });
+  assert.equal(amountResponse.status, 400, 'unsupported decisions fail validation without changing the amount');
+
+  // Two retries by the customer serialize on the contract lock: exactly one
+  // writes the first approval and the replay is explicitly identified as
+  // idempotent. The specialist's repeated approval after finalization must also
+  // report idempotency, not merely return another nominal success.
+  const customerApprovals = await Promise.all([sessionCustomer, sessionCustomer].map(async (session) => {
+    const res = await request(decisionPath(finalVersionId), session.token, {
+      method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+    });
+    return { status: res.status, payload: await res.json() };
+  }));
+  assert.ok(customerApprovals.every((item) => item.status === 200));
+  assert.deepEqual(customerApprovals.map((item) => item.payload.idempotent).sort(), [false, true],
+    'duplicate first-party approvals are serialized and idempotent');
+  let finalDecisionResponse = await request(decisionPath(finalVersionId), sessionA.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+  });
+  let finalDecisionPayload = await finalDecisionResponse.json();
+  assert.equal(finalDecisionResponse.status, 200);
+  assert.equal(finalDecisionPayload.data.status, 'approved');
+  assert.equal(finalDecisionPayload.idempotent, false);
+  finalDecisionResponse = await request(decisionPath(finalVersionId), sessionA.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+  });
+  finalDecisionPayload = await finalDecisionResponse.json();
+  assert.equal(finalDecisionResponse.status, 200);
+  assert.equal(finalDecisionPayload.idempotent, true,
+    'replaying an approval of an already-approved version is reported as idempotent');
+  const approvedVersion = await admin.query(`SELECT status,customer_approved_at IS NOT NULL AS customer_approved,
+      specialist_approved_at IS NOT NULL AS specialist_approved
+    FROM public.contract_amount_versions WHERE id=$1`, [finalVersionId]);
+  assert.deepEqual(approvedVersion.rows[0], {
+    status: 'approved', customer_approved: true, specialist_approved: true,
+  }, 'only the two authenticated participants can create the approved state');
+
+  // Rejection and dispute remain terminal for that proposal, require an
+  // auditable reason, and block subsequent proposals while the dispute is open.
+  amountResponse = await request(amountPath, sessionA.token, {
+    method: 'POST', body: JSON.stringify({ ...estimateProposal, amountMinor: '30000', pricingDetails: { source: 'specialist-revision' } }),
+  });
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 201);
+  const rejectedVersionId = amountPayload.data.id;
+  let decisionResponse = await request(decisionPath(rejectedVersionId), sessionA.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'reject', reason: 'Specialist does not accept this proposed estimate' }),
+  });
+  let decisionPayload = await decisionResponse.json();
+  assert.equal(decisionResponse.status, 200);
+  assert.equal(decisionPayload.data.status, 'rejected');
+  assert.equal(decisionPayload.data.decisionReason, 'Specialist does not accept this proposed estimate');
+
+  amountResponse = await request(amountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ ...estimateProposal, amountMinor: '35000', pricingDetails: { source: 'customer-revision' } }),
+  });
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 201);
+  const disputedVersionId = amountPayload.data.id;
+  decisionResponse = await request(decisionPath(disputedVersionId), sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'dispute', reason: 'The final scope and price remain disputed' }),
+  });
+  decisionPayload = await decisionResponse.json();
+  assert.equal(decisionResponse.status, 200);
+  assert.equal(decisionPayload.data.status, 'disputed');
+  amountResponse = await request(amountPath, sessionA.token, {
+    method: 'POST', body: JSON.stringify(estimateProposal),
+  });
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 409);
+  assert.equal(amountPayload.error, 'DISPUTE_REVIEW_REQUIRED');
+  const httpAmountHistory = await admin.query(`SELECT revision,status,decision_by,decision_reason,superseded_by_revision
+    FROM public.contract_amount_versions WHERE contract_id=$1 ORDER BY revision`, [amountApiContractId]);
+  assert.deepEqual(httpAmountHistory.rows.map(({ revision, status }) => [revision, status]), [
+    [1, 'superseded'], [2, 'superseded'], [3, 'approved'], [4, 'rejected'], [5, 'disputed'],
+  ], 'HTTP proposal/approval/reject/dispute operations persist the expected immutable revision history');
+  assert.equal(httpAmountHistory.rows[3].decision_by, userA);
+  assert.equal(httpAmountHistory.rows[4].decision_by, customerUser);
+
+  // A separate direct booking proves the full completion/confirmation path
+  // over HTTP before a final amount can be agreed and invoiced. Use the staff
+  // override permitted by the booking state machine for service execution; the
+  // customer confirmation and both amount decisions still use their own signed
+  // participant sessions.
+  const commissionBookingPath = `/api/bookings/${encodeURIComponent(commissionBookingId)}`;
+  let commissionBookingResponse = await request(commissionBookingPath, sessionAdmin.token, {
+    method: 'PATCH', body: JSON.stringify({ action: 'start_service' }),
+  });
+  let commissionBookingPayload = await commissionBookingResponse.json();
+  assert.equal(commissionBookingResponse.status, 200,
+    `direct booking service start is persisted by the real booking route: ${JSON.stringify(commissionBookingPayload)}\\n${logs}`);
+  assert.equal(commissionBookingPayload.data.status, 'in_progress');
+  commissionBookingResponse = await request(commissionBookingPath, sessionAdmin.token, {
+    method: 'PATCH', body: JSON.stringify({ action: 'complete_service' }),
+  });
+  commissionBookingPayload = await commissionBookingResponse.json();
+  assert.equal(commissionBookingResponse.status, 200,
+    `direct booking completion is persisted by the real booking route: ${JSON.stringify(commissionBookingPayload)}\\n${logs}`);
+  assert.equal(commissionBookingPayload.data.status, 'waiting_confirmation');
+  assert.ok((await admin.query(`SELECT completed_at FROM public.bookings WHERE id=$1`, [commissionBookingId])).rows[0].completed_at,
+    'the HTTP completion records a server completion timestamp');
+  commissionBookingResponse = await request(commissionBookingPath, sessionCustomer.token, {
+    method: 'PATCH', body: JSON.stringify({ action: 'customer_confirm' }),
+  });
+  commissionBookingPayload = await commissionBookingResponse.json();
+  assert.equal(commissionBookingResponse.status, 200,
+    `direct booking customer confirmation uses the real owner route: ${JSON.stringify(commissionBookingPayload)}\\n${logs}`);
+  assert.equal(commissionBookingPayload.data.status, 'customer_confirmed');
+
+  const commissionAmountPath = `/api/contracts/${encodeURIComponent(commissionContractId)}/amount-versions`;
+  const commissionDecisionPath = (versionId) => `${commissionAmountPath}/${encodeURIComponent(versionId)}/decision`;
+  let commissionAmountResponse = await request(commissionAmountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({
+      pricingModel: 'fixed', amountKind: 'final', amountMinor: '42000', currency: 'TOMAN',
+      serviceOutcome: 'completed', visitFeeMinor: '0', visitFeeTreatment: 'included',
+      pricingDetails: { source: 'http-direct-booking-lifecycle' },
+    }),
+  });
+  let commissionAmountPayload = await commissionAmountResponse.json();
+  assert.equal(commissionAmountResponse.status, 201,
+    `direct-booking final price follows HTTP completion/confirmation: ${JSON.stringify(commissionAmountPayload)}\\n${logs}`);
+  const directFinalVersionId = commissionAmountPayload.data.id;
+  assert.equal(commissionAmountPayload.data.revision, 2, 'the final amount supersedes the original estimate revision');
+  commissionAmountResponse = await request(commissionDecisionPath(directFinalVersionId), sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+  });
+  assert.equal(commissionAmountResponse.status, 200, 'customer approves through the authenticated decision endpoint');
+  commissionAmountResponse = await request(commissionDecisionPath(directFinalVersionId), sessionA.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+  });
+  commissionAmountPayload = await commissionAmountResponse.json();
+  assert.equal(commissionAmountResponse.status, 200, 'the linked specialist supplies the second approval through HTTP');
+  assert.equal(commissionAmountPayload.data.status, 'approved');
+
+  let commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionB.token, {
+    method: 'POST', body: JSON.stringify({ contractId: commissionContractId }),
+  });
+  assert.equal(commissionInvoiceResponse.status, 404, 'an unrelated specialist cannot issue this contract invoice');
+  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionA.token, {
+    method: 'POST', body: JSON.stringify({ contractId: commissionContractId }),
+  });
+  let commissionInvoicePayload = await commissionInvoiceResponse.json();
+  assert.equal(commissionInvoiceResponse.status, 201,
+    `the specialist can issue the invoice only after the agreed completed amount: ${JSON.stringify(commissionInvoicePayload)}\\n${logs}`);
+  assert.equal(commissionInvoicePayload.data.contractId, commissionContractId);
+  assert.equal(commissionInvoicePayload.data.serviceAmountMinor, '42000');
+  assert.equal(commissionInvoicePayload.data.amountMinor, '2100', 'the invoice uses the frozen 5% specialist commission snapshot');
+  assert.equal(commissionInvoicePayload.data.status, 'issued');
+  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionA.token);
+  commissionInvoicePayload = await commissionInvoiceResponse.json();
+  assert.equal(commissionInvoiceResponse.status, 200);
+  assert.ok(commissionInvoicePayload.data.some((invoice) => invoice.contractId === commissionContractId),
+    'the issued invoice is visible to its specialist over HTTP');
+  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionB.token);
+  commissionInvoicePayload = await commissionInvoiceResponse.json();
+  assert.equal(commissionInvoiceResponse.status, 200);
+  assert.ok(!commissionInvoicePayload.data.some((invoice) => invoice.contractId === commissionContractId),
+    'another specialist cannot enumerate the invoice');
+  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionCustomer.token);
+  assert.equal(commissionInvoiceResponse.status, 403, 'invoice lists are not exposed to customers');
+  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionA.token, {
+    method: 'POST', body: JSON.stringify({ contractId: commissionContractId }),
+  });
+  commissionInvoicePayload = await commissionInvoiceResponse.json();
+  assert.equal(commissionInvoiceResponse.status, 200);
+  assert.equal(commissionInvoicePayload.idempotent, true, 'invoice POST retries return the existing invoice without duplication');
+
+  // The generic request transition endpoint is a lifecycle CAS, not a way to
+  // synthesize coupled offers, payment confirmations, disputes or settlement.
+  const requestTransitionPath = '/api/workflows/request-transition';
+  const transitionPost = (session, requestId, currentStatus, action) => request(requestTransitionPath, session.token, {
+    method: 'POST', body: JSON.stringify({ requestId, currentStatus, action }),
+  });
+  await admin.query(`UPDATE public.requests SET status='specialist_selected' WHERE id=$1`, [workflowPaymentRequestId]);
+  let workflowResponse = await transitionPost(sessionCustomer, workflowPaymentRequestId, 'specialist_selected', 'request_payment');
+  let workflowPayload = await workflowResponse.json();
+  assert.equal(workflowResponse.status, 409);
+  assert.equal(workflowPayload.error, 'SERVER_OWNED_ACTION', 'payment creation stays on its payment endpoint');
+  assert.equal((await admin.query(`SELECT status FROM public.requests WHERE id=$1`, [workflowPaymentRequestId])).rows[0].status,
+    'specialist_selected');
+
+  await admin.query(`UPDATE public.requests SET status='waiting_payment' WHERE id=$1`, [workflowPaymentRequestId]);
+  workflowResponse = await transitionPost(sessionCustomer, workflowPaymentRequestId, 'waiting_payment', 'confirm_payment');
+  workflowPayload = await workflowResponse.json();
+  assert.equal(workflowResponse.status, 409);
+  assert.equal(workflowPayload.error, 'SERVER_OWNED_ACTION', 'a client cannot make a request look paid through a status-only write');
+  workflowResponse = await transitionPost(sessionCustomer, workflowPaymentRequestId, 'waiting_payment', 'open_dispute');
+  workflowPayload = await workflowResponse.json();
+  assert.equal(workflowResponse.status, 409);
+  assert.equal(workflowPayload.error, 'SERVER_OWNED_ACTION', 'disputes must be created through the dispute/ticket workflow');
+  assert.equal((await admin.query(`SELECT status FROM public.requests WHERE id=$1`, [workflowPaymentRequestId])).rows[0].status,
+    'waiting_payment');
+  assert.equal((await admin.query(`SELECT count(*)::int AS count FROM public.disputes WHERE request_id=$1`,
+    [workflowPaymentRequestId])).rows[0].count, 0, 'the generic transition cannot create a fake dispute status without a dispute row');
+  workflowResponse = await transitionPost(sessionCustomer, workflowPaymentRequestId, 'waiting_payment', 'cancel');
+  workflowPayload = await workflowResponse.json();
+  assert.equal(workflowResponse.status, 409);
+  assert.equal(workflowPayload.error, 'REQUEST_PAYMENT_REVIEW_REQUIRED',
+    'a pending provider attempt cannot be abandoned by the generic cancellation route');
+  assert.equal((await admin.query(`SELECT status FROM public.requests WHERE id=$1`, [workflowPaymentRequestId])).rows[0].status,
+    'waiting_payment');
+
+  // Hold the same request-row lock used by payment reservation, insert a
+  // legitimate pending attempt, and race the real HTTP cancellation against
+  // its commit. Cancellation must wait for the reservation and then fail
+  // closed instead of leaving an abandoned provider attempt on a cancelled job.
+  let notifyReservationLocked;
+  const reservationLocked = new Promise((resolve) => { notifyReservationLocked = resolve; });
+  let allowReservationCommit;
+  const reservationCommitGate = new Promise((resolve) => { allowReservationCommit = resolve; });
+  const paymentReservation = withRlsUserTransaction(db, { kind: 'user', subject: customerUser }, async (tx) => {
+    const locked = await tx.execute(sql`SELECT status FROM public.requests WHERE id=${workflowPaymentRaceRequestId} FOR UPDATE`);
+    assert.equal(locked.rows[0]?.status, 'specialist_selected');
+    notifyReservationLocked();
+    await reservationCommitGate;
+    await tx.execute(sql`INSERT INTO public.payments(id,request_id,user_id,amount,commission_amount,settlement_amount,
+        status,currency,amount_minor,idempotency_key,provider,customer_fee_amount,specialist_fee_amount,platform_fee_amount)
+      VALUES (${workflowPaymentRaceId},${workflowPaymentRaceRequestId},${customerUser},10000,1000,9000,
+        'payment_pending','TOMAN',10000,${`pay:${workflowPaymentRaceRequestId}:race`},'mock',0,1000,1000)`);
+  });
+  await reservationLocked;
+  let cancellationSettled = false;
+  const paymentRaceCancellation = transitionPost(sessionCustomer, workflowPaymentRaceRequestId, 'specialist_selected', 'cancel')
+    .then(async (response) => ({ response, payload: await response.json() }))
+    .finally(() => { cancellationSettled = true; });
+  await delay(150);
+  const cancellationWaitedForReservationLock = !cancellationSettled;
+  allowReservationCommit();
+  await paymentReservation;
+  const paymentRaceResult = await paymentRaceCancellation;
+  assert.equal(cancellationWaitedForReservationLock, true,
+    'the cancellation HTTP transaction waits for an in-flight payment reservation on the request lock');
+  assert.equal(paymentRaceResult.response.status, 409);
+  assert.equal(paymentRaceResult.payload.error, 'REQUEST_PAYMENT_REVIEW_REQUIRED');
+  assert.deepEqual((await admin.query(`SELECT r.status,p.status AS payment_status FROM public.requests r
+      JOIN public.payments p ON p.request_id=r.id WHERE r.id=$1`, [workflowPaymentRaceRequestId])).rows[0],
+    { status: 'specialist_selected', payment_status: 'payment_pending' },
+    'after the reservation wins the lock race, request and provider-attempt state remain consistent');
+
+  workflowResponse = await transitionPost(sessionCustomer, workflowCancelFirstRequestId, 'specialist_selected', 'cancel');
+  assert.equal(workflowResponse.status, 200, 'cancellation may win before any payment reservation exists');
+  const paymentAfterCancel = await request('/api/payments/create', sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ requestId: workflowCancelFirstRequestId }),
+  });
+  const paymentAfterCancelPayload = await paymentAfterCancel.json();
+  assert.equal(paymentAfterCancel.status, 409);
+  assert.equal(paymentAfterCancelPayload.error, 'REQUEST_STATE_CONFLICT',
+    'when cancellation wins the request lock, the dedicated payment endpoint refuses a later reservation');
+  assert.equal((await admin.query(`SELECT count(*)::int AS count FROM public.payments WHERE request_id=$1`,
+    [workflowCancelFirstRequestId])).rows[0].count, 0);
+
+  workflowResponse = await transitionPost(sessionCustomer, workflowSelectionRequestId, 'offers_received', 'select_specialist');
+  workflowPayload = await workflowResponse.json();
+  assert.equal(workflowResponse.status, 409);
+  assert.equal(workflowPayload.error, 'SERVER_OWNED_ACTION');
+  const selectionState = await admin.query(`SELECT status,selected_specialist_id FROM public.requests WHERE id=$1`,
+    [workflowSelectionRequestId]);
+  assert.deepEqual(selectionState.rows[0], { status: 'offers_received', selected_specialist_id: null },
+    'the offer acceptance endpoint remains the only way to select a specialist');
+
+  await admin.query(`UPDATE public.requests SET status='customer_confirmed' WHERE id=$1`, [workflowSettlementRequestId]);
+  workflowResponse = await transitionPost(sessionAdmin, workflowSettlementRequestId, 'customer_confirmed', 'request_settlement');
+  workflowPayload = await workflowResponse.json();
+  assert.equal(workflowResponse.status, 409);
+  assert.equal(workflowPayload.error, 'SERVER_OWNED_ACTION', 'release requests must update the request and escrow together');
+  await admin.query(`UPDATE public.requests SET status='waiting_settlement' WHERE id=$1`, [workflowSettlementRequestId]);
+  workflowResponse = await transitionPost(sessionAdmin, workflowSettlementRequestId, 'waiting_settlement', 'settle');
+  workflowPayload = await workflowResponse.json();
+  assert.equal(workflowResponse.status, 409);
+  assert.equal(workflowPayload.error, 'SERVER_OWNED_ACTION', 'settlement status requires verified escrow capture and ledger posting');
+  assert.equal((await admin.query(`SELECT status FROM public.requests WHERE id=$1`, [workflowSettlementRequestId])).rows[0].status,
+    'waiting_settlement');
+
+  workflowResponse = await transitionPost(sessionAdmin, workflowCompleteRequestId, 'service_started', 'complete_service');
+  workflowPayload = await workflowResponse.json();
+  assert.equal(workflowResponse.status, 200,
+    `service completion and linked escrow transition commit together: ${JSON.stringify(workflowPayload)}\\n${logs}`);
+  assert.deepEqual((await admin.query(`SELECT r.status,r.completed_at IS NOT NULL AS completion_recorded,
+      e.status AS escrow_status FROM public.requests r JOIN public.escrows e ON e.request_id=r.id WHERE r.id=$1`,
+    [workflowCompleteRequestId])).rows[0], {
+    status: 'service_completed', completion_recorded: true, escrow_status: 'service_completed',
+  }, 'a completed request cannot commit while its captured escrow remains held');
+  await admin.query(`UPDATE public.requests SET status='service_started',completed_at=NULL WHERE id=$1`,
+    [workflowCompleteRequestId]);
+  await admin.query(`UPDATE public.escrows SET status='release_requested',release_requested_at=now() WHERE request_id=$1`,
+    [workflowCompleteRequestId]);
+  workflowResponse = await transitionPost(sessionAdmin, workflowCompleteRequestId, 'service_started', 'complete_service');
+  workflowPayload = await workflowResponse.json();
+  assert.equal(workflowResponse.status, 409);
+  assert.equal(workflowPayload.error, 'ESCROW_STATE_CONFLICT');
+  assert.deepEqual((await admin.query(`SELECT r.status,e.status AS escrow_status FROM public.requests r
+      JOIN public.escrows e ON e.request_id=r.id WHERE r.id=$1`, [workflowCompleteRequestId])).rows[0], {
+    status: 'service_started', escrow_status: 'release_requested',
+  }, 'an escrow already in a release workflow is not silently overwritten by generic completion');
+
+  // Full Marketplace commission-benefit journey through real HTTP boundaries:
+  // accept an offer, reserve and mock-verify payment, atomically complete the
+  // request/escrow, agree the final amount bilaterally, and retry invoice
+  // issuance. The explicit mock provider is isolated to this disposable test;
+  // it is not evidence of live PSP collection or production readiness.
+  let acceptanceResponse = await request(`/api/offers/${encodeURIComponent(workflowCommissionOfferId)}/accept`, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({}),
+  });
+  let acceptancePayload = await acceptanceResponse.json();
+  assert.equal(acceptanceResponse.status, 200,
+    `the request owner accepts the persisted offer through HTTP: ${JSON.stringify(acceptancePayload)}\\n${logs}`);
+  assert.equal(acceptancePayload.data.status, 'accepted');
+  const marketplaceCommissionContract = await admin.query(`SELECT id,specialist_id,customer_user_id
+    FROM public.service_contracts WHERE request_id=$1`, [workflowCommissionRequestId]);
+  assert.equal(marketplaceCommissionContract.rowCount, 1, 'offer acceptance creates one linked contract atomically');
+  const marketplaceCommissionContractId = marketplaceCommissionContract.rows[0].id;
+  assert.deepEqual(marketplaceCommissionContract.rows[0], {
+    id: `ctr_${workflowCommissionRequestId}`, specialist_id: profileF, customer_user_id: customerUser,
+  });
+  assert.deepEqual((await admin.query(`SELECT eligible,snapshot_reason FROM public.contract_first_commission_snapshots WHERE contract_id=$1`,
+    [marketplaceCommissionContractId])).rows[0], {
+    eligible: true, snapshot_reason: 'eligible_at_creation',
+  }, 'the first-contract benefit is snapshotted by the database when the accepted offer creates its contract');
+
+  let marketplacePaymentResponse = await request('/api/payments/create', sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ requestId: workflowCommissionRequestId, amountMinor: '1' }),
+  });
+  let marketplacePaymentPayload = await marketplacePaymentResponse.json();
+  assert.equal(marketplacePaymentResponse.status, 200,
+    `payment reservation uses the accepted server-side offer, not the forged body amount: ${JSON.stringify(marketplacePaymentPayload)}\\n${logs}`);
+  const marketplacePayment = marketplacePaymentPayload.data.transaction;
+  assert.equal(marketplacePayment.amount, 100000);
+  assert.equal((await admin.query(`SELECT provider,status FROM public.payments WHERE id=$1`, [marketplacePayment.id])).rows[0].provider,
+    'mock', 'only the isolated mock payment adapter is used in this disposable journey');
+  marketplacePaymentResponse = await request('/api/payments/verify', sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ transactionId: marketplacePayment.id, gatewayRef: marketplacePayment.gatewayRef }),
+  });
+  marketplacePaymentPayload = await marketplacePaymentResponse.json();
+  assert.equal(marketplacePaymentResponse.status, 200,
+    `mock server-side verification captures the isolated request payment: ${JSON.stringify(marketplacePaymentPayload)}\\n${logs}`);
+  assert.deepEqual((await admin.query(`SELECT r.status,e.status AS escrow_status,p.status AS payment_status,
+      count(t.id)::int AS payment_transactions
+    FROM public.requests r JOIN public.escrows e ON e.request_id=r.id
+    JOIN public.payments p ON p.request_id=r.id LEFT JOIN public.transactions t ON t.request_id=r.id AND t.type='payment'
+    WHERE r.id=$1 GROUP BY r.status,e.status,p.status`, [workflowCommissionRequestId])).rows[0], {
+    status: 'payment_confirmed', escrow_status: 'held_in_escrow', payment_status: 'paid', payment_transactions: 1,
+  }, 'the request, payment, capture transaction, and escrow agree before work starts');
+
+  workflowResponse = await transitionPost(sessionAdmin, workflowCommissionRequestId, 'payment_confirmed', 'start_service');
+  workflowPayload = await workflowResponse.json();
+  assert.equal(workflowResponse.status, 200,
+    `Marketplace service starts through the persisted request workflow: ${JSON.stringify(workflowPayload)}\\n${logs}`);
+  assert.equal(workflowPayload.data.nextStatus, 'service_started');
+  workflowResponse = await transitionPost(sessionAdmin, workflowCommissionRequestId, 'service_started', 'complete_service');
+  workflowPayload = await workflowResponse.json();
+  assert.equal(workflowResponse.status, 200,
+    `Marketplace request and escrow complete through one HTTP transaction: ${JSON.stringify(workflowPayload)}\\n${logs}`);
+  assert.deepEqual((await admin.query(`SELECT r.status,r.completed_at IS NOT NULL AS completed,e.status AS escrow_status
+    FROM public.requests r JOIN public.escrows e ON e.request_id=r.id WHERE r.id=$1`, [workflowCommissionRequestId])).rows[0], {
+    status: 'service_completed', completed: true, escrow_status: 'service_completed',
+  });
+
+  const marketplaceAmountPath = `/api/contracts/${encodeURIComponent(marketplaceCommissionContractId)}/amount-versions`;
+  const marketplaceFinalResponse = await request(marketplaceAmountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({
+      pricingModel: 'fixed', amountKind: 'final', amountMinor: '55000', currency: 'TOMAN',
+      serviceOutcome: 'completed', visitFeeMinor: '0', visitFeeTreatment: 'included',
+      pricingDetails: { source: 'http-marketplace-lifecycle' },
+    }),
+  });
+  const marketplaceFinalPayload = await marketplaceFinalResponse.json();
+  assert.equal(marketplaceFinalResponse.status, 201,
+    `final Marketplace amount is accepted only after the HTTP completion transition: ${JSON.stringify(marketplaceFinalPayload)}\\n${logs}`);
+  const marketplaceFinalVersionId = marketplaceFinalPayload.data.id;
+  assert.equal(marketplaceFinalPayload.data.revision, 1);
+  const marketplaceDecisionPath = `${marketplaceAmountPath}/${encodeURIComponent(marketplaceFinalVersionId)}/decision`;
+  let marketplaceDecisionResponse = await request(marketplaceDecisionPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+  });
+  assert.equal(marketplaceDecisionResponse.status, 200, 'the customer approval is bound to their session');
+  marketplaceDecisionResponse = await request(marketplaceDecisionPath, sessionF.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+  });
+  const marketplaceDecisionPayload = await marketplaceDecisionResponse.json();
+  assert.equal(marketplaceDecisionResponse.status, 200, 'the selected specialist supplies the independent second approval');
+  assert.equal(marketplaceDecisionPayload.data.status, 'approved');
+
+  let benefitInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionA.token, {
+    method: 'POST', body: JSON.stringify({ contractId: marketplaceCommissionContractId }),
+  });
+  assert.equal(benefitInvoiceResponse.status, 404, 'a different specialist cannot claim or invoice another specialist contract');
+  benefitInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ contractId: marketplaceCommissionContractId }),
+  });
+  assert.equal(benefitInvoiceResponse.status, 403, 'customers cannot issue specialist commission invoices');
+  benefitInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionF.token, {
+    method: 'POST', body: JSON.stringify({ contractId: marketplaceCommissionContractId }),
+  });
+  const benefitInvoicePayload = await benefitInvoiceResponse.json();
+  assert.equal(benefitInvoiceResponse.status, 200,
+    `the eligible specialist receives the captured first-contract exemption: ${JSON.stringify(benefitInvoicePayload)}\\n${logs}`);
+  assert.equal(benefitInvoicePayload.kind, 'first_contract_commission_exempt');
+  assert.equal(benefitInvoicePayload.data.finalAmountMinor, '55000');
+  const marketplaceRedemption = await admin.query(`SELECT contract_id,amount_version_id,policy_version,final_amount_minor
+    FROM public.specialist_first_commission_redemptions WHERE specialist_id=$1`, [profileF]);
+  assert.equal(marketplaceRedemption.rowCount, 1, 'the HTTP lifecycle consumes at most one immutable specialist quota');
+  assert.deepEqual(marketplaceRedemption.rows[0], {
+    contract_id: marketplaceCommissionContractId,
+    amount_version_id: marketplaceFinalVersionId,
+    policy_version: 1,
+    final_amount_minor: '55000',
+  }, 'the redemption records the active creation-time campaign and the exact approved final amount');
+  assert.equal((await admin.query(`SELECT count(*)::int AS count FROM public.commission_invoices WHERE contract_id=$1`,
+    [marketplaceCommissionContractId])).rows[0].count, 0, 'exemption creates neither an invoice nor a commission debt row');
+  const benefitStatusResponse = await request('/api/specialists/me/first-contract-benefit', sessionF.token);
+  const benefitStatusPayload = await benefitStatusResponse.json();
+  assert.equal(benefitStatusResponse.status, 200);
+  assert.equal(benefitStatusPayload.data.benefit.state, 'consumed');
+  assert.equal(benefitStatusPayload.data.benefit.remaining, 0);
+  const benefitInvoiceList = await request('/api/specialists/me/commission-invoices', sessionF.token);
+  assert.deepEqual((await benefitInvoiceList.json()).data, [], 'the exemption is not misrepresented as a payable invoice');
+
+  const cancelRace = await Promise.all([1, 2].map(async () => {
+    const res = await transitionPost(sessionCustomer, workflowCancelRequestId, 'waiting_for_offers', 'cancel');
+    return { status: res.status, payload: await res.json() };
+  }));
+  assert.deepEqual(cancelRace.map((item) => item.status).sort((a, b) => a - b), [200, 409],
+    'concurrent lifecycle transitions use compare-and-swap so exactly one cancel wins');
+  assert.equal((await admin.query(`SELECT status FROM public.requests WHERE id=$1`, [workflowCancelRequestId])).rows[0].status,
+    'cancelled');
+
+  const bookingTransitionResponse = await request(`/api/bookings/${encodeURIComponent(directBookingId)}`, sessionCustomer.token, {
+    method: 'PATCH', body: JSON.stringify({ action: 'settle' }),
+  });
+  const bookingTransitionPayload = await bookingTransitionResponse.json();
+  assert.equal(bookingTransitionResponse.status, 409);
+  assert.equal(bookingTransitionPayload.error, 'SERVER_OWNED_ACTION',
+    'the booking PATCH cannot settle or release funds outside the dedicated finance workflow');
 
   let response = await request(qualificationEndpoint, sessionA.token);
   let payload = await response.json();
@@ -581,6 +1334,248 @@ try {
     isActive: active,
     priceOverride,
   });
+
+  // A brand-new account has no claim and has not completed identity review.
+  // The services page must still load its DB catalog and accept the first
+  // server-resolved service selection, while unrelated capability writes stay
+  // blocked by the default onboarding gate before and after that selection.
+  const portfolioEndpoint = '/api/specialists/me/portfolio';
+  let onboardingResponse = await request(portfolioEndpoint, sessionE.token, {
+    method: 'POST', body: JSON.stringify({ title: 'must remain locked during onboarding' }),
+  });
+  let onboardingPayload = await onboardingResponse.json();
+  assert.equal(onboardingResponse.status, 403);
+  assert.equal(onboardingPayload.error, 'ONBOARDING_REQUIRED',
+    'unrelated portfolio writes remain fail-closed before the first service claim');
+
+  onboardingResponse = await request(endpoint, sessionE.token);
+  onboardingPayload = await onboardingResponse.json();
+  assert.equal(onboardingResponse.status, 200,
+    `an unclaimed specialist can load the active catalog: ${JSON.stringify(onboardingPayload)}\n${logs}`);
+  assert.equal(onboardingPayload.data.configs.length, 0);
+  assert.equal(onboardingPayload.data.offered.length, 0);
+  assert.ok(onboardingPayload.data.catalog.some(item => item.id === service),
+    'the first service picker is populated from the active database catalog');
+  const directCatalogEntry = onboardingPayload.data.catalog.find(item => item.id === service);
+  assert.equal(directCatalogEntry.categoryId, category, 'the picker keeps the actual root category');
+  assert.equal(directCatalogEntry.subcategoryId, subcategory, 'the picker keeps the dependent subcategory tag');
+  const groupedCatalogEntry = onboardingPayload.data.catalog.find(item => item.id === groupedService);
+  assert.equal(groupedCatalogEntry.categoryId, category);
+  assert.equal(groupedCatalogEntry.subcategoryId, subcategory);
+  assert.equal(groupedCatalogEntry.groupId, serviceGroup, 'a third-level catalog group remains an explicit dependent tag');
+  assert.equal(groupedCatalogEntry.risk, 'HIGH');
+  assert.ok(groupedCatalogEntry.evidenceHints.length > 0,
+    'the authenticated specialist picker receives the service-specific evidence preview');
+  assert.equal(groupedCatalogEntry.reasonFa, undefined,
+    'the specialist picker does not expose the internal decision justification');
+  assert.ok(!onboardingPayload.data.catalog.some(item => item.id === inactiveService),
+    'an active service beneath an inactive group is not offered in the picker');
+  assert.ok(!onboardingPayload.data.catalog.some(item => item.id === deepService),
+    'a service below the supported root → subcategory → group depth is not selectable');
+
+  onboardingResponse = await request(endpoint, sessionE.token, {
+    method: 'POST', body: JSON.stringify({ ...body(true, 1400), serviceId: inactiveService }),
+  });
+  assert.equal(onboardingResponse.status, 404,
+    'the save endpoint also fails closed for an inactive ancestor, even when a client bypasses the picker');
+  onboardingResponse = await request(endpoint, sessionE.token, {
+    method: 'POST', body: JSON.stringify({ ...body(true, 1400), serviceId: deepService }),
+  });
+  assert.equal(onboardingResponse.status, 404,
+    'the save endpoint rejects a fourth-level category path, matching the database catalog projection');
+
+  let specialtyResponse = await request(specialtyEndpoint, sessionE.token, {
+    method: 'PUT', body: JSON.stringify({ serviceId: deepService }),
+  });
+  let specialtyPayload = await specialtyResponse.json();
+  assert.equal(specialtyResponse.status, 400,
+    'the primary-selection API independently rejects a service below a fourth-level category');
+  assert.equal(specialtyPayload.error, 'INVALID_SPECIALTY');
+
+  specialtyResponse = await request(specialtyEndpoint, sessionE.token, {
+    method: 'PUT', body: JSON.stringify({}),
+  });
+  specialtyPayload = await specialtyResponse.json();
+  assert.equal(specialtyResponse.status, 400,
+    'a primary service is mandatory; an empty request cannot clear the specialist selection');
+  assert.equal(specialtyPayload.error, 'PRIMARY_SERVICE_REQUIRED');
+
+  specialtyResponse = await request(specialtyEndpoint, sessionE.token, {
+    method: 'PUT', body: JSON.stringify({ serviceIds: [service, groupedService] }),
+  });
+  specialtyPayload = await specialtyResponse.json();
+  assert.equal(specialtyResponse.status, 400,
+    'the claim API rejects more than one primary service before touching persisted claims');
+  assert.equal(specialtyPayload.error, 'MULTIPLE_PRIMARY_SERVICES_NOT_ALLOWED');
+
+  specialtyResponse = await request(specialtyEndpoint, sessionE.token, {
+    method: 'PUT', body: JSON.stringify({ serviceId: service }),
+  });
+  const emptyTagBody = await specialtyResponse.text();
+  try { specialtyPayload = JSON.parse(emptyTagBody); }
+  catch { throw new Error(`single-primary selection returned non-JSON (${specialtyResponse.status}): ${emptyTagBody}\\n${logs}`); }
+  assert.equal(specialtyResponse.status, 200,
+    `a single primary service persists without requiring subcategories: ${JSON.stringify(specialtyPayload)}\n${logs}`);
+  assert.equal(specialtyPayload.data.selectedCount, 1);
+  assert.deepEqual(specialtyPayload.data.subcategoryIds, [],
+    'zero related subcategories is an accepted persisted selection');
+
+  specialtyResponse = await request(specialtyEndpoint, sessionE.token, {
+    method: 'PUT', body: JSON.stringify({ serviceId: service, subcategoryIds: [subcategory, relatedSubcategory] }),
+  });
+  specialtyPayload = await specialtyResponse.json();
+  assert.equal(specialtyResponse.status, 200,
+    `optional related subcategories persist on the one primary claim: ${JSON.stringify(specialtyPayload)}\n${logs}`);
+  assert.deepEqual(specialtyPayload.data.subcategoryIds, [subcategory, relatedSubcategory]);
+
+  specialtyResponse = await request(specialtyEndpoint, sessionE.token);
+  specialtyPayload = await specialtyResponse.json();
+  assert.equal(specialtyResponse.status, 200);
+  assert.equal(specialtyPayload.data.activeServiceCount, 1);
+  assert.equal(specialtyPayload.data.primaryService.serviceId, service);
+  assert.deepEqual(specialtyPayload.data.primaryService.subcategoryIds, [subcategory, relatedSubcategory],
+    'the selected service and all optional tags are read back from PostgreSQL');
+  assert.equal(specialtyPayload.data.selected.length, 1);
+  const directClaim = specialtyPayload.data.selected[0];
+  assert.equal(directClaim.categoryName, 'HTTP service fixture');
+  assert.equal(directClaim.subcategoryName, 'HTTP service subcategory');
+  assert.equal(directClaim.groupName, null);
+
+  const publicSearchResponse = await request(`${publicSpecialistsEndpoint}?search=${encodeURIComponent(serviceName)}`, sessionCustomer.token);
+  const publicSearchPayload = await publicSearchResponse.json();
+  assert.equal(publicSearchResponse.status, 200,
+    `public specialist search remains available to customer sessions: ${JSON.stringify(publicSearchPayload)}\n${logs}`);
+  const publicSearchIds = publicSearchPayload.data.items.map((item) => item.id);
+  assert.ok(publicSearchIds.includes(profileC),
+    'public search finds the identity-approved specialist with an approved, active service claim');
+  assert.ok(!publicSearchIds.includes(profileD),
+    'public search does not expose a specialist whose service qualification is review-required');
+  const roleRestrictedSearchResponse = await request(`${publicSpecialistsEndpoint}?search=${encodeURIComponent(serviceName)}`, sessionE.token);
+  assert.equal(roleRestrictedSearchResponse.status, 403,
+    'specialist-role sessions cannot use customer-only marketplace search');
+
+  specialtyResponse = await request(specialtyEndpoint, sessionEReauth.token);
+  specialtyPayload = await specialtyResponse.json();
+  assert.equal(specialtyResponse.status, 200,
+    `a newly authenticated session reads the same persisted selection: ${JSON.stringify(specialtyPayload)}\n${logs}`);
+  assert.equal(specialtyPayload.data.activeServiceCount, 1);
+  assert.equal(specialtyPayload.data.primaryService.serviceId, service);
+  assert.deepEqual(specialtyPayload.data.primaryService.subcategoryIds, [subcategory, relatedSubcategory],
+    'the service and optional subcategories survive a fresh session');
+
+  specialtyResponse = await request(specialtyEndpoint, sessionE.token, {
+    method: 'PUT', body: JSON.stringify({ serviceId: service, subcategoryIds: [subcategory, inactiveGroup] }),
+  });
+  specialtyPayload = await specialtyResponse.json();
+  assert.equal(specialtyResponse.status, 400,
+    'inactive or non-sibling category nodes cannot be stored as related subcategories');
+  assert.equal(specialtyPayload.error, 'INVALID_SUBCATEGORY_SELECTION');
+  specialtyResponse = await request(specialtyEndpoint, sessionE.token);
+  specialtyPayload = await specialtyResponse.json();
+  assert.equal(specialtyPayload.data.primaryService.serviceId, service);
+  assert.deepEqual(specialtyPayload.data.primaryService.subcategoryIds, [subcategory, relatedSubcategory],
+    'a rejected related-subcategory write leaves the previous selection unchanged');
+
+  specialtyResponse = await request(specialtyEndpoint, sessionE.token, {
+    method: 'PUT', body: JSON.stringify({ serviceId: service, subcategoryIds: [' '] }),
+  });
+  assert.equal(specialtyResponse.status, 400, 'blank subcategory identifiers are rejected');
+  specialtyResponse = await request(specialtyEndpoint, sessionE.token, {
+    method: 'PUT', body: JSON.stringify({ serviceIds: [] }),
+  });
+  assert.equal(specialtyResponse.status, 400,
+    'an explicit empty legacy list cannot clear the required primary service');
+  specialtyResponse = await request(specialtyEndpoint, sessionE.token, {
+    method: 'PUT', body: JSON.stringify({ serviceIds: [service, groupedService] }),
+  });
+  assert.equal(specialtyResponse.status, 400,
+    'the legacy serviceIds spelling never permits two primary services');
+
+  specialtyResponse = await request(specialtyEndpoint, sessionE.token, {
+    method: 'PUT', body: JSON.stringify({ serviceId: groupedService, subcategoryIds: [subcategory] }),
+  });
+  specialtyPayload = await specialtyResponse.json();
+  assert.equal(specialtyResponse.status, 200,
+    `changing the primary service replaces the former claim: ${JSON.stringify(specialtyPayload)}\n${logs}`);
+  const primarySwitch = await admin.query(`SELECT service_id,is_active FROM public.specialist_services
+    WHERE specialist_id=$1 ORDER BY service_id`, [profileE]);
+  assert.equal(primarySwitch.rows.filter(row => row.is_active).length, 1,
+    'switching the primary service leaves exactly one active specialist_service row');
+  assert.equal(primarySwitch.rows.find(row => row.service_id === service)?.is_active, false);
+  assert.equal(primarySwitch.rows.find(row => row.service_id === groupedService)?.is_active, true);
+  await assert.rejects(
+    admin.query(`INSERT INTO public.specialist_services(specialist_id,service_id,is_active)
+      VALUES ($1,$2,true)`, [profileE, backupService]),
+    error => error.code === '23505',
+    'the database partial unique index rejects a second active primary claim even if an API guard is bypassed',
+  );
+
+  // Restore the direct service as primary for the onboarding/configuration checks below.
+  specialtyResponse = await request(specialtyEndpoint, sessionE.token, {
+    method: 'PUT', body: JSON.stringify({ serviceId: service, subcategoryIds: [subcategory, relatedSubcategory] }),
+  });
+  assert.equal(specialtyResponse.status, 200);
+
+  onboardingResponse = await request(endpoint, sessionE.token, {
+    method: 'POST', body: JSON.stringify(body(true, 1500)),
+  });
+  onboardingPayload = await onboardingResponse.json();
+  assert.equal(onboardingResponse.status, 200,
+    `the first service claim/configuration succeeds during onboarding: ${JSON.stringify(onboardingPayload)}\n${logs}`);
+  assert.equal(onboardingPayload.success, true);
+  assert.equal(onboardingPayload.data.serviceId, service);
+  const firstOnboardingClaim = await admin.query(`SELECT s.is_active AS claim_active,c.id AS config_id,
+      c.is_active AS config_active,q.status AS qualification_status
+    FROM public.specialist_services s
+    LEFT JOIN public.service_booking_configs c ON c.specialist_id=s.specialist_id AND c.service_id=s.service_id
+    LEFT JOIN public.specialist_service_qualifications q ON q.specialist_id=s.specialist_id AND q.service_id=s.service_id
+    WHERE s.specialist_id=$1 AND s.service_id=$2`, [profileE, service]);
+  assert.equal(firstOnboardingClaim.rowCount, 1, 'the first claim is persisted once for the session-bound specialist');
+  assert.equal(firstOnboardingClaim.rows[0].claim_active, true);
+  assert.ok(firstOnboardingClaim.rows[0].config_id);
+  assert.equal(firstOnboardingClaim.rows[0].config_active, true);
+  assert.equal(firstOnboardingClaim.rows[0].qualification_status, 'review_required',
+    'the selected service creates server-derived review state, never client-approved qualification');
+  assert.equal(await resolveSpecialistOnboardingComplete(userE), false,
+    'an active service claim alone does not complete identity onboarding');
+  assert.equal(await resolveSpecialistOnboardingPath(userE), '/specialist/verification',
+    'once the service is active, identity verification is the next route');
+
+  onboardingResponse = await request(portfolioEndpoint, sessionE.token, {
+    method: 'POST', body: JSON.stringify({ title: 'still locked until identity approval' }),
+  });
+  onboardingPayload = await onboardingResponse.json();
+  assert.equal(onboardingResponse.status, 403);
+  assert.equal(onboardingPayload.error, 'ONBOARDING_REQUIRED',
+    'the onboarding opt-in is limited to the service configuration endpoint while identity remains pending');
+
+  assert.equal(await resolveSpecialistOnboardingComplete(userF), false,
+    'reviewed identity alone does not complete onboarding without an active catalog service');
+  assert.equal(await resolveSpecialistOnboardingPath(userF), '/specialist/services',
+    'the service step takes precedence even for an already-approved legacy specialist');
+  assert.equal(await resolveSpecialistOnboardingComplete(userA), true,
+    'reviewer-approved identity plus an active service claim completes onboarding under RLS');
+  assert.equal(await resolveSpecialistOnboardingPath(userA), '/specialist/dashboard',
+    'the canonical final onboarding destination is the specialist dashboard');
+
+  onboardingResponse = await request(endpoint, sessionE.token, {
+    method: 'DELETE', body: JSON.stringify({ serviceId: service }),
+  });
+  onboardingPayload = await onboardingResponse.json();
+  assert.equal(onboardingResponse.status, 409,
+    'the required primary service cannot be deleted; it can only be replaced with another active catalog service');
+  assert.equal(onboardingPayload.error, 'PRIMARY_SERVICE_REQUIRED');
+  assert.equal(await resolveSpecialistOnboardingComplete(userE), false,
+    'the required service remains selected while identity is pending');
+  assert.equal(await resolveSpecialistOnboardingPath(userE), '/specialist/verification');
+  assert.deepEqual((await admin.query(`SELECT s.is_active AS claim_active,c.is_active AS config_active,q.status
+    FROM public.specialist_services s JOIN public.service_booking_configs c
+      ON c.specialist_id=s.specialist_id AND c.service_id=s.service_id
+      JOIN public.specialist_service_qualifications q ON q.specialist_id=s.specialist_id AND q.service_id=s.service_id
+    WHERE s.specialist_id=$1 AND s.service_id=$2`, [profileE, service])).rows[0],
+    { claim_active: true, config_active: true, status: 'review_required' },
+    'a rejected delete leaves the primary service, delivery configuration, and qualification history unchanged');
+
   response = await request(endpoint, sessionA.token, { method: 'POST', body: JSON.stringify(body(true, 1200)) });
   payload = await response.json();
   assert.equal(response.status, 200, `owner HTTP insert failed (${response.status}): ${JSON.stringify(payload)}\n${logs}`);
@@ -599,6 +1594,29 @@ try {
   assert.equal(firstState.rows[0].claim_active, true);
   assert.equal(firstState.rows[0].qualification_status, 'review_required');
 
+  const secondServiceResponse = await request(endpoint, sessionA.token, {
+    method: 'POST', body: JSON.stringify({ ...body(true, 1700), serviceId: backupService }),
+  });
+  const secondServicePayload = await secondServiceResponse.json();
+  assert.equal(secondServiceResponse.status, 200,
+    `changing the primary service also saves its delivery settings: ${JSON.stringify(secondServicePayload)}\\n${logs}`);
+  const secondConfigId = secondServicePayload.data.id;
+  assert.notEqual(secondConfigId, firstConfigId);
+  assert.equal((await admin.query(`SELECT count(*)::int AS count FROM public.service_booking_configs WHERE specialist_id=$1`,
+    [profileA])).rows[0].count, 2, 'the retired configuration row is retained as history');
+  const switchedServices = await admin.query(`SELECT ss.service_id,ss.is_active AS claim_active,
+      config.is_active AS config_active
+    FROM public.specialist_services ss
+    LEFT JOIN public.service_booking_configs config
+      ON config.specialist_id=ss.specialist_id AND config.service_id=ss.service_id
+    WHERE ss.specialist_id=$1`, [profileA]);
+  assert.equal(switchedServices.rows.filter(row => row.claim_active).length, 1,
+    'a delivery-config write cannot activate multiple primary service claims');
+  assert.equal(switchedServices.rows.find(row => row.service_id === service)?.claim_active, false);
+  assert.equal(switchedServices.rows.find(row => row.service_id === service)?.config_active, false);
+  assert.equal(switchedServices.rows.find(row => row.service_id === backupService)?.claim_active, true);
+  assert.equal(switchedServices.rows.find(row => row.service_id === backupService)?.config_active, true);
+
   // Simultaneous retries must converge on the same unique config and claim.
   const raceResponses = await Promise.all([
     request(endpoint, sessionA.token, { method: 'POST', body: JSON.stringify(body(true, 1200)) }),
@@ -616,8 +1634,14 @@ try {
   response = await request(endpoint, sessionAReauth.token);
   payload = await response.json();
   assert.equal(response.status, 200, `owner HTTP retrieval failed: ${JSON.stringify(payload)}\n${logs}`);
+  assert.equal(payload.data.primaryService.serviceId, service);
+  assert.equal(payload.data.activeServiceCount, 1);
+  assert.equal(payload.data.configs.length, 1,
+    'only the current primary service configuration is returned for editing');
   assert.ok(payload.data.configs.some(config => config.id === firstConfigId && config.priceOverride === 1200));
-  assert.ok(payload.data.offered.some(item => item.serviceId === service));
+  assert.ok(!payload.data.configs.some(config => config.id === secondConfigId),
+    'the retired service configuration is not presented as a second editable offer');
+  assert.ok(payload.data.offered.some(item => item.serviceId === service && item.isActive));
   response = await request(qualificationEndpoint, sessionA.token);
   payload = await response.json();
   const registeredQualification = payload.data.services.find(item => item.serviceId === service);
@@ -627,8 +1651,8 @@ try {
     'valid delivery registration opens qualification evaluation, not approval');
 
   // PUT is the same update contract as POST and must edit in place, not create a
-  // duplicate. Turning the service off must also retire the claim used by other
-  // eligibility and marketplace reads (the previously missed synchronization).
+  // duplicate. Disabling the offer retires delivery availability but preserves
+  // the one mandatory primary-service selection.
   response = await request(endpoint, sessionA.token, { method: 'PUT', body: JSON.stringify(body(false, 2400)) });
   payload = await response.json();
   assert.equal(response.status, 200, `owner HTTP update failed: ${JSON.stringify(payload)}\n${logs}`);
@@ -640,7 +1664,7 @@ try {
   assert.equal(updatedState.rowCount, 1);
   assert.equal(updatedState.rows[0].price_override, '2400.00');
   assert.equal(updatedState.rows[0].is_active, false);
-  assert.equal(updatedState.rows[0].claim_active, false, 'disabled config deactivates the service claim');
+  assert.equal(updatedState.rows[0].claim_active, true, 'disabling delivery settings does not remove the required primary service');
 
   response = await request(endpoint, sessionA.token, { method: 'POST', body: JSON.stringify(body(true, 2600)) });
   payload = await response.json();
@@ -668,7 +1692,166 @@ try {
   assert.equal((await admin.query(`SELECT specialist_id FROM public.service_booking_configs WHERE id=$1`, [firstConfigId])).rows[0].specialist_id, profileA);
   assert.equal((await admin.query(`SELECT count(*)::int AS count FROM public.service_booking_configs WHERE specialist_id=$1 AND service_id=$2`, [profileB, service])).rows[0].count, 1);
 
-  console.log('Disposable PostgreSQL/RLS incentive coverage: direct-booking and accepted Marketplace snapshots; partial agreed amount; no consumption for cancellation, one-sided approval, rejection, or open dispute; claim after dispute closure retry; competing-eligible-contract race with exactly one redemption; no invoice/debt for exempt winners; 5% invoice for the next contract; idempotent retries; immutable snapshots/policies; scheduled non-retroactive policy version; participant isolation; and specialist-vs-Super-Admin RLS passed using karixo_runtime.');
+  response = await request(endpoint, sessionB.token, {
+    method: 'DELETE', body: JSON.stringify({ serviceId: service, specialistId: profileA }),
+  });
+  payload = await response.json();
+  assert.equal(response.status, 409,
+    `the mandatory primary service cannot be removed: ${JSON.stringify(payload)}\n${logs}`);
+  assert.equal(payload.error, 'PRIMARY_SERVICE_REQUIRED');
+  const unchangedOwnerRows = await admin.query(`SELECT c.is_active AS config_active,s.is_active AS claim_active
+    FROM public.service_booking_configs c JOIN public.specialist_services s
+      ON s.specialist_id=c.specialist_id AND s.service_id=c.service_id
+    WHERE c.specialist_id=ANY($1::text[]) AND c.service_id=$2 ORDER BY c.specialist_id`, [[profileA, profileB], service]);
+  assert.deepEqual(unchangedOwnerRows.rows, [
+    { config_active: true, claim_active: true },
+    { config_active: true, claim_active: true },
+  ], 'a rejected delete changes neither the caller’s service nor another specialist’s service');
+  response = await request(endpoint, sessionB.token);
+  payload = await response.json();
+  assert.equal(payload.data.configs.find(config => config.serviceId === service)?.isActive, true,
+    'the current primary service remains configured after a rejected delete');
+
+  const benefitPolicyPath = '/api/admin/finance/first-contract-benefit';
+  let benefitPolicyResponse = await request(benefitPolicyPath, sessionCustomer.token);
+  assert.equal(benefitPolicyResponse.status, 403, 'customers cannot read Super Admin campaign administration');
+  benefitPolicyResponse = await request(benefitPolicyPath, sessionAdminNoStepUp.token);
+  const policyHistoryPayload = await benefitPolicyResponse.json();
+  assert.equal(benefitPolicyResponse.status, 200, 'authorized finance staff can read the append-only policy history');
+  assert.ok(policyHistoryPayload.data.some((row) => row.version === 1));
+  const policyWithoutStepUp = await request(benefitPolicyPath, sessionAdminNoStepUp.token, {
+    method: 'POST', body: JSON.stringify({
+      name: 'Must not publish without fresh step-up', enabled: false,
+      reason: 'HTTP regression for missing server-side step-up',
+      effectiveFrom: new Date(Date.now() + 30 * 60_000).toISOString(),
+    }),
+  });
+  assert.equal(policyWithoutStepUp.status, 403, 'policy publication refuses a session without fresh server-recorded step-up');
+  assert.equal((await policyWithoutStepUp.json()).error, 'STEP_UP_REQUIRED');
+
+  const policyName = `HTTP disposable policy ${suffix}`;
+  const policyReason = 'HTTP regression verifies future append-only policy publication';
+  const policyEffectiveFrom = new Date(Date.now() + 30 * 60_000);
+  const freshStepUpBeforePublish = await runWithRlsUserIdentity({ kind: 'user', subject: userAdmin }, () =>
+    freshSessionStepUp(userAdmin, hashToken(sessionAdmin.token)));
+  assert.equal(freshStepUpBeforePublish?.method, 'totp',
+    'the campaign mutation uses the exact same session with recent server-recorded step-up');
+  benefitPolicyResponse = await request(benefitPolicyPath, sessionAdmin.token, {
+    method: 'POST', body: JSON.stringify({
+      name: policyName, enabled: false, reason: policyReason, effectiveFrom: policyEffectiveFrom.toISOString(),
+    }),
+  });
+  const publishedPolicyPayload = await benefitPolicyResponse.json();
+  assert.equal(benefitPolicyResponse.status, 201,
+    `freshly stepped-up Super Admin publishes through the real route: ${JSON.stringify(publishedPolicyPayload)}\\n${logs}`);
+  assert.equal(publishedPolicyPayload.data.version, 3, 'publication appends to the existing policy history');
+  const publishedPolicy = await admin.query(`SELECT version,name,enabled,effective_from,change_reason,created_by
+    FROM public.first_contract_commission_policies WHERE version=$1`, [publishedPolicyPayload.data.version]);
+  assert.equal(publishedPolicy.rowCount, 1);
+  assert.deepEqual(publishedPolicy.rows[0], {
+    version: 3, name: policyName, enabled: false, effective_from: policyEffectiveFrom,
+    change_reason: policyReason, created_by: userAdmin,
+  }, 'the API stores the exact auditable future version and verified actor');
+  assert.equal((await admin.query(`SELECT count(*)::int AS count FROM public.financial_audit_logs
+    WHERE action='first_contract_commission_policy_published' AND entity_id='3' AND actor_id=$1`, [userAdmin])).rows[0].count,
+    1, 'policy publication appends its financial audit record');
+
+  reconciliationInvoiceId = invoiceA.invoice.id;
+  await admin.query(`UPDATE public.commission_invoices
+    SET issued_at=issued_at-interval '30 days',due_at=due_at-interval '30 days',
+      grace_until=CASE WHEN grace_until IS NULL THEN NULL ELSE grace_until-interval '30 days' END
+    WHERE id=$1`, [reconciliationInvoiceId]);
+  const reconciliationResponse = await request('/api/admin/reconciliation', sessionAdmin.token, { method: 'POST' });
+  const reconciliationPayload = await reconciliationResponse.json();
+  assert.equal(reconciliationResponse.status, 200,
+    `step-up-protected reconciliation runs under the staff RLS identity: ${JSON.stringify(reconciliationPayload)}\n${logs}`);
+  assert.equal(reconciliationPayload.data.totalChecks, 10, 'reconciliation includes the commission-invoice due-date check');
+  const invoiceFinding = reconciliationPayload.data.discrepancies.find((item) =>
+    item.type === 'commission_invoice_past_due_review' && item.entityId === reconciliationInvoiceId);
+  assert.ok(invoiceFinding, 'past-due issued commission invoice is visible to cross-user finance reconciliation');
+  assert.equal(invoiceFinding.severity, 'high');
+  assert.equal(invoiceFinding.metadata.amountMinor, '5000');
+  assert.equal(invoiceFinding.metadata.status, 'issued');
+  const recordedInvoiceFinding = await admin.query(`SELECT match_status FROM public.reconciliation_records WHERE karixo_ref=$1`,
+    [`commission_invoice:${reconciliationInvoiceId}`]);
+  assert.equal(recordedInvoiceFinding.rowCount, 1, 'the invoice finding is appended to the human-review audit trail');
+  assert.equal(recordedInvoiceFinding.rows[0].match_status, 'commission_invoice_past_due_review');
+
+  await assert.rejects(
+    withRlsUserTransaction(db, { kind: 'user', subject: userA }, (tx) => tx.execute(sql`
+      INSERT INTO public.specialist_services(specialist_id,service_id,is_active,subcategory_ids)
+      VALUES (${profileD},${repairService},false,ARRAY[]::text[])
+    `)),
+    (error) => (error?.cause?.code ?? error?.code) === '42501',
+    'the database must reject non-admin cross-specialist claim writes despite the admin mapping policy',
+  );
+
+  const legacyMappingResponse = await request(`/api/admin/catalog/unmapped/${unmappedSkillId}`, sessionAdmin.token, {
+    method: 'PATCH', body: JSON.stringify({ action: 'map', serviceId: backupService, note: 'Keep legacy mapping secondary' }),
+  });
+  const legacyMappingPayload = await legacyMappingResponse.json();
+  assert.equal(legacyMappingResponse.status, 200,
+    `admin legacy mapping must preserve the one active primary: ${JSON.stringify(legacyMappingPayload)}\\n${logs}`);
+  assert.deepEqual(legacyMappingPayload.data, { isPrimary: false, isSelectable: true, hasActivePrimary: true });
+  let mappedClaims = await admin.query(`SELECT service_id,is_active FROM public.specialist_services
+    WHERE specialist_id=$1`, [profileD]);
+  let claimState = new Map(mappedClaims.rows.map((row) => [row.service_id, row.is_active]));
+  assert.equal(claimState.get(service), true);
+  assert.equal(claimState.get(backupService), false);
+  assert.equal([...claimState.values()].filter(Boolean).length, 1,
+    'mapping another legacy skill never creates a second active primary');
+  assert.equal((await admin.query(`SELECT is_active FROM public.service_booking_configs
+    WHERE specialist_id=$1 AND service_id=$2`, [profileD, backupService])).rows[0].is_active, false,
+    'a secondary legacy mapping cannot retain active delivery configuration');
+  assert.equal((await admin.query(`SELECT count(*)::int AS count FROM public.specialist_service_qualifications
+    WHERE specialist_id=$1 AND service_id=$2`, [profileD, backupService])).rows[0].count, 1,
+    'legacy mapping and its derived qualification commit together');
+  assert.equal((await admin.query(`SELECT status,mapped_service_id FROM public.specialist_skills_unmapped WHERE id=$1`,
+    [unmappedSkillId])).rows[0].status, 'mapped');
+
+  const inactiveMappingResponse = await request(`/api/admin/catalog/unmapped/${unmappedInactiveSkillId}`, sessionAdmin.token, {
+    method: 'PATCH', body: JSON.stringify({ action: 'map', serviceId: inactiveService }),
+  });
+  const inactiveMappingPayload = await inactiveMappingResponse.json();
+  assert.equal(inactiveMappingResponse.status, 200,
+    `an active service under an inactive ancestor stays historical, not primary: ${JSON.stringify(inactiveMappingPayload)}\\n${logs}`);
+  assert.deepEqual(inactiveMappingPayload.data, { isPrimary: false, isSelectable: false, hasActivePrimary: true });
+  mappedClaims = await admin.query(`SELECT service_id,is_active FROM public.specialist_services WHERE specialist_id=$1`, [profileD]);
+  claimState = new Map(mappedClaims.rows.map((row) => [row.service_id, row.is_active]));
+  assert.equal(claimState.get(service), true);
+  assert.equal(claimState.get(inactiveService), false,
+    'catalog ancestry, not only services.is_active, controls primary eligibility');
+  assert.equal([...claimState.values()].filter(Boolean).length, 1);
+  assert.equal((await admin.query(`SELECT is_active FROM public.service_booking_configs
+    WHERE specialist_id=$1 AND service_id=$2`, [profileD, inactiveService])).rows[0].is_active, false);
+
+  // Simulate catalog retirement after an earlier valid claim. A valid admin
+  // mapping retires the stale claim/config and safely becomes the new primary.
+  await admin.query(`UPDATE public.categories SET is_active=false WHERE id=$1`, [subcategory]);
+  const repairMappingResponse = await request(`/api/admin/catalog/unmapped/${unmappedRepairSkillId}`, sessionAdmin.token, {
+    method: 'PATCH', body: JSON.stringify({ action: 'map', serviceId: repairService }),
+  });
+  const repairMappingPayload = await repairMappingResponse.json();
+  assert.equal(repairMappingResponse.status, 200,
+    `a valid mapping can replace a stale primary: ${JSON.stringify(repairMappingPayload)}\\n${logs}`);
+  assert.deepEqual(repairMappingPayload.data, { isPrimary: true, isSelectable: true, hasActivePrimary: true });
+  mappedClaims = await admin.query(`SELECT service_id,is_active FROM public.specialist_services WHERE specialist_id=$1`, [profileD]);
+  claimState = new Map(mappedClaims.rows.map((row) => [row.service_id, row.is_active]));
+  assert.equal(claimState.get(service), false, 'a claim under a deactivated category is retired atomically');
+  assert.equal(claimState.get(backupService), false);
+  assert.equal(claimState.get(inactiveService), false);
+  assert.equal(claimState.get(repairService), true);
+  assert.equal([...claimState.values()].filter(Boolean).length, 1);
+  assert.equal((await admin.query(`SELECT is_active FROM public.service_booking_configs
+    WHERE specialist_id=$1 AND service_id=$2`, [profileD, backupService])).rows[0].is_active, false);
+  assert.deepEqual((await admin.query(`SELECT skills FROM public.specialist_profiles WHERE id=$1`, [profileD])).rows[0].skills,
+    [repairServiceName], 'the display cache is derived from the one active service claim after replacement');
+  for (const mappedId of [unmappedSkillId, unmappedInactiveSkillId, unmappedRepairSkillId]) {
+    assert.equal((await admin.query(`SELECT status FROM public.specialist_skills_unmapped WHERE id=$1`, [mappedId])).rows[0].status,
+      'mapped', 'all admin resolutions retain their audit status');
+  }
+
+  console.log('Disposable PostgreSQL/RLS HTTP coverage: required single-primary selection with optional subcategories; legacy admin mapping preserving the primary, rejecting inactive ancestry, and replacing stale claims/configs; qualification boundaries; direct-booking and Marketplace completion/confirmation over HTTP; authenticated amount proposal and bilateral approval; first-contract redemption/exemption and commission-invoice issuance/list/idempotency with participant isolation; mock-only Marketplace capture; request-transition and booking PATCH boundaries (server-owned actions, pending-payment and cancellation races, atomic request/escrow completion, CAS race); staff TOTP step-up and RLS-bound reconciliation.');
 } finally {
   if (server && server.exitCode === null) {
     server.kill('SIGTERM');
@@ -678,12 +1861,22 @@ try {
     ]);
   }
   if (appPool) await appPool.end().catch(() => {});
+  if (reconciliationInvoiceId) {
+    await admin.query('DELETE FROM public.reconciliation_records WHERE karixo_ref=$1', [`commission_invoice:${reconciliationInvoiceId}`]).catch(() => {});
+    await admin.query('DELETE FROM public.commission_invoices WHERE id=$1', [reconciliationInvoiceId]).catch(() => {});
+  }
   await admin.query('DELETE FROM public.commission_invoices WHERE contract_id IN (SELECT id FROM public.service_contracts WHERE booking_id=$1)', [directBookingId]).catch(() => {});
   await admin.query(`DELETE FROM public.contract_amount_versions WHERE contract_id IN
     (SELECT id FROM public.service_contracts WHERE booking_id=$1)`, [directBookingId]).catch(() => {});
   await admin.query('DELETE FROM public.service_contracts WHERE booking_id=$1', [directBookingId]).catch(() => {});
   await admin.query('DELETE FROM public.bookings WHERE id=$1', [directBookingId]).catch(() => {});
-  await admin.query('DELETE FROM public.users WHERE id=ANY($1::text[])', [[userA, userB, userC, userD, userAdmin, customerUser]]).catch(() => {});
+  await admin.query('DELETE FROM public.users WHERE id=ANY($1::text[])', [[userA, userB, userC, userD, userE, userF, userAdmin, customerUser]]).catch(() => {});
+  await admin.query('DELETE FROM public.categories WHERE id=$1', [deepCategory]).catch(() => {});
+  await admin.query('DELETE FROM public.categories WHERE id=$1', [serviceGroup]).catch(() => {});
+  await admin.query('DELETE FROM public.categories WHERE id=$1', [inactiveGroup]).catch(() => {});
+  await admin.query('DELETE FROM public.categories WHERE id=$1', [subcategory]).catch(() => {});
+  await admin.query('DELETE FROM public.categories WHERE id=$1', [repairSubcategory]).catch(() => {});
+  await admin.query('DELETE FROM public.categories WHERE id=$1', [repairCategory]).catch(() => {});
   await admin.query('DELETE FROM public.categories WHERE id=$1', [category]).catch(() => {});
   await admin.end();
 }

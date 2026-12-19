@@ -125,15 +125,22 @@ const tests: Array<{ name: string; test: () => Promise<boolean> | boolean }> = [
     },
   },
   {
+    name: "Specialist and finance invoice screens do not imply that invoice collection or provider proof is available",
+    test: () => source("src/app/specialist/earnings/page.tsx").includes("پرداخت آنلاین و تأیید خودکار پرداخت کمیسیون در این نسخه فعال نیست") &&
+      source("src/app/admin/(panel)/finance/commission-invoices/page.tsx").includes("مسیر وصول، callback یا تأیید پرداخت صورتحساب را اجرا نمی‌کند"),
+  },
+  {
     name: "Finance CSV text cells are escaped against spreadsheet formula injection",
     test: () => source("src/app/api/finance/export/route.ts").includes("if (/^[\\t\\r\\n ]*[=+@-]/.test(text)) text = `'${text}`"),
   },
   {
-    name: "Read-only reconciliation surfaces stale payment, refund and payout outcomes",
+    name: "Read-only reconciliation surfaces stale payment, refund, payout, payable-cache and commission-invoice outcomes",
     test: () => {
       const service = source("src/services/finance/reconciliation-service.ts");
+      const route = source("src/app/api/admin/reconciliation/route.ts");
       return service.includes("uncertain_provider_outcome") && service.includes("stuck_refund") && service.includes("unreconciled_payout") &&
-        service.includes("wallet_cache_mismatch") && service.includes("totalChecks: 9");
+        service.includes("wallet_cache_mismatch") && service.includes("commission_invoice_past_due_review") &&
+        service.includes("totalChecks: 10") && route.includes('withStaffAccess(req, "finance.settlement.manage"');
     },
   },
 
