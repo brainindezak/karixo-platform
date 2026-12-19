@@ -4454,182 +4454,182 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 1099,
+      "line": 1112,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 1515,
+      "line": 1538,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 1670,
+      "line": 1693,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 1679,
+      "line": 1702,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 1694,
+      "line": 1717,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 1704,
+      "line": 1727,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 1706,
+      "line": 1729,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2234,
+      "line": 2257,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2384,
+      "line": 2407,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2412,
+      "line": 2435,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2442,
+      "line": 2465,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2544,
+      "line": 2567,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2547,
+      "line": 2570,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2575,
+      "line": 2598,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2577,
+      "line": 2600,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2585,
+      "line": 2608,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2604,
+      "line": 2627,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2606,
+      "line": 2629,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2614,
+      "line": 2637,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2841,
+      "line": 2864,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2852,
+      "line": 2875,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2853,
+      "line": 2876,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2859,
+      "line": 2882,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2867,
+      "line": 2890,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2894,
+      "line": 2917,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/rls-identity-disposable.test.mjs",
-      "line": 2901,
+      "line": 2924,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },

@@ -112,7 +112,7 @@ const db = new pg.Client({ user: 'karixo_qa', database: 'karixo_security_test' }
 await db.connect();
 try {
   for (let pass = 0; pass < 2; pass++) {
-    for (const tag of ['0048_chat_participant_state', '0049_chat_upload_reservations']) {
+    for (const tag of ['0043_platform_schema_health', '0048_chat_participant_state', '0049_chat_upload_reservations']) {
       const source = readFileSync(`drizzle/pending/${tag}.sql`, 'utf8');
       for (const statement of source.split('--> statement-breakpoint')) {
         if (statement.trim()) await db.query(statement);
@@ -134,6 +134,16 @@ try {
     await db.query(readFileSync(`drizzle/pending/${tag}.sql`, 'utf8'));
   }
 } finally { await db.end(); }
+JS
+  # Exercise the deployed worker ACL contract after the complete schema is
+  # present, including the minimal transaction/escrow projection used by expiry.
+  clean PGHOST="$work/sock" node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs';
+import pg from 'pg';
+const db = new pg.Client({ user: 'karixo_qa', database: 'karixo_security_test' });
+await db.connect();
+try { await db.query(readFileSync('deploy/runflare/worker-grants.sql', 'utf8')); }
+finally { await db.end(); }
 JS
   clean env \
     KARIXO_RLS_TEST_ADMIN_DATABASE_URL="postgresql://karixo_qa@localhost/karixo_security_test?host=$work/sock" \

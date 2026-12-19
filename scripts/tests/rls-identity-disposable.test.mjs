@@ -1026,7 +1026,6 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       has_function_privilege('karixo_backend_api','public.karixo_rls_append_financial_audit(uuid,text,text,text,text,text,jsonb,jsonb,integer,text,text,jsonb,uuid,bigint,text)','EXECUTE') AS backend_append`);
     assert.deepEqual(auditAcl, { runtime_read: false, runtime_insert: false, runtime_update: false,
       runtime_delete: false, runtime_append: true, backend_append: true });
-    await admin.query('GRANT SELECT(id,request_id) ON public.payments TO karixo_worker');
     const { rows: [paymentAcl] } = await admin.query(`SELECT
       has_table_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_runtime'),'public.payments','DELETE') AS can_delete_payment,
       has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_runtime'),'public.payments','amount','UPDATE') AS can_edit_amount,
@@ -1039,11 +1038,25 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       has_function_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_backend_api'),
         'public.karixo_rls_authorize_payment_mutation(text,text,bigint,uuid,text)','EXECUTE') AS backend_can_authorize,
       has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_worker'),'public.payments','id','SELECT') AS worker_can_read_id,
-      has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_worker'),'public.payments','amount','SELECT') AS worker_can_read_amount`);
+      has_column_privilege((SELECT oid FROM pg_roles WHERE rolname='karixo_worker'),'public.payments','amount','SELECT') AS worker_can_read_amount,
+      has_table_privilege('karixo_worker','public.transactions','SELECT') AS worker_can_read_all_transactions,
+      has_column_privilege('karixo_worker','public.transactions','id','SELECT') AS worker_can_read_transaction_id,
+      has_column_privilege('karixo_worker','public.transactions','request_id','SELECT') AS worker_can_read_transaction_request,
+      has_column_privilege('karixo_worker','public.transactions','type','SELECT') AS worker_can_read_transaction_type,
+      has_column_privilege('karixo_worker','public.transactions','amount','SELECT') AS worker_can_read_transaction_amount,
+      has_table_privilege('karixo_worker','public.escrows','SELECT') AS worker_can_read_all_escrows,
+      has_column_privilege('karixo_worker','public.escrows','id','SELECT') AS worker_can_read_escrow_id,
+      has_column_privilege('karixo_worker','public.escrows','request_id','SELECT') AS worker_can_read_escrow_request,
+      has_column_privilege('karixo_worker','public.escrows','amount','SELECT') AS worker_can_read_escrow_amount`);
     assert.deepEqual(paymentAcl, { can_delete_payment: false, can_edit_amount: false,
       can_transition_status: true, can_delete_transaction: false, can_edit_transaction_amount: false,
       can_forge_attempt: false, backend_can_delete: false, backend_can_edit_amount: false,
-      backend_can_authorize: true, worker_can_read_id: true, worker_can_read_amount: false });
+      backend_can_authorize: true, worker_can_read_id: true, worker_can_read_amount: false,
+      worker_can_read_all_transactions: false, worker_can_read_transaction_id: true,
+      worker_can_read_transaction_request: true, worker_can_read_transaction_type: true,
+      worker_can_read_transaction_amount: false, worker_can_read_all_escrows: false,
+      worker_can_read_escrow_id: true, worker_can_read_escrow_request: true,
+      worker_can_read_escrow_amount: false });
     const { rows: [settlementAcl] } = await admin.query(`SELECT
       has_table_privilege('karixo_runtime','public.settlements','SELECT') AS runtime_read,
       has_table_privilege('karixo_runtime','public.settlements','INSERT') AS runtime_insert,
@@ -1136,10 +1149,20 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       await admin.query('SET LOCAL ROLE karixo_worker');
       assert.equal((await admin.query('SELECT id,request_id FROM public.payments')).rowCount,2,
         'isolated expiry worker can inspect only opaque payment/request links');
+      await admin.query('SELECT id,request_id,type FROM public.transactions LIMIT 0');
+      await admin.query('SELECT id,request_id FROM public.escrows LIMIT 0');
       await admin.query('SAVEPOINT worker_amount');
       await assert.rejects(admin.query('SELECT amount FROM public.payments'), error => error.code==='42501',
-        'worker cannot read financial values');
+        'worker cannot read payment amounts');
       await admin.query('ROLLBACK TO SAVEPOINT worker_amount');
+      await admin.query('SAVEPOINT worker_transaction_amount');
+      await assert.rejects(admin.query('SELECT amount FROM public.transactions'), error => error.code==='42501',
+        'worker cannot read transaction amounts');
+      await admin.query('ROLLBACK TO SAVEPOINT worker_transaction_amount');
+      await admin.query('SAVEPOINT worker_escrow_amount');
+      await assert.rejects(admin.query('SELECT amount FROM public.escrows'), error => error.code==='42501',
+        'worker cannot read escrow amounts');
+      await admin.query('ROLLBACK TO SAVEPOINT worker_escrow_amount');
     } finally { await admin.query('ROLLBACK'); }
     await assert.rejects(withRlsUserTransaction(database, { kind:'user', subject:'rls-pay-a' }, tx => tx.execute(sql`
       INSERT INTO public.payments(id,request_id,user_id,amount,status,currency,amount_minor,idempotency_key,provider)
