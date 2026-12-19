@@ -81,7 +81,7 @@ export async function POST(req: NextRequest) {
       counts.set(item.documentType, count);
     }
 
-    const capGate = await requireCapability(callerUser, "documents");
+    const capGate = await requireCapability(callerUser, "documents", { allowDuringOnboarding: true });
     if (!capGate.ok) return capGate.res;
 
     try {

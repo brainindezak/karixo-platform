@@ -6,10 +6,11 @@
 // onboarding facts from the database. It never reads localStorage, never
 // accepts a client-declared role, and never consults a client timestamp.
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql, count } from "drizzle-orm";
 import { db } from "@/db";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
-import { specialistProfiles, specialistPrivateProfiles, specialistServices, verificationDocuments } from "@/db/schema";
+import { specialistProfiles, specialistPrivateProfiles, specialistServices, services, verificationDocuments } from "@/db/schema";
+import { activeServiceCategoryChain } from "@/db/catalog";
 import {
   normalizeOnboardingState,
   resolveOnboardingState,
@@ -43,17 +44,21 @@ export async function resolveSpecialistOnboardingComplete(
       .from(specialistPrivateProfiles).where(eq(specialistPrivateProfiles.specialistId, profile.id)).limit(1);
 
     const stored = normalizeOnboardingState(privateState?.onboardingState);
-    if (stored.step === "complete") return true;
 
-    // Never written (or dismissed only) → infer real facts, not the stored step.
+    // Stored progress is UX-only; even `step: complete` is rechecked against
+    // current identity review and active service rows before authentication.
+
     const [claimRow, docRow, approvedRow] = await Promise.all([
       db
         .select({ value: sql<number>`count(*)`.mapWith(Number) })
         .from(specialistServices)
+        .innerJoin(services, eq(specialistServices.serviceId, services.id))
         .where(
           and(
             eq(specialistServices.specialistId, profile.id),
-            eq(specialistServices.isActive, true)
+            eq(specialistServices.isActive, true),
+            eq(services.isActive, true),
+            activeServiceCategoryChain(services.categoryId)
           )
         )
         .then((r) => r[0]),
@@ -92,6 +97,21 @@ export async function resolveSpecialistOnboardingComplete(
   });
 }
 
+/** First persisted onboarding requirement still missing for this account. */
+export async function resolveSpecialistOnboardingPath(userId: string): Promise<string> {
+  return runWithRlsUserIdentity({ kind: "user", subject: userId }, async () => {
+    const [profile] = await db.select({ id: specialistProfiles.id, verificationStatus: specialistProfiles.verificationStatus })
+      .from(specialistProfiles).where(eq(specialistProfiles.userId, userId)).limit(1);
+    if (!profile) return "/specialist/services";
+    const [claimCount] = await db.select({ value: count() }).from(specialistServices)
+      .innerJoin(services, eq(specialistServices.serviceId, services.id))
+      .where(and(eq(specialistServices.specialistId, profile.id), eq(specialistServices.isActive, true), eq(services.isActive, true), activeServiceCategoryChain(services.categoryId)));
+    if (Number(claimCount?.value ?? 0) === 0) return "/specialist/services";
+    if (!isIdentityApproved(profile.verificationStatus ?? null)) return "/specialist/verification";
+    return "/specialist/dashboard";
+  });
+}
+
 export interface AuthDestinationContext {
   role: Role;
   /** Raw `?next=` value from the client request body/query. */
@@ -100,6 +120,8 @@ export interface AuthDestinationContext {
   isRegistration?: boolean;
   /** For specialists: whether the profile is onboarding-complete. */
   specialistOnboardingComplete?: boolean;
+  /** First incomplete onboarding path, resolved from persisted facts. */
+  specialistOnboardingPath?: string;
 }
 
 /**
@@ -116,5 +138,6 @@ export function resolveAuthRedirectPath(ctx: AuthDestinationContext): string {
     requestedPath: safeRequested,
     isRegistration: ctx.isRegistration,
     specialistOnboardingComplete: ctx.specialistOnboardingComplete,
+    specialistOnboardingPath: ctx.specialistOnboardingPath,
   });
 }

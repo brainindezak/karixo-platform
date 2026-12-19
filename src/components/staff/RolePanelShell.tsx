@@ -70,7 +70,8 @@ export function RolePanelShell({
   const [error, setError] = useState(false);
 
   const fetchDashboard = useCallback(async () => {
-    const res = await fetch(`/api/staff/dashboard?role=${roleKey}`, { cache: "no-store" });
+    const res = await fetch(`/api/staff/dashboard?role=${encodeURIComponent(roleKey)}`, { cache: "no-store" });
+    if (!res.ok) throw new Error("Dashboard request failed");
     return res.json();
   }, [roleKey]);
 
@@ -108,8 +109,15 @@ export function RolePanelShell({
     };
   }, [fetchDashboard]);
 
+  const isActive = (href: string) => {
+    const activeHref = navItems
+      .filter((item) => pathname === item.href || (item.href !== "/" && pathname.startsWith(`${item.href}/`)))
+      .sort((a, b) => b.href.length - a.href.length)[0]?.href;
+    return activeHref === href;
+  };
+
   return (
-    <div className="min-h-screen bg-bg">
+    <div className="min-h-screen min-w-0 bg-bg">
       <header className="sticky top-0 z-30 border-b border-border bg-bg/80 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-[1400px] items-center justify-between px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
@@ -138,15 +146,36 @@ export function RolePanelShell({
         </div>
       </header>
 
-      <div className="flex">
+      <nav aria-label="ناوبری پنل" className="overflow-x-auto border-b border-border bg-surface-muted px-3 py-2 lg:hidden">
+        <div className="flex min-w-max gap-1">
+          {navItems.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href as never}
+              aria-current={isActive(item.href) ? "page" : undefined}
+              className={`inline-flex items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-xs transition-colors ${
+                isActive(item.href)
+                  ? "bg-surface text-text shadow-card"
+                  : "text-text-secondary hover:bg-surface hover:text-text"
+              }`}
+            >
+              {item.icon}
+              {item.label}
+            </Link>
+          ))}
+        </div>
+      </nav>
+
+      <div className="flex min-w-0">
         <aside className="hidden min-h-[calc(100vh-64px)] w-60 shrink-0 border-l border-border bg-surface-muted p-3 lg:block">
           <nav className="space-y-0.5">
             {navItems.map((item) => {
-              const active = pathname === item.href;
+              const active = isActive(item.href);
               return (
                 <Link
                   key={item.href}
                   href={item.href as never}
+                  aria-current={active ? "page" : undefined}
                   className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all ${
                     active
                       ? "bg-surface text-text shadow-card"
@@ -161,7 +190,7 @@ export function RolePanelShell({
           </nav>
         </aside>
 
-        <main className="min-w-0 max-w-[1200px] flex-1 space-y-8 px-4 py-8 sm:px-6">
+        <main className="mx-auto min-w-0 w-full max-w-[1200px] flex-1 space-y-8 px-4 py-6 sm:px-6 sm:py-8">
           <div className="surface-card flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
             <div>
               <h1 className="mb-1 text-2xl font-bold">{title}</h1>

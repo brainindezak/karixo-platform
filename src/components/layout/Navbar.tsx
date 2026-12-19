@@ -80,7 +80,7 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
   const navLinks = [
     { href: "/explore", label: "بازار خدمات" },
     { href: "/services", label: "دسته‌بندی‌ها" },
-    { href: "/specialists", label: "متخصصین" },
+    ...(user?.role === "client" ? [{ href: "/specialists", label: "متخصصین" }] : []),
     { href: "/client/create-request", label: "ثبت پروژه" },
     { href: "/about", label: "درباره کاریکسو" },
   ];
@@ -131,7 +131,7 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
             className="mx-4 hidden max-w-xs flex-1 items-center gap-2.5 rounded-xl border border-border bg-surface-muted px-4 py-2 text-xs text-text-muted transition-all hover:border-accent/40 hover:text-text-secondary lg:flex"
           >
             <Search size={15} aria-hidden="true" className="text-text-muted" />
-            <span>جستجو در خدمات، متخصصین و...</span>
+            <span>جستجو در خدمات و دسته‌بندی‌ها...</span>
           </Link>
 
           <div className="flex items-center gap-1.5">

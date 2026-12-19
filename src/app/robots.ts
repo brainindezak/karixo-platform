@@ -6,8 +6,8 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: [{
       userAgent: "*",
-      // Keep public noindex pages (search, login) crawlable so robots can read
-      // their directive. Private access still requires authorization in-app.
+      // Public noindex pages (search, login) remain crawlable. Authenticated
+      // specialist marketplace paths are disallowed and independently guarded.
       disallow: robotsDisallow,
     }],
     sitemap: `${baseUrl}/sitemap.xml`,

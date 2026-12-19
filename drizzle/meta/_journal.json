@@ -718,6 +718,41 @@
       "when": 1797163200001,
       "tag": "0112_super_admin_create_only",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1797163200002,
+      "tag": "0113_specialist_avatar_publication_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1797163200003,
+      "tag": "0114_versioned_commission_policy_scopes",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1797163200004,
+      "tag": "0115_contract_amount_versions_commission_invoices",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1797163200005,
+      "tag": "0116_direct_booking_contract_link",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1797163200006,
+      "tag": "0117_first_contract_commission_benefit",
+      "breakpoints": true
     }
   ]
 }

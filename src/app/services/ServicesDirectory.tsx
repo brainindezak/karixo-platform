@@ -15,6 +15,7 @@ import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Badge } from "@/components/ui/Badge";
 import { playClickTick } from "@/core/sound/soundEngine";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 
 /** Plain (client-safe) projection of the DB catalog tree for this directory. */
 export interface ServicesDirectoryCategory {
@@ -39,6 +40,7 @@ export default function ServicesListPage({
 }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategorySlug, setSelectedCategorySlug] = useState<string>("all");
+  const currentUser = useCurrentUser();
 
   // Filtered categories and specialties based on search
   const filteredCategories = useMemo(() => {
@@ -296,13 +298,15 @@ export default function ServicesListPage({
             >
               ثبت درخواست اختصاصی
             </Link>
-            <Link
-              href="/specialists"
-              onClick={playClickTick}
-              className="px-4 py-3 rounded-2xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold transition-all border border-zinc-700"
-            >
-              مشاهده متخصصین
-            </Link>
+            {currentUser.user?.role === "client" && (
+              <Link
+                href="/specialists"
+                onClick={playClickTick}
+                className="px-4 py-3 rounded-2xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold transition-all border border-zinc-700"
+              >
+                مشاهده متخصصین
+              </Link>
+            )}
           </div>
         </section>
       </main>

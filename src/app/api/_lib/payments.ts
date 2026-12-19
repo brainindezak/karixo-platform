@@ -150,6 +150,7 @@ export async function buildQuoteForRequest(requestId: string, scope: { ownerUser
     price: offer.price,
     categoryId: request.categoryId,
     serviceId: request.serviceId,
+    specialistId: request.selectedSpecialistId,
   });
   return { request, contract: null, quote, paymentPolicy: policy, currency: quote.currency };
 }
@@ -211,7 +212,7 @@ export async function createPaymentForRequest(
 
   const quote = contract
     ? quoteFromContractSnapshot(contract)
-    : (await quoteForOffer({ price: offer.price, categoryId: request.categoryId, serviceId: request.serviceId })).quote;
+    : (await quoteForOffer({ price: offer.price, categoryId: request.categoryId, serviceId: request.serviceId, specialistId: request.selectedSpecialistId })).quote;
 
   return persistPayment(callerUser, request, offer, quote, contract?.id ?? null);
 }

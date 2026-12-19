@@ -25,6 +25,10 @@ import { authEntry, type AuthEntryKey } from "@/core/auth/entries";
 import { sanitizeRedirectUrl } from "@/core/security/redirect-url";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import type { Role } from "@/core/auth/rbac";
+import {
+  resolveSpecialistOnboardingComplete,
+  resolveSpecialistOnboardingPath,
+} from "@/app/api/_lib/auth-redirect";
 
 /** Where a staff member goes to replace a password the platform issued. */
 export const PASSWORD_CHANGE_PATH = "/admin/account/password";
@@ -83,6 +87,27 @@ export async function requireServerPageRole(
   const role = account.role as Role;
   if (!allow.includes(role)) {
     redirect(homeForRole(role));
+  }
+
+  if (role === "specialist") {
+    const complete = await resolveSpecialistOnboardingComplete(account.id);
+    if (!complete) {
+      const requestHeaders = await headers();
+      const forwardedPath = requestHeaders.get("x-karixo-path") ?? "";
+      let pathname = "";
+      try { pathname = new URL(forwardedPath, "https://karixo.invalid").pathname; } catch { /* fail closed below */ }
+      const nextOnboardingPath = await resolveSpecialistOnboardingPath(account.id);
+      const allowedForOnboarding =
+        pathname === "/specialist/services" || pathname.startsWith("/specialist/services/") ||
+        pathname === "/specialist/verification" || pathname.startsWith("/specialist/verification/") ||
+        pathname === "/support" || pathname.startsWith("/support/") ||
+        pathname === "/notifications" || pathname.startsWith("/notifications/");
+      const skippedServiceStep = pathname.startsWith("/specialist/verification") &&
+        nextOnboardingPath === "/specialist/services";
+      if (!allowedForOnboarding || skippedServiceStep) {
+        redirect(nextOnboardingPath);
+      }
+    }
   }
 
   // A password issued by a super admin (or expired by policy) must be replaced

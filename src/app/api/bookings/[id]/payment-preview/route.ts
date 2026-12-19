@@ -25,7 +25,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (paymentBoundary) return conflict(paymentBoundary);
 
   const [row] = await db.select({
-    booking:{id:bookings.id,status:bookings.status,serviceId:bookings.serviceId,price:bookings.price,
+    booking:{id:bookings.id,status:bookings.status,serviceId:bookings.serviceId,specialistId:bookings.specialistId,price:bookings.price,
       depositAmount:bookings.depositAmount,remainingAmount:bookings.remainingAmount,isDepositRequired:bookings.isDepositRequired},
     categoryId: services.categoryId, serviceActive: services.isActive,
   })
@@ -38,7 +38,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const principal = readBookingPrincipal(b);
     if (principal.kind !== "full") return conflict("BOOKING_DEPOSIT_NOT_SUPPORTED");
     if (!row.categoryId) return conflict("BOOKING_PRICE_UNAVAILABLE");
-    const { quote, policy } = await quoteForOffer({ price: principal.principal.toString(), categoryId: row.categoryId, serviceId: b.serviceId });
+    const { quote, policy } = await quoteForOffer({ price: principal.principal.toString(), categoryId: row.categoryId, serviceId: b.serviceId, specialistId: b.specialistId });
     if (policy.paymentMode !== "full") return conflict("BOOKING_PAYMENT_POLICY_UNAVAILABLE");
     const data = buildPaymentIntentPreview({ subject: { kind: "direct_booking", id }, source: "booking_price_preview", quote });
     return NextResponse.json({ success: true, data }, { headers });

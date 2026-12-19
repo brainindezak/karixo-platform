@@ -27,8 +27,8 @@
 // junk rather than storing it, because this value round-trips through a jsonb
 // column that no CHECK constraint guards.
 
-/** The onboarding ladder, in order. `complete` is terminal. */
-export const ONBOARDING_STEPS = ["identity", "services", "documents", "complete"] as const;
+/** Service choice comes first, then identity/review; `complete` is terminal. */
+export const ONBOARDING_STEPS = ["services", "identity", "documents", "complete"] as const;
 
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
@@ -185,22 +185,18 @@ export interface OnboardingFacts {
  */
 export function inferOnboardingState(facts: OnboardingFacts): OnboardingState {
   const completedSteps: OnboardingStep[] = [];
-
+  if (facts.hasClaimedService) completedSteps.push("services");
   if (facts.identityDocumentsComplete || facts.identityApproved) completedSteps.push("identity");
   if (facts.hasSubmittedDocuments) completedSteps.push("documents");
-  if (facts.hasClaimedService) completedSteps.push("services");
 
-  let step: OnboardingStep;
-  if (facts.identityApproved && facts.hasClaimedService) {
-    step = "complete";
-    completedSteps.push("complete");
-  } else if (facts.identityApproved) {
-    step = "services";
-  } else if (facts.hasSubmittedDocuments) {
-    step = "identity";
-  } else {
-    step = "identity";
-  }
+  // Progress is derived from persisted review/service facts, never from the
+  // stored JSON step. A stale or forged `complete` value cannot skip work.
+  const step: OnboardingStep = !facts.hasClaimedService
+    ? "services"
+    : !facts.identityApproved
+      ? "identity"
+      : "complete";
+  if (step === "complete") completedSteps.push("complete");
 
   completedSteps.sort(
     (a, b) => ONBOARDING_STEPS.indexOf(a) - ONBOARDING_STEPS.indexOf(b)
@@ -215,15 +211,23 @@ export function inferOnboardingState(facts: OnboardingFacts): OnboardingState {
 }
 
 /**
- * The state to serve: the stored value when it has been written, otherwise the
- * inference. `{}` (the column default) counts as "not written".
+ * Progress is always derived from authoritative server facts. Stored JSON can
+ * retain UX timestamps only and never overrides the current step.
  */
 export function resolveOnboardingState(
   stored: unknown,
   facts: OnboardingFacts
 ): { state: OnboardingState; inferred: boolean } {
   const normalized = normalizeOnboardingState(stored);
-  const wasWritten = normalized.step !== null || normalized.dismissedAt !== null;
-  if (wasWritten) return { state: normalized, inferred: false };
-  return { state: inferOnboardingState(facts), inferred: true };
+  const state = inferOnboardingState(facts);
+  // Keep UX-only timestamps, but always re-derive progress from persisted facts.
+  // This also repairs legacy rows whose stored step is stale or out of order.
+  return {
+    state: {
+      ...state,
+      serviceSelectedAt: normalized.serviceSelectedAt,
+      dismissedAt: normalized.dismissedAt,
+    },
+    inferred: normalized.step === null && normalized.dismissedAt === null,
+  };
 }

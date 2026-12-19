@@ -887,11 +887,11 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
       for (const file of [
         "src/core/specialist/capabilities/resolveCapabilities.ts",
         "src/core/specialist/capabilities/context.ts",
-        "src/app/api/_lib/capability.ts",
       ]) {
         if (/onboarding/i.test(stripComments(readCode(file)))) return false;
       }
-      return true;
+      const gate = stripComments(readCode("src/app/api/_lib/capability.ts"));
+      return /resolveSpecialistOnboardingComplete/.test(gate) && /ONBOARDING_REQUIRED/.test(gate);
     })());
 
   check("6d. the onboarding column is declared in the schema with the migration's exact shape and default",
@@ -928,10 +928,10 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
       const start = applyOnboardingPatch(EMPTY_ONBOARDING_STATE, { step: "documents" });
       const replay = applyOnboardingPatch(start, { step: "identity" });
       return start.step === "documents" &&
-        start.completedSteps.join(",") === "identity,services,documents" &&
+        start.completedSteps.join(",") === "services,identity,documents" &&
         // A backwards patch must not move the step or drop completed steps.
         replay.step === "documents" &&
-        replay.completedSteps.join(",") === "identity,services,documents" &&
+        replay.completedSteps.join(",") === "services,identity,documents" &&
         // A patch carrying completedSteps must be ignored entirely.
         applyOnboardingPatch(EMPTY_ONBOARDING_STATE, { completedSteps: ["complete"] } as never)
           .completedSteps.length === 0;
@@ -958,7 +958,7 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
         identityDocumentsComplete: false,
       });
       return legacy.inferred === true && legacy.state.step === "complete" &&
-        fresh.inferred === true && fresh.state.step === "identity" &&
+        fresh.inferred === true && fresh.state.step === "services" &&
         written.inferred === false && written.state.step === "services";
     })());
 
@@ -970,12 +970,11 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
         hasSubmittedDocuments: true,
         identityDocumentsComplete: true,
       };
-      // Writing `step: "identity"` over a complete account must not reduce what
-      // the server knows; the stored value is served as-is, but the inference
-      // (used whenever nothing was written) is unaffected by it.
+      // Stored progress is never an authorization or display override; current
+      // persisted service/reviewer facts always determine the returned step.
       return inferOnboardingState(facts).step === "complete" &&
         JSON.stringify(inferOnboardingState(facts)) === JSON.stringify(inferOnboardingState(facts)) &&
-        resolveOnboardingState({ step: "identity" }, facts).state.step === "identity" &&
+        resolveOnboardingState({ step: "identity" }, facts).state.step === "complete" &&
         resolveOnboardingState({ step: "identity" }, facts).inferred === false;
     })());
 

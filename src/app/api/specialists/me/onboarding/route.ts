@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { enterRlsUserIdentity } from "@/db/rls-identity";
+import { activeServiceCategoryChain } from "@/db/catalog";
 import {
   specialistProfiles,
   specialistPrivateProfiles,
   specialistServices,
+  services,
   verificationDocuments,
 } from "@/db/schema";
 import { requireCallerUser } from "../../../_lib/slice";
@@ -43,10 +46,13 @@ async function readFacts(specialistId: string): Promise<OnboardingFacts> {
     db
       .select({ value: sql<number>`count(*)`.mapWith(Number) })
       .from(specialistServices)
+      .innerJoin(services, eq(specialistServices.serviceId, services.id))
       .where(
         and(
           eq(specialistServices.specialistId, specialistId),
-          eq(specialistServices.isActive, true)
+          eq(specialistServices.isActive, true),
+          eq(services.isActive, true),
+          activeServiceCategoryChain(services.categoryId)
         )
       )
       .then((r) => r[0]),
@@ -89,6 +95,10 @@ async function readFacts(specialistId: string): Promise<OnboardingFacts> {
 export async function GET(req: NextRequest) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
+  if (auth.callerUser.user.role !== "specialist") {
+    return NextResponse.json({ error: "FORBIDDEN", message: "این مسیر مخصوص متخصصین است" }, { status: 403 });
+  }
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
 
   const ctx = await getSpecialistContext(auth.callerUser);
   if (!ctx) {
@@ -114,9 +124,8 @@ export async function GET(req: NextRequest) {
     success: true,
     data: {
       ...state,
-      // Tells the client whether this came from the column or was reconstructed,
-      // which is what lets the UI avoid showing "resume where you left off" to
-      // someone who never started.
+      // Compatibility flag: true means no explicit UX progress was ever stored.
+      // Progress itself is always rebuilt from DB facts, regardless of this flag.
       inferred,
     },
   });
@@ -132,6 +141,7 @@ export async function PATCH(req: NextRequest) {
       { status: 403 }
     );
   }
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
 
   const ctx = await getSpecialistContext(auth.callerUser);
   if (!ctx) {
@@ -178,14 +188,15 @@ export async function PATCH(req: NextRequest) {
     dismissedAt: body.dismissedAt === undefined ? undefined : (body.dismissedAt ?? null),
   });
 
+  const authoritative = resolveOnboardingState(next, facts).state;
   await db
     .insert(specialistPrivateProfiles)
-    .values({ specialistId: ctx.profile.id, onboardingState: next })
-    .onConflictDoUpdate({ target: specialistPrivateProfiles.specialistId, set: { onboardingState: next, updatedAt: new Date() } });
+    .values({ specialistId: ctx.profile.id, onboardingState: authoritative })
+    .onConflictDoUpdate({ target: specialistPrivateProfiles.specialistId, set: { onboardingState: authoritative, updatedAt: new Date() } });
 
   return NextResponse.json({
     success: true,
     message: "وضعیت پیشرفت به‌روزرسانی شد",
-    data: { ...next, inferred: false },
+    data: { ...authoritative, inferred: false },
   });
 }

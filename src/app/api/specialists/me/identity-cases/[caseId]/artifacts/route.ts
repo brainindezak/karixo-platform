@@ -72,7 +72,7 @@ export async function POST(
     return NextResponse.json({ error: "NOT_FOUND", message: "دریافت مدرک KIV هنوز فعال نیست" }, { status: 404 });
   }
 
-  const gate = await requireCapability(auth.callerUser, "documents");
+  const gate = await requireCapability(auth.callerUser, "documents", { allowDuringOnboarding: true });
   if (!gate.ok) return gate.res;
 
   const limited = await enforceKivRateLimit(

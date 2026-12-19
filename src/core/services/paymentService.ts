@@ -62,7 +62,7 @@ class PaymentService {
     }
     // Default fallback rules
     return {
-      commissionPercentage: 10,
+      commissionPercentage: 5,
       prePaymentPercentage: 100,
       minimumTransactionAmount: 50000,
       maximumTransactionAmount: 100000000,

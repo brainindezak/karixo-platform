@@ -2,7 +2,8 @@
 // Single source of truth for default financial numbers. Values are READ from
 // the existing repository seed (`SEED_SYSTEM_SETTINGS`), not invented here.
 //
-//   commission.default_percentage = 10   → specialist fee
+//   fee_policies (versioned)             → new-contract commission rate
+//   historical commission.default_percentage = 10 is retained as legacy data
 //   (no customer-fee key exists)         → customer fee 0
 //   payment.min_amount / max_amount      → bounds
 //
@@ -17,11 +18,12 @@ function settingNumber(key: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-/** Specialist commission % — `SEED_SYSTEM_SETTINGS["commission.default_percentage"]`. */
-export const PLATFORM_DEFAULT_COMMISSION_PERCENTAGE = settingNumber(
-  "commission.default_percentage",
-  10
-);
+/**
+ * Target baseline for new contracts. The old seeded 10% setting is deliberately
+ * retained for historical reporting only; new contract quotes resolve the
+ * versioned fee_policies row in contract-service.
+ */
+export const PLATFORM_DEFAULT_COMMISSION_PERCENTAGE = 5;
 
 /**
  * Customer fee %. The seed/settings table has never defined a customer fee;

@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { karixoAgent } from "@/core/agent/KarixoAgentCore";
-import { getCaller } from "../../_lib/session";
+import { requireMarketplaceClient } from "../../_lib/slice";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { RATE_LIMITS } from "@/core/security/rateLimiter";
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireMarketplaceClient(req);
+    if (!auth.ok) return auth.res;
     const { query } = await req.json();
     if (!query || typeof query !== "string" || query.trim().length === 0) {
       return NextResponse.json(
@@ -14,13 +16,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const caller = await getCaller(req);
-
-    // Public endpoint (works before signup) — bound the cost per caller.
-    const limited = await enforceRateLimit(req, "agent:search", RATE_LIMITS.agentSearch, caller?.id);
+    // Marketplace discovery is limited to authenticated customer sessions.
+    const callerId = auth.callerUser.user.id;
+    const limited = await enforceRateLimit(req, "agent:search", RATE_LIMITS.agentSearch, callerId);
     if (limited) return limited;
 
-    const result = await karixoAgent.parseAndSearch(query, caller?.id);
+    const result = await karixoAgent.parseAndSearch(query, callerId);
 
     return NextResponse.json({
       success: true,

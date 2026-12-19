@@ -35,6 +35,7 @@ interface CatalogSpecialty {
   isActive: boolean;
   risk: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
   requiresLicense: boolean;
+  keywords?: string[];
 }
 interface CatalogSubcategory {
   id: string;
@@ -83,6 +84,7 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
   const [catalogError, setCatalogError] = useState(false);
   const [selected, setSelected] = useState<SelectedSpecialty[]>([]);
   const [loadingSelection, setLoadingSelection] = useState(true);
+  const [selectionError, setSelectionError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
 
@@ -92,12 +94,15 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
   const [search, setSearch] = useState("");
 
   const loadSelection = () => {
+    setLoadingSelection(true);
+    setSelectionError(false);
     fetch("/api/specialists/me/specialties", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d?.success) setSelected(d.data.selected ?? []);
+      .then(async (r) => {
+        const data = await r.json().catch(() => null);
+        if (!r.ok || !data?.success || !Array.isArray(data?.data?.selected)) throw new Error("selection_unavailable");
+        setSelected(data.data.selected);
       })
-      .catch(() => undefined)
+      .catch(() => setSelectionError(true))
       .finally(() => setLoadingSelection(false));
   };
 
@@ -112,11 +117,12 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
       })
       .catch(() => !cancelled && setCatalogError(true));
     fetch("/api/specialists/me/specialties", { headers: authHeaders() })
-      .then((r) => r.json())
-      .then((d) => {
-        if (!cancelled && d?.success) setSelected(d.data.selected ?? []);
+      .then(async (r) => {
+        const data = await r.json().catch(() => null);
+        if (!r.ok || !data?.success || !Array.isArray(data?.data?.selected)) throw new Error("selection_unavailable");
+        if (!cancelled) setSelected(data.data.selected);
       })
-      .catch(() => undefined)
+      .catch(() => !cancelled && setSelectionError(true))
       .finally(() => !cancelled && setLoadingSelection(false));
     return () => {
       cancelled = true;
@@ -132,14 +138,31 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
   const category = catalog?.find((c) => c.id === activeCategory) ?? null;
   const subcategory = category?.subcategories.find((s) => s.id === activeSubcategory) ?? null;
 
+  const allSpecialties = useMemo(() => (catalog ?? []).flatMap((c) =>
+    c.subcategories.flatMap((sub) => sub.specialties.map((service) => ({
+      ...service,
+      categoryName: c.name,
+      subcategoryName: sub.name,
+    }))),
+  ), [catalog]);
+  const globalSearchResults = useMemo(() => {
+    const q = search.trim();
+    if (!q) return [];
+    return allSpecialties.filter((service) =>
+      [service.name, ...(service.keywords ?? [])].some((term) => matchesQuery(term, q))
+    ).slice(0, 60);
+  }, [allSpecialties, search]);
   const filteredSpecialties = useMemo(() => {
     if (!subcategory) return [];
     const q = search.trim();
     if (!q) return subcategory.specialties;
-    return subcategory.specialties.filter((s) => matchesQuery(s.name, q));
+    return subcategory.specialties.filter((s) =>
+      [s.name, ...(s.keywords ?? [])].some((term) => matchesQuery(term, q))
+    );
   }, [subcategory, search]);
 
   const persist = async (nextIds: string[]) => {
+    if (loadingSelection || selectionError || saving) return;
     setSaving(true);
     try {
       const res = await fetch("/api/specialists/me/specialties", {
@@ -169,7 +192,7 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
   };
 
   const toggleSpecialty = (id: string) => {
-    if (saving) return;
+    if (saving || loadingSelection || selectionError) return;
     const next = new Set(selectedActiveIds);
     if (next.has(id)) next.delete(id);
     else next.add(id);
@@ -188,6 +211,13 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
         <p className="text-[11px] text-zinc-500 flex items-center gap-2">
           <Loader2 size={12} className="animate-spin" /> در حال بارگذاری تخصص‌های شما...
         </p>
+      ) : selectionError ? (
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 px-4 py-5 text-center" role="alert">
+          <p className="text-xs text-amber-200">دریافت تخصص‌های ذخیره‌شده ممکن نشد؛ برای جلوگیری از حذف ناخواسته، ویرایش موقتاً غیرفعال است.</p>
+          <button type="button" onClick={loadSelection} className="mt-3 rounded-lg border border-amber-500/40 px-3 py-2 text-xs text-amber-100 hover:bg-amber-500/10">
+            تلاش دوباره
+          </button>
+        </div>
       ) : activeClaims.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-800 px-4 py-6 text-center">
           <p className="text-xs text-zinc-400">هنوز هیچ تخصصی انتخاب نکرده‌اید.</p>
@@ -254,7 +284,8 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
       <button
         type="button"
         onClick={() => setPickerOpen((v) => !v)}
-        className="inline-flex items-center gap-2 rounded-xl border border-blue-600/40 bg-blue-600/10 px-4 py-2 text-[11px] font-bold text-blue-300 hover:bg-blue-600/20 transition-colors"
+        disabled={saving || loadingSelection || selectionError}
+        className="inline-flex items-center gap-2 rounded-xl border border-blue-600/40 bg-blue-600/10 px-4 py-2 text-[11px] font-bold text-blue-300 hover:bg-blue-600/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         aria-expanded={pickerOpen}
       >
         {saving ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
@@ -270,6 +301,16 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
             <p className="text-[11px] text-zinc-500 flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> در حال بارگذاری فهرست رسمی...</p>
           ) : (
             <>
+              <div className="relative">
+                <Search size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="جستجوی یکپارچه در همه خدمات..."
+                  aria-label="جستجوی یکپارچه خدمات رسمی"
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-xl ps-9 pe-3 py-2.5 text-[11px] text-white outline-none focus:border-blue-500"
+                />
+              </div>
               {/* Breadcrumb */}
               <div className="flex items-center gap-2 text-[11px] text-zinc-400 flex-wrap">
                 <button type="button" onClick={() => { setActiveCategory(""); setActiveSubcategory(""); setSearch(""); }} className="hover:text-white">
@@ -291,8 +332,37 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
                 )}
               </div>
 
+              {search.trim() && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2 max-h-72 overflow-y-auto pe-1">
+                    {globalSearchResults.length === 0 ? (
+                      <p className="text-[11px] text-zinc-500">خدمت فعالی با این عبارت در کاتالوگ رسمی یافت نشد.</p>
+                    ) : globalSearchResults.map((s) => {
+                      const checked = selectedActiveIds.has(s.id);
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => toggleSpecialty(s.id)}
+                          disabled={saving}
+                          aria-pressed={checked}
+                          className={`flex flex-col items-start rounded-xl border px-3 py-2 text-right transition-colors ${checked ? "border-blue-500 bg-blue-600/20 text-blue-100" : "border-zinc-800 bg-zinc-900/60 text-zinc-200 hover:border-blue-500/50"}`}
+                        >
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium">
+                            {checked && <Check size={12} />}{s.name}
+                            {s.requiresLicense && <ShieldCheck size={11} className="text-amber-400" aria-label="نیازمند مجوز" />}
+                          </span>
+                          <span className="text-[9px] text-zinc-500">{s.categoryName} · {s.subcategoryName}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[9px] text-zinc-600">نتایج فقط از خدمات فعال کاتالوگ رسمی پایگاه داده می‌آیند؛ انتخاب خدمت به‌معنای تأیید هویت یا صلاحیت نیست.</p>
+                </div>
+              )}
+
               {/* Level 1: categories */}
-              {!category && (
+              {!search.trim() && !category && (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-80 overflow-y-auto pe-1">
                   {catalog.map((c) => {
                     const count = c.subcategories.reduce((sum, s) => sum + s.specialties.length, 0);
@@ -315,7 +385,7 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
               )}
 
               {/* Level 2: subcategories */}
-              {category && !subcategory && (
+              {!search.trim() && category && !subcategory && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto pe-1">
                   {category.subcategories.length === 0 && (
                     <p className="text-[11px] text-zinc-500 col-span-full">زیرشاخهٔ فعالی برای این دسته وجود ندارد.</p>
@@ -335,18 +405,8 @@ export function SpecialtySelector({ onSaved }: { onSaved?: () => void }) {
               )}
 
               {/* Level 3: specialties (tag multi-select) */}
-              {subcategory && (
+              {!search.trim() && subcategory && (
                 <>
-                  <div className="relative">
-                    <Search size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-zinc-500" />
-                    <input
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="جستجو در تخصص‌ها..."
-                      aria-label="جستجو در تخصص‌ها"
-                      className="w-full bg-zinc-900 border border-zinc-800 rounded-xl ps-9 pe-3 py-2 text-[11px] text-white outline-none focus:border-blue-500"
-                    />
-                  </div>
                   <div className="flex flex-wrap gap-2 max-h-64 overflow-y-auto pe-1">
                     {filteredSpecialties.length === 0 && (
                       <p className="text-[11px] text-zinc-500">تخصصی با این عبارت یافت نشد.</p>
