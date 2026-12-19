@@ -142,12 +142,19 @@ async function main() {
     if (/^\/(api|admin|chat|notifications|profile|requests)\b/.test(path)) assert.notEqual(response.status, 200, path);
     cases.add(path);
   }
-  for (const path of ["/guides/invalid-test", "/services/invalid-test", "/service/invalid-test", "/service/home-cleaning/tehran/shiraz", "/specialists/invalid-test", "/sitemap-9001.xml"]) {
+  for (const path of ["/guides/invalid-test", "/services/invalid-test", "/service/invalid-test", "/service/home-cleaning/tehran/shiraz", "/sitemap-9001.xml"]) {
     const response = await read(path);
     assert.equal(response.status, 404, path);
     assert(/noindex/.test(String(response.headers["x-robots-tag"])) || metadata(response.body, "robots").some((tag) => tag.includes("noindex")), path);
     cases.add(path);
   }
+  // Specialist profiles are intentionally customer-only. The server page
+  // guard redirects anonymous visitors to the public login entry before the
+  // profile's not-found check; assert that private boundary, not a public 404.
+  const anonymousSpecialist = await read("/specialists/invalid-test");
+  assert.equal(anonymousSpecialist.status, 307);
+  assert.equal(new URL(anonymousSpecialist.headers.location!, siteOrigin).pathname, "/login");
+  cases.add("/specialists/invalid-test");
   const wrongHost = await read("/guides", "preview.example.invalid");
   assert.match(String(wrongHost.headers["x-robots-tag"]), /noindex/);
   if (supplied) {
@@ -157,7 +164,7 @@ async function main() {
       assert.equal(alias.headers.location, `/service/home-cleaning${tail}`);
       cases.add(`/service/home_cleaning${tail}`);
     }
-    for (const path of ["/service/ac-repair", "/service/evap-cooler", "/service/home-cleaning/fars", "/specialists/seo_public_profile"]) {
+    for (const path of ["/service/ac-repair", "/service/evap-cooler", "/service/home-cleaning/fars"]) {
       const { status, body } = await read(path);
       assert.equal(status, 200, path);
       assert(metadata(body, "robots").some((tag) => tag.includes("noindex")), path);
@@ -165,10 +172,18 @@ async function main() {
       assert(!sitemapUrls.includes(`${siteOrigin}${path}`), path);
       cases.add(path);
     }
-    for (const suffix of ["suspended", "deleted", "client"]) {
+    const anonymousPublicSpecialist = await read("/specialists/seo_public_profile");
+    assert.equal(anonymousPublicSpecialist.status, 307);
+    assert.equal(new URL(anonymousPublicSpecialist.headers.location!, siteOrigin).pathname, "/login");
+    cases.add("/specialists/seo_public_profile");
+    // Specialist lookup APIs are customer-only too; unauthenticated SSR
+    // smoke probes must not observe fixture profile data.
+    for (const suffix of ["public", "suspended", "deleted", "client"]) {
       const path = `/api/explore/specialists/seo_${suffix}_profile`;
       const res = await read(path);
-      assert.equal(res.status, 404, path); assert.match(String(res.headers["x-robots-tag"]), /noindex/);
+      assert.equal(res.status, 401, path);
+      assert.match(String(res.headers["x-robots-tag"]), /noindex/);
+      assert(!res.body.includes("seo_") && !res.body.includes("پروفایل مصنوعی"), path);
       cases.add(path);
     }
   }

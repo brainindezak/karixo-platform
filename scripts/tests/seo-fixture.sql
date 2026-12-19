@@ -65,4 +65,8 @@ INSERT INTO specialist_services (specialist_id,service_id) VALUES
   ('seo_public_profile','svc_home_cleaning'),('seo_suspended_profile','svc_ac_repair'),
   ('seo_deleted_profile','svc_ac_repair'),('seo_client_profile','svc_ac_repair'),
   ('seo_public_profile','svc_evap_cooler'),('seo_legacy_profile','svc_home_cleaning');
+-- Public SEO supply now shares the marketplace's approved service qualification
+-- boundary; identity verification alone is not sufficient to publish a claim.
+INSERT INTO specialist_service_qualifications (specialist_id,service_id,status,path)
+VALUES ('seo_public_profile','svc_home_cleaning','approved','legacy');
 COMMIT;
