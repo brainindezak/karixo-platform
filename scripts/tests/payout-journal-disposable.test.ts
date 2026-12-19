@@ -61,8 +61,11 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
     await db.insert(schema.specialistProfiles).values({ id: "sp", userId: "s", verificationStatus: "approved" });
     const [card] = await db.insert(schema.specialistBankCards).values({ specialistId: "sp", bankName: "Synthetic", cardHolderName: "Fixture",
       maskedPan: "0000********0000", panHash: "synthetic-fixture", iban: "IR000000000000000000000000", verificationStatus: "approved", isDefault: true }).returning();
-    await db.insert(schema.categories).values({ id: "cat", name: "Fixture", slug: "fixture" });
-    await db.insert(schema.services).values({ id: "svc", categoryId: "cat", name: "Fixture service", slug: "fixture-service" });
+    await db.insert(schema.categories).values([
+      { id: "cat", name: "Fixture", slug: "fixture", parentId: null },
+      { id: "subcat", name: "Fixture subcategory", slug: "fixture-subcategory", parentId: "cat" },
+    ]);
+    await db.insert(schema.services).values({ id: "svc", categoryId: "subcat", name: "Fixture service", slug: "fixture-service" });
     await db.insert(schema.specialistServices).values({ specialistId: "sp", serviceId: "svc", isActive: true });
     await db.insert(schema.requests).values({ id: "request", clientId: "cp", userId: "c", selectedSpecialistId: "sp", categoryId: "cat", title: "Fixture", description: "Fixture", status: "waiting_payment" });
     await db.insert(schema.payments).values({ id: "payment", requestId: "request", userId: "c", amount: "240000", amountMinor: 240000, specialistFeeAmount: "40000", platformFeeAmount: "40000", settlementAmount: "200000", commissionAmount: "40000", provider: "mock", gatewayRef: "mock-capture" });

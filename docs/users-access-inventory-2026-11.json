@@ -4636,13 +4636,6 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 105,
-      "sqlVerb": "INSERT",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/service-booking-http-disposable.mjs",
       "line": 108,
       "sqlVerb": "INSERT",
       "category": "test-only"
@@ -4650,42 +4643,49 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 110,
+      "line": 111,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 112,
+      "line": 113,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 114,
+      "line": 115,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 116,
+      "line": 117,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 118,
+      "line": 119,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 1851,
+      "line": 121,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/service-booking-http-disposable.mjs",
+      "line": 1873,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
