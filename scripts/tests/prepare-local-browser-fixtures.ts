@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { lstat, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { generate } from "otplib";
+import { seedCompletedSpecialistOnboardingFixture } from "./specialist-onboarding-fixture";
 
 // Enough distinct sessions for parallel tests and the 50-session probe with retries.
 const SESSION_POOL_SIZE = 256;
@@ -92,6 +93,16 @@ async function main() {
       AND EXISTS (SELECT 1 FROM specialist_profiles p JOIN users u ON u.id = p.user_id
         WHERE p.id = 'spc_e2e_specialist_dev' AND u.id = 'usr_e2e_specialist_dev' AND u.role = 'specialist')`);
     assert.equal(result.rowCount, 1);
+
+    // The stored "complete" JSON above is UX-only. Seed real database facts
+    // for this socket-only fixture, including the signed owner upload and
+    // moderator/admin review transaction that the new activation gate reads.
+    await seedCompletedSpecialistOnboardingFixture(appDb, {
+      specialistId: "spc_e2e_specialist_dev",
+      userId: "usr_e2e_specialist_dev",
+      reviewerId: "usr_e2e_superadmin_dev",
+      serviceId: "svc_ac_repair",
+    });
 
     // ── Staff TOTP enrollment (superadmin) → file (0600) ──
     const { enrollTotp, isTotpEnrolled, verifyTotpCode } = await import("../../src/services/otp/totp");

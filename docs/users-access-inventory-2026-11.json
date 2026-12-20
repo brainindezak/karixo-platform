@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 942,
+    "typescriptFiles": 943,
     "drizzleAll": {
       "from": 64,
       "innerJoin": 14,
@@ -2332,7 +2332,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/production-hardening.test.ts",
-      "line": 154,
+      "line": 155,
       "operation": "from",
       "category": "test-only",
       "function": "main",
@@ -2346,7 +2346,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/production-hardening.test.ts",
-      "line": 162,
+      "line": 163,
       "operation": "update",
       "category": "test-only",
       "function": "main",
@@ -2371,7 +2371,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/production-hardening.test.ts",
-      "line": 179,
+      "line": 180,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -2399,7 +2399,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/production-hardening.test.ts",
-      "line": 210,
+      "line": 211,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -2418,7 +2418,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/production-hardening.test.ts",
-      "line": 252,
+      "line": 253,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -2437,7 +2437,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/production-hardening.test.ts",
-      "line": 465,
+      "line": 466,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -2451,21 +2451,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/production-hardening.test.ts",
-      "line": 467,
-      "operation": "delete",
-      "category": "test-only",
-      "function": "main",
-      "referencedColumns": [
-        "id"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/tests/production-hardening.test.ts",
-      "line": 471,
+      "line": 468,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -2493,7 +2479,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/production-hardening.test.ts",
-      "line": 480,
+      "line": 473,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -2522,6 +2508,20 @@
       "kind": "drizzle",
       "file": "src/tests/production-hardening.test.ts",
       "line": 482,
+      "operation": "delete",
+      "category": "test-only",
+      "function": "main",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/production-hardening.test.ts",
+      "line": 483,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -4060,7 +4060,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/booking-payment-preview-disposable.test.ts",
-      "line": 32,
+      "line": 33,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
@@ -4312,56 +4312,56 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/payout-journal-disposable.test.ts",
-      "line": 46,
+      "line": 47,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/prepare-local-browser-fixtures.ts",
-      "line": 46,
+      "line": 47,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/prepare-local-browser-fixtures.ts",
-      "line": 55,
+      "line": 56,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/prepare-local-browser-fixtures.ts",
-      "line": 92,
+      "line": 93,
       "sqlVerb": "JOIN",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/private-chat-payment-disposable.test.ts",
-      "line": 51,
+      "line": 52,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/private-chat-payment-disposable.test.ts",
-      "line": 539,
+      "line": 549,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/private-chat-payment-disposable.test.ts",
-      "line": 544,
+      "line": 554,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/private-chat-payment-disposable.test.ts",
-      "line": 545,
+      "line": 555,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
@@ -4977,7 +4977,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "src/tests/production-hardening.test.ts",
-      "line": 157,
+      "line": 158,
       "sqlVerb": "FROM",
       "category": "test-only"
     },

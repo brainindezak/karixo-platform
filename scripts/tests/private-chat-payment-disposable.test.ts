@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import test from "node:test";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
+import { seedCompletedSpecialistOnboardingFixture } from "./specialist-onboarding-fixture";
 
 const socket = process.env.KARIXO_DISPOSABLE_TEST_SOCKET;
 const origin = "https://storage.invalid";
@@ -129,6 +130,9 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal(staleSession.headers.get("cache-control"), "private, no-store");
     assert.equal((await realtimeToken(req("/api/realtime/token", "client", { method: "POST", headers: { origin: "https://other.invalid" } }))).status, 403);
     await db.insert(schema.specialistProfiles).values({ id: "sp", userId: "specialist" });
+    // Chat attachment contract assertions should exercise chat authorization,
+    // not be short-circuited by the separate specialist activation gate.
+    await seedCompletedSpecialistOnboardingFixture(db, { specialistId: "sp", userId: "specialist", reviewerId: "reviewer" });
     await db.insert(schema.conversations).values({ id: "thread", customerId: "client", specialistId: "sp" });
     function send(user: string, attachment?: Record<string, unknown>) {
       return chatSend(req("/api/chat/messages", user, { method: "POST", body: JSON.stringify({ conversationId: "thread", content: "fixture", ...attachment }) }));
@@ -184,10 +188,16 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
     assert.equal(oversized.status, 413, "enforce streamed size without a Content-Length header");
     assert.equal(calls.length, 0);
     objectStatus = 504;
+    const storedFileIdsBeforeUnknown = (await db.select({ id: schema.storedFiles.id }).from(schema.storedFiles))
+      .map((row) => row.id).sort();
     const outcomeUnknown = await uploadFile("client", "chat");
     assert.equal(outcomeUnknown.status, 504);
     assert.equal((await outcomeUnknown.json()).error, "UPLOAD_OUTCOME_UNCONFIRMED");
-    assert.equal((await db.select().from(schema.storedFiles)).length, 0);
+    assert.deepEqual(
+      (await db.select({ id: schema.storedFiles.id }).from(schema.storedFiles)).map((row) => row.id).sort(),
+      storedFileIdsBeforeUnknown,
+      "an unknown storage outcome never registers a new file",
+    );
     assert.equal(calls.length, 2, "policy lookup and one upload, with no replay or delete");
     const reservationBytes = async () => (await pool.query("SELECT COALESCE(SUM(byte_size), 0)::int AS bytes FROM public.chat_upload_reservations WHERE owner_user_id = 'client'")).rows[0].bytes;
     assert.equal(await reservationBytes(), 100, "unconfirmed PUT remains charged but not readable");

@@ -4,6 +4,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import test from "node:test";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
+import { seedCompletedSpecialistOnboardingFixture } from "./specialist-onboarding-fixture";
 import { parseManualTransferReference } from "../../src/services/finance/payout-shadow-journal";
 
 const socket = process.env.KARIXO_DISPOSABLE_TEST_SOCKET;
@@ -56,6 +57,7 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
       { id: "s", phone: "00000000002", role: "specialist" },
       { id: "maker", phone: "00000000003", role: "financial_manager" },
       { id: "checker", phone: "00000000004", role: "financial_manager" },
+      { id: "reviewer", phone: "00000000005", role: "moderator" },
     ]).returning();
     await db.insert(schema.clientProfiles).values({ id: "cp", userId: "c" });
     await db.insert(schema.specialistProfiles).values({ id: "sp", userId: "s", verificationStatus: "approved" });
@@ -67,6 +69,9 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
     ]);
     await db.insert(schema.services).values({ id: "svc", categoryId: "subcat", name: "Fixture service", slug: "fixture-service" });
     await db.insert(schema.specialistServices).values({ specialistId: "sp", serviceId: "svc", isActive: true });
+    // Exercise payout validation after, rather than before, the central
+    // onboarding gate. The photo review is performed in a moderator RLS scope.
+    await seedCompletedSpecialistOnboardingFixture(db, { specialistId: "sp", userId: "s", reviewerId: "reviewer", serviceId: "svc" });
     await db.insert(schema.requests).values({ id: "request", clientId: "cp", userId: "c", selectedSpecialistId: "sp", categoryId: "cat", title: "Fixture", description: "Fixture", status: "waiting_payment" });
     await db.insert(schema.payments).values({ id: "payment", requestId: "request", userId: "c", amount: "240000", amountMinor: 240000, specialistFeeAmount: "40000", platformFeeAmount: "40000", settlementAmount: "200000", commissionAmount: "40000", provider: "mock", gatewayRef: "mock-capture" });
     paymentGatewayService.setProviderForTesting(new MockPaymentProvider());
