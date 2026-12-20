@@ -433,7 +433,7 @@ export const specialistPrivateProfiles = pgTable("specialist_private_profiles", 
   verificationLevelUpdatedAt: timestamp("verification_level_updated_at", { withTimezone: true }),
   profileCompletionScore: integer("profile_completion_score").notNull().default(0),
   onboardingState: jsonb("onboarding_state").$type<{
-    step?: "identity" | "services" | "documents" | "complete" | null;
+    step?: "identity" | "services" | "photo" | "documents" | "complete" | null;
     completedSteps?: string[];
     serviceSelectedAt?: string | null;
     dismissedAt?: string | null;
@@ -444,6 +444,57 @@ export const specialistPrivateProfiles = pgTable("specialist_private_profiles", 
   trustScoreUpdatedAt: timestamp("trust_score_updated_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// New specialist onboarding verification is deliberately separate from the
+// legacy national-card/selfie document workflow. This record stores only
+// provider outcomes and safe reason codes; national-code and birth-date values
+// are never persisted here.
+export const specialistOnboardingIdentity = pgTable("specialist_onboarding_identity", {
+  specialistId: text("specialist_id").primaryKey().references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  status: varchar("status", { length: 24 }).notNull().default("not_started"),
+  shahkarStatus: varchar("shahkar_status", { length: 24 }).notNull().default("not_started"),
+  personInfoStatus: varchar("person_info_status", { length: 24 }).notNull().default("not_started"),
+  providerSource: varchar("provider_source", { length: 24 }).notNull().default("unavailable"),
+  providerCaseId: uuid("provider_case_id"),
+  reasonCode: varchar("reason_code", { length: 80 }),
+  lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+  verifiedAt: timestamp("verified_at", { withTimezone: true }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check("specialist_onboarding_identity_status_check", sql`${table.status} IN ('not_started','pending','verified','rejected','provider_unavailable')`),
+  check("specialist_onboarding_identity_shahkar_status_check", sql`${table.shahkarStatus} IN ('not_started','pending','verified','mismatch','provider_unavailable')`),
+  check("specialist_onboarding_identity_person_info_status_check", sql`${table.personInfoStatus} IN ('not_started','pending','verified','mismatch','provider_unavailable')`),
+  check("specialist_onboarding_identity_provider_source_check", sql`${table.providerSource} IN ('apiir-live','unavailable','synthetic')`),
+  check("specialist_onboarding_identity_verified_requires_live_evidence", sql`${table.status} <> 'verified' OR (${table.providerSource} = 'apiir-live' AND ${table.shahkarStatus} = 'verified' AND ${table.personInfoStatus} = 'verified' AND ${table.providerCaseId} IS NOT NULL AND ${table.verifiedAt} IS NOT NULL AND ${table.expiresAt} > ${table.verifiedAt})`),
+  index("idx_specialist_onboarding_identity_status").on(table.status, table.updatedAt),
+
+]);
+
+// A private personnel portrait is the final onboarding approval. Each upload
+// is immutable history; a rejected photo can be replaced by a new row, while a
+// partial unique index permits only one pending review per specialist.
+export const specialistPersonnelPhotos = pgTable("specialist_personnel_photos", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  specialistId: text("specialist_id").notNull().references(() => specialistProfiles.id, { onDelete: "cascade" }),
+  fileId: uuid("file_id").notNull().references(() => storedFiles.id, { onDelete: "restrict" }),
+  status: varchar("status", { length: 16 }).notNull().default("pending"),
+  reviewedBy: text("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+  rejectionReason: text("rejection_reason"),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check("specialist_personnel_photos_status_check", sql`${table.status} IN ('pending','approved','rejected')`),
+  check("specialist_personnel_photos_review_state_check", sql`(${table.status} = 'pending' AND ${table.reviewedBy} IS NULL AND ${table.reviewedAt} IS NULL AND ${table.rejectionReason} IS NULL) OR (${table.status} = 'approved' AND ${table.reviewedBy} IS NOT NULL AND ${table.reviewedAt} IS NOT NULL AND ${table.rejectionReason} IS NULL) OR (${table.status} = 'rejected' AND ${table.reviewedBy} IS NOT NULL AND ${table.reviewedAt} IS NOT NULL AND ${table.rejectionReason} IS NOT NULL AND length(btrim(${table.rejectionReason})) BETWEEN 5 AND 500)`),
+  uniqueIndex("idx_specialist_personnel_photos_file_id_unique").on(table.fileId),
+  uniqueIndex("idx_specialist_personnel_photos_one_pending").on(table.specialistId).where(sql`${table.status} = 'pending'`),
+  index("idx_specialist_personnel_photos_latest").on(
+    table.specialistId, table.submittedAt.desc(), table.createdAt.desc(), table.id.desc(),
+  ),
+  index("idx_specialist_personnel_photos_reviewed_by").on(table.reviewedBy),
+]);
 
 // ─── PROVINCES ─────────────────────────────────────────────────────────────
 

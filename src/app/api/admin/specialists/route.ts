@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { users, specialistProfiles, verificationDocuments, storedFiles, specialistServiceQualifications } from "@/db/schema";
+import { users, specialistProfiles, verificationDocuments, storedFiles, specialistServiceQualifications, specialistPersonnelPhotos } from "@/db/schema";
 import { requireStaffAccess } from "../../_lib/authorization";
-import { storedFileIdFromAccessPath } from "../../_lib/files";
+import { accessUrlForFile, storedFileIdFromAccessPath } from "../../_lib/files";
 import { effectiveDocumentStatus } from "@/core/trust/documentValidity";
 import { isAllowedUploadMime } from "@/services/storage/file-limits";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
@@ -78,6 +78,36 @@ export async function GET(req: NextRequest) {
           .leftJoin(storedFiles, sql`${verificationDocuments.fileUrl}=('/api/files/' || ${storedFiles.id}::text)`)
           .where(inArray(verificationDocuments.specialistId, profileIds))
       : [];
+    const photoRows = profileIds.length && canReviewDocuments
+      ? await db.selectDistinctOn([specialistPersonnelPhotos.specialistId], {
+          id: specialistPersonnelPhotos.id,
+          specialistId: specialistPersonnelPhotos.specialistId,
+          fileId: specialistPersonnelPhotos.fileId,
+          status: specialistPersonnelPhotos.status,
+          rejectionReason: specialistPersonnelPhotos.rejectionReason,
+          submittedAt: specialistPersonnelPhotos.submittedAt,
+          reviewedAt: specialistPersonnelPhotos.reviewedAt,
+          specialistUserId: specialistProfiles.userId,
+          userRole: users.role,
+          userActive: users.isActive,
+          userDeletedAt: users.deletedAt,
+          userSuspendedAt: users.suspendedAt,
+          fileOwnerUserId: storedFiles.ownerUserId,
+          fileBucket: storedFiles.bucket,
+          fileFolder: storedFiles.folder,
+          fileVisibility: storedFiles.visibility,
+          contentType: storedFiles.contentType,
+          byteSize: storedFiles.byteSize,
+        })
+          .from(specialistPersonnelPhotos)
+          .innerJoin(specialistProfiles, eq(specialistPersonnelPhotos.specialistId, specialistProfiles.id))
+          .innerJoin(users, eq(specialistProfiles.userId, users.id))
+          .innerJoin(storedFiles, eq(specialistPersonnelPhotos.fileId, storedFiles.id))
+          .where(inArray(specialistPersonnelPhotos.specialistId, profileIds))
+          .orderBy(specialistPersonnelPhotos.specialistId, desc(specialistPersonnelPhotos.submittedAt),
+            desc(specialistPersonnelPhotos.createdAt), desc(specialistPersonnelPhotos.id))
+      : [];
+    const photoByProfile = new Map(photoRows.map((photo) => [photo.specialistId, photo]));
     // Pilot-linked evidence is read through the pilot's audited, case-scoped
     // signed-URL endpoint, never the classic /api/files staff boundary. The
     // optional catalog is staging-only; if it exists but cannot be inspected,
@@ -160,6 +190,25 @@ export async function GET(req: NextRequest) {
               fileUrl: privateOwnedVerificationFile ? `/api/files/${fileId}` : null,
             };
           }),
+          personnelPhoto: (() => {
+            const photo = photoByProfile.get(r.profile.id);
+            if (!photo) return null;
+            const privatePersonnelPhoto = Boolean(
+              canReviewDocuments && photo.fileOwnerUserId === photo.specialistUserId &&
+              photo.userRole === "specialist" && photo.userActive && !photo.userDeletedAt && !photo.userSuspendedAt &&
+              photo.fileBucket === "documents" && photo.fileFolder?.toLowerCase() === "personnel-photo" &&
+              photo.fileVisibility === "private" && ["image/jpeg", "image/png", "image/webp"].includes(photo.contentType) &&
+              photo.byteSize >= 1 && photo.byteSize <= 5 * 1024 * 1024
+            );
+            return {
+              id: photo.id,
+              status: photo.status,
+              rejectionReason: photo.rejectionReason,
+              submittedAt: photo.submittedAt.toISOString(),
+              reviewedAt: photo.reviewedAt?.toISOString() ?? null,
+              fileUrl: privatePersonnelPhoto ? accessUrlForFile(photo.fileId) : null,
+            };
+          })(),
           qualifications: {
             approved: qualCount(r.profile.id, "approved"),
             pending: qualCount(r.profile.id, "pending"),

@@ -9,6 +9,7 @@ for executable in initdb pg_ctl postgres; do [[ -x "$bin/$executable" ]]; done
 # No configured endpoints, session keys, PG* variables, or credentials are inherited.
 clean() { env -i PATH="$PATH" HOME="$work" LC_ALL=C LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" "$@"; }
 work=$(mktemp -d /tmp/karixo-recovery.XXXXXXXX)
+rls_secret=$(openssl rand -hex 32)
 stop() { clean "$bin/pg_ctl" -D "$1" -w -t 10 -m fast stop >/dev/null 2>&1; }
 cleanup() {
   local result=$?
@@ -33,7 +34,7 @@ start() {
   clean "$bin/pg_ctl" -D "$work/$cluster" -l "$work/$cluster.log" -w -t 20 \
     -o "-c listen_addresses='' -c port=5432 -c unix_socket_directories=$work/$socket -c unix_socket_permissions=0700" start >/dev/null
 }
-fixture() { clean node --import tsx scripts/tests/synthetic-recovery-fixture.ts "$1" "$work"; }
+fixture() { clean DATABASE_RLS_CONTEXT_SECRET="$rls_secret" node --import tsx scripts/tests/synthetic-recovery-fixture.ts "$1" "$work"; }
 
 clean "$bin/initdb" -D "$work/source" -U karixo_recovery --auth=trust --no-locale --encoding=UTF8 > "$work/init.log" 2>&1
 # The only trusted connections are via sockets in this 0700 sandbox. TCP is disabled even on restart.
@@ -55,6 +56,15 @@ try {
 } finally { await db.end(); }
 JS
 clean DATABASE_URL="postgresql://karixo_recovery@localhost/postgres?host=$work/src-sock" node scripts/migrate.mjs > "$work/migrate.log" 2>&1 || { tail -12 "$work/migrate.log" >&2; exit 1; }
+clean DATABASE_URL="postgresql://karixo_recovery@localhost/postgres?host=$work/src-sock" KARIXO_TEST_RLS_SECRET="$rls_secret" node --input-type=module <<'JS'
+import pg from 'pg';
+const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+await db.connect();
+try {
+  await db.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
+    ON CONFLICT(singleton) DO UPDATE SET secret=excluded.secret,updated_at=now()`, [Buffer.from(process.env.KARIXO_TEST_RLS_SECRET, 'hex')]);
+} finally { await db.end(); }
+JS
 stop "$work/source"
 tar -C "$work/source" -cf "$work/bundle/base.tar" .
 start source src-sock

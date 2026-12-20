@@ -50,7 +50,7 @@ const KEY_MAX_LENGTH = 120;
 const DISK_FOLDERS = new Set([
   "general", "avatar", "avatars", "profile", "portfolio", "portfolios",
   "request", "requests", "attachment", "attachments", "chat",
-  "verification", "documents", "document", "files",
+  "verification", "personnel-photo", "documents", "document", "files",
 ]);
 
 const DISK_KEY = /^([a-z0-9_-]{1,40})\/([a-f0-9]{32})\.(jpg|png|webp|gif|pdf)$/;

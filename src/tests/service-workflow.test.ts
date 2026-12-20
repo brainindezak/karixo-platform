@@ -367,17 +367,24 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
         }
       }
       const verificationPage = stripComments(readCode("src/app/specialist/verification/page.tsx"));
+      const qualificationsPage = stripComments(readCode("src/app/specialist/qualifications/page.tsx"));
       const submissionCard = stripComments(readCode("src/app/specialist/verification/document-submission.tsx"));
       for (const [f, src] of [
         ["src/app/specialist/verification/page.tsx", verificationPage],
+        ["src/app/specialist/qualifications/page.tsx", qualificationsPage],
         ["src/app/specialist/verification/document-submission.tsx", submissionCard],
       ] as const) {
         if (/const DOC_LABELS\s*(?::[^=]*)?=\s*\{|const DOC_DEFS\s*=\s*\[\s*\{/.test(src)) {
           offenders.push(`${f}: declares duplicate document metadata`);
         }
       }
-      if (!verificationPage.includes("verificationPolicy") || !verificationPage.includes("DocumentSubmissionCard")) {
-        offenders.push("verification page does not consume the server-resolved policy and submission card");
+      if (!qualificationsPage.includes("verificationPolicy.documentRequirements.map") ||
+          !qualificationsPage.includes("DocumentSubmissionCard") ||
+          !qualificationsPage.includes("fetch(\"/api/specialists/me\"")) {
+        offenders.push("qualifications page does not consume the server-resolved policy and submission card");
+      }
+      if (!verificationPage.includes("SpecialistOnboardingVerification")) {
+        offenders.push("verification page does not delegate to the live identity/photo onboarding surface");
       }
       if (!submissionCard.includes("VerificationPolicyDocumentRequirement") || !submissionCard.includes("requirement.labelFa")) {
         offenders.push("submission card does not render server-provided document requirements");

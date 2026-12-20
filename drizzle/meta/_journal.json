@@ -774,6 +774,13 @@
       "when": 1797681600000,
       "tag": "0120_admin_specialist_service_mapping_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1797681600001,
+      "tag": "0121_specialist_identity_photo_onboarding",
+      "breakpoints": true
     }
   ]
 }

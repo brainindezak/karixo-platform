@@ -26,9 +26,12 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     // bootstrap and bind the verified RLS identity for permission lookup, so
     // both direct `users` reads leave page-guard. Together with the earlier
     // marketplace/report-target reductions this narrows product access to
-    // from 42 / insert 2 / update 16. Every change narrows direct access;
+    // from 42 / insert 2 / update 16. The personnel-photo staff listing and
+    // private-file association each add a minimal user-state join inside an
+    // authenticated, permission-gated RLS scope; neither exposes a new public
+    // users query. Every change narrows or tightly scopes direct access;
     // nothing may be raised without a fresh review.
-    from: 42, innerJoin: 8, leftJoin: 23, rightJoin: 0, fullJoin: 0,
+    from: 42, innerJoin: 10, leftJoin: 23, rightJoin: 0, fullJoin: 0,
     insert: 2, update: 16, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,

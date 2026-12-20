@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
+import { seedCompletedSpecialistOnboardingFixture } from "./specialist-onboarding-fixture";
 
 const socket = process.env.KARIXO_DISPOSABLE_TEST_SOCKET;
 const database = "karixo_booking_preview_suite";
@@ -41,6 +42,9 @@ test("owner-scoped previews and booking status guards do not create payment stat
     ]);
     await db.insert(schema.clientProfiles).values({ id: "cp", userId: "c" });
     await db.insert(schema.specialistProfiles).values({ id: "sp", userId: "s" });
+    // This cross-role privacy assertion must reach the booking ownership check,
+    // not stop earlier at the specialist activation gate.
+    await seedCompletedSpecialistOnboardingFixture(db, { specialistId: "sp", userId: "s", reviewerId: "admin" });
     await db.insert(schema.categories).values({ id: "category", name: "Fixture", slug: "fixture" });
     await db.insert(schema.services).values({ id: "service", categoryId: "category", name: "Fixture", slug: "fixture", minPrice: "990000" });
     await db.insert(schema.feePolicies).values({ id: "fee-v2", version: 2, name: "Fixture fees", serviceId: "service", customerFeeValue: "5", specialistFeeValue: "10", minFee: "0" });

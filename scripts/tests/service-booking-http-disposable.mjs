@@ -7,6 +7,9 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 import { generate } from 'otplib';
@@ -102,6 +105,8 @@ let sessionAdmin;
 let sessionAdminNoStepUp;
 let reconciliationInvoiceId;
 let appPool;
+let storageRoot;
+let privateCardFixtureId;
 let port;
 
 try {
@@ -125,6 +130,12 @@ try {
     VALUES ($1,$2,'approved',true),($3,$4,'approved',true),($5,$6,'approved',true),($7,$8,'approved',true),
       ($9,$10,'pending',false),($11,$12,'approved',true)`,
     [profileA, userA, profileB, userB, profileC, userC, profileD, userD, profileE, userE, profileF, userF]);
+  // Match the production provisioning RPC, which always creates the private
+  // companion row with a specialist profile. Migration 0080 backfills only
+  // profiles present when it runs, while these HTTP fixtures are inserted later.
+  await admin.query(`INSERT INTO public.specialist_private_profiles(specialist_id)
+    VALUES ($1),($2),($3),($4),($5),($6) ON CONFLICT (specialist_id) DO NOTHING`,
+  [profileA, profileB, profileC, profileD, profileE, profileF]);
   await admin.query(`INSERT INTO public.categories(id,name,slug,is_active,parent_id)
     VALUES ($1,'HTTP service fixture',$2,true,NULL),
       ($3,'HTTP service subcategory',$4,true,$1),
@@ -173,6 +184,20 @@ try {
     VALUES ($1,$2,'approved','auto'),($3,$2,'review_required','legacy')`, [profileC, service, profileD]);
   await admin.query(`INSERT INTO public.service_booking_configs(specialist_id,service_id,is_active)
     VALUES ($1,$2,true),($1,$3,true)`, [profileD, backupService, inactiveService]);
+  // A completed specialist is needed by the HTTP financial workflow fixtures.
+  // A/B receive trusted identity-worker outcomes here and complete their
+  // service/photo steps later through the real onboarding routes.
+  await admin.query(`INSERT INTO public.specialist_services(specialist_id,service_id,is_active)
+    VALUES ($1,$2,true)`, [profileF, service]);
+  await admin.query(`INSERT INTO public.service_booking_configs(specialist_id,service_id,is_active,delivery_modes)
+    VALUES ($1,$2,true,'["online"]'::jsonb)`, [profileF, service]);
+  await admin.query(`INSERT INTO public.specialist_onboarding_identity
+      (specialist_id,status,shahkar_status,person_info_status,provider_source,provider_case_id,verified_at,expires_at)
+    VALUES
+      ($1,'verified','verified','verified','apiir-live',gen_random_uuid(),statement_timestamp(),statement_timestamp()+interval '30 days'),
+      ($2,'verified','verified','verified','apiir-live',gen_random_uuid(),statement_timestamp(),statement_timestamp()+interval '30 days'),
+      ($3,'verified','verified','verified','apiir-live',gen_random_uuid(),statement_timestamp(),statement_timestamp()+interval '30 days')`,
+    [profileA, profileB, profileF]);
   await admin.query(`INSERT INTO public.specialist_skills_unmapped(id,specialist_id,raw_skill)
     VALUES ($1,$2,$4),($3,$2,$5),($6,$2,$7)`,
     [unmappedSkillId, profileD, unmappedInactiveSkillId, `legacy secondary skill ${suffix}`,
@@ -723,6 +748,12 @@ try {
   port = portProbe.address().port;
   await new Promise((resolve) => portProbe.close(resolve));
 
+  // Use a private disposable disk root rather than MockStorageProvider: the
+  // HTTP assertions below must prove the uploaded bytes survive and can be
+  // streamed back through owner/admin authorization.
+  storageRoot = await mkdtemp(join(tmpdir(), 'karixo-personnel-photo-http-'));
+  await chmod(storageRoot, 0o700);
+  const storageUrlSecret = randomBytes(32).toString('hex');
   const env = {
     ...process.env,
     DATABASE_URL: runtimeUrl,
@@ -735,6 +766,12 @@ try {
     WEB_AUTHN_ORIGIN: `http://127.0.0.1:${port}`,
     NEXT_PUBLIC_API_URL: '/api',
     NEXT_PUBLIC_USE_MOCK_API: 'true',
+    STORAGE_PROVIDER: 'disk',
+    KARIXO_STORAGE_ROOT: storageRoot,
+    KARIXO_STORAGE_URL_SECRET: storageUrlSecret,
+    KARIXO_STORAGE_PUBLIC_ORIGIN: `http://127.0.0.1:${port}`,
+    // This isolated development server has no ClamAV sidecar; never copied to deployment config.
+    KARIXO_UPLOAD_SCAN_POLICY: 'allow-unscanned',
     NODE_ENV: 'development',
   };
   server = spawn('./node_modules/.bin/next', ['dev', '--hostname', '127.0.0.1', '--port', String(port)], {
@@ -755,6 +792,125 @@ try {
       ...init.headers,
     },
   });
+  const { default: sharp } = await import('sharp');
+  const personnelPhotoBytes = await sharp({
+    create: { width: 1, height: 1, channels: 3, background: '#f5f5f5' },
+  }).jpeg().toBuffer();
+  const uploadPersonnelPhoto = async (session, label) => {
+    const form = new FormData();
+    form.set('folder', 'personnel-photo');
+    form.set('file', new Blob([personnelPhotoBytes], { type: 'image/jpeg' }), `${label}.jpg`);
+    const response = await fetch(`${baseUrl}/api/files/upload`, {
+      method: 'POST',
+      headers: { cookie: `karixo_session=${session.token}`, origin: baseUrl },
+      body: form,
+    });
+    const payload = await response.json();
+    assert.equal(response.status, 200,
+      `the owner can upload a validated private JPEG during the photo step: ${JSON.stringify(payload)}\n${logs}`);
+    assert.equal(payload.data.private, true);
+    assert.equal(payload.data.bucket, 'documents');
+    assert.equal(payload.data.contentType, 'image/jpeg');
+    assert.match(payload.data.url, /^\/api\/files\/[0-9a-f-]{36}$/i);
+    return payload.data.url;
+  };
+  const submitPersonnelPhoto = async (session, fileUrl, label) => {
+    const response = await request('/api/specialists/me/personnel-photo', session.token, {
+      method: 'POST', body: JSON.stringify({ fileUrl }),
+    });
+    const payload = await response.json();
+    assert.equal(response.status, 201,
+      `${label}: specialist binds their own private file to the photo workflow: ${JSON.stringify(payload)}\n${logs}`);
+    assert.equal(payload.data.status, 'pending');
+    assert.equal(payload.data.fileUrl, fileUrl);
+    return payload.data.id;
+  };
+  const adminSpecialistRecord = async (specialistId, searchPhone) => {
+    const response = await request(`/api/admin/specialists?search=${encodeURIComponent(searchPhone)}`, sessionAdmin.token);
+    const payload = await response.json();
+    assert.equal(response.status, 200,
+      `authorized admin can retrieve the specialist photo review row: ${JSON.stringify(payload)}\n${logs}`);
+    const record = payload.data.find((item) => item.id === specialistId);
+    assert.ok(record, 'the isolated specialist is present in the reviewer list');
+    return record;
+  };
+  const completePersonnelPhotoOnboarding = async (session, userId, specialistId, label, searchPhone) => {
+    const rejectedFileUrl = await uploadPersonnelPhoto(session, `${label}-rejected`);
+    const rejectedPhotoId = await submitPersonnelPhoto(session, rejectedFileUrl, 'first photo submission is accepted into the pending review queue');
+    const reviewPath = (photoId) => `/api/admin/specialists/${encodeURIComponent(specialistId)}/personnel-photo/${encodeURIComponent(photoId)}/review`;
+
+    const pendingRecord = await adminSpecialistRecord(specialistId, searchPhone);
+    assert.deepEqual(
+      { id: pendingRecord.personnelPhoto.id, status: pendingRecord.personnelPhoto.status, fileUrl: pendingRecord.personnelPhoto.fileUrl },
+      { id: rejectedPhotoId, status: 'pending', fileUrl: rejectedFileUrl },
+      'the admin list exposes only the owner-bound private photo handle and pending state',
+    );
+    const adminPreviewResponse = await request(rejectedFileUrl, sessionAdmin.token);
+    assert.equal(adminPreviewResponse.status, 200,
+      `an authorized reviewer can retrieve the private submitted image: ${logs}`);
+    assert.match(adminPreviewResponse.headers.get('content-type') ?? '', /^image\/jpeg/i);
+    assert.deepEqual(Buffer.from(await adminPreviewResponse.arrayBuffer()), personnelPhotoBytes,
+      'admin preview streams the exact private object bytes');
+    const otherOwnerPreviewResponse = await request(rejectedFileUrl, sessionCustomer.token);
+    assert.notEqual(otherOwnerPreviewResponse.status, 200,
+      'another account cannot retrieve a private personnel photo');
+
+    const rejectionReason = 'عکس واضح نیست؛ لطفاً تصویر تازه و روشن بارگذاری کنید.';
+    const rejectionResponse = await request(reviewPath(rejectedPhotoId), sessionAdmin.token, {
+      method: 'POST', body: JSON.stringify({ action: 'reject', note: rejectionReason }),
+    });
+    const rejectionPayload = await rejectionResponse.json();
+    assert.equal(rejectionResponse.status, 200,
+      `reviewer can reject the pending photo with an actionable reason: ${JSON.stringify(rejectionPayload)}\n${logs}`);
+    const rejectedStateResponse = await request('/api/specialists/me/personnel-photo', session.token);
+    const rejectedStatePayload = await rejectedStateResponse.json();
+    assert.equal(rejectedStateResponse.status, 200);
+    assert.equal(rejectedStatePayload.data.status, 'rejected');
+    assert.equal(rejectedStatePayload.data.rejectionReason, rejectionReason);
+    assert.equal(await resolveSpecialistOnboardingComplete(userId), false,
+      'a rejected photo never completes specialist onboarding');
+    assert.equal(await resolveSpecialistOnboardingPath(userId), '/specialist/verification');
+    const rejectedRecord = await adminSpecialistRecord(specialistId, searchPhone);
+    assert.equal(rejectedRecord.personnelPhoto.status, 'rejected');
+    assert.equal(rejectedRecord.personnelPhoto.rejectionReason, rejectionReason);
+    assert.equal(rejectedRecord.personnelPhoto.fileUrl, rejectedFileUrl,
+      'the reviewer can still inspect the rejected object and its reason');
+
+    const replacementFileUrl = await uploadPersonnelPhoto(session, `${label}-replacement`);
+    const replacementPhotoId = await submitPersonnelPhoto(session, replacementFileUrl,
+      'a rejected submission may be replaced with a new private image');
+    assert.notEqual(replacementPhotoId, rejectedPhotoId);
+    const replacementRecord = await adminSpecialistRecord(specialistId, searchPhone);
+    assert.deepEqual(
+      { id: replacementRecord.personnelPhoto.id, status: replacementRecord.personnelPhoto.status, fileUrl: replacementRecord.personnelPhoto.fileUrl },
+      { id: replacementPhotoId, status: 'pending', fileUrl: replacementFileUrl },
+      'the admin queue now selects the newest resubmission rather than the rejected image',
+    );
+
+    const approvalResponse = await request(reviewPath(replacementPhotoId), sessionAdmin.token, {
+      method: 'POST', body: JSON.stringify({ action: 'approve' }),
+    });
+    const approvalPayload = await approvalResponse.json();
+    assert.equal(approvalResponse.status, 200,
+      `an authorized reviewer approves the resubmitted photo: ${JSON.stringify(approvalPayload)}\n${logs}`);
+
+    const photoResponse = await request('/api/specialists/me/personnel-photo', session.token);
+    const photoPayload = await photoResponse.json();
+    assert.equal(photoResponse.status, 200);
+    assert.equal(photoPayload.data.status, 'approved');
+    assert.equal(photoPayload.data.fileUrl, replacementFileUrl);
+    const ownerPreviewResponse = await request(replacementFileUrl, session.token);
+    assert.equal(ownerPreviewResponse.status, 200, 'the owner retains access to their private file after review');
+    assert.equal(await resolveSpecialistOnboardingComplete(userId), true,
+      'only the admin-approved latest private photo completes the activation flow');
+    assert.equal(await resolveSpecialistOnboardingPath(userId), '/specialist/dashboard');
+    const onboardingResponse = await request('/api/specialists/me/onboarding', session.token);
+    const onboardingPayload = await onboardingResponse.json();
+    assert.equal(onboardingResponse.status, 200);
+    assert.equal(onboardingPayload.data.step, 'complete');
+    assert.deepEqual(onboardingPayload.data.completedSteps, ['services', 'identity', 'photo', 'complete']);
+    return { fileUrl: replacementFileUrl, photoId: replacementPhotoId, rejectedPhotoId };
+  };
   const endpoint = '/api/specialists/me/service-booking-configs';
   const specialtyEndpoint = '/api/specialists/me/specialties';
   const publicSpecialistsEndpoint = '/api/specialists';
@@ -770,6 +926,20 @@ try {
     await delay(500);
   }
   assert.ok(ready, `Next HTTP server did not become ready:\n${logs}`);
+
+  const incompleteAmountPath = `/api/contracts/${encodeURIComponent(amountApiContractId)}/amount-versions`;
+  const incompleteAmountResponse = await request(incompleteAmountPath, sessionA.token);
+  const incompleteAmountPayload = await incompleteAmountResponse.json();
+  assert.equal(incompleteAmountResponse.status, 403,
+    `a linked but incompletely onboarded specialist cannot use contract APIs: ${JSON.stringify(incompleteAmountPayload)}\n${logs}`);
+  assert.equal(incompleteAmountPayload.error, 'ONBOARDING_REQUIRED');
+  assert.equal(incompleteAmountPayload.nextAction, '/specialist/services',
+    'the gate names the missing active delivery configuration rather than trusting the legacy profile status');
+
+  await completePersonnelPhotoOnboarding(sessionF, userF, profileF, 'http-commission-specialist', phones[7]);
+  assert.equal(await resolveSpecialistOnboardingComplete(userF), true,
+    'live identity, configured service, and admin-approved private photo unlock the specialist contract APIs');
+  assert.equal(await resolveSpecialistOnboardingPath(userF), '/specialist/dashboard');
 
   // Regress the original first-paint bug over real SSR HTML: admin TOTP inputs
   // must exist before any password request or client hydration challenge.
@@ -790,7 +960,7 @@ try {
   });
   const stepUpPayload = await stepUpResponse.json();
   assert.equal(stepUpResponse.status, 200,
-    `the isolated Super Admin establishes step-up through the real TOTP route: ${JSON.stringify(stepUpPayload)}\\n${logs}`);
+    `the isolated Super Admin establishes step-up through the real TOTP route: ${JSON.stringify(stepUpPayload)}\n${logs}`);
   const { freshSessionStepUp } = await import('../../src/services/auth/step-up-service.ts');
   const freshAdminStepUp = await runWithRlsUserIdentity({ kind: 'user', subject: userAdmin }, () =>
     freshSessionStepUp(userAdmin, hashToken(sessionAdmin.token)));
@@ -799,257 +969,7 @@ try {
   const stepUpStatusResponse = await request('/api/auth/stepup/status', sessionAdmin.token);
   const stepUpStatusPayload = await stepUpStatusResponse.json();
   assert.equal(stepUpStatusPayload.data?.fresh, true,
-    `the real status route sees the exact-session assurance: ${JSON.stringify(stepUpStatusPayload)}\\n${logs}`);
-
-  // Real authenticated HTTP coverage for amount proposal and bilateral
-  // decisions. In particular, GET/participant preflight uses direct `db`
-  // queries inside withCallerUser; under this least-privilege runtime role it
-  // succeeds only when the ambient verified session is bound by the pool's
-  // transaction-scoped RLS adapter.
-  const amountPath = `/api/contracts/${encodeURIComponent(amountApiContractId)}/amount-versions`;
-  const decisionPath = (versionId) => `${amountPath}/${encodeURIComponent(versionId)}/decision`;
-  let amountResponse = await request(amountPath, sessionCustomer.token);
-  let amountPayload = await amountResponse.json();
-  assert.equal(amountResponse.status, 200,
-    `customer can read their amount history through the RLS-bound direct-query preflight: ${JSON.stringify(amountPayload)}\\n${logs}`);
-  const amountCacheControl = amountResponse.headers.get('cache-control')?.toLowerCase() ?? '';
-  assert.ok(amountCacheControl.includes('private') && amountCacheControl.includes('no-store'),
-    `amount history must remain private and uncached (got: ${amountCacheControl})`);
-  assert.equal(amountPayload.data.length, 1);
-  assert.equal(amountPayload.data[0].revision, 1);
-  assert.equal(amountPayload.data[0].status, 'pending');
-
-  amountResponse = await request(amountPath, sessionA.token);
-  amountPayload = await amountResponse.json();
-  assert.equal(amountResponse.status, 200, 'the linked specialist can read the same amount history');
-  assert.equal(amountPayload.data[0].contractId, amountApiContractId);
-  amountResponse = await request(amountPath, sessionB.token);
-  assert.equal(amountResponse.status, 404, 'an unrelated specialist cannot read or enumerate a contract amount history');
-  amountResponse = await fetch(`${baseUrl}${amountPath}`);
-  assert.equal(amountResponse.status, 401, 'amount history requires the signed-in session');
-
-  const estimateProposal = {
-    pricingModel: 'estimate', amountKind: 'estimate', amountMinor: '110000', budgetCapMinor: '120000',
-    currency: 'TOMAN', serviceOutcome: 'planned', visitFeeMinor: '0',
-    visitFeeTreatment: 'included', pricingDetails: { source: 'authenticated-http-regression' },
-  };
-  amountResponse = await request(amountPath, sessionB.token, {
-    method: 'POST', body: JSON.stringify(estimateProposal),
-  });
-  assert.equal(amountResponse.status, 404, 'an unrelated specialist cannot propose an amount for another contract');
-
-  const finalProposal = {
-    pricingModel: 'fixed', amountKind: 'final', amountMinor: '75000', currency: 'TOMAN',
-    serviceOutcome: 'completed', visitFeeMinor: '0', visitFeeTreatment: 'included', pricingDetails: {},
-  };
-  amountResponse = await request(amountPath, sessionCustomer.token, {
-    method: 'POST', body: JSON.stringify(finalProposal),
-  });
-  amountPayload = await amountResponse.json();
-  assert.equal(amountResponse.status, 409, 'a final amount is refused until the booking workflow records completion');
-  assert.equal(amountPayload.error, 'SERVICE_NOT_COMPLETED');
-  amountResponse = await request(amountPath, sessionCustomer.token, {
-    method: 'POST', body: JSON.stringify({ ...estimateProposal, amountMinor: '1.5' }),
-  });
-  assert.equal(amountResponse.status, 400, 'fractional Toman values are rejected before persistence');
-  assert.equal((await admin.query(`SELECT count(*)::int AS count FROM public.contract_amount_versions WHERE contract_id=$1`,
-    [amountApiContractId])).rows[0].count, 1, 'invalid and premature requests do not mutate amount history');
-
-  amountResponse = await request(amountPath, sessionCustomer.token, {
-    method: 'POST', body: JSON.stringify(estimateProposal),
-  });
-  amountPayload = await amountResponse.json();
-  assert.equal(amountResponse.status, 201, `valid amount estimate is created: ${JSON.stringify(amountPayload)}\\n${logs}`);
-  assert.equal(amountPayload.data.revision, 2);
-  const supersededEstimate = await admin.query(`SELECT status,superseded_by_revision FROM public.contract_amount_versions
-    WHERE contract_id=$1 AND revision=1`, [amountApiContractId]);
-  assert.deepEqual(supersededEstimate.rows[0], { status: 'superseded', superseded_by_revision: 2 },
-    'the HTTP proposal supersedes the prior pending estimate atomically');
-
-  await admin.query(`UPDATE public.bookings SET status='completed',completed_at=now(),updated_at=now() WHERE id=$1`,
-    [amountApiBookingId]);
-  amountResponse = await request(amountPath, sessionCustomer.token, {
-    method: 'POST', body: JSON.stringify(finalProposal),
-  });
-  amountPayload = await amountResponse.json();
-  assert.equal(amountResponse.status, 201,
-    `final amount is accepted only after workflow completion: ${JSON.stringify(amountPayload)}\\n${logs}`);
-  const finalVersionId = amountPayload.data.id;
-  assert.equal(amountPayload.data.revision, 3);
-  assert.equal(amountPayload.data.amountMinor, '75000');
-
-  amountResponse = await request(decisionPath(finalVersionId), sessionB.token, {
-    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
-  });
-  assert.equal(amountResponse.status, 404, 'an unrelated specialist cannot approve a participant amount');
-  amountResponse = await request(decisionPath(finalVersionId), sessionCustomer.token, {
-    method: 'POST', body: JSON.stringify({ decision: 'not-a-decision' }),
-  });
-  assert.equal(amountResponse.status, 400, 'unsupported decisions fail validation without changing the amount');
-
-  // Two retries by the customer serialize on the contract lock: exactly one
-  // writes the first approval and the replay is explicitly identified as
-  // idempotent. The specialist's repeated approval after finalization must also
-  // report idempotency, not merely return another nominal success.
-  const customerApprovals = await Promise.all([sessionCustomer, sessionCustomer].map(async (session) => {
-    const res = await request(decisionPath(finalVersionId), session.token, {
-      method: 'POST', body: JSON.stringify({ decision: 'approve' }),
-    });
-    return { status: res.status, payload: await res.json() };
-  }));
-  assert.ok(customerApprovals.every((item) => item.status === 200));
-  assert.deepEqual(customerApprovals.map((item) => item.payload.idempotent).sort(), [false, true],
-    'duplicate first-party approvals are serialized and idempotent');
-  let finalDecisionResponse = await request(decisionPath(finalVersionId), sessionA.token, {
-    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
-  });
-  let finalDecisionPayload = await finalDecisionResponse.json();
-  assert.equal(finalDecisionResponse.status, 200);
-  assert.equal(finalDecisionPayload.data.status, 'approved');
-  assert.equal(finalDecisionPayload.idempotent, false);
-  finalDecisionResponse = await request(decisionPath(finalVersionId), sessionA.token, {
-    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
-  });
-  finalDecisionPayload = await finalDecisionResponse.json();
-  assert.equal(finalDecisionResponse.status, 200);
-  assert.equal(finalDecisionPayload.idempotent, true,
-    'replaying an approval of an already-approved version is reported as idempotent');
-  const approvedVersion = await admin.query(`SELECT status,customer_approved_at IS NOT NULL AS customer_approved,
-      specialist_approved_at IS NOT NULL AS specialist_approved
-    FROM public.contract_amount_versions WHERE id=$1`, [finalVersionId]);
-  assert.deepEqual(approvedVersion.rows[0], {
-    status: 'approved', customer_approved: true, specialist_approved: true,
-  }, 'only the two authenticated participants can create the approved state');
-
-  // Rejection and dispute remain terminal for that proposal, require an
-  // auditable reason, and block subsequent proposals while the dispute is open.
-  amountResponse = await request(amountPath, sessionA.token, {
-    method: 'POST', body: JSON.stringify({ ...estimateProposal, amountMinor: '30000', pricingDetails: { source: 'specialist-revision' } }),
-  });
-  amountPayload = await amountResponse.json();
-  assert.equal(amountResponse.status, 201);
-  const rejectedVersionId = amountPayload.data.id;
-  let decisionResponse = await request(decisionPath(rejectedVersionId), sessionA.token, {
-    method: 'POST', body: JSON.stringify({ decision: 'reject', reason: 'Specialist does not accept this proposed estimate' }),
-  });
-  let decisionPayload = await decisionResponse.json();
-  assert.equal(decisionResponse.status, 200);
-  assert.equal(decisionPayload.data.status, 'rejected');
-  assert.equal(decisionPayload.data.decisionReason, 'Specialist does not accept this proposed estimate');
-
-  amountResponse = await request(amountPath, sessionCustomer.token, {
-    method: 'POST', body: JSON.stringify({ ...estimateProposal, amountMinor: '35000', pricingDetails: { source: 'customer-revision' } }),
-  });
-  amountPayload = await amountResponse.json();
-  assert.equal(amountResponse.status, 201);
-  const disputedVersionId = amountPayload.data.id;
-  decisionResponse = await request(decisionPath(disputedVersionId), sessionCustomer.token, {
-    method: 'POST', body: JSON.stringify({ decision: 'dispute', reason: 'The final scope and price remain disputed' }),
-  });
-  decisionPayload = await decisionResponse.json();
-  assert.equal(decisionResponse.status, 200);
-  assert.equal(decisionPayload.data.status, 'disputed');
-  amountResponse = await request(amountPath, sessionA.token, {
-    method: 'POST', body: JSON.stringify(estimateProposal),
-  });
-  amountPayload = await amountResponse.json();
-  assert.equal(amountResponse.status, 409);
-  assert.equal(amountPayload.error, 'DISPUTE_REVIEW_REQUIRED');
-  const httpAmountHistory = await admin.query(`SELECT revision,status,decision_by,decision_reason,superseded_by_revision
-    FROM public.contract_amount_versions WHERE contract_id=$1 ORDER BY revision`, [amountApiContractId]);
-  assert.deepEqual(httpAmountHistory.rows.map(({ revision, status }) => [revision, status]), [
-    [1, 'superseded'], [2, 'superseded'], [3, 'approved'], [4, 'rejected'], [5, 'disputed'],
-  ], 'HTTP proposal/approval/reject/dispute operations persist the expected immutable revision history');
-  assert.equal(httpAmountHistory.rows[3].decision_by, userA);
-  assert.equal(httpAmountHistory.rows[4].decision_by, customerUser);
-
-  // A separate direct booking proves the full completion/confirmation path
-  // over HTTP before a final amount can be agreed and invoiced. Use the staff
-  // override permitted by the booking state machine for service execution; the
-  // customer confirmation and both amount decisions still use their own signed
-  // participant sessions.
-  const commissionBookingPath = `/api/bookings/${encodeURIComponent(commissionBookingId)}`;
-  let commissionBookingResponse = await request(commissionBookingPath, sessionAdmin.token, {
-    method: 'PATCH', body: JSON.stringify({ action: 'start_service' }),
-  });
-  let commissionBookingPayload = await commissionBookingResponse.json();
-  assert.equal(commissionBookingResponse.status, 200,
-    `direct booking service start is persisted by the real booking route: ${JSON.stringify(commissionBookingPayload)}\\n${logs}`);
-  assert.equal(commissionBookingPayload.data.status, 'in_progress');
-  commissionBookingResponse = await request(commissionBookingPath, sessionAdmin.token, {
-    method: 'PATCH', body: JSON.stringify({ action: 'complete_service' }),
-  });
-  commissionBookingPayload = await commissionBookingResponse.json();
-  assert.equal(commissionBookingResponse.status, 200,
-    `direct booking completion is persisted by the real booking route: ${JSON.stringify(commissionBookingPayload)}\\n${logs}`);
-  assert.equal(commissionBookingPayload.data.status, 'waiting_confirmation');
-  assert.ok((await admin.query(`SELECT completed_at FROM public.bookings WHERE id=$1`, [commissionBookingId])).rows[0].completed_at,
-    'the HTTP completion records a server completion timestamp');
-  commissionBookingResponse = await request(commissionBookingPath, sessionCustomer.token, {
-    method: 'PATCH', body: JSON.stringify({ action: 'customer_confirm' }),
-  });
-  commissionBookingPayload = await commissionBookingResponse.json();
-  assert.equal(commissionBookingResponse.status, 200,
-    `direct booking customer confirmation uses the real owner route: ${JSON.stringify(commissionBookingPayload)}\\n${logs}`);
-  assert.equal(commissionBookingPayload.data.status, 'customer_confirmed');
-
-  const commissionAmountPath = `/api/contracts/${encodeURIComponent(commissionContractId)}/amount-versions`;
-  const commissionDecisionPath = (versionId) => `${commissionAmountPath}/${encodeURIComponent(versionId)}/decision`;
-  let commissionAmountResponse = await request(commissionAmountPath, sessionCustomer.token, {
-    method: 'POST', body: JSON.stringify({
-      pricingModel: 'fixed', amountKind: 'final', amountMinor: '42000', currency: 'TOMAN',
-      serviceOutcome: 'completed', visitFeeMinor: '0', visitFeeTreatment: 'included',
-      pricingDetails: { source: 'http-direct-booking-lifecycle' },
-    }),
-  });
-  let commissionAmountPayload = await commissionAmountResponse.json();
-  assert.equal(commissionAmountResponse.status, 201,
-    `direct-booking final price follows HTTP completion/confirmation: ${JSON.stringify(commissionAmountPayload)}\\n${logs}`);
-  const directFinalVersionId = commissionAmountPayload.data.id;
-  assert.equal(commissionAmountPayload.data.revision, 2, 'the final amount supersedes the original estimate revision');
-  commissionAmountResponse = await request(commissionDecisionPath(directFinalVersionId), sessionCustomer.token, {
-    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
-  });
-  assert.equal(commissionAmountResponse.status, 200, 'customer approves through the authenticated decision endpoint');
-  commissionAmountResponse = await request(commissionDecisionPath(directFinalVersionId), sessionA.token, {
-    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
-  });
-  commissionAmountPayload = await commissionAmountResponse.json();
-  assert.equal(commissionAmountResponse.status, 200, 'the linked specialist supplies the second approval through HTTP');
-  assert.equal(commissionAmountPayload.data.status, 'approved');
-
-  let commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionB.token, {
-    method: 'POST', body: JSON.stringify({ contractId: commissionContractId }),
-  });
-  assert.equal(commissionInvoiceResponse.status, 404, 'an unrelated specialist cannot issue this contract invoice');
-  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionA.token, {
-    method: 'POST', body: JSON.stringify({ contractId: commissionContractId }),
-  });
-  let commissionInvoicePayload = await commissionInvoiceResponse.json();
-  assert.equal(commissionInvoiceResponse.status, 201,
-    `the specialist can issue the invoice only after the agreed completed amount: ${JSON.stringify(commissionInvoicePayload)}\\n${logs}`);
-  assert.equal(commissionInvoicePayload.data.contractId, commissionContractId);
-  assert.equal(commissionInvoicePayload.data.serviceAmountMinor, '42000');
-  assert.equal(commissionInvoicePayload.data.amountMinor, '2100', 'the invoice uses the frozen 5% specialist commission snapshot');
-  assert.equal(commissionInvoicePayload.data.status, 'issued');
-  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionA.token);
-  commissionInvoicePayload = await commissionInvoiceResponse.json();
-  assert.equal(commissionInvoiceResponse.status, 200);
-  assert.ok(commissionInvoicePayload.data.some((invoice) => invoice.contractId === commissionContractId),
-    'the issued invoice is visible to its specialist over HTTP');
-  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionB.token);
-  commissionInvoicePayload = await commissionInvoiceResponse.json();
-  assert.equal(commissionInvoiceResponse.status, 200);
-  assert.ok(!commissionInvoicePayload.data.some((invoice) => invoice.contractId === commissionContractId),
-    'another specialist cannot enumerate the invoice');
-  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionCustomer.token);
-  assert.equal(commissionInvoiceResponse.status, 403, 'invoice lists are not exposed to customers');
-  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionA.token, {
-    method: 'POST', body: JSON.stringify({ contractId: commissionContractId }),
-  });
-  commissionInvoicePayload = await commissionInvoiceResponse.json();
-  assert.equal(commissionInvoiceResponse.status, 200);
-  assert.equal(commissionInvoicePayload.idempotent, true, 'invoice POST retries return the existing invoice without duplication');
+    `the real status route sees the exact-session assurance: ${JSON.stringify(stepUpStatusPayload)}\n${logs}`);
 
   // The generic request transition endpoint is a lifecycle CAS, not a way to
   // synthesize coupled offers, payment confirmations, disputes or settlement.
@@ -1160,7 +1080,7 @@ try {
   workflowResponse = await transitionPost(sessionAdmin, workflowCompleteRequestId, 'service_started', 'complete_service');
   workflowPayload = await workflowResponse.json();
   assert.equal(workflowResponse.status, 200,
-    `service completion and linked escrow transition commit together: ${JSON.stringify(workflowPayload)}\\n${logs}`);
+    `service completion and linked escrow transition commit together: ${JSON.stringify(workflowPayload)}\n${logs}`);
   assert.deepEqual((await admin.query(`SELECT r.status,r.completed_at IS NOT NULL AS completion_recorded,
       e.status AS escrow_status FROM public.requests r JOIN public.escrows e ON e.request_id=r.id WHERE r.id=$1`,
     [workflowCompleteRequestId])).rows[0], {
@@ -1189,7 +1109,7 @@ try {
   });
   let acceptancePayload = await acceptanceResponse.json();
   assert.equal(acceptanceResponse.status, 200,
-    `the request owner accepts the persisted offer through HTTP: ${JSON.stringify(acceptancePayload)}\\n${logs}`);
+    `the request owner accepts the persisted offer through HTTP: ${JSON.stringify(acceptancePayload)}\n${logs}`);
   assert.equal(acceptancePayload.data.status, 'accepted');
   const marketplaceCommissionContract = await admin.query(`SELECT id,specialist_id,customer_user_id
     FROM public.service_contracts WHERE request_id=$1`, [workflowCommissionRequestId]);
@@ -1208,7 +1128,7 @@ try {
   });
   let marketplacePaymentPayload = await marketplacePaymentResponse.json();
   assert.equal(marketplacePaymentResponse.status, 200,
-    `payment reservation uses the accepted server-side offer, not the forged body amount: ${JSON.stringify(marketplacePaymentPayload)}\\n${logs}`);
+    `payment reservation uses the accepted server-side offer, not the forged body amount: ${JSON.stringify(marketplacePaymentPayload)}\n${logs}`);
   const marketplacePayment = marketplacePaymentPayload.data.transaction;
   assert.equal(marketplacePayment.amount, 100000);
   assert.equal((await admin.query(`SELECT provider,status FROM public.payments WHERE id=$1`, [marketplacePayment.id])).rows[0].provider,
@@ -1218,7 +1138,7 @@ try {
   });
   marketplacePaymentPayload = await marketplacePaymentResponse.json();
   assert.equal(marketplacePaymentResponse.status, 200,
-    `mock server-side verification captures the isolated request payment: ${JSON.stringify(marketplacePaymentPayload)}\\n${logs}`);
+    `mock server-side verification captures the isolated request payment: ${JSON.stringify(marketplacePaymentPayload)}\n${logs}`);
   assert.deepEqual((await admin.query(`SELECT r.status,e.status AS escrow_status,p.status AS payment_status,
       count(t.id)::int AS payment_transactions
     FROM public.requests r JOIN public.escrows e ON e.request_id=r.id
@@ -1230,12 +1150,12 @@ try {
   workflowResponse = await transitionPost(sessionAdmin, workflowCommissionRequestId, 'payment_confirmed', 'start_service');
   workflowPayload = await workflowResponse.json();
   assert.equal(workflowResponse.status, 200,
-    `Marketplace service starts through the persisted request workflow: ${JSON.stringify(workflowPayload)}\\n${logs}`);
+    `Marketplace service starts through the persisted request workflow: ${JSON.stringify(workflowPayload)}\n${logs}`);
   assert.equal(workflowPayload.data.nextStatus, 'service_started');
   workflowResponse = await transitionPost(sessionAdmin, workflowCommissionRequestId, 'service_started', 'complete_service');
   workflowPayload = await workflowResponse.json();
   assert.equal(workflowResponse.status, 200,
-    `Marketplace request and escrow complete through one HTTP transaction: ${JSON.stringify(workflowPayload)}\\n${logs}`);
+    `Marketplace request and escrow complete through one HTTP transaction: ${JSON.stringify(workflowPayload)}\n${logs}`);
   assert.deepEqual((await admin.query(`SELECT r.status,r.completed_at IS NOT NULL AS completed,e.status AS escrow_status
     FROM public.requests r JOIN public.escrows e ON e.request_id=r.id WHERE r.id=$1`, [workflowCommissionRequestId])).rows[0], {
     status: 'service_completed', completed: true, escrow_status: 'service_completed',
@@ -1251,7 +1171,7 @@ try {
   });
   const marketplaceFinalPayload = await marketplaceFinalResponse.json();
   assert.equal(marketplaceFinalResponse.status, 201,
-    `final Marketplace amount is accepted only after the HTTP completion transition: ${JSON.stringify(marketplaceFinalPayload)}\\n${logs}`);
+    `final Marketplace amount is accepted only after the HTTP completion transition: ${JSON.stringify(marketplaceFinalPayload)}\n${logs}`);
   const marketplaceFinalVersionId = marketplaceFinalPayload.data.id;
   assert.equal(marketplaceFinalPayload.data.revision, 1);
   const marketplaceDecisionPath = `${marketplaceAmountPath}/${encodeURIComponent(marketplaceFinalVersionId)}/decision`;
@@ -1266,11 +1186,7 @@ try {
   assert.equal(marketplaceDecisionResponse.status, 200, 'the selected specialist supplies the independent second approval');
   assert.equal(marketplaceDecisionPayload.data.status, 'approved');
 
-  let benefitInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionA.token, {
-    method: 'POST', body: JSON.stringify({ contractId: marketplaceCommissionContractId }),
-  });
-  assert.equal(benefitInvoiceResponse.status, 404, 'a different specialist cannot claim or invoice another specialist contract');
-  benefitInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionCustomer.token, {
+  let benefitInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionCustomer.token, {
     method: 'POST', body: JSON.stringify({ contractId: marketplaceCommissionContractId }),
   });
   assert.equal(benefitInvoiceResponse.status, 403, 'customers cannot issue specialist commission invoices');
@@ -1279,7 +1195,7 @@ try {
   });
   const benefitInvoicePayload = await benefitInvoiceResponse.json();
   assert.equal(benefitInvoiceResponse.status, 200,
-    `the eligible specialist receives the captured first-contract exemption: ${JSON.stringify(benefitInvoicePayload)}\\n${logs}`);
+    `the eligible specialist receives the captured first-contract exemption: ${JSON.stringify(benefitInvoicePayload)}\n${logs}`);
   assert.equal(benefitInvoicePayload.kind, 'first_contract_commission_exempt');
   assert.equal(benefitInvoicePayload.data.finalAmountMinor, '55000');
   const marketplaceRedemption = await admin.query(`SELECT contract_id,amount_version_id,policy_version,final_amount_minor
@@ -1320,12 +1236,10 @@ try {
 
   let response = await request(qualificationEndpoint, sessionA.token);
   let payload = await response.json();
-  assert.equal(response.status, 200, `qualification retrieval failed: ${JSON.stringify(payload)}\n${logs}`);
-  const beforeRegistration = payload.data.services.find(item => item.serviceId === service);
-  assert.ok(beforeRegistration, 'the pre-existing claim remains visible to its owner');
-  assert.equal(beforeRegistration.serviceRegistration.configured, false);
-  assert.equal(beforeRegistration.qualified, false);
-  assert.equal(beforeRegistration.eligibilityCode, 'SERVICE_CONFIGURATION_REQUIRED');
+  assert.equal(response.status, 403,
+    `qualification data remains outside the onboarding allowlist until all activation facts are approved: ${JSON.stringify(payload)}\n${logs}`);
+  assert.equal(payload.error, 'ONBOARDING_REQUIRED');
+  assert.equal(payload.nextAction, '/specialist/services');
 
   const body = (active, priceOverride) => ({
     serviceId: service,
@@ -1413,7 +1327,7 @@ try {
   });
   const emptyTagBody = await specialtyResponse.text();
   try { specialtyPayload = JSON.parse(emptyTagBody); }
-  catch { throw new Error(`single-primary selection returned non-JSON (${specialtyResponse.status}): ${emptyTagBody}\\n${logs}`); }
+  catch { throw new Error(`single-primary selection returned non-JSON (${specialtyResponse.status}): ${emptyTagBody}\n${logs}`); }
   assert.equal(specialtyResponse.status, 200,
     `a single primary service persists without requiring subcategories: ${JSON.stringify(specialtyPayload)}\n${logs}`);
   assert.equal(specialtyPayload.data.selectedCount, 1);
@@ -1549,22 +1463,119 @@ try {
   assert.equal(onboardingPayload.error, 'ONBOARDING_REQUIRED',
     'the onboarding opt-in is limited to the service configuration endpoint while identity remains pending');
 
-  assert.equal(await resolveSpecialistOnboardingComplete(userF), false,
-    'reviewed identity alone does not complete onboarding without an active catalog service');
-  assert.equal(await resolveSpecialistOnboardingPath(userF), '/specialist/services',
-    'the service step takes precedence even for an already-approved legacy specialist');
-  assert.equal(await resolveSpecialistOnboardingComplete(userA), true,
-    'reviewer-approved identity plus an active service claim completes onboarding under RLS');
-  assert.equal(await resolveSpecialistOnboardingPath(userA), '/specialist/dashboard',
-    'the canonical final onboarding destination is the specialist dashboard');
+  assert.equal(await resolveSpecialistOnboardingComplete(userB), false,
+    'an active service claim and live identity are still incomplete until its separate delivery configuration is active');
+  assert.equal(await resolveSpecialistOnboardingPath(userB), '/specialist/services',
+    'the delivery setup remains the next step even when legacy profile verification is approved');
+  assert.equal(await resolveSpecialistOnboardingComplete(userA), false,
+    'a selected service and live identity do not complete onboarding before delivery settings are saved');
+  assert.equal(await resolveSpecialistOnboardingPath(userA), '/specialist/services');
+
+  // Exercise the real private-document → staff-review → specialist-resubmission
+  // path over HTTP under the least-privilege runtime role. The object catalog
+  // rows are fixture-owned; no external storage or provider is contacted.
+  const verificationBatchEndpoint = '/api/specialists/me/documents/batch';
+  const addOwnedVerificationFile = async () => {
+    const fileId = crypto.randomUUID();
+    await admin.query(`INSERT INTO public.stored_files(id,owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES ($1,$2,'documents',$3,'verification','application/pdf',20,'private')`,
+    [fileId, userE, `verification/http-onboarding-${fileId}.pdf`]);
+    return `/api/files/${fileId}`;
+  };
+  let evidenceResponse = await request(verificationBatchEndpoint, sessionE.token, {
+    method: 'POST', body: JSON.stringify({ documents: [{ documentType: 'national_card', fileUrl: await addOwnedVerificationFile() }] }),
+  });
+  let evidencePayload = await evidenceResponse.json();
+  assert.equal(evidenceResponse.status, 201,
+    `the specialist can bind an owned private file to the onboarding case: ${JSON.stringify(evidencePayload)}\n${logs}`);
+  const rejectedDocumentId = evidencePayload.data[0].id;
+  const reviewUrl = `/api/admin/specialists/${encodeURIComponent(profileE)}/documents/${encodeURIComponent(rejectedDocumentId)}/review`;
+  let documentReviewResponse = await request(reviewUrl, sessionAdmin.token, {
+    method: 'POST', body: JSON.stringify({ action: 'reject' }),
+  });
+  let documentReviewPayload = await documentReviewResponse.json();
+  assert.equal(documentReviewResponse.status, 400,
+    `a reviewer cannot reject evidence without a reason: ${JSON.stringify(documentReviewPayload)}\n${logs}`);
+  assert.equal(documentReviewPayload.error, 'VALIDATION_ERROR');
+  assert.equal((await admin.query(`SELECT status FROM public.verification_documents WHERE id=$1`, [rejectedDocumentId])).rows[0].status, 'pending',
+    'invalid rejection attempts leave the pending document and identity facts untouched');
+
+  const rejectionReason = 'تصویر کارت ملی تار است؛ لطفاً عکس واضح و کامل بارگذاری کنید.';
+  documentReviewResponse = await request(reviewUrl, sessionAdmin.token, {
+    method: 'POST', body: JSON.stringify({ action: 'reject', note: rejectionReason }),
+  });
+  documentReviewPayload = await documentReviewResponse.json();
+  assert.equal(documentReviewResponse.status, 200,
+    `a scoped reviewer can reject with an actionable reason: ${JSON.stringify(documentReviewPayload)}\n${logs}`);
+  assert.equal(documentReviewPayload.data.verificationStatus, 'rejected');
+  const rejectedDocument = await admin.query(`SELECT status,review_note,rejection_reason FROM public.verification_documents WHERE id=$1`, [rejectedDocumentId]);
+  assert.deepEqual(rejectedDocument.rows[0], { status: 'rejected', review_note: rejectionReason, rejection_reason: rejectionReason },
+    'the canonical UI review route persists the rejection reason in both specialist-facing and audit fields');
+
+  const rejectionProfileResponse = await request('/api/specialists/me', sessionE.token);
+  const rejectionProfilePayload = await rejectionProfileResponse.json();
+  assert.equal(rejectionProfileResponse.status, 200);
+  assert.equal(rejectionProfilePayload.data.documents.find((doc) => doc.id === rejectedDocumentId)?.reviewNote, rejectionReason,
+    'the specialist can read the reviewer reason beside the rejected evidence');
+  const unrelatedProfileResponse = await request('/api/specialists/me', sessionF.token);
+  const unrelatedProfilePayload = await unrelatedProfileResponse.json();
+  assert.equal(unrelatedProfileResponse.status, 200);
+  assert.ok(!unrelatedProfilePayload.data.documents.some((doc) => doc.id === rejectedDocumentId),
+    'a different specialist cannot read another owner’s document or rejection reason');
+
+  evidenceResponse = await request(verificationBatchEndpoint, sessionE.token, {
+    method: 'POST', body: JSON.stringify({ documents: [{ documentType: 'national_card', fileUrl: await addOwnedVerificationFile() }] }),
+  });
+  evidencePayload = await evidenceResponse.json();
+  assert.equal(evidenceResponse.status, 201,
+    `the same document type can be resubmitted after rejection: ${JSON.stringify(evidencePayload)}\n${logs}`);
+  assert.notEqual(evidencePayload.data[0].id, rejectedDocumentId);
+  assert.equal(evidencePayload.data[0].status, 'pending');
+  const duplicatePendingResponse = await request(verificationBatchEndpoint, sessionE.token, {
+    method: 'POST', body: JSON.stringify({ documents: [{ documentType: 'national_card', fileUrl: `/api/files/${crypto.randomUUID()}` }] }),
+  });
+  const duplicatePendingPayload = await duplicatePendingResponse.json();
+  assert.equal(duplicatePendingResponse.status, 409,
+    `a second copy cannot be submitted while the replacement is pending: ${JSON.stringify(duplicatePendingPayload)}\n${logs}`);
+  assert.equal(duplicatePendingPayload.error, 'DOCUMENT_REVIEW_PENDING');
+  const resubmittedProfileResponse = await request('/api/specialists/me', sessionE.token);
+  const resubmittedProfilePayload = await resubmittedProfileResponse.json();
+  assert.equal(resubmittedProfilePayload.data.documents.find((doc) => doc.id === rejectedDocumentId)?.reviewNote, rejectionReason);
+  assert.equal(resubmittedProfilePayload.data.documents.find((doc) => doc.id === evidencePayload.data[0].id)?.status, 'pending');
+  assert.equal(await resolveSpecialistOnboardingComplete(userE), false,
+    'legacy national-card documents and their review states cannot substitute for live onboarding identity or photo approval');
+  assert.equal(await resolveSpecialistOnboardingPath(userE), '/specialist/verification');
+
+  // Bank-card and trust APIs remain closed until the specialist has completed
+  // activation; the verification UI uses the dedicated onboarding endpoints.
+  const lockedCardsResponse = await request('/api/specialists/me/cards', sessionE.token);
+  const lockedCardsPayload = await lockedCardsResponse.json();
+  assert.equal(lockedCardsResponse.status, 403);
+  assert.equal(lockedCardsPayload.error, 'ONBOARDING_REQUIRED');
+  const lockedTrustResponse = await request('/api/specialists/me/trust', sessionE.token);
+  const lockedTrustPayload = await lockedTrustResponse.json();
+  assert.equal(lockedTrustResponse.status, 403);
+  assert.equal(lockedTrustPayload.error, 'ONBOARDING_REQUIRED');
+
+  const trustResponse = await request('/api/specialists/me/trust', sessionF.token);
+  const trustPayload = await trustResponse.json();
+  assert.equal(trustResponse.status, 200,
+    `a completed specialist can load private trust state under owner-bound RLS: ${JSON.stringify(trustPayload)}\n${logs}`);
+  assert.notEqual(trustPayload.data.identityDocuments.nationalCard, 'pending',
+    'another completed specialist cannot see the onboarding applicant’s private verification status');
+  const capabilitiesResponse = await request('/api/specialists/me/capabilities', sessionE.token);
+  const capabilitiesPayload = await capabilitiesResponse.json();
+  assert.equal(capabilitiesResponse.status, 200,
+    `the capability dashboard resolves its caller-owned context under RLS: ${JSON.stringify(capabilitiesPayload)}\n${logs}`);
+  assert.ok(Array.isArray(capabilitiesPayload.data.capabilities));
 
   onboardingResponse = await request(endpoint, sessionE.token, {
     method: 'DELETE', body: JSON.stringify({ serviceId: service }),
   });
   onboardingPayload = await onboardingResponse.json();
-  assert.equal(onboardingResponse.status, 409,
-    'the required primary service cannot be deleted; it can only be replaced with another active catalog service');
-  assert.equal(onboardingPayload.error, 'PRIMARY_SERVICE_REQUIRED');
+  assert.equal(onboardingResponse.status, 403,
+    'deletion is not part of the onboarding service allowlist and cannot remove the required primary claim');
+  assert.equal(onboardingPayload.error, 'ONBOARDING_REQUIRED');
   assert.equal(await resolveSpecialistOnboardingComplete(userE), false,
     'the required service remains selected while identity is pending');
   assert.equal(await resolveSpecialistOnboardingPath(userE), '/specialist/verification');
@@ -1599,7 +1610,7 @@ try {
   });
   const secondServicePayload = await secondServiceResponse.json();
   assert.equal(secondServiceResponse.status, 200,
-    `changing the primary service also saves its delivery settings: ${JSON.stringify(secondServicePayload)}\\n${logs}`);
+    `changing the primary service also saves its delivery settings: ${JSON.stringify(secondServicePayload)}\n${logs}`);
   const secondConfigId = secondServicePayload.data.id;
   assert.notEqual(secondConfigId, firstConfigId);
   assert.equal((await admin.query(`SELECT count(*)::int AS count FROM public.service_booking_configs WHERE specialist_id=$1`,
@@ -1642,13 +1653,7 @@ try {
   assert.ok(!payload.data.configs.some(config => config.id === secondConfigId),
     'the retired service configuration is not presented as a second editable offer');
   assert.ok(payload.data.offered.some(item => item.serviceId === service && item.isActive));
-  response = await request(qualificationEndpoint, sessionA.token);
-  payload = await response.json();
-  const registeredQualification = payload.data.services.find(item => item.serviceId === service);
-  assert.equal(registeredQualification.serviceRegistration.configured, true);
-  assert.deepEqual(registeredQualification.serviceRegistration.deliveryModes, ['online']);
-  assert.equal(registeredQualification.eligibilityCode, 'QUALIFICATION_REQUIRED',
-    'valid delivery registration opens qualification evaluation, not approval');
+
 
   // PUT is the same update contract as POST and must edit in place, not create a
   // duplicate. Disabling the offer retires delivery availability but preserves
@@ -1696,9 +1701,9 @@ try {
     method: 'DELETE', body: JSON.stringify({ serviceId: service, specialistId: profileA }),
   });
   payload = await response.json();
-  assert.equal(response.status, 409,
-    `the mandatory primary service cannot be removed: ${JSON.stringify(payload)}\n${logs}`);
-  assert.equal(payload.error, 'PRIMARY_SERVICE_REQUIRED');
+  assert.equal(response.status, 403,
+    'primary-service deletion is not in the onboarding allowlist before photo approval');
+  assert.equal(payload.error, 'ONBOARDING_REQUIRED');
   const unchangedOwnerRows = await admin.query(`SELECT c.is_active AS config_active,s.is_active AS claim_active
     FROM public.service_booking_configs c JOIN public.specialist_services s
       ON s.specialist_id=c.specialist_id AND s.service_id=c.service_id
@@ -1711,6 +1716,315 @@ try {
   payload = await response.json();
   assert.equal(payload.data.configs.find(config => config.serviceId === service)?.isActive, true,
     'the current primary service remains configured after a rejected delete');
+
+  assert.equal(await resolveSpecialistOnboardingComplete(userA), false,
+    'active service settings and live identity still require an administrator-approved photo');
+  assert.equal(await resolveSpecialistOnboardingPath(userA), '/specialist/verification');
+  const completedPhotoA = await completePersonnelPhotoOnboarding(sessionA, userA, profileA, 'http-service-owner', phones[0]);
+  assert.equal(await resolveSpecialistOnboardingComplete(userA), true);
+  assert.equal(await resolveSpecialistOnboardingPath(userA), '/specialist/dashboard');
+
+  const qualificationResponse = await request(qualificationEndpoint, sessionA.token);
+  const qualificationPayload = await qualificationResponse.json();
+  assert.equal(qualificationResponse.status, 200,
+    `qualification data unlocks only after canonical onboarding facts complete: ${JSON.stringify(qualificationPayload)}\n${logs}`);
+  const registeredQualification = qualificationPayload.data.services.find(item => item.serviceId === service);
+  assert.equal(registeredQualification.serviceRegistration.configured, true);
+  assert.deepEqual(registeredQualification.serviceRegistration.deliveryModes, ['online']);
+  assert.equal(registeredQualification.eligibilityCode, 'QUALIFICATION_REQUIRED',
+    'valid delivery registration opens qualification evaluation, not approval');
+
+  await completePersonnelPhotoOnboarding(sessionB, userB, profileB, 'http-service-other', phones[1]);
+  assert.equal(await resolveSpecialistOnboardingComplete(userB), true,
+    'the second specialist completes their own service, live identity, and photo-review facts');
+  assert.equal(await resolveSpecialistOnboardingPath(userB), '/specialist/dashboard');
+
+  const deletionAfterOnboarding = await request(endpoint, sessionB.token, {
+    method: 'DELETE', body: JSON.stringify({ serviceId: service, specialistId: profileA }),
+  });
+  const deletionPayload = await deletionAfterOnboarding.json();
+  assert.equal(deletionAfterOnboarding.status, 409,
+    `the service handler still prevents removing a required primary after onboarding: ${JSON.stringify(deletionPayload)}\n${logs}`);
+  assert.equal(deletionPayload.error, 'PRIMARY_SERVICE_REQUIRED');
+
+  privateCardFixtureId = crypto.randomUUID();
+  await admin.query(`INSERT INTO public.specialist_bank_cards
+    (id,specialist_id,bank_name,card_holder_name,masked_pan,pan_hash,iban,verification_status,is_default)
+    VALUES ($1,$2,'HTTP fixture bank','Fixture specialist','**** **** **** 1234',$3,'IR000000000000000000000000','pending',true)`,
+  [privateCardFixtureId, profileA, randomBytes(32).toString('hex')]);
+  const ownCardsResponse = await request('/api/specialists/me/cards', sessionA.token);
+  const ownCardsPayload = await ownCardsResponse.json();
+  assert.equal(ownCardsResponse.status, 200);
+  assert.equal(ownCardsPayload.data.length, 1);
+  assert.equal(ownCardsPayload.data[0].id, privateCardFixtureId,
+    'the private card reader binds the runtime query to the completed specialist owner');
+  const unrelatedCardsResponse = await request('/api/specialists/me/cards', sessionB.token);
+  const unrelatedCardsPayload = await unrelatedCardsResponse.json();
+  assert.equal(unrelatedCardsResponse.status, 200);
+  assert.ok(!unrelatedCardsPayload.data.some((card) => card.id === privateCardFixtureId),
+    'a different completed specialist cannot read the fixture IBAN or card metadata');
+
+  const ownerPhotoFile = await request(completedPhotoA.fileUrl, sessionA.token);
+  assert.equal(ownerPhotoFile.status, 200, 'the photo owner can retrieve their private stored image');
+  const unrelatedPhotoFile = await request(completedPhotoA.fileUrl, sessionB.token);
+  assert.equal(unrelatedPhotoFile.status, 403, 'another completed specialist cannot retrieve the private photo');
+
+  const unrelatedMarketplaceInvoice = await request('/api/specialists/me/commission-invoices', sessionB.token, {
+    method: 'POST', body: JSON.stringify({ contractId: marketplaceCommissionContractId }),
+  });
+  assert.equal(unrelatedMarketplaceInvoice.status, 404,
+    'an unrelated but fully onboarded specialist still cannot claim another participant contract');
+
+  // Real authenticated HTTP coverage for amount proposal and bilateral
+  // decisions. In particular, GET/participant preflight uses direct `db`
+  // queries inside withCallerUser; under this least-privilege runtime role it
+  // succeeds only when the ambient verified session is bound by the pool's
+  // transaction-scoped RLS adapter.
+  const amountPath = `/api/contracts/${encodeURIComponent(amountApiContractId)}/amount-versions`;
+  const decisionPath = (versionId) => `${amountPath}/${encodeURIComponent(versionId)}/decision`;
+  let amountResponse = await request(amountPath, sessionCustomer.token);
+  let amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 200,
+    `customer can read their amount history through the RLS-bound direct-query preflight: ${JSON.stringify(amountPayload)}\n${logs}`);
+  const amountCacheControl = amountResponse.headers.get('cache-control')?.toLowerCase() ?? '';
+  assert.ok(amountCacheControl.includes('private') && amountCacheControl.includes('no-store'),
+    `amount history must remain private and uncached (got: ${amountCacheControl})`);
+  assert.equal(amountPayload.data.length, 1);
+  assert.equal(amountPayload.data[0].revision, 1);
+  assert.equal(amountPayload.data[0].status, 'pending');
+
+  amountResponse = await request(amountPath, sessionA.token);
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 200, 'the linked specialist can read the same amount history');
+  assert.equal(amountPayload.data[0].contractId, amountApiContractId);
+  amountResponse = await request(amountPath, sessionB.token);
+  assert.equal(amountResponse.status, 404, 'an unrelated specialist cannot read or enumerate a contract amount history');
+  amountResponse = await fetch(`${baseUrl}${amountPath}`);
+  assert.equal(amountResponse.status, 401, 'amount history requires the signed-in session');
+
+  const estimateProposal = {
+    pricingModel: 'estimate', amountKind: 'estimate', amountMinor: '110000', budgetCapMinor: '120000',
+    currency: 'TOMAN', serviceOutcome: 'planned', visitFeeMinor: '0',
+    visitFeeTreatment: 'included', pricingDetails: { source: 'authenticated-http-regression' },
+  };
+  amountResponse = await request(amountPath, sessionB.token, {
+    method: 'POST', body: JSON.stringify(estimateProposal),
+  });
+  assert.equal(amountResponse.status, 404, 'an unrelated specialist cannot propose an amount for another contract');
+
+  const finalProposal = {
+    pricingModel: 'fixed', amountKind: 'final', amountMinor: '75000', currency: 'TOMAN',
+    serviceOutcome: 'completed', visitFeeMinor: '0', visitFeeTreatment: 'included', pricingDetails: {},
+  };
+  amountResponse = await request(amountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify(finalProposal),
+  });
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 409, 'a final amount is refused until the booking workflow records completion');
+  assert.equal(amountPayload.error, 'SERVICE_NOT_COMPLETED');
+  amountResponse = await request(amountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ ...estimateProposal, amountMinor: '1.5' }),
+  });
+  assert.equal(amountResponse.status, 400, 'fractional Toman values are rejected before persistence');
+  assert.equal((await admin.query(`SELECT count(*)::int AS count FROM public.contract_amount_versions WHERE contract_id=$1`,
+    [amountApiContractId])).rows[0].count, 1, 'invalid and premature requests do not mutate amount history');
+
+  amountResponse = await request(amountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify(estimateProposal),
+  });
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 201, `valid amount estimate is created: ${JSON.stringify(amountPayload)}\n${logs}`);
+  assert.equal(amountPayload.data.revision, 2);
+  const supersededEstimate = await admin.query(`SELECT status,superseded_by_revision FROM public.contract_amount_versions
+    WHERE contract_id=$1 AND revision=1`, [amountApiContractId]);
+  assert.deepEqual(supersededEstimate.rows[0], { status: 'superseded', superseded_by_revision: 2 },
+    'the HTTP proposal supersedes the prior pending estimate atomically');
+
+  await admin.query(`UPDATE public.bookings SET status='completed',completed_at=now(),updated_at=now() WHERE id=$1`,
+    [amountApiBookingId]);
+  amountResponse = await request(amountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify(finalProposal),
+  });
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 201,
+    `final amount is accepted only after workflow completion: ${JSON.stringify(amountPayload)}\n${logs}`);
+  const finalVersionId = amountPayload.data.id;
+  assert.equal(amountPayload.data.revision, 3);
+  assert.equal(amountPayload.data.amountMinor, '75000');
+
+  amountResponse = await request(decisionPath(finalVersionId), sessionB.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+  });
+  assert.equal(amountResponse.status, 404, 'an unrelated specialist cannot approve a participant amount');
+  amountResponse = await request(decisionPath(finalVersionId), sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'not-a-decision' }),
+  });
+  assert.equal(amountResponse.status, 400, 'unsupported decisions fail validation without changing the amount');
+
+  // Two retries by the customer serialize on the contract lock: exactly one
+  // writes the first approval and the replay is explicitly identified as
+  // idempotent. The specialist's repeated approval after finalization must also
+  // report idempotency, not merely return another nominal success.
+  const customerApprovals = await Promise.all([sessionCustomer, sessionCustomer].map(async (session) => {
+    const res = await request(decisionPath(finalVersionId), session.token, {
+      method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+    });
+    return { status: res.status, payload: await res.json() };
+  }));
+  assert.ok(customerApprovals.every((item) => item.status === 200));
+  assert.deepEqual(customerApprovals.map((item) => item.payload.idempotent).sort(), [false, true],
+    'duplicate first-party approvals are serialized and idempotent');
+  let finalDecisionResponse = await request(decisionPath(finalVersionId), sessionA.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+  });
+  let finalDecisionPayload = await finalDecisionResponse.json();
+  assert.equal(finalDecisionResponse.status, 200);
+  assert.equal(finalDecisionPayload.data.status, 'approved');
+  assert.equal(finalDecisionPayload.idempotent, false);
+  finalDecisionResponse = await request(decisionPath(finalVersionId), sessionA.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+  });
+  finalDecisionPayload = await finalDecisionResponse.json();
+  assert.equal(finalDecisionResponse.status, 200);
+  assert.equal(finalDecisionPayload.idempotent, true,
+    'replaying an approval of an already-approved version is reported as idempotent');
+  const approvedVersion = await admin.query(`SELECT status,customer_approved_at IS NOT NULL AS customer_approved,
+      specialist_approved_at IS NOT NULL AS specialist_approved
+    FROM public.contract_amount_versions WHERE id=$1`, [finalVersionId]);
+  assert.deepEqual(approvedVersion.rows[0], {
+    status: 'approved', customer_approved: true, specialist_approved: true,
+  }, 'only the two authenticated participants can create the approved state');
+
+  // Rejection and dispute remain terminal for that proposal, require an
+  // auditable reason, and block subsequent proposals while the dispute is open.
+  amountResponse = await request(amountPath, sessionA.token, {
+    method: 'POST', body: JSON.stringify({ ...estimateProposal, amountMinor: '30000', pricingDetails: { source: 'specialist-revision' } }),
+  });
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 201);
+  const rejectedVersionId = amountPayload.data.id;
+  let decisionResponse = await request(decisionPath(rejectedVersionId), sessionA.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'reject', reason: 'Specialist does not accept this proposed estimate' }),
+  });
+  let decisionPayload = await decisionResponse.json();
+  assert.equal(decisionResponse.status, 200);
+  assert.equal(decisionPayload.data.status, 'rejected');
+  assert.equal(decisionPayload.data.decisionReason, 'Specialist does not accept this proposed estimate');
+
+  amountResponse = await request(amountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ ...estimateProposal, amountMinor: '35000', pricingDetails: { source: 'customer-revision' } }),
+  });
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 201);
+  const disputedVersionId = amountPayload.data.id;
+  decisionResponse = await request(decisionPath(disputedVersionId), sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'dispute', reason: 'The final scope and price remain disputed' }),
+  });
+  decisionPayload = await decisionResponse.json();
+  assert.equal(decisionResponse.status, 200);
+  assert.equal(decisionPayload.data.status, 'disputed');
+  amountResponse = await request(amountPath, sessionA.token, {
+    method: 'POST', body: JSON.stringify(estimateProposal),
+  });
+  amountPayload = await amountResponse.json();
+  assert.equal(amountResponse.status, 409);
+  assert.equal(amountPayload.error, 'DISPUTE_REVIEW_REQUIRED');
+  const httpAmountHistory = await admin.query(`SELECT revision,status,decision_by,decision_reason,superseded_by_revision
+    FROM public.contract_amount_versions WHERE contract_id=$1 ORDER BY revision`, [amountApiContractId]);
+  assert.deepEqual(httpAmountHistory.rows.map(({ revision, status }) => [revision, status]), [
+    [1, 'superseded'], [2, 'superseded'], [3, 'approved'], [4, 'rejected'], [5, 'disputed'],
+  ], 'HTTP proposal/approval/reject/dispute operations persist the expected immutable revision history');
+  assert.equal(httpAmountHistory.rows[3].decision_by, userA);
+  assert.equal(httpAmountHistory.rows[4].decision_by, customerUser);
+
+  // A separate direct booking proves the full completion/confirmation path
+  // over HTTP before a final amount can be agreed and invoiced. Use the staff
+  // override permitted by the booking state machine for service execution; the
+  // customer confirmation and both amount decisions still use their own signed
+  // participant sessions.
+  const commissionBookingPath = `/api/bookings/${encodeURIComponent(commissionBookingId)}`;
+  let commissionBookingResponse = await request(commissionBookingPath, sessionAdmin.token, {
+    method: 'PATCH', body: JSON.stringify({ action: 'start_service' }),
+  });
+  let commissionBookingPayload = await commissionBookingResponse.json();
+  assert.equal(commissionBookingResponse.status, 200,
+    `direct booking service start is persisted by the real booking route: ${JSON.stringify(commissionBookingPayload)}\n${logs}`);
+  assert.equal(commissionBookingPayload.data.status, 'in_progress');
+  commissionBookingResponse = await request(commissionBookingPath, sessionAdmin.token, {
+    method: 'PATCH', body: JSON.stringify({ action: 'complete_service' }),
+  });
+  commissionBookingPayload = await commissionBookingResponse.json();
+  assert.equal(commissionBookingResponse.status, 200,
+    `direct booking completion is persisted by the real booking route: ${JSON.stringify(commissionBookingPayload)}\n${logs}`);
+  assert.equal(commissionBookingPayload.data.status, 'waiting_confirmation');
+  assert.ok((await admin.query(`SELECT completed_at FROM public.bookings WHERE id=$1`, [commissionBookingId])).rows[0].completed_at,
+    'the HTTP completion records a server completion timestamp');
+  commissionBookingResponse = await request(commissionBookingPath, sessionCustomer.token, {
+    method: 'PATCH', body: JSON.stringify({ action: 'customer_confirm' }),
+  });
+  commissionBookingPayload = await commissionBookingResponse.json();
+  assert.equal(commissionBookingResponse.status, 200,
+    `direct booking customer confirmation uses the real owner route: ${JSON.stringify(commissionBookingPayload)}\n${logs}`);
+  assert.equal(commissionBookingPayload.data.status, 'customer_confirmed');
+
+  const commissionAmountPath = `/api/contracts/${encodeURIComponent(commissionContractId)}/amount-versions`;
+  const commissionDecisionPath = (versionId) => `${commissionAmountPath}/${encodeURIComponent(versionId)}/decision`;
+  let commissionAmountResponse = await request(commissionAmountPath, sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({
+      pricingModel: 'fixed', amountKind: 'final', amountMinor: '42000', currency: 'TOMAN',
+      serviceOutcome: 'completed', visitFeeMinor: '0', visitFeeTreatment: 'included',
+      pricingDetails: { source: 'http-direct-booking-lifecycle' },
+    }),
+  });
+  let commissionAmountPayload = await commissionAmountResponse.json();
+  assert.equal(commissionAmountResponse.status, 201,
+    `direct-booking final price follows HTTP completion/confirmation: ${JSON.stringify(commissionAmountPayload)}\n${logs}`);
+  const directFinalVersionId = commissionAmountPayload.data.id;
+  assert.equal(commissionAmountPayload.data.revision, 2, 'the final amount supersedes the original estimate revision');
+  commissionAmountResponse = await request(commissionDecisionPath(directFinalVersionId), sessionCustomer.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+  });
+  assert.equal(commissionAmountResponse.status, 200, 'customer approves through the authenticated decision endpoint');
+  commissionAmountResponse = await request(commissionDecisionPath(directFinalVersionId), sessionA.token, {
+    method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+  });
+  commissionAmountPayload = await commissionAmountResponse.json();
+  assert.equal(commissionAmountResponse.status, 200, 'the linked specialist supplies the second approval through HTTP');
+  assert.equal(commissionAmountPayload.data.status, 'approved');
+
+  let commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionB.token, {
+    method: 'POST', body: JSON.stringify({ contractId: commissionContractId }),
+  });
+  assert.equal(commissionInvoiceResponse.status, 404, 'an unrelated specialist cannot issue this contract invoice');
+  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionA.token, {
+    method: 'POST', body: JSON.stringify({ contractId: commissionContractId }),
+  });
+  let commissionInvoicePayload = await commissionInvoiceResponse.json();
+  assert.equal(commissionInvoiceResponse.status, 201,
+    `the specialist can issue the invoice only after the agreed completed amount: ${JSON.stringify(commissionInvoicePayload)}\n${logs}`);
+  assert.equal(commissionInvoicePayload.data.contractId, commissionContractId);
+  assert.equal(commissionInvoicePayload.data.serviceAmountMinor, '42000');
+  assert.equal(commissionInvoicePayload.data.amountMinor, '2100', 'the invoice uses the frozen 5% specialist commission snapshot');
+  assert.equal(commissionInvoicePayload.data.status, 'issued');
+  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionA.token);
+  commissionInvoicePayload = await commissionInvoiceResponse.json();
+  assert.equal(commissionInvoiceResponse.status, 200);
+  assert.ok(commissionInvoicePayload.data.some((invoice) => invoice.contractId === commissionContractId),
+    'the issued invoice is visible to its specialist over HTTP');
+  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionB.token);
+  commissionInvoicePayload = await commissionInvoiceResponse.json();
+  assert.equal(commissionInvoiceResponse.status, 200);
+  assert.ok(!commissionInvoicePayload.data.some((invoice) => invoice.contractId === commissionContractId),
+    'another specialist cannot enumerate the invoice');
+  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionCustomer.token);
+  assert.equal(commissionInvoiceResponse.status, 403, 'invoice lists are not exposed to customers');
+  commissionInvoiceResponse = await request('/api/specialists/me/commission-invoices', sessionA.token, {
+    method: 'POST', body: JSON.stringify({ contractId: commissionContractId }),
+  });
+  commissionInvoicePayload = await commissionInvoiceResponse.json();
+  assert.equal(commissionInvoiceResponse.status, 200);
+  assert.equal(commissionInvoicePayload.idempotent, true, 'invoice POST retries return the existing invoice without duplication');
+
 
   const benefitPolicyPath = '/api/admin/finance/first-contract-benefit';
   let benefitPolicyResponse = await request(benefitPolicyPath, sessionCustomer.token);
@@ -1743,7 +2057,7 @@ try {
   });
   const publishedPolicyPayload = await benefitPolicyResponse.json();
   assert.equal(benefitPolicyResponse.status, 201,
-    `freshly stepped-up Super Admin publishes through the real route: ${JSON.stringify(publishedPolicyPayload)}\\n${logs}`);
+    `freshly stepped-up Super Admin publishes through the real route: ${JSON.stringify(publishedPolicyPayload)}\n${logs}`);
   assert.equal(publishedPolicyPayload.data.version, 3, 'publication appends to the existing policy history');
   const publishedPolicy = await admin.query(`SELECT version,name,enabled,effective_from,change_reason,created_by
     FROM public.first_contract_commission_policies WHERE version=$1`, [publishedPolicyPayload.data.version]);
@@ -1791,7 +2105,7 @@ try {
   });
   const legacyMappingPayload = await legacyMappingResponse.json();
   assert.equal(legacyMappingResponse.status, 200,
-    `admin legacy mapping must preserve the one active primary: ${JSON.stringify(legacyMappingPayload)}\\n${logs}`);
+    `admin legacy mapping must preserve the one active primary: ${JSON.stringify(legacyMappingPayload)}\n${logs}`);
   assert.deepEqual(legacyMappingPayload.data, { isPrimary: false, isSelectable: true, hasActivePrimary: true });
   let mappedClaims = await admin.query(`SELECT service_id,is_active FROM public.specialist_services
     WHERE specialist_id=$1`, [profileD]);
@@ -1814,7 +2128,7 @@ try {
   });
   const inactiveMappingPayload = await inactiveMappingResponse.json();
   assert.equal(inactiveMappingResponse.status, 200,
-    `an active service under an inactive ancestor stays historical, not primary: ${JSON.stringify(inactiveMappingPayload)}\\n${logs}`);
+    `an active service under an inactive ancestor stays historical, not primary: ${JSON.stringify(inactiveMappingPayload)}\n${logs}`);
   assert.deepEqual(inactiveMappingPayload.data, { isPrimary: false, isSelectable: false, hasActivePrimary: true });
   mappedClaims = await admin.query(`SELECT service_id,is_active FROM public.specialist_services WHERE specialist_id=$1`, [profileD]);
   claimState = new Map(mappedClaims.rows.map((row) => [row.service_id, row.is_active]));
@@ -1825,6 +2139,64 @@ try {
   assert.equal((await admin.query(`SELECT is_active FROM public.service_booking_configs
     WHERE specialist_id=$1 AND service_id=$2`, [profileD, inactiveService])).rows[0].is_active, false);
 
+  // These are isolated server-side session lifecycles, not a claim of a live SMS login.
+  // Persisted onboarding facts survive revocation and a fresh authenticated session.
+  const staleCompleteToken = sessionF.token;
+  const completeLogout = await request('/api/auth/logout', staleCompleteToken, { method: 'POST' });
+  assert.equal(completeLogout.status, 200, 'completed specialist can revoke the current session');
+  assert.equal((await request('/api/auth/session', staleCompleteToken)).status, 401,
+    'the revoked specialist session cannot be reused');
+  sessionF = await createSession({ userId: userF, ip: '127.0.0.1', userAgent: 'completed-onboarding-reauth-test' });
+  const completeSession = await request('/api/auth/session', sessionF.token);
+  assert.equal(completeSession.status, 200);
+  assert.equal((await completeSession.json()).data.user.id, userF);
+  const completeAfterReauthResponse = await request('/api/specialists/me/onboarding', sessionF.token);
+  const completeAfterReauth = await completeAfterReauthResponse.json();
+  assert.equal(completeAfterReauthResponse.status, 200);
+  assert.equal(completeAfterReauth.data.step, 'complete');
+  assert.deepEqual(completeAfterReauth.data.completedSteps, ['services', 'identity', 'photo', 'complete']);
+  const reauthenticatedFacts = await admin.query(`SELECT i.status AS identity_status,
+      i.provider_source,i.shahkar_status,i.person_info_status,p.status AS photo_status
+    FROM public.specialist_onboarding_identity i
+    JOIN LATERAL (SELECT status FROM public.specialist_personnel_photos
+      WHERE specialist_id=i.specialist_id ORDER BY submitted_at DESC,created_at DESC,id DESC LIMIT 1) p ON true
+    WHERE i.specialist_id=$1`, [profileF]);
+  assert.deepEqual(reauthenticatedFacts.rows[0], {
+    identity_status: 'verified', provider_source: 'apiir-live', shahkar_status: 'verified',
+    person_info_status: 'verified', photo_status: 'approved',
+  }, 'verified identity and reviewer-approved photo remain persisted after logout');
+  assert.equal(await resolveSpecialistOnboardingComplete(userF), true,
+    'the fresh session resolves the same persisted activation facts in the authenticated DB context');
+  assert.equal((await request('/api/specialists/me/cards', sessionF.token)).status, 200,
+    'completed specialist retains protected-panel access after session renewal');
+  const completeDashboard = await fetch(`${baseUrl}/specialist/dashboard`, {
+    headers: { cookie: `karixo_session=${sessionF.token}`, accept: 'text/html' },
+    redirect: 'manual',
+  });
+  assert.equal(completeDashboard.status, 200,
+    `completed specialist can load the private dashboard after session renewal; location=${completeDashboard.headers.get('location')}\n${logs}`);
+  assert.match(completeDashboard.url, /\/specialist\/dashboard$/);
+
+  const staleIncompleteToken = sessionE.token;
+  const incompleteLogout = await request('/api/auth/logout', staleIncompleteToken, { method: 'POST' });
+  assert.equal(incompleteLogout.status, 200);
+  assert.equal((await request('/api/auth/session', staleIncompleteToken)).status, 401);
+  sessionE = await createSession({ userId: userE, ip: '127.0.0.1', userAgent: 'incomplete-onboarding-reauth-test' });
+  const incompleteAfterReauthResponse = await request('/api/specialists/me/onboarding', sessionE.token);
+  const incompleteAfterReauth = await incompleteAfterReauthResponse.json();
+  assert.equal(incompleteAfterReauthResponse.status, 200);
+  assert.equal(incompleteAfterReauth.data.step, 'identity');
+  assert.deepEqual(incompleteAfterReauth.data.completedSteps, ['services']);
+  assert.equal(await resolveSpecialistOnboardingPath(userE), '/specialist/verification');
+  const lockedAfterReauthResponse = await request('/api/specialists/me/cards', sessionE.token);
+  const lockedAfterReauth = await lockedAfterReauthResponse.json();
+  assert.equal(lockedAfterReauthResponse.status, 403,
+    'logout/re-auth does not bypass the incomplete specialist gate');
+  assert.equal(lockedAfterReauth.error, 'ONBOARDING_REQUIRED');
+  assert.equal(lockedAfterReauth.nextAction, '/specialist/verification');
+  assert.equal((await request('/api/specialists/me/service-booking-configs', sessionE.token)).status, 200,
+    'the onboarding repair surface remains available after re-authentication');
+
   // Simulate catalog retirement after an earlier valid claim. A valid admin
   // mapping retires the stale claim/config and safely becomes the new primary.
   await admin.query(`UPDATE public.categories SET is_active=false WHERE id=$1`, [subcategory]);
@@ -1833,7 +2205,7 @@ try {
   });
   const repairMappingPayload = await repairMappingResponse.json();
   assert.equal(repairMappingResponse.status, 200,
-    `a valid mapping can replace a stale primary: ${JSON.stringify(repairMappingPayload)}\\n${logs}`);
+    `a valid mapping can replace a stale primary: ${JSON.stringify(repairMappingPayload)}\n${logs}`);
   assert.deepEqual(repairMappingPayload.data, { isPrimary: true, isSelectable: true, hasActivePrimary: true });
   mappedClaims = await admin.query(`SELECT service_id,is_active FROM public.specialist_services WHERE specialist_id=$1`, [profileD]);
   claimState = new Map(mappedClaims.rows.map((row) => [row.service_id, row.is_active]));
@@ -1851,7 +2223,7 @@ try {
       'mapped', 'all admin resolutions retain their audit status');
   }
 
-  console.log('Disposable PostgreSQL/RLS HTTP coverage: required single-primary selection with optional subcategories; legacy admin mapping preserving the primary, rejecting inactive ancestry, and replacing stale claims/configs; qualification boundaries; direct-booking and Marketplace completion/confirmation over HTTP; authenticated amount proposal and bilateral approval; first-contract redemption/exemption and commission-invoice issuance/list/idempotency with participant isolation; mock-only Marketplace capture; request-transition and booking PATCH boundaries (server-owned actions, pending-payment and cancellation races, atomic request/escrow completion, CAS race); staff TOTP step-up and RLS-bound reconciliation.');
+  console.log('Disposable PostgreSQL/RLS HTTP coverage: required single-primary selection with optional subcategories; private verification upload, full personnel-photo upload/preview/reject/resubmit/approve lifecycle, admin and owner private-file boundaries; onboarding state and access gate survive logout plus fresh isolated server sessions; legacy admin mapping preserving the primary, rejecting inactive ancestry, and replacing stale claims/configs; qualification boundaries; direct-booking and Marketplace completion/confirmation over HTTP; authenticated amount proposal and bilateral approval; first-contract redemption/exemption and commission-invoice issuance/list/idempotency with participant isolation; mock-only Marketplace capture; request-transition and booking PATCH boundaries (server-owned actions, pending-payment and cancellation races, atomic request/escrow completion, CAS race); staff TOTP step-up and RLS-bound reconciliation.');
 } finally {
   if (server && server.exitCode === null) {
     server.kill('SIGTERM');
@@ -1870,6 +2242,11 @@ try {
     (SELECT id FROM public.service_contracts WHERE booking_id=$1)`, [directBookingId]).catch(() => {});
   await admin.query('DELETE FROM public.service_contracts WHERE booking_id=$1', [directBookingId]).catch(() => {});
   await admin.query('DELETE FROM public.bookings WHERE id=$1', [directBookingId]).catch(() => {});
+  if (privateCardFixtureId) await admin.query('DELETE FROM public.specialist_bank_cards WHERE id=$1', [privateCardFixtureId]).catch(() => {});
+  await admin.query('DELETE FROM public.specialist_personnel_photos WHERE specialist_id=ANY($1::text[])',
+    [[profileA, profileB, profileF]]).catch(() => {});
+  await admin.query(`DELETE FROM public.stored_files WHERE owner_user_id=ANY($1::text[]) AND lower(folder)='personnel-photo'`,
+    [[userA, userB, userF]]).catch(() => {});
   await admin.query('DELETE FROM public.users WHERE id=ANY($1::text[])', [[userA, userB, userC, userD, userE, userF, userAdmin, customerUser]]).catch(() => {});
   await admin.query('DELETE FROM public.categories WHERE id=$1', [deepCategory]).catch(() => {});
   await admin.query('DELETE FROM public.categories WHERE id=$1', [serviceGroup]).catch(() => {});
@@ -1879,4 +2256,5 @@ try {
   await admin.query('DELETE FROM public.categories WHERE id=$1', [repairCategory]).catch(() => {});
   await admin.query('DELETE FROM public.categories WHERE id=$1', [category]).catch(() => {});
   await admin.end();
+  if (storageRoot) await rm(storageRoot, { recursive: true, force: true });
 }

@@ -1017,28 +1017,46 @@ function testVerificationPolicyResolver() {
     join(process.cwd(), "src/app/specialist/verification/page.tsx"),
     "utf8"
   );
+  const onboardingComponent = readFileSync(
+    join(process.cwd(), "src/app/specialist/verification/SpecialistOnboardingVerification.tsx"),
+    "utf8"
+  );
+  const qualificationsPage = readFileSync(
+    join(process.cwd(), "src/app/specialist/qualifications/page.tsx"),
+    "utf8"
+  );
   check(
-    "4c. verification page renders server policy and never re-derives it client-side",
-    verificationPage.includes("verificationPolicy") &&
-      !verificationPage.includes("getIdentityRequirements") &&
-      !verificationPage.includes("DOC_DEFS"),
-    "verification page"
+    "4c. verification page delegates to the server-gated live identity and private-photo flow",
+    verificationPage.includes("SpecialistOnboardingVerification") &&
+      onboardingComponent.includes("/api/specialists/me/onboarding") &&
+      onboardingComponent.includes("/api/specialists/me/personnel-photo") &&
+      !onboardingComponent.includes("getIdentityRequirements") &&
+      !onboardingComponent.includes("DOC_DEFS"),
+    "live identity and photo flow"
+  );
+  check(
+    "4c. per-service document requirements stay server-resolved and uploadable after activation",
+    qualificationsPage.includes('fetch("/api/specialists/me"') &&
+      qualificationsPage.includes("verificationPolicy.documentRequirements.map") &&
+      qualificationsPage.includes("<DocumentSubmissionCard") &&
+      qualificationsPage.includes("onSubmitted={refreshVerificationData}"),
+    "qualification document submission"
   );
   check(
     "4c. evidence actionability: history/portfolio route to profile, references route to qualifications (status)",
-    verificationPage.includes('evidence.kind === "history"') &&
-      verificationPage.includes('evidence.key.startsWith("portfolio:")') &&
-      verificationPage.includes('href: "/specialist/profile"') &&
-      verificationPage.includes('href: "/specialist/qualifications"') &&
-      verificationPage.includes("بررسی وضعیت تاییدیه"),
+    qualificationsPage.includes('evidence.kind === "history"') &&
+      qualificationsPage.includes('evidence.key.startsWith("portfolio:")') &&
+      qualificationsPage.includes('href: "/specialist/profile"') &&
+      qualificationsPage.includes('href: "/specialist/qualifications"') &&
+      qualificationsPage.includes("بررسی وضعیت تاییدیه"),
     "evidence routing"
   );
   check(
     "4c. optional evidence is never labeled as required (اختیاری / در صورت وجود)",
-    verificationPage.includes(">اختیاری / در صورت وجود<") &&
-      verificationPage.includes("evidence.done ? (") &&
-      verificationPage.includes(") : evidence.required ? (") &&
-      verificationPage.includes(">لازم است<"),
+    qualificationsPage.includes("اختیاری / در صورت وجود") &&
+      qualificationsPage.includes("evidence.done ? (") &&
+      qualificationsPage.includes(": evidence.required ? (") &&
+      qualificationsPage.includes("لازم است"),
     "optional evidence label"
   );
 }

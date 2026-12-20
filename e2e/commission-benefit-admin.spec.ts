@@ -9,6 +9,7 @@ function localDateTimeAfter(minutes: number): string {
 }
 
 test("commission benefit policy UI enforces session-bound step-up before append-only publication", async ({ page, playwright }) => {
+  test.setTimeout(180_000); // TOTP is single-use per time step across parallel browser specs.
   test.skip(process.env.KARIXO_E2E_ISOLATED !== "1", "requires the disposable isolated database and TOTP fixture");
   test.skip(new URL(E2E_BASE_URL).hostname !== "localhost", "uses only the local isolated browser fixture");
 

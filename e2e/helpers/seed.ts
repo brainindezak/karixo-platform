@@ -227,21 +227,25 @@ export async function stepUpAsStaff(admin: APIRequestContext): Promise<void> {
     throw new Error("Use run-local-acceptance.sh to create a disposable staff TOTP fixture");
   }
   const secret=await readFile(file,"utf8");
-  for (let attempt=0; attempt<2; attempt++) {
+  const maxAttempts = 4;
+  for (let attempt=0; attempt<maxAttempts; attempt++) {
     const timeStep=Math.floor(Date.now()/30_000);
     const response = await admin.post("/api/auth/stepup/totp/verify", {
       headers:{origin:new URL(E2E_BASE_URL).origin},
       data:{token:await generate({secret})},
     });
     if (response.ok()) return;
-    // Separate Playwright contexts use the same fixture account. The real
-    // endpoint never accepts the same authenticator code twice; wait for the
-    // next period if another spec won this one.
-    if (attempt===0 && response.status()===400 && (await response.json()).error==="INVALID_TOTP") {
+    const body = await response.json().catch(() => ({})) as { error?: unknown };
+    // Separate Playwright contexts share this isolated staff account. The real
+    // endpoint consumes each authenticator time step once, so concurrent specs
+    // can legitimately race. Retry with a fresh code period; never reuse a code
+    // or weaken the endpoint's replay protection.
+    if (attempt + 1 < maxAttempts && response.status()===400 && body.error==="INVALID_TOTP") {
       await setTimeout(Math.max(0,(timeStep+1)*30_000+100-Date.now()));
       continue;
     }
-    throw new Error(`Staff step-up was denied (${response.status()})`);
+    const reason = typeof body.error === "string" ? ` ${body.error}` : "";
+    throw new Error(`Staff step-up was denied (${response.status()}${reason})`);
   }
 }
 

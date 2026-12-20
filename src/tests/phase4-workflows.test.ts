@@ -375,7 +375,7 @@ console.log("\n══════ 46. PHASE 4 — WORKFLOWS, PRICING, ONBOARDING
   const railSrc = stripComments(readCode("src/components/specialist/onboarding/OnboardingRail.tsx"));
 
   check("4a. the rail uses the EXISTING step vocabulary, not its own",
-    /ONBOARDING_STEPS/.test(railSrc) && ONBOARDING_STEPS.join(",") === "services,identity,documents,complete");
+    /ONBOARDING_STEPS/.test(railSrc) && ONBOARDING_STEPS.join(",") === "services,identity,photo,complete");
 
   check("4b. every rung deep-links to an existing page (no new routes)",
     (() => {

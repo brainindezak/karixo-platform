@@ -10,7 +10,18 @@ type IdentityQueryArgs = [query: string | { text: string; [key: string]: unknown
 
 const SUBJECT_PATTERN = /^[^|\u0000-\u001f]{1,255}$/;
 const MAX_CLOCK_SKEW_SECONDS = 30;
-const identityStorage = new AsyncLocalStorage<RlsUserIdentity | undefined>();
+
+// Next can load the DB adapter and server-component code through separate
+// server bundles. Keep one ALS instance per Node process so an identity scope
+// established in a page/layout bundle is visible to the Pool hooks that bind
+// the PostgreSQL transaction. A module-local ALS silently leaves those queries
+// unscoped in a separately bundled server component.
+type RlsIdentityGlobal = typeof globalThis & {
+  __karixoRlsIdentityStorage?: AsyncLocalStorage<RlsUserIdentity | undefined>;
+};
+const rlsIdentityGlobal = globalThis as RlsIdentityGlobal;
+const identityStorage = rlsIdentityGlobal.__karixoRlsIdentityStorage ??=
+  new AsyncLocalStorage<RlsUserIdentity | undefined>();
 const clientTransactions = new WeakMap<PoolClient, { active: boolean; subject?: string }>();
 const CLIENT_HOOKED = Symbol.for("karixo.rls.pool-client-hooked");
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ShieldCheck,
@@ -23,6 +23,8 @@ import { CardSkeleton } from "@/components/ui/Skeleton";
 import { authHeaders } from "@/components/auth/session";
 import { playClickTick } from "@/core/sound/soundEngine";
 import { DELIVERY_MODE_LABELS, type DeliveryMode } from "@/core/specialist/deliveryCapabilities";
+import { DocumentSubmissionCard, type VerificationDoc } from "../verification/document-submission";
+import type { VerificationPolicy, VerificationPolicyRequirement } from "@/core/trust/verificationPolicy";
 
 interface QualService {
   serviceId: string;
@@ -71,6 +73,43 @@ interface QualData {
   services: QualService[];
 }
 
+interface SpecialistVerificationData {
+  documents: VerificationDoc[];
+  verificationPolicy: VerificationPolicy;
+}
+
+interface EvidenceTarget {
+  href: string;
+  labelFa: string;
+  descriptionFa: string;
+  statusSurfaceOnly: boolean;
+}
+
+function evidenceTarget(evidence: VerificationPolicyRequirement): EvidenceTarget {
+  if (evidence.kind === "history") {
+    return {
+      href: "/specialist/profile",
+      labelFa: "تکمیل سابقه در پروفایل",
+      descriptionFa: "سابقهٔ کاری و سال‌های تجربه در بخش پروفایل ثبت می‌شود.",
+      statusSurfaceOnly: false,
+    };
+  }
+  if (evidence.key.startsWith("portfolio:")) {
+    return {
+      href: "/specialist/profile",
+      labelFa: "افزودن نمونه‌کار در پروفایل",
+      descriptionFa: "نمونه‌کارها در بخش پروفایل افزوده می‌شوند.",
+      statusSurfaceOnly: false,
+    };
+  }
+  return {
+    href: "/specialist/qualifications",
+    labelFa: "بررسی وضعیت تاییدیه",
+    descriptionFa: "این مورد اختیاری است و در صورت وجود، در بررسی کارشناسی ثبت می‌شود.",
+    statusSurfaceOnly: true,
+  };
+}
+
 function statusVisual(svc: QualService): {
   variant: "success" | "warning" | "danger" | "info" | "default";
   icon: React.ReactNode;
@@ -85,6 +124,35 @@ function statusVisual(svc: QualService): {
 export default function SpecialistQualificationsPage() {
   const [data, setData] = useState<QualData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [verificationData, setVerificationData] = useState<SpecialistVerificationData | null>(null);
+  const [verificationLoading, setVerificationLoading] = useState(true);
+  const [verificationError, setVerificationError] = useState(false);
+
+  const refreshVerificationData = useCallback(async (): Promise<VerificationDoc[]> => {
+    const response = await fetch("/api/specialists/me", { headers: authHeaders(), cache: "no-store" });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !body?.success || !Array.isArray(body.data?.documents) ||
+        !Array.isArray(body.data?.verificationPolicy?.documentRequirements)) {
+      throw new Error("qualification-document-state-unavailable");
+    }
+    const next: SpecialistVerificationData = {
+      documents: body.data.documents as VerificationDoc[],
+      verificationPolicy: body.data.verificationPolicy as VerificationPolicy,
+    };
+    setVerificationData(next);
+    setVerificationError(false);
+    return next.documents;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const start = setTimeout(() => {
+      void refreshVerificationData()
+        .catch(() => { if (active) setVerificationError(true); })
+        .finally(() => { if (active) setVerificationLoading(false); });
+    }, 0);
+    return () => { active = false; clearTimeout(start); };
+  }, [refreshVerificationData]);
 
   useEffect(() => {
     fetch("/api/specialists/me/qualifications", { headers: authHeaders() })
@@ -181,6 +249,83 @@ export default function SpecialistQualificationsPage() {
                 )}
               </div>
             </div>
+
+            <section className="space-y-3" aria-labelledby="qualification-documents-title">
+              <div>
+                <h2 id="qualification-documents-title" className="text-sm font-bold text-text">مدارک هویتی و صلاحیت خدمات</h2>
+                <p className="mt-1 text-xs leading-6 text-text-secondary">
+                  مدارک لازم بر اساس خدمات انتخاب‌شده از سمت سرور تعیین می‌شوند. این پرونده‌ها جایگزین استعلام زنده و عکس پرسنلی تأییدشده برای فعال‌سازی پنل نیستند.
+                </p>
+              </div>
+              {verificationLoading ? (
+                <CardSkeleton />
+              ) : verificationError || !verificationData ? (
+                <Alert tone="danger" title="وضعیت مدارک دریافت نشد">
+                  فهرست مدارک موردنیاز دریافت نشد؛ برای جلوگیری از بارگذاری در پروندهٔ اشتباه دوباره تلاش کنید.
+                  <Button size="sm" variant="outline" className="mt-3" onClick={() => {
+                    setVerificationLoading(true);
+                    void refreshVerificationData().catch(() => setVerificationError(true))
+                      .finally(() => setVerificationLoading(false));
+                  }}>تلاش دوباره</Button>
+                </Alert>
+              ) : verificationData.verificationPolicy.documentRequirements.length > 0 ? (
+                <div className="space-y-3">
+                  {verificationData.verificationPolicy.documentRequirements.map((requirement) => (
+                    <DocumentSubmissionCard
+                      key={requirement.documentType}
+                      requirement={requirement}
+                      documents={verificationData.documents}
+                      onSubmitted={refreshVerificationData}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <Alert tone="info" title="برای خدمات فعلی مدرک بارگذاری لازم نیست">
+                  اگر خدمت دیگری اضافه شود، فهرست مدارک از سیاست سرور دوباره محاسبه خواهد شد.
+                </Alert>
+              )}
+            </section>
+
+            {verificationData?.verificationPolicy.evidenceRequirements.length ? (
+              <section className="space-y-3" aria-labelledby="qualification-evidence-title">
+                <div>
+                  <h2 id="qualification-evidence-title" className="text-sm font-bold text-text">شواهد تخصصی خدمات</h2>
+                  <p className="mt-1 text-xs text-text-secondary">
+                    سابقه و نمونه‌کار از پروفایل تکمیل می‌شوند؛ موارد اختیاری یا معرف فقط طبق سیاست بازبینی نمایش داده می‌شوند.
+                  </p>
+                </div>
+                {verificationData.verificationPolicy.evidenceRequirements.map((evidence) => {
+                  const target = evidenceTarget(evidence);
+                  return (
+                    <article key={evidence.key} className="surface-card p-5">
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="min-w-0 flex-1">
+                          <div className="mb-1 flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-bold text-text">{evidence.labelFa}</h3>
+                            <Badge variant={evidence.required ? "danger" : "default"} size="sm">
+                              {evidence.required ? "الزامی" : "اختیاری"}
+                            </Badge>
+                            {evidence.done ? (
+                              <Badge variant="success" size="sm">تکمیل شده</Badge>
+                            ) : evidence.required ? (
+                              <Badge variant="warning" size="sm">لازم است</Badge>
+                            ) : (
+                              <Badge variant="default" size="sm">اختیاری / در صورت وجود</Badge>
+                            )}
+                          </div>
+                          {evidence.serviceName && <p className="text-[11px] text-text-muted">خدمت: {evidence.serviceName}</p>}
+                          {target.descriptionFa && <p className="mt-1 text-[11px] text-text-muted">{target.descriptionFa}</p>}
+                          {evidence.evidenceHintFa && <p className="mt-1 text-xs text-text-secondary">{evidence.evidenceHintFa}</p>}
+                        </div>
+                        <Link href={target.href} onClick={playClickTick} className="shrink-0">
+                          <Button size="sm" variant="outline">{target.labelFa}</Button>
+                        </Link>
+                      </div>
+                    </article>
+                  );
+                })}
+              </section>
+            ) : null}
 
             {/* ── Summary counters ── */}
             {data.summary.totalServices > 0 && (

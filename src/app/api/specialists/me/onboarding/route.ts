@@ -1,27 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { enterRlsUserIdentity } from "@/db/rls-identity";
-import { activeServiceCategoryChain } from "@/db/catalog";
-import {
-  specialistProfiles,
-  specialistPrivateProfiles,
-  specialistServices,
-  services,
-  verificationDocuments,
-} from "@/db/schema";
+import { specialistPrivateProfiles } from "@/db/schema";
+import { readSpecialistOnboardingFacts } from "@/core/specialist/onboarding-facts";
 import { requireCallerUser } from "../../../_lib/slice";
 import { getSpecialistContext } from "../../../_lib/specialist";
 import {
   applyOnboardingPatch,
   isOnboardingStep,
   resolveOnboardingState,
-  type OnboardingFacts,
 } from "@/core/specialist/onboardingState";
-import {
-  IDENTITY_REQUIRED_DOCUMENT_TYPES,
-  isIdentityApproved,
-} from "@/core/trust/identityStatus";
 
 // ─── /api/specialists/me/onboarding (H-3) ────────────────────────────────────
 // GET   → the caller's onboarding progress (stored, or inferred when never
@@ -34,63 +23,6 @@ import {
 // patch surface is deliberately narrow — `completedSteps` is NOT writable, it is
 // derived — and steps only move forward, so a replayed or out-of-order request
 // cannot make the progress bar regress.
-
-async function readFacts(specialistId: string): Promise<OnboardingFacts> {
-  const [profile] = await db
-    .select({ verificationStatus: specialistProfiles.verificationStatus })
-    .from(specialistProfiles)
-    .where(eq(specialistProfiles.id, specialistId))
-    .limit(1);
-
-  const [claimRow, docRow, approvedRow] = await Promise.all([
-    db
-      .select({ value: sql<number>`count(*)`.mapWith(Number) })
-      .from(specialistServices)
-      .innerJoin(services, eq(specialistServices.serviceId, services.id))
-      .where(
-        and(
-          eq(specialistServices.specialistId, specialistId),
-          eq(specialistServices.isActive, true),
-          eq(services.isActive, true),
-          activeServiceCategoryChain(services.categoryId)
-        )
-      )
-      .then((r) => r[0]),
-    db
-      .select({ value: sql<number>`count(*)`.mapWith(Number) })
-      .from(verificationDocuments)
-      .where(eq(verificationDocuments.specialistId, specialistId))
-      .then((r) => r[0]),
-    db
-      .select({ documentType: verificationDocuments.documentType })
-      .from(verificationDocuments)
-      .where(
-        and(
-          eq(verificationDocuments.specialistId, specialistId),
-          eq(verificationDocuments.status, "approved"),
-          inArray(
-            verificationDocuments.documentType,
-            IDENTITY_REQUIRED_DOCUMENT_TYPES as unknown as string[]
-          ),
-          or(
-            isNull(verificationDocuments.expiresAt),
-            gt(verificationDocuments.expiresAt, new Date())
-          )
-        )
-      ),
-  ]);
-
-  const approvedTypes = new Set(approvedRow.map((r) => r.documentType));
-
-  return {
-    identityApproved: isIdentityApproved(profile?.verificationStatus ?? null),
-    hasClaimedService: Number(claimRow?.value ?? 0) > 0,
-    hasSubmittedDocuments: Number(docRow?.value ?? 0) > 0,
-    identityDocumentsComplete: IDENTITY_REQUIRED_DOCUMENT_TYPES.every((t) =>
-      approvedTypes.has(t)
-    ),
-  };
-}
 
 export async function GET(req: NextRequest) {
   const auth = await requireCallerUser(req);
@@ -115,7 +47,7 @@ export async function GET(req: NextRequest) {
       .where(eq(specialistPrivateProfiles.specialistId, ctx.profile.id))
       .limit(1)
       .then((r) => r[0]),
-    readFacts(ctx.profile.id),
+    readSpecialistOnboardingFacts(db, ctx.profile.id),
   ]);
 
   const { state, inferred } = resolveOnboardingState(stored?.onboardingState, facts);
@@ -175,7 +107,7 @@ export async function PATCH(req: NextRequest) {
     .where(eq(specialistPrivateProfiles.specialistId, ctx.profile.id))
     .limit(1);
 
-  const facts = await readFacts(ctx.profile.id);
+  const facts = await readSpecialistOnboardingFacts(db, ctx.profile.id);
   const { state: existing } = resolveOnboardingState(
     current?.onboardingState,
     facts

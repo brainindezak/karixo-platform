@@ -7,6 +7,7 @@ import { logActivity } from "../../../../../../_lib/activity";
 import { applyIdentityReviewOutcomeInTransaction } from "@/core/trust/identityReview";
 import { parseExpiresAtInput } from "@/core/trust/documentValidity";
 import { isUuid } from "@/core/validation/identifiers";
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 
 /**
  * Carries a ready HTTP error out of the review transaction. Throwing rolls the
@@ -41,15 +42,29 @@ export async function POST(
   // ambiguous and must be reviewed by UUID so no file's decision is skipped or
   // accidentally applied without its own identity outcome and audit.
   const byId = isUuid(docId);
+  let operation = "request.parse";
 
   try {
-    const body = await req.json();
-    const action = String(body.action ?? "");
-    const note = body.note ? String(body.note).trim().slice(0, 500) : null;
+    const rawBody: unknown = await req.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "بدنه درخواست معتبر نیست" },
+        { status: 400 }
+      );
+    }
+    const body = rawBody as Record<string, unknown>;
+    const action = typeof body.action === "string" ? body.action : "";
+    const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : null;
 
     if (!["approve", "reject"].includes(action)) {
       return NextResponse.json(
         { error: "VALIDATION_ERROR", message: "عملیات باید approve یا reject باشد" },
+        { status: 400 }
+      );
+    }
+    if (action === "reject" && !note) {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "برای رد مدرک، ذکر دلیل الزامی است" },
         { status: 400 }
       );
     }
@@ -76,6 +91,7 @@ export async function POST(
           eq(verificationDocuments.documentType, docId),
           eq(verificationDocuments.status, "pending"),
         );
+    operation = "review.load_pending_document";
     const result = await db.transaction(async (tx) => {
     const matchingDocs = await tx
       .select()
@@ -97,6 +113,7 @@ export async function POST(
     }
     const doc = matchingDocs[0];
 
+    operation = "review.update_document";
     const updatedDocs = await tx
       .update(verificationDocuments)
       .set({
@@ -104,6 +121,7 @@ export async function POST(
         reviewedBy: staff.ctx.user.id,
         reviewNote: note,
         reviewedAt: new Date(),
+        rejectionReason: action === "reject" ? note : null,
         ...(parsedExpiry.value !== undefined ? { expiresAt: parsedExpiry.value } : {}),
       })
       .where(and(
@@ -121,6 +139,7 @@ export async function POST(
     // Previously this route skipped `verification_events` entirely and never
     // wrote `verification_level`, so a specialist approved here stayed BASIC
     // forever and had their trust score (weight 15/100) permanently suppressed.
+    operation = "review.apply_identity_outcome";
     const outcome = await applyIdentityReviewOutcomeInTransaction(tx, id, {
       id: staff.ctx.user.id,
       role: staff.ctx.user.role,
@@ -143,6 +162,7 @@ export async function POST(
     const { doc, updatedDocs, outcome } = result;
     const nextStatus = outcome.verificationStatus;
 
+    operation = "review.activity_log";
     await logActivity({
       userId: staff.ctx.user.id,
       action: `verification_document_${action === "approve" ? "approved" : "rejected"}`,
@@ -171,6 +191,7 @@ export async function POST(
     });
   } catch (error) {
     if (error instanceof ReviewRollbackResponse) return error.response;
+    console.error("Specialist document review failed", { operation, code: safeServiceErrorCode(error) });
     return NextResponse.json(
       { error: "REVIEW_ERROR", message: "خطا در بررسی مدرک" },
       { status: 500 }

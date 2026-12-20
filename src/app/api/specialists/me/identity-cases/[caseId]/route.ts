@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCallerUser } from "../../../../_lib/slice";
+import { enterRlsUserIdentity } from "@/db/rls-identity";
 import { requireCapability } from "../../../../_lib/capability";
 import { getKivCaseForSpecialist, withdrawKivConsent } from "@/core/kiv/repository";
 import { isKivCaseManagementEnabled } from "@/core/kiv/config";
@@ -19,6 +20,7 @@ function isMissingKivSchema(error: unknown): boolean {
 async function requireCaseOwner(req: NextRequest, caseId: string) {
   const auth = await requireCallerUser(req);
   if (!auth.ok) return { ok: false as const, response: auth.res };
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
   if (!isKivCaseManagementEnabled()) {
     return { ok: false as const, response: NextResponse.json({ error: "NOT_FOUND", message: "این قابلیت در حال حاضر فعال نیست" }, { status: 404 }) };
   }

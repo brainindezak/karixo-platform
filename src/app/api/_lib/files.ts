@@ -1,7 +1,7 @@
 import { randomBytes } from "crypto";
 import { and, eq, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { specialistProfiles, storedFiles, verificationDocuments, requests, offers, users } from "@/db/schema";
+import { specialistPersonnelPhotos, specialistProfiles, storedFiles, verificationDocuments, requests, offers, users } from "@/db/schema";
 import { resolvePermissionsForUser } from "./authorization";
 import { isStaffRole } from "@/core/security/accountStatus";
 import { isPrivateS3Key } from "@/services/storage/arvan-s3";
@@ -15,6 +15,7 @@ function isPrivateStoredKey(key: string): boolean {
 
 export const PRIVATE_FOLDERS = new Set([
   "verification",
+  "personnel-photo",
   "documents",
   "document",
   "files",
@@ -101,6 +102,15 @@ export async function authorizeStoredFile(
   if (!isStaffRole(caller.role) || caller.mustChangePassword) return null;
   const permissions = await resolvePermissionsForUser(caller);
   if (!permissions.includes("*") && !permissions.includes("admin.specialists.verify")) return null;
+  if (folder === "personnel-photo") {
+    const [photo] = await db.select({ id: specialistPersonnelPhotos.id }).from(specialistPersonnelPhotos)
+      .innerJoin(specialistProfiles, eq(specialistPersonnelPhotos.specialistId, specialistProfiles.id))
+      .innerJoin(users, eq(users.id, specialistProfiles.userId))
+      .where(and(eq(specialistPersonnelPhotos.fileId, file.id), eq(specialistProfiles.userId, file.ownerUserId),
+        eq(users.role, "specialist"), eq(users.isActive, true), sql`${users.deletedAt} IS NULL`, sql`${users.suspendedAt} IS NULL`))
+      .limit(1);
+    return photo ? file : null;
+  }
   // Staff may access a submitted document, not unrelated/unsubmitted uploads.
   const [submission] = await db.select({ id: verificationDocuments.id }).from(verificationDocuments)
     .innerJoin(specialistProfiles, eq(verificationDocuments.specialistId, specialistProfiles.id))

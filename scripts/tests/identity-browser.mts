@@ -20,7 +20,6 @@ const free = createServer();
 await new Promise<void>((resolve, reject) => { free.once("error", reject); free.listen(0, "127.0.0.1", resolve); });
 const address = free.address();
 assert.ok(address && typeof address !== "string");
-await new Promise<void>((resolve) => free.close(() => resolve()));
 const backend = `http://127.0.0.1:${address.port}`;
 const fixtureDir=dirname(socket);
 const edge=httpsServer({ key:readFileSync(join(fixtureDir,"browser-key.pem")), cert:readFileSync(join(fixtureDir,"browser-cert.pem")) },(front,res)=>{
@@ -33,7 +32,13 @@ const edge=httpsServer({ key:readFileSync(join(fixtureDir,"browser-key.pem")), c
   res.on("close",()=>{if(!res.writableFinished)back.destroy();});
   front.pipe(back);
 });
-await new Promise<void>((resolve,reject)=>{edge.once("error",reject);edge.listen(0,"127.0.0.1",resolve);});
+try {
+  await new Promise<void>((resolve,reject)=>{edge.once("error",reject);edge.listen(0,"127.0.0.1",resolve);});
+} finally {
+  // Hold the backend's temporary port until the HTTPS edge binds its own port;
+  // releasing it first lets the OS randomly assign the same port to both.
+  await new Promise<void>((resolve) => free.close(() => resolve()));
+}
 const edgeAddress=edge.address();assert.ok(edgeAddress && typeof edgeAddress!=="string");
 const edgePort=String(edgeAddress.port);
 const host=`localhost:${edgePort}`, origin=`https://${host}`;
