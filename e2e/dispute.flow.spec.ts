@@ -11,6 +11,7 @@ test.describe("dispute flow", () => {
   test.afterAll(async () => { await closePool(); });
 
   test("verified staff cannot release, refund, or administratively close a financial dispute", async ({ playwright }) => {
+    test.setTimeout(180_000); // TOTP is single-use per time step across parallel browser specs.
     const client = await loginViaFixtureFresh(playwright, "client");
     const specialist = await loginViaFixtureFresh(playwright, "specialist");
     const flow = await seedMarketplaceFlow(client, specialist);

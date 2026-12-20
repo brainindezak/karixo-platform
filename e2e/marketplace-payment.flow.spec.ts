@@ -29,6 +29,7 @@ test.describe("marketplace payment flow", () => {
   });
 
   test("request → offer → accept → pay (mock gateway UI) → escrow → settle", async ({ playwright, page }) => {
+    test.setTimeout(180_000); // TOTP is single-use per time step across parallel browser specs.
     const client = await loginViaFixtureFresh(playwright, "client");
     const specialist = await loginViaFixtureFresh(playwright, "specialist");
 
