@@ -13,6 +13,7 @@ const BYTES = Buffer.from("%PDF-1.4\nSynthetic Karixo recovery fixture\n%%EOF\n"
 const TARGET = "karixo_before_synthetic_delete";
 const USERS = ["fixture-customer", "fixture-specialist", "fixture-outsider"] as const;
 const [customer, specialist, outsider] = USERS;
+const reviewer = "fixture-reviewer";
 const ids = {
   thread: "synthetic-recovery-thread",
   profile: "synthetic-recovery-profile",
@@ -38,7 +39,7 @@ async function run() {
   assert.match(root, /^\/tmp\/karixo-recovery\.[A-Za-z0-9]{8}$/);
   assert.ok(["seed", "damage", "manifest", "restore-object", "verify", "verify-late"].includes(phase));
   for (const name of Object.keys(process.env)) {
-    assert.ok(["HOME", "PATH", "LC_ALL", "LD_LIBRARY_PATH"].includes(name), "Do not inherit DB or service configuration");
+    assert.ok(["HOME", "PATH", "LC_ALL", "LD_LIBRARY_PATH", "DATABASE_RLS_CONTEXT_SECRET"].includes(name), "Do not inherit DB or service configuration");
   }
   await privateDirectory(root);
   const savedObject = join(root, "bundle", "attachment.pdf");
@@ -88,13 +89,26 @@ async function run() {
     if (phase === "seed") {
       assert.deepEqual(await db.select().from(schema.users), []);
       await db.transaction(async (tx) => {
-        await tx.insert(schema.users).values(USERS.map((id, i) => ({ id, phone: `0000000000${i + 1}`, role: id === specialist ? "specialist" as const : "client" as const })));
+        await tx.insert(schema.users).values([
+          { id: customer, phone: "00000000001", role: "client" },
+          { id: specialist, phone: "00000000002", role: "specialist" },
+          { id: outsider, phone: "00000000003", role: "client" },
+          { id: reviewer, phone: "00000000004", role: "super_admin" },
+        ]);
         await tx.insert(schema.specialistProfiles).values({ id: ids.profile, userId: specialist });
         await tx.insert(schema.conversations).values({ id: ids.thread, customerId: customer, specialistId: ids.profile });
         await tx.insert(schema.storedFiles).values({ id: ids.attachment, ownerUserId: customer, bucket: "documents",
           objectKey: OBJECT, contentType: "application/pdf", folder: "chat", visibility: "private", byteSize: BYTES.length });
         await tx.insert(schema.messages).values({ id: ids.message, conversationId: ids.thread, senderId: customer,
           attachmentType: "application/pdf", attachmentUrl: `/api/files/${ids.attachment}` });
+      });
+      // The recovery assertion targets chat-file authorization, so its synthetic
+      // participant must have completed the separate specialist activation gate.
+      const { seedCompletedSpecialistOnboardingFixture } = await import("./specialist-onboarding-fixture");
+      await seedCompletedSpecialistOnboardingFixture(db, {
+        specialistId: ids.profile,
+        userId: specialist,
+        reviewerId: reviewer,
       });
       const cookies = Object.fromEntries(await Promise.all(USERS.map(async (id) => [id, (await createSession({ userId: id })).token])));
       const cookiePath = join(root, "synthetic-sessions.json");
