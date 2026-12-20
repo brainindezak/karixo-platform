@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
+import { enterRlsUserIdentity } from "@/db/rls-identity";
 import { specialistBankCards } from "@/db/schema";
 import { requireCallerUser } from "../../../_lib/slice";
 import { getSpecialistContext } from "../../../_lib/specialist";
@@ -33,6 +34,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
   const ctx = await getSpecialistContext(auth.callerUser);
   if (!ctx) {
     return NextResponse.json(
@@ -78,6 +80,7 @@ export async function POST(req: NextRequest) {
   // cached, so an account suspended mid-flight loses this action at the next
   // request rather than at the next page load. `hidden` is refused exactly
   // like `locked` — hiding a module in the UI never permits it by URL.
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
   const capGate = await requireCapability(auth.callerUser, "profile");
   if (!capGate.ok) return capGate.res;
 

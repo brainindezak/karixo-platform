@@ -282,6 +282,7 @@ export class IdentityBilling {
       return row;
     });
     if(!job)return null;
+    let onboardingBridgeFailureCode:string|null=null;
     function startTransport(send:()=>Promise<Response>) {
       // Keep the user/invoice locks only until fetch is invoked, never while
       // waiting for an upstream response. Reservation was already committed.
@@ -356,19 +357,41 @@ export class IdentityBilling {
       const claim=openIdentityData<IdentityClaim>(this.encryption,`invoice:${job.id}`,job.payload!);
       const mobile=canonicalMobile(session?.phone??"");
       if(session&&mobile&&session.version===job.profile_version&&job.policy_version===IDENTITY_POLICY&&identityClaimFingerprint(this.key,{...claim,mobile})===job.claim_fingerprint){
-        await new IdentityPilot(this.pool,this.key,{
+        const identityStatus = await new IdentityPilot(this.pool,this.key,{
           ...provider,verifyMobileOwnership:s=>guarded("Shahkar",s,authorize=>provider.verifyMobileOwnership(s,authorize)),
           fetchIdentityInformation:s=>guarded("PersonInfo",s,authorize=>provider.fetchIdentityInformation(s,authorize)),
         }).verify({id:job.user_id!,tokenHash:session.token_hash},claim,job.id,job.profile_version,job.subject_role_epoch!,
           {invoiceId:job.id,sessionId:job.session_id!,roleEpoch:job.subject_role_epoch!,profileVersion:job.profile_version});
+        // Only the isolated paid worker can persist the specialist onboarding
+        // pass, and the database bridge independently re-checks the paid invoice,
+        // both successful live API.ir steps, and the current KIV profile/expiry.
+        if(identityStatus==="VERIFIED") {
+          try {
+            const {rows:[recorded]}=await this.pool.query<{recorded:boolean}>(
+              "SELECT public.karixo_specialist_onboarding_record_identity($1,$2::uuid) AS recorded", [job.user_id,job.id]);
+            if(recorded?.recorded!==true) throw new Error("ONBOARDING_EVIDENCE_NOT_RECORDED");
+          } catch(error) {
+            const candidate=error instanceof Error ? error.message : "";
+            onboardingBridgeFailureCode=/^[A-Z0-9_]{1,80}$/.test(candidate) ? candidate : "ONBOARDING_BRIDGE_ERROR";
+            throw error;
+          }
+        }
       }
-    }catch{/* A timeout/crash never authorizes another potentially billable call. */}
+    }catch(error) {
+      // A timeout/crash or an unconfirmed bridge result never authorizes the
+      // onboarding pass or a second potentially billable provider call. Log
+      // only a bounded machine code, never the claim or provider response.
+      const candidate=error instanceof Error ? error.message : "";
+      const code=/^[A-Z0-9_]{1,80}$/.test(candidate) ? candidate : "IDENTITY_WORKER_ERROR";
+      console.warn("Identity worker could not record specialist onboarding evidence",{code});
+    }
     await this.tx(async c=>{
       const {rows:[current]}=await c.query<Order>("SELECT * FROM identity_invoices WHERE id=$1 FOR UPDATE",[job.id]);
       if(current.status!=="PROCESSING")return;
       await c.query(`UPDATE identity_invoices SET case_id=(SELECT id FROM identity_verification_cases WHERE user_id=$2 AND idempotency_key=$1::uuid)
         WHERE id=$1::uuid`,[job.id,job.user_id]);
       await closeLines(c,job.id,true);
+      if(onboardingBridgeFailureCode)await billingAudit(c,null,"IDENTITY_ONBOARDING_BRIDGE_FAILED",job.id,{code:onboardingBridgeFailureCode});
       await this.finish(c,job.id,"IDENTITY_JOB_CLOSED");
     });
     return job.id;

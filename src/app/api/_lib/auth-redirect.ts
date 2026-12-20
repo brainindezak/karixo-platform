@@ -6,65 +6,43 @@
 // onboarding facts from the database. It never reads localStorage, never
 // accepts a client-declared role, and never consults a client timestamp.
 
-import { and, eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
-import { specialistProfiles, specialistServices, services } from "@/db/schema";
-import { activeServiceCategoryChain } from "@/db/catalog";
-import { firstIncompleteSpecialistOnboardingPath } from "@/core/specialist/onboardingState";
-import { isIdentityApproved } from "@/core/trust/identityStatus";
+import { specialistProfiles } from "@/db/schema";
+import { readSpecialistOnboardingFacts } from "@/core/specialist/onboarding-facts";
+import { firstIncompleteSpecialistOnboardingPath, type OnboardingFacts } from "@/core/specialist/onboardingState";
 import { sanitizeRedirectUrl } from "@/core/security/redirect-url";
 import { resolvePostAuthDestination } from "@/core/auth/destination";
 import type { Role } from "@/core/auth/rbac";
 
 /** Server-resolved facts used by both login redirects and enforcement gates. */
-interface SpecialistOnboardingFacts {
-  identityApproved: boolean;
-  hasClaimedService: boolean;
-}
-
-async function readSpecialistOnboardingFacts(userId: string): Promise<SpecialistOnboardingFacts | null> {
+async function readSpecialistFacts(userId: string): Promise<OnboardingFacts | null> {
   return runWithRlsUserIdentity({ kind: "user", subject: userId }, async () => {
     const [profile] = await db
-      .select({ id: specialistProfiles.id, verificationStatus: specialistProfiles.verificationStatus })
+      .select({ id: specialistProfiles.id })
       .from(specialistProfiles)
       .where(eq(specialistProfiles.userId, userId))
       .limit(1);
     if (!profile) return null;
-
-    const [claimRow] = await db
-      .select({ value: sql<number>`count(*)`.mapWith(Number) })
-      .from(specialistServices)
-      .innerJoin(services, eq(specialistServices.serviceId, services.id))
-      .where(and(
-        eq(specialistServices.specialistId, profile.id),
-        eq(specialistServices.isActive, true),
-        eq(services.isActive, true),
-        activeServiceCategoryChain(services.categoryId),
-      ));
-
-    return {
-      identityApproved: isIdentityApproved(profile.verificationStatus ?? null),
-      hasClaimedService: Number(claimRow?.value ?? 0) > 0,
-    };
+    return readSpecialistOnboardingFacts(db, profile.id);
   });
 }
 
 /**
- * True when the specialist has an active DB-catalog service and reviewer-approved
- * identity. `onboarding_state` and the document row list are not reinterpreted
- * here: the shared identity writer is authoritative, including legacy approved
- * profiles, and keeping this predicate aligned with capability eligibility
- * prevents verified specialists from being trapped on a redirect loop.
+ * True only when the active primary service has an active delivery setup, both
+ * approved API.ir identity checks passed, and the latest private personnel photo
+ * was approved by a reviewer. UX `onboarding_state` and legacy document rows
+ * are never authorization inputs.
  */
 export async function resolveSpecialistOnboardingComplete(userId: string): Promise<boolean> {
-  const facts = await readSpecialistOnboardingFacts(userId);
+  const facts = await readSpecialistFacts(userId);
   return Boolean(facts && firstIncompleteSpecialistOnboardingPath(facts) === null);
 }
 
 /** First persisted onboarding requirement still missing; dashboard when done. */
 export async function resolveSpecialistOnboardingPath(userId: string): Promise<string> {
-  const facts = await readSpecialistOnboardingFacts(userId);
+  const facts = await readSpecialistFacts(userId);
   if (!facts) return "/specialist/services";
   return firstIncompleteSpecialistOnboardingPath(facts) ?? "/specialist/dashboard";
 }

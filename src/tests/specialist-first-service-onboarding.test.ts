@@ -23,10 +23,11 @@ const capabilityGate = read("src/app/api/_lib/capability.ts");
 
 test("a new specialist saves exactly one primary service and optional subcategories", () => {
   const beforeSelection = resolveOnboardingState({ step: "complete" }, {
-    identityApproved: false,
     hasClaimedService: false,
-    hasSubmittedDocuments: false,
-    identityDocumentsComplete: false,
+    hasServiceConfiguration: false,
+    identityVerified: false,
+    hasSubmittedPersonnelPhoto: false,
+    personnelPhotoApproved: false,
   });
   assert.equal(beforeSelection.state.step, "services");
 
@@ -85,13 +86,34 @@ test("a new specialist saves exactly one primary service and optional subcategor
     "the primary service can be selected during onboarding; unrelated gates stay fail-closed");
   assert.match(capabilityGate, /if \(!options\.allowDuringOnboarding && !\(await resolveSpecialistOnboardingComplete/,
     "the capability gate must continue to reject incomplete specialists by default");
+
+  const escrowRelease = read("src/app/api/specialists/me/escrow-release/route.ts");
+  const onboardingAccess = read("src/app/api/_lib/onboarding-access.ts");
+  assert.match(escrowRelease, /requireCapability\(auth\.callerUser,\s*"jobs",\s*\{\s*allowDuringOnboarding:\s*true\s*\}\)/,
+    "an existing escrow claim remains actionable, but only through the jobs capability");
+  assert.match(onboardingAccess, /"\/api\/specialists\/me\/escrow-release":\s*\["POST"\]/,
+    "the onboarding exemption is exact-path/method-scoped, not a broad specialist bypass");
+  assert.match(onboardingAccess, /"\/api\/users\/profile\/delete":\s*\["POST"\]/,
+    "specialists may close their own account before activation; the handler still protects active obligations");
 });
 
-test("the first-incomplete route is consistent and preserves legacy reviewer-approved identity", () => {
-  assert.equal(firstIncompleteSpecialistOnboardingPath({ identityApproved: false, hasClaimedService: false }), "/specialist/services");
-  assert.equal(firstIncompleteSpecialistOnboardingPath({ identityApproved: false, hasClaimedService: true }), "/specialist/verification");
-  assert.equal(firstIncompleteSpecialistOnboardingPath({ identityApproved: true, hasClaimedService: true }), null);
-  assert.equal(firstIncompleteSpecialistOnboardingPath({ identityApproved: true, hasClaimedService: false }), "/specialist/services");
+test("the first-incomplete route is consistent and rechecks live identity plus photo facts", () => {
+  const missingService = {
+    hasClaimedService: false, hasServiceConfiguration: false, identityVerified: false,
+    hasSubmittedPersonnelPhoto: false, personnelPhotoApproved: false,
+  };
+  const serviceReady = {
+    hasClaimedService: true, hasServiceConfiguration: true, identityVerified: false,
+    hasSubmittedPersonnelPhoto: false, personnelPhotoApproved: false,
+  };
+  const identityOnly = { ...serviceReady, identityVerified: true };
+  const complete = { ...identityOnly, hasSubmittedPersonnelPhoto: true, personnelPhotoApproved: true };
+  assert.equal(firstIncompleteSpecialistOnboardingPath(missingService), "/specialist/services");
+  assert.equal(firstIncompleteSpecialistOnboardingPath(serviceReady), "/specialist/verification");
+  assert.equal(firstIncompleteSpecialistOnboardingPath(identityOnly), "/specialist/verification",
+    "a legacy identity approval cannot bypass the private personnel-photo review");
+  assert.equal(firstIncompleteSpecialistOnboardingPath(complete), null);
+  assert.equal(firstIncompleteSpecialistOnboardingPath({ ...complete, hasServiceConfiguration: false }), "/specialist/services");
 
   const redirects = read("src/app/api/_lib/auth-redirect.ts");
   assert.match(redirects, /firstIncompleteSpecialistOnboardingPath/);

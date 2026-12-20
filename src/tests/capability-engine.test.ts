@@ -925,57 +925,70 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
 
   check("6f. completedSteps is NOT writable and steps only move forward (a replay cannot regress progress)",
     (() => {
-      const start = applyOnboardingPatch(EMPTY_ONBOARDING_STATE, { step: "documents" });
+      const start = applyOnboardingPatch(EMPTY_ONBOARDING_STATE, { step: "photo" });
       const replay = applyOnboardingPatch(start, { step: "identity" });
-      return start.step === "documents" &&
-        start.completedSteps.join(",") === "services,identity,documents" &&
+      return start.step === "photo" &&
+        start.completedSteps.join(",") === "services,identity,photo" &&
         // A backwards patch must not move the step or drop completed steps.
-        replay.step === "documents" &&
-        replay.completedSteps.join(",") === "services,identity,documents" &&
+        replay.step === "photo" &&
+        replay.completedSteps.join(",") === "services,identity,photo" &&
         // A patch carrying completedSteps must be ignored entirely.
         applyOnboardingPatch(EMPTY_ONBOARDING_STATE, { completedSteps: ["complete"] } as never)
           .completedSteps.length === 0;
     })());
 
-  check("6g. `{}` means 'never written' and is inferred from real rows, so legacy specialists are not restarted",
+  check("6g. a legacy specialist must meet the live-provider and approved-photo prerequisites too",
     (() => {
-      const legacy = resolveOnboardingState({}, {
-        identityApproved: true,
+      const legacyOnly = resolveOnboardingState({}, {
         hasClaimedService: true,
-        hasSubmittedDocuments: true,
-        identityDocumentsComplete: true,
+        hasServiceConfiguration: true,
+        identityVerified: false,
+        hasSubmittedPersonnelPhoto: true,
+        personnelPhotoApproved: true,
       });
       const fresh = resolveOnboardingState({}, {
-        identityApproved: false,
         hasClaimedService: false,
-        hasSubmittedDocuments: false,
-        identityDocumentsComplete: false,
+        hasServiceConfiguration: false,
+        identityVerified: false,
+        hasSubmittedPersonnelPhoto: false,
+        personnelPhotoApproved: false,
       });
       const written = resolveOnboardingState({ step: "services" }, {
-        identityApproved: false,
         hasClaimedService: false,
-        hasSubmittedDocuments: false,
-        identityDocumentsComplete: false,
+        hasServiceConfiguration: false,
+        identityVerified: false,
+        hasSubmittedPersonnelPhoto: false,
+        personnelPhotoApproved: false,
       });
-      return legacy.inferred === true && legacy.state.step === "complete" &&
+      return legacyOnly.inferred === true && legacyOnly.state.step === "identity" &&
         fresh.inferred === true && fresh.state.step === "services" &&
         written.inferred === false && written.state.step === "services";
     })());
 
-  check("6h. inference is derived from FACTS only — the stored step cannot change the inferred answer",
+  check("6h. inference is derived from persisted facts only; forged or legacy progress cannot override them",
     (() => {
       const facts = {
-        identityApproved: true,
         hasClaimedService: true,
-        hasSubmittedDocuments: true,
-        identityDocumentsComplete: true,
+        hasServiceConfiguration: true,
+        identityVerified: true,
+        hasSubmittedPersonnelPhoto: true,
+        personnelPhotoApproved: true,
+      };
+      const incomplete = {
+        hasClaimedService: true,
+        hasServiceConfiguration: true,
+        identityVerified: false,
+        hasSubmittedPersonnelPhoto: false,
+        personnelPhotoApproved: false,
       };
       // Stored progress is never an authorization or display override; current
-      // persisted service/reviewer facts always determine the returned step.
+      // provider/reviewer facts always determine the returned step.
       return inferOnboardingState(facts).step === "complete" &&
         JSON.stringify(inferOnboardingState(facts)) === JSON.stringify(inferOnboardingState(facts)) &&
         resolveOnboardingState({ step: "identity" }, facts).state.step === "complete" &&
-        resolveOnboardingState({ step: "identity" }, facts).inferred === false;
+        resolveOnboardingState({ step: "identity" }, facts).inferred === false &&
+        resolveOnboardingState({ step: "complete", completedSteps: ["complete"] }, incomplete).state.step === "identity" &&
+        resolveOnboardingState({ step: "documents" }, incomplete).state.step === "identity";
     })());
 
   check("6i. the onboarding route exposes a narrow patch surface and rejects an unknown step",

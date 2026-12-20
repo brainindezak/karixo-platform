@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCallerUser } from "../../../_lib/slice";
+import { enterRlsUserIdentity } from "@/db/rls-identity";
 import {
   fetchEarningsSummary,
   getSpecialistContext,
@@ -20,6 +21,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
   const ctx = await getSpecialistContext(auth.callerUser);
   if (!ctx) {
     return NextResponse.json(

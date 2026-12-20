@@ -34,6 +34,7 @@ interface AdminSpecialist {
   isAvailable: boolean;
   skills: string[];
   documents: Array<{ id: string; documentType: string; status: string; expiresAt?: string | null; fileUrl?: string | null }>;
+  personnelPhoto: null | { id: string; status: string; rejectionReason: string | null; submittedAt: string; reviewedAt: string | null; fileUrl: string | null };
   qualifications: {
     approved: number;
     pending: number;
@@ -98,6 +99,7 @@ export default function AdminSpecialistsPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [reviewTarget, setReviewTarget] = useState<AdminSpecialist | null>(null);
+  const [documentReviewNote, setDocumentReviewNote] = useState("");
   const [qualTarget, setQualTarget] = useState<AdminSpecialist | null>(null);
   const [qualRows, setQualRows] = useState<AdminQualification[]>([]);
   const [qualLoading, setQualLoading] = useState(false);
@@ -167,17 +169,22 @@ export default function AdminSpecialistsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, statusFilter]);
 
-  const reviewDocument = async (documentId: string, action: "approve" | "reject") => {
+  const reviewDocument = async (documentId: string, action: "approve" | "reject", note = documentReviewNote) => {
     if (!reviewTarget) return;
     const doc = reviewTarget.documents.find((item) => item.id === documentId);
     if (!doc) return;
+    const reviewNote = note.trim().slice(0, 500);
+    if (action === "reject" && !reviewNote) {
+      showToast("error", "برای رد مدرک، ذکر دلیل الزامی است");
+      return;
+    }
     setBusyId(`${documentId}:${action}`);
     playClickTick();
     try {
       const res = await fetch(`/api/admin/specialists/${reviewTarget.id}/documents/${encodeURIComponent(documentId)}/review`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, ...(reviewNote ? { note: reviewNote } : {}) }),
       });
       const d = await res.json();
       if (res.ok) {
@@ -195,7 +202,43 @@ export default function AdminSpecialistsPage() {
     }
   };
 
-  const reviewAll = async (spc: AdminSpecialist, action: "approve" | "reject") => {
+  const reviewPersonnelPhoto = async (spc: AdminSpecialist, photoId: string, action: "approve" | "reject", note = "") => {
+    const rejectionReason = note.trim();
+    if (action === "reject" && rejectionReason.length < 5) {
+      showToast("error", "برای رد عکس، دلیل روشن حداقل پنج نویسه‌ای الزامی است");
+      return;
+    }
+    setBusyId(`photo:${photoId}:${action}`);
+    playClickTick();
+    try {
+      const res = await fetch(`/api/admin/specialists/${spc.id}/personnel-photo/${encodeURIComponent(photoId)}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ action, ...(action === "reject" ? { note: rejectionReason } : {}) }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast("error", body.message || "بررسی عکس ثبت نشد؛ فهرست را تازه کنید");
+        return;
+      }
+      playSuccessChime();
+      showToast("success", body.message || "بررسی عکس پرسنلی ثبت شد");
+      setDocumentReviewNote("");
+      load();
+    } catch {
+      showToast("error", "پاسخ بررسی عکس مشخص نیست؛ فهرست را تازه کنید و از تصمیم تکراری خودداری کنید");
+      load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const reviewAll = async (spc: AdminSpecialist, action: "approve" | "reject", note = documentReviewNote) => {
+    const reviewNote = note.trim().slice(0, 500);
+    if (action === "reject" && !reviewNote) {
+      showToast("error", "برای رد مدارک، ذکر دلیل الزامی است");
+      return;
+    }
     setBusyId(`all:${spc.id}`);
     playClickTick();
     const pending = spc.documents.filter((d) => d.status === "pending");
@@ -209,12 +252,13 @@ export default function AdminSpecialistsPage() {
         const response = await fetch(`/api/admin/specialists/${spc.id}/documents/${encodeURIComponent(doc.id)}/review`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...authHeaders() },
-          body: JSON.stringify({ action }),
+          body: JSON.stringify({ action, ...(reviewNote ? { note: reviewNote } : {}) }),
         });
         if (!response.ok) throw new Error("document review failed");
       }
       playSuccessChime();
       showToast("success", action === "approve" ? "تمام مدارک تایید شدند" : "تمام مدارک رد شدند");
+      setReviewTarget(null);
       load();
     } catch {
       showToast("error", "برخی مدارک بررسی نشدند؛ وضعیت تازه می‌شود تا از تکرار ناخواسته جلوگیری شود");
@@ -316,7 +360,14 @@ export default function AdminSpecialistsPage() {
                           </span>
                         )}
                       </Button>
-                      <Button variant="outline" size="sm" className="text-xs" onClick={() => setReviewTarget(spc)}>
+                      {spc.personnelPhoto && (
+                        <Button variant="outline" size="sm" className="text-xs" onClick={() => { setDocumentReviewNote(spc.personnelPhoto?.rejectionReason ?? ""); setReviewTarget(spc); }}>
+                          <Eye size={13} className="ml-1" />
+                          بررسی عکس پرسنلی
+                          {spc.personnelPhoto.status === "pending" && <span className="mr-1 w-4 h-4 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center">۱</span>}
+                        </Button>
+                      )}
+                      <Button variant="outline" size="sm" className="text-xs" onClick={() => { setDocumentReviewNote(""); setReviewTarget(spc); }}>
                         <Eye size={13} className="ml-1" />
                         بررسی مدارک
                         {pendingDocs.length > 0 && (
@@ -331,9 +382,9 @@ export default function AdminSpecialistsPage() {
                             <CheckCircle size={13} className="ml-1" />
                             تایید همه
                           </Button>
-                          <Button variant="danger" size="sm" className="text-xs" loading={busyId === `all:${spc.id}`} onClick={() => void reviewAll(spc, "reject")}>
+                          <Button variant="danger" size="sm" className="text-xs" onClick={() => { setDocumentReviewNote(""); setReviewTarget(spc); }}>
                             <XCircle size={13} className="ml-1" />
-                            رد همه
+                            رد همه با ذکر دلیل
                           </Button>
                         </>
                       )}
@@ -353,6 +404,46 @@ export default function AdminSpecialistsPage() {
         size="md"
       >
         <div className="space-y-3 py-2 text-xs">
+          {reviewTarget?.personnelPhoto && (
+            <div className="space-y-3 rounded-2xl border border-border bg-surface-muted p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-text">عکس پرسنلی</h3>
+                  <p className="mt-1 text-[10px] text-text-muted">وضعیت: {reviewTarget.personnelPhoto.status} · ارسال {new Date(reviewTarget.personnelPhoto.submittedAt).toLocaleDateString("fa-IR")}</p>
+                </div>
+                {reviewTarget.personnelPhoto.fileUrl ? (
+                  <a href={reviewTarget.personnelPhoto.fileUrl} target="_blank" rel="noreferrer" className="font-bold text-accent hover:underline">نمایش فایل خصوصی</a>
+                ) : <span className="text-xs text-warning">فایل خصوصی قابل دسترسی نیست؛ تصمیم‌گیری متوقف شد.</span>}
+              </div>
+              {reviewTarget.personnelPhoto.fileUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={reviewTarget.personnelPhoto.fileUrl} alt={`عکس پرسنلی خصوصی ${reviewTarget.name}`} className="max-h-72 w-full rounded-xl border border-border object-contain" loading="lazy" />
+              )}
+              {reviewTarget.personnelPhoto.status === "rejected" && reviewTarget.personnelPhoto.rejectionReason && (
+                <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-danger">دلیل رد قبلی: {reviewTarget.personnelPhoto.rejectionReason}</p>
+              )}
+              {reviewTarget.personnelPhoto.status === "pending" && reviewTarget.personnelPhoto.fileUrl && (
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="success" loading={busyId === `photo:${reviewTarget.personnelPhoto.id}:approve`} onClick={() => void reviewPersonnelPhoto(reviewTarget, reviewTarget.personnelPhoto!.id, "approve")}>تأیید عکس پرسنلی</Button>
+                  <Button size="sm" variant="danger" disabled={documentReviewNote.trim().length < 5 || busyId !== null} loading={busyId === `photo:${reviewTarget.personnelPhoto.id}:reject`} onClick={() => void reviewPersonnelPhoto(reviewTarget, reviewTarget.personnelPhoto!.id, "reject", documentReviewNote)}>رد با دلیل بالا</Button>
+                </div>
+              )}
+            </div>
+          )}
+          {(reviewTarget?.documents.some((doc) => doc.status === "pending") || reviewTarget?.personnelPhoto?.status === "pending") && (
+            <label className="block space-y-1.5">
+              <span className="font-bold text-text">یادداشت بررسی؛ برای رد مدرک یا عکس پرسنلی الزامی است</span>
+              <textarea
+                value={documentReviewNote}
+                onChange={(event) => setDocumentReviewNote(event.target.value.slice(0, 500))}
+                maxLength={500}
+                rows={3}
+                placeholder="دلیل روشن و قابل اقدام برای اصلاح مدرک را بنویسید"
+                className="w-full resize-y rounded-xl border border-border bg-surface-muted px-3 py-2 text-xs text-text outline-none placeholder:text-text-faint focus:border-accent"
+                aria-label="دلیل رد مدرک"
+              />
+            </label>
+          )}
           {reviewTarget?.documents.length === 0 ? (
             <p className="text-zinc-500 text-center py-4">مدرکی توسط این متخصص بارگذاری نشده است.</p>
           ) : (
@@ -382,9 +473,16 @@ export default function AdminSpecialistsPage() {
                           <CheckCircle size={13} className="ml-1" />
                           تایید مدرک
                         </Button>
-                        <Button size="sm" variant="danger" className="text-xs" loading={busyId === `${doc.id}:reject`} onClick={() => void reviewDocument(doc.id, "reject")}>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          className="text-xs"
+                          loading={busyId === `${doc.id}:reject`}
+                          disabled={!documentReviewNote.trim() || busyId !== null}
+                          onClick={() => void reviewDocument(doc.id, "reject", documentReviewNote)}
+                        >
                           <XCircle size={13} className="ml-1" />
-                          رد مدرک
+                          رد مدرک با دلیل بالا
                         </Button>
                       </div>
                     )}
@@ -395,6 +493,18 @@ export default function AdminSpecialistsPage() {
                 </div>
               );
             })
+          )}
+          {reviewTarget?.documents.some((doc) => doc.status === "pending") && (
+            <Button
+              size="sm"
+              variant="danger"
+              className="w-full text-xs"
+              loading={busyId === `all:${reviewTarget.id}`}
+              disabled={!documentReviewNote.trim() || busyId !== null}
+              onClick={() => void reviewAll(reviewTarget, "reject", documentReviewNote)}
+            >
+              <XCircle size={13} className="ml-1" /> رد همه مدارک در انتظار با دلیل بالا
+            </Button>
           )}
           <p className="pt-2 text-[10px] text-text-faint">
             پس از تایید مدارک ضروری، وضعیت احراز هویت متخصص در پروفایل عمومی به‌روز می‌شود.

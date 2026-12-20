@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
+import { enterRlsUserIdentity } from "@/db/rls-identity";
 import { specialistPrivateProfiles, specialistBookingStats, verificationEvents, reputationEvents, specialistTrustBadges, verificationDocuments } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { requireCallerUser, getSpecialistProfileForUser } from "../../../_lib/slice";
@@ -20,6 +21,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "FORBIDDEN", message: "مخصوص متخصصین" }, { status: 403 });
   }
 
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
   const profile = await getSpecialistProfileForUser(auth.callerUser.user.id);
   if (!profile) return NextResponse.json({ error: "NOT_FOUND", message: "پروفایل یافت نشد" }, { status: 404 });
 

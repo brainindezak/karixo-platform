@@ -1,4 +1,8 @@
 import { isProductionRuntime } from "@/core/dev/devMode";
+import { desc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { specialistPersonnelPhotos, specialistProfiles } from "@/db/schema";
+import { readSpecialistOnboardingFacts } from "@/core/specialist/onboarding-facts";
 import { isS3WriteProvider } from "@/services/storage/arvan-s3";
 import { sniffMime, extFromMime, validateFileFormat } from "@/services/storage/file-signature";
 import { NextRequest, NextResponse } from "next/server";
@@ -25,7 +29,7 @@ import {
 const UPLOAD_FOLDERS = new Set([
   "general", "avatar", "avatars", "profile", "portfolio", "portfolios",
   "request", "requests", "attachment", "attachments", "chat",
-  "verification", "documents", "document", "files",
+  "verification", "personnel-photo", "documents", "document", "files",
 ]);
 
 const MAX_MULTIPART_SIZE = MAX_UPLOAD_BYTES + 128 * 1024;
@@ -85,6 +89,40 @@ export async function POST(req: NextRequest) {
     const rawFolder = typeof field === "string" ? field.trim().toLowerCase() : "general";
     const folder = /^[a-z0-9_-]{1,40}$/i.test(rawFolder) && UPLOAD_FOLDERS.has(rawFolder) ? rawFolder : "general";
 
+    if (auth.callerUser.user.role === "specialist") {
+      try {
+        const [profile] = await db.select({ id: specialistProfiles.id }).from(specialistProfiles)
+          .where(eq(specialistProfiles.userId, auth.callerUser.user.id)).limit(1);
+        if (!profile) return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
+        const facts = await readSpecialistOnboardingFacts(db, profile.id);
+        const complete = facts.hasClaimedService && facts.hasServiceConfiguration && facts.identityVerified && facts.personnelPhotoApproved;
+        if (!complete && folder !== "verification") {
+          if (!facts.hasClaimedService || !facts.hasServiceConfiguration) {
+            return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
+          }
+          if (!facts.identityVerified) {
+            return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/verification" }, { status: 403 });
+          }
+          if (folder !== "personnel-photo") {
+            return NextResponse.json({ error: "ONBOARDING_UPLOAD_RESTRICTED", nextAction: "/specialist/verification" }, { status: 403 });
+          }
+        } else if (complete && folder === "personnel-photo") {
+          return NextResponse.json({ error: "PHOTO_ALREADY_APPROVED" }, { status: 409 });
+        }
+        if (folder === "personnel-photo") {
+          const [latest] = await db.select({ status: specialistPersonnelPhotos.status })
+            .from(specialistPersonnelPhotos).where(eq(specialistPersonnelPhotos.specialistId, profile.id))
+            .orderBy(desc(specialistPersonnelPhotos.submittedAt), desc(specialistPersonnelPhotos.createdAt), desc(specialistPersonnelPhotos.id))
+            .limit(1);
+          if (latest?.status === "pending") return NextResponse.json({ error: "PHOTO_REVIEW_PENDING" }, { status: 409 });
+          if (latest?.status === "approved") return NextResponse.json({ error: "PHOTO_ALREADY_APPROVED" }, { status: 409 });
+        }
+      } catch {
+        console.warn("Specialist upload onboarding check unavailable");
+        return NextResponse.json({ error: "ONBOARDING_STATUS_UNAVAILABLE" }, { status: 503 });
+      }
+    }
+
     // Specialist identity photos must use the private verification-document
     // flow and its existing reviewer/ClamAV boundary, never public avatar media.
     if (bucketForFolder(folder) === "avatars" && auth.callerUser.user.role === "specialist") {
@@ -122,6 +160,9 @@ export async function POST(req: NextRequest) {
     }
 
     const isSafeImage = mime.startsWith("image/") && mime !== "image/svg+xml";
+    if (folder === "personnel-photo" && !["image/jpeg", "image/png", "image/webp"].includes(mime)) {
+      return NextResponse.json({ error: "INVALID_FILE", message: "عکس پرسنلی فقط با فرمت JPEG، PNG یا WebP پذیرفته می‌شود" }, { status: 400 });
+    }
     const isPdf = mime === "application/pdf";
     if (!isSafeImage && !isPdf) {
       return NextResponse.json(
@@ -138,7 +179,7 @@ export async function POST(req: NextRequest) {
     // Verification uploads are evidence, not generic user media: always parse
     // the actual image/PDF structure regardless of the selected storage backend.
     // Public-media checks retain their existing provider-specific behavior.
-    const verificationEvidence = folder === "verification";
+    const verificationEvidence = folder === "verification" || folder === "personnel-photo";
     if (signedS3 || provider === "disk" || verificationEvidence) {
       if ((bucket === "avatars" || bucket === "portfolios") && !isSafeImage) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
       if (!await validateFileFormat(buf, mime)) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });

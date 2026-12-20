@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 const read = (path) => readFileSync(path, "utf8");
@@ -29,6 +29,27 @@ test("qualification self-view runs owner and verification-document reads under t
     "the scoped read includes private verification-document status");
 });
 
+test("every specialist self API binds a verified session identity for owner-scoped RLS access", () => {
+  const root = "src/app/api/specialists/me";
+  const walk = (directory) => {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    return entries.flatMap((entry) => {
+      const path = `${directory}/${entry.name}`;
+      if (entry.isDirectory()) return walk(path);
+      return entry.isFile() && entry.name === "route.ts" ? [path] : [];
+    });
+  };
+  const routes = walk(root);
+  assert.ok(routes.length >= 20, "the inventory should cover the complete specialist self-service API namespace");
+  for (const path of routes) {
+    const source = read(path);
+    assert.match(source, /(?:requireCallerUser|withCallerUser)\(/,
+      `${path} must validate the caller against a server-side session`);
+    assert.match(source, /(?:withCallerUser|runWithRlsUserIdentity|withRlsUserTransaction|enterRlsUserIdentity)\(/,
+      `${path} must bind RLS to the verified session before reading or changing specialist-owned rows`);
+  }
+});
+
 test("profile PATCH separates validation failures from internal failures", () => {
   const source = read("src/app/api/users/profile/route.ts");
   assert.match(source, /safeServiceErrorCode\(error\)/,
@@ -37,6 +58,27 @@ test("profile PATCH separates validation failures from internal failures", () =>
   assert.match(source, /invalid-location/, "province/city are validated before the write");
   assert.match(source, /from\(provinces\)/, "province ids are checked against the reference table");
   assert.match(source, /from\(cities\)/, "city ids are checked against the reference table");
+});
+
+test("onboarding keeps recovery, legacy evidence submission, and support paths explicit while gating business APIs", () => {
+  const source = read("src/app/api/_lib/onboarding-access.ts");
+  const facts = read("src/core/specialist/onboarding-facts.ts");
+  assert.match(source, /"\/api\/specialists\/me\/documents":\s*\["POST"\]/,
+    "legacy evidence may still be submitted without becoming a base activation fact");
+  assert.match(source, /"\/api\/specialists\/me\/documents\/batch":\s*\["POST"\]/,
+    "the bounded legacy batch route remains method-scoped during onboarding");
+  assert.doesNotMatch(facts, /verificationDocuments|documentStatus/,
+    "legacy document rows cannot complete the new service/identity/photo onboarding contract");
+  assert.match(source, /"\/api\/appeals":\s*\["GET",\s*"POST"\]/,
+    "locked specialists can read and submit an appeal through the owner-bound endpoint");
+  assert.match(source, /"\/api\/tickets":\s*\["GET",\s*"POST"\]/,
+    "locked specialists retain the scoped support ticket list and creation routes");
+  assert.ok(source.includes("tickets\\/[0-9a-f]{8}-"),
+    "ticket detail exemptions are restricted to canonical UUID routes");
+  assert.match(source, /\["GET",\s*"POST"\]\.includes\(method\)/,
+    "only reading a ticket or adding a reply is exempted, not arbitrary mutations");
+  assert.doesNotMatch(source, /\/api\/specialists\/me\/cards/,
+    "financial or profile APIs do not inherit the support exemption");
 });
 
 test("step-up assurance resolves the restricted session digest through the definer bootstrap", () => {

@@ -32,6 +32,7 @@ import { getContractByRequest } from "@/services/finance/contract-service";
 import { isStaffRole } from "@/core/security/accountStatus";
 import { signedProfileCall } from "@/services/profile/signed-profile-db";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
+import { requireSpecialistOnboardingApiAccess } from "./onboarding-access";
 
 // Second join onto users for the request owner (customer) display name.
 const clientUsers = alias(users, "client_users");
@@ -111,6 +112,10 @@ export async function requireCallerUser(
   if (!user) return { ok: false, res: NextResponse.json(
     { error: "UNAUTHORIZED", message: "لطفا وارد شوید" }, { status: 401 },
   ) };
+  if (user.role === "specialist") {
+    const onboardingDenied = await requireSpecialistOnboardingApiAccess(req, user.id);
+    if (onboardingDenied) return { ok: false, res: onboardingDenied };
+  }
   return { ok: true, callerUser: { caller: { id: user.id, role: user.role }, user } };
 }
 

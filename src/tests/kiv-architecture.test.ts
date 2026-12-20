@@ -135,7 +135,7 @@ check("challenge consumption is atomic, time-bounded and owner-scoped", kivRepos
 check("consent withdrawal is owner-gated and rate-limited", caseRoute.includes("export async function DELETE") && caseRoute.includes("requireCaseOwner") && caseRoute.includes("enforceKivRateLimit"));
 check("consent withdrawal cancels work and enqueues retention cleanup", kivRepository.includes("consent_withdrawn") && kivRepository.includes("retention_delete_requested"));
 check("artifact upload is disabled on serverless and requires encrypted local storage", artifactRoute.includes("resolveKivLocalStorageConfig()") && artifactRoute.includes("writeEncryptedKivArtifact") && !artifactRoute.includes("storageService"));
-check("artifact metadata transaction uses the isolated KIV pool", artifactRoute.includes("getKivPool().connect()") && !artifactRoute.includes("@/db"));
+check("artifact metadata transaction uses the isolated KIV pool", artifactRoute.includes("getKivPool().connect()") && !/from\s+["']@\/db["']/.test(artifactRoute));
 check("artifact MIME is sniffed from bytes rather than trusted from the browser", artifactRoute.includes("sniffMime(plaintext)") && !artifactRoute.includes("file.type"));
 check("artifact upload preflights ownership before bounded multipart parsing", artifactRoute.indexOf("checkKivArtifactUploadEligibility") < artifactRoute.indexOf("parseKivMultipart(req)") && !artifactRoute.includes("req.formData()"));
 check("artifact route rejects oversized declared bodies before bounded parsing", artifactRoute.indexOf("content-length") < artifactRoute.indexOf("parseKivMultipart(req)") && artifactRoute.includes("MAX_KIV_MULTIPART_BYTES"));

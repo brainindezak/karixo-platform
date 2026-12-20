@@ -7,18 +7,25 @@ import { resolvePostAuthDestination } from "@/core/auth/destination";
 const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
 
 const noService = {
-  identityApproved: true,
   hasClaimedService: false,
-  hasSubmittedDocuments: true,
-  identityDocumentsComplete: true,
+  hasServiceConfiguration: false,
+  identityVerified: true,
+  hasSubmittedPersonnelPhoto: true,
+  personnelPhotoApproved: true,
 };
 const selectedOnly = {
-  identityApproved: false,
   hasClaimedService: true,
-  hasSubmittedDocuments: true,
-  identityDocumentsComplete: false,
+  hasServiceConfiguration: true,
+  identityVerified: false,
+  hasSubmittedPersonnelPhoto: false,
+  personnelPhotoApproved: false,
 };
-const ready = { ...selectedOnly, identityApproved: true, identityDocumentsComplete: true };
+const ready = {
+  ...selectedOnly,
+  identityVerified: true,
+  hasSubmittedPersonnelPhoto: true,
+  personnelPhotoApproved: true,
+};
 
 assert.equal(resolveOnboardingState({ step: "complete" }, noService).state.step, "services",
   "stored complete must not override a missing active service claim");
@@ -33,6 +40,7 @@ assert.equal(resolvePostAuthDestination({
 
 const pageGuard = read("src/app/api/_lib/page-guard.ts");
 const capabilityGate = read("src/app/api/_lib/capability.ts");
+const specialistLayout = read("src/app/specialist/layout.tsx");
 const marketLayout = read("src/app/specialists/layout.tsx");
 const directory = read("src/app/api/specialists/route.ts");
 const explore = read("src/app/api/explore/specialists/route.ts");
@@ -54,6 +62,8 @@ const avatarBoundaryMigration = read("drizzle/0113_specialist_avatar_publication
 const bankCardsApi = read("src/app/api/specialists/me/cards/route.ts");
 const serviceConfigsApi = read("src/app/api/specialists/me/service-booking-configs/route.ts");
 
+assert.match(specialistLayout, /requireServerPageRole\(ALLOWED\)/,
+  "the specialist workspace is protected by a server-side, database-backed role guard before rendering");
 assert.match(pageGuard, /resolveSpecialistOnboardingComplete/);
 assert.match(pageGuard, /allowedForOnboarding/);
   assert.match(pageGuard, /pathname === "\/specialist\/services"/,

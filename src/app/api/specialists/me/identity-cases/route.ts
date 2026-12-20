@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireCallerUser } from "../../../_lib/slice";
+import { enterRlsUserIdentity } from "@/db/rls-identity";
 import { requireCapability } from "../../../_lib/capability";
 import { enforceKivRateLimit } from "@/core/kiv/rate-limit";
 import { createKivCaseWithConsent } from "@/core/kiv/repository";
@@ -30,6 +31,7 @@ export async function POST(req: NextRequest) {
   }
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
 
   if (!isKivCaseManagementEnabled()) {
     return NextResponse.json({ error: "NOT_FOUND", message: "این قابلیت در حال حاضر فعال نیست" }, { status: 404 });

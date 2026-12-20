@@ -30,7 +30,10 @@ export async function POST(req: NextRequest) {
   // cached, so an account suspended mid-flight loses this action at the next
   // request rather than at the next page load. `hidden` is refused exactly
   // like `locked` — hiding a module in the UI never permits it by URL.
-  const capGate = await requireCapability(auth.callerUser, "jobs");
+  // Escrow-release requests cover existing financial obligations during the
+  // onboarding rollout. The jobs capability is still re-resolved on every call,
+  // and ownership, eligibility, dispute, and escrow-state checks remain active.
+  const capGate = await requireCapability(auth.callerUser, "jobs", { allowDuringOnboarding: true });
   if (!capGate.ok) return capGate.res;
 
   const ctx = await getSpecialistContext(auth.callerUser);

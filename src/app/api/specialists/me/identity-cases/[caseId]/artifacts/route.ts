@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getKivPool, type KivDbClient } from "@/core/kiv/database";
 import { KivMultipartError, MAX_KIV_MULTIPART_BYTES, MAX_KIV_FILE_BYTES, parseKivMultipart } from "@/core/kiv/multipart";
 import { requireCallerUser } from "../../../../../_lib/slice";
+import { enterRlsUserIdentity } from "@/db/rls-identity";
 import { requireCapability } from "../../../../../_lib/capability";
 import { enforceKivRateLimit } from "@/core/kiv/rate-limit";
 import { isKivCaptureEnabled, getKivRetentionPolicy } from "@/core/kiv/config";
@@ -68,6 +69,7 @@ export async function POST(
   }
   const auth = await requireCallerUser(req);
   if (!auth.ok) return auth.res;
+  enterRlsUserIdentity({ kind: "user", subject: auth.callerUser.user.id });
   if (!isKivCaptureEnabled()) {
     return NextResponse.json({ error: "NOT_FOUND", message: "دریافت مدرک KIV هنوز فعال نیست" }, { status: 404 });
   }

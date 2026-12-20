@@ -50,6 +50,7 @@ const FOLDER_TO_BUCKET: Record<string, StorageBucket> = {
   attachment: "attachments",
   general: "attachments",
   verification: "documents",
+  "personnel-photo": "documents",
   documents: "documents",
   document: "documents",
   files: "documents",

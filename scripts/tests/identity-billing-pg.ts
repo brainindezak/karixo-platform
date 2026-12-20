@@ -3,10 +3,12 @@ import type { TestContext } from "node:test";
 import { NextRequest } from "next/server";
 import { handleBillingCallback } from "@/app/api/identity/billing/callback/_handler";
 import { Pool } from "pg";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { billingTerms } from "@/core/identity/billing";
 import { result,type IdentityClaim } from "@/core/identity/domain";
 import { IdentityBilling,type InvoiceGateway } from "@/services/identity/billing";
+import { IdentityPilot } from "@/services/identity/pilot";
 import { approveRefundReview,billingReport,pauseBilling,publishTariff,recordInvoiceCost,recordRefundFollowup,setBillingControl } from "@/services/identity/billing-admin";
 import { apiIrFixtureFingerprint, apiIrForStaging, syntheticApiIr,type IdentityProvider } from "@/services/identity/apiir";
 import { identityFingerprint } from "@/services/identity/otp-proof";
@@ -25,6 +27,7 @@ export async function runBillingFixtures(t:TestContext,pool:Pool,key:Buffer,clai
   async function makeActor(suffix:string,i:number){
     const id=`bill-${suffix}`,tokenHash=`billing-test-session-${suffix}`,phone=`090000028${String(i).padStart(2,"0")}`;
     await pool.query("INSERT INTO users(id,phone,role,is_verified) VALUES($1,$2,'specialist',true)",[id,phone]);
+    await pool.query("INSERT INTO specialist_profiles(id,user_id) VALUES($1,$1)",[id]);
     await pool.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$1,$2,now()+interval '1 day')",[id,tokenHash]);
     await pool.query("INSERT INTO identity_otp_session_proofs(session_id,phone_fingerprint,issued_at,live_delivery) VALUES($1,$2,now(),true)",[id,identityFingerprint(key,"phone",phone)]);
     return {id,tokenHash};
@@ -67,7 +70,64 @@ export async function runBillingFixtures(t:TestContext,pool:Pool,key:Buffer,clai
     await Promise.all([privateJob.workOne(good),privateJob.workOne(good)]);assert.equal(calls,2);
     const row=await read(success,first);assert.equal(row.status,"FINISHED");assert.ok(row.case_id);assert.equal(row.paid_amount,150);
     assert.deepEqual(row.items.map(i=>[i.unit_amount,i.status,i.actual_cost]),[[100,"SUCCEEDED",null],[50,"SUCCEEDED",null]]);
+    const {rows:[onboarding]}=await pool.query(`SELECT oi.status,oi.shahkar_status,oi.person_info_status,oi.provider_source,
+      oi.provider_case_id,oi.verified_at,oi.expires_at,ip.verified_at profile_verified_at,ip.expires_at profile_expires_at
+      FROM specialist_onboarding_identity oi JOIN specialist_profiles sp ON sp.id=oi.specialist_id
+      JOIN identity_profiles ip ON ip.user_id=sp.user_id WHERE sp.user_id=$1`,[success.id]);
+    assert.equal(onboarding.status,"verified");assert.equal(onboarding.shahkar_status,"verified");
+    assert.equal(onboarding.person_info_status,"verified");assert.equal(onboarding.provider_source,"apiir-live");
+    assert.equal(onboarding.provider_case_id,row.case_id);
+    assert.equal(onboarding.verified_at.getTime(),onboarding.profile_verified_at.getTime());
+    assert.equal(onboarding.expires_at.getTime(),onboarding.profile_expires_at.getTime());
+    const {rows:[unmatched]}=await restricted.query<{recorded:boolean}>(
+      "SELECT public.karixo_specialist_onboarding_record_identity($1,$2::uuid) AS recorded",[success.id,randomUUID()]);
+    assert.equal(unmatched.recorded,false,"the private bridge must not promote a case that is not keyed to the invoice");
+    const unbilled=await makeActor("unbilled-bridge",59),unbilledKey=randomUUID();
+    const unbilledProvider:IdentityProvider={...good,
+      async verifyMobileOwnership(){return result("VERIFIED","FIXTURE_ONLY","apiir-live");},
+      async fetchIdentityInformation(){return result("VERIFIED","FIXTURE_ONLY","apiir-live");}};
+    assert.equal(await new IdentityPilot(pool,key,unbilledProvider).verify(
+      {id:unbilled.id,tokenHash:unbilled.tokenHash},{...claim,nationalCode:"9876543210"},unbilledKey),"VERIFIED");
+    const {rows:[unpaid]}=await restricted.query<{recorded:boolean}>(
+      "SELECT public.karixo_specialist_onboarding_record_identity($1,$2::uuid) AS recorded",[unbilled.id,unbilledKey]);
+    assert.equal(unpaid.recorded,false,"a live KIV case alone must not bypass the paid invoice boundary");
+    assert.equal((await pool.query("SELECT count(*)::int n FROM specialist_onboarding_identity WHERE specialist_id=$1",[unbilled.id])).rows[0].n,0);
+    await assert.rejects(()=>restricted.query(`UPDATE specialist_onboarding_identity SET status='rejected' WHERE specialist_id=$1`,[success.id]),
+      {code:"42501"},"the identity job may record onboarding only through the narrow bridge");
     assert.equal(await billing.quote(success,claim,()=>false),null);
+  });
+  await t.test("A failed onboarding bridge is durably audited and can be repaired without another provider dispatch",async()=>{
+    const recovery=await makeActor("bridge-recovery",60),recoveryClaim={...claim,nationalCode:"9234567890"};
+    const id=await billing.quote(recovery,recoveryClaim,()=>true);assert.ok(id);
+    await checkout(recovery,id);await billing.confirm(String(track),gateway);
+    let providerCalls=0;
+    const recoveryProvider:IdentityProvider={...good,
+      async verifyMobileOwnership(){providerCalls++;return result("VERIFIED","FIXTURE_ONLY","apiir-live");},
+      async fetchIdentityInformation(){providerCalls++;return result("VERIFIED","FIXTURE_ONLY","apiir-live");}};
+    const failingBridgePool=new Proxy(restricted,{
+      get(target,property){
+        if(property==="query")return (query:unknown,values?:unknown[])=>{
+          const text=typeof query==="string"?query:"";
+          if(text.includes("karixo_specialist_onboarding_record_identity"))return Promise.resolve({rows:[{recorded:false}],rowCount:1});
+          return target.query(query as string,values as never);
+        };
+        const value=Reflect.get(target,property,target);
+        return typeof value==="function"?value.bind(target):value;
+      },
+    });
+    await new IdentityBilling(failingBridgePool,key,encryption).workOne(recoveryProvider);
+    assert.equal(providerCalls,2);
+    const closed=await read(recovery,id);assert.equal(closed.status,"FINISHED");assert.ok(closed.case_id);
+    assert.ok(closed.items.every(item=>item.status==="SUCCEEDED"));
+    assert.equal((await pool.query("SELECT count(*)::int n FROM specialist_onboarding_identity WHERE specialist_id=$1",[recovery.id])).rows[0].n,0);
+    const {rows:[failure]}=await pool.query(`SELECT metadata FROM financial_audit_logs
+      WHERE entity_type='identity_billing' AND entity_id=$1 AND action='IDENTITY_ONBOARDING_BRIDGE_FAILED'`,[id]);
+    assert.equal(failure.metadata.code,"ONBOARDING_EVIDENCE_NOT_RECORDED");
+    const {rows:[repaired]}=await restricted.query<{recorded:boolean}>(
+      "SELECT public.karixo_specialist_onboarding_record_identity($1,$2::uuid) AS recorded",[recovery.id,id]);
+    assert.equal(repaired.recorded,true,"recovery must call only the DB bridge, not the billable provider again");
+    assert.equal(providerCalls,2);
+    assert.equal((await pool.query("SELECT count(*)::int n FROM specialist_onboarding_identity WHERE specialist_id=$1",[recovery.id])).rows[0].n,1);
   });
   await t.test("Provider outage leaves unknown cost and skips the dependent item; reconciliation and refund review are deduplicated",async()=>{
     const id=await quote(partial);assert.equal((await read(partial,id)).total,170);await checkout(partial,id);await billing.confirm(String(track),gateway);

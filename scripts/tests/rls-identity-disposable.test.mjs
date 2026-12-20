@@ -1542,7 +1542,9 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES
       ('rls-chat-client-a','rls-chat-a'),('rls-chat-client-c','rls-chat-c')`);
     await admin.query("INSERT INTO public.specialist_profiles(id,user_id) VALUES ('rls-chat-specialist-b','rls-chat-b')");
-    await admin.query("INSERT INTO public.categories(id,name,slug) VALUES ('rls-chat-category','Fixture','rls-chat-category')");
+    await admin.query(`INSERT INTO public.categories(id,name,slug,parent_id) VALUES
+      ('rls-chat-category','Fixture root','rls-chat-category',NULL),
+      ('rls-chat-subcategory','Fixture subcategory','rls-chat-subcategory','rls-chat-category')`);
     await admin.query(`INSERT INTO public.requests(id,client_id,user_id,category_id,title,description,status,selected_specialist_id) VALUES
       ('rls-chat-request-a','rls-chat-client-a','rls-chat-a','rls-chat-category','Fixture request','Fixture request body','specialist_selected','rls-chat-specialist-b'),
       ('rls-chat-request-create','rls-chat-client-a','rls-chat-a','rls-chat-category','Creation workflow','Creation workflow body','specialist_selected','rls-chat-specialist-b'),
@@ -1555,7 +1557,26 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
         ('00000000-0000-4000-8000-000000000102','rls-chat-conv-c','rls-chat-c','C private message')`);
 
     // Sensitive business records exercise Request/Offer, Booking, and Support RLS.
-    await admin.query("INSERT INTO public.services(id,category_id,name,slug) VALUES ('rls-chat-service','rls-chat-category','Fixture service','rls-chat-service')");
+    await admin.query("INSERT INTO public.services(id,category_id,name,slug) VALUES ('rls-chat-service','rls-chat-subcategory','Fixture service','rls-chat-service')");
+    await admin.query(`INSERT INTO public.specialist_services(specialist_id,service_id,is_active)
+      VALUES ('rls-chat-specialist-b','rls-chat-service',true)`);
+    await admin.query(`INSERT INTO public.service_booking_configs(specialist_id,service_id,delivery_modes,is_active)
+      VALUES ('rls-chat-specialist-b','rls-chat-service','[\"in_person\"]'::jsonb,true)`);
+    await admin.query(`INSERT INTO public.specialist_onboarding_identity
+      (specialist_id,status,shahkar_status,person_info_status,provider_source,provider_case_id,verified_at,expires_at)
+      VALUES ('rls-chat-specialist-b','verified','verified','verified','apiir-live',gen_random_uuid(),
+        clock_timestamp(),clock_timestamp()+interval '30 days')`);
+    const chatPhotoFileId=crypto.randomUUID();
+    await admin.query(`INSERT INTO public.stored_files(id,owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES ($1,'rls-chat-b','documents',$2,'personnel-photo','image/jpeg',128,'private')`,
+      [chatPhotoFileId,`personnel-photo/${chatPhotoFileId}.jpg`]);
+    const chatPhotoId=crypto.randomUUID();
+    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`
+      INSERT INTO public.specialist_personnel_photos(id,specialist_id,file_id,status)
+      VALUES (${chatPhotoId},'rls-chat-specialist-b',${chatPhotoFileId},'pending')`));
+    await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-admin'},tx=>tx.execute(sql`
+      UPDATE public.specialist_personnel_photos SET status='approved',reviewed_by='rls-chat-admin',reviewed_at=clock_timestamp()
+      WHERE id=${chatPhotoId}`));
     await admin.query(`INSERT INTO public.requests(id,client_id,user_id,category_id,service_id,title,description,address,status,selected_specialist_id,attachments)
       VALUES ('rls-wf-request-open','rls-chat-client-a','rls-chat-a','rls-chat-category','rls-chat-service','Public title','Public body, private owner fields','Private address A','waiting_for_offers',NULL,'[\"/private/owner-a\"]'),
         ('rls-wf-request-other','rls-chat-client-c','rls-chat-c','rls-chat-category','rls-chat-service','Other title','Other body','Private address C','waiting_for_offers',NULL,'[]'),
@@ -2254,7 +2275,10 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     await admin.query("DELETE FROM public.requests WHERE id IN ('rls-chat-request-a','rls-chat-request-create','rls-chat-request-probe')");
     await admin.query("DELETE FROM public.customer_booking_stats WHERE user_id LIKE 'rls-chat-%'");
     await admin.query("DELETE FROM public.services WHERE id='rls-chat-service'");
+    await admin.query("DELETE FROM public.specialist_personnel_photos WHERE id=$1",[chatPhotoId]);
+    await admin.query("DELETE FROM public.stored_files WHERE id=$1",[chatPhotoFileId]);
     await admin.query("DELETE FROM public.users WHERE id LIKE 'rls-chat-%'");
+    await admin.query("DELETE FROM public.categories WHERE id='rls-chat-subcategory'");
     await admin.query("DELETE FROM public.categories WHERE id='rls-chat-category'");
 
     await admin.query('DROP TABLE IF EXISTS public.rls_identity_fixture');

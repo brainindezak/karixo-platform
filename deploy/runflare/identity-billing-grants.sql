@@ -1,4 +1,4 @@
--- Approved, enrolled staging only. Apply manually after 0109 and the pending 0053/0054 identity schema patches.
+-- Approved, enrolled staging only. Apply manually after 0109, pending 0053/0054, and active 0121 onboarding migration.
 -- Separate NOLOGIN group; grant only to the private identity job login. The job
 -- never gets the Zibal merchant key, tariff writes, or generic Worker rights.
 BEGIN;
@@ -44,6 +44,10 @@ GRANT SELECT ON identity_invoices,identity_invoice_items TO karixo_identity_job;
 GRANT UPDATE(status,payload,case_id,changed_at,finished_at) ON identity_invoices TO karixo_identity_job;
 GRANT UPDATE(status,dispatched_at,completed_at,actual_cost,refund_status) ON identity_invoice_items TO karixo_identity_job;
 GRANT INSERT(actor_id,action,entity_type,entity_id,currency,amount_minor,metadata) ON financial_audit_logs TO karixo_identity_job;
+-- This single-purpose SECURITY DEFINER bridge revalidates the completed live
+-- Shahkar + PersonInfo case and its current KIV validity before recording the
+-- specialist onboarding fact. The isolated worker cannot write that table.
+GRANT EXECUTE ON FUNCTION public.karixo_specialist_onboarding_record_identity(text,uuid) TO karixo_identity_job;
 -- 0067 attaches the matching RLS INSERT policy only when this group already
 -- exists, so the documented late-enrollment order must create it here; the
 -- column grant alone would be refused by row-level security.

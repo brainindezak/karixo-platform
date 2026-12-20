@@ -55,8 +55,9 @@ function check(name: string, ok: boolean, extra?: unknown) {
   }
 }
 
-function fakeReq(body: unknown, headers: Record<string, string> = {}, cookie?: string): any {
+function fakeReq(body: unknown, headers: Record<string, string> = {}, cookie?: string, pathname = ""): any {
   return {
+    method: "POST",
     json: async () => body,
     headers: {
       get: (name: string) => {
@@ -68,7 +69,7 @@ function fakeReq(body: unknown, headers: Record<string, string> = {}, cookie?: s
     cookies: {
       get: (name: string) => (name === SESSION_COOKIE && cookie ? { value: cookie } : undefined),
     },
-    nextUrl: { searchParams: new URLSearchParams() },
+    nextUrl: { pathname, searchParams: new URLSearchParams() },
   } as any;
 }
 
@@ -308,7 +309,7 @@ async function main() {
     price: "100000",
   });
   const { token: specDelToken } = await createSession({ userId: specUserId });
-  const specDelete = await deleteAccount(fakeReq({}, {}, specDelToken));
+  const specDelete = await deleteAccount(fakeReq({}, {}, specDelToken, "/api/users/profile/delete"));
   check(
     "specialist with an active booking cannot delete their account",
     specDelete.status === 409,
@@ -373,7 +374,7 @@ async function main() {
 
   const { token: specTok } = await createSession({ userId: specUserId });
   const specDoc = await postDocument(
-    fakeReq({ documentType: "national_card", fileUrl: "https://cdn.example/card.jpg" }, {}, specTok)
+    fakeReq({ documentType: "national_card", fileUrl: "https://cdn.example/card.jpg" }, {}, specTok, "/api/specialists/me/documents")
   );
   check("document API rejects a public KYC URL", specDoc.status === 400, specDoc.status);
 

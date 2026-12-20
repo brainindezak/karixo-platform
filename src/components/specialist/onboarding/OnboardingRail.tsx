@@ -48,17 +48,15 @@ interface StepMeta {
 /**
  * The ladder, in the canonical order of `ONBOARDING_STEPS`.
  *
- * `identity` and `documents` are two rungs over the SAME page because they are
- * two different facts on it: starting verification, and having documents in
- * review. Splitting them is what lets the rail say "submitted, awaiting review"
- * instead of leaving a specialist staring at an unfinished step they already
- * completed their part of.
+ * Identity and the private personnel photo are separate server-verified
+ * prerequisites, even though their current entry point is the same verification
+ * workspace.
  */
 const STEP_META: readonly StepMeta[] = [
   {
     step: "identity",
-    titleFa: "احراز هویت",
-    hintFa: "کارت ملی و عکس سلفی را برای تایید هویت بارگذاری کنید",
+    titleFa: "احراز هویت زنده",
+    hintFa: "استعلام زندهٔ شاهکار و مشخصات هویتی را تکمیل کنید",
     href: "/specialist/verification",
     actionFa: "شروع احراز هویت",
   },
@@ -70,11 +68,11 @@ const STEP_META: readonly StepMeta[] = [
     actionFa: "انتخاب خدمت",
   },
   {
-    step: "documents",
-    titleFa: "مدارک تخصصی",
-    hintFa: "پروانه کسب یا گواهینامه‌های تخصصی برای خدمات حساس",
-    href: "/specialist/qualifications",
-    actionFa: "بارگذاری مدارک",
+    step: "photo",
+    titleFa: "عکس پرسنلی",
+    hintFa: "یک عکس خصوصی از چهرهٔ خود بارگذاری کنید تا پس از بررسی مدیر تایید شود",
+    href: "/specialist/verification",
+    actionFa: "ارسال عکس پرسنلی",
   },
   {
     step: "complete",

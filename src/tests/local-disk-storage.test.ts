@@ -49,6 +49,7 @@ test("disk keys are random flat names inside an allowlisted folder", () => {
   assert.equal(isDiskKey(key()), true);
   assert.equal(isDiskKey(key("avatars", "b".repeat(32), "jpg")), true);
   assert.equal(isDiskKey(key("chat", "c".repeat(32), "pdf")), true);
+  assert.equal(isDiskKey(key("personnel-photo", "d".repeat(32), "jpg")), true);
   assert.equal(isDiskKey("requests/../../etc/passwd"), false);
   assert.equal(isDiskKey("requests\\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png"), false);
   assert.equal(isDiskKey("unknown/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png"), false);

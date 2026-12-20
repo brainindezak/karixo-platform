@@ -73,6 +73,10 @@ const postBaselineAppTables = [
   { name: "first_contract_commission_policies", privileges: "SELECT, INSERT" },
   { name: "contract_first_commission_snapshots", privileges: "SELECT" },
   { name: "specialist_first_commission_redemptions", privileges: "SELECT" },
+  // 0121 keeps onboarding facts private behind RLS: the runtime may read them,
+  // and can submit/review personnel photos only through the listed columns.
+  { name: "specialist_onboarding_identity", privileges: "SELECT" },
+  { name: "specialist_personnel_photos", privileges: "SELECT" },
 ];
 const postBaselineNames = new Set(postBaselineAppTables.map((t) => t.name));
 const postBaselineColumnGrants = [
@@ -80,6 +84,16 @@ const postBaselineColumnGrants = [
     table: "contract_amount_versions",
     privilege: "UPDATE",
     columns: ["status", "customer_approved_at", "specialist_approved_at", "decision_by", "decision_reason", "superseded_by_revision"],
+  },
+  {
+    table: "specialist_personnel_photos",
+    privilege: "INSERT",
+    columns: ["id", "specialist_id", "file_id", "status", "reviewed_by", "rejection_reason", "reviewed_at", "submitted_at", "created_at"],
+  },
+  {
+    table: "specialist_personnel_photos",
+    privilege: "UPDATE",
+    columns: ["status", "reviewed_by", "rejection_reason", "reviewed_at"],
   },
 ];
 
