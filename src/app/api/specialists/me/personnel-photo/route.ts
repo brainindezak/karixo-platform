@@ -69,9 +69,13 @@ export async function POST(req: NextRequest) {
     }
     // The personnel photo is collected on the verification page and reviewed
     // by an admin, but it deliberately does NOT gate activation: the live
-    // Shahkar + PersonInfo inquiries alone confirm the identity. Upload is
-    // therefore allowed as soon as the service configuration exists, in or
-    // out of inquiry order, and never blocks panel activation.
+    // Shahkar + PersonInfo inquiries alone confirm the identity. The database
+    // policy/trigger for specialist_personnel_photos still requires a verified
+    // identity before insert, so the API and UI gate upload on the same fact
+    // instead of promising a pre-identity upload the database always rejects.
+    if (!facts.identityVerified) {
+      return error("IDENTITY_VERIFICATION_REQUIRED", "برای ارسال عکس پرسنلی ابتدا احراز هویت (شاهکار و اطلاعات هویتی) را کامل کنید", 409);
+    }
     try {
       const photo = await withRlsUserTransaction(db, { kind: "user", subject: auth.userId }, async (tx) => {
         // Serialize submissions on the owner profile, including the no-existing-

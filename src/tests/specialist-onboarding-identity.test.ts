@@ -13,6 +13,8 @@
 //     the personnel photo is informational only.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { test } from "node:test";
 import { personInfoExtraction } from "../core/identity/domain";
 import {
@@ -162,4 +164,26 @@ test("activation predicate: photo approval is not part of completion", () => {
 
   assert.equal(firstIncompleteSpecialistOnboardingPath({ ...facts, identityVerified: false }), "/specialist/verification");
   assert.equal(firstIncompleteSpecialistOnboardingPath({ ...facts, hasServiceConfiguration: false }), "/specialist/services");
+});
+
+test("verification UI gates each inquiry by its own provider flag and photo upload requires verified identity", () => {
+  const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
+  const ui = read("src/app/specialist/verification/SpecialistOnboardingVerification.tsx");
+  assert.match(ui, /const shahkarReady = Boolean\(identityState\?\.providerConfigured\.shahkar\)/,
+    "Shahkar readiness must depend only on the Shahkar provider flag");
+  assert.match(ui, /const personInfoReady = Boolean\(identityState\?\.providerConfigured\.shahkar && identityState\?\.providerConfigured\.personInfo\)/,
+    "PersonInfo readiness must depend on both provider flags");
+  assert.doesNotMatch(ui, /const providerReady =/,
+    "a missing PersonInfo gender-code config must not disable the configured Shahkar button");
+  assert.match(ui, /disabled=\{shahkarBusy \|\| !shahkarReady\}/);
+  assert.match(ui, /disabled=\{personBusy \|\| !personInfoReady\}/);
+  assert.match(ui, /const canUploadPhoto = serviceConfigured && identityVerified &&/,
+    "photo upload must not be offered before identity verification");
+
+  const photoRoute = read("src/app/api/specialists/me/personnel-photo/route.ts");
+  assert.match(photoRoute, /if \(!facts\.identityVerified\)/,
+    "the personnel-photo route must fail closed before identity, matching the DB policy/trigger");
+  const uploadRoute = read("src/app/api/files/upload/route.ts");
+  assert.match(uploadRoute, /folder === "personnel-photo" && !facts\.identityVerified/,
+    "private personnel-photo uploads must require verified identity");
 });

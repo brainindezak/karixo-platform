@@ -97,8 +97,9 @@ export async function POST(req: NextRequest) {
         const facts = await readSpecialistOnboardingFacts(db, profile.id);
         // Activation = service + delivery configuration + live Shahkar +
         // PersonInfo. The personnel photo never gates it, so its private
-        // folder stays uploadable as soon as the service configuration
-        // exists (pending/approved duplicates are rejected just below).
+        // folder stays uploadable once the service configuration exists and
+        // identity is verified (the DB photo policy/trigger requires a
+        // verified identity; pending/approved duplicates are rejected below).
         const complete = facts.hasClaimedService && facts.hasServiceConfiguration && facts.identityVerified;
         if (!complete && folder !== "verification" && folder !== "personnel-photo") {
           if (!facts.hasClaimedService || !facts.hasServiceConfiguration) {
@@ -108,6 +109,9 @@ export async function POST(req: NextRequest) {
         }
         if (folder === "personnel-photo" && (!facts.hasClaimedService || !facts.hasServiceConfiguration)) {
           return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
+        }
+        if (folder === "personnel-photo" && !facts.identityVerified) {
+          return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/verification" }, { status: 403 });
         }
         if (folder === "personnel-photo") {
           const [latest] = await db.select({ status: specialistPersonnelPhotos.status })

@@ -81,7 +81,7 @@ export function SpecialistOnboardingVerification() {
   const shahkarVerified = identityState?.shahkarStatus === "verified";
   const serviceConfigured = Boolean(onboardingFacts?.hasServiceConfiguration);
   const activationComplete = Boolean(onboardingFacts?.complete);
-  const canUploadPhoto = serviceConfigured && photo?.status !== "pending" && photo?.status !== "approved";
+  const canUploadPhoto = serviceConfigured && identityVerified && photo?.status !== "pending" && photo?.status !== "approved";
   const photoStatus = useMemo(() => (photo?.status ? photoLabels[photo.status] : "عکسی ثبت نشده است"), [photo?.status]);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
@@ -275,7 +275,8 @@ export function SpecialistOnboardingVerification() {
 
   if (loading) return <section className="surface-card p-5" aria-live="polite">در حال دریافت وضعیت احراز هویت…</section>;
 
-  const providerReady = identityState?.providerConfigured.shahkar && identityState?.providerConfigured.personInfo;
+  const shahkarReady = Boolean(identityState?.providerConfigured.shahkar);
+  const personInfoReady = Boolean(identityState?.providerConfigured.shahkar && identityState?.providerConfigured.personInfo);
 
   return (
     <div className="space-y-5">
@@ -341,7 +342,7 @@ export function SpecialistOnboardingVerification() {
           <Alert tone="success" title="گام اول کامل شد">تطبیق موبایل و کد ملی با شاهکار تأیید شده است.</Alert>
         ) : (
           <>
-            {!providerReady && (
+            {!shahkarReady && (
               <Alert tone="warning" title="سرویس استعلام در دسترس نیست">
                 در حال حاضر اتصال به سرویس استعلام هویتی برقرار نیست و نتیجه‌ای ساخته نمی‌شود. کمی بعد دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.
               </Alert>
@@ -349,7 +350,7 @@ export function SpecialistOnboardingVerification() {
             <Button
               type="button"
               loading={shahkarBusy}
-              disabled={shahkarBusy || !providerReady}
+              disabled={shahkarBusy || !shahkarReady}
               onClick={() => void runShahkar()}
             >
               بررسی تطابق با شاهکار
@@ -396,12 +397,12 @@ export function SpecialistOnboardingVerification() {
             <Button
               type="button"
               loading={personBusy}
-              disabled={personBusy || !providerReady}
+              disabled={personBusy || !personInfoReady}
               onClick={() => void runPersonInfo()}
             >
               استعلام اطلاعات هویتی
             </Button>
-            {!providerReady && (
+            {!personInfoReady && (
               <Alert tone="warning" title="سرویس استعلام در دسترس نیست">
                 در حال حاضر اتصال به سرویس استعلام هویتی برقرار نیست. کمی بعد دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.
               </Alert>
@@ -418,13 +419,17 @@ export function SpecialistOnboardingVerification() {
       <section className="surface-card space-y-3 p-5" aria-labelledby="personnel-photo-title">
         <h2 id="personnel-photo-title" className="text-base font-bold text-text">گام ۳ — عکس پرسنلی (اختیاری؛ مانع فعال‌سازی نیست)</h2>
         <p className="text-sm leading-7 text-text-secondary">
-          عکس خصوصی شما فقط پس از ذخیرهٔ تنظیمات خدمت پذیرفته می‌شود و پس از بررسی ادمین در پروفایلتان نمایش داده می‌شود. فعال‌سازی پنل با دو استعلام بالا انجام می‌شود و به عکس وابسته نیست. قالب‌های مجاز JPEG، PNG و WebP و سقف حجم ۵ مگابایت است.
+          عکس خصوصی شما پس از ذخیرهٔ تنظیمات خدمت و تأیید دو استعلام هویتی پذیرفته می‌شود و پس از بررسی ادمین در پروفایلتان نمایش داده می‌شود. فعال‌سازی پنل با دو استعلام بالا انجام می‌شود و به عکس وابسته نیست. قالب‌های مجاز JPEG، PNG و WebP و سقف حجم ۵ مگابایت است.
         </p>
         {!serviceConfigured ? (
           <Alert tone="info" title="ابتدا تنظیمات خدمت را ذخیره کنید">
             ارسال عکس پس از ثبت خدمت اصلی و نحوهٔ ارائه در{" "}
             <Link href="/specialist/services" className="font-bold text-accent hover:underline">صفحهٔ خدمات</Link>{" "}
             فعال می‌شود. (احراز هویت دو گام بالا مستقل از این تنظیم انجام می‌شود.)
+          </Alert>
+        ) : !identityVerified ? (
+          <Alert tone="info" title="ابتدا احراز هویت را کامل کنید">
+            ارسال عکس پرسنلی پس از تأیید شاهکار و استعلام اطلاعات هویتی (گام‌های ۱ و ۲) فعال می‌شود.
           </Alert>
         ) : (
           <>
