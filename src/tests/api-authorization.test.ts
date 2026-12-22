@@ -276,7 +276,8 @@ for (const [route, budget] of [
   // + HEAD; identity-document batch and bootstrap TOTP each add a guarded POST.
   // Contract amount negotiation, invoice issue/list, and finance invoice review add 4 routes / 6 handlers.
   // Onboarding adds specialist photo GET/POST and a staff review POST: 2 routes / 3 handlers.
-  check("route census matches the reviewed API surface", routes.length === 185 && handlerCount === 242, { routeFiles: routes.length, handlers: handlerCount });
+  // Integrated onboarding identity (Shahkar + PersonInfo) adds GET/POST: 1 route / 2 handlers.
+  check("route census matches the reviewed API surface", routes.length === 186 && handlerCount === 244, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");

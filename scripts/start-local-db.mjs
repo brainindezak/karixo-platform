@@ -6,11 +6,15 @@ if (!existsSync(dataDir)) {
   mkdirSync(dataDir, { recursive: true });
 }
 
+// Local disposable development database only (loopback). The password is
+// overridable via KARIXO_LOCAL_PG_PASSWORD; the default applies solely to the
+// throwaway embedded instance on this machine and must never be reused for
+// any shared or hosted environment.
 const pg = new EmbeddedPostgres({
   port: 5433,
   databaseDir: dataDir,
   user: "postgres",
-  password: "postgres",
+  password: process.env.KARIXO_LOCAL_PG_PASSWORD ?? "postgres",
   initialDatabase: "postgres",
   persistent: true,
 });

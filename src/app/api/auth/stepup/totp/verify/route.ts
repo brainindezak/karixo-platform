@@ -1,3 +1,4 @@
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { pool } from "@/db";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { identityTransaction } from "@/services/identity/transactions";
@@ -81,10 +82,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, message: "احراز مجدد با موفقیت انجام شد" });
   } catch (err) {
-    console.error(
-      "[stepup/totp/verify] error",
-      err instanceof Error ? `${err.name}: ${err.message}` : err
-    );
+    console.error("[stepup/totp/verify] error", { code: safeServiceErrorCode(err) });
     return NextResponse.json(
       { error: "SERVER_ERROR", message: "خطا در احراز مجدد" },
       { status: 500 }
