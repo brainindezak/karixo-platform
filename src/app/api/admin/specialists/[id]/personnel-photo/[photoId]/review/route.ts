@@ -1,21 +1,16 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
-import { specialistOnboardingIdentity, specialistPersonnelPhotos, specialistProfiles } from "@/db/schema";
+import { specialistPersonnelPhotos, specialistProfiles } from "@/db/schema";
 import { withStaffAccess } from "@/app/api/_lib/authorization";
 import { readChatJson } from "@/app/api/_lib/chat-access";
 import { logActivity } from "@/app/api/_lib/activity";
 import { isUuid } from "@/core/validation/identifiers";
-import { signedProfileTxCall } from "@/services/profile/signed-profile-db";
 
 const PRIVATE_HEADERS = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
 const inputSchema = z.strictObject({ action: z.enum(["approve", "reject"]), note: z.string().max(500).optional() });
 const specialistIdSchema = /^[A-Za-z0-9_.-]{1,255}$/;
-
-class ReviewRollbackResponse extends Error {
-  constructor(readonly response: NextResponse) { super("PERSONNEL_PHOTO_REVIEW_ROLLBACK"); }
-}
 
 export async function POST(
   req: NextRequest,
@@ -48,30 +43,11 @@ export async function POST(
           return { response: NextResponse.json({ error: "NOT_FOUND", message: "عکس در صف بررسی یافت نشد یا قبلاً بررسی شده است" }, { status: 404, headers: PRIVATE_HEADERS }) };
         }
 
+        // Photo review is now independent of identity activation: the live
+        // Shahkar + PersonInfo inquiries alone confirm the identity and unlock
+        // the panel. Approving (or rejecting) this photo only records the
+        // review outcome; it never changes verification status.
         const reviewedAt = new Date();
-        if (action === "approve") {
-          const [identity] = await tx.select({
-            status: specialistOnboardingIdentity.status,
-            shahkarStatus: specialistOnboardingIdentity.shahkarStatus,
-            personInfoStatus: specialistOnboardingIdentity.personInfoStatus,
-            providerSource: specialistOnboardingIdentity.providerSource,
-            providerCaseId: specialistOnboardingIdentity.providerCaseId,
-            verifiedAt: specialistOnboardingIdentity.verifiedAt,
-            expiresAt: specialistOnboardingIdentity.expiresAt,
-          }).from(specialistOnboardingIdentity)
-            .where(eq(specialistOnboardingIdentity.specialistId, specialistId)).limit(1);
-          const readiness = await tx.execute(sql`SELECT public.karixo_rls_specialist_onboarding_service_ready(${specialistId}) AS ready`);
-          const serviceReady = (readiness as unknown as { rows: Array<{ ready: boolean }> }).rows[0]?.ready === true;
-          const identityReady = identity?.status === "verified" && identity.providerSource === "apiir-live" &&
-            identity.shahkarStatus === "verified" && identity.personInfoStatus === "verified" && Boolean(identity.providerCaseId) &&
-            identity.verifiedAt instanceof Date && identity.expiresAt instanceof Date && identity.expiresAt.getTime() > Date.now();
-          if (!serviceReady || !identityReady) {
-            return { response: NextResponse.json({
-              error: "ONBOARDING_PREREQUISITES_MISSING",
-              message: "پیش از تایید عکس، خدمت و تنظیمات ارائه باید فعال و هر دو استعلام زندهٔ هویتی باید معتبر باشند",
-            }, { status: 409, headers: PRIVATE_HEADERS }) };
-          }
-        }
 
         const [updated] = await tx.update(specialistPersonnelPhotos).set({
           status: action === "approve" ? "approved" : "rejected",
@@ -85,19 +61,6 @@ export async function POST(
         )).returning({ id: specialistPersonnelPhotos.id });
         if (!updated) return { response: NextResponse.json({ error: "REVIEW_CONFLICT", message: "وضعیت عکس تغییر کرده است؛ فهرست را تازه کنید" }, { status: 409, headers: PRIVATE_HEADERS }) };
 
-        if (action === "approve") {
-          const at = reviewedAt.getTime();
-          const applied = await signedProfileTxCall<{ rows: Array<{ applied: boolean }> }>(
-            tx,
-            (xid, nonce) => `karixo.profile.identity.review.v1|${xid}|${nonce}|${specialistId}|approved|BASIC|${at}`,
-            (xid, nonce, signature) => sql`SELECT public.karixo_profile_apply_identity_review(
-              ${specialistId},${"approved"},${"BASIC"},${reviewedAt},${xid}::bigint,${nonce}::uuid,${signature}
-            ) AS applied`,
-          );
-          if (applied.rows[0]?.applied !== true) {
-            throw new ReviewRollbackResponse(NextResponse.json({ error: "REVIEW_STATE_NOT_APPLIED", message: "تغییر وضعیت احراز هویت تایید نشد؛ بررسی عکس برگشت داده شد" }, { status: 409, headers: PRIVATE_HEADERS }));
-          }
-        }
         return { id: latest.id };
       });
       if ("response" in result) return result.response;
@@ -109,10 +72,9 @@ export async function POST(
         metadata: { specialistId, action },
       });
       return NextResponse.json({ success: true, message: action === "approve"
-        ? "عکس پرسنلی تایید شد؛ پنل متخصص پس از تکمیل همهٔ پیش‌نیازها فعال می‌شود"
+        ? "عکس پرسنلی تایید شد"
         : "عکس پرسنلی با دلیل ثبت‌شده رد شد؛ متخصص می‌تواند عکس تازه بفرستد" }, { headers: PRIVATE_HEADERS });
     } catch (cause) {
-      if (cause instanceof ReviewRollbackResponse) return cause.response;
       console.warn("Personnel photo review failed", { operation: "admin.specialist.personnel_photo.review" });
       return NextResponse.json({ error: "REVIEW_UNCONFIRMED", message: "نتیجهٔ بررسی عکس تایید نشد؛ فهرست را تازه کنید" }, { status: 503, headers: PRIVATE_HEADERS });
     }

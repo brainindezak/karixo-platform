@@ -67,9 +67,11 @@ export async function POST(req: NextRequest) {
     if (!facts.hasClaimedService || !facts.hasServiceConfiguration) {
       return error("SERVICE_CONFIGURATION_REQUIRED", "ابتدا یک خدمت فعال و تنظیمات نحوهٔ ارائهٔ آن را تکمیل کنید", 409);
     }
-    if (!facts.identityVerified) {
-      return error("IDENTITY_REQUIRED", "تطبیق زندهٔ شاهکار و مشخصات هویتی باید پیش از ارسال عکس تکمیل شود", 409);
-    }
+    // The personnel photo is collected on the verification page and reviewed
+    // by an admin, but it deliberately does NOT gate activation: the live
+    // Shahkar + PersonInfo inquiries alone confirm the identity. Upload is
+    // therefore allowed as soon as the service configuration exists, in or
+    // out of inquiry order, and never blocks panel activation.
     try {
       const photo = await withRlsUserTransaction(db, { kind: "user", subject: auth.userId }, async (tx) => {
         // Serialize submissions on the owner profile, including the no-existing-

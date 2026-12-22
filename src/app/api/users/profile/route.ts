@@ -2,7 +2,7 @@ import { storedFileIdFromAccessPath } from "../../_lib/files";
 import { NextRequest, NextResponse } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { users, clientProfiles, provinces, cities } from "@/db/schema";
+import { users, clientProfiles, provinces, cities, specialistProfiles, specialistOnboardingIdentity } from "@/db/schema";
 import { requireCallerUser } from "../../_lib/slice";
 import { logActivity } from "../../_lib/activity";
 import { withRlsUserTransaction } from "@/db/rls-identity";
@@ -53,9 +53,31 @@ export async function GET(req: NextRequest) {
     }).from(users).where(eq(users.id, auth.callerUser.user.id)).limit(1);
     const [profile] = await tx.select(profileFields).from(clientProfiles)
       .where(eq(clientProfiles.userId, auth.callerUser.user.id)).limit(1);
-    return { user, profile };
+    // A specialist's legal name is locked once the live Shahkar + PersonInfo
+    // inquiries have verified (names come from PersonInfo, never from the
+    // client). The DB trigger enforces the same rule; this flag drives the UI.
+    let namesLocked = false;
+    if (auth.callerUser.user.role === "specialist") {
+      const [sp] = await tx.select({ id: specialistProfiles.id }).from(specialistProfiles)
+        .where(eq(specialistProfiles.userId, auth.callerUser.user.id)).limit(1);
+      if (sp) {
+        const [ev] = await tx.select({
+          status: specialistOnboardingIdentity.status,
+          shahkarStatus: specialistOnboardingIdentity.shahkarStatus,
+          personInfoStatus: specialistOnboardingIdentity.personInfoStatus,
+          providerSource: specialistOnboardingIdentity.providerSource,
+          providerCaseId: specialistOnboardingIdentity.providerCaseId,
+          verifiedAt: specialistOnboardingIdentity.verifiedAt,
+        }).from(specialistOnboardingIdentity)
+          .where(eq(specialistOnboardingIdentity.specialistId, sp.id)).limit(1);
+        namesLocked = !!ev && ev.status === "verified" && ev.shahkarStatus === "verified" &&
+          ev.personInfoStatus === "verified" && ev.providerSource === "apiir-live" &&
+          Boolean(ev.providerCaseId) && ev.verifiedAt instanceof Date;
+      }
+    }
+    return { user, profile, namesLocked };
   });
-  const { user, profile } = snapshot;
+  const { user, profile, namesLocked } = snapshot;
 
   if (!user) {
     return NextResponse.json(
@@ -76,6 +98,7 @@ export async function GET(req: NextRequest) {
       address: profile?.address ?? null,
       provinceId: profile?.provinceId ?? null,
       cityId: profile?.cityId ?? null,
+      namesLocked,
     },
   });
 }
@@ -137,8 +160,34 @@ export async function PATCH(req: NextRequest) {
   try {
     const updated = await withRlsUserTransaction(db, { kind: "user", subject: auth.callerUser.user.id }, async (tx) => {
       const userId = auth.callerUser.user.id;
-      const [locked] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update").limit(1);
+      const [locked] = await tx.select({ id: users.id, firstName: users.firstName, lastName: users.lastName })
+        .from(users).where(eq(users.id, userId)).for("update").limit(1);
       if (!locked) return { kind: "not-found" as const };
+
+      // Inquiry-derived legal names are immutable for specialists (mirrors the
+      // DB trigger from migration 0122, with a clean 403 instead of a 500).
+      const nameChangeRequested =
+        (patch.firstName !== undefined && patch.firstName !== (locked.firstName ?? "")) ||
+        (patch.lastName !== undefined && patch.lastName !== (locked.lastName ?? ""));
+      if (nameChangeRequested && auth.callerUser.user.role === "specialist") {
+        const [sp] = await tx.select({ id: specialistProfiles.id }).from(specialistProfiles)
+          .where(eq(specialistProfiles.userId, userId)).limit(1);
+        if (sp) {
+          const [ev] = await tx.select({
+            status: specialistOnboardingIdentity.status,
+            shahkarStatus: specialistOnboardingIdentity.shahkarStatus,
+            personInfoStatus: specialistOnboardingIdentity.personInfoStatus,
+            providerSource: specialistOnboardingIdentity.providerSource,
+            providerCaseId: specialistOnboardingIdentity.providerCaseId,
+            verifiedAt: specialistOnboardingIdentity.verifiedAt,
+          }).from(specialistOnboardingIdentity)
+            .where(eq(specialistOnboardingIdentity.specialistId, sp.id)).limit(1);
+          const namesLocked = !!ev && ev.status === "verified" && ev.shahkarStatus === "verified" &&
+            ev.personInfoStatus === "verified" && ev.providerSource === "apiir-live" &&
+            Boolean(ev.providerCaseId) && ev.verifiedAt instanceof Date;
+          if (namesLocked) return { kind: "name-locked" as const };
+        }
+      }
 
       if (Object.keys(patch).length > 0) {
         await tx.update(users).set({ ...patch, updatedAt: now }).where(eq(users.id, userId));
@@ -204,6 +253,12 @@ export async function PATCH(req: NextRequest) {
       return { kind: "ok" as const, freshUser, freshProfile };
     });
 
+    if (updated.kind === "name-locked") {
+      return NextResponse.json({
+        error: "LEGAL_NAME_LOCKED",
+        message: "نام و نام خانوادگی متخصص از استعلام هویتی ثبت احوال تعیین شده و قابل تغییر نیست",
+      }, { status: 403 });
+    }
     if (updated.kind === "invalid-location") {
       return validationError("استان یا شهر انتخاب‌شده معتبر نیست");
     }
@@ -234,8 +289,17 @@ export async function PATCH(req: NextRequest) {
       },
     });
   } catch (error) {
+    // Backstop: the 0122 name-lock trigger rejecting a raced change surfaces
+    // as a clean 403, not a 500.
+    const code = (error as { code?: unknown })?.code;
+    const message = error instanceof Error ? error.message : "";
+    if (code === "42501" || message.includes("legal name is locked")) {
+      return NextResponse.json({
+        error: "LEGAL_NAME_LOCKED",
+        message: "نام و نام خانوادگی متخصص از استعلام هویتی ثبت احوال تعیین شده و قابل تغییر نیست",
+      }, { status: 403 });
+    }
     // Never turn a database/internal failure into a 400. Log only a bounded
-    // driver code (the helper never emits SQL values or messages).
     console.error("Profile update failed", { code: safeServiceErrorCode(error) });
     return NextResponse.json(
       { error: "INTERNAL_ERROR", message: "به‌روزرسانی پروفایل انجام نشد؛ دوباره تلاش کنید" },

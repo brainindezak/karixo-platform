@@ -54,23 +54,23 @@ interface StepMeta {
  */
 const STEP_META: readonly StepMeta[] = [
   {
-    step: "identity",
-    titleFa: "احراز هویت زنده",
-    hintFa: "استعلام زندهٔ شاهکار و مشخصات هویتی را تکمیل کنید",
-    href: "/specialist/verification",
-    actionFa: "شروع احراز هویت",
+    step: "services",
+    titleFa: "انتخاب خدمت و نحوه ارائه",
+    hintFa: "یک خدمت اصلی انتخاب کنید و روش ارائهٔ آن را ذخیره کنید",
+    href: "/specialist/services",
+    actionFa: "رفتن به انتخاب خدمت",
   },
   {
-    step: "services",
-    titleFa: "انتخاب خدمات",
-    hintFa: "خدماتی که ارائه می‌دهید را انتخاب و پیکربندی کنید",
-    href: "/specialist/services",
-    actionFa: "انتخاب خدمت",
+    step: "identity",
+    titleFa: "احراز هویت",
+    hintFa: "تطبیق شاهکار و استعلام اطلاعات هویتی؛ نام و نام خانوادگی شما از استعلام می‌آید و ثابت می‌ماند",
+    href: "/specialist/verification",
+    actionFa: "ادامه احراز هویت",
   },
   {
     step: "photo",
-    titleFa: "عکس پرسنلی",
-    hintFa: "یک عکس خصوصی از چهرهٔ خود بارگذاری کنید تا پس از بررسی مدیر تایید شود",
+    titleFa: "عکس پرسنلی (اختیاری)",
+    hintFa: "عکس خصوصی بفرستید تا پس از بررسی ادمین در پروفایل نمایش داده شود؛ فعال‌سازی پنل به عکس وابسته نیست",
     href: "/specialist/verification",
     actionFa: "ارسال عکس پرسنلی",
   },
@@ -98,6 +98,10 @@ export interface OnboardingRailProps {
  */
 export function isOnboardingRailVisible(data: OnboardingDto | null | undefined): boolean {
   if (!data) return false;
+  // The server's activation predicate wins: once service + configuration +
+  // live identity are complete the panel is active, even if the optional
+  // personnel photo has not been approved yet.
+  if (data.facts) return !data.facts.complete && data.dismissedAt === null;
   return data.step !== "complete" && data.dismissedAt === null;
 }
 

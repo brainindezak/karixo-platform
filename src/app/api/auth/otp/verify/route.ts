@@ -1,3 +1,4 @@
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { allowsBrowserMutation } from "../../../_lib/request-origin";
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
@@ -487,7 +488,7 @@ export async function POST(req: NextRequest) {
     response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
     return response;
   } catch (err) {
-    console.error("[otp/verify] error", err instanceof Error ? `${err.name}: ${err.message}` : err);
+    console.error("[otp/verify] error", { code: safeServiceErrorCode(err) });
     return NextResponse.json(
       { error: "SERVER_ERROR", message: "خطا در تایید کد" },
       { status: 500 }

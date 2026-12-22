@@ -1,4 +1,4 @@
-import { booleanDecision, personDecision, result, record, videoDecision, videoThresholds, canonicalIban, canonicalMobile, canonicalBirthDate, canonicalNationalCode, type Evidence, type IdentitySubject, type IdentityClaim, type Outcome, licenseDecision, medicalDecision, companyDecision, authorityDecision, companyMembersDecision, companyNewspapersDecision, ibanInfoDecision, videoScores } from "@/core/identity/domain";
+import { booleanDecision, personDecision, personInfoExtraction, result, record, videoDecision, videoThresholds, canonicalIban, canonicalMobile, canonicalBirthDate, canonicalNationalCode, type Evidence, type IdentitySubject, type IdentityClaim, type Outcome, licenseDecision, medicalDecision, companyDecision, authorityDecision, companyMembersDecision, companyNewspapersDecision, ibanInfoDecision, videoScores } from "@/core/identity/domain";
 
 import { identityFingerprint } from "./otp-proof";
 import { identityTargetAttested,pilotEnvironment,pilotFingerprintKey } from "./pilot-config";
@@ -170,6 +170,60 @@ export function configuredVideoThresholds(env: Readonly<Record<string, string | 
 export function parseGenderCodes(value: string | undefined): number[] {
   if (!value || !/^-?[0-9]{1,3}(?:,-?[0-9]{1,3})*$/.test(value)) return [];
   return [...new Set(value.split(",").map(Number))];
+}
+
+// ─── Specialist-onboarding direct Basic (Shahkar + PersonInfo) ──────────────
+// The integrated specialist registration flow calls api.ir directly from the
+// server (fixed host, Bearer secret, bounded JSON — the same hardened
+// `request()` transport the pilot adapter uses). This is intentionally
+// separate from `apiIrForStaging`: that adapter remains the isolated,
+// fixture-bound check for the paid pilot/billing worker and its gates are
+// unchanged. The onboarding path requires only deployment configuration the
+// owner controls: a valid `APIIR_TOKEN`, TLS verification not disabled, and
+// (for PersonInfo) the owner-confirmed `APIIR_PERSONINFO_GENDER_CODES`.
+// Without them every call fails closed as PROVIDER_UNAVAILABLE — no result is
+// ever fabricated and no synthetic evidence can cross into activation.
+export interface OnboardingProviderConfig { shahkar: boolean; personInfo: boolean }
+export function apiIrOnboardingConfig(env: Readonly<Record<string, string | undefined>> = process.env): OnboardingProviderConfig {
+  const token = env.APIIR_TOKEN;
+  const hasToken = !!token && /^[A-Za-z0-9._~+/=-]{16,4096}$/.test(token) && env.NODE_TLS_REJECT_UNAUTHORIZED !== "0";
+  return {
+    shahkar: hasToken,
+    personInfo: hasToken && parseGenderCodes(env.APIIR_PERSONINFO_GENDER_CODES).length > 0,
+  };
+}
+function onboardingToken(env: Readonly<Record<string, string | undefined>>): string | null {
+  const token = env.APIIR_TOKEN;
+  return token && /^[A-Za-z0-9._~+/=-]{16,4096}$/.test(token) && env.NODE_TLS_REJECT_UNAUTHORIZED !== "0" ? token : null;
+}
+type OnboardingTransport = (url: string, init: RequestInit) => Promise<Response | null>;
+const fetchTransport: OnboardingTransport = (url, init) => fetch(url, init);
+/** Shahkar per api.ir contract: POST /Shahkar {mobile, nationalCode, isCompany:false} → boolean. */
+export async function verifyOnboardingShahkar(
+  input: { mobile: string; nationalCode: string },
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  transport: OnboardingTransport = fetchTransport,
+): Promise<Evidence> {
+  const token = onboardingToken(env);
+  if (!token) return result("PROVIDER_UNAVAILABLE", "CAPABILITY_NOT_ENABLED");
+  const mobile = canonicalMobile(input.mobile);
+  const nationalCode = canonicalNationalCode(input.nationalCode);
+  if (!mobile || !nationalCode) return result("INCOMPLETE", "INVALID_INPUT");
+  return request(token, "Shahkar", { mobile, nationalCode, isCompany: false }, booleanDecision, transport, "apiir-live", 30_000);
+}
+/** PersonInfo per api.ir contract: POST /PersonInfo {nationalCode, birthDate(Jalali)} → names/alive/gender. */
+export async function fetchOnboardingPersonInfo(
+  input: { nationalCode: string; birthDate: string },
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  transport: OnboardingTransport = fetchTransport,
+): Promise<Evidence> {
+  const token = onboardingToken(env);
+  const genderCodes = parseGenderCodes(env.APIIR_PERSONINFO_GENDER_CODES);
+  if (!token || genderCodes.length === 0) return result("PROVIDER_UNAVAILABLE", "CAPABILITY_NOT_ENABLED");
+  const nationalCode = canonicalNationalCode(input.nationalCode);
+  const birthDate = canonicalBirthDate(input.birthDate);
+  if (!nationalCode || !birthDate) return result("INCOMPLETE", "INVALID_INPUT");
+  return request(token, "PersonInfo", { nationalCode, birthDate }, (v) => personInfoExtraction(nationalCode, v, genderCodes), transport, "apiir-live", 30_000);
 }
 /** Test seam always stamps synthetic provenance; production entrypoints do not import it. */
 export function syntheticApiIr(transport: typeof fetch, timeoutMs = 100): IdentityProvider {

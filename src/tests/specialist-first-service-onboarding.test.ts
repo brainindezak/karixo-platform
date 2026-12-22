@@ -97,7 +97,7 @@ test("a new specialist saves exactly one primary service and optional subcategor
     "specialists may close their own account before activation; the handler still protects active obligations");
 });
 
-test("the first-incomplete route is consistent and rechecks live identity plus photo facts", () => {
+test("the first-incomplete route is consistent and activates on live identity alone (photo is optional)", () => {
   const missingService = {
     hasClaimedService: false, hasServiceConfiguration: false, identityVerified: false,
     hasSubmittedPersonnelPhoto: false, personnelPhotoApproved: false,
@@ -110,8 +110,8 @@ test("the first-incomplete route is consistent and rechecks live identity plus p
   const complete = { ...identityOnly, hasSubmittedPersonnelPhoto: true, personnelPhotoApproved: true };
   assert.equal(firstIncompleteSpecialistOnboardingPath(missingService), "/specialist/services");
   assert.equal(firstIncompleteSpecialistOnboardingPath(serviceReady), "/specialist/verification");
-  assert.equal(firstIncompleteSpecialistOnboardingPath(identityOnly), "/specialist/verification",
-    "a legacy identity approval cannot bypass the private personnel-photo review");
+  assert.equal(firstIncompleteSpecialistOnboardingPath(identityOnly), null,
+    "Shahkar + PersonInfo alone activate the panel; the personnel photo is optional and never blocks");
   assert.equal(firstIncompleteSpecialistOnboardingPath(complete), null);
   assert.equal(firstIncompleteSpecialistOnboardingPath({ ...complete, hasServiceConfiguration: false }), "/specialist/services");
 

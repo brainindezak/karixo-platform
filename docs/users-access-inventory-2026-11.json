@@ -1,9 +1,9 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 943,
+    "typescriptFiles": 945,
     "drizzleAll": {
-      "from": 64,
+      "from": 66,
       "innerJoin": 14,
       "leftJoin": 23,
       "rightJoin": 0,
@@ -13,7 +13,7 @@
       "delete": 47
     },
     "drizzleProduct": {
-      "from": 42,
+      "from": 44,
       "innerJoin": 10,
       "leftJoin": 23,
       "rightJoin": 0,
@@ -653,7 +653,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 235,
+      "line": 236,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -677,7 +677,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 309,
+      "line": 310,
       "operation": "insert",
       "category": "pre-authentication",
       "function": "POST",
@@ -708,7 +708,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 326,
+      "line": 327,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -732,7 +732,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 334,
+      "line": 335,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -762,7 +762,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 347,
+      "line": 348,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -786,7 +786,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 350,
+      "line": 351,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -814,7 +814,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 361,
+      "line": 362,
       "operation": "from",
       "category": "pre-authentication",
       "function": "POST",
@@ -838,7 +838,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/auth/otp/verify/route.ts",
-      "line": 432,
+      "line": 433,
       "operation": "update",
       "category": "pre-authentication",
       "function": "POST",
@@ -1067,6 +1067,40 @@
     },
     {
       "kind": "drizzle",
+      "file": "src/app/api/specialists/me/onboarding-identity/route.ts",
+      "line": 105,
+      "operation": "from",
+      "category": "authenticated-owner",
+      "function": "readIdentityState",
+      "referencedColumns": [
+        "firstName",
+        "id",
+        "lastName",
+        "phone"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/app/api/specialists/me/onboarding-identity/route.ts",
+      "line": 241,
+      "operation": "from",
+      "category": "authenticated-owner",
+      "function": "runShahkar",
+      "referencedColumns": [
+        "id",
+        "phone"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": [
+        "withRlsUserTransaction"
+      ]
+    },
+    {
+      "kind": "drizzle",
       "file": "src/app/api/specialists/me/route.ts",
       "line": 242,
       "operation": "update",
@@ -1198,12 +1232,14 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 140,
+      "line": 163,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
       "referencedColumns": [
-        "id"
+        "firstName",
+        "id",
+        "lastName"
       ],
       "wildcardProjection": false,
       "writeProjections": [],
@@ -1214,7 +1250,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 144,
+      "line": 193,
       "operation": "update",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1240,7 +1276,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 200,
+      "line": 249,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",

@@ -59,6 +59,18 @@ export async function GET(req: NextRequest) {
       // Compatibility flag: true means no explicit UX progress was ever stored.
       // Progress itself is always rebuilt from DB facts, regardless of this flag.
       inferred,
+      // Server facts, exposed read-only so the services/verification pages can
+      // render the next-stage CTA and lock the inquiry-derived fields without
+      // trusting the client. Photo approval remains purely informational.
+      facts: {
+        hasClaimedService: facts.hasClaimedService,
+        hasServiceConfiguration: facts.hasServiceConfiguration,
+        identityVerified: facts.identityVerified,
+        identityEverVerified: facts.identityEverVerified ?? false,
+        hasSubmittedPersonnelPhoto: facts.hasSubmittedPersonnelPhoto,
+        personnelPhotoApproved: facts.personnelPhotoApproved,
+        complete: facts.hasClaimedService && facts.hasServiceConfiguration && facts.identityVerified,
+      },
     },
   });
 }

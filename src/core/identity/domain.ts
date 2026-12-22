@@ -10,7 +10,8 @@ export type BasicStep = "otp" | "shahkar" | "person";
 export type IdentityStep = BasicStep | "video" | "professional";
 export type Level = 1 | 2 | 3;
 export type EvidenceSource = "apiir-live" | "karixo-otp" | "synthetic" | "unavailable";
-export type Evidence = { status: IdentityStatus; reason: string; source: EvidenceSource; latencyMs?: number; httpStatus?: number; scores?: { matching: number; liveness: number; speech: number }; phrase?: string };
+export type PersonIdentity = { nationalCode: string; firstName: string; lastName: string; fatherName: string };
+export type Evidence = { status: IdentityStatus; reason: string; source: EvidenceSource; latencyMs?: number; httpStatus?: number; scores?: { matching: number; liveness: number; speech: number }; phrase?: string; person?: PersonIdentity };
 
 export type IdentityClaim = { nationalCode: string; birthDate: string; firstName: string; lastName: string; fatherName: string };
 export type IdentitySubject = IdentityClaim & { mobile: string };
@@ -78,7 +79,7 @@ export function canonicalIban(value: string): string | null {
 export function result(status: IdentityStatus, reason: string, source: EvidenceSource = "unavailable"): Evidence {
   return { status, reason, source };
 }
-export type Outcome = Pick<Evidence, "status" | "reason" | "scores" | "phrase">;
+export type Outcome = Pick<Evidence, "status" | "reason" | "scores" | "phrase" | "person">;
 const outcome = (status: IdentityStatus, reason: string): Outcome => ({ status, reason });
 export const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 export function booleanDecision(v: unknown): Outcome {
@@ -94,6 +95,28 @@ export function personDecision(claim: IdentityClaim, v: unknown, genderCodes: re
   const gender = typeof v.gender === "number" ? v.gender : typeof v.gender === "string" && /^-?\d{1,3}$/.test(v.gender) ? Number(v.gender) : NaN;
   if (!genderCodes.includes(gender)) return outcome("INCOMPLETE", "UNCONFIRMED_GENDER_CODE");
   return outcome("VERIFIED", "IDENTITY_MATCH");
+}
+/**
+ * Specialist-onboarding PersonInfo extraction. Unlike `personDecision`
+ * (pilot claim comparison), the official names are TAKEN FROM the provider
+ * response here — they become the account's locked first/last name. The
+ * response must still echo the exact national code the caller locked in the
+ * Shahkar step, the person must be alive, and the gender code must be one the
+ * deployment has confirmed with api.ir. `fatherName` is nullable in the
+ * api.ir contract, so it is accepted as empty when absent (a present but
+ * malformed value is INCOMPLETE, never silently dropped).
+ */
+export function personInfoExtraction(expectedNationalCode: string, v: unknown, genderCodes: readonly number[]): Outcome {
+  if (!record(v) || typeof v.alive !== "boolean") return outcome("INCOMPLETE", "MISSING_VITAL_STATUS");
+  if (!v.alive) return outcome("MISMATCH", "NOT_ALIVE");
+  const national = canonicalNationalCode(v.nationalCode);
+  const first = canonicalName(v.firstName), last = canonicalName(v.lastName);
+  const father = v.fatherName == null ? "" : canonicalName(v.fatherName);
+  if (!national || !first || !last || father === null) return outcome("INCOMPLETE", "MISSING_IDENTITY_FIELDS");
+  if (national !== expectedNationalCode) return outcome("MISMATCH", "IDENTITY_FIELDS_DIFFER");
+  const gender = typeof v.gender === "number" ? v.gender : typeof v.gender === "string" && /^-?\d{1,3}$/.test(v.gender) ? Number(v.gender) : NaN;
+  if (!genderCodes.includes(gender)) return outcome("INCOMPLETE", "UNCONFIRMED_GENDER_CODE");
+  return { ...outcome("VERIFIED", "IDENTITY_MATCH"), person: { nationalCode: national, firstName: first, lastName: last, fatherName: father } };
 }
 export const videoThresholds = { matchingThreshold: 80, livenessThreshold: 80, speechThreshold: 50 } as const;
 export function videoDecision(v: unknown, thresholds: Readonly<{ matchingThreshold: number; livenessThreshold: number; speechThreshold: number }> = videoThresholds): Outcome {

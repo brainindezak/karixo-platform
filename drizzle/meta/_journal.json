@@ -781,6 +781,13 @@
       "when": 1797681600001,
       "tag": "0121_specialist_identity_photo_onboarding",
       "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1797681600002,
+      "tag": "0122_specialist_onboarding_identity_activation",
+      "breakpoints": true
     }
   ]
 }

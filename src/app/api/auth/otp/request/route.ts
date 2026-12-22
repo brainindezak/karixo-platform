@@ -1,3 +1,4 @@
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { allowsBrowserMutation } from "../../../_lib/request-origin";
 import { identityFingerprint, recordAcceptedIdentitySms } from "@/services/identity/otp-proof";
 import { identityTargetAttested, pilotFingerprintKey, pilotUser } from "@/services/identity/pilot-config";
@@ -144,10 +145,7 @@ export async function POST(req: NextRequest) {
     // development runtime. The SMS channel is the only way the user learns it.
     return NextResponse.json({ ...GENERIC_OK });
   } catch (err) {
-    console.error(
-      "[otp/request] failed:",
-      err instanceof Error ? `${err.name}: ${err.message}` : err
-    );
+    console.error("[otp/request] failed", { code: safeServiceErrorCode(err) });
     return NextResponse.json(
       { error: "SERVER_ERROR", message: "خطا در ارسال کد تایید" },
       { status: 500 }

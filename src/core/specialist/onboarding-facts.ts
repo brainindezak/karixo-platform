@@ -14,7 +14,9 @@ import type { OnboardingFacts } from "./onboardingState";
 type Db = NodePgDatabase;
 
 /**
- * Resolve the only three facts that can complete specialist activation.
+ * Resolve the facts that can complete specialist activation (service +
+ * delivery configuration, then live Shahkar + PersonInfo success). The
+ * personnel photo is reported for UX only and never gates activation.
  * Callers must already be inside the verified account's RLS identity scope.
  * No client-supplied role, service id, progress JSON, or legacy document status
  * participates in this predicate.
@@ -74,6 +76,7 @@ export async function readSpecialistOnboardingFacts(db: Db, specialistId: string
       identityVerified: false,
       hasSubmittedPersonnelPhoto: false,
       personnelPhotoApproved: false,
+      identityEverVerified: false,
     };
   }
 
@@ -82,6 +85,12 @@ export async function readSpecialistOnboardingFacts(db: Db, specialistId: string
     identityRow.providerSource === "apiir-live" && Boolean(identityRow.providerCaseId) &&
     identityRow.verifiedAt instanceof Date && identityRow.expiresAt instanceof Date &&
     identityRow.expiresAt.getTime() > Date.now();
+  // "Ever verified" ignores expiry: once the inquiries have succeeded, the
+  // inquiry-derived name/surname stay locked for the life of the account.
+  const identityEverVerified = identityRow?.status === "verified" &&
+    identityRow.shahkarStatus === "verified" && identityRow.personInfoStatus === "verified" &&
+    identityRow.providerSource === "apiir-live" && Boolean(identityRow.providerCaseId) &&
+    identityRow.verifiedAt instanceof Date;
   const hasServiceConfiguration = Boolean(serviceRow && serviceRow.configActive === true &&
     Array.isArray(serviceRow.deliveryModes) && serviceRow.deliveryModes.length > 0);
   return {
@@ -92,5 +101,6 @@ export async function readSpecialistOnboardingFacts(db: Db, specialistId: string
     identityVerified,
     hasSubmittedPersonnelPhoto: Boolean(photoRow),
     personnelPhotoApproved: photoRow?.status === "approved",
+    identityEverVerified,
   };
 }
