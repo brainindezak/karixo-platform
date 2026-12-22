@@ -31,7 +31,12 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     // authenticated, permission-gated RLS scope; neither exposes a new public
     // users query. Every change narrows or tightly scopes direct access;
     // nothing may be raised without a fresh review.
-    from: 42, innerJoin: 10, leftJoin: 23, rightJoin: 0, fullJoin: 0,
+    // The integrated onboarding-identity route adds two authenticated-owner
+    // reads (session user id in WHERE, explicit id/phone/firstName/lastName
+    // projections, no wildcard): the owner identity-state reader and the
+    // registration-phone lookup for the Shahkar step. Reviewed together with
+    // migration 0122; they widen no public or pre-auth surface.
+    from: 44, innerJoin: 10, leftJoin: 23, rightJoin: 0, fullJoin: 0,
     insert: 2, update: 16, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,
