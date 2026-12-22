@@ -1,0 +1,165 @@
+// Specialist onboarding identity — the integrated registration flow's two
+// live api.ir inquiries (Shahkar + PersonInfo), exercised with a fake
+// transport (no network, no real provider call is ever made from tests).
+//
+// Contracts pinned here:
+//   • PersonInfo names are TAKEN from the provider response (the account's
+//     future locked legal name), but only when the echoed national code is
+//     exactly the locked one, the person is alive, and the gender code is in
+//     the owner-confirmed list.
+//   • The direct onboarding provider fails closed without APIIR_TOKEN /
+//     confirmed gender codes, and never fabricates a verdict.
+//   • Activation completes on service + configuration + live identity alone;
+//     the personnel photo is informational only.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { personInfoExtraction } from "../core/identity/domain";
+import {
+  apiIrOnboardingConfig,
+  fetchOnboardingPersonInfo,
+  verifyOnboardingShahkar,
+} from "../services/identity/apiir";
+import {
+  firstIncompleteSpecialistOnboardingPath,
+  inferOnboardingState,
+} from "../core/specialist/onboardingState";
+
+const CODE = "0012345679"; // checksum-valid fixture used across identity suites
+const BIRTH_JALALI = "1370/1/1";
+const ENV = { APIIR_TOKEN: "test-token-0123456789abcdef", APIIR_PERSONINFO_GENDER_CODES: "1,2" };
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+type Transport = (url: string, init: RequestInit) => Promise<Response | null>;
+
+test("personInfoExtraction: official names come from the response, gated exactly", () => {
+  const ok = personInfoExtraction(CODE, {
+    nationalCode: CODE, firstName: "علی", lastName: "نوری", fatherName: "حسن", alive: true, gender: 1,
+  }, [1, 2]);
+  assert.equal(ok.status, "VERIFIED");
+  assert.deepEqual(ok.person, { nationalCode: CODE, firstName: "علی", lastName: "نوری", fatherName: "حسن" });
+
+  // Nullable father name in the api.ir contract is accepted as empty.
+  const noFather = personInfoExtraction(CODE, {
+    nationalCode: CODE, firstName: "علی", lastName: "نوری", fatherName: null, alive: true, gender: "2",
+  }, [1, 2]);
+  assert.equal(noFather.status, "VERIFIED");
+  assert.equal(noFather.person?.fatherName, "");
+
+  // Echoed national code must be exactly the locked one.
+  assert.equal(personInfoExtraction(CODE, {
+    nationalCode: "0012345680", firstName: "علی", lastName: "نوری", fatherName: null, alive: true, gender: 1,
+  }, [1, 2]).status, "INCOMPLETE"); // checksum-invalid echo cannot canonicalize
+  assert.equal(personInfoExtraction(CODE, {
+    nationalCode: "0499370899", firstName: "علی", lastName: "نوری", fatherName: null, alive: true, gender: 1,
+  }, [1, 2]).status, "MISMATCH");
+
+  assert.equal(personInfoExtraction(CODE, {
+    nationalCode: CODE, firstName: "علی", lastName: "نوری", fatherName: null, alive: false, gender: 1,
+  }, [1, 2]).reason, "NOT_ALIVE");
+  assert.equal(personInfoExtraction(CODE, {
+    nationalCode: CODE, firstName: "", lastName: "نوری", fatherName: null, alive: true, gender: 1,
+  }, [1, 2]).status, "INCOMPLETE");
+  assert.equal(personInfoExtraction(CODE, {
+    nationalCode: CODE, firstName: "علی", lastName: "نوری", fatherName: null, alive: true, gender: 9,
+  }, [1, 2]).status, "INCOMPLETE", "unconfirmed gender code can never verify");
+  assert.equal(personInfoExtraction(CODE, null, [1, 2]).status, "INCOMPLETE");
+});
+
+test("direct onboarding provider configuration fails closed", () => {
+  assert.deepEqual(apiIrOnboardingConfig({}), { shahkar: false, personInfo: false });
+  assert.deepEqual(apiIrOnboardingConfig({ APIIR_TOKEN: "short" }), { shahkar: false, personInfo: false });
+  assert.equal(apiIrOnboardingConfig({ APIIR_TOKEN: ENV.APIIR_TOKEN }).shahkar, true);
+  assert.equal(apiIrOnboardingConfig({ APIIR_TOKEN: ENV.APIIR_TOKEN }).personInfo, false,
+    "PersonInfo stays disabled until gender codes are owner-confirmed");
+  assert.deepEqual(apiIrOnboardingConfig(ENV), { shahkar: true, personInfo: true });
+  assert.deepEqual(
+    apiIrOnboardingConfig({ ...ENV, NODE_TLS_REJECT_UNAUTHORIZED: "0" }),
+    { shahkar: false, personInfo: false },
+    "disabled TLS verification disables the provider entirely",
+  );
+});
+
+test("Shahkar direct call: wire contract and verdict mapping (fake transport)", async () => {
+  const seen: Array<{ url: string; body: string }> = [];
+  const okTransport: Transport = async (url, init) => {
+    seen.push({ url, body: String(init.body) });
+    return jsonResponse({ success: true, data: true });
+  };
+  const verified = await verifyOnboardingShahkar({ mobile: "09123456789", nationalCode: CODE }, ENV, okTransport);
+  assert.equal(verified.status, "VERIFIED");
+  assert.equal(verified.source, "apiir-live");
+  assert.equal(seen[0]?.url, "https://s.api.ir/api/sw1/Shahkar");
+  assert.deepEqual(JSON.parse(seen[0]?.body ?? "{}"), { mobile: "09123456789", nationalCode: CODE, isCompany: false });
+
+  const mismatch = await verifyOnboardingShahkar(
+    { mobile: "09123456789", nationalCode: CODE }, ENV,
+    async () => jsonResponse({ success: true, data: false }),
+  );
+  assert.equal(mismatch.status, "MISMATCH");
+
+  const rejected = await verifyOnboardingShahkar(
+    { mobile: "09123456789", nationalCode: CODE }, ENV,
+    async () => jsonResponse({ success: false, data: true }),
+  );
+  assert.equal(rejected.status, "PROVIDER_REJECTED", "success:false is never a match, even with data:true");
+
+  const unavailable = await verifyOnboardingShahkar(
+    { mobile: "09123456789", nationalCode: CODE }, {},
+    async () => { throw new Error("must not be called"); },
+  );
+  assert.equal(unavailable.status, "PROVIDER_UNAVAILABLE");
+
+  const invalid = await verifyOnboardingShahkar(
+    { mobile: "09123456789", nationalCode: "123" }, ENV,
+    async () => { throw new Error("must not be called"); },
+  );
+  assert.equal(invalid.status, "INCOMPLETE");
+});
+
+test("PersonInfo direct call: names extracted only on exact, gated match", async () => {
+  const personTransport: Transport = async (url, init) => {
+    assert.equal(url, "https://s.api.ir/api/sw1/PersonInfo");
+    assert.deepEqual(JSON.parse(String(init.body)), { nationalCode: CODE, birthDate: BIRTH_JALALI });
+    return jsonResponse({
+      success: true,
+      data: { nationalCode: CODE, firstName: "علی", lastName: "نوری", fatherName: "حسن", alive: true, gender: 1 },
+    });
+  };
+  const evidence = await fetchOnboardingPersonInfo({ nationalCode: CODE, birthDate: BIRTH_JALALI }, ENV, personTransport);
+  assert.equal(evidence.status, "VERIFIED");
+  assert.deepEqual(evidence.person, { nationalCode: CODE, firstName: "علی", lastName: "نوری", fatherName: "حسن" });
+
+  const noGenderConfig = await fetchOnboardingPersonInfo(
+    { nationalCode: CODE, birthDate: BIRTH_JALALI },
+    { APIIR_TOKEN: ENV.APIIR_TOKEN },
+    async () => { throw new Error("must not be called"); },
+  );
+  assert.equal(noGenderConfig.status, "PROVIDER_UNAVAILABLE");
+});
+
+test("activation predicate: photo approval is not part of completion", () => {
+  const facts = {
+    hasClaimedService: true,
+    hasServiceConfiguration: true,
+    identityVerified: true,
+    hasSubmittedPersonnelPhoto: false,
+    personnelPhotoApproved: false,
+    identityEverVerified: true,
+  };
+  assert.equal(firstIncompleteSpecialistOnboardingPath(facts), null,
+    "service + configuration + Shahkar/PersonInfo success activates the panel without any photo");
+  const state = inferOnboardingState(facts);
+  assert.ok(state.completedSteps.includes("identity"));
+  assert.ok(state.completedSteps.includes("complete"));
+  assert.ok(!state.completedSteps.includes("photo"),
+    "photo progress stays informational until an admin approves the photo");
+
+  assert.equal(firstIncompleteSpecialistOnboardingPath({ ...facts, identityVerified: false }), "/specialist/verification");
+  assert.equal(firstIncompleteSpecialistOnboardingPath({ ...facts, hasServiceConfiguration: false }), "/specialist/services");
+});

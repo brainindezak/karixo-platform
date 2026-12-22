@@ -20,6 +20,8 @@ export function isSpecialistOnboardingApiRoute(req: NextRequest): boolean {
     "/api/specialists/me/specialties": ["GET", "PUT"],
     "/api/specialists/me/service-booking-configs": ["GET", "POST", "PUT"],
     "/api/specialists/me/personnel-photo": ["GET", "POST"],
+    // Integrated onboarding identity inquiries (Shahkar + PersonInfo via api.ir).
+    "/api/specialists/me/onboarding-identity": ["GET", "POST"],
     // Existing escrow claims remain actionable during a new onboarding rollout;
     // the route still enforces the jobs capability, selected-specialist scope,
     // escrow state machine, and open-dispute hold.
@@ -58,7 +60,7 @@ export async function requireSpecialistOnboardingApiAccess(req: NextRequest, use
     const nextAction = await resolveSpecialistOnboardingPath(userId);
     return NextResponse.json({
       error: "ONBOARDING_REQUIRED",
-      message: "برای دسترسی به این عملیات، ابتدا خدمت، تنظیمات ارائه، احراز هویت و عکس پرسنلی را تکمیل کنید",
+      message: "برای دسترسی به این عملیات، ابتدا خدمت و نحوهٔ ارائه را ثبت و احراز هویت (شاهکار و اطلاعات هویتی) را تکمیل کنید",
       nextAction,
     }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
   } catch {

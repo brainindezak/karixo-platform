@@ -30,9 +30,10 @@ async function readSpecialistFacts(userId: string): Promise<OnboardingFacts | nu
 }
 
 /**
- * True only when the active primary service has an active delivery setup, both
- * approved API.ir identity checks passed, and the latest private personnel photo
- * was approved by a reviewer. UX `onboarding_state` and legacy document rows
+ * True only when the active primary service has an active delivery setup and
+ * both approved API.ir identity checks (Shahkar + PersonInfo) passed. The
+ * private personnel photo is collected and admin-reviewed on the same page
+ * but never gates activation. UX `onboarding_state` and legacy document rows
  * are never authorization inputs.
  */
 export async function resolveSpecialistOnboardingComplete(userId: string): Promise<boolean> {

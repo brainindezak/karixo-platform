@@ -54,7 +54,7 @@ function nextActionFa(
     case "SERVICE_CONFIGURATION_REQUIRED":
       return "ابتدا نحوه ارائه این خدمت را در صفحه خدمات ثبت و ذخیره کنید";
     case "VERIFICATION_REQUIRED":
-      return "ابتدا احراز هویت خود را تکمیل کنید (کارت ملی و عکس سلفی)";
+      return "ابتدا احراز هویت خود را تکمیل کنید (شاهکار و استعلام اطلاعات هویتی)";
     case "LICENSE_REQUIRED":
       return "برای این خدمت باید پروانه/مجوز قانونی معتبر بارگذاری و تایید شود";
     case "QUALIFICATION_SUSPENDED":

@@ -278,6 +278,10 @@ export default function SpecialistServicesPage() {
     });
   }, [configRevision, primaryServiceId, savedForm]);
 
+  const formDirty = useMemo(
+    () => JSON.stringify(form) !== JSON.stringify(savedForm),
+    [form, savedForm],
+  );
   const needsArea = form.deliveryModes.includes("on_site") || form.deliveryModes.includes("in_person");
   const isOnlineOnly = form.deliveryModes.includes("online") && !needsArea;
   const selectedService = primaryServiceId ? catalog.find((entry) => entry.id === primaryServiceId) ?? null : null;
@@ -500,7 +504,7 @@ export default function SpecialistServicesPage() {
                 href="/specialist/verification"
                 className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-blue-400 hover:underline"
               >
-                مدیریت احراز صلاحیت و مدارک
+                ادامه به صفحهٔ احراز هویت
                 <ArrowRight size={12} />
               </Link>
             </div>
@@ -710,6 +714,31 @@ export default function SpecialistServicesPage() {
             ذخیره نحوه ارائهٔ خدمت اصلی
           </Button>
           </fieldset>
+
+          {savedConfig && savedConfig.isActive && savedConfig.deliveryModes.length > 0 && (
+            <div className="mt-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4">
+              <p className="text-xs font-bold text-emerald-300 flex items-center gap-2">
+                <ShieldCheck size={16} />
+                نحوهٔ ارائهٔ خدمت ذخیره شد
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                گام بعد، احراز هویت است: تطبیق شماره موبایل با کد ملی (شاهکار)، استعلام اطلاعات هویتی و ارسال عکس پرسنلی.
+              </p>
+              {formDirty ? (
+                <p className="mt-3 text-[11px] font-bold text-amber-300">
+                  ابتدا تغییرات را ذخیره کنید، سپس به احراز هویت ادامه دهید.
+                </p>
+              ) : (
+                <Link
+                  href="/specialist/verification"
+                  className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-3.5 text-xs font-bold text-white transition-colors hover:bg-blue-500"
+                >
+                  ادامه و رفتن به احراز هویت
+                  <ArrowRight size={14} className="rotate-180" />
+                </Link>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">

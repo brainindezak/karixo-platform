@@ -48,6 +48,8 @@ export default function ProfilePage() {
   const [avatar, setAvatar] = useState<string | null>(user?.avatarUrl ?? null);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [locationLoaded, setLocationLoaded] = useState(false);
+  // Specialists: legal name comes from the PersonInfo inquiry and is locked.
+  const [namesLocked, setNamesLocked] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // The session snapshot only carries identity fields. Address and geography
@@ -72,6 +74,7 @@ export default function ProfilePage() {
           address: data.address ?? "",
         });
         setAvatar(data.avatarUrl ?? null);
+        setNamesLocked(data.namesLocked === true);
         setLocationLoaded(true);
       } catch {
         // Keep the session snapshot usable; location fields stay omitted on save.
@@ -154,8 +157,8 @@ export default function ProfilePage() {
         method: "PATCH",
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({
-          firstName: form.firstName,
-          lastName: form.lastName,
+          // Locked specialist names are never sent as a change request.
+          ...(namesLocked ? {} : { firstName: form.firstName, lastName: form.lastName }),
           email: form.email,
           address: form.address,
           // Only send geography once it was hydrated (or explicitly chosen):
@@ -261,12 +264,16 @@ export default function ProfilePage() {
               value={form.firstName}
               onChange={(e) => setForm({ ...form, firstName: e.target.value })}
               icon={<User size={16} />}
+              disabled={namesLocked}
+              hint={namesLocked ? "نام متخصص از استعلام هویتی ثبت احوال تعیین شده و قابل تغییر نیست" : undefined}
             />
             <Input
               label="نام خانوادگی"
               value={form.lastName}
               onChange={(e) => setForm({ ...form, lastName: e.target.value })}
               icon={<User size={16} />}
+              disabled={namesLocked}
+              hint={namesLocked ? "نام خانوادگی متخصص از استعلام هویتی تعیین شده و قابل تغییر نیست" : undefined}
             />
             <Input
               label="شماره تلفن همراه"

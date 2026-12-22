@@ -96,11 +96,22 @@ export function useCapabilitiesQuery(enabled = true) {
 }
 
 export interface OnboardingDto {
-  step: "identity" | "services" | "documents" | "complete" | null;
+  step: "identity" | "services" | "photo" | "documents" | "complete" | null;
   completedSteps: string[];
   serviceSelectedAt: string | null;
   dismissedAt: string | null;
   inferred: boolean;
+  /** Server-derived activation facts (read-only). `complete` = service +
+   *  delivery configuration + live Shahkar/PersonInfo success. */
+  facts?: {
+    hasClaimedService: boolean;
+    hasServiceConfiguration: boolean;
+    identityVerified: boolean;
+    identityEverVerified: boolean;
+    hasSubmittedPersonnelPhoto: boolean;
+    personnelPhotoApproved: boolean;
+    complete: boolean;
+  };
 }
 
 export function useOnboardingQuery(enabled = true) {

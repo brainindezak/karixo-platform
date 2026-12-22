@@ -5,10 +5,13 @@
 //
 // SECURITY CONTRACT
 //   A client-writable `step` never authorizes anything. Panel access is based
-//   only on an active primary service WITH an active delivery configuration,
-//   successful Shahkar + PersonInfo results from the approved live provider,
-//   and an administrator-approved personnel photo. Legacy card/selfie uploads
-//   and `specialist_profiles.verification_status` cannot bypass the new flow.
+//   only on an active primary service WITH an active delivery configuration
+//   and successful Shahkar + PersonInfo results from the approved live
+//   provider (api.ir). The private personnel photo is collected on the same
+//   verification page and reviewed by an admin, but it is deliberately NOT
+//   an activation prerequisite: the two live inquiries alone confirm the
+//   identity and unlock the panel. Legacy card/selfie uploads cannot bypass
+//   the new flow.
 //
 // BACK-COMPAT
 //   Older UX rows used `documents` for the final evidence rung. They normalize
@@ -118,15 +121,22 @@ export interface OnboardingFacts {
   /** Both Shahkar and PersonInfo passed from the explicitly approved live provider. */
   identityVerified: boolean;
   hasSubmittedPersonnelPhoto: boolean;
-  /** Latest submitted personnel photo was approved by an authorized reviewer. */
+  /**
+   * Latest submitted personnel photo was approved by an authorized reviewer.
+   * Informational only — the photo is collected and reviewed on the same
+   * verification page, but Shahkar + PersonInfo alone activate the panel.
+   */
   personnelPhotoApproved: boolean;
+  /** True once the live inquiries have ever verified for this account.
+   *  Locks the inquiry-derived name/surname/phone even after evidence expiry. */
+  identityEverVerified?: boolean;
 }
 
 export function firstIncompleteSpecialistOnboardingPath(
   facts: OnboardingFacts,
 ): "/specialist/services" | "/specialist/verification" | null {
   if (!facts.hasClaimedService || !facts.hasServiceConfiguration) return "/specialist/services";
-  if (!facts.identityVerified || !facts.personnelPhotoApproved) return "/specialist/verification";
+  if (!facts.identityVerified) return "/specialist/verification";
   return null;
 }
 
@@ -136,6 +146,7 @@ export function inferOnboardingState(facts: OnboardingFacts): OnboardingState {
   const completedSteps: OnboardingStep[] = [];
   if (servicesComplete) completedSteps.push("services");
   if (servicesComplete && facts.identityVerified) completedSteps.push("identity");
+  // The photo rung is tracked for UX progress only; it never blocks activation.
   if (servicesComplete && facts.identityVerified && facts.personnelPhotoApproved) completedSteps.push("photo");
   if (complete) completedSteps.push("complete");
 

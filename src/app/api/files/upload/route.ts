@@ -95,19 +95,19 @@ export async function POST(req: NextRequest) {
           .where(eq(specialistProfiles.userId, auth.callerUser.user.id)).limit(1);
         if (!profile) return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
         const facts = await readSpecialistOnboardingFacts(db, profile.id);
-        const complete = facts.hasClaimedService && facts.hasServiceConfiguration && facts.identityVerified && facts.personnelPhotoApproved;
-        if (!complete && folder !== "verification") {
+        // Activation = service + delivery configuration + live Shahkar +
+        // PersonInfo. The personnel photo never gates it, so its private
+        // folder stays uploadable as soon as the service configuration
+        // exists (pending/approved duplicates are rejected just below).
+        const complete = facts.hasClaimedService && facts.hasServiceConfiguration && facts.identityVerified;
+        if (!complete && folder !== "verification" && folder !== "personnel-photo") {
           if (!facts.hasClaimedService || !facts.hasServiceConfiguration) {
             return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
           }
-          if (!facts.identityVerified) {
-            return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/verification" }, { status: 403 });
-          }
-          if (folder !== "personnel-photo") {
-            return NextResponse.json({ error: "ONBOARDING_UPLOAD_RESTRICTED", nextAction: "/specialist/verification" }, { status: 403 });
-          }
-        } else if (complete && folder === "personnel-photo") {
-          return NextResponse.json({ error: "PHOTO_ALREADY_APPROVED" }, { status: 409 });
+          return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/verification" }, { status: 403 });
+        }
+        if (folder === "personnel-photo" && (!facts.hasClaimedService || !facts.hasServiceConfiguration)) {
+          return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
         }
         if (folder === "personnel-photo") {
           const [latest] = await db.select({ status: specialistPersonnelPhotos.status })

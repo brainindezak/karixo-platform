@@ -1,20 +1,35 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
 import { authHeaders } from "@/components/auth/session";
-import { IdentityBillingPanel } from "@/app/identity-verification/billing-panel";
 
-type IdentityProgress = {
-  level: 0 | 1;
+type IdentityState = {
+  mobile: string | null;
+  nationalCodeMasked: string | null;
+  nationalCodeLast4: string | null;
+  birthDate: string | null;
   status: string;
-  freshOtp: boolean;
-  billing?: boolean;
-  canVerify: boolean;
-  steps: { step: string; status: string }[];
+  shahkarStatus: string;
+  personInfoStatus: string;
+  reasonCode: string | null;
+  identityVerified: boolean;
+  identityEverVerified: boolean;
+  namesLocked: boolean;
+  firstName: string | null;
+  lastName: string | null;
+  verifiedAt: string | null;
+  expiresAt: string | null;
+  providerConfigured: { shahkar: boolean; personInfo: boolean };
 };
-type OnboardingState = { step: string | null; completedSteps: string[] };
+type OnboardingFacts = {
+  hasServiceConfiguration: boolean;
+  identityVerified: boolean;
+  complete: boolean;
+};
 type PersonnelPhoto = {
   id: string;
   status: "pending" | "approved" | "rejected";
@@ -25,18 +40,6 @@ type PersonnelPhoto = {
 } | null;
 
 const acceptedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
-const identityLabels: Record<string, string> = {
-  NOT_STARTED: "هنوز شروع نشده",
-  PENDING: "در حال استعلام",
-  VERIFIED: "تطبیق شاهکار و مشخصات هویتی تأیید شد",
-  MISMATCH: "اطلاعات با نتیجهٔ استعلام تطبیق نداشت",
-  PROVIDER_UNAVAILABLE: "سرویس استعلام موقتاً در دسترس نیست یا نتیجه قطعی نشده است",
-  PROVIDER_REJECTED: "سرویس استعلام درخواست را نپذیرفت؛ این به‌تنهایی به معنی عدم تطابق نیست",
-  MANUAL_REVIEW: "پرونده نیازمند بررسی پشتیبانی است",
-  EXPIRED: "تأیید هویت منقضی شده است",
-  CANCELLED: "پرونده لغو شده است",
-  INCOMPLETE: "مراحل استعلام کامل نشده است",
-};
 const photoLabels: Record<string, string> = {
   pending: "عکس به‌صورت خصوصی ارسال شده و در صف بررسی ادمین است",
   approved: "عکس پرسنلی تأیید شده است",
@@ -44,56 +47,74 @@ const photoLabels: Record<string, string> = {
 };
 
 /**
- * Real Basic identity is executed by the existing paid, isolated API.ir worker.
- * This component never posts identity claims to an untrusted direct provider
- * route, and never exposes a photo until it is registered as a private file.
+ * Integrated specialist onboarding verification, in the exact order of the
+ * registration flow:
+ *   1. Shahkar — the registration mobile (read-only) matched against the
+ *      national code the specialist enters here, via api.ir.
+ *   2. PersonInfo — official identity inquiry via api.ir using the LOCKED
+ *      national code / birth date from step 1. The returned official name
+ *      becomes the account's permanent, non-editable legal name.
+ *   3. Personnel photo — private upload reviewed by an admin. Deliberately
+ *      NOT an activation prerequisite: steps 1 + 2 alone activate the panel.
  */
 export function SpecialistOnboardingVerification() {
-  const [identity, setIdentity] = useState<IdentityProgress | null>(null);
-  const [identityUnavailable, setIdentityUnavailable] = useState(false);
-  const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
+  const [identityState, setIdentityState] = useState<IdentityState | null>(null);
+  const [onboardingFacts, setOnboardingFacts] = useState<OnboardingFacts | null>(null);
   const [photo, setPhoto] = useState<PersonnelPhoto>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+
+  const [nationalCode, setNationalCode] = useState("");
+  const [birthDate, setBirthDate] = useState("");
+  const [shahkarBusy, setShahkarBusy] = useState(false);
+  const [shahkarError, setShahkarError] = useState("");
+  const [personBusy, setPersonBusy] = useState(false);
+  const [personError, setPersonError] = useState("");
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoMessage, setPhotoMessage] = useState("");
 
-  const identityVerified = Boolean(onboarding?.completedSteps.includes("identity"));
-  const canUploadPhoto = identityVerified && photo?.status !== "pending" && photo?.status !== "approved";
-  const photoStatus = useMemo(() => photo?.status ? photoLabels[photo.status] : "عکسی ثبت نشده است", [photo?.status]);
+  const identityVerified = Boolean(identityState?.identityVerified);
+  const shahkarVerified = identityState?.shahkarStatus === "verified";
+  const serviceConfigured = Boolean(onboardingFacts?.hasServiceConfiguration);
+  const activationComplete = Boolean(onboardingFacts?.complete);
+  const canUploadPhoto = serviceConfigured && photo?.status !== "pending" && photo?.status !== "approved";
+  const photoStatus = useMemo(() => (photo?.status ? photoLabels[photo.status] : "عکسی ثبت نشده است"), [photo?.status]);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     setRefreshing(true);
     try {
-      const [onboardingResponse, photoResponse, identityResponse] = await Promise.all([
+      const [identityResponse, onboardingResponse, photoResponse] = await Promise.all([
+        fetch("/api/specialists/me/onboarding-identity", { cache: "no-store", headers: authHeaders(), signal }),
         fetch("/api/specialists/me/onboarding", { cache: "no-store", headers: authHeaders(), signal }),
         fetch("/api/specialists/me/personnel-photo", { cache: "no-store", headers: authHeaders(), signal }),
-        fetch("/api/identity/me", { cache: "no-store", headers: authHeaders(), signal }),
       ]);
-      const [onboardingBody, photoBody, identityBody] = await Promise.all([
+      const [identityBody, onboardingBody, photoBody] = await Promise.all([
+        identityResponse.json().catch(() => null),
         onboardingResponse.json().catch(() => null),
         photoResponse.json().catch(() => null),
-        identityResponse.json().catch(() => null),
       ]);
-      if (!onboardingResponse.ok || !onboardingBody?.success || !photoResponse.ok || !photoBody?.success) {
+      if (!identityResponse.ok || !identityBody?.success || !onboardingResponse.ok || !onboardingBody?.success || !photoResponse.ok || !photoBody?.success) {
         throw new Error("onboarding-read-failed");
       }
-      setOnboarding(onboardingBody.data as OnboardingState);
+      setIdentityState(identityBody.data as IdentityState);
       setPhoto((photoBody.data ?? null) as PersonnelPhoto);
-      if (identityResponse.ok && identityBody && typeof identityBody.status === "string") {
-        setIdentity(identityBody as IdentityProgress);
-        setIdentityUnavailable(false);
+      const facts = onboardingBody.data?.facts as OnboardingFacts | undefined;
+      if (facts) {
+        setOnboardingFacts(facts);
       } else {
-        // The API hides this pilot-only surface unless the isolated staging
-        // target and the account have explicitly been enrolled.
-        setIdentity(null);
-        setIdentityUnavailable(true);
+        const completed: string[] = onboardingBody.data?.completedSteps ?? [];
+        setOnboardingFacts({
+          hasServiceConfiguration: completed.includes("services"),
+          identityVerified: completed.includes("identity"),
+          complete: completed.includes("complete"),
+        });
       }
     } catch {
-      if (!signal?.aborted) setMessage("وضعیت احراز یا عکس دریافت نشد؛ قبل از بارگذاری دوباره، وضعیت را تازه کنید.");
+      if (!signal?.aborted) setPhotoMessage("وضعیت احراز یا عکس دریافت نشد؛ قبل از بارگذاری دوباره، وضعیت را تازه کنید.");
     } finally {
       if (!signal?.aborted) {
         setLoading(false);
@@ -108,27 +129,72 @@ export function SpecialistOnboardingVerification() {
     return () => { clearTimeout(start); controller.abort(); };
   }, [refresh]);
 
-  useEffect(() => {
-    if (identity?.status !== "PENDING") return;
-    const timer = setTimeout(() => void refresh(), 4000);
-    return () => clearTimeout(timer);
-  }, [identity?.status, refresh]);
-
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
+
+  const runShahkar = async () => {
+    setShahkarBusy(true);
+    setShahkarError("");
+    try {
+      const response = await fetch("/api/specialists/me/onboarding-identity", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ action: "shahkar", nationalCode: nationalCode.trim(), birthDate: birthDate.trim() }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (body?.data) setIdentityState(body.data as IdentityState);
+      if (!response.ok) {
+        setShahkarError(body.message || "نتیجهٔ استعلام دریافت نشد؛ دوباره تلاش کنید.");
+        return;
+      }
+      await refresh();
+    } catch {
+      setShahkarError("پاسخ استعلام دریافت نشد؛ وضعیت را تازه کنید و دوباره تلاش کنید.");
+      await refresh();
+    } finally {
+      setShahkarBusy(false);
+    }
+  };
+
+  const runPersonInfo = async () => {
+    setPersonBusy(true);
+    setPersonError("");
+    try {
+      const response = await fetch("/api/specialists/me/onboarding-identity", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ action: "personinfo" }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (body?.data) setIdentityState(body.data as IdentityState);
+      if (!response.ok) {
+        setPersonError(body.message || "نتیجهٔ استعلام دریافت نشد؛ دوباره تلاش کنید.");
+        await refresh();
+        return;
+      }
+      await refresh();
+    } catch {
+      setPersonError("پاسخ استعلام دریافت نشد؛ وضعیت را تازه کنید و دوباره تلاش کنید.");
+      await refresh();
+    } finally {
+      setPersonBusy(false);
+    }
+  };
 
   const chooseFile = (file: File | null) => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(file ? URL.createObjectURL(file) : null);
     setSelectedFile(file);
     setUploadedUrl(null);
-    setMessage("");
+    setPhotoMessage("");
   };
 
   const submitUploadedPhoto = async (fileUrl: string) => {
-    setBusy(true);
-    setMessage("");
+    setPhotoBusy(true);
+    setPhotoMessage("");
     try {
       const response = await fetch("/api/specialists/me/personnel-photo", {
         method: "POST",
@@ -138,7 +204,7 @@ export function SpecialistOnboardingVerification() {
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
-        setMessage(body.message || "ثبت عکس تأیید نشد؛ وضعیت را تازه کنید و از بارگذاری دوباره خودداری کنید.");
+        setPhotoMessage(body.message || "ثبت عکس تأیید نشد؛ وضعیت را تازه کنید و از بارگذاری دوباره خودداری کنید.");
         if (response.status === 409) {
           await refresh();
           if (body.error === "PHOTO_REVIEW_PENDING" || body.error === "PHOTO_ALREADY_APPROVED") {
@@ -148,35 +214,33 @@ export function SpecialistOnboardingVerification() {
         }
         return;
       }
-      setMessage(body.message || "عکس برای بررسی خصوصی ثبت شد.");
+      setPhotoMessage(body.message || "عکس برای بررسی خصوصی ثبت شد.");
       setUploadedUrl(null);
       setSelectedFile(null);
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
       await refresh();
     } catch {
-      // The database might have committed even if the response was lost. Keep
-      // the upload handle so a deliberate retry is idempotently reconciled.
-      setMessage("پاسخ ثبت دریافت نشد؛ ابتدا وضعیت عکس را تازه کنید و از بارگذاری فایل تازه خودداری کنید.");
+      setPhotoMessage("پاسخ ثبت دریافت نشد؛ ابتدا وضعیت عکس را تازه کنید و از بارگذاری فایل تازه خودداری کنید.");
       await refresh();
     } finally {
-      setBusy(false);
+      setPhotoBusy(false);
     }
   };
 
   const uploadAndSubmit = async () => {
     if (uploadedUrl) return submitUploadedPhoto(uploadedUrl);
-    if (!selectedFile || busy || !canUploadPhoto) return;
+    if (!selectedFile || photoBusy || !canUploadPhoto) return;
     if (!acceptedTypes.has(selectedFile.type)) {
-      setMessage("فقط تصویر JPEG، PNG یا WebP پذیرفته می‌شود.");
+      setPhotoMessage("فقط تصویر JPEG، PNG یا WebP پذیرفته می‌شود.");
       return;
     }
     if (selectedFile.size < 1 || selectedFile.size > 5 * 1024 * 1024) {
-      setMessage("حجم عکس باید بیشتر از صفر و حداکثر ۵ مگابایت باشد.");
+      setPhotoMessage("حجم عکس باید بیشتر از صفر و حداکثر ۵ مگابایت باشد.");
       return;
     }
-    setBusy(true);
-    setMessage("");
+    setPhotoBusy(true);
+    setPhotoMessage("");
     try {
       const form = new FormData();
       form.append("file", selectedFile, "personnel-photo");
@@ -195,71 +259,172 @@ export function SpecialistOnboardingVerification() {
           FILE_TOO_LARGE: "حجم عکس از ۵ مگابایت بیشتر است.",
           PHOTO_REVIEW_PENDING: "عکس قبلی هنوز در صف بررسی است.",
         };
-        setMessage(errorMessage[body?.error] || "بارگذاری امن عکس انجام نشد.");
+        setPhotoMessage(errorMessage[body?.error] || "بارگذاری امن عکس انجام نشد.");
         return;
       }
       const fileUrl = body.data.url as string;
       setUploadedUrl(fileUrl);
       await submitUploadedPhoto(fileUrl);
     } catch {
-      setMessage("نتیجهٔ بارگذاری مشخص نیست؛ وضعیت را تازه کنید و تا روشن شدن نتیجه دوباره بارگذاری نکنید.");
+      setPhotoMessage("نتیجهٔ بارگذاری مشخص نیست؛ وضعیت را تازه کنید و تا روشن شدن نتیجه دوباره بارگذاری نکنید.");
       await refresh();
     } finally {
-      setBusy(false);
+      setPhotoBusy(false);
     }
   };
 
   if (loading) return <section className="surface-card p-5" aria-live="polite">در حال دریافت وضعیت احراز هویت…</section>;
 
+  const providerReady = identityState?.providerConfigured.shahkar && identityState?.providerConfigured.personInfo;
+
   return (
     <div className="space-y-5">
-      <section className="surface-card space-y-3 p-5" aria-labelledby="live-identity-title">
-        <h2 id="live-identity-title" className="text-base font-bold text-text">احراز هویت زنده با شاهکار و PersonInfo</h2>
+      {/* ─── Step 1: Shahkar ─────────────────────────────────────────── */}
+      <section className="surface-card space-y-3 p-5" aria-labelledby="shahkar-title">
+        <h2 id="shahkar-title" className="text-base font-bold text-text">گام ۱ — تطبیق موبایل و کد ملی (شاهکار)</h2>
         <p className="text-sm leading-7 text-text-secondary">
-          برای فعال‌سازی، مالکیت شمارهٔ موبایل حساب با شاهکار و سپس مشخصات هویتی با PersonInfo باید از مسیر تأییدشدهٔ API.ir بررسی شوند. این بررسی به معنی تضمین قبولی نیست و عکس یا مدارک قدیمی جایگزین آن نمی‌شوند.
+          مالکیت شمارهٔ موبایل حساب شما با کد ملی از طریق سرویس شاهکار (API.ir) بررسی می‌شود. شماره موبایل از هنگام ثبت‌نام آمده و قابل تغییر نیست.
         </p>
-        {identityUnavailable ? (
-          <Alert tone="warning" title="مسیر استعلام برای این حساب فعال نیست">
-            این حساب در محیط مجاز استعلام زنده ثبت نشده یا سرویس در دسترس نیست. نتیجه‌ای از روی فرم مرورگر ساخته نمی‌شود؛ تا ثبت نتیجهٔ معتبر، ارسال عکس و دسترسی به پنل تخصصی قفل می‌ماند. برای فعال‌سازی محیط با پشتیبانی تماس بگیرید.
-          </Alert>
-        ) : identity ? (
-          <>
-            <p className="text-sm" role="status">وضعیت سرویس استعلام: {identityLabels[identity.status] ?? "وضعیت نامشخص"}</p>
-            <ul className="space-y-1 text-xs text-text-secondary">
-              <li>مالکیت موبایل شاهکار: {identityLabels[identity.steps?.find((item) => item.step === "shahkar")?.status ?? "NOT_STARTED"]}</li>
-              <li>تطبیق مشخصات PersonInfo: {identityLabels[identity.steps?.find((item) => item.step === "person")?.status ?? "NOT_STARTED"]}</li>
-            </ul>
-            {identity.billing && (
-              <IdentityBillingPanel
-                canQuote={identity.freshOtp && identity.level === 0 && identity.status !== "MANUAL_REVIEW"}
-                onUpdate={() => void refresh()}
+        {shahkarError && <Alert tone="danger" title="نتیجهٔ گام اول">{shahkarError}</Alert>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input
+            label="شماره موبایل (از ثبت‌نام)"
+            value={identityState?.mobile ?? "—"}
+            readOnly
+            disabled
+            dir="ltr"
+            hint="این شماره ثابت است و از حساب شما خوانده می‌شود."
+          />
+          {shahkarVerified ? (
+            <>
+              <Input
+                label="کد ملی ثبت‌شده"
+                value={identityState?.nationalCodeMasked ?? "—"}
+                readOnly
+                disabled
+                dir="ltr"
+                hint="کد ملی پس از تطبیق موفق قفل می‌شود و در گام بعد بدون تغییر استفاده می‌شود."
               />
-            )}
-            {!identity.billing && identity.level === 0 && identity.status !== "PENDING" && (
-              <Alert tone="info" title="ورود تازه با کد پیامکی لازم است">
-                استعلام فقط از مسیر امن و مجاز اجرا می‌شود. اگر فرم پرداخت/استعلام در دسترس نیست، دوباره با کد پیامکی وارد شوید یا با پشتیبانی تماس بگیرید.
+              <Input
+                label="تاریخ تولد ثبت‌شده (شمسی)"
+                value={identityState?.birthDate ?? "—"}
+                readOnly
+                disabled
+                dir="ltr"
+              />
+            </>
+          ) : (
+            <>
+              <Input
+                label="کد ملی"
+                value={nationalCode}
+                onChange={(event) => setNationalCode(event.target.value)}
+                inputMode="numeric"
+                dir="ltr"
+                placeholder="۰۰۰۰۰۰۰۰۰۰"
+                hint="کد ملی ۱۰ رقمی متعلق به صاحب همین شماره موبایل."
+                disabled={shahkarBusy}
+              />
+              <Input
+                label="تاریخ تولد (شمسی)"
+                value={birthDate}
+                onChange={(event) => setBirthDate(event.target.value)}
+                dir="ltr"
+                placeholder="۱۳۶۵/۴/۱۲"
+                hint="به شکل سال/ماه/روز، مثلاً ۱۳۶۵/۴/۱۲"
+                disabled={shahkarBusy}
+              />
+            </>
+          )}
+        </div>
+        {shahkarVerified ? (
+          <Alert tone="success" title="گام اول کامل شد">تطبیق موبایل و کد ملی با شاهکار تأیید شده است.</Alert>
+        ) : (
+          <>
+            {!providerReady && (
+              <Alert tone="warning" title="سرویس استعلام در دسترس نیست">
+                در حال حاضر اتصال به سرویس استعلام هویتی برقرار نیست و نتیجه‌ای ساخته نمی‌شود. کمی بعد دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.
               </Alert>
             )}
-            {identity.status === "VERIFIED" && !identityVerified && (
-              <Alert tone="warning" title="نتیجهٔ سرویس هنوز در facts فعال‌سازی ثبت نشده است">
-                نتیجهٔ هویتی به‌تنهایی مجوز پنل نیست. وضعیت را تازه کنید؛ اگر مرحلهٔ احراز همچنان باز بود، با پشتیبانی تماس بگیرید.
-              </Alert>
-            )}
+            <Button
+              type="button"
+              loading={shahkarBusy}
+              disabled={shahkarBusy || !providerReady}
+              onClick={() => void runShahkar()}
+            >
+              بررسی تطابق با شاهکار
+            </Button>
           </>
-        ) : null}
-        <Button type="button" variant="outline" size="sm" loading={refreshing} onClick={() => void refresh()}>
-          تازه‌کردن وضعیت احراز
-        </Button>
+        )}
       </section>
 
-      <section className="surface-card space-y-3 p-5" aria-labelledby="personnel-photo-title">
-        <h2 id="personnel-photo-title" className="text-base font-bold text-text">عکس پرسنلی خصوصی و بررسی ادمین</h2>
+      {/* ─── Step 2: PersonInfo ──────────────────────────────────────── */}
+      <section className="surface-card space-y-3 p-5" aria-labelledby="personinfo-title">
+        <h2 id="personinfo-title" className="text-base font-bold text-text">گام ۲ — استعلام اطلاعات هویتی (PersonInfo)</h2>
         <p className="text-sm leading-7 text-text-secondary">
-          عکس فقط پس از تکمیل خدمت و استعلام هویت پذیرفته می‌شود، خصوصی ذخیره می‌شود و تا تأیید ادمین هیچ مجوزی برای پنل ایجاد نمی‌کند. قالب‌های مجاز JPEG، PNG و WebP و سقف حجم ۵ مگابایت است.
+          مشخصات هویتی شما با کد ملی‌ای که در گام اول ثبت شد (بدون تغییر) از ثبت احوال استعلام می‌شود. نام و نام خانوادگی رسمی شما همان نتیجهٔ این استعلام است و پس از آن قابل تغییر نیست.
         </p>
-        {!identityVerified ? (
-          <Alert tone="info" title="ابتدا احراز هویت زنده را کامل کنید">
-            پس از ثبت موفق شاهکار و PersonInfo، گزینهٔ ارسال عکس در همین صفحه فعال می‌شود.
+        {personError && <Alert tone="danger" title="نتیجهٔ گام دوم">{personError}</Alert>}
+        {identityVerified ? (
+          <div className="space-y-3">
+            <Alert tone="success" title="هویت شما تأیید شد">
+              نام و نام خانوادگی رسمی (از استعلام ثبت احوال):{" "}
+              <strong>{identityState?.firstName ?? ""} {identityState?.lastName ?? ""}</strong>
+              {" "}— این نام‌ها در همهٔ پروفایل شما ثابت و غیرقابل تغییرند و شمارهٔ موبایل حساب نیز همان {identityState?.mobile ?? ""} است.
+            </Alert>
+            {activationComplete ? (
+              <Link
+                href="/specialist/dashboard"
+                className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-white shadow-md shadow-accent/20 transition-colors hover:bg-accent-hover"
+              >
+                ورود به پنل متخصص
+              </Link>
+            ) : (
+              <Alert tone="info" title="یک گام تا فعال‌سازی پنل">
+                احراز هویت کامل شد. برای فعال شدن پنل، انتخاب خدمت و تنظیمات نحوهٔ ارائه را در{" "}
+                <Link href="/specialist/services" className="font-bold text-accent hover:underline">صفحهٔ خدمات</Link>{" "}
+                تکمیل کنید.
+              </Alert>
+            )}
+          </div>
+        ) : shahkarVerified ? (
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Input label="کد ملی (ثبت‌شده در گام ۱)" value={identityState?.nationalCodeMasked ?? "—"} readOnly disabled dir="ltr" />
+              <Input label="تاریخ تولد (ثبت‌شده در گام ۱)" value={identityState?.birthDate ?? "—"} readOnly disabled dir="ltr" />
+            </div>
+            <Button
+              type="button"
+              loading={personBusy}
+              disabled={personBusy || !providerReady}
+              onClick={() => void runPersonInfo()}
+            >
+              استعلام اطلاعات هویتی
+            </Button>
+            {!providerReady && (
+              <Alert tone="warning" title="سرویس استعلام در دسترس نیست">
+                در حال حاضر اتصال به سرویس استعلام هویتی برقرار نیست. کمی بعد دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.
+              </Alert>
+            )}
+          </div>
+        ) : (
+          <Alert tone="info" title="ابتدا گام اول را کامل کنید">
+            پس از تأیید شاهکار، استعلام PersonInfo با همان کد ملی ثبت‌شده انجام می‌شود.
+          </Alert>
+        )}
+      </section>
+
+      {/* ─── Step 3: Personnel photo (optional, non-blocking) ────────── */}
+      <section className="surface-card space-y-3 p-5" aria-labelledby="personnel-photo-title">
+        <h2 id="personnel-photo-title" className="text-base font-bold text-text">گام ۳ — عکس پرسنلی (اختیاری؛ مانع فعال‌سازی نیست)</h2>
+        <p className="text-sm leading-7 text-text-secondary">
+          عکس خصوصی شما فقط پس از ذخیرهٔ تنظیمات خدمت پذیرفته می‌شود و پس از بررسی ادمین در پروفایلتان نمایش داده می‌شود. فعال‌سازی پنل با دو استعلام بالا انجام می‌شود و به عکس وابسته نیست. قالب‌های مجاز JPEG، PNG و WebP و سقف حجم ۵ مگابایت است.
+        </p>
+        {!serviceConfigured ? (
+          <Alert tone="info" title="ابتدا تنظیمات خدمت را ذخیره کنید">
+            ارسال عکس پس از ثبت خدمت اصلی و نحوهٔ ارائه در{" "}
+            <Link href="/specialist/services" className="font-bold text-accent hover:underline">صفحهٔ خدمات</Link>{" "}
+            فعال می‌شود. (احراز هویت دو گام بالا مستقل از این تنظیم انجام می‌شود.)
           </Alert>
         ) : (
           <>
@@ -285,7 +450,7 @@ export function SpecialistOnboardingVerification() {
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   capture="user"
-                  disabled={busy}
+                  disabled={photoBusy}
                   onChange={(event) => chooseFile(event.currentTarget.files?.[0] ?? null)}
                   className="max-w-xl rounded-lg border border-border p-2"
                 />
@@ -296,15 +461,19 @@ export function SpecialistOnboardingVerification() {
                     <img src={previewUrl} alt="پیش‌نمایش محلی عکس انتخاب‌شده" className="max-h-64 w-full rounded-lg object-contain" />
                   </div>
                 )}
-                <Button type="button" loading={busy} disabled={!selectedFile && !uploadedUrl} onClick={() => void uploadAndSubmit()}>
+                <Button type="button" loading={photoBusy} disabled={photoBusy || (!selectedFile && !uploadedUrl)} onClick={() => void uploadAndSubmit()}>
                   {uploadedUrl ? "ثبت فایل خصوصی برای بررسی" : "بارگذاری خصوصی و ارسال برای بررسی"}
                 </Button>
               </div>
             )}
           </>
         )}
+        {photoMessage && <p role="status" aria-live="polite" className="text-sm text-text-secondary">{photoMessage}</p>}
       </section>
-      {message && <p role="status" aria-live="polite" className="text-sm text-text-secondary">{message}</p>}
+
+      <Button type="button" variant="outline" size="sm" loading={refreshing} onClick={() => void refresh()}>
+        تازه‌کردن وضعیت احراز
+      </Button>
     </div>
   );
 }
