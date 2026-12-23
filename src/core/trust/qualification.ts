@@ -57,16 +57,29 @@ export interface IdentityLevelInfo {
 /**
  * Unified identity-level derivation (BASIC → VERIFIED → PROFESSIONAL).
  * Replaces the parallel implementation in app/api/_lib/specialist.ts and is
- * the only place that maps documents to an identity level.
+ * the only place that maps identity approval + documents to an identity
+ * level. An approved identity (live inquiries or legacy review) satisfies
+ * the identity components by itself; professional documents lift it further.
  */
 export function deriveIdentityLevel(input: IdentityInput): IdentityLevelInfo {
   const approved = isIdentityApproved(input.verificationStatus);
-  const verified = approved && Boolean(input.nationalCardApproved) && Boolean(input.selfieApproved);
+  // An approved identity IS the identity proof — however it was approved
+  // (live Shahkar + PersonInfo today; legacy document review historically).
+  // The national-card/selfie components are therefore satisfied by the
+  // approval itself. Deriving them from legacy document rows instead would
+  // cap every live-verified specialist at BASIC forever: their uploads for
+  // those document types are closed precisely because the live inquiries
+  // already proved the identity (see `isRequirementSatisfied` — the same
+  // rule in the requirement engine, so level, policy and capabilities can
+  // never disagree about who is verified).
+  const nationalCardDone = approved || Boolean(input.nationalCardApproved);
+  const selfieDone = approved || Boolean(input.selfieApproved);
+  const verified = approved && nationalCardDone && selfieDone;
   const professional = verified && Boolean(input.licenseOrCertificateApproved);
 
   const requirements = [
-    { label: "تایید هویت (کارت ملی)", done: Boolean(input.nationalCardApproved) },
-    { label: "عکس سلفی تایید‌شده", done: Boolean(input.selfieApproved) },
+    { label: "تایید هویت (کارت ملی)", done: nationalCardDone },
+    { label: "عکس سلفی تایید‌شده", done: selfieDone },
     { label: "گواهینامه یا مجوز تایید‌شده", done: Boolean(input.licenseOrCertificateApproved) },
   ];
 

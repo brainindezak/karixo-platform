@@ -30,6 +30,7 @@ import {
 } from "@/db/service-risk";
 import {
   computeInitialQualification,
+  deriveIdentityLevel,
   deriveIdentityState,
   isIdentityApproved,
   getServiceEligibility,
@@ -40,6 +41,7 @@ import {
 } from "@/core/trust/qualification";
 import {
   ensureQualificationRows,
+  evaluateQualificationForApprovedIdentity,
   getQualification,
   slugFromServiceId,
   reconcileQualificationsOnIdentityApproval,
@@ -781,7 +783,10 @@ async function testMigrationAndDb() {
   const postHigh = await getQualification(db, tmpId, highSvc2);
   check("5.6 reconcile promotes pending LOW → approved", postLow?.status === "approved" && postLow?.path === "auto", postLow);
   check("5.6 reconcile promoted at least one row", promoted >= 1, promoted);
-  check("5.6 reconcile does NOT auto-approve HIGH (still pending)", postHigh?.status === "pending", postHigh);
+  // Qualification is determined at identity approval: a pending HIGH claim
+  // with no qualifying evidence leaves the stale pre-identity `pending`
+  // state for an accurate `review_required` — it is NOT auto-approved.
+  check("5.6 reconcile does NOT auto-approve evidence-free HIGH (review_required)", postHigh?.status === "review_required", postHigh);
   // Never runs when identity is not approved
   await db.delete(specialistServiceQualifications).where(eq(specialistServiceQualifications.specialistId, tmpId));
   await ensureQualificationRows(db, { specialistId: tmpId, identityApproved: false, serviceIds: [lowSvc2] });
@@ -1063,6 +1068,76 @@ function testVerificationPolicyResolver() {
   );
 }
 
+// ─── Live identity approval IS the identity basis (qualification follows ───
+// the completed new identity process; legacy document rows never consulted)
+function testLiveIdentityDetermination() {
+  console.log("\n── 7. Live identity approval drives level + qualification ──");
+
+  const live = deriveIdentityLevel({
+    verificationStatus: "approved",
+    nationalCardApproved: false,
+    selfieApproved: false,
+    licenseOrCertificateApproved: false,
+  });
+  check("live-approved without legacy docs → VERIFIED (not capped at BASIC)", live.level === "verified" && live.progress === 66, live);
+  check("live-approved satisfies both identity requirements", live.requirements[0].done && live.requirements[1].done && !live.requirements[2].done, live);
+
+  const livePro = deriveIdentityLevel({
+    verificationStatus: "approved",
+    nationalCardApproved: false,
+    selfieApproved: false,
+    licenseOrCertificateApproved: true,
+  });
+  check("live-approved + professional doc → PROFESSIONAL", livePro.level === "professional" && livePro.progress === 100, livePro);
+
+  const legacy = deriveIdentityLevel({
+    verificationStatus: "pending",
+    nationalCardApproved: true,
+    selfieApproved: true,
+    licenseOrCertificateApproved: true,
+  });
+  check("unapproved identity never exceeds BASIC even with legacy docs", legacy.level === "basic", legacy);
+
+  const low = risk("home-cleaning");
+  const med = risk("mobile-repair");
+  const crit = risk("family-lawyer");
+
+  const emptyCtx = {
+    evidence: buildEvidenceSnapshot({ approvedDocTypes: [] }),
+    licenseScopes: [] as string[],
+  };
+  const medStrongCtx = {
+    evidence: buildEvidenceSnapshot({
+      workHistoryYears: 3,
+      completedOrders: 10,
+      portfolioCount: 2,
+      trustScore: 80,
+      disputeCount: 0,
+      cancelledBySpecialist: 0,
+    }),
+    licenseScopes: [] as string[],
+  };
+
+  const lowVerdict = evaluateQualificationForApprovedIdentity(low, emptyCtx);
+  check("LOW after identity approval → approved/auto with no evidence", lowVerdict.pass && lowVerdict.status === "approved" && lowVerdict.path === "auto", lowVerdict);
+
+  const medVerdict = evaluateQualificationForApprovedIdentity(med, medStrongCtx);
+  check("MEDIUM with profile evidence → approved (no identity docs consulted)", medVerdict.pass && medVerdict.status === "approved", medVerdict);
+
+  const medEmpty = evaluateQualificationForApprovedIdentity(med, emptyCtx);
+  check("MEDIUM without evidence → review_required (never stale pending)", !medEmpty.pass && medEmpty.status === "review_required", medEmpty);
+
+  const critNoLicense = evaluateQualificationForApprovedIdentity(crit, medStrongCtx);
+  check("license-gated without license → review_required/documented", !critNoLicense.pass && critNoLicense.path === "documented" && critNoLicense.status === "review_required", critNoLicense);
+
+  const critLicenseCtx = {
+    evidence: buildEvidenceSnapshot({ approvedDocTypes: ["license"] }),
+    licenseScopes: [crit.categorySlug],
+  };
+  const critOk = evaluateQualificationForApprovedIdentity(crit, critLicenseCtx);
+  check("license-gated with in-scope license → approved/documented", critOk.pass && critOk.status === "approved" && critOk.path === "documented", critOk);
+}
+
 async function main() {
   console.log("\n=======================================================");
   console.log("🔐 VERIFICATION & SERVICE QUALIFICATION SUITE");
@@ -1075,6 +1150,7 @@ async function main() {
   testF1CrossServiceSlip();
   testSpecialistSelfViewSourceLevel();
   testVerificationPolicyResolver();
+  testLiveIdentityDetermination();
   await testMigrationAndDb();
 
   console.log(`\n──────────────────────────────────────────`);

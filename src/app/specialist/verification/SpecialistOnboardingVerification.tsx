@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
+import { Camera, CloudUpload, Trash2 } from "lucide-react";
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -105,6 +106,7 @@ export function SpecialistOnboardingVerification() {
   const [personError, setPersonError] = useState("");
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [photoDragOver, setPhotoDragOver] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -619,9 +621,41 @@ export function SpecialistOnboardingVerification() {
             )}
             {canUploadPhoto && (
               <div className="space-y-3">
-                <label htmlFor="personnel-photo-file" className="block max-w-xl text-sm">
-                  انتخاب عکس چهرهٔ خود (تا ۵ مگابایت)
+                {/* Drag-and-drop target: the label itself is the native file-picker trigger (htmlFor) */}
+                {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+                <label
+                  htmlFor="personnel-photo-file"
+                  onDragOver={(event) => { event.preventDefault(); if (!photoBusy) setPhotoDragOver(true); }}
+                  onDragLeave={() => setPhotoDragOver(false)}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    setPhotoDragOver(false);
+                    if (photoBusy) return;
+                    chooseFile(event.dataTransfer.files?.[0] ?? null);
+                  }}
+                  className={`block w-full max-w-xl cursor-pointer rounded-2xl border-2 border-dashed p-6 text-center transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 ${
+                    photoDragOver
+                      ? "border-primary bg-primary/10"
+                      : "border-border bg-surface hover:border-primary/60 hover:bg-primary/5"
+                  } ${photoBusy ? "pointer-events-none opacity-60" : ""}`}
+                >
+                  <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 text-primary">
+                    <Camera className="h-7 w-7" aria-hidden />
+                  </span>
+                  <span className="block text-base font-semibold text-foreground">
+                    {selectedFile ? selectedFile.name : "عکس پرسنلی خود را انتخاب کنید"}
+                  </span>
+                  <span className="mt-1 block text-sm text-text-secondary">
+                    عکس چهرهٔ خودتان، تا ۵ مگابایت — JPG، PNG یا WebP
+                  </span>
+                  <span className="mt-4 inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-primary/90">
+                    <CloudUpload className="h-4 w-4" aria-hidden />
+                    {photoBusy ? "در حال پردازش…" : photo?.fileUrl ? "انتخاب عکس جدید" : "انتخاب عکس از دستگاه"}
+                  </span>
                 </label>
+                <p className="max-w-xl text-xs text-text-secondary">
+                  همچنین می‌توانید عکس را با کشیدن و رها کردن در همین بخش بیاورید، یا روی موبایل از دوربین سلفی استفاده کنید.
+                </p>
                 <input
                   id="personnel-photo-file"
                   aria-label="انتخاب عکس چهرهٔ خود (تا ۵ مگابایت)"
@@ -630,13 +664,25 @@ export function SpecialistOnboardingVerification() {
                   capture="user"
                   disabled={photoBusy}
                   onChange={(event) => chooseFile(event.currentTarget.files?.[0] ?? null)}
-                  className="max-w-xl rounded-lg border border-border p-2"
+                  className="sr-only"
                 />
                 {previewUrl && (
                   <div className="max-w-sm rounded-xl border border-border p-2">
                     {/* Local-only preview remains on this device until upload is submitted. */}
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={previewUrl} alt="پیش‌نمایش محلی عکس انتخاب‌شده" className="max-h-64 w-full rounded-lg object-contain" />
+                    <div className="mt-2 flex items-center justify-between gap-2 px-1 pb-1">
+                      <span className="truncate text-xs text-text-secondary">{selectedFile?.name}</span>
+                      <button
+                        type="button"
+                        disabled={photoBusy}
+                        onClick={() => chooseFile(null)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-3 py-1 text-xs font-medium text-text-secondary transition hover:border-danger/50 hover:text-danger disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                        حذف و انتخاب دوباره
+                      </button>
+                    </div>
                   </div>
                 )}
                 <Button type="button" loading={photoBusy} disabled={photoBusy || (!selectedFile && !uploadedUrl)} onClick={() => void uploadAndSubmit()}>
