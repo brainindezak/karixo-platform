@@ -88,7 +88,10 @@ interface CategoryOption {
 function ExplorePageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user } = useCurrentUser();
+  const { user, isLoading: sessionLoading } = useCurrentUser();
+  // /api/explore/specialists is customer-only by design; guests and other
+  // roles must not trigger 401/403 requests from this public page.
+  const isClient = user?.role === "client";
   const [query, setQuery] = useState(searchParams.get("q") || "");
   const [category, setCategory] = useState(searchParams.get("category") || "");
   const [province, setProvince] = useState(searchParams.get("province") || "");
@@ -101,6 +104,8 @@ function ExplorePageContent() {
 
   const [requests, setRequests] = useState<ExploreRequest[]>([]);
   const [specialists, setSpecialists] = useState<ExploreSpecialist[]>([]);
+  const [specialistsLoading, setSpecialistsLoading] = useState(true);
+  const [specialistsError, setSpecialistsError] = useState(false);
   const [specSearch, setSpecSearch] = useState("");
   const [specMinRating, setSpecMinRating] = useState("");
   const [specSort, setSpecSort] = useState("rating");
@@ -134,7 +139,7 @@ function ExplorePageContent() {
   const [acceptingOffer, setAcceptingOffer] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!selectionRequestId) return;
+    if (!selectionRequestId || sessionLoading || !isClient) return;
     let active = true;
     (async () => {
       setSelection((prev) => ({ ...prev, loadingSelection: true }));
@@ -165,7 +170,7 @@ function ExplorePageContent() {
     return () => {
       active = false;
     };
-  }, [selectionRequestId]);
+  }, [selectionRequestId, sessionLoading, isClient]);
 
   const acceptOffer = async (offer: SelectionOffer) => {
     if (acceptingOffer) return;
@@ -265,13 +270,8 @@ function ExplorePageContent() {
     let active = true;
     (async () => {
       try {
-        const [specRes, catRes] = await Promise.all([
-          fetch("/api/explore/specialists"),
-          fetch("/api/explore/categories"),
-        ]);
-        const specData = await specRes.json();
+        const catRes = await fetch("/api/explore/categories");
         const catData = await catRes.json();
-        if (active && specData.success) setSpecialists(specData.data.items);
         if (active && catData.success) setCategories(catData.data);
       } catch {
         /* keep previous state */
@@ -283,24 +283,40 @@ function ExplorePageContent() {
   }, []);
 
   useEffect(() => {
+    if (sessionLoading || !isClient) return;
     let active = true;
-    (async () => {
+
+    const loadSpecialists = async () => {
+      setSpecialistsLoading(true);
+      setSpecialistsError(false);
       const params = new URLSearchParams();
       if (specSearch) params.set("q", specSearch);
       if (specMinRating) params.set("minRating", specMinRating);
       if (specSort) params.set("sort", specSort);
       try {
         const res = await fetch(`/api/explore/specialists?${params.toString()}`);
+        if (!res.ok) throw new Error("SPECIALIST_LIST_UNAVAILABLE");
         const data = await res.json();
-        if (active && data.success) setSpecialists(data.data.items);
+        if (!active) return;
+        if (!data.success || !Array.isArray(data.data?.items)) {
+          throw new Error("INVALID_SPECIALIST_LIST");
+        }
+        setSpecialists(data.data.items);
       } catch {
-        /* keep previous state */
+        if (active) {
+          setSpecialists([]);
+          setSpecialistsError(true);
+        }
+      } finally {
+        if (active) setSpecialistsLoading(false);
       }
-    })();
+    };
+
+    void loadSpecialists();
     return () => {
       active = false;
     };
-  }, [specSearch, specMinRating, specSort]);
+  }, [sessionLoading, isClient, specSearch, specMinRating, specSort]);
 
   const totalPages = Math.max(1, Math.ceil(total / 12));
   const isSpecialist = user?.role === "specialist";
@@ -317,7 +333,7 @@ function ExplorePageContent() {
                 </div>
                 <div>
                   <h2 className="font-bold">
-                    {selection.loadingSelection
+                    {selection.loadingSelection || sessionLoading
                       ? "در حال بارگذاری درخواست..."
                       : selection.request
                       ? `انتخاب متخصص برای: ${selection.request.title}`
@@ -668,52 +684,80 @@ function ExplorePageContent() {
               <Star size={20} className="text-warning" aria-hidden="true" />
               متخصص‌های برتر
             </h2>
-            <div className="flex items-center gap-2 flex-wrap">
-              <input
-                value={specSearch}
-                onChange={(e) => setSpecSearch(e.target.value)}
-                placeholder="جستجوی متخصص..."
-                className="bg-surface border border-border rounded-xl px-3 py-1.5 text-xs outline-none focus:border-accent placeholder:text-text-faint w-36"
-              aria-label="جستجوی متخصص" />
-              <select
-                value={specMinRating}
-                onChange={(e) => setSpecMinRating(e.target.value)}
-                className="bg-surface border border-border rounded-xl px-2 py-1.5 text-xs outline-none focus:border-accent"
-                aria-label="حداقل امتیاز"
-              >
-                <option value="">همه امتیازها</option>
-                <option value="4.5">۴.۵+</option>
-                <option value="4">۴+</option>
-                <option value="3.5">۳.۵+</option>
-              </select>
-              <select
-                value={specSort}
-                onChange={(e) => setSpecSort(e.target.value)}
-                className="bg-surface border border-border rounded-xl px-2 py-1.5 text-xs outline-none focus:border-accent"
-                aria-label="مرتب‌سازی متخصص‌ها"
-              >
-                <option value="rating">برترین امتیاز</option>
-                <option value="jobs">بیشترین پروژه</option>
-                <option value="reviews">بیشترین نظر</option>
-              </select>
-            </div>
+            {isClient && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <input
+                  value={specSearch}
+                  onChange={(e) => setSpecSearch(e.target.value)}
+                  placeholder="جستجوی متخصص..."
+                  className="bg-surface border border-border rounded-xl px-3 py-1.5 text-xs outline-none focus:border-accent placeholder:text-text-faint w-36"
+                  aria-label="جستجوی متخصص" />
+                <select
+                  value={specMinRating}
+                  onChange={(e) => setSpecMinRating(e.target.value)}
+                  className="bg-surface border border-border rounded-xl px-2 py-1.5 text-xs outline-none focus:border-accent"
+                  aria-label="حداقل امتیاز"
+                >
+                  <option value="">همه امتیازها</option>
+                  <option value="4.5">۴.۵+</option>
+                  <option value="4">۴+</option>
+                  <option value="3.5">۳.۵+</option>
+                </select>
+                <select
+                  value={specSort}
+                  onChange={(e) => setSpecSort(e.target.value)}
+                  className="bg-surface border border-border rounded-xl px-2 py-1.5 text-xs outline-none focus:border-accent"
+                  aria-label="مرتب‌سازی متخصص‌ها"
+                >
+                  <option value="rating">برترین امتیاز</option>
+                  <option value="jobs">بیشترین پروژه</option>
+                  <option value="reviews">بیشترین نظر</option>
+                </select>
+              </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {specialists.map((sp) => (
-              <SpecialistCard
-                key={sp.id}
-                href={`/specialists/${sp.id}`}
-                name={sp.name}
-                rating={sp.rating}
-                totalReviews={sp.totalReviews}
-                completedJobs={sp.completedJobs}
-                skills={sp.skills}
-                trustScore={sp.trustScore}
-                compact
-              />
-            ))}
-          </div>
+          {(sessionLoading || (isClient && specialistsLoading)) && (
+            <p className="bg-surface border border-border rounded-2xl p-5 text-sm text-text-muted" role="status" aria-live="polite">
+              در حال دریافت فهرست متخصصان…
+            </p>
+          )}
+          {!sessionLoading && !isClient && (
+            <p className="bg-surface border border-border rounded-2xl p-5 text-sm leading-relaxed text-text-secondary" role="status">
+              نمایش فهرست متخصصان فعال مخصوص حساب‌های کارفرمایی است. برای مشاهده،{" "}
+              <Link href="/login" className="font-bold text-accent hover:underline">
+                وارد حساب کارفرما شوید
+              </Link>
+              .
+            </p>
+          )}
+          {!sessionLoading && isClient && !specialistsLoading && specialistsError && (
+            <p className="bg-surface border border-warning/30 rounded-2xl p-5 text-sm text-text-secondary" role="status">
+              اطلاعات متخصصان فعلاً در دسترس نیست؛ دادهٔ نمونه نمایش داده نمی‌شود.
+            </p>
+          )}
+          {!sessionLoading && isClient && !specialistsLoading && !specialistsError && specialists.length === 0 && (
+            <p className="bg-surface border border-border rounded-2xl p-5 text-sm text-text-muted" role="status">
+              هنوز متخصص فعالی برای نمایش در این بخش وجود ندارد.
+            </p>
+          )}
+          {!sessionLoading && isClient && !specialistsLoading && !specialistsError && specialists.length > 0 && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {specialists.map((sp) => (
+                <SpecialistCard
+                  key={sp.id}
+                  href={`/specialists/${sp.id}`}
+                  name={sp.name}
+                  rating={sp.rating}
+                  totalReviews={sp.totalReviews}
+                  completedJobs={sp.completedJobs}
+                  skills={sp.skills}
+                  trustScore={sp.trustScore}
+                  compact
+                />
+              ))}
+            </div>
+          )}
         </section>
 
         <section className="mt-14 mb-4">

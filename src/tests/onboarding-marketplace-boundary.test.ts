@@ -109,4 +109,17 @@ assert.match(avatarBoundaryMigration, /karixo_rls_is_specialist_account/);
 assert.match(profileApi, /PHOTO_REVIEW_REQUIRED/);
 assert.match(profileApi, /body\.avatarUrl !== undefined && body\.avatarUrl !== null/);
 
+// Public pages must not call the customer-only specialist directory for
+// guests or non-client sessions (it returns 401/403 by design).
+const explorePageClient = read("src/components/explore/ExplorePageClient.tsx");
+const featuredBento = read("src/components/landing/InteractiveBentoShowcase.tsx");
+for (const [name, src] of [
+  ["ExplorePageClient", explorePageClient],
+  ["InteractiveBentoShowcase", featuredBento],
+] as const) {
+  assert.match(src, /isLoading: sessionLoading/, `${name} must wait for the session before fetching`);
+  assert.match(src, /user\?\.role === "client"/, `${name} must gate customer-only specialist fetches to client sessions`);
+  assert.match(src, /sessionLoading \|\| !isClient/, `${name} must skip the specialist fetch for guests and non-clients`);
+}
+
 console.log("Onboarding, marketplace, media privacy, ClamAV and customer-boundary contracts passed.");
