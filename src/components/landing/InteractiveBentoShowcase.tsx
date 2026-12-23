@@ -13,6 +13,7 @@ import {
   Award,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 
 export interface FeaturedLandingCategory {
   slug: string;
@@ -48,6 +49,11 @@ interface SpecialistApiItem {
  */
 export function InteractiveBentoShowcase({ categories }: { categories: FeaturedLandingCategory[] }) {
   const router = useRouter();
+  const { user, isLoading: sessionLoading } = useCurrentUser();
+  // /api/explore/specialists is customer-only by design; asking for it before
+  // the session resolves (or from a guest/staff account) guarantees a 401/403
+  // on every homepage view. Only clients fetch the live list.
+  const isClient = user?.role === "client";
   const sectionRef = useRef<HTMLElement>(null);
   const [specialists, setSpecialists] = useState<SpecialistItem[]>([]);
   const [loadingSpecialists, setLoadingSpecialists] = useState(true);
@@ -55,6 +61,8 @@ export function InteractiveBentoShowcase({ categories }: { categories: FeaturedL
   const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
+    if (sessionLoading || !isClient) return;
+
     const section = sectionRef.current;
     if (!section) return;
 
@@ -65,6 +73,8 @@ export function InteractiveBentoShowcase({ categories }: { categories: FeaturedL
     const loadFeatured = async () => {
       if (requested) return;
       requested = true;
+      setLoadingSpecialists(true);
+      setSpecialistLoadError(false);
       try {
         const response = await fetch("/api/explore/specialists", {
           signal: controller.signal,
@@ -88,7 +98,10 @@ export function InteractiveBentoShowcase({ categories }: { categories: FeaturedL
         }));
         setSpecialists(mapped);
       } catch {
-        if (!cancelled) setSpecialistLoadError(true);
+        if (!cancelled) {
+          setSpecialists([]);
+          setSpecialistLoadError(true);
+        }
       } finally {
         if (!cancelled) setLoadingSpecialists(false);
       }
@@ -117,7 +130,7 @@ export function InteractiveBentoShowcase({ categories }: { categories: FeaturedL
       controller.abort();
       observer.disconnect();
     };
-  }, []);
+  }, [isClient, sessionLoading]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -264,22 +277,31 @@ export function InteractiveBentoShowcase({ categories }: { categories: FeaturedL
             </div>
 
             <div className="space-y-3">
-              {loadingSpecialists && (
+              {(sessionLoading || (isClient && loadingSpecialists)) && (
                 <p className="rounded-2xl border border-zinc-800 p-4 text-xs text-zinc-400" aria-live="polite">
                   در حال دریافت فهرست متخصصان…
                 </p>
               )}
-              {!loadingSpecialists && specialistLoadError && (
+              {!sessionLoading && !isClient && (
+                <p className="rounded-2xl border border-zinc-800 p-4 text-xs leading-relaxed text-zinc-300" role="status">
+                  نمایش فهرست متخصصان فعال مخصوص حساب‌های کارفرمایی است. برای مشاهده،{" "}
+                  <Link href="/login" className="font-bold text-blue-400 hover:text-blue-300">
+                    وارد حساب کارفرما شوید
+                  </Link>
+                  .
+                </p>
+              )}
+              {!sessionLoading && isClient && !loadingSpecialists && specialistLoadError && (
                 <p className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-4 text-xs text-zinc-300" role="status">
                   اطلاعات متخصصان فعلاً در دسترس نیست؛ دادهٔ نمونه نمایش داده نمی‌شود.
                 </p>
               )}
-              {!loadingSpecialists && !specialistLoadError && specialists.length === 0 && (
+              {!sessionLoading && isClient && !loadingSpecialists && !specialistLoadError && specialists.length === 0 && (
                 <p className="rounded-2xl border border-zinc-800 p-4 text-xs text-zinc-400" role="status">
                   هنوز متخصص فعالی برای نمایش در این بخش وجود ندارد.
                 </p>
               )}
-              {specialists.slice(0, 3).map((sp) => (
+              {isClient && !loadingSpecialists && !specialistLoadError && specialists.slice(0, 3).map((sp) => (
                 <Link
                   key={sp.id}
                   href={`/specialists/${sp.id}`}

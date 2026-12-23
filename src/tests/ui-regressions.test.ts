@@ -253,6 +253,14 @@ async function main() {
     );
   }
 
+  // Root favicon: browsers request /favicon.ico directly; without this file the
+  // fallback route returns HTML with a 404.
+  const favicon = readFileSync(join(ROOT, "public/favicon.ico"));
+  check(
+    "root /favicon.ico is a valid ICO file",
+    favicon.length > 22 && favicon.readUInt16LE(0) === 0 && favicon.readUInt16LE(2) === 1 && favicon.readUInt16LE(4) === 1
+  );
+
   console.log("\n==================================================");
   console.log(
     failed === 0

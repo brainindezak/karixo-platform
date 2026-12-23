@@ -46,6 +46,16 @@ function nextWithNonce(req: NextRequest, headers = new Headers(req.headers)) {
   headers.set("x-nonce", nonce);
   const response = NextResponse.next({ request: { headers } });
   response.headers.set("Content-Security-Policy", policy);
+  // HTML carries a per-request CSP nonce and the RSC hydration payload. Edge
+  // HTML rewriters (Cloudflare Email Address Obfuscation) rewrite text and
+  // inject an un-nonced script, which violates CSP and causes React hydration
+  // failure (#418). RFC 9111 no-transform opts out of intermediary transforms.
+  if ((req.headers.get("accept") ?? "").includes("text/html")) {
+    response.headers.set(
+      "Cache-Control",
+      "private, no-cache, no-store, max-age=0, must-revalidate, no-transform",
+    );
+  }
   return response;
 }
 
@@ -72,7 +82,7 @@ export default function proxy(req: NextRequest) {
       process.env.KARIXO_DEPLOYMENT_ENV === "staging" && process.env.KARIXO_IDENTITY_PILOT === "isolated-staging" &&
       process.env.IDENTITY_STAGING_VIDEO_CAPTURE === "true" && req.cookies.get(SESSION_COOKIE)?.value) {
     const response = nextWithNonce(req);
-    response.headers.set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), interest-cohort=(), payment=()");
+    response.headers.set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(), payment=()");
     return response;
   }
 

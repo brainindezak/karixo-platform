@@ -33,7 +33,9 @@ const securityHeaders = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   {
     key: "Permissions-Policy",
-    value: "camera=(), microphone=(), geolocation=(), interest-cohort=(), payment=()",
+    // interest-cohort (FLoC) was removed from the Permissions-Policy spec and
+    // unrecognized by current browsers, which emit a console warning for it.
+    value: "camera=(), microphone=(), geolocation=(), payment=()",
   },
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
   // Isolate the origin from cross-window references and cross-origin popups.

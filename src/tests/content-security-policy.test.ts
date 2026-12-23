@@ -73,6 +73,21 @@ test("nonce-bearing public SEO routes are explicitly request-rendered, not ISR-c
   }
 });
 
+test("HTML responses opt out of edge HTML rewrites and obsolete Permissions-Policy features", () => {
+  const proxy = readFileSync("src/proxy.ts", "utf8");
+  const nextConfig = readFileSync("next.config.ts", "utf8");
+  // Cloudflare Email Address Obfuscation (and other edge HTML rewriters) skip
+  // responses carrying Cache-Control: no-transform. Without it, Cloudflare
+  // rewrites visible emails in SSR HTML but not the RSC payload (React #418
+  // hydration mismatch) and injects a script blocked by the nonce CSP.
+  assert.match(proxy, /accept[\s\S]{0,80}text\/html/);
+  assert.match(proxy, /no-transform/);
+  // interest-cohort (FLoC) was removed from the Permissions-Policy spec and
+  // browsers log an "Unrecognized feature" warning when it is sent.
+  assert.doesNotMatch(proxy, /interest-cohort=\(\)/);
+  assert.doesNotMatch(nextConfig, /interest-cohort=\(\)/);
+});
+
 test("invalid CSP nonce is rejected", () => {
   assert.throws(() => createContentSecurityPolicy("bad nonce", { production: true, env: {} }), /Invalid CSP nonce/);
 });
