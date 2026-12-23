@@ -162,6 +162,18 @@ export function isRequirementSatisfied(
   const docs = snap?.documentsByType ?? {};
   switch (w.type) {
     case "document_approved":
+      // An approved identity IS the identity proof. Once the profile passes
+      // the gate (live Shahkar + PersonInfo, or legacy document approval),
+      // the two legacy identity documents are satisfied by that approval
+      // itself — the specialist is never re-asked to upload a national card
+      // or selfie for something already decided. Professional documents
+      // (license, certificate) still require their own approved rows.
+      if (
+        snap?.identityApproved === true &&
+        (IDENTITY_REQUIRED_DOCUMENT_TYPES as readonly string[]).includes(w.documentType)
+      ) {
+        return true;
+      }
       return docs[w.documentType] === "approved";
     case "any_document_approved":
       return (w.documentTypes ?? []).some((t) => docs[t] === "approved");

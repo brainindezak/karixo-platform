@@ -25,6 +25,7 @@ import { playClickTick } from "@/core/sound/soundEngine";
 import { DELIVERY_MODE_LABELS, type DeliveryMode } from "@/core/specialist/deliveryCapabilities";
 import { DocumentSubmissionCard, type VerificationDoc } from "../verification/document-submission";
 import type { VerificationPolicy, VerificationPolicyRequirement } from "@/core/trust/verificationPolicy";
+import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
 
 interface QualService {
   serviceId: string;
@@ -164,6 +165,21 @@ export default function SpecialistQualificationsPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  // Identity already approved (live Shahkar + PersonInfo, or legacy review)
+  // ⇒ the legacy national-card/selfie upload cards are retired for this
+  // account. Only the identity RESULT is shown (the gate banner above);
+  // the server refuses those uploads too, so the form and the API can
+  // never disagree. Professional documents (license/certificate) stay.
+  const policy = verificationData?.verificationPolicy ?? null;
+  const policyIdentityApproved = Boolean(policy?.identityApproved);
+  const visibleDocumentRequirements = (policy?.documentRequirements ?? []).filter(
+    (requirement) =>
+      !(
+        policyIdentityApproved &&
+        (IDENTITY_REQUIRED_DOCUMENT_TYPES as readonly string[]).includes(requirement.documentType)
+      )
+  );
+
   return (
     <AppPage maxWidth="4xl">
       <div className="space-y-6">
@@ -218,15 +234,23 @@ export default function SpecialistQualificationsPage() {
                   <p className="text-xs text-text-secondary">
                     {data.identity.approved
                       ? "خدمات کم‌ریسک شما پس از تایید هویت به‌صورت خودکار فعال می‌شوند."
-                      : "کارت ملی و عکس سلفی، پایهٔ احراز صلاحیت همهٔ خدمات است."}
+                      : "احراز هویت با تطبیق شاهکار و استعلام اطلاعات هویتی در صفحهٔ احراز هویت تکمیل می‌شود؛ پس از تأیید هویت، هر خدمت بر اساس مدارک تخصصی خودش بررسی می‌شود."}
                   </p>
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <Badge variant={data.identity.nationalCardApproved ? "success" : "default"} size="sm">
-                      کارت ملی {data.identity.nationalCardApproved ? "✓" : "—"}
-                    </Badge>
-                    <Badge variant={data.identity.selfieApproved ? "success" : "default"} size="sm">
-                      عکس سلفی {data.identity.selfieApproved ? "✓" : "—"}
-                    </Badge>
+                    {/* Per-document identity badges belong to the retired
+                        upload flow. Once the identity itself is approved the
+                        banner above carries the result — no stale «—» badges
+                        next to a completed identity. */}
+                    {!data.identity.approved && (
+                      <>
+                        <Badge variant={data.identity.nationalCardApproved ? "success" : "default"} size="sm">
+                          کارت ملی {data.identity.nationalCardApproved ? "✓" : "—"}
+                        </Badge>
+                        <Badge variant={data.identity.selfieApproved ? "success" : "default"} size="sm">
+                          عکس سلفی {data.identity.selfieApproved ? "✓" : "—"}
+                        </Badge>
+                      </>
+                    )}
                     {data.identity.licenseApproved && (
                       <Badge variant="info" size="sm">
                         مجوز تایید‌شده
@@ -243,7 +267,7 @@ export default function SpecialistQualificationsPage() {
                   <Link href="/specialist/verification" onClick={playClickTick}>
                     <Button size="sm" variant="outline">
                       <FileText size={14} />
-                      تکمیل مدارک
+                      ادامهٔ احراز هویت
                     </Button>
                   </Link>
                 )}
@@ -252,9 +276,11 @@ export default function SpecialistQualificationsPage() {
 
             <section className="space-y-3" aria-labelledby="qualification-documents-title">
               <div>
-                <h2 id="qualification-documents-title" className="text-sm font-bold text-text">مدارک هویتی و صلاحیت خدمات</h2>
+                <h2 id="qualification-documents-title" className="text-sm font-bold text-text">مدارک صلاحیت خدمات</h2>
                 <p className="mt-1 text-xs leading-6 text-text-secondary">
-                  مدارک لازم بر اساس خدمات انتخاب‌شده از سمت سرور تعیین می‌شوند. این پرونده‌ها جایگزین استعلام زنده و عکس پرسنلی تأییدشده برای فعال‌سازی پنل نیستند.
+                  {policyIdentityApproved
+                    ? "احراز هویت شما کامل شده است و بارگذاری کارت ملی یا عکس سلفی برای آن لازم نیست؛ مدارک زیر فقط شواهد تخصصی وابسته به خدمات انتخاب‌شده‌اند."
+                    : "مدارک لازم بر اساس خدمات انتخاب‌شده از سمت سرور تعیین می‌شوند. احراز هویت از مسیر جداگانهٔ شاهکار و استعلام اطلاعات هویتی انجام می‌شود و جایگزین آن نیستند."}
                 </p>
               </div>
               {verificationLoading ? (
@@ -268,9 +294,9 @@ export default function SpecialistQualificationsPage() {
                       .finally(() => setVerificationLoading(false));
                   }}>تلاش دوباره</Button>
                 </Alert>
-              ) : verificationData.verificationPolicy.documentRequirements.length > 0 ? (
+              ) : visibleDocumentRequirements.length > 0 ? (
                 <div className="space-y-3">
-                  {verificationData.verificationPolicy.documentRequirements.map((requirement) => (
+                  {visibleDocumentRequirements.map((requirement) => (
                     <DocumentSubmissionCard
                       key={requirement.documentType}
                       requirement={requirement}
@@ -279,7 +305,7 @@ export default function SpecialistQualificationsPage() {
                     />
                   ))}
                 </div>
-              ) : (
+              ) : policyIdentityApproved ? null : (
                 <Alert tone="info" title="برای خدمات فعلی مدرک بارگذاری لازم نیست">
                   اگر خدمت دیگری اضافه شود، فهرست مدارک از سیاست سرور دوباره محاسبه خواهد شد.
                 </Alert>

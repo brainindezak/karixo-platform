@@ -1,11 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { ShamsiDatePicker } from "@/components/ui/ShamsiDatePicker";
 import { authHeaders } from "@/components/auth/session";
+import { canonicalBirthDate, canonicalNationalCode } from "@/core/identity/domain";
+import {
+  formatJalaliForApiIr,
+  type JalaliDateParts,
+} from "@/core/utils/jalali-calendar";
+import { toEnglishNumber } from "@/core/utils/validation";
+import { queryKeys } from "@/core/hooks/queries/keys";
 
 type IdentityState = {
   mobile: string | null;
@@ -82,7 +92,13 @@ export function SpecialistOnboardingVerification() {
   const [factsReadFailed, setFactsReadFailed] = useState(false);
 
   const [nationalCode, setNationalCode] = useState("");
-  const [birthDate, setBirthDate] = useState("");
+  // Jalali {year, month, day} picked from the calendar — never free text.
+  // The wire value is `formatJalaliForApiIr(birthDate)`, byte-identical to
+  // what the server's canonicalBirthDate accepts and returns.
+  const [birthDate, setBirthDate] = useState<JalaliDateParts | null>(null);
+  const navigatedRef = useRef(false);
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const [shahkarBusy, setShahkarBusy] = useState(false);
   const [shahkarError, setShahkarError] = useState("");
   const [personBusy, setPersonBusy] = useState(false);
@@ -100,6 +116,36 @@ export function SpecialistOnboardingVerification() {
   const activationComplete = Boolean(onboardingFacts?.complete);
   const canUploadPhoto = serviceConfigured && identityVerified && photo?.status !== "pending" && photo?.status !== "approved";
   const photoStatus = useMemo(() => (photo?.status ? photoLabels[photo.status] : "عکسی ثبت نشده است"), [photo?.status]);
+
+  // Client validation mirrors the server canonicalizers exactly: the values
+  // sent are the canonical forms (`canonicalNationalCode` /
+  // `canonicalBirthDate`), so what the specialist selected is what arrives.
+  const canonicalNational = canonicalNationalCode(nationalCode);
+  const birthDateString = birthDate ? formatJalaliForApiIr(birthDate) : "";
+  const canonicalBirth = birthDate ? canonicalBirthDate(birthDateString) : null;
+
+  // A completed step must unlock the dashboard/nav immediately, not after
+  // the 60s cache window: drop the server-derived surfaces so their next
+  // read re-resolves from DB truth.
+  const invalidateOnboardingSurfaces = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.specialistCapabilities.all });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.specialistOnboarding.all });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.specialistQualifications.all });
+  }, [queryClient]);
+
+  const fetchOnboardingFactsOnce = useCallback(async (): Promise<OnboardingFacts | null> => {
+    try {
+      const response = await fetch("/api/specialists/me/onboarding", {
+        cache: "no-store",
+        headers: authHeaders(),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.success) return null;
+      return (body.data?.facts as OnboardingFacts | undefined) ?? null;
+    } catch {
+      return null;
+    }
+  }, []);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     setRefreshing(true);
@@ -177,8 +223,20 @@ export function SpecialistOnboardingVerification() {
       setShahkarError("شماره موبایل در حساب ثبت نشده است؛ با پشتیبانی تماس بگیرید.");
       return;
     }
-    if (!nationalCode.trim() || !birthDate.trim()) {
-      setShahkarError("کد ملی و تاریخ تولد را وارد کنید.");
+    if (!nationalCode) {
+      setShahkarError("کد ملی را وارد کنید.");
+      return;
+    }
+    if (!canonicalNational) {
+      setShahkarError("کد ملی باید دقیقاً ۱۰ رقم باشد و رقم‌هایش معتبر باشند؛ لطفاً دوباره بررسی کنید.");
+      return;
+    }
+    if (!birthDate) {
+      setShahkarError("تاریخ تولد را از تقویم شمسی انتخاب کنید.");
+      return;
+    }
+    if (!canonicalBirth) {
+      setShahkarError("تاریخ تولد انتخاب‌شده معتبر نیست؛ آن را دوباره از تقویم انتخاب کنید.");
       return;
     }
     setShahkarBusy(true);
@@ -188,7 +246,7 @@ export function SpecialistOnboardingVerification() {
         method: "POST",
         cache: "no-store",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ action: "shahkar", nationalCode: nationalCode.trim(), birthDate: birthDate.trim() }),
+        body: JSON.stringify({ action: "shahkar", nationalCode: canonicalNational, birthDate: canonicalBirth }),
       });
       const body = await response.json().catch(() => ({}));
       if (body?.data) setIdentityState(body.data as IdentityState);
@@ -197,6 +255,7 @@ export function SpecialistOnboardingVerification() {
         return;
       }
       await refresh();
+      invalidateOnboardingSurfaces();
     } catch {
       setShahkarError("پاسخ استعلام دریافت نشد؛ وضعیت را تازه کنید و دوباره تلاش کنید.");
       await refresh();
@@ -223,6 +282,17 @@ export function SpecialistOnboardingVerification() {
         return;
       }
       await refresh();
+      invalidateOnboardingSurfaces();
+      // Identity is the last activation step. When the fresh DB facts say
+      // the panel is now complete, continue to the dashboard immediately
+      // (locks were just invalidated, so it renders unlocked). If the facts
+      // cannot be read, stay put — the in-page guidance remains correct and
+      // no wrong redirect happens on a temporary read error.
+      const facts = await fetchOnboardingFactsOnce();
+      if (facts?.complete && !navigatedRef.current) {
+        navigatedRef.current = true;
+        router.replace("/specialist/dashboard");
+      }
     } catch {
       setPersonError("پاسخ استعلام دریافت نشد؛ وضعیت را تازه کنید و دوباره تلاش کنید.");
       await refresh();
@@ -337,9 +407,13 @@ export function SpecialistOnboardingVerification() {
         ? "شماره موبایل در حساب ثبت نشده است؛ با پشتیبانی تماس بگیرید."
         : !shahkarReady
           ? "اتصال سرویس استعلام در این محیط فعال نیست."
-          : !nationalCode.trim() || !birthDate.trim()
-            ? "برای بررسی تطابق، کد ملی و تاریخ تولد را وارد کنید."
-            : null;
+          : !nationalCode || !birthDate
+            ? "برای بررسی تطابق، کد ملی را وارد و تاریخ تولد را از تقویم انتخاب کنید."
+            : !canonicalNational
+              ? "کد ملی باید دقیقاً ۱۰ رقم و معتبر باشد."
+              : !canonicalBirth
+                ? "تاریخ تولد معتبر نیست؛ آن را از تقویم انتخاب کنید."
+                : null;
   const canRunShahkar = !shahkarBlockReason;
 
   return (
@@ -398,21 +472,34 @@ export function SpecialistOnboardingVerification() {
               <Input
                 label="کد ملی"
                 value={nationalCode}
-                onChange={(event) => setNationalCode(event.target.value)}
+                onChange={(event) => {
+                  // Persian/Arabic digits are accepted and normalized to
+                  // Latin digits as typed; anything else is dropped, and
+                  // the value is capped at exactly 10 digits.
+                  setNationalCode(toEnglishNumber(event.target.value).replace(/[^\d]/g, "").slice(0, 10));
+                  setShahkarError("");
+                }}
                 inputMode="numeric"
+                autoComplete="off"
                 dir="ltr"
-                placeholder="۰۰۰۰۰۰۰۰۰۰"
-                hint="کد ملی ۱۰ رقمی متعلق به صاحب همین شماره موبایل."
+                placeholder="0000000000"
+                error={
+                  nationalCode.length === 10 && !canonicalNational
+                    ? "این کد ملی معتبر نیست."
+                    : undefined
+                }
+                hint="کد ملی ۱۰ رقمی متعلق به صاحب همین شماره موبایل؛ ارقام فارسی هم پذیرفته می‌شوند."
                 disabled={shahkarBusy}
               />
-              <Input
+              <ShamsiDatePicker
                 label="تاریخ تولد (شمسی)"
                 value={birthDate}
-                onChange={(event) => setBirthDate(event.target.value)}
-                dir="ltr"
-                placeholder="۱۳۶۵/۴/۱۲"
-                hint="به شکل سال/ماه/روز، مثلاً ۱۳۶۵/۴/۱۲"
+                onChange={(next) => {
+                  setBirthDate(next);
+                  setShahkarError("");
+                }}
                 disabled={shahkarBusy}
+                hint="از تقویم شمسی انتخاب کنید؛ همان تاریخی که انتخاب کرده‌اید ارسال می‌شود."
               />
             </>
           )}

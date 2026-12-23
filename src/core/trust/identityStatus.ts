@@ -73,6 +73,29 @@ export function isIdentityApproved(status: string | null | undefined): boolean {
   return (IDENTITY_APPROVED_STATUSES as readonly string[]).includes(status ?? "");
 }
 
+/** True for the two legacy identity document types (national_card, selfie). */
+export function isIdentityDocumentType(documentType: string | null | undefined): boolean {
+  return (IDENTITY_REQUIRED_DOCUMENT_TYPES as readonly string[]).includes(documentType ?? "");
+}
+
+/**
+ * Once the profile identity is approved — by the live Shahkar + PersonInfo
+ * inquiries or by the legacy document review — the legacy identity-document
+ * upload path is closed for good.
+ *
+ * Re-asking for a national-card or selfie upload after approval would let
+ * the retired flow contradict the completed one (a pending/rejected legacy
+ * upload sitting next to a live-verified identity). Professional documents
+ * (license, certificate) are service evidence, not identity proof, and are
+ * never blocked by this predicate.
+ */
+export function legacyIdentityUploadBlocked(
+  profileStatus: string | null | undefined,
+  documentType: string | null | undefined
+): boolean {
+  return isIdentityApproved(profileStatus) && isIdentityDocumentType(documentType);
+}
+
 /** Human-facing label and severity for the shared identity-state vocabulary. */
 export function identityStateLabelFa(state: IdentityState): string {
   switch (state) {

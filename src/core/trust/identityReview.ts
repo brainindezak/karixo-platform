@@ -28,6 +28,7 @@
 import { desc, eq, sql } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import {
+  specialistOnboardingIdentity,
   specialistProfiles,
   verificationDocuments,
   verificationEvents,
@@ -97,6 +98,39 @@ export interface IdentityReviewEventContext {
  */
 export type IdentityReviewStatus = "approved" | "rejected" | "pending";
 
+/**
+ * Decide the persisted identity status for one document review.
+ *
+ * The legacy rule derives the status purely from the identity documents:
+ * both approved → approved, any required document rejected → rejected,
+ * otherwise pending. That rule is correct ONLY for specialists whose
+ * identity came from those documents.
+ *
+ * A specialist whose identity was completed through the live inquiries
+ * (Shahkar + PersonInfo, `apiir-live` evidence in
+ * `specialist_onboarding_identity`) holds the strongest identity proof the
+ * platform has. A later document review — including a review of an old
+ * pending upload, or of an unrelated professional document — must NEVER
+ * recompute that approval away to pending/rejected: the two paths would
+ * contradict each other on the same account. So when live evidence exists
+ * and the profile is currently approved, approval is preserved verbatim.
+ * An explicit non-approved current status (e.g. an admin suspension) is
+ * still respected — preservation only refuses to DOWNGRADE an approval.
+ */
+export function resolveIdentityReviewStatus(input: {
+  requiredDocumentsApproved: boolean;
+  anyRequiredDocumentRejected: boolean;
+  liveIdentityEverVerified: boolean;
+  currentStatus: string | null | undefined;
+}): IdentityReviewStatus {
+  if (input.liveIdentityEverVerified && isIdentityApproved(input.currentStatus)) {
+    return "approved";
+  }
+  if (input.requiredDocumentsApproved) return "approved";
+  if (input.anyRequiredDocumentRejected) return "rejected";
+  return "pending";
+}
+
 export interface IdentityReviewOutcome {
   specialistId: string;
   verificationStatus: IdentityReviewStatus;
@@ -157,6 +191,36 @@ export async function applyIdentityReviewOutcomeInTransaction(
     .limit(1);
   if (!profile) return null;
 
+  // Live-inquiry evidence (Shahkar + PersonInfo) is the strongest identity
+  // proof on the account. Read it under the reviewer's RLS identity (the
+  // 0121 policy grants `admin.specialists.verify` holders this SELECT) so a
+  // document review can never recompute a live approval away — see
+  // `resolveIdentityReviewStatus`. Expiry is deliberately ignored, matching
+  // `identityEverVerified` in onboarding-facts: once the inquiries have
+  // succeeded, the identity they proved does not lapse back into the legacy
+  // document flow.
+  const [liveIdentity] = await tx
+    .select({
+      status: specialistOnboardingIdentity.status,
+      shahkarStatus: specialistOnboardingIdentity.shahkarStatus,
+      personInfoStatus: specialistOnboardingIdentity.personInfoStatus,
+      providerSource: specialistOnboardingIdentity.providerSource,
+      providerCaseId: specialistOnboardingIdentity.providerCaseId,
+      verifiedAt: specialistOnboardingIdentity.verifiedAt,
+    })
+    .from(specialistOnboardingIdentity)
+    .where(eq(specialistOnboardingIdentity.specialistId, specialistId))
+    .limit(1);
+  const liveIdentityEverVerified = Boolean(liveIdentity) &&
+    liveIdentity?.status === "verified" &&
+    liveIdentity.shahkarStatus === "verified" &&
+    liveIdentity.personInfoStatus === "verified" &&
+    liveIdentity.providerSource === "apiir-live" &&
+    Boolean(liveIdentity.providerCaseId) &&
+    Boolean(liveIdentity.verifiedAt);
+  const liveIdentityPreserved = liveIdentityEverVerified &&
+    isIdentityApproved(profile.verificationStatus);
+
   const docRows = await tx
     .select({
       documentType: verificationDocuments.documentType,
@@ -179,11 +243,12 @@ export async function applyIdentityReviewOutcomeInTransaction(
   const anyRequiredRejected = IDENTITY_REQUIRED_DOCUMENT_TYPES.some(
     (t) => statusByType.get(t) === "rejected"
   );
-  const verificationStatus: IdentityReviewStatus = requiredApproved
-    ? "approved"
-    : anyRequiredRejected
-      ? "rejected"
-      : "pending";
+  const verificationStatus: IdentityReviewStatus = resolveIdentityReviewStatus({
+    requiredDocumentsApproved: requiredApproved,
+    anyRequiredDocumentRejected: anyRequiredRejected,
+    liveIdentityEverVerified,
+    currentStatus: profile.verificationStatus,
+  });
 
   // Level comes from the SAME derivation the profile/verification UI shows, so
   // the badge a specialist sees and the number the trust engine reads can never
@@ -195,7 +260,30 @@ export async function applyIdentityReviewOutcomeInTransaction(
     selfieApproved: docApproved("selfie"),
     licenseOrCertificateApproved: docApproved("license") || docApproved("certificate"),
   });
-  const verificationLevel = LEVEL_TO_DB[identityLevel.level];
+  const computedLevel = LEVEL_TO_DB[identityLevel.level];
+  // Status preservation extends to level: a document review must not strip
+  // the level a live-verified identity already holds. This writer only ever
+  // writes the three document-derived levels in LEVEL_TO_DB; a HIGHER tier
+  // the trust engine already granted (anything outside that writable set)
+  // is preserved verbatim while an approval is preserved — never granted
+  // here, and never revoked by an unrelated document review either.
+  const LEVEL_RANK: Record<string, number> = {
+    BASIC: 1,
+    VERIFIED: 2,
+    PROFESSIONALLY_VERIFIED: 3,
+  };
+  let verificationLevel: IdentityVerificationLevel = computedLevel;
+  if (liveIdentityPreserved) {
+    const existingLevel = profile.verificationLevel as string | null;
+    if (existingLevel && LEVEL_RANK[existingLevel] === undefined) {
+      verificationLevel = existingLevel as IdentityVerificationLevel;
+    } else if (
+      existingLevel &&
+      LEVEL_RANK[existingLevel]! > LEVEL_RANK[computedLevel]!
+    ) {
+      verificationLevel = existingLevel as IdentityVerificationLevel;
+    }
+  }
 
   const approvedDocumentCount = [...statusByType.values()].filter((s) => s === "approved").length;
   const now = new Date();
