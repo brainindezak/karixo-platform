@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { personInfoExtraction, providerFailureKind } from "../core/identity/domain";
+import { safeDbErrorDetail } from "../core/observability/error-code";
 import {
   apiIrOnboardingConfig,
   fetchOnboardingPersonInfo,
@@ -263,4 +264,46 @@ test("verification UI: reads settle independently, missing mobile is explicit, b
   for (const code of ["PROVIDER_TIMEOUT", "PROVIDER_AUTH_FAILED", "PROVIDER_REJECTED", "PROVIDER_INVALID_RESPONSE"]) {
     assert.ok(ui.includes(code), `UI must map ${code} to its own message`);
   }
+});
+
+test("safeDbErrorDetail: extracts the real SQLSTATE from behind a Drizzle wrapper, without leaking bound values", () => {
+  const wrapped = Object.assign(
+    new Error("Failed query: SELECT national_code FROM public.karixo_specialist_onboarding_read_identity($1)\nparams: a9999999-9999-5999-8999-999999999999"),
+    { params: ["a9999999-9999-5999-8999-999999999999"], cause: { code: "42804", message: "structure of query does not match function result type" } },
+  );
+  const detail = safeDbErrorDetail(wrapped);
+  assert.equal(detail.sqlstate, "42804",
+    "the SQLSTATE lives on the cause — a top-level .code check sees nothing (the production 'UNAVAILABLE' bug)");
+  assert.match(detail.detail, /structure of query does not match/);
+  assert.ok(!detail.detail.includes("a9999999"), "bound parameter values must never reach the log detail");
+  assert.ok(!JSON.stringify(detail).includes("a9999999"));
+
+  const cast = safeDbErrorDetail({ cause: { code: "22P02", message: 'invalid input syntax for type uuid: "a1111111-1111-5111-8111-111111111111"' } });
+  assert.equal(cast.sqlstate, "22P02");
+  assert.match(cast.detail, /invalid input syntax for type uuid/);
+  assert.ok(!cast.detail.includes("a1111111"), "quoted offending values must be redacted");
+
+  const missingColumn = safeDbErrorDetail({ code: "42703", message: "column u.deleted_at does not exist" });
+  assert.equal(missingColumn.sqlstate, "42703");
+  assert.match(missingColumn.detail, /deleted_at/, "bare identifiers stay visible for diagnosis");
+
+  assert.deepEqual(safeDbErrorDetail(new Error("boom")), { sqlstate: "unavailable", detail: "" });
+  assert.deepEqual(safeDbErrorDetail(null), { sqlstate: "unavailable", detail: "" });
+  assert.deepEqual(safeDbErrorDetail({ code: "42501", message: "password authentication failed for user secret-token" }),
+    { sqlstate: "42501", detail: "" }, "credential-bearing messages are dropped entirely");
+});
+
+test("migration 0124 typefix: explicit casts, no widened grants, route diagnostics use safeDbErrorDetail", () => {
+  const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
+  const sql0124 = read("drizzle/0124_specialist_onboarding_identity_read_typefix.sql");
+  assert.match(sql0124, /spp\.national_code::text/, "varchar(10) -> text requires an explicit cast in RETURN QUERY (42804 otherwise)");
+  assert.match(sql0124, /spp\.birth_date::timestamptz/);
+  assert.doesNotMatch(sql0124, /GRANT[\s\S]{0,120}TO PUBLIC/, "EXECUTE must never be granted to PUBLIC");
+  assert.doesNotMatch(sql0124, /GRANT (SELECT|UPDATE|INSERT|DELETE)[\s\S]{0,80}specialist_private_profiles/,
+    "0124 must not issue any table/column grant on the private profiles table");
+  assert.match(sql0124, /GRANT EXECUTE ON FUNCTION public\.karixo_specialist_onboarding_read_identity\(text,text,bigint,uuid,text\) TO karixo_runtime/);
+
+  const route = read("src/app/api/specialists/me/onboarding-identity/route.ts");
+  assert.equal([...route.matchAll(/safeDbErrorDetail\(cause\)/g)].length, 2,
+    "both the degraded GET read and the POST failure path must log the extracted SQLSTATE detail");
 });

@@ -795,6 +795,13 @@
       "when": 1797681600003,
       "tag": "0123_specialist_onboarding_identity_read",
       "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1797768000000,
+      "tag": "0124_specialist_onboarding_identity_read_typefix",
+      "breakpoints": true
     }
   ]
 }

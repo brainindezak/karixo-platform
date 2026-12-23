@@ -28,6 +28,7 @@ import {
   verifyOnboardingShahkar,
 } from "@/services/identity/apiir";
 import { signedProfileTxCall } from "@/services/profile/signed-profile-db";
+import { safeDbErrorDetail } from "@/core/observability/error-code";
 import { reconcileQualificationsOnIdentityApproval } from "@/core/trust/qualification-db";
 import { refreshProfileCompletionScoreInTransaction } from "@/core/specialist/profileCompletion-db";
 
@@ -280,10 +281,10 @@ export async function GET(req: NextRequest) {
         readLockedIdentity(tx, auth.userId, specialistId));
       lockedReadable = true;
     } catch (cause) {
-      const code = (cause as { code?: unknown } | null)?.code;
-      console.warn("Specialist onboarding locked-identity read degraded", {
-        failure: typeof code === "string" ? code.replace(/[^A-Z0-9]/g, "").slice(0, 20) || "UNAVAILABLE" : "UNAVAILABLE",
-      });
+      // Drizzle wraps PostgreSQL errors (no top-level .code; the SQLSTATE
+      // lives on .cause and the wrapper message embeds bound parameters).
+      // Log only the extracted SQLSTATE + redacted database message.
+      console.warn("Specialist onboarding locked-identity read degraded", safeDbErrorDetail(cause));
     }
 
     const data = buildIdentityState({ user, priv, ev, lockedReadable });
@@ -315,6 +316,7 @@ export async function POST(req: NextRequest) {
       if (code === "MOBILE_UNAVAILABLE") return error(code, "شماره موبایل ثبت‌شدهٔ حساب یافت نشد", 409);
       console.warn("Specialist onboarding identity failed", {
         failure: code.replace(/[^A-Z0-9_]/g, "").slice(0, 80) || "DATABASE_ERROR",
+        ...safeDbErrorDetail(cause),
       });
       return error("IDENTITY_UNCONFIRMED", "ثبت نتیجهٔ استعلام تایید نشد؛ پیش از تلاش دوباره وضعیت را بررسی کنید", 503);
     }

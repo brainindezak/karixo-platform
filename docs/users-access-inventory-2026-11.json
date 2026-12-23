@@ -1068,7 +1068,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/specialists/me/onboarding-identity/route.ts",
-      "line": 171,
+      "line": 172,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "readIdentityState",
@@ -1085,7 +1085,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/specialists/me/onboarding-identity/route.ts",
-      "line": 260,
+      "line": 261,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1104,7 +1104,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/specialists/me/onboarding-identity/route.ts",
-      "line": 336,
+      "line": 338,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
