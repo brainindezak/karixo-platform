@@ -33,6 +33,22 @@ import { CAPABILITY_MODULE_BY_KEY } from "./modules";
  */
 const NAV_CAPABILITY_KEYS = ["offers", "jobs", "calendar", "payout", "services"] as const;
 
+/**
+ * Presentation state for one nav link. Pure and exported for tests:
+ * only a KNOWN hidden state omits the link; unknown/loading/error state is
+ * locked — a temporary read failure must never render a section as open.
+ */
+export function navLinkPresentation(
+  status: string | undefined,
+  known: boolean
+): "hidden" | "locked" | "enabled" {
+  if (status === "hidden") return "hidden";
+  // Only an explicitly resolved "enabled" opens the link. Unknown read
+  // state, a missing capability, or any unexpected status all fail closed.
+  if (!known || status !== "enabled") return "locked";
+  return "enabled";
+}
+
 export interface CapabilityNavLinksProps {
   /** Fires the capability query only for a specialist session. */
   enabled: boolean;
@@ -49,11 +65,13 @@ export function CapabilityNavLinks({
   const capabilitiesQuery = useCapabilitiesQuery(enabled);
   const capabilities = capabilitiesQuery.data?.capabilities;
 
-  // While the capability list is unknown, render the links WITHOUT lock state
-  // rather than nothing: hiding the menu until a fetch resolves would make the
-  // workspace look broken, and an unadorned link is never a permission grant.
-  // (The reverse — showing an action the server will refuse — is fine here
-  // because these are navigations to pages, not protected mutations.)
+  // FAIL-CLOSED while the capability list is unknown (still loading, or the
+  // read failed): every link renders WITH its lock until the server-resolved
+  // state arrives. An unadorned link during a slow or broken read reads as
+  // "unlocked" — exactly the wrong story for temporary API/DB errors, which
+  // must never make a locked section look open. The server remains the real
+  // gate either way; this keeps the picture honest while it answers.
+  const known = capabilitiesQuery.data !== undefined;
   const byKey = new Map((capabilities ?? []).map((c) => [c.key, c]));
 
   return (
@@ -63,9 +81,11 @@ export function CapabilityNavLinks({
         if (!meta) return null;
 
         const capability = byKey.get(key);
-        // Hidden → omitted entirely. Unknown (still loading) → shown unadorned.
-        if (capability?.status === "hidden") return null;
-        const locked = capability?.status === "locked";
+        // Hidden → omitted entirely (only a KNOWN hidden hides; unknown
+        // state must never hide or unlock). Unknown (loading/error) → locked.
+        const presentation = navLinkPresentation(capability?.status, known);
+        if (presentation === "hidden") return null;
+        const locked = presentation === "locked";
 
         const href = capability?.href ?? meta.href ?? "/specialist/dashboard";
 
@@ -84,7 +104,9 @@ export function CapabilityNavLinks({
             // lock and offers the next action. That is the ladder, not a dead-end.
             aria-label={
               locked
-                ? `${meta.titleFa} — قفل، برای دیدن پیش‌نیازها باز کنید`
+                ? known
+                  ? `${meta.titleFa} — قفل، برای دیدن پیش‌نیازها باز کنید`
+                  : `${meta.titleFa} — وضعیت دسترسی در حال بررسی است`
                 : meta.titleFa
             }
           >

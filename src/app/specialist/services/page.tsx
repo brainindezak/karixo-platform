@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   Globe,
@@ -26,6 +28,8 @@ import { DELIVERY_MODE_LABELS, type DeliveryMode, PRICE_OVERRIDE_BOUNDS } from "
 import { ShieldCheck } from "lucide-react";
 import type { SpecialistServiceCatalogEntry } from "@/core/specialist/serviceCatalog";
 import type { PrimaryServiceSelection } from "@/components/specialist/SpecialtySelector";
+import { firstIncompleteSpecialistOnboardingPath } from "@/core/specialist/onboardingState";
+import { queryKeys } from "@/core/hooks/queries/keys";
 
 // The picker is DB-authoritative and retains root category, subcategory, optional
 // catalog group, service risk, and public catalog keywords for robust search.
@@ -150,6 +154,8 @@ function Toggle({
 }
 
 export default function SpecialistServicesPage() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const [loading, setLoading] = useState(true);
   const [configLoading, setConfigLoading] = useState(true);
   const [configLoadError, setConfigLoadError] = useState(false);
@@ -367,6 +373,38 @@ export default function SpecialistServicesPage() {
         playSuccessChime();
         showToast("success", data.message || "ذخیره شد");
         load();
+        // Refresh the server-derived surfaces so locks/nav reflect this save
+        // immediately instead of after the cache window. During the
+        // onboarding journey (?onboarding=1), continue to the FIRST
+        // incomplete step computed from fresh DB facts — never from local
+        // state — and stay put entirely if the facts cannot be read
+        // (fail-closed: a temporary read error must not redirect, loop, or
+        // unlock anything).
+        void queryClient.invalidateQueries({ queryKey: queryKeys.specialistCapabilities.all });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.specialistOnboarding.all });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.specialistQualifications.all });
+        const onboardingJourney =
+          new URLSearchParams(window.location.search).get("onboarding") === "1";
+        if (onboardingJourney) {
+          try {
+            const factsResponse = await fetch("/api/specialists/me/onboarding", {
+              cache: "no-store",
+              headers: authHeaders(),
+            });
+            const factsBody = await factsResponse.json().catch(() => null);
+            const facts = factsBody?.success ? factsBody.data?.facts : null;
+            const nextPath = facts ? firstIncompleteSpecialistOnboardingPath(facts) : null;
+            if (nextPath === "/specialist/verification") {
+              router.replace("/specialist/verification?onboarding=1");
+            } else if (nextPath === null && facts?.complete) {
+              router.replace("/specialist/dashboard");
+            }
+            // nextPath === "/specialist/services": the incomplete step is
+            // still this page (config not valid yet) — staying is correct.
+          } catch {
+            // Facts unreadable: remain on this page with the saved state.
+          }
+        }
       } else {
         showToast("error", data.message || "خطا در ذخیره");
       }

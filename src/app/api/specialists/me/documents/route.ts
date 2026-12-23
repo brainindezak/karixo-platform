@@ -10,6 +10,7 @@ import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
 import { withRlsUserTransaction } from "@/db/rls-identity";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { ALLOWED_DOCUMENT_TYPES } from "@/db/service-requirements";
+import { legacyIdentityUploadBlocked } from "@/core/trust/identityStatus";
 import { isAllowedUploadMime } from "@/services/storage/file-limits";
 
 // ─── SPECIALIST VERIFICATION DOCUMENTS ─────────────────────────────────────
@@ -84,9 +85,18 @@ export async function POST(req: NextRequest) {
         async (tx) => {
           // Match the batch endpoint's owner lock so two tabs cannot submit a
           // replacement while an earlier copy of this type is still pending.
-          const locked = await tx.execute(sql`SELECT id FROM specialist_profiles WHERE id = ${profileId} FOR UPDATE`);
-          const lockRows = (locked as unknown as { rows?: unknown[] }).rows ?? [];
+          const locked = await tx.execute(sql`SELECT id, verification_status AS "verificationStatus" FROM specialist_profiles WHERE id = ${profileId} FOR UPDATE`);
+          const lockRows = (locked as unknown as { rows?: Array<{ verificationStatus?: string | null }> }).rows ?? [];
           if (!lockRows.length) return { kind: "profile-missing" as const };
+          // The legacy identity-document path closes the moment the identity
+          // is approved (live Shahkar + PersonInfo, or legacy review). A
+          // national-card/selfie upload after that point could only ever
+          // contradict the completed identity, so it is refused here — the
+          // same rule the qualifications UI applies. Professional documents
+          // (license, certificate) are unaffected.
+          if (legacyIdentityUploadBlocked(lockRows[0]?.verificationStatus, documentType)) {
+            return { kind: "identity-verified" as const };
+          }
           const pending = await tx.select({ id: verificationDocuments.id })
             .from(verificationDocuments)
             .where(and(
@@ -144,6 +154,9 @@ export async function POST(req: NextRequest) {
       }
       if (result.kind === "pending") {
         return NextResponse.json({ error: "DOCUMENT_REVIEW_PENDING", message: "برای این نوع مدرک، نسخه‌ای در انتظار بررسی است" }, { status: 409 });
+      }
+      if (result.kind === "identity-verified") {
+        return NextResponse.json({ error: "IDENTITY_ALREADY_VERIFIED", message: "هویت شما قبلاً تأیید شده است؛ بارگذاری کارت ملی یا عکس سلفی برای احراز هویت دیگر لازم نیست." }, { status: 409 });
       }
       if (result.kind === "invalid-file") {
         return validationError(

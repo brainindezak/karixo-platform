@@ -1035,9 +1035,11 @@ function testVerificationPolicyResolver() {
     "live identity and photo flow"
   );
   check(
-    "4c. per-service document requirements stay server-resolved and uploadable after activation",
+    "4c. per-service document requirements stay server-resolved and uploadable after activation; legacy identity cards retire once identity is approved",
     qualificationsPage.includes('fetch("/api/specialists/me"') &&
-      qualificationsPage.includes("verificationPolicy.documentRequirements.map") &&
+      qualificationsPage.includes("visibleDocumentRequirements.map") &&
+      qualificationsPage.includes("IDENTITY_REQUIRED_DOCUMENT_TYPES") &&
+      qualificationsPage.includes("policyIdentityApproved") &&
       qualificationsPage.includes("<DocumentSubmissionCard") &&
       qualificationsPage.includes("onSubmitted={refreshVerificationData}"),
     "qualification document submission"

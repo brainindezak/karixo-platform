@@ -493,7 +493,12 @@ console.log("\n══════ 46. PHASE 4 — WORKFLOWS, PRICING, ONBOARDING
     !/if \(locked\) return null/.test(navSrc));
 
   check("5b. a hidden destination is omitted (but still 403s server-side)",
-    /capability\?\.status === "hidden"/.test(navSrc) && /return null/.test(navSrc));
+    /navLinkPresentation\(capability\?\.status, known\)/.test(navSrc) &&
+    /status === "hidden"/.test(navSrc) && /presentation === "hidden"/.test(navSrc) &&
+    /return null/.test(navSrc));
+
+  check("5b2. unknown capability state renders LOCKED, never open (fail-closed while loading/on read error)",
+    /!known \|\| status !== "enabled"/.test(navSrc) && /return "locked"/.test(navSrc));
 
   check("5c. the query fires only for a specialist session",
     /useCapabilitiesQuery\(enabled\)/.test(navSrc) &&

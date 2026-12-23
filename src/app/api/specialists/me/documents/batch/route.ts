@@ -11,6 +11,7 @@ import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
 import { logActivity } from "@/app/api/_lib/activity";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { isDocumentType } from "@/db/service-requirements";
+import { legacyIdentityUploadBlocked } from "@/core/trust/identityStatus";
 import { isAllowedUploadMime } from "@/services/storage/file-limits";
 
 export const runtime = "nodejs";
@@ -91,9 +92,19 @@ export async function POST(req: NextRequest) {
         async (tx) => {
           // Serialize this route with concurrent batches and legacy single-file
           // submissions. The owner profile is the stable lock for this upload set.
-          const profileLock = await tx.execute(sql`SELECT id FROM specialist_profiles WHERE id = ${capGate.specialistId} FOR UPDATE`);
-          const lockRows = (profileLock as unknown as { rows?: unknown[] }).rows ?? [];
+          const profileLock = await tx.execute(sql`SELECT id, verification_status AS "verificationStatus" FROM specialist_profiles WHERE id = ${capGate.specialistId} FOR UPDATE`);
+          const lockRows = (profileLock as unknown as { rows?: Array<{ verificationStatus?: string | null }> }).rows ?? [];
           if (!lockRows.length) return { kind: "profile-missing" as const };
+
+          // Identity already approved ⇒ the batch must not smuggle in legacy
+          // national-card/selfie uploads next to the completed identity.
+          // The whole batch is refused atomically (same rule as the
+          // single-file route and the qualifications UI) so a mixed batch
+          // can never half-land. Professional documents are unaffected.
+          const profileStatus = lockRows[0]?.verificationStatus ?? null;
+          if (parsed.data.documents.some((item) => legacyIdentityUploadBlocked(profileStatus, item.documentType))) {
+            return { kind: "identity-verified" as const };
+          }
 
           const types = [...new Set(parsed.data.documents.map((item) => item.documentType))];
           const pending = await tx.select({ documentType: verificationDocuments.documentType })
@@ -142,6 +153,7 @@ export async function POST(req: NextRequest) {
 
       if (inserted.kind === "profile-missing") return json({ error: "NOT_FOUND" }, 404);
       if (inserted.kind === "pending") return json({ error: "DOCUMENT_REVIEW_PENDING", documentTypes: inserted.types }, 409);
+      if (inserted.kind === "identity-verified") return json({ error: "IDENTITY_ALREADY_VERIFIED", message: "هویت شما قبلاً تأیید شده است؛ بارگذاری کارت ملی یا عکس سلفی برای احراز هویت دیگر لازم نیست." }, 409);
       if (inserted.kind === "invalid-file") return json({ error: "INVALID_FILE", message: "فایل باید بارگذاری خصوصی و متعلق به حساب شما باشد" }, 400);
 
       await logActivity({

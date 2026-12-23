@@ -378,7 +378,7 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
           offenders.push(`${f}: declares duplicate document metadata`);
         }
       }
-      if (!qualificationsPage.includes("verificationPolicy.documentRequirements.map") ||
+      if (!qualificationsPage.includes("visibleDocumentRequirements.map") ||
           !qualificationsPage.includes("DocumentSubmissionCard") ||
           !qualificationsPage.includes("fetch(\"/api/specialists/me\"")) {
         offenders.push("qualifications page does not consume the server-resolved policy and submission card");

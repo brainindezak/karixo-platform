@@ -227,7 +227,7 @@ export async function stepUpAsStaff(admin: APIRequestContext): Promise<void> {
     throw new Error("Use run-local-acceptance.sh to create a disposable staff TOTP fixture");
   }
   const secret=await readFile(file,"utf8");
-  const maxAttempts = 4;
+  const maxAttempts = 8;
   for (let attempt=0; attempt<maxAttempts; attempt++) {
     const timeStep=Math.floor(Date.now()/30_000);
     const response = await admin.post("/api/auth/stepup/totp/verify", {
@@ -242,6 +242,19 @@ export async function stepUpAsStaff(admin: APIRequestContext): Promise<void> {
     // or weaken the endpoint's replay protection.
     if (attempt + 1 < maxAttempts && response.status()===400 && body.error==="INVALID_TOTP") {
       await setTimeout(Math.max(0,(timeStep+1)*30_000+100-Date.now()));
+      continue;
+    }
+    // The shared fixture account also shares the endpoint's per-minute
+    // account budget (8/min), so parallel specs can legitimately exhaust it
+    // and earn a 429. That is the product limit working as designed — wait
+    // out the advertised Retry-After window and retry with a fresh code
+    // instead of failing the spec; the limit itself is never weakened.
+    if (attempt + 1 < maxAttempts && response.status()===429) {
+      const retryAfter = Number(response.headers()["retry-after"] ?? "");
+      const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(retryAfter, 65) * 1000 + 250
+        : 5_000;
+      await setTimeout(waitMs);
       continue;
     }
     const reason = typeof body.error === "string" ? ` ${body.error}` : "";
