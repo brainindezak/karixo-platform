@@ -23,6 +23,9 @@ type IdentityState = {
   lastName: string | null;
   verifiedAt: string | null;
   expiresAt: string | null;
+  // False only when the signed locked-identity read was unavailable and the
+  // masked code / birth-date display fields degraded to null (see GET).
+  lockedIdentityReadable?: boolean;
   providerConfigured: { shahkar: boolean; personInfo: boolean };
 };
 type OnboardingFacts = {
@@ -46,6 +49,16 @@ const photoLabels: Record<string, string> = {
   rejected: "عکس پرسنلی رد شده است؛ دلیل بررسی را بخوانید و عکس تازه بفرستید",
 };
 
+// Distinct provider-failure messages (server error codes). A timeout or a
+// credential failure must never read like an identity mismatch.
+const providerErrorMessages: Record<string, string> = {
+  PROVIDER_TIMEOUT: "پاسخ سرویس استعلام بیش از حد طول کشید؛ کمی بعد دوباره تلاش کنید.",
+  PROVIDER_AUTH_FAILED: "احراز هویت سرویس استعلام ناموفق بوده است؛ با پشتیبانی تماس بگیرید.",
+  PROVIDER_REJECTED: "سرویس استعلام درخواست را نپذیرفت؛ کمی بعد دوباره تلاش کنید.",
+  PROVIDER_INVALID_RESPONSE: "پاسخ نامعتبر از سرویس استعلام دریافت شد؛ کمی بعد دوباره تلاش کنید.",
+  PROVIDER_UNAVAILABLE: "سرویس استعلام در دسترس نیست؛ کمی بعد دوباره تلاش کنید.",
+};
+
 /**
  * Integrated specialist onboarding verification, in the exact order of the
  * registration flow:
@@ -63,6 +76,10 @@ export function SpecialistOnboardingVerification() {
   const [photo, setPhoto] = useState<PersonnelPhoto>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  // Per-resource read failures, tracked independently so one failing request
+  // never blanks the others ( previously Promise.all discarded everything).
+  const [identityReadFailed, setIdentityReadFailed] = useState(false);
+  const [factsReadFailed, setFactsReadFailed] = useState(false);
 
   const [nationalCode, setNationalCode] = useState("");
   const [birthDate, setBirthDate] = useState("");
@@ -87,34 +104,54 @@ export function SpecialistOnboardingVerification() {
   const refresh = useCallback(async (signal?: AbortSignal) => {
     setRefreshing(true);
     try {
-      const [identityResponse, onboardingResponse, photoResponse] = await Promise.all([
+      // Each read settles independently: a failing photo/facts request must
+      // never blank the identity state (registered mobile, provider flags),
+      // and a failing identity read must never hide the photo state.
+      const [identityResult, onboardingResult, photoResult] = await Promise.allSettled([
         fetch("/api/specialists/me/onboarding-identity", { cache: "no-store", headers: authHeaders(), signal }),
         fetch("/api/specialists/me/onboarding", { cache: "no-store", headers: authHeaders(), signal }),
         fetch("/api/specialists/me/personnel-photo", { cache: "no-store", headers: authHeaders(), signal }),
       ]);
+      const parse = async (result: PromiseSettledResult<Response>) => {
+        if (result.status !== "fulfilled") return null;
+        const body = await result.value.json().catch(() => null);
+        return result.value.ok && body?.success ? body : null;
+      };
       const [identityBody, onboardingBody, photoBody] = await Promise.all([
-        identityResponse.json().catch(() => null),
-        onboardingResponse.json().catch(() => null),
-        photoResponse.json().catch(() => null),
+        parse(identityResult), parse(onboardingResult), parse(photoResult),
       ]);
-      if (!identityResponse.ok || !identityBody?.success || !onboardingResponse.ok || !onboardingBody?.success || !photoResponse.ok || !photoBody?.success) {
-        throw new Error("onboarding-read-failed");
-      }
-      setIdentityState(identityBody.data as IdentityState);
-      setPhoto((photoBody.data ?? null) as PersonnelPhoto);
-      const facts = onboardingBody.data?.facts as OnboardingFacts | undefined;
-      if (facts) {
-        setOnboardingFacts(facts);
+      if (signal?.aborted) return;
+
+      if (identityBody) {
+        setIdentityState(identityBody.data as IdentityState);
+        setIdentityReadFailed(false);
       } else {
-        const completed: string[] = onboardingBody.data?.completedSteps ?? [];
-        setOnboardingFacts({
-          hasServiceConfiguration: completed.includes("services"),
-          identityVerified: completed.includes("identity"),
-          complete: completed.includes("complete"),
-        });
+        setIdentityReadFailed(true);
       }
-    } catch {
-      if (!signal?.aborted) setPhotoMessage("وضعیت احراز یا عکس دریافت نشد؛ قبل از بارگذاری دوباره، وضعیت را تازه کنید.");
+
+      if (onboardingBody) {
+        setFactsReadFailed(false);
+        const facts = onboardingBody.data?.facts as OnboardingFacts | undefined;
+        if (facts) {
+          setOnboardingFacts(facts);
+        } else {
+          const completed: string[] = onboardingBody.data?.completedSteps ?? [];
+          setOnboardingFacts({
+            hasServiceConfiguration: completed.includes("services"),
+            identityVerified: completed.includes("identity"),
+            complete: completed.includes("complete"),
+          });
+        }
+      } else {
+        setFactsReadFailed(true);
+      }
+
+      if (photoBody) {
+        setPhoto((photoBody.data ?? null) as PersonnelPhoto);
+        setPhotoMessage("");
+      } else {
+        setPhotoMessage("وضعیت عکس دریافت نشد؛ برای بارگذاری ابتدا صفحه را تازه کنید.");
+      }
     } finally {
       if (!signal?.aborted) {
         setLoading(false);
@@ -134,6 +171,16 @@ export function SpecialistOnboardingVerification() {
   }, [previewUrl]);
 
   const runShahkar = async () => {
+    // Client-side completeness guard only — the server re-validates everything
+    // and always reads the mobile from the registered account, never the client.
+    if (!identityState?.mobile) {
+      setShahkarError("شماره موبایل در حساب ثبت نشده است؛ با پشتیبانی تماس بگیرید.");
+      return;
+    }
+    if (!nationalCode.trim() || !birthDate.trim()) {
+      setShahkarError("کد ملی و تاریخ تولد را وارد کنید.");
+      return;
+    }
     setShahkarBusy(true);
     setShahkarError("");
     try {
@@ -146,7 +193,7 @@ export function SpecialistOnboardingVerification() {
       const body = await response.json().catch(() => ({}));
       if (body?.data) setIdentityState(body.data as IdentityState);
       if (!response.ok) {
-        setShahkarError(body.message || "نتیجهٔ استعلام دریافت نشد؛ دوباره تلاش کنید.");
+        setShahkarError(providerErrorMessages[String(body?.error ?? "")] || body.message || "نتیجهٔ استعلام دریافت نشد؛ دوباره تلاش کنید.");
         return;
       }
       await refresh();
@@ -171,7 +218,7 @@ export function SpecialistOnboardingVerification() {
       const body = await response.json().catch(() => ({}));
       if (body?.data) setIdentityState(body.data as IdentityState);
       if (!response.ok) {
-        setPersonError(body.message || "نتیجهٔ استعلام دریافت نشد؛ دوباره تلاش کنید.");
+        setPersonError(providerErrorMessages[String(body?.error ?? "")] || body.message || "نتیجهٔ استعلام دریافت نشد؛ دوباره تلاش کنید.");
         await refresh();
         return;
       }
@@ -277,6 +324,23 @@ export function SpecialistOnboardingVerification() {
 
   const shahkarReady = Boolean(identityState?.providerConfigured.shahkar);
   const personInfoReady = Boolean(identityState?.providerConfigured.shahkar && identityState?.providerConfigured.personInfo);
+  const lockedDisplayDegraded = identityState?.lockedIdentityReadable === false;
+  const mobileMissing = Boolean(identityState) && !identityState?.mobile;
+  // The exact reason the Shahkar inquiry cannot run yet, shown next to the
+  // button instead of a silently disabled control. The server re-validates
+  // the mobile (always from the registered account) and every input anyway.
+  const shahkarBlockReason = shahkarBusy
+    ? null
+    : !identityState
+      ? "وضعیت حساب هنوز دریافت نشده است؛ «تازه‌کردن وضعیت احراز» را بزنید."
+      : !identityState.mobile
+        ? "شماره موبایل در حساب ثبت نشده است؛ با پشتیبانی تماس بگیرید."
+        : !shahkarReady
+          ? "اتصال سرویس استعلام در این محیط فعال نیست."
+          : !nationalCode.trim() || !birthDate.trim()
+            ? "برای بررسی تطابق، کد ملی و تاریخ تولد را وارد کنید."
+            : null;
+  const canRunShahkar = !shahkarBlockReason;
 
   return (
     <div className="space-y-5">
@@ -287,6 +351,21 @@ export function SpecialistOnboardingVerification() {
           مالکیت شمارهٔ موبایل حساب شما با کد ملی از طریق سرویس شاهکار (API.ir) بررسی می‌شود. شماره موبایل از هنگام ثبت‌نام آمده و قابل تغییر نیست.
         </p>
         {shahkarError && <Alert tone="danger" title="نتیجهٔ گام اول">{shahkarError}</Alert>}
+        {identityReadFailed && (
+          <Alert tone="danger" title="وضعیت حساب دریافت نشد">
+            اطلاعات حساب و وضعیت احراز از سرور خوانده نشد. اتصال اینترنت را بررسی کنید و با دکمهٔ «تازه‌کردن وضعیت احراز» در پایین صفحه دوباره تلاش کنید.
+          </Alert>
+        )}
+        {lockedDisplayDegraded && (
+          <Alert tone="warning" title="نمایش اطلاعات ثبت‌شده موقتاً ناقص است">
+            خواندن مقادیر قفل‌شدهٔ هویتی (کد ملی و تاریخ تولد ثبت‌شده) در حال حاضر ممکن نیست و به‌جای آن‌ها «—» نمایش داده می‌شود. شمارهٔ موبایل حساب همچنان از اطلاعات حساب خوانده می‌شود.
+          </Alert>
+        )}
+        {mobileMissing && (
+          <Alert tone="warning" title="شماره موبایل در حساب ثبت نشده است">
+            شمارهٔ موبایل هنگام ثبت‌نام در حساب ذخیره نشده است؛ برای تکمیل احراز هویت با پشتیبانی تماس بگیرید.
+          </Alert>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <Input
             label="شماره موبایل (از ثبت‌نام)"
@@ -342,7 +421,7 @@ export function SpecialistOnboardingVerification() {
           <Alert tone="success" title="گام اول کامل شد">تطبیق موبایل و کد ملی با شاهکار تأیید شده است.</Alert>
         ) : (
           <>
-            {!shahkarReady && (
+            {identityState && !shahkarReady && (
               <Alert tone="warning" title="سرویس استعلام در دسترس نیست">
                 در حال حاضر اتصال به سرویس استعلام هویتی برقرار نیست و نتیجه‌ای ساخته نمی‌شود. کمی بعد دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.
               </Alert>
@@ -350,11 +429,14 @@ export function SpecialistOnboardingVerification() {
             <Button
               type="button"
               loading={shahkarBusy}
-              disabled={shahkarBusy || !shahkarReady}
+              disabled={shahkarBusy || !canRunShahkar}
               onClick={() => void runShahkar()}
             >
               بررسی تطابق با شاهکار
             </Button>
+            {shahkarBlockReason && (
+              <p className="text-sm text-text-secondary" role="status">{shahkarBlockReason}</p>
+            )}
           </>
         )}
       </section>
@@ -421,7 +503,11 @@ export function SpecialistOnboardingVerification() {
         <p className="text-sm leading-7 text-text-secondary">
           عکس خصوصی شما پس از ذخیرهٔ تنظیمات خدمت و تأیید دو استعلام هویتی پذیرفته می‌شود و پس از بررسی ادمین در پروفایلتان نمایش داده می‌شود. فعال‌سازی پنل با دو استعلام بالا انجام می‌شود و به عکس وابسته نیست. قالب‌های مجاز JPEG، PNG و WebP و سقف حجم ۵ مگابایت است.
         </p>
-        {!serviceConfigured ? (
+        {factsReadFailed ? (
+          <Alert tone="warning" title="وضعیت خدمات دریافت نشد">
+            اطلاعات تنظیمات خدمت از سرور خوانده نشد؛ با دکمهٔ «تازه‌کردن وضعیت احراز» در پایین صفحه دوباره تلاش کنید. احراز هویت دو گام بالا مستقل از این تنظیم انجام می‌شود.
+          </Alert>
+        ) : !serviceConfigured ? (
           <Alert tone="info" title="ابتدا تنظیمات خدمت را ذخیره کنید">
             ارسال عکس پس از ثبت خدمت اصلی و نحوهٔ ارائه در{" "}
             <Link href="/specialist/services" className="font-bold text-accent hover:underline">صفحهٔ خدمات</Link>{" "}

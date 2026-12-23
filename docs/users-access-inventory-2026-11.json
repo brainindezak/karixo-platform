@@ -3,7 +3,7 @@
   "counts": {
     "typescriptFiles": 945,
     "drizzleAll": {
-      "from": 66,
+      "from": 67,
       "innerJoin": 14,
       "leftJoin": 23,
       "rightJoin": 0,
@@ -13,7 +13,7 @@
       "delete": 47
     },
     "drizzleProduct": {
-      "from": 44,
+      "from": 45,
       "innerJoin": 10,
       "leftJoin": 23,
       "rightJoin": 0,
@@ -1068,7 +1068,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/specialists/me/onboarding-identity/route.ts",
-      "line": 135,
+      "line": 171,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "readIdentityState",
@@ -1085,7 +1085,26 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/specialists/me/onboarding-identity/route.ts",
-      "line": 274,
+      "line": 260,
+      "operation": "from",
+      "category": "authenticated-owner",
+      "function": "<anonymous>",
+      "referencedColumns": [
+        "firstName",
+        "id",
+        "lastName",
+        "phone"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": [
+        "withRlsUserTransaction"
+      ]
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/app/api/specialists/me/onboarding-identity/route.ts",
+      "line": 336,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",

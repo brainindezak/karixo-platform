@@ -36,7 +36,11 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     // projections, no wildcard): the owner identity-state reader and the
     // registration-phone lookup for the Shahkar step. Reviewed together with
     // migration 0122; they widen no public or pre-auth surface.
-    from: 44, innerJoin: 10, leftJoin: 23, rightJoin: 0, fullJoin: 0,
+    // The GET display path additionally reads the same owner row through the
+    // proven plain-read path (session user id in WHERE, identical explicit
+    // projection) so the registered mobile survives a signed-RPC outage;
+    // locked identity values still require the 0123 RPC. Owner-scoped only.
+    from: 45, innerJoin: 10, leftJoin: 23, rightJoin: 0, fullJoin: 0,
     insert: 2, update: 16, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,
