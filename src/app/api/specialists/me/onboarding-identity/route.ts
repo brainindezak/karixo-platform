@@ -18,7 +18,9 @@ import {
   canonicalBirthDate,
   canonicalMobile,
   canonicalNationalCode,
+  providerFailureKind,
   type Evidence,
+  type ProviderFailureKind,
 } from "@/core/identity/domain";
 import {
   apiIrOnboardingConfig,
@@ -131,6 +133,40 @@ async function readLockedIdentity(
   };
 }
 
+function buildIdentityState(parts: {
+  user: { phone: string | null; firstName: string | null; lastName: string | null } | undefined;
+  priv: { nationalCode: string | null; birthDate: Date | null };
+  ev: EvidenceRow | undefined;
+  lockedReadable: boolean;
+}) {
+  const { user, priv, ev, lockedReadable } = parts;
+  const provider = apiIrOnboardingConfig();
+  const verified = isFullyVerified(ev);
+  const everVerified = isEverVerified(ev);
+  return {
+    mobile: user?.phone ?? null,
+    nationalCodeMasked: priv.nationalCode ? maskNationalCode(priv.nationalCode) : null,
+    nationalCodeLast4: priv.nationalCode ? priv.nationalCode.slice(-4) : null,
+    birthDate: priv.birthDate ? formatJalali(priv.birthDate) : null,
+    status: ev?.status ?? "not_started",
+    shahkarStatus: ev?.shahkarStatus ?? "not_started",
+    personInfoStatus: ev?.personInfoStatus ?? "not_started",
+    reasonCode: ev?.reasonCode ?? null,
+    identityVerified: verified,
+    identityEverVerified: everVerified,
+    namesLocked: everVerified,
+    firstName: user?.firstName ?? null,
+    lastName: user?.lastName ?? null,
+    verifiedAt: ev?.verifiedAt instanceof Date ? ev.verifiedAt.toISOString() : null,
+    expiresAt: ev?.expiresAt instanceof Date ? ev.expiresAt.toISOString() : null,
+    // False only on the degraded GET path (signed read unavailable): the two
+    // locked display fields are then null instead of wrong, and the UI marks
+    // the display incomplete. POST paths never degrade — they fail closed.
+    lockedIdentityReadable: lockedReadable,
+    providerConfigured: { shahkar: provider.shahkar, personInfo: provider.personInfo },
+  };
+}
+
 async function readIdentityState(tx: Tx, userId: string, specialistId: string) {
   const [user] = await tx.select({
     phone: users.phone,
@@ -148,28 +184,7 @@ async function readIdentityState(tx: Tx, userId: string, specialistId: string) {
     verifiedAt: specialistOnboardingIdentity.verifiedAt,
     expiresAt: specialistOnboardingIdentity.expiresAt,
   }).from(specialistOnboardingIdentity).where(eq(specialistOnboardingIdentity.specialistId, specialistId)).limit(1);
-
-  const provider = apiIrOnboardingConfig();
-  const verified = isFullyVerified(ev);
-  const everVerified = isEverVerified(ev);
-  return {
-    mobile: user?.phone ?? null,
-    nationalCodeMasked: priv?.nationalCode ? maskNationalCode(priv.nationalCode) : null,
-    nationalCodeLast4: priv?.nationalCode ? priv.nationalCode.slice(-4) : null,
-    birthDate: priv?.birthDate instanceof Date ? formatJalali(priv.birthDate) : null,
-    status: ev?.status ?? "not_started",
-    shahkarStatus: ev?.shahkarStatus ?? "not_started",
-    personInfoStatus: ev?.personInfoStatus ?? "not_started",
-    reasonCode: ev?.reasonCode ?? null,
-    identityVerified: verified,
-    identityEverVerified: everVerified,
-    namesLocked: everVerified,
-    firstName: user?.firstName ?? null,
-    lastName: user?.lastName ?? null,
-    verifiedAt: ev?.verifiedAt instanceof Date ? ev.verifiedAt.toISOString() : null,
-    expiresAt: ev?.expiresAt instanceof Date ? ev.expiresAt.toISOString() : null,
-    providerConfigured: { shahkar: provider.shahkar, personInfo: provider.personInfo },
-  };
+  return buildIdentityState({ user, priv, ev, lockedReadable: true });
 }
 
 interface RecordArgs {
@@ -214,17 +229,64 @@ async function recordIdentity(tx: Parameters<Parameters<typeof db.transaction>[0
 
 const UNAVAILABLE_MESSAGE = "سرویس استعلام هویتی در حال حاضر در دسترس نیست؛ کمی بعد دوباره تلاش کنید";
 
+// Distinct provider-failure handling: a timeout, a credential rejection and a
+// transport outage must never collapse into one message (and never into the
+// mismatch verdict). Codes/messages carry no upstream text and no secrets.
+const PROVIDER_FAILURES: Record<ProviderFailureKind, { code: string; message: string }> = {
+  timeout: { code: "PROVIDER_TIMEOUT", message: "پاسخ سرویس استعلام بیش از حد طول کشید؛ کمی بعد دوباره تلاش کنید" },
+  auth: { code: "PROVIDER_AUTH_FAILED", message: "احراز هویت سرویس استعلام ناموفق بوده و نتیجه‌ای ساخته نشد؛ با پشتیبانی تماس بگیرید" },
+  rejected: { code: "PROVIDER_REJECTED", message: "سرویس استعلام درخواست را نپذیرفت؛ کمی بعد دوباره تلاش کنید" },
+  invalid_response: { code: "PROVIDER_INVALID_RESPONSE", message: "پاسخ نامعتبر از سرویس استعلام دریافت شد؛ کمی بعد دوباره تلاش کنید" },
+  unavailable: { code: "PROVIDER_UNAVAILABLE", message: UNAVAILABLE_MESSAGE },
+};
+
 function failureResponse(outcome: Evidence, code: string, mismatchMessage: string, data: unknown) {
   if (outcome.status === "MISMATCH") return error(code, mismatchMessage, 422, data);
-  return error("PROVIDER_UNAVAILABLE", UNAVAILABLE_MESSAGE, 502, data);
+  const failure = PROVIDER_FAILURES[providerFailureKind(outcome)];
+  return error(failure.code, failure.message, 502, data);
 }
 
 export async function GET(req: NextRequest) {
   return withSpecialist(req, async (auth) => {
-    // The locked-identity read goes through the signed RPC, which needs a
-    // transaction (txid-bound signature) — same RLS user scope as the writes.
-    const data = await withRlsUserTransaction(db, { kind: "user", subject: auth.userId }, async (tx) =>
-      readIdentityState(tx, auth.userId, auth.ctx.profile.id));
+    const specialistId = auth.ctx.profile.id;
+    // Display state (account mobile/names + evidence statuses) uses plain
+    // granted reads — the same path getSpecialistContext already proves on
+    // every authenticated page. Only the locked national code / birth date
+    // need the signed RPC transaction (txid-bound signature, 0123). If that
+    // machinery is unavailable (e.g. signing-secret misconfiguration), the
+    // two locked display fields degrade to null with an explicit flag
+    // instead of failing the whole read — writes and PersonInfo inputs
+    // never use this degraded path and still fail closed.
+    const [user] = await db.select({
+      phone: users.phone,
+      firstName: users.firstName,
+      lastName: users.lastName,
+    }).from(users).where(eq(users.id, auth.userId)).limit(1);
+    const [ev] = await db.select({
+      status: specialistOnboardingIdentity.status,
+      shahkarStatus: specialistOnboardingIdentity.shahkarStatus,
+      personInfoStatus: specialistOnboardingIdentity.personInfoStatus,
+      providerSource: specialistOnboardingIdentity.providerSource,
+      providerCaseId: specialistOnboardingIdentity.providerCaseId,
+      reasonCode: specialistOnboardingIdentity.reasonCode,
+      verifiedAt: specialistOnboardingIdentity.verifiedAt,
+      expiresAt: specialistOnboardingIdentity.expiresAt,
+    }).from(specialistOnboardingIdentity).where(eq(specialistOnboardingIdentity.specialistId, specialistId)).limit(1);
+
+    let priv: { nationalCode: string | null; birthDate: Date | null } = { nationalCode: null, birthDate: null };
+    let lockedReadable = false;
+    try {
+      priv = await withRlsUserTransaction(db, { kind: "user", subject: auth.userId }, (tx) =>
+        readLockedIdentity(tx, auth.userId, specialistId));
+      lockedReadable = true;
+    } catch (cause) {
+      const code = (cause as { code?: unknown } | null)?.code;
+      console.warn("Specialist onboarding locked-identity read degraded", {
+        failure: typeof code === "string" ? code.replace(/[^A-Z0-9]/g, "").slice(0, 20) || "UNAVAILABLE" : "UNAVAILABLE",
+      });
+    }
+
+    const data = buildIdentityState({ user, priv, ev, lockedReadable });
     return NextResponse.json({ success: true, data }, { headers: PRIVATE_HEADERS });
   });
 }

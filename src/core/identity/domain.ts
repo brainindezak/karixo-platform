@@ -85,6 +85,22 @@ export const record = (v: unknown): v is Record<string, unknown> => !!v && typeo
 export function booleanDecision(v: unknown): Outcome {
   return v === true ? outcome("VERIFIED", "MATCH") : v === false ? outcome("MISMATCH", "NO_MATCH") : outcome("INCOMPLETE", "INVALID_RESPONSE");
 }
+export type ProviderFailureKind = "timeout" | "auth" | "rejected" | "invalid_response" | "unavailable";
+/**
+ * Classifies a non-verdict provider outcome for distinct user-facing handling
+ * (timeout vs credential failure vs transport outage …). MISMATCH is a
+ * verdict, not a failure, and is handled by callers before this. Only
+ * status/reason/httpStatus are consulted — never upstream response text.
+ */
+export function providerFailureKind(
+  outcome: Pick<Evidence, "status" | "reason" | "httpStatus">,
+): ProviderFailureKind {
+  if (outcome.reason === "TIMEOUT") return "timeout";
+  if (outcome.httpStatus === 401 || outcome.httpStatus === 403) return "auth";
+  if (outcome.status === "PROVIDER_REJECTED") return "rejected";
+  if (outcome.status === "INCOMPLETE") return "invalid_response";
+  return "unavailable";
+}
 export function personDecision(claim: IdentityClaim, v: unknown, genderCodes: readonly number[]): Outcome {
   if (!record(v) || typeof v.alive !== "boolean") return outcome("INCOMPLETE", "MISSING_VITAL_STATUS");
   if (!v.alive) return outcome("MISMATCH", "NOT_ALIVE");

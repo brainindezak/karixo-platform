@@ -185,15 +185,17 @@ export function parseGenderCodes(value: string | undefined): number[] {
 // ever fabricated and no synthetic evidence can cross into activation.
 export interface OnboardingProviderConfig { shahkar: boolean; personInfo: boolean }
 export function apiIrOnboardingConfig(env: Readonly<Record<string, string | undefined>> = process.env): OnboardingProviderConfig {
-  const token = env.APIIR_TOKEN;
+  // Hosting dashboards commonly paste secrets with stray whitespace/newlines;
+  // trimming is safe (the secret itself still must match the strict shape).
+  const token = env.APIIR_TOKEN?.trim();
   const hasToken = !!token && /^[A-Za-z0-9._~+/=-]{16,4096}$/.test(token) && env.NODE_TLS_REJECT_UNAUTHORIZED !== "0";
   return {
     shahkar: hasToken,
-    personInfo: hasToken && parseGenderCodes(env.APIIR_PERSONINFO_GENDER_CODES).length > 0,
+    personInfo: hasToken && parseGenderCodes(env.APIIR_PERSONINFO_GENDER_CODES?.trim()).length > 0,
   };
 }
 function onboardingToken(env: Readonly<Record<string, string | undefined>>): string | null {
-  const token = env.APIIR_TOKEN;
+  const token = env.APIIR_TOKEN?.trim();
   return token && /^[A-Za-z0-9._~+/=-]{16,4096}$/.test(token) && env.NODE_TLS_REJECT_UNAUTHORIZED !== "0" ? token : null;
 }
 type OnboardingTransport = (url: string, init: RequestInit) => Promise<Response | null>;
@@ -218,7 +220,7 @@ export async function fetchOnboardingPersonInfo(
   transport: OnboardingTransport = fetchTransport,
 ): Promise<Evidence> {
   const token = onboardingToken(env);
-  const genderCodes = parseGenderCodes(env.APIIR_PERSONINFO_GENDER_CODES);
+  const genderCodes = parseGenderCodes(env.APIIR_PERSONINFO_GENDER_CODES?.trim());
   if (!token || genderCodes.length === 0) return result("PROVIDER_UNAVAILABLE", "CAPABILITY_NOT_ENABLED");
   const nationalCode = canonicalNationalCode(input.nationalCode);
   const birthDate = canonicalBirthDate(input.birthDate);

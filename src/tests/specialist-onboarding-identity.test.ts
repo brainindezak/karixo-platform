@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { personInfoExtraction } from "../core/identity/domain";
+import { personInfoExtraction, providerFailureKind } from "../core/identity/domain";
 import {
   apiIrOnboardingConfig,
   fetchOnboardingPersonInfo,
@@ -175,7 +175,8 @@ test("verification UI gates each inquiry by its own provider flag and photo uplo
     "PersonInfo readiness must depend on both provider flags");
   assert.doesNotMatch(ui, /const providerReady =/,
     "a missing PersonInfo gender-code config must not disable the configured Shahkar button");
-  assert.match(ui, /disabled=\{shahkarBusy \|\| !shahkarReady\}/);
+  assert.match(ui, /disabled=\{shahkarBusy \|\| !canRunShahkar\}/,
+    "the Shahkar button must be gated by the full readiness predicate (state + mobile + provider + inputs), with the blocking reason shown");
   assert.match(ui, /disabled=\{personBusy \|\| !personInfoReady\}/);
   assert.match(ui, /const canUploadPhoto = serviceConfigured && identityVerified &&/,
     "photo upload must not be offered before identity verification");
@@ -186,4 +187,80 @@ test("verification UI gates each inquiry by its own provider flag and photo uplo
   const uploadRoute = read("src/app/api/files/upload/route.ts");
   assert.match(uploadRoute, /folder === "personnel-photo" && !facts\.identityVerified/,
     "private personnel-photo uploads must require verified identity");
+});
+
+test("providerFailureKind: timeout, credential, rejected and outage stay distinct", () => {
+  assert.equal(providerFailureKind({ status: "PROVIDER_UNAVAILABLE", reason: "TIMEOUT" }), "timeout");
+  assert.equal(providerFailureKind({ status: "PROVIDER_UNAVAILABLE", reason: "HTTP_FAILURE", httpStatus: 401 }), "auth");
+  assert.equal(providerFailureKind({ status: "PROVIDER_UNAVAILABLE", reason: "HTTP_FAILURE", httpStatus: 403 }), "auth");
+  assert.equal(providerFailureKind({ status: "PROVIDER_REJECTED", reason: "UPSTREAM_NOT_SUCCESSFUL" }), "rejected");
+  assert.equal(providerFailureKind({ status: "INCOMPLETE", reason: "INVALID_ENVELOPE" }), "invalid_response");
+  assert.equal(providerFailureKind({ status: "PROVIDER_UNAVAILABLE", reason: "CONNECTION_FAILED" }), "unavailable");
+  assert.equal(providerFailureKind({ status: "PROVIDER_UNAVAILABLE", reason: "HTTP_FAILURE", httpStatus: 500 }), "unavailable",
+    "a 5xx outage is not a credential failure");
+});
+
+test("onboarding provider config tolerates whitespace-pasted env values", () => {
+  assert.equal(apiIrOnboardingConfig({ APIIR_TOKEN: "  test-token-0123456789abcdef\n" }).shahkar, true,
+    "a token pasted with stray whitespace must still configure the provider");
+  assert.equal(apiIrOnboardingConfig({ APIIR_TOKEN: ENV.APIIR_TOKEN, APIIR_PERSONINFO_GENDER_CODES: " 1,2 " }).personInfo, true);
+  assert.equal(apiIrOnboardingConfig({ APIIR_TOKEN: "   " }).shahkar, false,
+    "trimming must never turn an absent token into a configured one");
+});
+
+test("Shahkar transport outcomes: timeout, credential rejection and disconnect are distinguishable", async () => {
+  const timeout = await verifyOnboardingShahkar({ mobile: "09123456789", nationalCode: CODE }, ENV, async () => {
+    throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+  });
+  assert.equal(timeout.status, "PROVIDER_UNAVAILABLE");
+  assert.equal(timeout.reason, "TIMEOUT");
+  assert.equal(providerFailureKind(timeout), "timeout");
+
+  const credential = await verifyOnboardingShahkar({ mobile: "09123456789", nationalCode: CODE }, ENV,
+    async () => jsonResponse({ success: false }, 401));
+  assert.equal(credential.status, "PROVIDER_UNAVAILABLE");
+  assert.equal(credential.httpStatus, 401);
+  assert.equal(providerFailureKind(credential), "auth");
+
+  const disconnect = await verifyOnboardingShahkar({ mobile: "09123456789", nationalCode: CODE }, ENV, async () => {
+    throw new TypeError("fetch failed");
+  });
+  assert.equal(disconnect.status, "PROVIDER_UNAVAILABLE");
+  assert.equal(disconnect.reason, "CONNECTION_FAILED");
+  assert.equal(providerFailureKind(disconnect), "unavailable");
+});
+
+test("onboarding-identity route: mobile is account-sourced, client cannot supply it, failures stay distinct, logs carry no PII", () => {
+  const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
+  const route = read("src/app/api/specialists/me/onboarding-identity/route.ts");
+  assert.match(route, /phone: users\.phone/, "the verified mobile must come from the registered users row");
+  assert.match(route, /mobile: user\?\.phone \?\? null/, "the displayed mobile must be the registered account phone");
+  assert.match(route, /z\.strictObject\(\{\s*\n\s*action: z\.literal\("shahkar"\)/,
+    "unknown client fields must be rejected, so a forged mobile can never reach the inquiry");
+  assert.doesNotMatch(route, /mobile: z\./, "the client must never supply the mobile");
+  assert.doesNotMatch(route, /specialistPrivateProfiles/, "locked columns are read only via the signed 0123 RPC");
+  assert.match(route, /lockedIdentityReadable/, "the degraded locked-read path must be explicit in the response");
+  for (const code of ["PROVIDER_TIMEOUT", "PROVIDER_AUTH_FAILED", "PROVIDER_REJECTED", "PROVIDER_INVALID_RESPONSE", "PROVIDER_UNAVAILABLE"]) {
+    assert.ok(route.includes(code), `route must distinguish ${code}`);
+  }
+  // The mobile used for the inquiry is read inside runShahkar from the DB row
+  // loaded above — never from the request body (asserted structurally here):
+  assert.match(route, /const mobile = user\?\.phone \? canonicalMobile\(user\.phone\) : null;/);
+  const piiLogLines = route.split("\n").filter(
+    (line) => /console\.(log|warn|error|info)/.test(line) && /(nationalCode|birthDate|mobile|token)/i.test(line),
+  );
+  assert.deepEqual(piiLogLines, [], "route logs must never interpolate identity values or secrets");
+});
+
+test("verification UI: reads settle independently, missing mobile is explicit, block reasons and provider errors are distinct", () => {
+  const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
+  const ui = read("src/app/specialist/verification/SpecialistOnboardingVerification.tsx");
+  assert.match(ui, /Promise\.allSettled\(/, "one failing read must not blank the other sections");
+  assert.match(ui, /setIdentityReadFailed\(true\)/, "an identity-read failure must surface its own alert");
+  assert.match(ui, /شماره موبایل در حساب ثبت نشده است/, "a missing registered mobile gets its own notice, not a bare dash");
+  assert.match(ui, /shahkarBlockReason/, "the disabled Shahkar button must say why");
+  assert.match(ui, /value=\{identityState\?\.mobile \?\? "—"\}/, "the mobile field reads the account mobile from identity state");
+  for (const code of ["PROVIDER_TIMEOUT", "PROVIDER_AUTH_FAILED", "PROVIDER_REJECTED", "PROVIDER_INVALID_RESPONSE"]) {
+    assert.ok(ui.includes(code), `UI must map ${code} to its own message`);
+  }
 });
