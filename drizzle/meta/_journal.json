@@ -788,6 +788,13 @@
       "when": 1797681600002,
       "tag": "0122_specialist_onboarding_identity_activation",
       "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1797681600003,
+      "tag": "0123_specialist_onboarding_identity_read",
+      "breakpoints": true
     }
   ]
 }

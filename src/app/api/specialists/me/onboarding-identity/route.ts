@@ -11,7 +11,6 @@ import { readChatJson } from "@/app/api/_lib/chat-access";
 import { logActivity } from "@/app/api/_lib/activity";
 import {
   specialistOnboardingIdentity,
-  specialistPrivateProfiles,
   specialistProfiles,
   users,
 } from "@/db/schema";
@@ -45,6 +44,12 @@ import { refreshProfileCompletionScoreInTransaction } from "@/core/specialist/pr
 // The personnel photo is NOT part of this route: it never blocks activation.
 // All persistence goes through the signed RPC from migration 0122, which
 // enforces owner binding + immutability in the database itself.
+//
+// Access boundary (migration 0080): karixo_runtime / karixo_backend_api have
+// NO column SELECT grant on specialist_private_profiles.national_code /
+// birth_date, by design. This route therefore never selects those columns
+// directly (that raises SQLSTATE 42501); the caller's own locked values are
+// read only through the signed, owner-bound RPC from migration 0123.
 
 const PRIVATE_HEADERS = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
 const EVIDENCE_VALIDITY_MS = 365 * 24 * 60 * 60 * 1000;
@@ -57,7 +62,7 @@ const personInfoSchema = z.strictObject({ action: z.literal("personinfo") });
 const error = (code: string, message: string, status: number, data?: unknown) =>
   NextResponse.json({ success: false, error: code, message, ...(data ? { data } : {}) }, { status, headers: PRIVATE_HEADERS });
 
-type DbOrTx = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type SpecialistContext = NonNullable<Awaited<ReturnType<typeof getSpecialistContext>>>;
 type SpecialistAuth = { ctx: SpecialistContext; userId: string };
 
@@ -101,17 +106,39 @@ function isEverVerified(ev: EvidenceRow | undefined | null): boolean {
     ev.providerSource === "apiir-live" && Boolean(ev.providerCaseId) && ev.verifiedAt instanceof Date;
 }
 
-async function readIdentityState(executor: DbOrTx, userId: string, specialistId: string) {
-  const [user] = await executor.select({
+/**
+ * The locked national code / birth date are readable ONLY through the signed
+ * owner-bound RPC (migration 0123): generic runtime/backend roles hold no
+ * SELECT grant on those columns (0080), so a direct Drizzle select raises
+ * SQLSTATE 42501. The RPC re-checks signature + specialist<->user binding +
+ * RLS audience, so a specialist can only ever receive their own values.
+ */
+async function readLockedIdentity(
+  tx: Tx,
+  userId: string,
+  specialistId: string,
+): Promise<{ nationalCode: string | null; birthDate: Date | null }> {
+  const result = await signedProfileTxCall<{ rows: Array<{ national_code: string | null; birth_date: Date | string | null }> }>(
+    tx,
+    (xid, nonce) => `karixo.specialist.onboarding.identity.read.v1|${xid}|${nonce}|${specialistId}|${userId}`,
+    (xid, nonce, signature) => sql`SELECT national_code, birth_date FROM public.karixo_specialist_onboarding_read_identity(
+      ${specialistId}, ${userId}, ${xid}::bigint, ${nonce}::uuid, ${signature})`,
+  );
+  const row = result.rows[0];
+  return {
+    nationalCode: row?.national_code ?? null,
+    birthDate: row?.birth_date ? new Date(row.birth_date) : null,
+  };
+}
+
+async function readIdentityState(tx: Tx, userId: string, specialistId: string) {
+  const [user] = await tx.select({
     phone: users.phone,
     firstName: users.firstName,
     lastName: users.lastName,
   }).from(users).where(eq(users.id, userId)).limit(1);
-  const [priv] = await executor.select({
-    nationalCode: specialistPrivateProfiles.nationalCode,
-    birthDate: specialistPrivateProfiles.birthDate,
-  }).from(specialistPrivateProfiles).where(eq(specialistPrivateProfiles.specialistId, specialistId)).limit(1);
-  const [ev] = await executor.select({
+  const priv = await readLockedIdentity(tx, userId, specialistId);
+  const [ev] = await tx.select({
     status: specialistOnboardingIdentity.status,
     shahkarStatus: specialistOnboardingIdentity.shahkarStatus,
     personInfoStatus: specialistOnboardingIdentity.personInfoStatus,
@@ -194,7 +221,10 @@ function failureResponse(outcome: Evidence, code: string, mismatchMessage: strin
 
 export async function GET(req: NextRequest) {
   return withSpecialist(req, async (auth) => {
-    const data = await readIdentityState(db, auth.userId, auth.ctx.profile.id);
+    // The locked-identity read goes through the signed RPC, which needs a
+    // transaction (txid-bound signature) — same RLS user scope as the writes.
+    const data = await withRlsUserTransaction(db, { kind: "user", subject: auth.userId }, async (tx) =>
+      readIdentityState(tx, auth.userId, auth.ctx.profile.id));
     return NextResponse.json({ success: true, data }, { headers: PRIVATE_HEADERS });
   });
 }
@@ -238,31 +268,35 @@ async function runShahkar(auth: SpecialistAuth, input: z.infer<typeof shahkarSch
   }
   const birthDate = jalaliToDate(birthJalali);
 
-  const [user] = await db.select({ phone: users.phone }).from(users).where(eq(users.id, auth.userId)).limit(1);
-  const [priv] = await db.select({
-    nationalCode: specialistPrivateProfiles.nationalCode,
-    birthDate: specialistPrivateProfiles.birthDate,
-  }).from(specialistPrivateProfiles).where(eq(specialistPrivateProfiles.specialistId, specialistId)).limit(1);
-  const [ev] = await db.select({
-    status: specialistOnboardingIdentity.status,
-    shahkarStatus: specialistOnboardingIdentity.shahkarStatus,
-    personInfoStatus: specialistOnboardingIdentity.personInfoStatus,
-    providerSource: specialistOnboardingIdentity.providerSource,
-    providerCaseId: specialistOnboardingIdentity.providerCaseId,
-    reasonCode: specialistOnboardingIdentity.reasonCode,
-    verifiedAt: specialistOnboardingIdentity.verifiedAt,
-    expiresAt: specialistOnboardingIdentity.expiresAt,
-  }).from(specialistOnboardingIdentity).where(eq(specialistOnboardingIdentity.specialistId, specialistId)).limit(1);
+  // Pre-reads run inside one RLS user transaction: the locked identity
+  // values come from the signed read RPC (0123), never a direct column select.
+  const preRead = await withRlsUserTransaction(db, { kind: "user", subject: auth.userId }, async (tx) => {
+    const [user] = await tx.select({ phone: users.phone }).from(users).where(eq(users.id, auth.userId)).limit(1);
+    const priv = await readLockedIdentity(tx, auth.userId, specialistId);
+    const [ev] = await tx.select({
+      status: specialistOnboardingIdentity.status,
+      shahkarStatus: specialistOnboardingIdentity.shahkarStatus,
+      personInfoStatus: specialistOnboardingIdentity.personInfoStatus,
+      providerSource: specialistOnboardingIdentity.providerSource,
+      providerCaseId: specialistOnboardingIdentity.providerCaseId,
+      reasonCode: specialistOnboardingIdentity.reasonCode,
+      verifiedAt: specialistOnboardingIdentity.verifiedAt,
+      expiresAt: specialistOnboardingIdentity.expiresAt,
+    }).from(specialistOnboardingIdentity).where(eq(specialistOnboardingIdentity.specialistId, specialistId)).limit(1);
 
-  if (isFullyVerified(ev)) {
-    return NextResponse.json({ success: true, data: await readIdentityState(db, auth.userId, specialistId) }, { headers: PRIVATE_HEADERS });
+    if (isFullyVerified(ev) || (ev?.shahkarStatus === "verified" && priv.nationalCode === nationalCode)) {
+      return { state: await readIdentityState(tx, auth.userId, specialistId) };
+    }
+    return { user, priv, ev };
+  });
+  if ("state" in preRead) {
+    return NextResponse.json({ success: true, data: preRead.state }, { headers: PRIVATE_HEADERS });
   }
-  if (priv?.nationalCode && priv.nationalCode !== nationalCode) throw new Error("NATIONAL_CODE_LOCKED");
-  if (priv?.nationalCode && priv.birthDate instanceof Date && formatJalali(priv.birthDate) !== birthJalali) {
+  const { user, priv, ev } = preRead;
+
+  if (priv.nationalCode && priv.nationalCode !== nationalCode) throw new Error("NATIONAL_CODE_LOCKED");
+  if (priv.nationalCode && priv.birthDate && formatJalali(priv.birthDate) !== birthJalali) {
     throw new Error("BIRTH_DATE_LOCKED");
-  }
-  if (ev?.shahkarStatus === "verified" && priv?.nationalCode === nationalCode) {
-    return NextResponse.json({ success: true, data: await readIdentityState(db, auth.userId, specialistId) }, { headers: PRIVATE_HEADERS });
   }
 
   const mobile = user?.phone ? canonicalMobile(user.phone) : null;
@@ -288,8 +322,8 @@ async function runShahkar(auth: SpecialistAuth, input: z.infer<typeof shahkarSch
       return readIdentityState(tx, auth.userId, specialistId);
     }
 
-    const lockedNational = priv?.nationalCode ?? null;
-    const lockedBirth = priv?.birthDate instanceof Date ? priv.birthDate : null;
+    const lockedNational = priv.nationalCode;
+    const lockedBirth = priv.birthDate;
     const base: RecordArgs = {
       specialistId, userId: auth.userId,
       nationalCode: lockedNational, birthDate: lockedBirth,
@@ -325,25 +359,29 @@ async function runShahkar(auth: SpecialistAuth, input: z.infer<typeof shahkarSch
 async function runPersonInfo(auth: SpecialistAuth) {
   const specialistId = auth.ctx.profile.id;
 
-  const [priv] = await db.select({
-    nationalCode: specialistPrivateProfiles.nationalCode,
-    birthDate: specialistPrivateProfiles.birthDate,
-  }).from(specialistPrivateProfiles).where(eq(specialistPrivateProfiles.specialistId, specialistId)).limit(1);
-  const [ev] = await db.select({
-    status: specialistOnboardingIdentity.status,
-    shahkarStatus: specialistOnboardingIdentity.shahkarStatus,
-    personInfoStatus: specialistOnboardingIdentity.personInfoStatus,
-    providerSource: specialistOnboardingIdentity.providerSource,
-    providerCaseId: specialistOnboardingIdentity.providerCaseId,
-    reasonCode: specialistOnboardingIdentity.reasonCode,
-    verifiedAt: specialistOnboardingIdentity.verifiedAt,
-    expiresAt: specialistOnboardingIdentity.expiresAt,
-  }).from(specialistOnboardingIdentity).where(eq(specialistOnboardingIdentity.specialistId, specialistId)).limit(1);
-
-  if (isFullyVerified(ev)) {
-    return NextResponse.json({ success: true, data: await readIdentityState(db, auth.userId, specialistId) }, { headers: PRIVATE_HEADERS });
+  // Pre-reads run inside one RLS user transaction: the locked identity
+  // values come from the signed read RPC (0123), never a direct column select.
+  const preRead = await withRlsUserTransaction(db, { kind: "user", subject: auth.userId }, async (tx) => {
+    const priv = await readLockedIdentity(tx, auth.userId, specialistId);
+    const [ev] = await tx.select({
+      status: specialistOnboardingIdentity.status,
+      shahkarStatus: specialistOnboardingIdentity.shahkarStatus,
+      personInfoStatus: specialistOnboardingIdentity.personInfoStatus,
+      providerSource: specialistOnboardingIdentity.providerSource,
+      providerCaseId: specialistOnboardingIdentity.providerCaseId,
+      reasonCode: specialistOnboardingIdentity.reasonCode,
+      verifiedAt: specialistOnboardingIdentity.verifiedAt,
+      expiresAt: specialistOnboardingIdentity.expiresAt,
+    }).from(specialistOnboardingIdentity).where(eq(specialistOnboardingIdentity.specialistId, specialistId)).limit(1);
+    if (isFullyVerified(ev)) return { state: await readIdentityState(tx, auth.userId, specialistId) };
+    return { priv, ev };
+  });
+  if ("state" in preRead) {
+    return NextResponse.json({ success: true, data: preRead.state }, { headers: PRIVATE_HEADERS });
   }
-  if (!priv?.nationalCode || !(priv.birthDate instanceof Date) || ev?.shahkarStatus !== "verified") {
+  const { priv, ev } = preRead;
+
+  if (!priv.nationalCode || !priv.birthDate || ev?.shahkarStatus !== "verified") {
     throw new Error("SHAHKAR_REQUIRED");
   }
 
