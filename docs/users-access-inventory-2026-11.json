@@ -3840,7 +3840,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 612,
+      "line": 614,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3866,7 +3866,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 681,
+      "line": 683,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3880,7 +3880,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 695,
+      "line": 697,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3907,7 +3907,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 708,
+      "line": 710,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3931,7 +3931,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 794,
+      "line": 799,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3945,7 +3945,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 795,
+      "line": 800,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",

@@ -3,14 +3,24 @@
 // this module only maps rows in/out of PostgreSQL. All writes here are
 // server-side; client input can never set a qualification status.
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { specialistServiceQualifications } from "@/db/schema";
 import {
+  specialistPortfolio,
+  specialistProfiles,
+  specialistServiceQualifications,
+  verificationDocuments,
+} from "@/db/schema";
+import {
+  buildEvidenceSnapshot,
   computeInitialQualification,
+  evaluateQualificationReview,
   getServiceEligibility,
+  type EvidenceSnapshot,
   type QualificationRowLike,
+  type ReviewVerdict,
 } from "./qualification";
+import { isDocumentEffective } from "./documentValidity";
 import { type ServiceRiskProfile, type ServiceRiskLevel } from "@/db/service-risk";
 import { serviceSlugFromId } from "@/db/service-ids";
 import { services } from "@/db/schema";
@@ -45,6 +55,111 @@ async function resolveProfilesForIds(
   return byId;
 }
 
+interface QualificationEvidenceContext {
+  evidence: EvidenceSnapshot;
+  licenseScopes: string[];
+}
+
+/**
+ * Loads the DB evidence an identity-approved qualification decision is made
+ * from — the SAME inputs the admin qualification review uses (profile
+ * counters + effectively-approved professional documents + license scopes),
+ * minus anything an admin would only know from the review form itself
+ * (references/disputes default to 0, exactly the admin route's defaults
+ * when its request body omits them). Identity proof itself is NOT part of
+ * this snapshot: the caller has already established `identityApproved`
+ * through the live Shahkar + PersonInfo process (or the legacy review that
+ * converged on the same gate) — documents here are professional evidence
+ * only.
+ */
+async function loadQualificationEvidence(
+  db: Db,
+  specialistId: string
+): Promise<QualificationEvidenceContext> {
+  const [[profile], [portfolio], docRows] = await Promise.all([
+    db
+      .select({
+        experienceYears: specialistProfiles.experienceYears,
+        completedJobs: specialistProfiles.completedJobs,
+        cancelledJobs: specialistProfiles.cancelledJobs,
+        trustScore: specialistProfiles.trustScore,
+      })
+      .from(specialistProfiles)
+      .where(eq(specialistProfiles.id, specialistId))
+      .limit(1),
+    db
+      .select({ value: count() })
+      .from(specialistPortfolio)
+      .where(eq(specialistPortfolio.specialistId, specialistId)),
+    db
+      .select({
+        documentType: verificationDocuments.documentType,
+        status: verificationDocuments.status,
+        metadata: verificationDocuments.metadata,
+        expiresAt: verificationDocuments.expiresAt,
+      })
+      .from(verificationDocuments)
+      .where(eq(verificationDocuments.specialistId, specialistId)),
+  ]);
+
+  // Only EFFECTIVELY approved documents may back a qualification decision —
+  // an expired license/certificate proves nothing today (admin-route rule).
+  const approvedRows = docRows.filter((d) =>
+    isDocumentEffective({ status: d.status, expiresAt: d.expiresAt })
+  );
+  const licenseScopes = approvedRows
+    .filter((d) => d.documentType === "license")
+    .flatMap((d) => {
+      const scope = (d.metadata as Record<string, unknown> | null)?.scope;
+      return Array.isArray(scope) ? scope.filter((x): x is string => typeof x === "string") : [];
+    });
+
+  return {
+    evidence: buildEvidenceSnapshot({
+      trustScore: Number(profile?.trustScore ?? 0),
+      approvedDocTypes: [...new Set(approvedRows.map((d) => d.documentType))],
+      workHistoryYears: Number(profile?.experienceYears ?? 0),
+      completedOrders: Number(profile?.completedJobs ?? 0),
+      portfolioCount: Number(portfolio?.value ?? 0),
+      referencesCount: 0,
+      disputeCount: 0,
+      cancelledBySpecialist: Number(profile?.cancelledJobs ?? 0),
+    }),
+    licenseScopes,
+  };
+}
+
+/**
+ * The deterministic qualification decision for a specialist whose identity
+ * is approved. This is THE moment service qualification is determined in
+ * the new process: identity first (live Shahkar + PersonInfo), then the
+ * shared engine evaluates the service against DB evidence — never the
+ * legacy identity-document rows. License-gated services only ever pass
+ * through the documented path; other tiers try experiential evidence,
+ * then documented professional evidence. A non-pass verdict is
+ * `review_required` with the engine's missing-evidence list — the row
+ * leaves the stale pre-identity `pending` limbo with an accurate reason.
+ */
+export function evaluateQualificationForApprovedIdentity(
+  risk: ServiceRiskProfile,
+  ctx: QualificationEvidenceContext
+): ReviewVerdict {
+  const base = {
+    identityApproved: true,
+    risk,
+    evidence: ctx.evidence,
+    licenseScopes: ctx.licenseScopes,
+    serviceCategorySlug: risk.categorySlug,
+  };
+  if (risk.requiresLicense) {
+    return evaluateQualificationReview({ ...base, path: "documented" });
+  }
+  const experiential = evaluateQualificationReview({ ...base, path: "experiential" });
+  if (experiential.pass) return experiential;
+  const documented = evaluateQualificationReview({ ...base, path: "documented" });
+  return documented.pass ? documented : experiential;
+}
+
 export interface QualificationRow extends QualificationRowLike {
   id: string;
   specialistId: string;
@@ -63,6 +178,13 @@ export interface QualificationRow extends QualificationRowLike {
  * deterministic initial qualification. Existing rows are NEVER overwritten
  * (admin reviews and prior decisions are preserved). Identity status comes
  * from the DB profile — never from the caller.
+ *
+ * When the identity is ALREADY approved at claim time, the row is created
+ * with the engine's full approved-identity decision
+ * (`evaluateQualificationForApprovedIdentity`) — the same determination
+ * `reconcileQualificationsOnIdentityApproval` makes at the moment identity
+ * approval lands. Qualification therefore always follows the completed
+ * identity process, whichever side of it the claim happens on.
  */
 export async function ensureQualificationRows(
   db: Db,
@@ -74,6 +196,7 @@ export async function ensureQualificationRows(
 ): Promise<number> {
   const profiles = await resolveProfilesForIds(db, opts.serviceIds);
   const created: (typeof specialistServiceQualifications.$inferInsert)[] = [];
+  let evidenceCtx: QualificationEvidenceContext | null = null;
   for (const serviceId of opts.serviceIds) {
     const risk = profiles.get(serviceId) ?? null;
     if (!risk) {
@@ -91,8 +214,20 @@ export async function ensureQualificationRows(
       });
       continue;
     }
+    if (opts.identityApproved) {
+      evidenceCtx ??= await loadQualificationEvidence(db, opts.specialistId);
+      const verdict = evaluateQualificationForApprovedIdentity(risk, evidenceCtx);
+      created.push({
+        specialistId: opts.specialistId,
+        serviceId,
+        status: verdict.status,
+        path: verdict.path,
+        evidenceSummary: { reasonFa: verdict.reasonFa },
+      });
+      continue;
+    }
     const initial = computeInitialQualification({
-      identityApproved: opts.identityApproved,
+      identityApproved: false,
       risk,
     });
     created.push({
@@ -116,18 +251,27 @@ export async function ensureQualificationRows(
 }
 
 /**
- * Reconciles engine-managed qualifications after a specialist's identity is
- * approved. A LOW-risk service claimed BEFORE identity approval is created
- * `pending` (path `auto`); once identity is approved it should become
- * `approved` automatically — exactly what `computeInitialQualification`
- * returns for LOW + identity-approved. This closes the gap where such rows
- * stayed `pending` forever because nothing re-ran the engine at approval time.
+ * Determines engine-managed qualifications at the moment identity approval
+ * lands — the single qualification trigger of the new process, called by
+ * both the live activation route (Shahkar + PersonInfo) and the shared
+ * legacy review writer the moment the profile becomes approved.
  *
- * SAFETY: only rows that are still `pending` are ever touched, and only when
- * the engine's fresh decision is `approved` (LOW auto path). Admin decisions
- * (approved/rejected/suspended/review_required) and rows awaiting manual
- * review (MEDIUM/HIGH/CRITICAL, legacy) are NEVER modified — this can only
- * upgrade a pending LOW claim, never downgrade or bypass a real review.
+ * Every still-`pending` row (claimed before identity approval) is
+ * re-evaluated through the shared engine with DB evidence
+ * (`evaluateQualificationForApprovedIdentity`):
+ *   - LOW-risk auto-approves with the identity, as before;
+ *   - MEDIUM/HIGH approve when profile evidence (experience, portfolio,
+ *     completed orders) or approved professional documents satisfy the
+ *     engine — no legacy identity documents are consulted;
+ *   - otherwise the row moves to `review_required` with the engine's
+ *     missing-evidence reason, replacing the stale pre-identity `pending`
+ *     ("awaiting identity") state it can no longer truthfully claim.
+ *
+ * SAFETY: only rows still `pending` are ever touched. Admin decisions
+ * (approved/rejected/suspended/review_required) are NEVER modified, and
+ * this only ever applies the deterministic engine verdict for an already
+ * identity-approved specialist — it cannot approve anyone the engine
+ * would not approve in manual review with the same evidence.
  */
 export async function reconcileQualificationsOnIdentityApproval(
   db: Db,
@@ -144,25 +288,26 @@ export async function reconcileQualificationsOnIdentityApproval(
         eq(specialistServiceQualifications.status, "pending")
       )
     );
+  if (pending.length === 0) return 0;
 
   const profiles = await resolveProfilesForIds(db, pending.map((r) => r.serviceId));
+  const evidenceCtx = await loadQualificationEvidence(db, opts.specialistId);
   const now = new Date();
   let promoted = 0;
   for (const row of pending as QualificationRow[]) {
     const risk = profiles.get(row.serviceId) ?? null;
     if (!risk) continue;
-    const initial = computeInitialQualification({ identityApproved: true, risk });
-    if (initial.status !== "approved") continue;
+    const verdict = evaluateQualificationForApprovedIdentity(risk, evidenceCtx);
     await db
       .update(specialistServiceQualifications)
       .set({
-        status: initial.status,
-        path: initial.path,
-        evidenceSummary: { ...(row.evidenceSummary ?? {}), reasonFa: initial.reasonFa },
+        status: verdict.status,
+        path: verdict.path,
+        evidenceSummary: { ...(row.evidenceSummary ?? {}), reasonFa: verdict.reasonFa },
         updatedAt: now,
       })
       .where(eq(specialistServiceQualifications.id, row.id));
-    promoted += 1;
+    if (verdict.status === "approved") promoted += 1;
   }
   return promoted;
 }
