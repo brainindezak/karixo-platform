@@ -11,6 +11,7 @@
 // seeded schema (same pattern as the other suites).
 
 import { NextRequest } from "next/server";
+import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +22,12 @@ import {
   specialistServices,
   specialistServiceQualifications,
   services,
+  clientProfiles,
+  requests,
+  offers,
+  verificationDocuments,
+  specialistOnboardingIdentity,
+  serviceBookingConfigs,
 } from "@/db/schema";
 import {
   TAXONOMY_RISK_STATS,
@@ -45,6 +52,8 @@ import {
   getQualification,
   slugFromServiceId,
   reconcileQualificationsOnIdentityApproval,
+  checkServiceEligibility,
+  refreshEngineManagedQualifications,
 } from "@/core/trust/qualification-db";
 import { serviceIdFromSlug } from "@/db/taxonomy";
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
@@ -58,6 +67,7 @@ import {
 import { GET as specialistsApi } from "@/app/api/specialists/route";
 import { GET as exploreSpecialistApi } from "@/app/api/explore/specialists/[id]/route";
 import { createSession } from "@/app/api/_lib/session-manager";
+import { POST as offersPost } from "@/app/api/offers/route";
 
 let passed = 0;
 let failed = 0;
@@ -1138,6 +1148,230 @@ function testLiveIdentityDetermination() {
   check("license-gated with in-scope license → approved/documented", critOk.pass && critOk.status === "approved" && critOk.path === "documented", critOk);
 }
 
+// ─── 8. Evidence-state determination (offers 403 regression) ─────────────
+// Root cause: qualification was determined ONLY at claim/approval instants.
+// Evidence arriving later (profile counters, approved documents) never
+// re-ran the engine, so the frozen row denied POST /api/offers with
+// «تأییدیه این خدمت هنوز صادر نشده است» forever — while the identical DB
+// state approved when evidence preceded the claim. Determination must be a
+// function of the evidence STATE (engine-managed rows only; admin decisions
+// and license gates untouched). Exercises the real POST /api/offers handler.
+async function testEvidenceStateDetermination() {
+  console.log("\n── 8. Evidence-state determination (offers 403 regression) ──");
+  let seq = 0;
+  const uniq = (p: string) => `${p}_ev8_${Date.now()}_${seq++}`;
+  const phone = () => `0919${String(Date.now()).slice(-7)}${seq}`.slice(0, 11);
+
+  const createdProfileIds: string[] = [];
+  const createdUserIds: string[] = [];
+  const createdRequestIds: string[] = [];
+
+  async function makeApprovedSpecialist(slug: string) {
+    const userId = uniq("usr_ev8");
+    await db.insert(users).values({
+      id: userId, phone: phone(), role: "specialist", isActive: true, firstName: "تست", lastName: "شواهد",
+    }).onConflictDoNothing();
+    createdUserIds.push(userId);
+    const profileId = uniq("spc_ev8");
+    await db.insert(specialistProfiles).values({
+      id: profileId, userId, verificationStatus: "approved", isAvailable: true, skills: [],
+      experienceYears: 0, completedJobs: 0, trustScore: 0,
+    }).onConflictDoNothing();
+    createdProfileIds.push(profileId);
+    const serviceId = serviceIdFromSlug(slug);
+    await db.insert(specialistServices).values({ specialistId: profileId, serviceId, isActive: true }).onConflictDoNothing();
+    await db.insert(serviceBookingConfigs).values({
+      specialistId: profileId, serviceId, isActive: true, deliveryModes: ["on_site"],
+    }).onConflictDoNothing();
+    const now = new Date();
+    await db.insert(specialistOnboardingIdentity).values({
+      specialistId: profileId, status: "verified", shahkarStatus: "verified",
+      personInfoStatus: "verified", providerSource: "apiir-live",
+      providerCaseId: randomUUID(), verifiedAt: now,
+      expiresAt: new Date(now.getTime() + 365 * 86400000),
+    }).onConflictDoNothing();
+    await ensureQualificationRows(db, { specialistId: profileId, identityApproved: true, serviceIds: [serviceId] });
+    return { userId, profileId, serviceId };
+  }
+
+  async function makeClientRequest(slug: string) {
+    const clientUserId = uniq("usr_client_ev8");
+    await db.insert(users).values({
+      id: clientUserId, phone: phone(), role: "client", isActive: true,
+    }).onConflictDoNothing();
+    createdUserIds.push(clientUserId);
+    const clientId = uniq("cli_ev8");
+    await db.insert(clientProfiles).values({ id: clientId, userId: clientUserId }).onConflictDoNothing();
+    const serviceId = serviceIdFromSlug(slug);
+    const [svc] = await db.select({ categoryId: services.categoryId }).from(services)
+      .where(eq(services.id, serviceId)).limit(1);
+    if (!svc) throw new Error(`seeded service row missing: ${slug}`);
+    const id = uniq("req_ev8");
+    await db.insert(requests).values({
+      id, clientId, userId: clientUserId, categoryId: svc.categoryId, serviceId,
+      title: "درخواست تست شواهد", description: "شرح تست تعیین صلاحیت بر اساس شواهد",
+      status: "waiting_for_offers",
+    });
+    createdRequestIds.push(id);
+    return { id, serviceId, clientUserId };
+  }
+
+  async function sendOffer(userId: string, requestId: string) {
+    const { token } = await createSession({ userId });
+    const res = await offersPost(new NextRequest("http://localhost:3000/api/offers", {
+      method: "POST",
+      headers: { cookie: `karixo_session=${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ requestId, price: 500000, estimatedDays: 2, description: "توضیحات کافی پیشنهاد تست شواهد" }),
+    }));
+    const body = await res.json().catch(() => ({} as any));
+    return { status: res.status, body };
+  }
+
+  const setEvidence = async (profileId: string, years: number, jobs: number) => {
+    await db.update(specialistProfiles)
+      .set({ experienceYears: years, completedJobs: jobs, trustScore: 80 })
+      .where(eq(specialistProfiles.id, profileId));
+  };
+
+  // 8.1 Evidence arrives AFTER the claim → determination follows the evidence
+  // state: previously frozen review_required now approves and persists.
+  {
+    const spec = await makeApprovedSpecialist("mobile-repair");
+    const req = await makeClientRequest("mobile-repair");
+    const before = await getQualification(db, spec.profileId, spec.serviceId);
+    check("8.1 MEDIUM claim without evidence starts review_required", before?.status === "review_required", before);
+    await setEvidence(spec.profileId, 6, 40);
+    const elig = await checkServiceEligibility(db, { specialistId: spec.profileId, identityApproved: true, serviceId: spec.serviceId });
+    check("8.1 eligibility follows later evidence (allowed)", elig.allowed && elig.code === "OK", elig);
+    const after = await getQualification(db, spec.profileId, spec.serviceId);
+    check("8.1 refreshed verdict is persisted (approved)", after?.status === "approved", after);
+    const offer = await sendOffer(spec.userId, req.id);
+    check("8.1 POST /api/offers succeeds after evidence (200)", offer.status === 200, offer);
+  }
+
+  // 8.2 Legacy stuck `pending` row + evidence → refresh approves (not frozen).
+  {
+    const spec = await makeApprovedSpecialist("mobile-repair");
+    await db.update(specialistServiceQualifications)
+      .set({ status: "pending", path: "documented" })
+      .where(eq(specialistServiceQualifications.specialistId, spec.profileId));
+    await setEvidence(spec.profileId, 6, 40);
+    const changed = await refreshEngineManagedQualifications(db, { specialistId: spec.profileId, identityApproved: true });
+    const row = await getQualification(db, spec.profileId, spec.serviceId);
+    check("8.2 legacy pending row refreshed to approved with evidence", changed >= 1 && row?.status === "approved", { changed, row });
+  }
+
+  // 8.3 KYC alone never qualifies: identity-approved + no evidence → 403.
+  {
+    const spec = await makeApprovedSpecialist("mobile-repair");
+    const req = await makeClientRequest("mobile-repair");
+    const offer = await sendOffer(spec.userId, req.id);
+    const row = await getQualification(db, spec.profileId, spec.serviceId);
+    check("8.3 identity-approved without evidence stays 403 QUALIFICATION_REQUIRED",
+      offer.status === 403 && offer.body?.error === "QUALIFICATION_REQUIRED" && row?.status === "review_required", { offer, row });
+  }
+
+  // 8.4 Qualified for one service ≠ qualified for another (per-service gate).
+  {
+    const spec = await makeApprovedSpecialist("home-cleaning");
+    const req = await makeClientRequest("office-cleaning");
+    const offer = await sendOffer(spec.userId, req.id);
+    const ownElig = await checkServiceEligibility(db, { specialistId: spec.profileId, identityApproved: true, serviceId: spec.serviceId });
+    check("8.4 sibling-service request still 403 while own service eligible",
+      offer.status === 403 && offer.body?.error === "QUALIFICATION_REQUIRED" && ownElig.allowed, { offer, ownElig });
+  }
+
+  // 8.5 Admin decisions are NEVER flipped by the evidence refresh.
+  {
+    const adminId = uniq("usr_admin_ev8");
+    await db.insert(users).values({ id: adminId, phone: phone(), role: "admin", isActive: true }).onConflictDoNothing();
+    createdUserIds.push(adminId);
+    const spec = await makeApprovedSpecialist("mobile-repair");
+    await setEvidence(spec.profileId, 9, 90);
+    await db.update(specialistServiceQualifications)
+      .set({ status: "review_required", reviewedBy: adminId, reviewedAt: new Date(), reviewNote: "نیازمند بررسی دستی" })
+      .where(eq(specialistServiceQualifications.specialistId, spec.profileId));
+    const elig = await checkServiceEligibility(db, { specialistId: spec.profileId, identityApproved: true, serviceId: spec.serviceId });
+    const row = await getQualification(db, spec.profileId, spec.serviceId);
+    check("8.5 admin review_required is not auto-flipped by strong evidence",
+      !elig.allowed && row?.status === "review_required" && row?.reviewedBy === adminId, { elig, row });
+  }
+
+  // 8.6 License gate: experiential strength can never bypass the license,
+  // and an EXPIRED approved license proves nothing.
+  {
+    const crit = getServiceRiskProfile("family-lawyer")!;
+    const spec = await makeApprovedSpecialist("family-lawyer");
+    await setEvidence(spec.profileId, 15, 200);
+    await db.insert(verificationDocuments).values({
+      id: randomUUID(), specialistId: spec.profileId, documentType: "license",
+      fileUrl: "/mock-storage/expired-license.jpg", status: "approved",
+      expiresAt: new Date(Date.now() - 86400000),
+      metadata: { scope: [crit.categorySlug] },
+    }).onConflictDoNothing();
+    const req = await makeClientRequest("family-lawyer");
+    const offer = await sendOffer(spec.userId, req.id);
+    const row = await getQualification(db, spec.profileId, spec.serviceId);
+    check("8.6 CRITICAL with expired license + strong experience stays 403 LICENSE_REQUIRED",
+      offer.status === 403 && offer.body?.error === "LICENSE_REQUIRED" && row?.status !== "approved", { offer, row });
+  }
+
+  // 8.7 License happy path: in-scope effectively-approved license → the
+  // documented determination approves on refresh and the offer succeeds.
+  {
+    const crit = getServiceRiskProfile("family-lawyer")!;
+    const spec = await makeApprovedSpecialist("family-lawyer");
+    await db.insert(verificationDocuments).values({
+      id: randomUUID(), specialistId: spec.profileId, documentType: "license",
+      fileUrl: "/mock-storage/license.jpg", status: "approved",
+      expiresAt: new Date(Date.now() + 365 * 86400000),
+      metadata: { scope: [crit.categorySlug] },
+    }).onConflictDoNothing();
+    const req = await makeClientRequest("family-lawyer");
+    const offer = await sendOffer(spec.userId, req.id);
+    const row = await getQualification(db, spec.profileId, spec.serviceId);
+    check("8.7 in-scope license → approved/documented + offer 200",
+      offer.status === 200 && row?.status === "approved" && row?.path === "documented", { offer, row });
+  }
+
+  // 8.8 Suspended qualification stays denied (refresh never touches it).
+  {
+    const spec = await makeApprovedSpecialist("home-cleaning");
+    const req = await makeClientRequest("home-cleaning");
+    await db.update(specialistServiceQualifications)
+      .set({ status: "suspended" })
+      .where(eq(specialistServiceQualifications.specialistId, spec.profileId));
+    const elig = await checkServiceEligibility(db, { specialistId: spec.profileId, identityApproved: true, serviceId: spec.serviceId });
+    const offer = await sendOffer(spec.userId, req.id);
+    check("8.8 suspended qualification → 403 QUALIFICATION_SUSPENDED",
+      !elig.allowed && elig.code === "QUALIFICATION_SUSPENDED" && offer.status === 403, { elig, offer });
+  }
+
+  // 8.9 Tamper resistance: a client-role caller can never create offers.
+  {
+    const req = await makeClientRequest("home-cleaning");
+    const offer = await sendOffer(req.clientUserId, req.id);
+    check("8.9 client session POST /api/offers is refused (403)", offer.status === 403, offer);
+  }
+
+  // Cleanup (FK-safe order; profiles cascade their children)
+  for (const pid of createdProfileIds) {
+    await db.delete(offers).where(eq(offers.specialistId, pid));
+    await db.delete(verificationDocuments).where(eq(verificationDocuments.specialistId, pid));
+  }
+  for (const rid of createdRequestIds) {
+    await db.delete(offers).where(eq(offers.requestId, rid));
+    await db.delete(requests).where(eq(requests.id, rid));
+  }
+  for (const pid of createdProfileIds) {
+    await db.delete(specialistProfiles).where(eq(specialistProfiles.id, pid));
+  }
+  for (const uid of createdUserIds) {
+    await db.delete(users).where(eq(users.id, uid));
+  }
+  check("8.10 evidence-state fixtures cleaned up", true);
+}
+
 async function main() {
   console.log("\n=======================================================");
   console.log("🔐 VERIFICATION & SERVICE QUALIFICATION SUITE");
@@ -1152,6 +1386,7 @@ async function main() {
   testVerificationPolicyResolver();
   testLiveIdentityDetermination();
   await testMigrationAndDb();
+  await testEvidenceStateDetermination();
 
   console.log(`\n──────────────────────────────────────────`);
   console.log(`Suite result: ${passed} passed, ${failed} failed`);

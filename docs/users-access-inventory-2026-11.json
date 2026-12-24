@@ -8,9 +8,9 @@
       "leftJoin": 23,
       "rightJoin": 0,
       "fullJoin": 0,
-      "insert": 41,
+      "insert": 44,
       "update": 25,
-      "delete": 47
+      "delete": 48
     },
     "drizzleProduct": {
       "from": 45,
@@ -1331,7 +1331,7 @@
     {
       "kind": "drizzle",
       "file": "src/core/specialist/capabilities/context.ts",
-      "line": 96,
+      "line": 97,
       "operation": "from",
       "category": "application-service-review",
       "function": "buildCapabilityContext",
@@ -3840,7 +3840,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 614,
+      "line": 624,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3866,7 +3866,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 683,
+      "line": 693,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3880,7 +3880,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 697,
+      "line": 707,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3907,7 +3907,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 710,
+      "line": 720,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3931,7 +3931,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 799,
+      "line": 809,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3945,10 +3945,98 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 800,
+      "line": 810,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/verification-qualification.test.ts",
+      "line": 1171,
+      "operation": "insert",
+      "category": "test-only",
+      "function": "makeApprovedSpecialist",
+      "referencedColumns": [],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "values",
+          "fields": [
+            "id",
+            "phone",
+            "role",
+            "isActive",
+            "firstName",
+            "lastName"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/verification-qualification.test.ts",
+      "line": 1199,
+      "operation": "insert",
+      "category": "test-only",
+      "function": "makeClientRequest",
+      "referencedColumns": [],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "values",
+          "fields": [
+            "id",
+            "phone",
+            "role",
+            "isActive"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/verification-qualification.test.ts",
+      "line": 1287,
+      "operation": "insert",
+      "category": "test-only",
+      "function": "testEvidenceStateDetermination",
+      "referencedColumns": [],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "values",
+          "fields": [
+            "id",
+            "phone",
+            "role",
+            "isActive"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/verification-qualification.test.ts",
+      "line": 1370,
+      "operation": "delete",
+      "category": "test-only",
+      "function": "testEvidenceStateDetermination",
       "referencedColumns": [
         "id"
       ],

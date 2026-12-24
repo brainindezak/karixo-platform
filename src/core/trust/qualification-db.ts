@@ -3,7 +3,7 @@
 // this module only maps rows in/out of PostgreSQL. All writes here are
 // server-side; client input can never set a qualification status.
 
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, count, eq, isNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   specialistPortfolio,
@@ -312,6 +312,99 @@ export async function reconcileQualificationsOnIdentityApproval(
   return promoted;
 }
 
+/**
+ * Re-determines ENGINE-MANAGED qualification rows from CURRENT DB evidence.
+ *
+ * Why this exists (offers 403 root cause): the deterministic determination
+ * runs at claim time and at identity-approval time. Evidence that arrives
+ * AFTER those instants — profile experience/counters, portfolio, completed
+ * orders, an admin-approved license/certificate — never re-ran the engine,
+ * so the row stayed frozen at `review_required` (or legacy `pending`)
+ * forever and every transacting gate read that frozen status, even when
+ * the DB evidence now satisfies the engine. Eligibility must be a function
+ * of the evidence STATE, not of event ordering: the same final DB state
+ * must not approve because evidence preceded the claim (R2) and deny
+ * because it followed it (R3).
+ *
+ * SAFETY — this can only ever apply the SAME deterministic verdict the
+ * claim/approval moments already produce (`evaluateQualificationForApprovedIdentity`):
+ *   - identity must be approved (DB profile status, checked by caller);
+ *   - only `pending`/`review_required` rows are candidates;
+ *   - only rows NO ADMIN has decided (`reviewed_by IS NULL`) — an admin's
+ *     review_required/rejected/suspended decision, possibly based on
+ *     evidence only the review form knew (disputes, test score), is NEVER
+ *     flipped here;
+ *   - license-gated services still require an effectively approved,
+ *     in-scope license through the documented path;
+ *   - writes are conditional on the row still being in the state that was
+ *     read, so a concurrent admin decision can never be clobbered.
+ * Rows without a resolvable risk profile are left untouched (fail closed).
+ * Returns the number of rows whose status/path changed.
+ */
+export async function refreshEngineManagedQualifications(
+  db: Db,
+  opts: { specialistId: string; identityApproved: boolean }
+): Promise<number> {
+  if (!opts.identityApproved) return 0;
+
+  const candidates = await db
+    .select()
+    .from(specialistServiceQualifications)
+    .where(
+      and(
+        eq(specialistServiceQualifications.specialistId, opts.specialistId),
+        inArray(specialistServiceQualifications.status, ["pending", "review_required"]),
+        isNull(specialistServiceQualifications.reviewedBy)
+      )
+    );
+  if (candidates.length === 0) return 0;
+
+  const profiles = await resolveProfilesForIds(db, candidates.map((r) => r.serviceId));
+  const evidenceCtx = await loadQualificationEvidence(db, opts.specialistId);
+  const now = new Date();
+  let changed = 0;
+  for (const row of candidates as QualificationRow[]) {
+    const risk = profiles.get(row.serviceId) ?? null;
+    if (!risk) continue;
+    const verdict = evaluateQualificationForApprovedIdentity(risk, evidenceCtx);
+    if (verdict.status === row.status && verdict.path === row.path) continue;
+    const updated = await db
+      .update(specialistServiceQualifications)
+      .set({
+        status: verdict.status,
+        path: verdict.path,
+        evidenceSummary: { ...(row.evidenceSummary ?? {}), reasonFa: verdict.reasonFa },
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(specialistServiceQualifications.id, row.id),
+          eq(specialistServiceQualifications.status, row.status),
+          isNull(specialistServiceQualifications.reviewedBy)
+        )
+      )
+      .returning({ id: specialistServiceQualifications.id });
+    changed += updated.length;
+  }
+  return changed;
+}
+
+/**
+ * Best-effort wrapper for read paths: a failed refresh must never widen
+ * access — the persisted (stale) row still gates the decision, fail-closed.
+ * Returns the number of refreshed rows (0 on failure).
+ */
+export async function refreshEngineManagedQualificationsBestEffort(
+  db: Db,
+  opts: { specialistId: string; identityApproved: boolean }
+): Promise<number> {
+  try {
+    return await refreshEngineManagedQualifications(db, opts);
+  } catch {
+    return 0;
+  }
+}
+
 /** Qualification rows for a specialist, indexed by serviceId. */
 export async function getQualificationMap(
   db: Db,
@@ -392,6 +485,14 @@ export async function checkServiceEligibility(
       risk: null,
     };
   }
+  // Evidence-state determination: an engine-managed row frozen before the
+  // specialist's evidence became sufficient must not deny a transacting
+  // gate forever. Refresh (best-effort, fail-closed) before reading the row.
+  // Admin-decided rows are never touched by the refresh.
+  await refreshEngineManagedQualificationsBestEffort(db, {
+    specialistId: opts.specialistId,
+    identityApproved: opts.identityApproved,
+  });
   const qualification = await getQualification(db, opts.specialistId, opts.serviceId);
   const eligibility = getServiceEligibility({
     identityApproved: opts.identityApproved,

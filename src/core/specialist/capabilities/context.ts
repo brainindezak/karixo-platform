@@ -42,6 +42,7 @@ import { getFeatureFlags } from "@/core/config/feature-flags-db";
 import { CAPABILITY_REGISTRY } from "./registry";
 import type { CapabilityContext } from "./resolveCapabilities";
 import type { QualificationRowLike } from "@/core/trust/qualification";
+import { refreshEngineManagedQualificationsBestEffort } from "@/core/trust/qualification-db";
 import type { ServiceWorkflowCategory } from "@/db/service-workflow";
 import { classifyServiceWorkflow } from "@/db/service-workflow";
 
@@ -162,6 +163,17 @@ export async function buildCapabilityContext(
       )
     )
   );
+
+  // Evidence-state determination (offers 403 root cause): engine-managed
+  // rows frozen at claim/approval time must reflect evidence that arrived
+  // later (profile counters, portfolio, approved documents). Refresh before
+  // reading so the resolver decides on the current DB evidence state.
+  // Admin-decided rows (`reviewed_by` set) are never touched; a failed
+  // refresh leaves the persisted row gating the decision (fail-closed).
+  await refreshEngineManagedQualificationsBestEffort(db, {
+    specialistId,
+    identityApproved: isIdentityApproved(profile.verificationStatus),
+  });
 
   const qualificationRows = await db
     .select()
