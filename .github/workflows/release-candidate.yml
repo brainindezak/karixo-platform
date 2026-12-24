@@ -92,7 +92,13 @@ jobs:
         shell: bash
         run: |
           B="$PWD/node_modules/@embedded-postgres/linux-x64/native"
-          LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-local-acceptance.sh "$B/bin" candidate
+          set -o pipefail
+          if ! LD_LIBRARY_PATH="$B/lib" bash scripts/tests/run-local-acceptance.sh "$B/bin" candidate 2>&1 | tee "$RUNNER_TEMP/candidate.log"; then
+            # Report failing suite names (not data) so the cause survives
+            # even when job logs are not retrievable.
+            grep -E "Suite failed:|Local acceptance \(candidate\) failed" "$RUNNER_TEMP/candidate.log" | sed 's/^.*/::error title=Candidate suite failed::&/' || true
+            exit 1
+          fi
       - name: Synthetic PostgreSQL WAL and file recovery
         shell: bash
         run: |
