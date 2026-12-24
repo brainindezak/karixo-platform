@@ -77,6 +77,10 @@ const postBaselineAppTables = [
   // and can submit/review personnel photos only through the listed columns.
   { name: "specialist_onboarding_identity", privileges: "SELECT" },
   { name: "specialist_personnel_photos", privileges: "SELECT" },
+  // 0125 qualification re-evaluation outbox: server-internal event table;
+  // the runtime enqueues/drains it in the same transactions as evidence
+  // writes (migration grants SELECT, INSERT, UPDATE, DELETE — mirrored here).
+  { name: "qualification_re_evaluations", privileges: "SELECT, INSERT, UPDATE, DELETE" },
 ];
 const postBaselineNames = new Set(postBaselineAppTables.map((t) => t.name));
 const postBaselineColumnGrants = [

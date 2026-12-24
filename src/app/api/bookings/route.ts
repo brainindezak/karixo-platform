@@ -31,6 +31,21 @@ const ACTIVE_BOOKING_STATUSES = ["pending","confirmed","payment_pending","paid",
 
 /** Thrown to roll the booking transaction back when the limit is hit under lock. */
 class ActiveBookingLimitError extends Error {}
+
+/** Qualification denial inside the booking tx (distinct per-cause code). */
+class BookingQualificationDeniedError extends Error {
+  readonly body: Record<string, unknown>;
+  constructor(body: Record<string, unknown>) {
+    super("BOOKING_QUALIFICATION_DENIED");
+    this.body = body;
+  }
+}
+/** Evaluation infrastructure failure inside the tx: fail closed as 503. */
+class BookingEvaluationUnavailableError extends Error {
+  constructor() {
+    super("BOOKING_EVALUATION_UNAVAILABLE");
+  }
+}
 import { checkCustomerActiveBookingLimit, detectSpamBooking } from "@/core/booking/bookingReliability";
 import { calculateCustomerReliability, shouldRequireDepositForCustomer, getCustomerBookingLimit } from "@/core/booking/customerReliability";
 import { assessBookingRisk } from "@/core/booking/riskEngine";
@@ -39,7 +54,10 @@ import { bookingTypeForMode } from "@/db/service-workflow";
 import { createContractForDirectBooking } from "@/services/finance/contract-service";
 import { resolveServiceBookingProfile } from "@/db/service-booking-db";
 import { resolveSpecialistPermission } from "@/core/booking/permissionContext";
-import { checkServiceEligibility } from "@/core/trust/qualification-db";
+import {
+  eligibilityFromEvaluation,
+  evaluateQualificationForSpecialist,
+} from "@/core/trust/qualification-db";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import { extractIp } from "@/core/utils/userAgent";
 
@@ -181,20 +199,26 @@ export async function POST(req: NextRequest) {
   // (server-side, from specialist_service_qualifications). Identity approval
   // alone is not enough to be booked for a service the specialist is not
   // qualified for — even for LOW-risk services the claim must exist.
-  const bookingEligibility = await checkServiceEligibility(db, {
-    specialistId: specialistProfile.id,
-    identityApproved: isIdentityApproved(specialistProfile.verificationStatus),
-    serviceId,
-  });
-  if (!bookingEligibility.allowed) {
+  // Advisory evaluation through the CENTRAL evaluator (fresh DB evidence,
+  // distinct per-cause codes); the authoritative re-evaluation runs inside
+  // the write transaction below under the qualification row lock.
+  let bookingEligibility: ReturnType<typeof eligibilityFromEvaluation>;
+  try {
+    const advisoryEvaluation = await evaluateQualificationForSpecialist(db, specialistProfile.id, serviceId);
+    bookingEligibility = eligibilityFromEvaluation(advisoryEvaluation);
+  } catch {
     return NextResponse.json(
       {
-        error:
-          bookingEligibility.code === "LICENSE_REQUIRED"
-            ? "LICENSE_REQUIRED"
-            : "QUALIFICATION_REQUIRED",
-        message: bookingEligibility.messageFa,
+        error: "EVALUATION_UNAVAILABLE",
+        message: "ارزیابی صلاحیت موقتاً در دسترس نیست؛ لطفاً چند لحظه دیگر تلاش کنید",
+        reasonCode: "evaluation_unavailable",
       },
+      { status: 503 }
+    );
+  }
+  if (!bookingEligibility.allowed) {
+    return NextResponse.json(
+      { error: bookingEligibility.code, message: bookingEligibility.messageFa },
       { status: 403 }
     );
   }
@@ -424,6 +448,32 @@ export async function POST(req: NextRequest) {
     const liveLimit = checkCustomerActiveBookingLimit(Number(liveCount?.active ?? 0), maxActive);
     if (!liveLimit.allowed) throw new ActiveBookingLimitError(liveLimit.message);
 
+    // Authoritative in-transaction re-evaluation (race-safe): evidence or
+    // an admin decision may have changed since the advisory check.
+    {
+      let txEvaluation: Awaited<ReturnType<typeof evaluateQualificationForSpecialist>>;
+      try {
+        txEvaluation = await evaluateQualificationForSpecialist(
+          tx as unknown as Parameters<typeof evaluateQualificationForSpecialist>[0],
+          specialistProfile.id,
+          serviceId,
+          { lockRow: true }
+        );
+      } catch {
+        throw new BookingEvaluationUnavailableError();
+      }
+      const txEligibility = eligibilityFromEvaluation(txEvaluation);
+      if (!txEligibility.allowed) {
+        throw new BookingQualificationDeniedError({
+          error: txEligibility.code,
+          message: txEligibility.messageFa,
+          reasonCode: txEvaluation.reasonCode,
+          decisionSource: txEvaluation.decisionSource,
+          evaluatedAt: txEvaluation.evaluatedAt?.toISOString() ?? null,
+        });
+      }
+    }
+
     const [inserted] = await tx.insert(bookings).values({
       id,
       specialistId,
@@ -559,6 +609,19 @@ export async function POST(req: NextRequest) {
     // cannot tell which of the two stopped it.
     if (e instanceof ActiveBookingLimitError) {
       return NextResponse.json({ error: "LIMIT_EXCEEDED", message: e.message }, { status: 429 });
+    }
+    if (e instanceof BookingQualificationDeniedError) {
+      return NextResponse.json(e.body, { status: 403 });
+    }
+    if (e instanceof BookingEvaluationUnavailableError) {
+      return NextResponse.json(
+        {
+          error: "EVALUATION_UNAVAILABLE",
+          message: "ارزیابی صلاحیت موقتاً در دسترس نیست؛ لطفاً چند لحظه دیگر تلاش کنید",
+          reasonCode: "evaluation_unavailable",
+        },
+        { status: 503 }
+      );
     }
     if (e?.code === "23505" || e?.message?.includes("idx_bookings_no_double_booking")) {
       return NextResponse.json({ error: "DOUBLE_BOOKING", message: "این زمان همزمان توسط کاربر دیگری رزرو شد" }, { status: 409 });

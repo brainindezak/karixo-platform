@@ -7,6 +7,10 @@ import { withCallerUser } from "../../../../_lib/slice";
 import { requireCapability } from "../../../../_lib/capability";
 import { resolveOwnedPrivateDocumentUrlIn, storedFileIdFromAccessPath } from "../../../../_lib/files";
 import { withRlsUserTransaction } from "@/db/rls-identity";
+import {
+  drainQualificationReEvaluations,
+  enqueueQualificationReEvaluation,
+} from "@/core/trust/qualification-db";
 import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
 import { logActivity } from "@/app/api/_lib/activity";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
@@ -147,6 +151,11 @@ export async function POST(req: NextRequest) {
             if (!row) throw new Error("verification batch insert returned no row");
             rows.push(row);
           }
+          // Transactional outbox (same tx as the evidence writes).
+          await enqueueQualificationReEvaluation(
+            tx as unknown as Parameters<typeof enqueueQualificationReEvaluation>[0],
+            { specialistId: capGate.specialistId, reason: "document_submitted" }
+          );
           return { kind: "ok" as const, rows };
         },
       );
@@ -155,6 +164,10 @@ export async function POST(req: NextRequest) {
       if (inserted.kind === "pending") return json({ error: "DOCUMENT_REVIEW_PENDING", documentTypes: inserted.types }, 409);
       if (inserted.kind === "identity-verified") return json({ error: "IDENTITY_ALREADY_VERIFIED", message: "هویت شما قبلاً تأیید شده است؛ بارگذاری کارت ملی یا عکس سلفی برای احراز هویت دیگر لازم نیست." }, 409);
       if (inserted.kind === "invalid-file") return json({ error: "INVALID_FILE", message: "فایل باید بارگذاری خصوصی و متعلق به حساب شما باشد" }, 400);
+
+      try {
+        await drainQualificationReEvaluations(db, { specialistId: capGate.specialistId, limit: 10 });
+      } catch { /* pending rows remain for the next drain */ }
 
       await logActivity({
         userId: callerUser.user.id,

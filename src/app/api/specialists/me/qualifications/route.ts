@@ -24,6 +24,7 @@ import { resolveRiskProfiles } from "@/db/catalog";
 import { riskLabelFa } from "@/db/service-risk";
 import { hasValidServiceRegistration } from "@/core/specialist/serviceRegistration";
 import { isDeliveryMode, type DeliveryMode } from "@/core/specialist/deliveryCapabilities";
+import type { QualificationRow } from "@/core/trust/qualification-db";
 
 // ─── SPECIALIST SERVICE-QUALIFICATION CENTER (self view) ────────────────────
 // GET /api/specialists/me/qualifications
@@ -53,10 +54,18 @@ function nextActionFa(
       return "این خدمت تایید شده و آماده ارائه است";
     case "SERVICE_CONFIGURATION_REQUIRED":
       return "ابتدا نحوه ارائه این خدمت را در صفحه خدمات ثبت و ذخیره کنید";
-    case "VERIFICATION_REQUIRED":
+      case "VERIFICATION_REQUIRED":
       return "ابتدا احراز هویت خود را تکمیل کنید (شاهکار و استعلام اطلاعات هویتی)";
+    case "APPROVED_EXPIRED":
+      return "اعتبار تاییدیه این خدمت تمام شده است — پروانه/مدرک معتبر جدید بارگذاری کنید";
     case "LICENSE_REQUIRED":
       return "برای این خدمت باید پروانه/مجوز قانونی معتبر بارگذاری و تایید شود";
+    case "LICENSE_EXPIRED":
+      return "اعتبار مجوز قانونی این خدمت به پایان رسیده است — پروانه جدید بارگذاری کنید";
+    case "QUALIFICATION_REJECTED":
+      return "تاییدیه این خدمت توسط تیم کاریکسو رد شده است — دلیل و اقدام بعدی را در همین صفحه ببینید";
+    case "SERVICE_NOT_ACTIVE":
+      return "این خدمت در حساب شما فعال نیست — آن را از صفحه خدمات به‌عنوان خدمت اصلی فعال کنید";
     case "QUALIFICATION_SUSPENDED":
       return "تاییدیه این خدمت معلق شده است — با پشتیبانی کاریکسو تماس بگیرید";
     case "QUALIFICATION_REQUIRED":
@@ -155,9 +164,18 @@ export async function GET(req: NextRequest) {
   );
 
   const now = new Date();
+  const decisionMeta = (q: QualificationRow | null) => ({
+    decisionSource: q?.decisionSource ?? null,
+    evaluatedAt: q?.evaluatedAt ? new Date(q.evaluatedAt).toISOString() : null,
+    reasonCode: q?.reasonCode ?? null,
+    reviewNote: q?.reviewNote ?? null,
+    missingEvidence: Array.isArray(q?.evidenceSummary?.missing)
+      ? (q!.evidenceSummary.missing as unknown[]).filter((x): x is string => typeof x === "string")
+      : [],
+  });
   const items = claimed.map((c) => {
     const risk = riskMap.get(c.serviceId)?.profile ?? null;
-    const qualification = (qualByService.get(c.serviceId) ?? null) as QualificationRowLike | null;
+    const qualification = (qualByService.get(c.serviceId) ?? null) as QualificationRow | null;
     const config = configByService.get(c.serviceId);
     const deliveryConfigured = hasValidServiceRegistration(config, {
       cityId: profile.cityId,
@@ -195,6 +213,7 @@ export async function GET(req: NextRequest) {
         expiresAt: qualification?.expiresAt
           ? new Date(qualification.expiresAt as string | Date).toISOString()
           : null,
+        ...decisionMeta(qualification),
       };
     }
 
@@ -237,6 +256,7 @@ export async function GET(req: NextRequest) {
       expiresAt: qualification?.expiresAt
         ? new Date(qualification.expiresAt as string | Date).toISOString()
         : null,
+      ...decisionMeta(qualification),
     };
   });
 
@@ -249,7 +269,7 @@ export async function GET(req: NextRequest) {
     reviewRequired: items.filter((i) => i.status === "review_required").length,
     rejected: items.filter((i) => i.status === "rejected").length,
     suspended: items.filter((i) => i.status === "suspended").length,
-    needsLicense: items.filter((i) => i.eligibilityCode === "LICENSE_REQUIRED").length,
+    needsLicense: items.filter((i) => i.eligibilityCode === "LICENSE_REQUIRED" || i.eligibilityCode === "LICENSE_EXPIRED").length,
     unconfiguredServices: items.filter((i) => !i.serviceRegistration.configured).length,
     actionRequired: items.filter((i) => !i.qualified).length,
   };

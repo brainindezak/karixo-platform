@@ -5,10 +5,29 @@ import { db } from "@/db";
 import { offers, requests } from "@/db/schema";
 import { createNotification } from "../_lib/notify";
 import { logActivity } from "../_lib/activity";
-import { checkServiceEligibility } from "@/core/trust/qualification-db";
+import {
+  eligibilityFromEvaluation,
+  evaluateQualificationForSpecialist,
+} from "@/core/trust/qualification-db";
+
+/** Rollback sentinels: qualification denial (403, distinct per-cause code)
+ *  vs evaluation infrastructure failure (503, fail-closed, no offer). */
+class OfferDeniedSignal extends Error {
+  readonly body: Record<string, unknown>;
+  constructor(body: Record<string, unknown>) {
+    super("OFFER_DENIED");
+    this.body = body;
+  }
+}
+class EvaluationUnavailableSignal extends Error {
+  constructor() {
+    super("EVALUATION_UNAVAILABLE");
+  }
+}
 import { requireCapability } from "../_lib/capability";
 import {
   fetchOffersForCaller,
+  getSpecialistProfileForUser,
   withCallerUser,
 } from "../_lib/slice";
 
@@ -51,14 +70,54 @@ export async function POST(req: NextRequest) {
   //   - account-blocked check (suspended / deleted / inactive)
   //   - identity check (verificationStatus ∈ APPROVED)
   //   - service eligibility (any ONE claimed service being OK)
-  // The per-service eligibility check below is INTENTIONALLY KEPT because
+  // The per-service CENTRAL EVALUATION inside the write transaction below is INTENTIONALLY KEPT because
   // it answers a different question: "is THIS specialist eligible for
   // THIS request's service?" The resolver iterates the specialist's
   // claimed services, so a specialist qualified for service A could
   // otherwise slip through step 7 with an offer on a request for service
   // B that they cannot legally bid on. See `resolveCapabilities` step 7.
-  const capGate = await requireCapability(auth.callerUser, "offers");
-  if (!capGate.ok) return capGate.res;
+  let capGate = await requireCapability(auth.callerUser, "offers");
+  if (!capGate.ok) {
+    // Mission 8 freshness on the decision path: the capability resolver
+    // reads STORED rows. Evidence writers normally drain the outbox
+    // synchronously, but if a drain failed (pending row) a genuinely
+    // qualified specialist would be blocked by a stale row — the exact
+    // production incident shape. So on a gate denial ONLY, run the central
+    // evaluator for the exact request service (explicit, controlled,
+    // idempotent) and re-resolve the gate once. Still denied → the fresh
+    // canonical 403. Evaluation infrastructure failure → distinct 503.
+    let refreshed = false;
+    try {
+      const probeBody = await req.clone().json().catch(() => null) as { requestId?: unknown } | null;
+      const requestId = probeBody?.requestId != null ? String(probeBody.requestId) : null;
+      const profile = auth.callerUser.user.role === "specialist"
+        ? await getSpecialistProfileForUser(auth.callerUser.user.id)
+        : null;
+      if (requestId && profile) {
+        const [probeRequest] = await db
+          .select({ serviceId: requests.serviceId })
+          .from(requests)
+          .where(eq(requests.id, requestId))
+          .limit(1);
+        if (probeRequest?.serviceId) {
+          await evaluateQualificationForSpecialist(db, profile.id, probeRequest.serviceId);
+          refreshed = true;
+        }
+      }
+    } catch {
+      return NextResponse.json(
+        {
+          error: "EVALUATION_UNAVAILABLE",
+          message: "ارزیابی صلاحیت موقتاً در دسترس نیست؛ لطفاً چند لحظه دیگر تلاش کنید",
+          reasonCode: "evaluation_unavailable",
+        },
+        { status: 503 }
+      );
+    }
+    if (!refreshed) return capGate.res;
+    capGate = await requireCapability(auth.callerUser, "offers");
+    if (!capGate.ok) return capGate.res;
+  }
   const profileId = capGate.specialistId;
 
   try {
@@ -121,30 +180,14 @@ export async function POST(req: NextRequest) {
 
     // ── Per-service qualification gate (identity ≠ qualification) ──────────
     // The identity gate above answers "who you are"; this gate answers "may
-    // you do THIS service". The qualification is resolved server-side from
-    // specialist_service_qualifications — a client-supplied badge or
-    // verification flag is never trusted here. Requests without a service
-    // (generic) remain gated by identity only.
-    if (request.serviceId) {
-      const serviceEligibility = await checkServiceEligibility(db, {
-        specialistId: profileId,
-        // Identity gate above already passed for the caller's profile.
-        identityApproved: true,
-        serviceId: request.serviceId,
-      });
-      if (!serviceEligibility.allowed) {
-        return NextResponse.json(
-          {
-            error:
-              serviceEligibility.code === "LICENSE_REQUIRED"
-                ? "LICENSE_REQUIRED"
-                : "QUALIFICATION_REQUIRED",
-            message: serviceEligibility.messageFa,
-          },
-          { status: 403 }
-        );
-      }
-    }
+    // you do THIS service", evaluated EXPLICITLY inside the write
+    // transaction below via the central evaluator (fresh DB evidence,
+    // qualification row locked, distinct per-cause error codes, evaluation
+    // failures surface as 503 — never as a fake qualification denial and
+    // never as a pass). The service id comes from the REQUEST ROW in the
+    // DB; the specialist id comes from the capability gate's session
+    // profile. Nothing client-supplied participates. Requests without a
+    // service (generic) remain gated by identity only.
 
     const newOffer = {
       // FORENSIC FIX (audit round 2): `Date.now()` alone could collide for
@@ -172,6 +215,32 @@ export async function POST(req: NextRequest) {
         const [current] = await tx.select({ status: requests.status }).from(requests)
           .where(eq(requests.id, request.id)).for("update");
         if (!current || !["waiting_for_offers", "offers_received"].includes(current.status)) return null;
+        if (request.serviceId) {
+          let evaluation: Awaited<ReturnType<typeof evaluateQualificationForSpecialist>>;
+          try {
+            evaluation = await evaluateQualificationForSpecialist(
+              tx as unknown as Parameters<typeof evaluateQualificationForSpecialist>[0],
+              profileId,
+              request.serviceId,
+              { lockRow: true }
+            );
+          } catch {
+            // Infrastructure failure while determining eligibility: fail
+            // CLOSED with a distinct 503. The stale row is never presented
+            // as a fresh decision and no offer is written.
+            throw new EvaluationUnavailableSignal();
+          }
+          const eligibility = eligibilityFromEvaluation(evaluation);
+          if (!eligibility.allowed) {
+            throw new OfferDeniedSignal({
+              error: eligibility.code,
+              message: eligibility.messageFa,
+              reasonCode: evaluation.reasonCode,
+              decisionSource: evaluation.decisionSource,
+              evaluatedAt: evaluation.evaluatedAt?.toISOString() ?? null,
+            });
+          }
+        }
         const [row] = await tx.insert(offers).values(newOffer).returning();
         return row;
       });
@@ -210,6 +279,19 @@ export async function POST(req: NextRequest) {
         },
       });
     } catch (err) {
+      if (err instanceof OfferDeniedSignal) {
+        return NextResponse.json(err.body, { status: 403 });
+      }
+      if (err instanceof EvaluationUnavailableSignal) {
+        return NextResponse.json(
+          {
+            error: "EVALUATION_UNAVAILABLE",
+            message: "ارزیابی صلاحیت موقتاً در دسترس نیست؛ لطفاً چند لحظه دیگر تلاش کنید",
+            reasonCode: "evaluation_unavailable",
+          },
+          { status: 503 }
+        );
+      }
       // The DB partial unique index backstops the application-level duplicate
       // check (race-safe): one active offer per specialist per request.
       // Drizzle wraps pg errors — the SQLSTATE code lives on err.cause.

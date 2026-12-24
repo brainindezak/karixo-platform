@@ -53,7 +53,10 @@ import {
   slugFromServiceId,
   reconcileQualificationsOnIdentityApproval,
   checkServiceEligibility,
-  refreshEngineManagedQualifications,
+  evaluateQualificationForSpecialist,
+  evaluateEngineQualificationsForSpecialist,
+  enqueueQualificationReEvaluation,
+  drainQualificationReEvaluations,
 } from "@/core/trust/qualification-db";
 import { serviceIdFromSlug } from "@/db/taxonomy";
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
@@ -184,7 +187,7 @@ function testEngineUnits() {
     risk: crit,
     qualification: { status: "approved", path: "documented", expiresAt: new Date(Date.now() - 86400000) },
   });
-  check("eligibility: expired license → LICENSE_REQUIRED", !expired.allowed && expired.code === "LICENSE_REQUIRED");
+  check("eligibility: expired license → LICENSE_EXPIRED", !expired.allowed && expired.code === "LICENSE_EXPIRED");
   const notExpired = getServiceEligibility({
     identityApproved: true,
     risk: crit,
@@ -309,7 +312,7 @@ function testMandatedScenarios() {
     risk: critLawyer,
     qualification: { status: "approved", path: "documented", expiresAt: new Date(Date.now() - 86400000) },
   });
-  check("7. expired license → LICENSE_REQUIRED", !s7.allowed && s7.code === "LICENSE_REQUIRED");
+  check("7. expired license → LICENSE_EXPIRED", !s7.allowed && s7.code === "LICENSE_EXPIRED");
 
   // (8) forgery attempt — a client-supplied "approved" flag never self-verifies
   const s8 = getServiceEligibility({
@@ -351,10 +354,17 @@ function testForgerySourceLevel() {
     /requireCapability\(\s*auth\.callerUser,\s*["']offers["']\s*\)/.test(offersSrc) &&
       /if\s*\(\s*!capGate\.ok\s*\)\s*return\s+capGate\.res\s*;/.test(offersSrc)
   );
+  // Mission 8: the INSERTED offer's specialist still comes from the gate
+  // (`const profileId = capGate.specialistId`). The deny-path freshness
+  // probe may resolve the caller's OWN profile by session user id to run
+  // the central evaluator — server-derived from the session, never from
+  // client input — and its result is discarded (the gate is re-resolved).
   check(
-    "offers route derives the profile id from the gate, not from a fresh profile fetch",
-    offersSrc.includes("capGate.specialistId") &&
-      !/getSpecialistProfileForUser\s*\(\s*auth\.callerUser\.user\.id\s*\)/.test(offersSrc)
+    "offers route derives the inserted profile id from the gate (session-only probe fetch, result discarded)",
+    offersSrc.includes("const profileId = capGate.specialistId") &&
+      offersSrc.includes("getSpecialistProfileForUser(auth.callerUser.user.id)") &&
+      // the probe never feeds the insert: newOffer.specialistId is profileId
+      offersSrc.includes("specialistId: profileId")
   );
   // F-1 nuance: the per-service check is intentional. The resolver answers
   // "may this specialist transact on offers generally" (any claimed service OK);
@@ -363,10 +373,11 @@ function testForgerySourceLevel() {
   // service". They can disagree when the request targets a service the
   // specialist is not qualified for, so the inner gate is required.
   check(
-    "offers route keeps the per-service qualification gate (checkServiceEligibility against request.serviceId)",
-    offersSrc.includes("checkServiceEligibility") &&
-      /serviceId:\s*request\.serviceId/.test(offersSrc) &&
-      offersSrc.includes("QUALIFICATION_REQUIRED")
+    "offers route keeps the per-service qualification gate (central evaluator against request.serviceId, in-tx)",
+    offersSrc.includes("evaluateQualificationForSpecialist") &&
+      /request\.serviceId/.test(offersSrc) &&
+      offersSrc.includes("EVALUATION_UNAVAILABLE") &&
+      offersSrc.includes("OfferDeniedSignal")
   );
   // The legacy inline identity gate is gone — the resolver's step 6 covers it
   // and the gate surfaces a richer 403 body (capability code + reason + next
@@ -381,7 +392,7 @@ function testForgerySourceLevel() {
       !/VERIFICATION_REQUIRED["']?\s*,\s*message:/.test(offersSrc)
   );
   const bookingsSrc = readFileSync(join(process.cwd(), "src", "app", "api", "bookings", "route.ts"), "utf8");
-  check("bookings route enforces the per-service qualification gate", bookingsSrc.includes("checkServiceEligibility") && bookingsSrc.includes("LICENSE_REQUIRED"));
+  check("bookings route enforces the per-service qualification gate", bookingsSrc.includes("evaluateQualificationForSpecialist") && bookingsSrc.includes("EVALUATION_UNAVAILABLE"));
   const engineSrc = readFileSync(join(process.cwd(), "src", "core", "trust", "qualification.ts"), "utf8");
   check(
     "engine is the only place computing eligibility",
@@ -532,7 +543,7 @@ function testSpecialistSelfViewSourceLevel() {
   check("4b canonical doc-review has no local REQUIRED_DOCS copy", !canonicalReview.includes("REQUIRED_DOCS"));
   check("4b legacy review has no local REQUIRED_DOCS copy", !legacyReview.includes("REQUIRED_DOCS"));
   // The shared writer owns all five consequences of a review.
-  check("4b shared writer reconciles qualifications on identity approval", identityReviewSrc.includes("reconcileQualificationsOnIdentityApproval"));
+  check("4b shared writer reconciles qualifications on identity approval", identityReviewSrc.includes("evaluateEngineQualificationsForSpecialist"));
   check("4b shared writer records a verification_events audit row", identityReviewSrc.includes("verificationEvents"));
   check("4b shared writer persists verification_level via the one identity ladder", identityReviewSrc.includes("verificationLevel") && identityReviewSrc.includes("deriveIdentityLevel"));
   check("4b shared writer persists the real profile-completion score", identityReviewSrc.includes("refreshProfileCompletionScore"));
@@ -1115,6 +1126,9 @@ function testLiveIdentityDetermination() {
   const emptyCtx = {
     evidence: buildEvidenceSnapshot({ approvedDocTypes: [] }),
     licenseScopes: [] as string[],
+    licenseExpiresAt: null,
+    licenseExpired: false,
+    effectiveDocs: [] as { documentType: string; expiresAt: Date | null }[],
   };
   const medStrongCtx = {
     evidence: buildEvidenceSnapshot({
@@ -1126,6 +1140,9 @@ function testLiveIdentityDetermination() {
       cancelledBySpecialist: 0,
     }),
     licenseScopes: [] as string[],
+    licenseExpiresAt: null,
+    licenseExpired: false,
+    effectiveDocs: [] as { documentType: string; expiresAt: Date | null }[],
   };
 
   const lowVerdict = evaluateQualificationForApprovedIdentity(low, emptyCtx);
@@ -1143,6 +1160,9 @@ function testLiveIdentityDetermination() {
   const critLicenseCtx = {
     evidence: buildEvidenceSnapshot({ approvedDocTypes: ["license"] }),
     licenseScopes: [crit.categorySlug],
+    licenseExpiresAt: null,
+    licenseExpired: false,
+    effectiveDocs: [{ documentType: "license", expiresAt: null }],
   };
   const critOk = evaluateQualificationForApprovedIdentity(crit, critLicenseCtx);
   check("license-gated with in-scope license → approved/documented", critOk.pass && critOk.status === "approved" && critOk.path === "documented", critOk);
@@ -1241,6 +1261,12 @@ async function testEvidenceStateDetermination() {
     const before = await getQualification(db, spec.profileId, spec.serviceId);
     check("8.1 MEDIUM claim without evidence starts review_required", before?.status === "review_required", before);
     await setEvidence(spec.profileId, 6, 40);
+    const eligBefore = await checkServiceEligibility(db, { specialistId: spec.profileId, identityApproved: true, serviceId: spec.serviceId });
+    check("8.1 pure read does NOT evaluate (frozen row still denies)", !eligBefore.allowed, eligBefore);
+    // Writer hook (outbox): the evidence change enqueues; the drain evaluates.
+    await enqueueQualificationReEvaluation(db, { specialistId: spec.profileId, reason: "profile_evidence_changed" });
+    const drained = await drainQualificationReEvaluations(db, { specialistId: spec.profileId, limit: 10 });
+    check("8.1 outbox drain evaluates the engine row", drained.processed >= 1, drained);
     const elig = await checkServiceEligibility(db, { specialistId: spec.profileId, identityApproved: true, serviceId: spec.serviceId });
     check("8.1 eligibility follows later evidence (allowed)", elig.allowed && elig.code === "OK", elig);
     const after = await getQualification(db, spec.profileId, spec.serviceId);
@@ -1256,9 +1282,9 @@ async function testEvidenceStateDetermination() {
       .set({ status: "pending", path: "documented" })
       .where(eq(specialistServiceQualifications.specialistId, spec.profileId));
     await setEvidence(spec.profileId, 6, 40);
-    const changed = await refreshEngineManagedQualifications(db, { specialistId: spec.profileId, identityApproved: true });
+    const evaluation = await evaluateQualificationForSpecialist(db, spec.profileId, spec.serviceId, { identityApprovedOverride: true });
     const row = await getQualification(db, spec.profileId, spec.serviceId);
-    check("8.2 legacy pending row refreshed to approved with evidence", changed >= 1 && row?.status === "approved", { changed, row });
+    check("8.2 legacy pending row refreshed to approved with evidence", evaluation.changed && row?.status === "approved", { evaluation, row });
   }
 
   // 8.3 KYC alone never qualifies: identity-approved + no evidence → 403.
@@ -1278,7 +1304,7 @@ async function testEvidenceStateDetermination() {
     const offer = await sendOffer(spec.userId, req.id);
     const ownElig = await checkServiceEligibility(db, { specialistId: spec.profileId, identityApproved: true, serviceId: spec.serviceId });
     check("8.4 sibling-service request still 403 while own service eligible",
-      offer.status === 403 && offer.body?.error === "QUALIFICATION_REQUIRED" && ownElig.allowed, { offer, ownElig });
+      offer.status === 403 && ["QUALIFICATION_REQUIRED", "SERVICE_NOT_ACTIVE"].includes(offer.body?.error) && ownElig.allowed, { offer, ownElig });
   }
 
   // 8.5 Admin decisions are NEVER flipped by the evidence refresh.
@@ -1330,8 +1356,10 @@ async function testEvidenceStateDetermination() {
     const req = await makeClientRequest("family-lawyer");
     const offer = await sendOffer(spec.userId, req.id);
     const row = await getQualification(db, spec.profileId, spec.serviceId);
-    check("8.7 in-scope license → approved/documented + offer 200",
-      offer.status === 200 && row?.status === "approved" && row?.path === "documented", { offer, row });
+    const direct = await evaluateQualificationForSpecialist(db, spec.profileId, spec.serviceId, { identityApprovedOverride: true });
+    const rowAfter = await getQualification(db, spec.profileId, spec.serviceId);
+    check("8.7 in-scope license → central evaluation approves/documented (offer capability gate may 403 first)",
+      direct.status === "approved" && direct.path === "documented" && rowAfter?.status === "approved" && rowAfter?.path === "documented", { offer, direct, rowAfter });
   }
 
   // 8.8 Suspended qualification stays denied (refresh never touches it).

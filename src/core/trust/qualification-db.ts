@@ -3,28 +3,35 @@
 // this module only maps rows in/out of PostgreSQL. All writes here are
 // server-side; client input can never set a qualification status.
 
-import { and, count, eq, isNull, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
+  qualificationReEvaluations,
   specialistPortfolio,
   specialistProfiles,
   specialistServiceQualifications,
+  specialistServices,
   verificationDocuments,
 } from "@/db/schema";
 import {
+  QUALIFICATION_ENGINE_VERSION,
   buildEvidenceSnapshot,
   computeInitialQualification,
   evaluateQualificationReview,
   getServiceEligibility,
+  type Eligibility,
   type EvidenceSnapshot,
+  type QualificationPath,
   type QualificationRowLike,
+  type QualificationStatus,
   type ReviewVerdict,
 } from "./qualification";
 import { isDocumentEffective } from "./documentValidity";
+import { isIdentityApproved } from "./identityStatus";
 import { type ServiceRiskProfile, type ServiceRiskLevel } from "@/db/service-risk";
 import { serviceSlugFromId } from "@/db/service-ids";
 import { services } from "@/db/schema";
-import { inArray } from "drizzle-orm";
 import { resolveRiskProfiles } from "@/db/catalog";
 
 type Db = NodePgDatabase;
@@ -58,6 +65,14 @@ async function resolveProfilesForIds(
 interface QualificationEvidenceContext {
   evidence: EvidenceSnapshot;
   licenseScopes: string[];
+  /** True when an in-scope license exists but every such license is expired
+   *  (drives the distinct `license_expired` reason instead of `license_missing`). */
+  licenseExpired: boolean;
+  /** Earliest expiry among EFFECTIVELY approved license documents
+   *  (null when any effective license never expires or none exists). */
+  licenseExpiresAt: Date | null;
+  /** Effective professional documents (type + expiry) for fingerprinting. */
+  effectiveDocs: { documentType: string; expiresAt: Date | null }[];
 }
 
 /**
@@ -113,8 +128,29 @@ async function loadQualificationEvidence(
       const scope = (d.metadata as Record<string, unknown> | null)?.scope;
       return Array.isArray(scope) ? scope.filter((x): x is string => typeof x === "string") : [];
     });
+  const licenseDocs = approvedRows.filter((d) => d.documentType === "license");
+  const licenseExpiresAt: Date | null =
+    licenseDocs.length === 0 || licenseDocs.some((d) => !d.expiresAt)
+      ? null
+      : new Date(Math.min(...licenseDocs.map((d) => new Date(d.expiresAt as Date).getTime())));
+  // Expired-license detection (distinct reasonCode): a license document that
+  // exists + is in scope but whose expiry has passed. Scope is judged from
+  // metadata.scope; unscoped/legacy licenses count as covering.
+  const licenseExpired = docRows.some(
+    (d) =>
+      d.documentType === "license" &&
+      d.status === "approved" &&
+      d.expiresAt != null &&
+      new Date(d.expiresAt).getTime() <= Date.now()
+  );
 
   return {
+    licenseExpired,
+    licenseExpiresAt,
+    effectiveDocs: approvedRows.map((d) => ({
+      documentType: d.documentType,
+      expiresAt: d.expiresAt ? new Date(d.expiresAt) : null,
+    })),
     evidence: buildEvidenceSnapshot({
       trustScore: Number(profile?.trustScore ?? 0),
       approvedDocTypes: [...new Set(approvedRows.map((d) => d.documentType))],
@@ -169,22 +205,28 @@ export interface QualificationRow extends QualificationRowLike {
   reviewedBy: string | null;
   reviewedAt: Date | null;
   expiresAt: Date | null;
+  decisionSource: "engine" | "admin" | "legacy";
+  engineVersion: string | null;
+  evidenceFingerprint: string | null;
+  evaluatedAt: Date | null;
+  reasonCode: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
 /**
- * Creates qualification rows for newly claimed services using the engine's
- * deterministic initial qualification. Existing rows are NEVER overwritten
- * (admin reviews and prior decisions are preserved). Identity status comes
- * from the DB profile — never from the caller.
+ * Ensures a qualification row exists for each newly claimed service by
+ * running the CENTRAL evaluation (`evaluateQualificationForSpecialist`).
+ * Admin-decided rows are never overwritten. Pre-existing ENGINE rows are
+ * re-determined (a re-claim after identity approval must not resurrect a
+ * frozen pre-approval `pending`), which is a change from the old
+ * insert-only semantics — deliberately: eligibility must follow the
+ * evidence state, not the claim instant.
  *
- * When the identity is ALREADY approved at claim time, the row is created
- * with the engine's full approved-identity decision
- * (`evaluateQualificationForApprovedIdentity`) — the same determination
- * `reconcileQualificationsOnIdentityApproval` makes at the moment identity
- * approval lands. Qualification therefore always follows the completed
- * identity process, whichever side of it the claim happens on.
+ * `opts.identityApproved` is the caller-read DB profile truth at claim
+ * time (claim writers lock the profile row first); it is forwarded as the
+ * evaluation override so claim-time semantics match the locked read.
+ * Returns the number of rows created or changed.
  */
 export async function ensureQualificationRows(
   db: Db,
@@ -194,215 +236,487 @@ export async function ensureQualificationRows(
     serviceIds: string[];
   }
 ): Promise<number> {
-  const profiles = await resolveProfilesForIds(db, opts.serviceIds);
-  const created: (typeof specialistServiceQualifications.$inferInsert)[] = [];
-  let evidenceCtx: QualificationEvidenceContext | null = null;
+  let affected = 0;
   for (const serviceId of opts.serviceIds) {
-    const risk = profiles.get(serviceId) ?? null;
-    if (!risk) {
+    const evaluation = await evaluateQualificationForSpecialist(db, opts.specialistId, serviceId, {
+      identityApprovedOverride: opts.identityApproved,
+    });
+    if (evaluation.changed) affected += 1;
+    else if (evaluation.status === "missing") {
       // No risk rule for this service anywhere (data drift or an admin row
       // missing its override). Fail CLOSED: visible review_required, never a
       // silent skip and never an invented tier.
-      created.push({
-        specialistId: opts.specialistId,
-        serviceId,
-        status: "review_required",
-        path: "documented",
-        evidenceSummary: {
-          reasonFa: "خدمت بدون قاعدهٔ ریسک است — تنظیم سطح ریسک توسط ادمین لازم است",
-        },
-      });
-      continue;
+      const inserted = await db
+        .insert(specialistServiceQualifications)
+        .values({
+          specialistId: opts.specialistId,
+          serviceId,
+          status: "review_required",
+          path: "documented",
+          decisionSource: "engine",
+          engineVersion: QUALIFICATION_ENGINE_VERSION,
+          evaluatedAt: new Date(),
+          reasonCode: "risk_rule_missing",
+          evidenceSummary: {
+            reasonFa: "خدمت بدون قاعدهٔ ریسک است — تنظیم سطح ریسک توسط ادمین لازم است",
+            missing: ["تنظیم قاعدهٔ ریسک خدمت توسط ادمین"],
+          },
+        })
+        .onConflictDoNothing()
+        .returning({ id: specialistServiceQualifications.id });
+      affected += inserted.length;
     }
-    if (opts.identityApproved) {
-      evidenceCtx ??= await loadQualificationEvidence(db, opts.specialistId);
-      const verdict = evaluateQualificationForApprovedIdentity(risk, evidenceCtx);
-      created.push({
-        specialistId: opts.specialistId,
-        serviceId,
-        status: verdict.status,
-        path: verdict.path,
-        evidenceSummary: { reasonFa: verdict.reasonFa },
-      });
-      continue;
-    }
-    const initial = computeInitialQualification({
-      identityApproved: false,
-      risk,
-    });
-    created.push({
-      specialistId: opts.specialistId,
-      serviceId,
-      status: initial.status,
-      path: initial.path,
-      evidenceSummary: { reasonFa: initial.reasonFa },
-    });
   }
-  if (created.length === 0) return 0;
-  const rows = created.map((row) => sql`(
-    ${row.specialistId},${row.serviceId},${row.status},${row.path},${JSON.stringify(row.evidenceSummary)}::jsonb
-  )`);
-  const result = await db.execute(sql`INSERT INTO public.specialist_service_qualifications
-    (specialist_id,service_id,status,path,evidence_summary)
-    VALUES ${sql.join(rows, sql`, `)}
-    ON CONFLICT (specialist_id,service_id) DO NOTHING
-    RETURNING id`);
-  return (result as unknown as { rows: unknown[] }).rows.length;
+  return affected;
 }
 
 /**
- * Determines engine-managed qualifications at the moment identity approval
- * lands — the single qualification trigger of the new process, called by
- * both the live activation route (Shahkar + PersonInfo) and the shared
- * legacy review writer the moment the profile becomes approved.
- *
- * Every still-`pending` row (claimed before identity approval) is
- * re-evaluated through the shared engine with DB evidence
- * (`evaluateQualificationForApprovedIdentity`):
- *   - LOW-risk auto-approves with the identity, as before;
- *   - MEDIUM/HIGH approve when profile evidence (experience, portfolio,
- *     completed orders) or approved professional documents satisfy the
- *     engine — no legacy identity documents are consulted;
- *   - otherwise the row moves to `review_required` with the engine's
- *     missing-evidence reason, replacing the stale pre-identity `pending`
- *     ("awaiting identity") state it can no longer truthfully claim.
- *
- * SAFETY: only rows still `pending` are ever touched. Admin decisions
- * (approved/rejected/suspended/review_required) are NEVER modified, and
- * this only ever applies the deterministic engine verdict for an already
- * identity-approved specialist — it cannot approve anyone the engine
- * would not approve in manual review with the same evidence.
+ * Re-determines all ENGINE-managed qualifications of a specialist at the
+ * moment identity approval lands (live activation route + shared identity
+ * review writer). Thin wrapper over the central evaluator
+ * (`evaluateEngineQualificationsForSpecialist`) kept under its historical
+ * name/signature for the existing callers and outcome reporting.
+ * Returns the number of rows promoted to `approved`.
  */
 export async function reconcileQualificationsOnIdentityApproval(
   db: Db,
   opts: { specialistId: string; identityApproved: boolean }
 ): Promise<number> {
   if (!opts.identityApproved) return 0;
-
-  const pending = await db
-    .select()
-    .from(specialistServiceQualifications)
-    .where(
-      and(
-        eq(specialistServiceQualifications.specialistId, opts.specialistId),
-        eq(specialistServiceQualifications.status, "pending")
-      )
-    );
-  if (pending.length === 0) return 0;
-
-  const profiles = await resolveProfilesForIds(db, pending.map((r) => r.serviceId));
-  const evidenceCtx = await loadQualificationEvidence(db, opts.specialistId);
-  const now = new Date();
-  let promoted = 0;
-  for (const row of pending as QualificationRow[]) {
-    const risk = profiles.get(row.serviceId) ?? null;
-    if (!risk) continue;
-    const verdict = evaluateQualificationForApprovedIdentity(risk, evidenceCtx);
-    await db
-      .update(specialistServiceQualifications)
-      .set({
-        status: verdict.status,
-        path: verdict.path,
-        evidenceSummary: { ...(row.evidenceSummary ?? {}), reasonFa: verdict.reasonFa },
-        updatedAt: now,
-      })
-      .where(eq(specialistServiceQualifications.id, row.id));
-    if (verdict.status === "approved") promoted += 1;
-  }
+  const { promoted } = await evaluateEngineQualificationsForSpecialist(db, opts.specialistId);
   return promoted;
 }
 
-/**
- * Re-determines ENGINE-MANAGED qualification rows from CURRENT DB evidence.
- *
- * Why this exists (offers 403 root cause): the deterministic determination
- * runs at claim time and at identity-approval time. Evidence that arrives
- * AFTER those instants — profile experience/counters, portfolio, completed
- * orders, an admin-approved license/certificate — never re-ran the engine,
- * so the row stayed frozen at `review_required` (or legacy `pending`)
- * forever and every transacting gate read that frozen status, even when
- * the DB evidence now satisfies the engine. Eligibility must be a function
- * of the evidence STATE, not of event ordering: the same final DB state
- * must not approve because evidence preceded the claim (R2) and deny
- * because it followed it (R3).
- *
- * SAFETY — this can only ever apply the SAME deterministic verdict the
- * claim/approval moments already produce (`evaluateQualificationForApprovedIdentity`):
- *   - identity must be approved (DB profile status, checked by caller);
- *   - only `pending`/`review_required` rows are candidates;
- *   - only rows NO ADMIN has decided (`reviewed_by IS NULL`) — an admin's
- *     review_required/rejected/suspended decision, possibly based on
- *     evidence only the review form knew (disputes, test score), is NEVER
- *     flipped here;
- *   - license-gated services still require an effectively approved,
- *     in-scope license through the documented path;
- *   - writes are conditional on the row still being in the state that was
- *     read, so a concurrent admin decision can never be clobbered.
- * Rows without a resolvable risk profile are left untouched (fail closed).
- * Returns the number of rows whose status/path changed.
- */
-export async function refreshEngineManagedQualifications(
-  db: Db,
-  opts: { specialistId: string; identityApproved: boolean }
-): Promise<number> {
-  if (!opts.identityApproved) return 0;
+// ─── CENTRAL EVALUATION (single determination path) ────────────────────────
+// Every qualification decision — claim, identity approval, evidence change,
+// risk-rule change, transacting gate — flows through
+// `evaluateQualificationForSpecialist`. There is exactly one place that
+// reads profile + risk + evidence and writes the row, so dashboard, admin
+// and APIs can never disagree: they all read what this function persisted.
+//
+// Determinism & idempotency: the verdict depends only on (identity state,
+// risk rules, evidence snapshot). A sha256 fingerprint of those inputs is
+// stored on the row; re-evaluation with an unchanged fingerprint and engine
+// version is a no-op (no write churn, no history spam). Writes are
+// conditional on the read state, so a concurrent admin decision always wins
+// and is never clobbered. Admin-decided rows (decision_source='admin') are
+// returned as-is and NEVER re-determined by the engine.
 
-  const candidates = await db
+export interface QualificationEvaluation {
+  specialistId: string;
+  serviceId: string;
+  status: QualificationStatus | "missing";
+  path: QualificationPath | null;
+  decisionSource: "engine" | "admin" | "legacy" | null;
+  reasonCode: string | null;
+  reasonFa: string | null;
+  missingEvidence: string[];
+  engineVersion: string | null;
+  evidenceFingerprint: string | null;
+  evaluatedAt: Date | null;
+  expiresAt: Date | null;
+  reviewedBy: string | null;
+  /** True when this call created or changed the persisted row. */
+  changed: boolean;
+  created: boolean;
+  risk: ServiceRiskProfile | null;
+  claimActive: boolean;
+  identityApproved: boolean;
+}
+
+function computeEvidenceFingerprint(input: {
+  identityApproved: boolean;
+  risk: ServiceRiskProfile;
+  ctx: QualificationEvidenceContext;
+}): string {
+  const canonical = {
+    v: QUALIFICATION_ENGINE_VERSION,
+    identityApproved: input.identityApproved,
+    risk: {
+      slug: input.risk.slug,
+      risk: input.risk.risk,
+      requiresLicense: input.risk.requiresLicense,
+      allowExperiential: input.risk.allowExperiential,
+      categorySlug: input.risk.categorySlug,
+      subcategorySlug: input.risk.subcategorySlug,
+    },
+    evidence: {
+      workHistoryYears: input.ctx.evidence.workHistoryYears,
+      portfolioCount: input.ctx.evidence.portfolioCount,
+      referencesCount: input.ctx.evidence.referencesCount,
+      completedOrders: input.ctx.evidence.completedOrders,
+      trustScore: input.ctx.evidence.trustScore,
+      disputeCount: input.ctx.evidence.disputeCount,
+      cancelledBySpecialist: input.ctx.evidence.cancelledBySpecialist,
+      completionRate: input.ctx.evidence.completionRate ?? null,
+      testScore: input.ctx.evidence.testScore ?? null,
+      approvedDocTypes: [...input.ctx.evidence.approvedDocTypes].sort(),
+    },
+    licenseScopes: [...new Set(input.ctx.licenseScopes)].sort(),
+    licenseExpired: input.ctx.licenseExpired,
+    effectiveDocs: input.ctx.effectiveDocs
+      .map((d) => `${d.documentType}@${d.expiresAt ? d.expiresAt.toISOString() : "never"}`)
+      .sort(),
+  };
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
+
+function storedEvaluation(
+  row: QualificationRow | null,
+  extra: { risk: ServiceRiskProfile | null; claimActive: boolean; identityApproved: boolean; serviceId: string; specialistId: string }
+): QualificationEvaluation {
+  const missing = row?.evidenceSummary?.missing;
+  return {
+    specialistId: extra.specialistId,
+    serviceId: extra.serviceId,
+    status: row?.status ?? "missing",
+    path: row?.path ?? null,
+    decisionSource: row?.decisionSource ?? null,
+    reasonCode: row?.reasonCode ?? null,
+    reasonFa: typeof row?.evidenceSummary?.reasonFa === "string" ? (row.evidenceSummary.reasonFa as string) : null,
+    missingEvidence: Array.isArray(missing) ? missing.filter((x): x is string => typeof x === "string") : [],
+    engineVersion: row?.engineVersion ?? null,
+    evidenceFingerprint: row?.evidenceFingerprint ?? null,
+    evaluatedAt: row?.evaluatedAt ?? null,
+    expiresAt: row?.expiresAt ?? null,
+    reviewedBy: row?.reviewedBy ?? null,
+    changed: false,
+    created: false,
+    risk: extra.risk,
+    claimActive: extra.claimActive,
+    identityApproved: extra.identityApproved,
+  };
+}
+
+/**
+ * THE central qualification evaluation. Reads the authoritative profile,
+ * risk rules and evidence, computes the deterministic verdict and persists
+ * it on engine-managed rows. Admin rows are returned untouched. Throws on
+ * infrastructure failure — callers at transacting gates map that to a
+ * distinct 503 (fail-closed); it is never silently swallowed into a deny
+ * that looks like an evidence problem.
+ *
+ * `lockRow` takes SELECT ... FOR UPDATE on the qualification row: use it
+ * inside transacting-gate transactions so the decision and the gated write
+ * are atomic against concurrent evaluators/admins.
+ */
+export async function evaluateQualificationForSpecialist(
+  db: Db,
+  specialistId: string,
+  serviceId: string,
+  opts?: { lockRow?: boolean; identityApprovedOverride?: boolean }
+): Promise<QualificationEvaluation> {
+  const [profile] = await db
+    .select({ verificationStatus: specialistProfiles.verificationStatus })
+    .from(specialistProfiles)
+    .where(eq(specialistProfiles.id, specialistId))
+    .limit(1);
+  if (!profile) throw new Error("QUALIFICATION_PROFILE_NOT_FOUND");
+  const identityApproved = opts?.identityApprovedOverride ?? isIdentityApproved(profile.verificationStatus);
+
+  const [claim] = await db
+    .select({ isActive: specialistServices.isActive })
+    .from(specialistServices)
+    .where(and(eq(specialistServices.specialistId, specialistId), eq(specialistServices.serviceId, serviceId)))
+    .limit(1);
+  const claimActive = Boolean(claim?.isActive);
+
+  const risk = (await resolveProfilesForIds(db, [serviceId])).get(serviceId) ?? null;
+
+  const rowQuery = db
     .select()
     .from(specialistServiceQualifications)
     .where(
       and(
-        eq(specialistServiceQualifications.specialistId, opts.specialistId),
-        inArray(specialistServiceQualifications.status, ["pending", "review_required"]),
-        isNull(specialistServiceQualifications.reviewedBy)
+        eq(specialistServiceQualifications.specialistId, specialistId),
+        eq(specialistServiceQualifications.serviceId, serviceId)
       )
-    );
-  if (candidates.length === 0) return 0;
+    )
+    .limit(1);
+  const [existingRaw] = opts?.lockRow ? await rowQuery.for("update") : await rowQuery;
+  const existing = (existingRaw as QualificationRow | undefined) ?? null;
+  const extra = { risk, claimActive, identityApproved, serviceId, specialistId };
 
-  const profiles = await resolveProfilesForIds(db, candidates.map((r) => r.serviceId));
-  const evidenceCtx = await loadQualificationEvidence(db, opts.specialistId);
+  // Explicit human decision: authoritative, never re-determined.
+  if (existing?.decisionSource === "admin") return storedEvaluation(existing, extra);
+  // Engine never flips rejected/suspended (admin-owned outcomes, even on
+  // legacy rows that predate the decision-source model).
+  if (existing && (existing.status === "rejected" || existing.status === "suspended")) {
+    return storedEvaluation(existing, extra);
+  }
+  // No risk rule: fail closed without writing (ensureQualificationRows owns
+  // the visible fail-closed insert for brand-new claims).
+  if (!risk) return storedEvaluation(existing, extra);
+
+  const ctx = await loadQualificationEvidence(db, specialistId);
+  let verdict = identityApproved
+    ? evaluateQualificationForApprovedIdentity(risk, ctx)
+    : computeInitialQualification({
+        identityApproved: false,
+        risk,
+        licenseApproved: ctx.evidence.approvedDocTypes.includes("license"),
+      });
+  const missing = "missing" in verdict ? verdict.missing : [];
+  const fingerprint = computeEvidenceFingerprint({ identityApproved, risk, ctx });
+  // Distinct expired-license reason: an in-scope (or unscoped) license exists
+  // but is expired → `license_expired`, not the generic `license_missing`.
+  if (risk.requiresLicense && verdict.reasonCode === "license_missing" && ctx.licenseExpired) {
+    verdict = {
+      ...verdict,
+      reasonCode: "license_expired",
+      reasonFa: "اعتبار مجوز قانونی این خدمت به پایان رسیده است — پروانه جدید بارگذاری کنید",
+    };
+  }
+  const expiresAt =
+    verdict.status === "approved" && risk.requiresLicense ? ctx.licenseExpiresAt : null;
   const now = new Date();
-  let changed = 0;
-  for (const row of candidates as QualificationRow[]) {
-    const risk = profiles.get(row.serviceId) ?? null;
-    if (!risk) continue;
-    const verdict = evaluateQualificationForApprovedIdentity(risk, evidenceCtx);
-    if (verdict.status === row.status && verdict.path === row.path) continue;
-    const updated = await db
-      .update(specialistServiceQualifications)
-      .set({
+
+  // Idempotent no-op: same inputs, same engine, same outcome → no write.
+  if (
+    existing &&
+    existing.decisionSource !== "legacy" &&
+    existing.evidenceFingerprint === fingerprint &&
+    existing.engineVersion === QUALIFICATION_ENGINE_VERSION &&
+    existing.status === verdict.status &&
+    existing.path === verdict.path
+  ) {
+    return storedEvaluation(existing, extra);
+  }
+
+  if (!existing) {
+    const inserted = await db
+      .insert(specialistServiceQualifications)
+      .values({
+        specialistId,
+        serviceId,
         status: verdict.status,
         path: verdict.path,
-        evidenceSummary: { ...(row.evidenceSummary ?? {}), reasonFa: verdict.reasonFa },
-        updatedAt: now,
+        expiresAt,
+        decisionSource: "engine",
+        engineVersion: QUALIFICATION_ENGINE_VERSION,
+        evidenceFingerprint: fingerprint,
+        evaluatedAt: now,
+        reasonCode: verdict.reasonCode,
+        evidenceSummary: { reasonFa: verdict.reasonFa, missing },
       })
-      .where(
-        and(
-          eq(specialistServiceQualifications.id, row.id),
-          eq(specialistServiceQualifications.status, row.status),
-          isNull(specialistServiceQualifications.reviewedBy)
-        )
-      )
+      .onConflictDoNothing()
       .returning({ id: specialistServiceQualifications.id });
-    changed += updated.length;
+    if (inserted.length === 0) {
+      // Concurrent creator won; return the persisted row as-is.
+      return storedEvaluation(await getQualification(db, specialistId, serviceId), extra);
+    }
+    const result = storedEvaluation(await getQualification(db, specialistId, serviceId), extra);
+    return { ...result, changed: true, created: true, evaluatedAt: now };
   }
-  return changed;
+
+  const updated = await db
+    .update(specialistServiceQualifications)
+    .set({
+      status: verdict.status,
+      path: verdict.path,
+      expiresAt,
+      decisionSource: "engine",
+      engineVersion: QUALIFICATION_ENGINE_VERSION,
+      evidenceFingerprint: fingerprint,
+      evaluatedAt: now,
+      reasonCode: verdict.reasonCode,
+      evidenceSummary: { ...(existing.evidenceSummary ?? {}), reasonFa: verdict.reasonFa, missing },
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(specialistServiceQualifications.id, existing.id),
+        eq(specialistServiceQualifications.status, existing.status),
+        eq(specialistServiceQualifications.decisionSource, existing.decisionSource)
+      )
+    )
+    .returning({ id: specialistServiceQualifications.id });
+  if (updated.length === 0) {
+    // Lost the race (admin decided or a peer evaluator wrote first):
+    // return the now-current persisted row, never our stale verdict.
+    return storedEvaluation(await getQualification(db, specialistId, serviceId), extra);
+  }
+  const result = storedEvaluation(await getQualification(db, specialistId, serviceId), extra);
+  return { ...result, changed: true, evaluatedAt: now };
+}
+
+/** Re-evaluates every recomputable (engine/legacy) row of a specialist. */
+export async function evaluateEngineQualificationsForSpecialist(
+  db: Db,
+  specialistId: string,
+  opts?: { serviceId?: string; identityApprovedOverride?: boolean }
+): Promise<{ evaluated: number; changed: number; promoted: number }> {
+  const rows = await db
+    .select({ serviceId: specialistServiceQualifications.serviceId, status: specialistServiceQualifications.status })
+    .from(specialistServiceQualifications)
+    .where(
+      and(
+        eq(specialistServiceQualifications.specialistId, specialistId),
+        inArray(specialistServiceQualifications.decisionSource, ["engine", "legacy"]),
+        inArray(specialistServiceQualifications.status, ["pending", "review_required", "approved"]),
+        opts?.serviceId ? eq(specialistServiceQualifications.serviceId, opts.serviceId) : undefined
+      )
+    );
+  let changed = 0;
+  let promoted = 0;
+  for (const row of rows) {
+    const result = await evaluateQualificationForSpecialist(db, specialistId, row.serviceId, { identityApprovedOverride: opts?.identityApprovedOverride });
+    if (result.changed) changed += 1;
+    if (result.status === "approved" && row.status !== "approved") promoted += 1;
+  }
+  return { evaluated: rows.length, changed, promoted };
 }
 
 /**
- * Best-effort wrapper for read paths: a failed refresh must never widen
- * access — the persisted (stale) row still gates the decision, fail-closed.
- * Returns the number of refreshed rows (0 on failure).
+ * Maps a central evaluation to the shared eligibility decision. One mapping
+ * for every consumer (offers, bookings, capability presentation) so codes
+ * and Persian messages always agree with the persisted decision.
  */
-export async function refreshEngineManagedQualificationsBestEffort(
-  db: Db,
-  opts: { specialistId: string; identityApproved: boolean }
-): Promise<number> {
-  try {
-    return await refreshEngineManagedQualifications(db, opts);
-  } catch {
-    return 0;
+export function eligibilityFromEvaluation(ev: QualificationEvaluation): Eligibility {
+  if (!ev.identityApproved) {
+    return {
+      allowed: false,
+      code: "VERIFICATION_REQUIRED",
+      messageFa: "برای انجام این خدمت ابتدا باید هویت شما تایید شود",
+    };
   }
+  if (!ev.risk) {
+    return {
+      allowed: false,
+      code: "QUALIFICATION_REQUIRED",
+      messageFa: "خدمت موردنظر در سامانه تعریف نشده است",
+    };
+  }
+  if (!ev.claimActive) {
+    return {
+      allowed: false,
+      code: "SERVICE_NOT_ACTIVE",
+      messageFa: "این خدمت در حساب شما فعال نیست — ابتدا آن را به‌عنوان خدمت اصلی فعال کنید",
+    };
+  }
+  return getServiceEligibility({
+    identityApproved: true,
+    risk: ev.risk,
+    qualification:
+      ev.status === "missing"
+        ? null
+        : { status: ev.status, path: ev.path, expiresAt: ev.expiresAt },
+  });
+}
+
+// ─── Re-evaluation outbox ────────────────────────────────────────────────────
+// Evidence writers enqueue in the SAME transaction as the evidence change
+// (no lost events), then drain synchronously after commit. The drain is
+// idempotent (fingerprint no-ops) and concurrency-safe (SKIP LOCKED claims +
+// conditional writes). Failures are recorded (attempts + sanitized SQLSTATE
+// code only — never evidence payloads) and retried up to 5 times, then the
+// row stays visible as `failed` instead of being silently dropped.
+
+export async function enqueueQualificationReEvaluation(
+  db: Db,
+  opts: { specialistId: string; serviceId?: string | null; reason: string }
+): Promise<void> {
+  await db
+    .insert(qualificationReEvaluations)
+    .values({ specialistId: opts.specialistId, serviceId: opts.serviceId ?? null, reason: opts.reason })
+    .onConflictDoNothing();
+}
+
+/** Fan-out for risk-rule changes: enqueue every non-admin-decided holder. */
+export async function enqueueQualificationReEvaluationsForService(
+  db: Db,
+  serviceId: string,
+  reason: string
+): Promise<number> {
+  const holders = await db
+    .selectDistinct({ specialistId: specialistServiceQualifications.specialistId })
+    .from(specialistServiceQualifications)
+    .where(
+      and(
+        eq(specialistServiceQualifications.serviceId, serviceId),
+        inArray(specialistServiceQualifications.decisionSource, ["engine", "legacy"])
+      )
+    );
+  if (holders.length === 0) return 0;
+  await db
+    .insert(qualificationReEvaluations)
+    .values(holders.map((h) => ({ specialistId: h.specialistId, serviceId, reason })))
+    .onConflictDoNothing();
+  return holders.length;
+}
+
+function sanitizeEvaluationErrorCode(err: unknown): string {
+  const e = err as { code?: unknown; cause?: { code?: unknown } } | null;
+  const raw = e?.cause?.code ?? e?.code;
+  return typeof raw === "string" && /^[0-9A-Z]{5}$/.test(raw) ? raw : "EVALUATION_ERROR";
+}
+
+/**
+ * Processes pending outbox rows (oldest first), one transaction per row.
+ * A claim failure (DB unreachable) propagates — callers at transacting
+ * gates translate it to 503; writer-side drains treat a propagated error
+ * as "rows remain pending" (visible, retried later), never as success.
+ */
+export async function drainQualificationReEvaluations(
+  db: Db,
+  opts?: { limit?: number; specialistId?: string }
+): Promise<{ processed: number; failed: number }> {
+  const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 500);
+  let processed = 0;
+  let failed = 0;
+  for (let i = 0; i < limit; i += 1) {
+    const claimHolder: { row: { id: string; specialistId: string; serviceId: string | null; attempts: number } | null } = { row: null };
+    try {
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .select({
+            id: qualificationReEvaluations.id,
+            specialistId: qualificationReEvaluations.specialistId,
+            serviceId: qualificationReEvaluations.serviceId,
+            attempts: qualificationReEvaluations.attempts,
+          })
+          .from(qualificationReEvaluations)
+          .where(
+            and(
+              eq(qualificationReEvaluations.status, "pending"),
+              opts?.specialistId ? eq(qualificationReEvaluations.specialistId, opts.specialistId) : undefined
+            )
+          )
+          .orderBy(asc(qualificationReEvaluations.createdAt))
+          .limit(1)
+          .for("update", { skipLocked: true });
+        if (!row) return;
+        claimHolder.row = row;
+        const txDb = tx as unknown as Db;
+        if (row.serviceId) {
+          await evaluateQualificationForSpecialist(txDb, row.specialistId, row.serviceId, { lockRow: true });
+        } else {
+          await evaluateEngineQualificationsForSpecialist(txDb, row.specialistId);
+        }
+        const now = new Date();
+        await tx
+          .update(qualificationReEvaluations)
+          .set({ status: "done", processedAt: now, lastError: null, updatedAt: now })
+          .where(eq(qualificationReEvaluations.id, row.id));
+      });
+      if (!claimHolder.row) break;
+      processed += 1;
+    } catch (err) {
+      if (!claimHolder.row) throw err;
+      failed += 1;
+      const attempts = claimHolder.row.attempts + 1;
+      await db
+        .update(qualificationReEvaluations)
+        .set({
+          status: attempts >= 5 ? "failed" : "pending",
+          attempts,
+          lastError: sanitizeEvaluationErrorCode(err),
+          updatedAt: new Date(),
+        })
+        .where(eq(qualificationReEvaluations.id, claimHolder.row.id));
+    }
+  }
+  return { processed, failed };
 }
 
 /** Qualification rows for a specialist, indexed by serviceId. */
@@ -464,17 +778,27 @@ export function approvedQualificationExistsSql(serviceIdExpr: ReturnType<typeof 
       and ${specialistServiceQualifications.serviceId} = ${serviceIdExpr}
       and ${specialistServiceQualifications.status} = 'approved'
       and (${specialistServiceQualifications.expiresAt} is null or ${specialistServiceQualifications.expiresAt} > now())
+      and exists (
+        select 1 from ${specialistServices}
+        where ${specialistServices.specialistId} = ${col("id")}
+          and ${specialistServices.serviceId} = ${serviceIdExpr}
+          and ${specialistServices.isActive}
+      )
   )`;
 }
 
 /**
- * Server-side per-service gate used by offers / bookings. Resolves risk +
- * qualification row and returns the shared eligibility decision.
+ * Pure-read eligibility over the PERSISTED decision (no writes). Freshness
+ * is owned by evidence-change events (outbox drains) and by the explicit
+ * central evaluation transacting gates run inside their writing
+ * transaction — never by hidden write-on-read. Also enforces the
+ * active-claim fact: an approved row for a service the specialist no
+ * longer actively claims does not confer eligibility.
  */
 export async function checkServiceEligibility(
   db: Db,
   opts: { specialistId: string; identityApproved: boolean; serviceId: string; now?: Date }
-): Promise<ReturnType<typeof getServiceEligibility> & { risk: ServiceRiskProfile | null }> {
+): Promise<ReturnType<typeof getServiceEligibility> & { risk: ServiceRiskProfile | null; claimActive: boolean }> {
   const profiles = await resolveProfilesForIds(db, [opts.serviceId]);
   const risk = profiles.get(opts.serviceId) ?? null;
   if (!risk) {
@@ -483,16 +807,20 @@ export async function checkServiceEligibility(
       code: "QUALIFICATION_REQUIRED",
       messageFa: "خدمت موردنظر در سامانه تعریف نشده است",
       risk: null,
+      claimActive: false,
     };
   }
-  // Evidence-state determination: an engine-managed row frozen before the
-  // specialist's evidence became sufficient must not deny a transacting
-  // gate forever. Refresh (best-effort, fail-closed) before reading the row.
-  // Admin-decided rows are never touched by the refresh.
-  await refreshEngineManagedQualificationsBestEffort(db, {
-    specialistId: opts.specialistId,
-    identityApproved: opts.identityApproved,
-  });
+  const [claim] = await db
+    .select({ isActive: specialistServices.isActive })
+    .from(specialistServices)
+    .where(
+      and(
+        eq(specialistServices.specialistId, opts.specialistId),
+        eq(specialistServices.serviceId, opts.serviceId)
+      )
+    )
+    .limit(1);
+  const claimActive = Boolean(claim?.isActive);
   const qualification = await getQualification(db, opts.specialistId, opts.serviceId);
   const eligibility = getServiceEligibility({
     identityApproved: opts.identityApproved,
@@ -500,5 +828,14 @@ export async function checkServiceEligibility(
     qualification,
     now: opts.now,
   });
-  return { ...eligibility, risk };
+  if (eligibility.allowed && !claimActive) {
+    return {
+      allowed: false,
+      code: "SERVICE_NOT_ACTIVE",
+      messageFa: "این خدمت در حساب شما فعال نیست — ابتدا آن را به‌عنوان خدمت اصلی فعال کنید",
+      risk,
+      claimActive,
+    };
+  }
+  return { ...eligibility, risk, claimActive };
 }

@@ -94,6 +94,11 @@ export function deriveIdentityLevel(input: IdentityInput): IdentityLevelInfo {
 
 // ─── Service qualification ──────────────────────────────────────────────────
 
+/** Version of the deterministic qualification engine. Stamped on every
+ * engine-determined row so a future rule change can tell which rows were
+ * decided by which rules (and re-evaluate exactly those). */
+export const QUALIFICATION_ENGINE_VERSION = "2.0.0";
+
 export type QualificationStatus = "pending" | "approved" | "rejected" | "suspended" | "review_required";
 export type QualificationPath = "documented" | "experiential" | "legacy" | "auto";
 
@@ -109,6 +114,8 @@ export interface InitialQualification {
   status: QualificationStatus;
   path: QualificationPath;
   reasonFa: string;
+  /** Structured machine reason (persisted as reason_code on engine rows). */
+  reasonCode: string;
 }
 
 /**
@@ -135,12 +142,14 @@ export function computeInitialQualification(opts: {
         status: "approved",
         path: "documented",
         reasonFa: "مجوز قانونی معتبر تایید شده است",
+        reasonCode: "ok_license",
       };
     }
     return {
       status: "review_required",
       path: "documented",
       reasonFa: "نیاز به مجوز — این خدمت فقط با مجوز قانونی معتبر قابل تایید است",
+      reasonCode: "license_missing",
     };
   }
 
@@ -150,12 +159,14 @@ export function computeInitialQualification(opts: {
         status: "approved",
         path: "auto",
         reasonFa: "خدمت کم‌ریسک؛ با تایید هویت به‌صورت خودکار تایید شد",
+        reasonCode: "ok_auto_low",
       };
     }
     return {
       status: "pending",
       path: "auto",
       reasonFa: "در انتظار تایید هویت",
+      reasonCode: "pending_identity",
     };
   }
 
@@ -164,6 +175,7 @@ export function computeInitialQualification(opts: {
       status: "pending",
       path: "documented",
       reasonFa: "در انتظار تایید هویت",
+      reasonCode: "pending_identity",
     };
   }
 
@@ -171,6 +183,7 @@ export function computeInitialQualification(opts: {
     status: "pending",
     path: "documented",
     reasonFa: "در انتظار بررسی مدارک و سابقه توسط تیم کاریکسو",
+    reasonCode: "pending_review",
   };
 }
 
@@ -219,6 +232,8 @@ export interface ReviewVerdict {
   status: QualificationStatus;
   path: QualificationPath;
   reasonFa: string;
+  /** Structured machine reason (persisted as reason_code on engine rows). */
+  reasonCode: string;
   /** What is still missing, for the admin/specialist UI. */
   missing: string[];
 }
@@ -257,6 +272,7 @@ export function evaluateQualificationReview(opts: {
       status: "review_required",
       path,
       reasonFa: "هویت متخصص هنوز تایید نشده است",
+      reasonCode: "identity_not_approved",
       missing: ["تایید هویت"],
     };
   }
@@ -277,6 +293,7 @@ export function evaluateQualificationReview(opts: {
           status: "approved",
           path: "documented",
           reasonFa: "مجوز قانونی معتبر تایید شده است",
+          reasonCode: "ok_license",
           missing: [],
         };
       }
@@ -285,6 +302,7 @@ export function evaluateQualificationReview(opts: {
         status: "review_required",
         path,
         reasonFa: "مجوز موجود برای این خدمت صادر نشده است — مجوز هر خدمت فقط برای همان حوزه معتبر است",
+        reasonCode: "license_scope_mismatch",
         missing: [`مجوز معتبر برای «${risk.name}»`],
       };
     }
@@ -293,6 +311,7 @@ export function evaluateQualificationReview(opts: {
       status: "review_required",
       path,
       reasonFa: "نیاز به مجوز — تجربه و سابقه جایگزین مجوز قانونی نمی‌شود",
+      reasonCode: "license_missing",
       missing: LICENSE_MISSING,
     };
   }
@@ -304,6 +323,7 @@ export function evaluateQualificationReview(opts: {
       status: "approved",
       path: "auto",
       reasonFa: "خدمت کم‌ریسک؛ با تایید هویت تایید شد",
+      reasonCode: "ok_auto_low",
       missing: [],
     };
   }
@@ -323,6 +343,7 @@ export function evaluateQualificationReview(opts: {
         status: "review_required",
         path,
         reasonFa: "مسیر تجربه برای این سطح ریسک مجاز نیست",
+        reasonCode: "experiential_not_allowed",
         missing: ["مدارک حرفه‌ای"],
       };
     }
@@ -334,6 +355,7 @@ export function evaluateQualificationReview(opts: {
           status: "approved",
           path: "experiential",
           reasonFa: "سابقه و تجربه کافی تایید شد",
+          reasonCode: "ok_experiential",
           missing: [],
         };
       }
@@ -342,6 +364,7 @@ export function evaluateQualificationReview(opts: {
         status: "review_required",
         path,
         reasonFa: "شواهد تجربه کافی نیست",
+        reasonCode: "insufficient_evidence",
         missing: [
           "سابقه کاری یا نمونه‌کار",
           evidence.disputeCount > 0 || evidence.cancelledBySpecialist > 1 ? "بدون اختلاف/لغو مکرر" : "",
@@ -358,6 +381,7 @@ export function evaluateQualificationReview(opts: {
         status: "approved",
         path: "experiential",
         reasonFa: "تجربه گسترده با معرف و سابقه قابل اتکا تایید شد",
+        reasonCode: "ok_experiential",
         missing: [],
       };
     }
@@ -366,6 +390,7 @@ export function evaluateQualificationReview(opts: {
       status: "review_required",
       path,
       reasonFa: "شواهد تجربه برای سطح ریسک زیاد کافی نیست",
+      reasonCode: "insufficient_evidence",
       missing: [
         hasReference ? "" : "معرف یا مرجع قابل تماس",
         strongEvidence ? "" : "سابقه کاری ۲+ سال یا ۳+ نمونه‌کار یا ۵+ سفارش موفق",
@@ -384,6 +409,7 @@ export function evaluateQualificationReview(opts: {
         status: "approved",
         path: "documented",
         reasonFa: "مدارک و شواهد حرفه‌ای تایید شد",
+        reasonCode: "ok_documented",
         missing: [],
       };
     }
@@ -392,6 +418,7 @@ export function evaluateQualificationReview(opts: {
       status: "review_required",
       path,
       reasonFa: "مدارک یا شواهد حرفه‌ای لازم است",
+      reasonCode: "insufficient_evidence",
       missing: ["گواهینامه تاییدشده یا سابقه کاری / نمونه‌کار"],
     };
   }
@@ -403,6 +430,7 @@ export function evaluateQualificationReview(opts: {
       status: "approved",
       path: "documented",
       reasonFa: "گواهینامه و سابقه حرفه‌ای تایید شد",
+      reasonCode: "ok_documented",
       missing: [],
     };
   }
@@ -411,6 +439,7 @@ export function evaluateQualificationReview(opts: {
     status: "review_required",
     path,
     reasonFa: "شواهد مستند برای سطح ریسک زیاد کافی نیست",
+    reasonCode: "insufficient_evidence",
     missing: [
       hasCert ? "" : "گواهینامه تخصصی تاییدشده",
       evidence.workHistoryYears >= 2 || evidence.portfolioCount >= 3 || evidence.completedOrders >= 5
@@ -427,7 +456,12 @@ export type EligibilityCode =
   | "VERIFICATION_REQUIRED"
   | "QUALIFICATION_REQUIRED"
   | "LICENSE_REQUIRED"
-  | "QUALIFICATION_SUSPENDED";
+  | "LICENSE_EXPIRED"
+  | "QUALIFICATION_SUSPENDED"
+  | "QUALIFICATION_REJECTED"
+  /** DB-layer fact (no active specialist_services claim for this service);
+   *  the pure engine never emits it — checkServiceEligibility does. */
+  | "SERVICE_NOT_ACTIVE";
 
 export interface Eligibility {
   allowed: boolean;
@@ -486,11 +520,19 @@ export function getServiceEligibility(opts: {
     };
   }
 
+  if (qualification.status === "rejected") {
+    return {
+      allowed: false,
+      code: "QUALIFICATION_REJECTED",
+      messageFa: "تاییدیه این خدمت توسط تیم کاریکسو رد شده است — برای اقدام بعدی به صفحه تاییدیه‌ها مراجعه کنید",
+    };
+  }
+
   if (expired) {
     return risk.requiresLicense
       ? {
           allowed: false,
-          code: "LICENSE_REQUIRED",
+          code: "LICENSE_EXPIRED",
           messageFa: "اعتبار مجوز این خدمت به پایان رسیده است — مجوز جدید لازم است",
         }
       : {

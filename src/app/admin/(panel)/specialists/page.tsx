@@ -63,6 +63,10 @@ interface AdminQualification {
   evidenceSummary: Record<string, unknown>;
   reviewNote: string | null;
   expiresAt: string | null;
+  decisionSource: "engine" | "admin" | "legacy";
+  engineVersion: string | null;
+  evaluatedAt: string | null;
+  reasonCode: string | null;
 }
 
 // Labels come from the shared requirement registry — this map used to be a
@@ -119,6 +123,30 @@ export default function AdminSpecialistsPage() {
       showToast("error", "خطا در دریافت تاییدیه‌ها");
     } finally {
       setQualLoading(false);
+    }
+  };
+
+  const reevaluateQualification = async (q: AdminQualification) => {
+    if (!qualTarget) return;
+    setBusyId(`${q.id}:reevaluate:`);
+    playClickTick();
+    try {
+      const res = await fetch(`/api/admin/qualifications/${q.id}/reevaluate`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      const d = await res.json();
+      if (res.ok) {
+        playSuccessChime();
+        showToast("success", "ارزیابی مجدد خودکار انجام شد");
+        await openQualifications(qualTarget);
+      } else {
+        showToast("error", d.message || "خطا در ارزیابی مجدد");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -544,6 +572,9 @@ export default function AdminSpecialistsPage() {
                       <Award size={15} className="text-blue-400 shrink-0" />
                       <span className="font-bold text-white text-xs">{q.serviceName}</span>
                       <Badge variant={meta.variant} size="sm">{q.statusLabelFa}</Badge>
+                      <Badge variant={q.decisionSource === "admin" ? "warning" : "default"} size="sm">
+                        {q.decisionSource === "admin" ? "تصمیم انسانی" : q.decisionSource === "legacy" ? "تصمیم قدیمی" : "خودکار"}
+                      </Badge>
                       {q.riskLabelFa && (
                         <Badge variant={riskVariant as any} size="sm">
                           ریسک {q.riskLabelFa}{q.requiresLicense ? " • مجوز" : ""}
@@ -557,6 +588,13 @@ export default function AdminSpecialistsPage() {
                   {q.evidenceHints.length > 0 && (
                     <p className="mt-2 text-[10px] text-text-muted">
                       شواهد لازم: {q.evidenceHints.join("، ")}
+                    </p>
+                  )}
+                  {(q.evaluatedAt || q.reasonCode) && (
+                    <p className="mt-1 text-[10px] text-text-muted">
+                      آخرین ارزیابی: {q.evaluatedAt ? new Date(q.evaluatedAt).toLocaleString("fa-IR") : "—"}
+                      {q.reasonCode ? ` • کد علت: ${q.reasonCode}` : ""}
+                      {q.engineVersion ? ` • نسخه موتور: ${q.engineVersion}` : ""}
                     </p>
                   )}
                   {q.reviewNote && (
@@ -594,6 +632,11 @@ export default function AdminSpecialistsPage() {
                     <Button size="sm" variant="outline" className="text-[10px]" loading={busyId === `${q.id}:review_required:`} onClick={() => void reviewQualification(q, "review_required")}>
                       درخواست بازبینی
                     </Button>
+                    {q.decisionSource !== "admin" && (
+                      <Button size="sm" variant="outline" className="text-[10px]" loading={busyId === `${q.id}:reevaluate:`} onClick={() => void reevaluateQualification(q)}>
+                        ارزیابی مجدد خودکار
+                      </Button>
+                    )}
                   </div>
                 </div>
               );

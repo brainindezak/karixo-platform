@@ -12,6 +12,7 @@ import { withStaffAccess } from "../../../../_lib/authorization";
 import { logActivity } from "../../../../_lib/activity";
 import { isUuid } from "@/core/validation/identifiers";
 import {
+  QUALIFICATION_ENGINE_VERSION,
   buildEvidenceSnapshot,
   evaluateQualificationReview,
   isIdentityApproved,
@@ -204,10 +205,26 @@ export async function POST(
       reviewedBy: staff.ctx.user.id,
       reviewedAt: now,
       updatedAt: now,
+      // Explicit human decision: the central engine must never overwrite
+      // this row (decision_source='admin' is the authority marker).
+      decisionSource: "admin",
+      engineVersion: QUALIFICATION_ENGINE_VERSION,
+      evaluatedAt: now,
+      reasonCode:
+        action === "approved"
+          ? "admin_approved"
+          : action === "rejected"
+            ? "admin_rejected"
+            : action === "suspended"
+              ? "admin_suspended"
+              : "admin_review_required",
+      evidenceFingerprint: null,
     };
     if (action === "approved") {
       patch.expiresAt = expiresAt ?? null;
-      if (reasonFa) patch.evidenceSummary = { ...(qual.evidenceSummary ?? {}), reviewReasonFa: reasonFa };
+      if (reasonFa) patch.evidenceSummary = { ...(qual.evidenceSummary ?? {}), reviewReasonFa: reasonFa, missing: [] };
+    } else if (reasonFa) {
+      patch.evidenceSummary = { ...(qual.evidenceSummary ?? {}), reviewReasonFa: reasonFa };
     }
 
     await db
