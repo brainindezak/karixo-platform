@@ -97,15 +97,20 @@ async function main() {
   // returns the structured 403 from the gate). What must still hold is that
   // the route refuses an unverified caller: it cannot be entered without
   // clearing the central gate, which folds identity + role + eligibility.
+  // Mission 8: the gate still refuses entry without clearing the central
+  // capability engine (immediate return on the final gate resolution), and
+  // the per-service check is now the CENTRAL evaluator inside the write
+  // transaction (distinct 403 codes; infra failure → 503 fail-closed).
   check(
     "offer creation is gated by the central capability engine on the `offers` capability",
     /requireCapability\(\s*auth\.callerUser,\s*["']offers["']\s*\)/.test(offersSrc) &&
       /if\s*\(\s*!capGate\.ok\s*\)\s*return\s+capGate\.res\s*;/.test(offersSrc) &&
       // The legacy inline `isIdentityApproved` branch is gone (the gate covers
       // it), and the route still has the per-service check that the audit
-      // also covers.
+      // also covers — now via the central evaluator.
       !/isIdentityApproved\(/.test(offersSrc) &&
-      offersSrc.includes("checkServiceEligibility")
+      offersSrc.includes("evaluateQualificationForSpecialist") &&
+      offersSrc.includes("EVALUATION_UNAVAILABLE")
   );
 
   const staffDashSrc = readFileSync(
