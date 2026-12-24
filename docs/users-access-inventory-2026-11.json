@@ -2250,7 +2250,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/dispute-workflow.test.ts",
-      "line": 170,
+      "line": 175,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -2271,7 +2271,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/dispute-workflow.test.ts",
-      "line": 363,
+      "line": 368,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -2287,7 +2287,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/dispute-workflow.test.ts",
-      "line": 364,
+      "line": 369,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -2303,7 +2303,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/dispute-workflow.test.ts",
-      "line": 365,
+      "line": 370,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -4586,7 +4586,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/prepare-local-browser-fixtures.ts",
-      "line": 93,
+      "line": 101,
       "sqlVerb": "JOIN",
       "category": "test-only"
     },
