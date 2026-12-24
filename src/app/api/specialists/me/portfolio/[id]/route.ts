@@ -7,6 +7,10 @@ import { requireCallerUser } from "../../../../_lib/slice";
 import { getSpecialistContext } from "../../../../_lib/specialist";
 import { logActivity } from "../../../../_lib/activity";
 import { requireCapability } from "../../../../_lib/capability";
+import {
+  drainQualificationReEvaluations,
+  enqueueQualificationReEvaluation,
+} from "@/core/trust/qualification-db";
 import { isUuid } from "@/core/validation/identifiers";
 
 export async function DELETE(
@@ -59,6 +63,13 @@ export async function DELETE(
   await db
     .delete(specialistPortfolio)
     .where(eq(specialistPortfolio.id, id));
+
+  // Evidence loss must also re-determine (an engine approval backed only
+  // by the deleted portfolio item can no longer stand).
+  try {
+    await enqueueQualificationReEvaluation(db, { specialistId: ctx.profile.id, reason: "portfolio_changed" });
+    await drainQualificationReEvaluations(db, { specialistId: ctx.profile.id, limit: 10 });
+  } catch { /* pending rows remain for the next drain */ }
 
   await logActivity({
     userId: auth.callerUser.user.id,

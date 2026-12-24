@@ -8,6 +8,10 @@ import { logActivity } from "../../../_lib/activity";
 import { resolveOwnedPrivateDocumentUrlIn, storedFileIdFromAccessPath } from "../../../_lib/files";
 import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
 import { withRlsUserTransaction } from "@/db/rls-identity";
+import {
+  drainQualificationReEvaluations,
+  enqueueQualificationReEvaluation,
+} from "@/core/trust/qualification-db";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { ALLOWED_DOCUMENT_TYPES } from "@/db/service-requirements";
 import { legacyIdentityUploadBlocked } from "@/core/trust/identityStatus";
@@ -145,6 +149,12 @@ export async function POST(req: NextRequest) {
             }>;
           }).rows;
           if (!inserted) throw new Error("Verification document insert returned no row");
+          // Transactional outbox: enqueue in the SAME tx as the evidence
+          // write so the re-evaluation event can never be lost.
+          await enqueueQualificationReEvaluation(
+            tx as unknown as Parameters<typeof enqueueQualificationReEvaluation>[0],
+            { specialistId: profileId, reason: "document_submitted" }
+          );
           return { kind: "ok" as const, inserted };
         }
       );
@@ -165,6 +175,11 @@ export async function POST(req: NextRequest) {
       }
 
       const { inserted } = result;
+      // Post-commit drain (best-effort at the response layer): failures stay
+      // recorded as pending/failed outbox rows, never silently dropped.
+      try {
+        await drainQualificationReEvaluations(db, { specialistId: profileId, limit: 10 });
+      } catch { /* pending rows remain for the next drain */ }
       await logActivity({
         userId: callerUser.user.id,
         action: "verification_document_uploaded",

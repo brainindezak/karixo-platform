@@ -8,7 +8,7 @@
 //   3. `verification_events`                      (the audit trail)
 //   4. `specialist_private_profiles.profile_completion_score` (the "verification"
 //                                                 completion item just changed)
-//   5. `reconcileQualificationsOnIdentityApproval` (LOW-risk service claims
+//   5. central engine re-evaluation of recomputable qualification rows
 //                                                 auto-promote once identity is
 //                                                 approved)
 //
@@ -36,7 +36,7 @@ import {
 import { deriveIdentityLevel, isIdentityApproved } from "./qualification";
 import { latestEffectiveByType } from "./documentValidity";
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "./identityStatus";
-import { reconcileQualificationsOnIdentityApproval } from "./qualification-db";
+import { evaluateEngineQualificationsForSpecialist } from "./qualification-db";
 import { refreshProfileCompletionScoreInTransaction } from "@/core/specialist/profileCompletion-db";
 import { setRlsUserIdentity } from "@/db/rls-identity";
 import { signedProfileTxCall } from "@/services/profile/signed-profile-db";
@@ -318,18 +318,19 @@ export async function applyIdentityReviewOutcomeInTransaction(
     },
   } as never);
 
-  // Identity ≠ qualification, but LOW-risk claims auto-promote once identity is
-  // approved. Manual-review rows are never touched by the shared engine.
+  // Identity ≠ qualification, but every DOCUMENT review changes the
+  // evidence base: when identity is approved, re-determine all ENGINE rows
+  // through the central evaluator in this same transaction (fingerprint
+  // no-ops keep unchanged rows untouched). Admin-decided rows are never
+  // modified. Runs on every review so a newly approved license/certificate
+  // takes effect immediately, not only at identity-transition time.
   let qualificationsReconciled = false;
   if (isIdentityApproved(verificationStatus)) {
-    await reconcileQualificationsOnIdentityApproval(
-      tx as unknown as Parameters<typeof reconcileQualificationsOnIdentityApproval>[0],
-      {
-        specialistId,
-        identityApproved: true,
-      }
+    const evaluated = await evaluateEngineQualificationsForSpecialist(
+      tx as unknown as Parameters<typeof evaluateEngineQualificationsForSpecialist>[0],
+      specialistId
     );
-    qualificationsReconciled = true;
+    qualificationsReconciled = evaluated.changed > 0;
   }
 
   // The "verification" completion item just changed → recompute and persist the

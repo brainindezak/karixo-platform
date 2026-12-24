@@ -802,6 +802,13 @@
       "when": 1797768000000,
       "tag": "0124_specialist_onboarding_identity_read_typefix",
       "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1797854400000,
+      "tag": "0125_qualification_decision_model",
+      "breakpoints": true
     }
   ]
 }

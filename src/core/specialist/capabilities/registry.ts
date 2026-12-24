@@ -110,6 +110,8 @@ export type CapabilityCode =
   // locked — service eligibility (existing EligibilityCode spellings)
   | "QUALIFICATION_REQUIRED"
   | "QUALIFICATION_SUSPENDED"
+  | "QUALIFICATION_REJECTED"
+  | "SERVICE_NOT_ACTIVE"
   | "LICENSE_REQUIRED"
   | "LICENSE_EXPIRED"
   // locked — tier
@@ -369,6 +371,8 @@ export const NEXT_ACTION_FOR_CODE: Readonly<
   VERIFICATION_REQUIRED: { labelFa: "تکمیل احراز هویت", href: "/specialist/verification" },
   QUALIFICATION_REQUIRED: { labelFa: "ثبت تاییدیه خدمت", href: "/specialist/qualifications" },
   QUALIFICATION_SUSPENDED: { labelFa: "پیگیری وضعیت تاییدیه", href: "/specialist/qualifications" },
+  QUALIFICATION_REJECTED: { labelFa: "مشاهده دلیل رد تاییدیه", href: "/specialist/qualifications" },
+  SERVICE_NOT_ACTIVE: { labelFa: "فعال‌سازی خدمت", href: "/specialist/services" },
   LICENSE_REQUIRED: { labelFa: "بارگذاری پروانه کسب", href: "/specialist/verification" },
   LICENSE_EXPIRED: { labelFa: "به‌روزرسانی پروانه کسب", href: "/specialist/verification" },
   TIER_REQUIRED: { labelFa: "ارتقای سطح متخصص", href: "/specialist/trust" },
@@ -386,6 +390,8 @@ export const CODE_REASON_FA: Readonly<Record<CapabilityCode, string>> = {
   VERIFICATION_REQUIRED: "ابتدا باید هویت شما تایید شود",
   QUALIFICATION_REQUIRED: "تاییدیه این خدمت هنوز صادر نشده است",
   QUALIFICATION_SUSPENDED: "تاییدیه این خدمت موقتا تعلیق شده است",
+  QUALIFICATION_REJECTED: "تاییدیه این خدمت توسط تیم کاریکسو رد شده است",
+  SERVICE_NOT_ACTIVE: "این خدمت در حساب شما فعال نیست",
   LICENSE_REQUIRED: "برای این خدمت مجوز قانونی لازم است",
   LICENSE_EXPIRED: "اعتبار مجوز این خدمت به پایان رسیده است",
   TIER_REQUIRED: "برای فعال‌سازی رزرو باید به سطح تاییدشده برسید",

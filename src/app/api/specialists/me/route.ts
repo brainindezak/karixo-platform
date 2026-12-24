@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  drainQualificationReEvaluations,
+  enqueueQualificationReEvaluation,
+} from "@/core/trust/qualification-db";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { enterRlsUserIdentity, withRlsUserTransaction } from "@/db/rls-identity";
@@ -235,6 +239,14 @@ export async function PATCH(req: NextRequest) {
       if (!locked) return false;
       await tx.update(specialistProfiles).set(patch)
         .where(and(eq(specialistProfiles.id, locked.id), eq(specialistProfiles.userId, auth.callerUser.user.id)));
+      // Experience is qualification evidence: enqueue in the SAME tx so the
+      // re-evaluation event is never lost.
+      if (patch.experienceYears !== undefined) {
+        await enqueueQualificationReEvaluation(
+          tx as unknown as Parameters<typeof enqueueQualificationReEvaluation>[0],
+          { specialistId: locked.id, reason: "profile_evidence_changed" }
+        );
+      }
       if (privateAddress !== undefined) {
         await tx.insert(specialistPrivateProfiles).values({ specialistId: locked.id, address: privateAddress })
           .onConflictDoUpdate({ target: specialistPrivateProfiles.specialistId, set: { address: privateAddress, updatedAt: new Date() } });
@@ -252,6 +264,12 @@ export async function PATCH(req: NextRequest) {
     // but nothing in application code ever wrote it — it only ever held the
     // seeded value, while both booking gates passed a hard-coded 70.
     await refreshProfileCompletionScore(db, ctx.profile.id, { kind: "user", subject: auth.callerUser.user.id });
+
+    if (patch.experienceYears !== undefined) {
+      try {
+        await drainQualificationReEvaluations(db, { specialistId: ctx.profile.id, limit: 10 });
+      } catch { /* pending rows remain for the next drain */ }
+    }
 
     await logActivity({
       userId: auth.callerUser.user.id,

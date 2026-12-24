@@ -5,6 +5,10 @@ import { services, serviceRiskOverrides } from "@/db/schema";
 import { requireStaffAccess } from "../../../../_lib/authorization";
 import { logActivity } from "../../../../_lib/activity";
 import { invalidatePublicCatalogCache } from "@/services/catalog/publicCatalogCache";
+import {
+  drainQualificationReEvaluations,
+  enqueueQualificationReEvaluationsForService,
+} from "@/core/trust/qualification-db";
 
 const RISK_LEVELS = ["LOW", "MEDIUM", "HIGH", "CRITICAL"] as const;
 type RiskLevel = (typeof RISK_LEVELS)[number];
@@ -119,9 +123,22 @@ export async function PATCH(
               updatedAt: new Date(),
             },
           });
+        // Risk rules are qualification inputs: enqueue re-evaluation for
+        // every engine-managed holder in the SAME tx, then drain below.
+        await enqueueQualificationReEvaluationsForService(
+          tx as unknown as Parameters<typeof enqueueQualificationReEvaluationsForService>[0],
+          id,
+          "risk_rule_changed"
+        );
       }
     });
     invalidatePublicCatalogCache();
+
+    if (riskPatch) {
+      try {
+        await drainQualificationReEvaluations(db, { limit: 100 });
+      } catch { /* pending rows remain for the next drain */ }
+    }
 
     await logActivity({
       userId: staff.ctx.user.id,

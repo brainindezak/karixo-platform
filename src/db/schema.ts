@@ -647,6 +647,14 @@ export const specialistServiceQualifications = pgTable(
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     // License validity for CRITICAL (requiresLicense) services.
     expiresAt: timestamp("expires_at", { withTimezone: true }),
+    // Decision model (0125): explicit source of the current status. Engine
+    // rows are deterministically recomputable from evidence; admin rows are
+    // authoritative human decisions the engine must never overwrite.
+    decisionSource: text("decision_source").notNull().default("engine"),
+    engineVersion: text("engine_version"),
+    evidenceFingerprint: text("evidence_fingerprint"),
+    evaluatedAt: timestamp("evaluated_at", { withTimezone: true }),
+    reasonCode: text("reason_code"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -663,6 +671,36 @@ export const specialistServiceQualifications = pgTable(
     index("idx_ssq_service_id").on(table.serviceId),
     index("idx_ssq_status").on(table.status),
     index("idx_ssq_reviewed_by").on(table.reviewedBy),
+  ]
+);
+
+// ─── QUALIFICATION RE-EVALUATION OUTBOX (0125) ─────────────────────────────
+// One pending row per (specialist[, service]) evidence-change event, written
+// in the SAME transaction as the evidence change so events are never lost.
+// Drained synchronously after commit by writers and opportunistically by the
+// central evaluator; partial unique indexes dedupe concurrent events.
+export const qualificationReEvaluations = pgTable(
+  "qualification_re_evaluations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    specialistId: text("specialist_id")
+      .notNull()
+      .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+    serviceId: text("service_id").references(() => services.id, { onDelete: "cascade" }),
+    reason: text("reason").notNull(),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("idx_qre_specialist_id").on(table.specialistId),
+    index("idx_qre_service_id").on(table.serviceId),
+    index("idx_qre_pending_drain").on(table.createdAt).where(sql`${table.status} = 'pending'`),
+    uniqueIndex("uq_qre_pending_specialist").on(table.specialistId).where(sql`${table.status} = 'pending' AND ${table.serviceId} IS NULL`),
+    uniqueIndex("uq_qre_pending_specialist_service").on(table.specialistId, table.serviceId).where(sql`${table.status} = 'pending' AND ${table.serviceId} IS NOT NULL`),
   ]
 );
 

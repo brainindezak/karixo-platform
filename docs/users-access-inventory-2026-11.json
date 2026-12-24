@@ -1,16 +1,16 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 948,
+    "typescriptFiles": 950,
     "drizzleAll": {
       "from": 67,
       "innerJoin": 14,
       "leftJoin": 23,
       "rightJoin": 0,
       "fullJoin": 0,
-      "insert": 44,
+      "insert": 48,
       "update": 25,
-      "delete": 48
+      "delete": 49
     },
     "drizzleProduct": {
       "from": 45,
@@ -331,7 +331,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/admin/qualifications/[id]/review/route.ts",
-      "line": 219,
+      "line": 236,
       "operation": "from",
       "category": "staff-or-administration",
       "function": "<anonymous>",
@@ -1119,7 +1119,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/specialists/me/route.ts",
-      "line": 242,
+      "line": 254,
       "operation": "update",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1331,7 +1331,7 @@
     {
       "kind": "drizzle",
       "file": "src/core/specialist/capabilities/context.ts",
-      "line": 97,
+      "line": 96,
       "operation": "from",
       "category": "application-service-review",
       "function": "buildCapabilityContext",
@@ -2250,7 +2250,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/dispute-workflow.test.ts",
-      "line": 170,
+      "line": 175,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -2271,7 +2271,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/dispute-workflow.test.ts",
-      "line": 363,
+      "line": 368,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -2287,7 +2287,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/dispute-workflow.test.ts",
-      "line": 364,
+      "line": 369,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -2303,7 +2303,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/dispute-workflow.test.ts",
-      "line": 365,
+      "line": 370,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -2578,6 +2578,118 @@
       "operation": "delete",
       "category": "test-only",
       "function": "main",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/qualification-decision-model.test.ts",
+      "line": 72,
+      "operation": "insert",
+      "category": "test-only",
+      "function": "makeApprovedSpecialist",
+      "referencedColumns": [],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "values",
+          "fields": [
+            "id",
+            "phone",
+            "role",
+            "isActive",
+            "firstName",
+            "lastName"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/qualification-decision-model.test.ts",
+      "line": 100,
+      "operation": "insert",
+      "category": "test-only",
+      "function": "makeClientRequest",
+      "referencedColumns": [],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "values",
+          "fields": [
+            "id",
+            "phone",
+            "role",
+            "isActive"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/qualification-decision-model.test.ts",
+      "line": 159,
+      "operation": "insert",
+      "category": "test-only",
+      "function": "adminUser",
+      "referencedColumns": [],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "values",
+          "fields": [
+            "id",
+            "phone",
+            "role",
+            "isActive"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/qualification-decision-model.test.ts",
+      "line": 195,
+      "operation": "insert",
+      "category": "test-only",
+      "function": "runScenarios",
+      "referencedColumns": [],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "values",
+          "fields": [
+            "id",
+            "phone",
+            "role",
+            "isActive"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/qualification-decision-model.test.ts",
+      "line": 495,
+      "operation": "delete",
+      "category": "test-only",
+      "function": "cleanup",
       "referencedColumns": [
         "id"
       ],
@@ -3840,7 +3952,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 624,
+      "line": 635,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3866,7 +3978,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 693,
+      "line": 704,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3880,7 +3992,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 707,
+      "line": 718,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3907,7 +4019,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 720,
+      "line": 731,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3931,7 +4043,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 809,
+      "line": 820,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3945,7 +4057,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 810,
+      "line": 821,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3959,7 +4071,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1171,
+      "line": 1191,
       "operation": "insert",
       "category": "test-only",
       "function": "makeApprovedSpecialist",
@@ -3985,7 +4097,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1199,
+      "line": 1219,
       "operation": "insert",
       "category": "test-only",
       "function": "makeClientRequest",
@@ -4009,7 +4121,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1287,
+      "line": 1313,
       "operation": "insert",
       "category": "test-only",
       "function": "testEvidenceStateDetermination",
@@ -4033,7 +4145,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1370,
+      "line": 1398,
       "operation": "delete",
       "category": "test-only",
       "function": "testEvidenceStateDetermination",
@@ -4474,7 +4586,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/prepare-local-browser-fixtures.ts",
-      "line": 93,
+      "line": 101,
       "sqlVerb": "JOIN",
       "category": "test-only"
     },

@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  drainQualificationReEvaluations,
+  enqueueQualificationReEvaluation,
+} from "@/core/trust/qualification-db";
 import { db } from "@/db";
 import { bookings, bookingEvents, systemSettings } from "@/db/schema";
 import { eq, and, sql } from "drizzle-orm";
@@ -230,6 +234,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     } as any).returning({ id: bookingEvents.id });
     await tx.execute(sql`SELECT public.karixo_rls_apply_booking_stats_event(${bookingEvent.id}::uuid)`);
 
+    // Completed orders are qualification evidence (counters just updated by
+    // the stats function above): enqueue re-evaluation in the SAME tx.
+    if (updated.status === "completed") {
+      await enqueueQualificationReEvaluation(
+        tx as unknown as Parameters<typeof enqueueQualificationReEvaluation>[0],
+        { specialistId: booking.specialistId, reason: "order_completed" }
+      );
+    }
+
     return { conflict: false as const, updated };
     });
   } catch (error) {
@@ -245,6 +258,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       { error: "CONFLICT", message: "وضعیت این رزرو همزمان توسط کاربر دیگری تغییر کرد — دوباره تلاش کنید" },
       { status: 409 }
     );
+  }
+
+  if (txResult.updated.status === "completed") {
+    try {
+      await drainQualificationReEvaluations(db, { specialistId: booking.specialistId, limit: 10 });
+    } catch { /* pending rows remain for the next drain */ }
   }
 
   return NextResponse.json({ success: true, data: txResult.updated, message: result.message });

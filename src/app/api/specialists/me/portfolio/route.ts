@@ -8,6 +8,10 @@ import { requireCallerUser } from "../../../_lib/slice";
 import { getSpecialistContext } from "../../../_lib/specialist";
 import { logActivity } from "../../../_lib/activity";
 import { requireCapability } from "../../../_lib/capability";
+import {
+  drainQualificationReEvaluations,
+  enqueueQualificationReEvaluation,
+} from "@/core/trust/qualification-db";
 
 // ─── SPECIALIST PORTFOLIO API ──────────────────────────────────────────────
 // POST   /api/specialists/me/portfolio   → add a portfolio item
@@ -106,6 +110,14 @@ export async function POST(req: NextRequest) {
         projectDate,
       })
       .returning();
+
+    // Evidence change → outbox event + synchronous post-write drain so the
+    // portfolio counts toward qualification immediately (and stays pending
+    // visibly if the drain itself fails).
+    try {
+      await enqueueQualificationReEvaluation(db, { specialistId: ctx.profile.id, reason: "portfolio_changed" });
+      await drainQualificationReEvaluations(db, { specialistId: ctx.profile.id, limit: 10 });
+    } catch { /* pending rows remain for the next drain */ }
 
     await logActivity({
       userId: auth.callerUser.user.id,

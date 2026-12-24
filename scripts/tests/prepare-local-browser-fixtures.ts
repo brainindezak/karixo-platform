@@ -86,12 +86,21 @@ async function main() {
     });
 
     // Model a reviewed fixture for this service without changing risk policy,
-    // real data, or the unqualified neighboring services.
+    // real data, or the unqualified neighboring services. Mission 8: a
+    // reviewed approval is an explicit ADMIN decision — stamp the decision
+    // source + reviewer + reason exactly like the admin review route, so the
+    // central evaluator returns the row untouched (engine rows are
+    // re-determined from evidence and must never be hand-flipped to approved).
+    const { QUALIFICATION_ENGINE_VERSION } = await import("../../src/core/trust/qualification");
     const result = await pool.query(`UPDATE specialist_service_qualifications SET status = 'approved',
-      reviewed_at = now(), review_note = 'synthetic browser fixture'
+      decision_source = 'admin', reviewed_by = 'usr_e2e_superadmin_dev',
+      reviewed_at = now(), review_note = 'synthetic browser fixture',
+      reason_code = 'admin_approved', evidence_fingerprint = NULL,
+      engine_version = $1, evaluated_at = now()
       WHERE specialist_id = 'spc_e2e_specialist_dev' AND service_id = 'svc_ac_repair'
       AND EXISTS (SELECT 1 FROM specialist_profiles p JOIN users u ON u.id = p.user_id
-        WHERE p.id = 'spc_e2e_specialist_dev' AND u.id = 'usr_e2e_specialist_dev' AND u.role = 'specialist')`);
+        WHERE p.id = 'spc_e2e_specialist_dev' AND u.id = 'usr_e2e_specialist_dev' AND u.role = 'specialist')`,
+      [QUALIFICATION_ENGINE_VERSION]);
     assert.equal(result.rowCount, 1);
 
     // The stored "complete" JSON above is UX-only. Seed real database facts

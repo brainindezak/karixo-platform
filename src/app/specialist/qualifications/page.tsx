@@ -48,6 +48,11 @@ interface QualService {
   eligibilityCode: string;
   nextActionFa: string;
   expiresAt: string | null;
+  decisionSource: "engine" | "admin" | "legacy" | null;
+  evaluatedAt: string | null;
+  reasonCode: string | null;
+  reviewNote: string | null;
+  missingEvidence: string[];
 }
 
 interface QualData {
@@ -457,9 +462,35 @@ export default function SpecialistQualificationsPage() {
                               {svc.nextActionFa}
                             </p>
                           )}
+                          {!svc.qualified && svc.missingEvidence.length > 0 && (
+                            <p className="mt-1 text-[11px] text-text-muted">
+                              برای تایید این خدمت لازم است: {svc.missingEvidence.join("، ")}
+                            </p>
+                          )}
                           {!svc.qualified && svc.evidenceHints.length > 0 && (
                             <p className="mt-1 text-[11px] text-text-muted">
                               مدارک/شواهد: {svc.evidenceHints.join("، ")}
+                            </p>
+                          )}
+                          {svc.reviewNote && (svc.status === "rejected" || svc.status === "suspended" || svc.status === "review_required") && (
+                            <p className="mt-1 text-[11px] text-text-secondary">
+                              <span className="font-bold text-text">یادداشت تیم کاریکسو: </span>
+                              {svc.reviewNote}
+                            </p>
+                          )}
+                          {svc.expiresAt && (
+                            <p className="mt-1 text-[11px] text-text-muted">
+                              اعتبار مجوز تا: {new Date(svc.expiresAt).toLocaleDateString("fa-IR", { dateStyle: "medium" })}
+                            </p>
+                          )}
+                          {(svc.decisionSource || svc.evaluatedAt) && (
+                            <p className="mt-1 text-[11px] text-text-muted">
+                              {svc.decisionSource === "admin"
+                                ? "تصمیم: بررسی انسانی تیم کاریکسو"
+                                : "تصمیم: ارزیابی خودکار سیستم"}
+                              {svc.evaluatedAt
+                                ? ` — آخرین ارزیابی: ${new Date(svc.evaluatedAt).toLocaleDateString("fa-IR", { dateStyle: "medium" })}`
+                                : ""}
                             </p>
                           )}
                         </div>
