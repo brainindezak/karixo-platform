@@ -35,7 +35,6 @@ import {
 import { quoteFees } from "@/core/finance/feeEngine";
 import { DEFAULT_PAYMENT_POLICY } from "@/core/finance/paymentPolicy";
 import {
-  createContractFromAcceptance,
   getContractByRequest,
   quoteFromContractSnapshot,
   quoteForOffer,
@@ -191,23 +190,23 @@ export async function createPaymentForRequest(
     };
   }
 
-  let contract = await getContractByRequest(request.id);
+  const contract = await getContractByRequest(request.id);
+  // Marketplace v2: existing v2_direct contracts are settled directly between
+  // the parties — Karixo never creates a customer payment intent for them.
+  // Legacy v1_escrow contracts keep the historical escrow flow unchanged.
+  if (contract?.workflowVersion === "v2_direct") return {
+    ok: false, status: 409, error: "DIRECT_PAYMENT_MODEL",
+    message: "این قرارداد پرداخت مستقیم دارد؛ مبلغ خدمت مستقیماً به متخصص پرداخت می‌شود و پرداخت کاریخو لازم نیست",
+  };
   if (!contract && request.selectedSpecialistId) {
-    const created = await createContractFromAcceptance(db, {
-      requestId: request.id,
-      offerId: offer.id,
-      customerUserId: request.userId,
-      specialistId: request.selectedSpecialistId,
-      price: offer.price,
-      categoryId: request.categoryId,
-      serviceId: request.serviceId,
-    });
-    contract = await getContractByRequest(request.id);
-    if (!contract) {
-      // Snapshot still available from the just-computed quote.
-      const quote = created.quote;
-      return persistPayment(callerUser, request, offer, quote, created.contractId);
-    }
+    // A missing contract for an already-accepted offer is a pre-v2 legacy
+    // row; never lazily snapshot a v2 contract here just to charge the
+    // customer (the acceptance path owns v2 creation).
+    return {
+      ok: false, status: 409, error: "CONTRACT_SNAPSHOT_MISSING",
+      message: "قرارداد یافت نشد و ایجاد پرداخت ممکن نیست",
+    };
+    void created;
   }
 
   const quote = contract

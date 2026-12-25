@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { requests, offers } from "@/db/schema";
+import { requests, offers, specialistInvitations } from "@/db/schema";
 import {
   fetchRequestDetail,
   getSpecialistProfileForUser,
@@ -53,10 +53,41 @@ export async function GET(
           .limit(1)
       : [undefined];
     if (!ownOffer) {
-      return NextResponse.json(
-        { error: "FORBIDDEN", message: "این درخواست دیگر در بازار آزاد نیست" },
-        { status: 403 }
-      );
+      // Marketplace v2: an invited specialist keeps access to the request
+      // detail while their invitation is live (pending/viewed) — the detail
+      // itself was resolved through the narrow invited-request accessor, so
+      // no other specialist can reach it. Once accepted/closed, only the
+      // project workspace path applies (selected specialist / own offer).
+      const [invitation] = await db
+        .select({ id: specialistInvitations.id })
+        .from(specialistInvitations)
+        .where(
+          and(
+            eq(specialistInvitations.requestId, id),
+            eq(specialistInvitations.specialistUserId, auth.callerUser.user.id),
+            eq(specialistInvitations.status, "pending")
+          ),
+        )
+        .limit(1);
+      const [viewedInvitation] = invitation
+        ? [undefined]
+        : await db
+            .select({ id: specialistInvitations.id })
+            .from(specialistInvitations)
+            .where(
+              and(
+                eq(specialistInvitations.requestId, id),
+                eq(specialistInvitations.specialistUserId, auth.callerUser.user.id),
+                eq(specialistInvitations.status, "viewed")
+              ),
+            )
+            .limit(1);
+      if (!invitation && !viewedInvitation) {
+        return NextResponse.json(
+          { error: "FORBIDDEN", message: "این درخواست دیگر در بازار آزاد نیست" },
+          { status: 403 }
+        );
+      }
     }
   }
 

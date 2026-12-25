@@ -246,6 +246,19 @@ export async function POST(req: NextRequest) {
       ...(body.budgetMin ? { budgetMin: String(body.budgetMin) } : {}),
       ...(body.budgetMax ? { budgetMax: String(body.budgetMax) } : {}),
       ...(body.isUrgent ? { isUrgent: Boolean(body.isUrgent) } : {}),
+      // Marketplace v2 (0130): the creator selects the acquisition channel.
+      // 'public' → listed in the marketplace view; 'invite_only' → invisible
+      // publicly, reachable only by invited specialists; 'mixed' keeps the
+      // request listed AND targets specific specialists (recorded as the
+      // source channel; visibility stays public). Anything else falls back
+      // to the historical public default.
+      visibility: body.visibility === "invite_only" ? "invite_only" as const : "public" as const,
+      sourceChannel:
+        body.visibility === "invite_only"
+          ? "specialist_search_invitation" as const
+          : body.visibility === "mixed"
+            ? "mixed_marketplace" as const
+            : "public_marketplace" as const,
       attachments,
       // Published straight away so the request is actually visible in the
       // marketplace. It used to be stored as "created" and published by a
