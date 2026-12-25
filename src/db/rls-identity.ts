@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { sql } from "drizzle-orm";
 import type { db } from "@/db";
 
-type DatabaseTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type DatabaseTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Database = typeof db;
 type IdentityQueryArgs = [query: string | { text: string; [key: string]: unknown }, values?: unknown[]];
 

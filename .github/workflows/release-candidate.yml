@@ -97,6 +97,7 @@ jobs:
             # Report failing suite names (not data) so the cause survives
             # even when job logs are not retrievable.
             grep -E "Suite failed:|Local acceptance \(candidate\) failed" "$RUNNER_TEMP/candidate.log" | sed 's/^.*/::error title=Candidate suite failed::&/' || true
+            grep -E "❌|✗" "$RUNNER_TEMP/candidate.log" | head -n 40 | cut -c1-200 | sed 's/^.*/::error title=Candidate check failed::&/' || true
             exit 1
           fi
       - name: Synthetic PostgreSQL WAL and file recovery

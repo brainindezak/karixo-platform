@@ -4,13 +4,14 @@ import {
   enqueueQualificationReEvaluation,
 } from "@/core/trust/qualification-db";
 import { db } from "@/db";
-import { bookings, bookingEvents, systemSettings } from "@/db/schema";
+import { bookings, bookingEvents, serviceContracts, systemSettings } from "@/db/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { getSpecialistProfileForUser, withCallerUser } from "../../_lib/slice";
 import { requireCapability } from "../../_lib/capability";
 import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMachine";
 import { withRlsUserTransaction } from "@/db/rls-identity";
 import { extractIp } from "@/core/utils/userAgent";
+import { declareV2Completion, finalizeV2Completion, parseFinalAmountMinor, serializeV2CommissionOutcome } from "../../_lib/v2-completion";
 
 /** Internal: a payment landed while this transition waited for the row lock. */
 class BookingPaymentRaceError extends Error {
@@ -104,7 +105,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   const body = await req.json().catch(() => null);
-  const { action, reason, location, qrCode } = (body ?? {}) as { action: BookingAction; reason?: string; location?: { lat: number; lng: number }; qrCode?: string };
+  const { action, reason, location, qrCode, finalAmountMinor: rawFinalAmount, directReceiptConfirmed } = (body ?? {}) as { action: BookingAction; reason?: string; location?: { lat: number; lng: number }; qrCode?: string; finalAmountMinor?: unknown; directReceiptConfirmed?: unknown };
 
   if (typeof action !== "string" || !action) {
     return NextResponse.json({ error: "VALIDATION", message: "action الزامی است" }, { status: 400 });
@@ -135,6 +136,66 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const result = transitionBooking(booking.status as any, action, role);
   if (!result.allowed) {
     return NextResponse.json({ error: "TRANSITION_NOT_ALLOWED", message: result.message }, { status: 400 });
+  }
+
+  // Marketplace v2 (direct booking): «تأیید پایان خدمت» declares the final
+  // amount received directly from the customer and records the
+  // specialist-approved final amount version; no escrow deadline is created.
+  // Legacy bookings (no contract, or a v1 contract) keep the path below.
+  if (action === "complete_service" && result.nextStatus === "waiting_confirmation") {
+    const [v2Contract] = await db
+      .select({ id: serviceContracts.id, workflowVersion: serviceContracts.workflowVersion, currency: serviceContracts.currency })
+      .from(serviceContracts)
+      .where(eq(serviceContracts.bookingId, id))
+      .limit(1);
+    if (v2Contract?.workflowVersion === "v2_direct") {
+      if (directReceiptConfirmed !== true) {
+        return NextResponse.json({
+          error: "DIRECT_RECEIPT_REQUIRED",
+          message: "برای ثبت پایان خدمت، تأیید دریافت مستقیم مبلغ از مشتری الزامی است",
+        }, { status: 400 });
+      }
+      const finalAmountMinor = parseFinalAmountMinor(rawFinalAmount);
+      if (!finalAmountMinor) {
+        return NextResponse.json({ error: "VALIDATION_ERROR", message: "مبلغ نهایی دریافت‌شده از مشتری معتبر نیست" }, { status: 400 });
+      }
+      const declared = await declareV2Completion({
+        identity: { kind: "user", subject: auth.callerUser.user.id },
+        actorUserId: auth.callerUser.user.id,
+        origin: "booking",
+        originId: id,
+        finalAmountMinor,
+        currency: v2Contract.currency,
+        note: reason,
+      });
+      if (declared.kind === "not_specialist") {
+        return NextResponse.json({ error: "FORBIDDEN", message: "فقط متخصص این رزرو می‌تواند پایان خدمت را اعلام کند" }, { status: 403 });
+      }
+      if (declared.kind === "already_invoiced") {
+        return NextResponse.json({ error: "ALREADY_INVOICED", message: "کمیسیون این قرارداد قبلاً پرداخت شده است" }, { status: 409 });
+      }
+      if (declared.kind === "amount_disputed" || declared.kind === "open_dispute") {
+        return NextResponse.json({ error: "AMOUNT_DISPUTED", message: "به‌دلیل اختلاف مبلغ باز، ثبت پایان خدمت ممکن نیست" }, { status: 409 });
+      }
+      if (declared.kind === "invalid_amount") {
+        return NextResponse.json({ error: "VALIDATION_ERROR", message: "مبلغ نهایی با قرارداد سازگار نیست" }, { status: 400 });
+      }
+      if (declared.kind !== "declared" && declared.kind !== "already_declared") {
+        return NextResponse.json({ error: "STATE_CONFLICT", message: "وضعیت رزرو اجازه ثبت پایان خدمت را نمی‌دهد" }, { status: 409 });
+      }
+      return NextResponse.json({
+        success: true,
+        data: {
+          id,
+          status: "completed",
+          updatedAt: new Date().toISOString(),
+          contractId: declared.contractId,
+          amountVersionId: declared.versionId,
+          commission: serializeV2CommissionOutcome(declared.commission),
+        },
+        message: result.message,
+      });
+    }
   }
 
   // Build updates with secure escrow logic
@@ -266,6 +327,31 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     } catch { /* pending rows remain for the next drain */ }
   }
 
-  return NextResponse.json({ success: true, data: txResult.updated, message: result.message });
+  // Marketplace v2: customer confirmation records satisfaction / closure on
+  // the declared amount and ensures the commission outcome settled at the
+  // specialist's declaration (idempotent, retryable).
+  let v2Commission: { status: string; invoiceKind?: string } | undefined;
+  if (txResult.updated.status === "customer_confirmed") {
+    const [v2Contract] = await db
+      .select({ id: serviceContracts.id, workflowVersion: serviceContracts.workflowVersion })
+      .from(serviceContracts)
+      .where(eq(serviceContracts.bookingId, id))
+      .limit(1);
+    if (v2Contract?.workflowVersion === "v2_direct") {
+      const finalized = await finalizeV2Completion(
+        { kind: "user", subject: auth.callerUser.user.id },
+        v2Contract.id,
+      );
+      v2Commission = finalized.kind === "finalized" || finalized.kind === "already_finalized"
+        ? { status: "issued", invoiceKind: finalized.invoice.kind }
+        : { status: finalized.kind };
+    }
+  }
+
+  return NextResponse.json({
+    success: true,
+    data: { ...txResult.updated, ...(v2Commission ? { commission: v2Commission } : {}) },
+    message: result.message,
+  });
   });
 }

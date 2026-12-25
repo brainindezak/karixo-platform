@@ -175,7 +175,9 @@ export async function createContractFromAcceptance(
       contactUnlockRule: policy.contactUnlockRule,
       refundPolicyVersion: policy.refundPolicyVersion,
       disputePolicyVersion: 1,
+      workflowVersion: "v2_direct" as const,
       paymentTerms: {
+        workflowVersion: "v2_direct",
         currency: quote.currency,
         rateLabel: quote.rateLabel,
         appliedRule: quote.appliedRule,
@@ -229,6 +231,7 @@ export async function createContractForDirectBooking(
   });
   const contractId = `ctr_booking_${input.bookingId}`;
   const terms = {
+    workflowVersion: "v2_direct",
     currency: quote.currency,
     rateLabel: quote.rateLabel,
     appliedRule: quote.appliedRule,
@@ -271,6 +274,7 @@ export async function createContractForDirectBooking(
     contactUnlockRule: policy.contactUnlockRule,
     refundPolicyVersion: policy.refundPolicyVersion,
     disputePolicyVersion: 1,
+    workflowVersion: "v2_direct" as const,
     paymentTerms: terms,
     status: "active",
   }).onConflictDoNothing().returning({ id: serviceContracts.id });

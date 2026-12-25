@@ -837,6 +837,62 @@
       "when": 1798200000000,
       "tag": "0129_request_offer_context",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1798286400000,
+      "tag": "0130_marketplace_v2_direct",
+      "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1798372800000,
+      "tag": "0131_commission_invoice_update_policies",
+      "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1798459200000,
+      "tag": "0132_invitable_specialist_accessor",
+      "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1798545600000,
+      "tag": "0133_invitation_insert_policy_rpc",
+      "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1798632000000,
+      "tag": "0134_commission_invoice_voided_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 125,
+      "version": "7",
+      "when": 1798718400000,
+      "tag": "0135_v2_fk_supporting_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1798804800000,
+      "tag": "0136_revoke_redemption_delete_grant",
+      "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "7",
+      "when": 1798891200000,
+      "tag": "0137_v2_commission_at_declaration",
+      "breakpoints": true
     }
   ]
 }

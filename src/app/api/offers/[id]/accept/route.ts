@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { offers, requests, conversations, specialistProfiles } from "@/db/schema";
+import { offers, requests, conversations, specialistProfiles, specialistInvitations } from "@/db/schema";
 import { createContractFromAcceptance } from "@/services/finance/contract-service";
 import { createNotification } from "../../../_lib/notify";
 import { logActivity } from "../../../_lib/activity";
@@ -89,6 +89,27 @@ export async function POST(
           )
         );
 
+      // Marketplace v2: acceptance closes every live invitation on the
+      // request so no other invited specialist can still offer afterwards.
+      await tx
+        .update(specialistInvitations)
+        .set({ status: "closed_after_acceptance", updatedAt: now })
+        .where(
+          and(
+            eq(specialistInvitations.requestId, offer.requestId),
+            eq(specialistInvitations.status, "pending")
+          )
+        );
+      await tx
+        .update(specialistInvitations)
+        .set({ status: "closed_after_acceptance", updatedAt: now })
+        .where(
+          and(
+            eq(specialistInvitations.requestId, offer.requestId),
+            eq(specialistInvitations.status, "viewed")
+          )
+        );
+
       await tx
         .update(requests)
         .set({
@@ -164,7 +185,7 @@ export async function POST(
         return NextResponse.json({
           success: true,
           message: "این پیشنهاد قبلاً پذیرفته شده است",
-          data: { offerId: id, status: "accepted", nextStep: "payment" },
+          data: { offerId: id, status: "accepted", nextStep: "workspace" },
         });
       case "not_acceptable":
         return NextResponse.json(
@@ -202,8 +223,8 @@ export async function POST(
         });
         return NextResponse.json({
           success: true,
-          message: "پیشنهاد پذیرفته شد. برای ادامه، پرداخت را انجام دهید.",
-          data: { offerId: result.offerId, status: "accepted", nextStep: "payment" },
+          message: "پیشنهاد پذیرفته شد. پروژه در فضای کاری مشترک فعال شد؛ پرداخت مبلغ خدمت مستقیماً با متخصص است و نیازی به پرداخت در کاریخو نیست.",
+          data: { offerId: result.offerId, status: "accepted", nextStep: "workspace" },
         });
     }
   } catch {

@@ -85,9 +85,21 @@ export function validatePricingBreakdown(input: {
 
 export type InvoiceEligibility = { eligible: true } | { eligible: false; reason: string };
 
-export function commissionInvoiceEligibility(version: ContractAmountVersion): InvoiceEligibility {
+export function commissionInvoiceEligibility(
+  version: ContractAmountVersion,
+  // Marketplace v2 (0137): at the specialist's completion declaration the
+  // final amount is specialist-approved but the customer has not confirmed
+  // yet. The commission obligation settles at declaration, so a pending,
+  // specialist-approved final version is issuable in that mode only. The
+  // customer amount must still be absent (a stamped customer approval
+  // without final bilateral status is not a recognised state).
+  opts?: { allowSpecialistApprovedOnly?: boolean },
+): InvoiceEligibility {
   if (version.status === "disputed") return { eligible: false, reason: "AMOUNT_DISPUTED" };
-  if (version.status !== "approved" || !version.customerApprovedAt || !version.specialistApprovedAt) {
+  const bilateral = version.status === "approved" && version.customerApprovedAt && version.specialistApprovedAt;
+  const declaration = opts?.allowSpecialistApprovedOnly
+    && version.status === "pending" && version.specialistApprovedAt && !version.customerApprovedAt;
+  if (!bilateral && !declaration) {
     return { eligible: false, reason: "BILATERAL_APPROVAL_REQUIRED" };
   }
   if (version.amountKind !== "final") return { eligible: false, reason: "ESTIMATE_NOT_BILLABLE" };
@@ -116,8 +128,11 @@ export function calculateFinalCommissionInvoice(input: {
   version: ContractAmountVersion;
   policy: FeePolicy;
   visitFeeCommissionable: boolean;
+  allowSpecialistApprovedOnly?: boolean;
 }): { baseAmountMinor: bigint; quote: FeeQuote } {
-  const eligibility = commissionInvoiceEligibility(input.version);
+  const eligibility = commissionInvoiceEligibility(input.version, {
+    allowSpecialistApprovedOnly: input.allowSpecialistApprovedOnly,
+  });
   if (!eligibility.eligible) throw new Error(eligibility.reason);
   if (input.version.currency !== input.policy.currency) throw new Error("CURRENCY_MISMATCH");
   const baseAmountMinor = commissionBaseForVersion(input.version, input.visitFeeCommissionable);

@@ -11,6 +11,7 @@ import { requireCapability } from "../../_lib/capability";
 import { notificationService } from "@/services/notification/notification-service";
 import { getContractByRequest } from "@/services/finance/contract-service";
 import { logActivity } from "../../_lib/activity";
+import { declareV2Completion, finalizeV2Completion, parseFinalAmountMinor, serializeV2CommissionOutcome } from "../../_lib/v2-completion";
 
 // ─── KARIXO REQUEST TRANSITION (workflow service) ───────────────────────────
 // FORENSIC FIX (audit round 3):
@@ -147,7 +148,7 @@ export async function POST(req: NextRequest) {
 
     if (action === "start_service" && request.status === "specialist_selected") {
       const contract = await getContractByRequest(reqId);
-      if (!contract || contract.paymentMode !== "post_completion") {
+      if (!contract || (contract.workflowVersion !== "v2_direct" && contract.paymentMode !== "post_completion")) {
         return NextResponse.json(
           { error: "PAYMENT_POLICY", message: "طبق سیاست پرداخت این خدمت، شروع کار پیش از پرداخت مجاز نیست" },
           { status: 409 }
@@ -156,11 +157,102 @@ export async function POST(req: NextRequest) {
     }
     if (action === "unlock_contact" && request.status === "specialist_selected") {
       const contract = await getContractByRequest(reqId);
-      if (!contract || contract.contactUnlockRule !== "on_contract") {
+      if (!contract || (contract.workflowVersion !== "v2_direct" && contract.contactUnlockRule !== "on_contract")) {
         return NextResponse.json(
           { error: "PAYMENT_POLICY", message: "آزادسازی تماس برای این قرارداد منوط به پرداخت است" },
           { status: 409 }
         );
+      }
+    }
+
+    // ── Marketplace v2 completion declaration ─────────────────────────────
+    // For v2_direct contracts, «تأیید پایان خدمت» is a financial declaration,
+    // not a bare status flip: the specialist must declare the final amount
+    // received DIRECTLY from the customer. The declaration records a
+    // specialist-approved final amount version, advances the request and
+    // settles the commission obligation (invoice or first-project exemption)
+    // in one transaction; the customer's later confirmation only records
+    // satisfaction / final closure. Legacy v1 contracts keep the generic
+    // path below.
+    if (action === "complete_service") {
+      const contract = await getContractByRequest(reqId);
+      if (contract?.workflowVersion === "v2_direct") {
+        if (body.directReceiptConfirmed !== true) {
+          return NextResponse.json({
+            error: "DIRECT_RECEIPT_REQUIRED",
+            message: "برای ثبت پایان خدمت، تأیید دریافت مستقیم مبلغ از مشتری الزامی است",
+          }, { status: 400 });
+        }
+        const finalAmountMinor = parseFinalAmountMinor(body.finalAmountMinor);
+        if (!finalAmountMinor) {
+          return NextResponse.json({
+            error: "VALIDATION_ERROR",
+            message: "مبلغ نهایی دریافت‌شده از مشتری معتبر نیست",
+          }, { status: 400 });
+        }
+        const declared = await declareV2Completion({
+          identity: { kind: "user", subject: auth.callerUser.user.id },
+          actorUserId: auth.callerUser.user.id,
+          origin: "request",
+          originId: reqId,
+          finalAmountMinor,
+          currency: contract.currency,
+          note: completionNote,
+        });
+        if (declared.kind === "not_specialist") {
+          return NextResponse.json({ error: "FORBIDDEN", message: "فقط متخصص این پروژه می‌تواند پایان خدمت را اعلام کند" }, { status: 403 });
+        }
+        if (declared.kind === "already_invoiced") {
+          return NextResponse.json({ error: "ALREADY_INVOICED", message: "کمیسیون این قرارداد قبلاً پرداخت شده است" }, { status: 409 });
+        }
+        if (declared.kind === "amount_disputed" || declared.kind === "open_dispute") {
+          return NextResponse.json({ error: "AMOUNT_DISPUTED", message: "به‌دلیل اختلاف مبلغ باز، ثبت پایان خدمت ممکن نیست" }, { status: 409 });
+        }
+        if (declared.kind === "invalid_amount") {
+          return NextResponse.json({ error: "VALIDATION_ERROR", message: "مبلغ نهایی با قرارداد سازگار نیست" }, { status: 400 });
+        }
+        if (declared.kind !== "declared" && declared.kind !== "already_declared") {
+          return NextResponse.json({ error: "STATE_CONFLICT", message: "وضعیت درخواست اجازه ثبت پایان خدمت را نمی‌دهد" }, { status: 409 });
+        }
+        await logActivity({
+          userId: auth.callerUser.user.id,
+          action: "request_transition_complete_service_v2",
+          entityType: "request",
+          entityId: reqId,
+          metadata: {
+            fromStatus: currentStatus,
+            toStatus: "service_completed",
+            contractId: declared.contractId,
+            amountVersionId: declared.versionId,
+            revision: declared.revision,
+            finalAmountMinor: finalAmountMinor.toString(),
+            idempotent: declared.kind === "already_declared",
+          },
+        });
+        analyticsService.trackServiceCompleted(reqId);
+        await notificationService.send({
+          userId: request.userId,
+          actorUserId: auth.callerUser.user.id,
+          operation: "request_lifecycle",
+          type: "request",
+          title: "پروژه تکمیل شد",
+          body: completionNote
+            ? `متخصص پایان کار را اعلام کرد: ${completionNote.slice(0, 120)}`
+            : "متخصص پایان کار را اعلام کرد. لطفاً پایان کار و مبلغ نهایی را تأیید کنید.",
+          link: `/client/requests/${reqId}`,
+        });
+        return NextResponse.json({
+          success: true,
+          message: result.message,
+          data: {
+            ...result,
+            completionNote,
+            completedAt: new Date().toISOString(),
+            contractId: declared.contractId,
+            amountVersionId: declared.versionId,
+            commission: serializeV2CommissionOutcome(declared.commission),
+          },
+        });
       }
     }
 
@@ -345,10 +437,27 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // Marketplace v2: customer confirmation of a declared completion records
+    // satisfaction / final closure (bilateral approval stamp) and ensures
+    // the commission outcome settled at declaration. Idempotent and retryable.
+    let v2Commission: { status: string; invoiceKind?: string } | undefined;
+    if (action === "confirm_completion") {
+      const contract = await getContractByRequest(reqId);
+      if (contract?.workflowVersion === "v2_direct") {
+        const finalized = await finalizeV2Completion(
+          { kind: "user", subject: auth.callerUser.user.id },
+          contract.id,
+        );
+        v2Commission = finalized.kind === "finalized" || finalized.kind === "already_finalized"
+          ? { status: "issued", invoiceKind: finalized.invoice.kind }
+          : { status: finalized.kind };
+      }
+    }
+
     return NextResponse.json({
       success: true,
       message: result.message,
-      data: { ...result, completionNote, completedAt: now.toISOString() },
+      data: { ...result, completionNote, completedAt: now.toISOString(), ...(v2Commission ? { commission: v2Commission } : {}) },
     });
   } catch (err) {
     console.error("[request-transition] error", err);

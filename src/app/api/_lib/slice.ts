@@ -33,6 +33,11 @@ import { isStaffRole } from "@/core/security/accountStatus";
 import { signedProfileCall } from "@/services/profile/signed-profile-db";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { requireSpecialistOnboardingApiAccess } from "./onboarding-access";
+import {
+  COMMISSION_PAYMENT_PATH,
+  isCommissionLockExemptPath,
+  specialistHasCommissionDue,
+} from "./commission-lock";
 
 // Second join onto users for the request owner (customer) display name.
 const clientUsers = alias(users, "client_users");
@@ -115,6 +120,24 @@ export async function requireCallerUser(
   if (user.role === "specialist") {
     const onboardingDenied = await requireSpecialistOnboardingApiAccess(req, user.id);
     if (onboardingDenied) return { ok: false, res: onboardingDenied };
+    // Marketplace v2 commission lock: an unpaid issued commission invoice
+    // blocks normal features globally (DB-derived, server-enforced here for
+    // every API). Narrow exemptions (payment, callback, tickets, auth and
+    // essential prior-project actions) stay reachable. See commission-lock.ts.
+    const pathname = req.nextUrl?.pathname ?? "";
+    if (!isCommissionLockExemptPath(pathname) && (await specialistHasCommissionDue(user.id))) {
+      return {
+        ok: false,
+        res: NextResponse.json(
+          {
+            error: "SPECIALIST_COMMISSION_DUE",
+            message: "دسترسی حساب شما تا پرداخت کمیسیون کاریخو محدود شده است. برای ادامه، کمیسیون را پرداخت کنید.",
+            data: { paymentPath: COMMISSION_PAYMENT_PATH },
+          },
+          { status: 423 },
+        ),
+      };
+    }
   }
   return { ok: true, callerUser: { caller: { id: user.id, role: user.role }, user } };
 }
@@ -282,12 +305,40 @@ export async function fetchRequestDetail(
 
   const row = rows[0];
   if (!row && viewer?.user.role === "specialist") {
+    // Public-marketplace fallback first; invited specialists additionally
+    // resolve invite-only requests here via the narrow 0130 definer accessor
+    // (same public column set as the marketplace view — never the base row).
     const [publicRow] = await db.select({ request: marketplaceRequestFields, categoryName: categories.name,
       provinceName: provinces.name, cityName: cities.name, serviceName: services.name })
       .from(marketplaceRequests).leftJoin(categories,eq(marketplaceRequests.categoryId,categories.id))
       .leftJoin(provinces,eq(marketplaceRequests.provinceId,provinces.id)).leftJoin(cities,eq(marketplaceRequests.cityId,cities.id))
       .leftJoin(services,eq(marketplaceRequests.serviceId,services.id)).where(eq(marketplaceRequests.id,id)).limit(1);
-    if (!publicRow) return null;
+    if (!publicRow) {
+      const invited = await db.execute(sql`SELECT * FROM public.karixo_rls_invited_request_detail(${id})`);
+      const ir = invited.rows[0] as Record<string, unknown> | undefined;
+      if (!ir) return null;
+      return {
+        id: String(ir.id), userId: null, clientId: null,
+        title: String(ir.title ?? ""), description: String(ir.description ?? ""),
+        categoryId: ir.category_id ? String(ir.category_id) : null,
+        categoryName: null,
+        serviceId: ir.service_id ? String(ir.service_id) : null,
+        serviceName: null,
+        provinceId: ir.province_id ? String(ir.province_id) : null,
+        provinceName: null,
+        cityId: ir.city_id ? String(ir.city_id) : null,
+        cityName: null,
+        address: null,
+        budgetMin: ir.budget_min == null ? null : Number(ir.budget_min),
+        budgetMax: ir.budget_max == null ? null : Number(ir.budget_max),
+        status: String(ir.status),
+        offerCount: Number(ir.live_offer_count ?? 0), isUrgent: Boolean(ir.is_urgent),
+        attachments: [],
+        createdAt: ir.created_at ? new Date(ir.created_at as string).toISOString() : new Date(0).toISOString(),
+        updatedAt: ir.created_at ? new Date(ir.created_at as string).toISOString() : new Date(0).toISOString(),
+        preferredDate: ir.preferred_date ? new Date(ir.preferred_date as string).toISOString() : undefined,
+      } as unknown as RequestOutput;
+    }
     const r=publicRow.request;
     return { id:r.id,userId:null,clientId:null,title:r.title,description:r.description,categoryId:r.categoryId,
       categoryName:publicRow.categoryName,serviceId:r.serviceId,serviceName:publicRow.serviceName,

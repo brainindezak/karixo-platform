@@ -5,6 +5,7 @@ import {
   loginViaFixtureFresh,
   type IsolatedFixtureRole,
 } from "./helpers/isolated-auth";
+import { seedMarketplaceFlow } from "./helpers/seed";
 
 // ─── KARIXO ACCESSIBILITY GATE (P7) ─────────────────────────────────────────
 // Real-browser axe-core scans + keyboard-only flows against the Radix-swapped
@@ -239,46 +240,14 @@ test.describe("P7 accessibility gate", () => {
   test("checkout (payment gateway): axe scan has 0 critical/serious violations", async ({ playwright, page }) => {
     // Seed a request → offer → accept → payment CREATED (NOT verified/paid) via
     // the real API, then open the mock-gateway checkout page in the client
-    // browser. (No DB helpers — this mirrors the P4 flow's payment step.)
+    // browser. Uses the shared P4 seed helper, which pins the fixture contract
+    // to the legacy v1_escrow chain (marketplace-v2 acceptances are direct).
     const client = await loginViaFixtureFresh(playwright, "client");
     const specialist = await loginViaFixtureFresh(playwright, "specialist");
 
-    const stamp = Date.now();
-    const reqRes = await client.post("/api/requests", {
-      data: {
-        title: `تست a11y پرداخت ${stamp}`,
-        description: "کولر گازی نیاز به سرویس کامل دارد؛ شارژ گاز، شستشو و تست.",
-        categoryId: "facilities",
-        serviceId: "svc_ac_repair",
-        provinceId: "tehran",
-        cityId: "tehran-city-0",
-        budgetMin: "300000",
-        budgetMax: "1500000",
-      },
-    });
-    expect(reqRes.ok()).toBeTruthy();
-    const requestId = ((await reqRes.json()).data as { id: string }).id;
-
-    const offerRes = await specialist.post("/api/offers", {
-      data: {
-        requestId,
-        price: "850000",
-        estimatedDays: 3,
-        description: "سرویس کامل کولر گازی — پیشنهاد a11y E2E.",
-      },
-    });
-    expect(offerRes.ok()).toBeTruthy();
-    const offerId = ((await offerRes.json()).data as { id: string }).id;
-
-    const acceptRes = await client.post(`/api/offers/${offerId}/accept`, {});
-    expect(acceptRes.ok()).toBeTruthy();
-
-    const payRes = await client.post("/api/payments/create", { data: { requestId } });
-    expect(payRes.ok()).toBeTruthy();
-    const transaction = (payRes.json ? await payRes.json() : {}).data?.transaction as {
-      id: string;
-      gatewayRef: string;
-    };
+    const flow = await seedMarketplaceFlow(client, specialist, { confirm: false });
+    const { requestId } = flow;
+    const transaction = { id: flow.paymentId, gatewayRef: flow.gatewayRef };
 
     await loginAs("client", page);
     await page.goto(

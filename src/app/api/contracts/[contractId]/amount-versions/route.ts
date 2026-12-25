@@ -155,13 +155,21 @@ export async function POST(req: NextRequest, { params }: Params) {
       const [profile] = await tx.select({ userId: specialistProfiles.userId }).from(specialistProfiles)
         .where(eq(specialistProfiles.id, contract.specialistId)).limit(1);
       if (!profile || ![contract.customerUserId, profile.userId].includes(userId)) return { kind: "not_found" as const };
-      const [invoice] = await tx.select({ id: commissionInvoices.id }).from(commissionInvoices)
-        .where(eq(commissionInvoices.contractId, contractId)).limit(1);
-      if (invoice) return { kind: "invoice_exists" as const };
+      const invoices = await tx.select({ status: commissionInvoices.status }).from(commissionInvoices)
+        .where(eq(commissionInvoices.contractId, contractId));
       const [latest] = await tx.select().from(contractAmountVersions)
         .where(eq(contractAmountVersions.contractId, contractId))
         .orderBy(desc(contractAmountVersions.revision)).limit(1);
       if (latest?.status === "disputed") return { kind: "disputed" as const };
+      // Since 0137 the commission invoice exists from the specialist's
+      // declaration. A PAID invoice locks the amount for good; an unpaid one
+      // locks estimates and blocks nothing else — a revised final amount
+      // (after rejection, or superseding a pending declaration) replaces it
+      // on bilateral approval. Voided rows are history and never block.
+      if (invoices.some((invoice) => invoice.status === "paid")) return { kind: "invoice_exists" as const };
+      if (amountKind === "estimate" && invoices.some((invoice) => invoice.status !== "voided")) {
+        return { kind: "invoice_exists" as const };
+      }
       const [approvedEstimate] = await tx.select().from(contractAmountVersions).where(and(
         eq(contractAmountVersions.contractId, contractId),
         eq(contractAmountVersions.status, "approved"),

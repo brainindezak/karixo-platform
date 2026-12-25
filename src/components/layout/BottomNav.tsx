@@ -13,6 +13,7 @@ import {
   DollarSign,
   Briefcase,
   LifeBuoy,
+  Mail,
 } from "lucide-react";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { useChatUnread } from "@/core/hooks/queries/chat";
@@ -45,6 +46,7 @@ function getNavItems(role: Role): NavItem[] {
       return [
         { href: "/specialist/dashboard", icon: <LayoutDashboard size={20} />, label: "داشبورد" },
         { href: "/specialist/opportunities", icon: <Search size={20} />, label: "فرصت‌ها" },
+        { href: "/specialist/invitations", icon: <Mail size={20} />, label: "دعوت‌ها" },
         { href: "/specialist/offers", icon: <Briefcase size={20} />, label: "پیشنهادها" },
         { href: "/chat", icon: <MessageSquare size={20} />, label: "پیام‌ها", badgeKey: "chat" },
         { href: "/specialist/profile", icon: <User size={20} />, label: "پروفایل" },
