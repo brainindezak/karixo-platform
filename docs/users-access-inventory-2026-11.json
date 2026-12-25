@@ -3,14 +3,14 @@
   "counts": {
     "typescriptFiles": 955,
     "drizzleAll": {
-      "from": 67,
+      "from": 69,
       "innerJoin": 17,
       "leftJoin": 23,
       "rightJoin": 0,
       "fullJoin": 0,
-      "insert": 49,
+      "insert": 50,
       "update": 26,
-      "delete": 50
+      "delete": 51
     },
     "drizzleProduct": {
       "from": 45,
@@ -428,7 +428,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/admin/specialists/[id]/personnel-photo/[photoId]/review/route.ts",
-      "line": 72,
+      "line": 71,
       "operation": "update",
       "category": "staff-or-administration",
       "function": "<anonymous>",
@@ -2457,7 +2457,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/mission9-trust-acceptance.test.ts",
-      "line": 40,
+      "line": 58,
       "operation": "delete",
       "category": "test-only",
       "function": "<anonymous>",
@@ -2471,7 +2471,33 @@
     {
       "kind": "drizzle",
       "file": "src/tests/mission9-trust-acceptance.test.ts",
-      "line": 43,
+      "line": 66,
+      "operation": "insert",
+      "category": "test-only",
+      "function": "makeSpecialist",
+      "referencedColumns": [],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "values",
+          "fields": [
+            "id",
+            "phone",
+            "role",
+            "isActive",
+            "firstName",
+            "lastName"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/mission9-trust-acceptance.test.ts",
+      "line": 113,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -2492,6 +2518,54 @@
           "reference": null
         }
       ],
+      "identityHints": [
+        "runWithRlsUserIdentity"
+      ]
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/mission9-trust-acceptance.test.ts",
+      "line": 236,
+      "operation": "from",
+      "category": "test-only",
+      "function": "main",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": true,
+      "writeProjections": [],
+      "identityHints": [
+        "runWithRlsUserIdentity"
+      ]
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/mission9-trust-acceptance.test.ts",
+      "line": 267,
+      "operation": "from",
+      "category": "test-only",
+      "function": "main",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": true,
+      "writeProjections": [],
+      "identityHints": [
+        "runWithRlsUserIdentity"
+      ]
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/mission9-trust-acceptance.test.ts",
+      "line": 444,
+      "operation": "delete",
+      "category": "test-only",
+      "function": "<anonymous>",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
       "identityHints": []
     },
     {

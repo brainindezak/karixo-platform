@@ -1,5 +1,5 @@
 import { isProductionRuntime } from "@/core/dev/devMode";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { specialistPersonnelPhotos, specialistProfiles } from "@/db/schema";
 import { readSpecialistOnboardingFacts } from "@/core/specialist/onboarding-facts";
@@ -108,8 +108,10 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
         }
         if (folder === "personnel-photo") {
+          // This folder stages PERSONAL photos only — scope the duplicate
+          // guard to that kind (an approved profile photo is independent).
           const [latest] = await db.select({ status: specialistPersonnelPhotos.status })
-            .from(specialistPersonnelPhotos).where(eq(specialistPersonnelPhotos.specialistId, profile.id))
+            .from(specialistPersonnelPhotos).where(and(eq(specialistPersonnelPhotos.specialistId, profile.id), eq(specialistPersonnelPhotos.photoKind, "personal")))
             .orderBy(desc(specialistPersonnelPhotos.submittedAt), desc(specialistPersonnelPhotos.createdAt), desc(specialistPersonnelPhotos.id))
             .limit(1);
           if (latest?.status === "pending") return NextResponse.json({ error: "PHOTO_REVIEW_PENDING" }, { status: 409 });

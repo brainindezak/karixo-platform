@@ -40,10 +40,11 @@ interface TrustData {
 const COMPONENT_LABELS: Record<string, string> = {
   identity: "استعلام هویت (شاهکار + اطلاعات هویتی)",
   profilePhoto: "عکس پروفایل تاییدشده",
+  personalPhoto: "عکس پرسنلی تاییدشده (خصوصی)",
   introduction: "معرفی حرفه‌ای",
   portfolio: "نمونه‌کارهای تاییدشده",
   documents: "مدارک و گواهینامه‌های تاییدشده",
-  experience: "سابقه مستند",
+  experience: "سابقه کاری",
   activitySettings: "تنظیمات فعالیت (خدمت + حالت ارائه)",
 };
 
@@ -356,7 +357,7 @@ export default function SpecialistTrustCenter() {
             </ul>
           )}
           <div className="flex gap-2 flex-wrap">
-            {(["license", "certificate"] as const).map((t) => (
+            {(["license", "certificate", "education", "experience", "professional_experience", "business"] as const).map((t) => (
               <label key={t} className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-blue-600 hover:bg-blue-500 px-4 py-2.5 text-xs font-bold">
                 <FileText size={14} />
                 {busy === `doc:${t}` ? "در حال ثبت…" : `افزودن ${DOC_LABELS_FA[t]}`}
@@ -370,7 +371,7 @@ export default function SpecialistTrustCenter() {
         {/* Introduction / experience */}
         <section id="introduction" className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-3 scroll-mt-24">
           <h2 className="text-base font-bold flex items-center gap-2"><Briefcase size={17} className="text-emerald-400" /> معرفی حرفه‌ای و سابقه</h2>
-          <p className="text-[11px] leading-relaxed text-zinc-500">معرفی کامل ۵ امتیاز و سابقهٔ مستند (سال‌های تجربه به‌همراه شرح تجربه در پروفایل یا مدرک تجربه) تا ۱۵ امتیاز اعتماد دارد.</p>
+          <p className="text-[11px] leading-relaxed text-zinc-500">معرفی کامل ۵ امتیاز دارد. سابقهٔ اعلام‌شده در پروفایل (سال‌های تجربه و شرح کار) تا ۵ امتیاز می‌سازد و مدرک تجربهٔ تاییدشده ۱۰ امتیاز مستند اضافه می‌کند؛ مجموع بخش سابقه حداکثر ۱۵ امتیاز است.</p>
           <textarea aria-label="معرفی حرفه‌ای" value={bio} onChange={(e) => setBio(e.target.value)} rows={4} placeholder="درباره تخصص و تجربه‌تان بنویسید…" className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs outline-none focus:border-blue-500" />
           <input aria-label="سال‌های تجربه" value={expYears} onChange={(e) => setExpYears(e.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric" placeholder="سال‌های تجربه" className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs outline-none focus:border-blue-500" />
           <Button onClick={() => void saveIntroduction()} loading={busy === "intro"}>ذخیره معرفی و سابقه</Button>

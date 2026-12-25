@@ -45,10 +45,9 @@ export async function POST(
           return { response: NextResponse.json({ error: "NOT_FOUND", message: "عکس در صف بررسی یافت نشد یا قبلاً بررسی شده است" }, { status: 404, headers: PRIVATE_HEADERS }) };
         }
 
-        // Photo review is now independent of identity activation: the live
-        // Shahkar + PersonInfo inquiries alone confirm the identity and unlock
-        // the panel. Approving (or rejecting) this photo only records the
-        // review outcome; it never changes verification status.
+        // Photo review records evidence only: identity inquiries are
+        // optional trust evidence (Mission 9) and this review never changes
+        // activation, verification status, or panel access.
         const reviewedAt = new Date();
 
         const [updated] = await tx.update(specialistPersonnelPhotos).set({

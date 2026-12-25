@@ -321,13 +321,14 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
 // ═══ 3. ONE requirement registry (H-1) ══════════════════════════════════════
 
 {
-  // 3a. The document vocabulary is the union behind migration 0032's CHECK.
-  const sql = readCode("drizzle/0032_specialist_capability_config.sql");
+  // 3a. The document vocabulary is the union behind the CHECK constraint —
+  //     originally 0032, widened by 0127 for trust-center evidence documents.
+  const sql = readCode("drizzle/0127_document_type_taxonomy.sql");
   const checkLine = /CHECK \("document_type" IN \(([^)]*)\)\)/.exec(sql);
   const sqlTypes = checkLine
     ? checkLine[1].split(",").map((t) => t.trim().replace(/^'|'$/g, ""))
     : [];
-  check("3a. DOCUMENT_TYPES is exactly the list the 0032 CHECK constraint enforces",
+  check("3a. DOCUMENT_TYPES is exactly the list the 0127 CHECK constraint enforces",
     checkLine !== null && JSON.stringify(sqlTypes) === JSON.stringify([...DOCUMENT_TYPES]),
     { registry: DOCUMENT_TYPES, constraint: sqlTypes });
 
@@ -404,7 +405,7 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
 
   check("3e. isDocumentType accepts exactly the registry and rejects junk",
     DOCUMENT_TYPES.every((t) => isDocumentType(t)) &&
-    !isDocumentType("business") && !isDocumentType("portfolio") &&
+    !isDocumentType("portfolio") && !isDocumentType("bogus_type") &&
     !isDocumentType("") && !isDocumentType(null) && !isDocumentType(42));
 
   // 3f. Identity requirements == the 2 mandatory identity docs + the 2
@@ -840,8 +841,9 @@ async function dbChecks() {
   // or fully VALIDATED (clean data, audit passed). Both states are correct —
   // NOT VALID only skipped the one-time full-table scan; every new INSERT
   // and UPDATE has been enforced since 0032 was applied. What must hold in
-  // BOTH states is the definition itself, the absence of the legacy 'business'
-  // and 'portfolio' types, and the existence of exactly one such constraint.
+  // BOTH states is the definition itself, the absence of the never-admitted
+  // 'portfolio' type, and the existence of exactly one such constraint.
+  // ('business' joined the registry legitimately in 0127.)
   const conRes = await db.execute<{ def: string; convalidated: boolean }>(sql`
     SELECT pg_get_constraintdef(oid) AS def, convalidated
       FROM pg_constraint
@@ -853,7 +855,6 @@ async function dbChecks() {
   check("7c. the document_type CHECK constraint exists, enforces the registry, and is either NOT VALID (legacy) or fully validated (post-0033)",
     conRes.rows.length === 1 &&
     DOCUMENT_TYPES.every((t) => conDef.includes(`'${t}'`)) &&
-    !conDef.includes("'business'") &&
     !conDef.includes("'portfolio'") &&
     // Exactly two acceptable shapes:
     //   (a) the legacy NOT VALID one — pre-0033, or 0033 was attempted on a
