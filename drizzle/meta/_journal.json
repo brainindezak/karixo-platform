@@ -879,6 +879,13 @@
       "when": 1798718400000,
       "tag": "0135_v2_fk_supporting_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1798804800000,
+      "tag": "0136_revoke_redemption_delete_grant",
+      "breakpoints": true
     }
   ]
 }

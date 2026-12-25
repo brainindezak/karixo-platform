@@ -81,6 +81,11 @@ const postBaselineAppTables = [
   // the runtime enqueues/drains it in the same transactions as evidence
   // writes (migration grants SELECT, INSERT, UPDATE, DELETE — mirrored here).
   { name: "qualification_re_evaluations", privileges: "SELECT, INSERT, UPDATE, DELETE" },
+  // 0130 marketplace-v2 tables: invitations and commission payment attempts
+  // are ordinary runtime workflow tables (SELECT, INSERT, UPDATE — mirrored
+  // here); commission_invoices gains only the column-scoped UPDATE below.
+  { name: "specialist_invitations", privileges: "SELECT, INSERT, UPDATE" },
+  { name: "commission_payment_attempts", privileges: "SELECT, INSERT, UPDATE" },
 ];
 const postBaselineNames = new Set(postBaselineAppTables.map((t) => t.name));
 const postBaselineColumnGrants = [
@@ -88,6 +93,13 @@ const postBaselineColumnGrants = [
     table: "contract_amount_versions",
     privilege: "UPDATE",
     columns: ["status", "customer_approved_at", "specialist_approved_at", "decision_by", "decision_reason", "superseded_by_revision"],
+  },
+  {
+    // 0130: the paid/void transitions on commission invoices are column-scoped
+    // so the runtime can never rewrite issued financial terms.
+    table: "commission_invoices",
+    privilege: "UPDATE",
+    columns: ["status", "paid_at", "paid_via_attempt_id", "voided_at", "void_reason", "voided_by"],
   },
   {
     table: "specialist_personnel_photos",

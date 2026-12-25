@@ -170,6 +170,22 @@ export async function seedMarketplaceFlow(
 
   await postOk(client, `/api/offers/${offerId}/accept`, {}, "accept offer");
 
+  // Marketplace v2 acceptances snapshot `v2_direct` contracts by design, and
+  // legacy payment creation refuses those. This helper exercises the LEGACY
+  // escrow chain for pre-v2 contracts, so pin the fixture contract back to
+  // `v1_escrow` (simulating a contract accepted before the v2 rollout). The
+  // direct-model lifecycle is covered by
+  // scripts/tests/marketplace-v2-disposable.test.ts instead.
+  const pinned = await dbQuery<{ id: string }>(
+    `UPDATE public.service_contracts
+        SET workflow_version = 'v1_escrow',
+            payment_terms = payment_terms || '{"workflowVersion":"v1_escrow"}'::jsonb
+      WHERE request_id = $1 AND workflow_version = 'v2_direct'
+      RETURNING id`,
+    [requestId]
+  );
+  if (pinned.length !== 1) throw new Error("legacy fixture contract pin failed");
+
   const payRes = await postOk(
     client,
     "/api/payments/create",

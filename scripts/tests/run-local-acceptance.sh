@@ -181,7 +181,7 @@ try {
   const {rows: [row]} = await db.query("SELECT current_user AS role, inet_server_addr() IS NULL AS unix, current_setting('listen_addresses') AS listen");
   assert.deepEqual(row, {role:'karixo_test', unix:true, listen:''});
   for (const name of process.argv.slice(2)) {
-    assert.match(name, /^karixo_[a-z_]+$/);
+    assert.match(name, /^karixo_[a-z0-9_]+$/);
     await db.query(`CREATE DATABASE ${name}`);
   }
 } finally { await db.end(); }

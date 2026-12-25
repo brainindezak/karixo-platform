@@ -48,7 +48,12 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     // users.avatarUrl to the just-approved file inside the same transaction
     // as the visibility promotion — the single sanctioned promotion path;
     // direct specialist avatar writes remain forbidden (PHOTO_REVIEW_REQUIRED).
-    from: 45, innerJoin: 13, leftJoin: 23, rightJoin: 0, fullJoin: 0,
+    // Marketplace v2 (0130): the owner-only sent-invitations GET adds one
+    // innerJoin to users to render each invited specialist's display name
+    // inside the authenticated request-owner/staff scope (owner check before
+    // the query, explicit firstName/lastName projections, no wildcard, no
+    // public or pre-auth surface).
+    from: 45, innerJoin: 14, leftJoin: 23, rightJoin: 0, fullJoin: 0,
     insert: 2, update: 17, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,
