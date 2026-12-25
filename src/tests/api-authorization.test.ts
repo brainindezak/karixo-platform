@@ -164,7 +164,7 @@ for (const [route, budget] of [
     "checkRateLimit", "enforceRateLimit", "consumeRateLimit", "validateSession", "verifyCallback", "verifyWebhookSignature",
     "identityCaller", "identityStaff", "caller", "getSessionToken", "validateSessionAccount", "isAuthEntryKey",
     "verifyOtpChallenge", "authenticateStaff", "requireStaffTotp", "requireCapability", "requireRecentStepUp",
-    "isSameOriginKivMutation", "bearerMatches", "timingSafeEqual", "handleBillingCallback", "confirmPaymentForRequest",
+    "isSameOriginKivMutation", "bearerMatches", "timingSafeEqual", "handleBillingCallback", "confirmPaymentForRequest", "confirmCommissionPaymentByTrackId",
     "identityTargetAttested", "pilotUser", "isLocalDevelopmentRuntime", "isDevelopmentOnlySpecialistId",
     "isWebAuthnEligibleRole", "verifyTotpCode", "createSession", "revokeSession", "revokeAllUserSessions",
     "withSpecialist",
@@ -280,7 +280,10 @@ for (const [route, budget] of [
   // Mission 8 adds the controlled qualification re-evaluation POST: 1 route / 1 handler.
   // Mission 9 (professional trust center) adds the admin trust-queue GET and
   // the admin portfolio review POST: 2 routes / 2 handlers.
-  check("route census matches the reviewed API surface", routes.length === 189 && handlerCount === 247, { routeFiles: routes.length, handlers: handlerCount });
+  // Marketplace v2 (direct model) adds request invitations GET/POST/PATCH,
+  // specialist invitation inbox GET/POST, the commission callback GET and
+  // the admin commission-invoice void POST: 3 routes / 7 handlers.
+  check("route census matches the reviewed API surface", routes.length === 192 && handlerCount === 254, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");

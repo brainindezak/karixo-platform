@@ -872,6 +872,13 @@
       "when": 1798632000000,
       "tag": "0134_commission_invoice_voided_status",
       "breakpoints": true
+    },
+    {
+      "idx": 125,
+      "version": "7",
+      "when": 1798718400000,
+      "tag": "0135_v2_fk_supporting_indexes",
+      "breakpoints": true
     }
   ]
 }

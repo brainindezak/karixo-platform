@@ -1452,6 +1452,7 @@ export const commissionInvoices = pgTable("commission_invoices", {
   index("idx_commission_invoices_specialist_user").on(table.specialistUserId),
   index("idx_commission_invoices_fee_policy").on(table.feePolicyId),
   index("idx_commission_invoices_created_by").on(table.createdBy),
+  index("idx_commission_invoices_voided_by").on(table.voidedBy),
 ]);
 
 export const firstContractCommissionPolicies = pgTable("first_contract_commission_policies", {
@@ -1538,6 +1539,8 @@ export const specialistInvitations = pgTable(
       table.createdAt,
     ),
     index("idx_specialist_invitations_request").on(table.requestId, table.createdAt),
+    index("idx_specialist_invitations_customer").on(table.customerUserId, table.createdAt),
+    index("idx_specialist_invitations_specialist_profile").on(table.specialistId, table.status),
   ],
 );
 
@@ -1587,6 +1590,7 @@ export const commissionPaymentAttempts = pgTable(
       .on(table.gatewayRef)
       .where(sql`${table.gatewayRef} is not null`),
     index("idx_commission_payment_attempts_invoice").on(table.invoiceId, table.createdAt),
+    index("idx_commission_payment_attempts_specialist_profile").on(table.specialistId, table.createdAt),
     index("idx_commission_payment_attempts_specialist").on(
       table.specialistUserId,
       table.status,
