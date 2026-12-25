@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { db } from "@/db";
 import { requests, specialistInvitations, specialistProfiles, users } from "@/db/schema";
@@ -62,28 +62,18 @@ export async function POST(req: NextRequest, { params }: Params) {
       expiresAt = parsed;
     }
 
-    // Target eligibility: existing specialist profiles whose user account is
-    // active, not suspended and not deleted. Full offer capability is
-    // re-checked server-side when the specialist actually submits an offer.
-    const targets = await db
-      .select({ id: specialistProfiles.id, userId: specialistProfiles.userId })
-      .from(specialistProfiles)
-      .innerJoin(users, eq(users.id, specialistProfiles.userId))
-      .where(and(
-        inArray(specialistProfiles.id, specialistIds),
-        eq(users.role, "specialist"),
-        eq(users.isActive, true),
-      ));
-    const eligible = new Map(targets.map((t) => [t.id, t.userId]));
-    // Suspended/deleted accounts are filtered by RLS + the checks below.
-    const accountRows = targets.length
-      ? await db.select({ id: users.id, suspendedAt: users.suspendedAt, deletedAt: users.deletedAt })
-          .from(users).where(inArray(users.id, targets.map((t) => t.userId)))
-      : [];
-    const blockedAccounts = new Set(
-      accountRows.filter((u) => u.suspendedAt || u.deletedAt).map((u) => u.id),
+    // Target eligibility via the narrow 0132 definer accessor: existing
+    // specialist profiles whose user account is active, not suspended and
+    // not deleted. (Base-table joins are not readable under the customer's
+    // RLS identity.) Full offer capability is re-checked server-side when
+    // the specialist actually submits an offer.
+    const targetRows = await db.execute(sql`SELECT * FROM public.karixo_rls_invitable_specialists(ARRAY[${sql.join(specialistIds.map((sid) => sql`${sid}`), sql`, `)}]::text[])`);
+    const eligible = new Map(
+      (targetRows.rows as Array<{ specialist_id: string; specialist_user_id: string }>).map(
+        (t) => [t.specialist_id, t.specialist_user_id],
+      ),
     );
-    const invalidIds = specialistIds.filter((sid) => !eligible.has(sid) || blockedAccounts.has(eligible.get(sid)!));
+    const invalidIds = specialistIds.filter((sid) => !eligible.has(sid));
     if (invalidIds.length > 0) {
       return NextResponse.json({
         error: "VALIDATION_ERROR",

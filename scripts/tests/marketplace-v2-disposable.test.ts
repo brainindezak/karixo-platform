@@ -1,0 +1,453 @@
+// Marketplace v2 (direct-payment model) end-to-end disposable coverage.
+// Drives REAL route handlers + services against a disposable PostgreSQL DB
+// with the app pool as karixo_runtime, real signed sessions and RLS-bound
+// identities. The payment gateway is the repo's mock provider (dev-only);
+// the commission confirm path still runs the full server-side verify binding
+// (trackId + orderId + exact amount) before marking anything paid.
+//
+// Scenarios: A public channel (first-project exemption, completion
+// declaration, invoice issuance, commission lock, Zibal-style callback
+// confirm + idempotent duplicate, wrong-track rejection) · B invitation
+// channel (invite-only invisibility, invitation lifecycle, unified
+// acceptance) · C first-quota concurrency · D admin void + rate snapshot.
+import assert from "node:assert/strict";
+import { realpathSync, statSync, readFileSync } from "node:fs";
+import test from "node:test";
+import pg from "pg";
+
+const socket = process.env.KARIXO_DISPOSABLE_TEST_SOCKET;
+const localAdminUrl = process.env.KARIXO_V2_ADMIN_URL;
+const localRuntimeUrl = process.env.KARIXO_V2_RUNTIME_URL;
+const database = "karixo_v2_suite";
+const active = Boolean(socket) || Boolean(localAdminUrl && localRuntimeUrl);
+
+test("marketplace v2: channels, commission lifecycle, lock and payment (disposable PG)", { skip: !active, timeout: 300_000 }, async () => {
+  let adminUrl: string;
+  let runtimeUrl: string;
+  if (socket) {
+    assert.match(socket, /^\/tmp\/karixo-pg\.[A-Za-z0-9]+\/sock$/);
+    assert.equal(realpathSync(socket), socket);
+    assert.equal(statSync(socket).uid, process.getuid?.());
+    assert.equal(statSync(socket).mode & 0o077, 0);
+    adminUrl = `postgresql://karixo_test@localhost/${database}?host=${encodeURIComponent(socket)}`;
+    runtimeUrl = `postgresql://karixo_runtime@localhost/${database}?host=${encodeURIComponent(socket)}`;
+  } else {
+    adminUrl = localAdminUrl as string;
+    runtimeUrl = localRuntimeUrl as string;
+  }
+  if (!process.env.DATABASE_RLS_CONTEXT_SECRET) {
+    try {
+      process.env.DATABASE_RLS_CONTEXT_SECRET = readFileSync("/tmp/karixo-dev/rls-secret.txt", "utf8").trim();
+    } catch { /* harness supplies the secret */ }
+  }
+  const secret = process.env.DATABASE_RLS_CONTEXT_SECRET;
+  assert.match(secret ?? "", /^[a-fA-F0-9]{64}$/, "DATABASE_RLS_CONTEXT_SECRET must be 64 hex chars");
+  process.env.DATABASE_URL = runtimeUrl;
+  process.env.DATABASE_SSL = "false";
+  process.env.DATABASE_RLS_CONTEXT_ENABLED = "true";
+  process.env.PAYMENT_GATEWAY = "mock";
+  process.env.RATE_LIMIT_BACKEND = "postgres";
+  (process.env as Record<string, string>).NODE_ENV = "test";
+
+  const admin = new pg.Client({ connectionString: adminUrl });
+  await admin.connect();
+  const sfx = crypto.randomUUID().replaceAll("-", "");
+  const cust = `v2_cust_${sfx}`, adm = `v2_adm_${sfx}`;
+  const s1 = `v2_s1_${sfx}`, s2 = `v2_s2_${sfx}`, s3 = `v2_s3_${sfx}`, s4 = `v2_s4_${sfx}`;
+  const clp = `v2_clp_${sfx}`;
+  const sp1 = `v2_sp1_${sfx}`, sp2 = `v2_sp2_${sfx}`, sp3 = `v2_sp3_${sfx}`, sp4 = `v2_sp4_${sfx}`;
+  const cat = `v2_cat_${sfx}`, sub = `v2_sub_${sfx}`;
+  const svc = `svc_v2_${sfx}`;
+  let pool: { end: () => Promise<void> } | undefined;
+
+  const cleanup = async () => {
+    const stmts: Array<[string, unknown[]]> = [
+      [`DELETE FROM public.sessions WHERE user_id = ANY($1)`, [[cust, s1, s2, s3, s4, adm]]],
+      [`DELETE FROM public.commission_payment_attempts WHERE specialist_user_id = ANY($1)`, [[s1, s2, s3, s4]]],
+      [`DELETE FROM public.commission_invoices WHERE specialist_user_id = ANY($1)`, [[s1, s2, s3, s4]]],
+      [`DELETE FROM public.specialist_first_commission_redemptions WHERE specialist_id = ANY($1)`, [[sp1, sp2, sp3, sp4]]],
+      [`DELETE FROM public.contract_first_commission_snapshots WHERE specialist_id = ANY($1)`, [[sp1, sp2, sp3, sp4]]],
+      [`DELETE FROM public.contract_amount_versions WHERE contract_id IN (SELECT id FROM public.service_contracts WHERE specialist_id = ANY($1))`, [[sp1, sp2, sp3, sp4]]],
+      [`DELETE FROM public.payment_plans WHERE contract_id IN (SELECT id FROM public.service_contracts WHERE specialist_id = ANY($1))`, [[sp1, sp2, sp3, sp4]]],
+      [`DELETE FROM public.service_contracts WHERE specialist_id = ANY($1)`, [[sp1, sp2, sp3, sp4]]],
+      [`DELETE FROM public.offers WHERE request_id LIKE $1`, [`%${sfx}%`]],
+      [`DELETE FROM public.specialist_invitations WHERE customer_user_id = $1`, [cust]],
+      [`DELETE FROM public.conversations WHERE customer_id = $1`, [cust]],
+      [`DELETE FROM public.requests WHERE user_id = $1`, [cust]],
+      [`DELETE FROM public.specialist_service_qualifications WHERE specialist_id = ANY($1)`, [[sp1, sp2, sp3, sp4]]],
+      [`DELETE FROM public.service_booking_configs WHERE specialist_id = ANY($1)`, [[sp1, sp2, sp3, sp4]]],
+      [`DELETE FROM public.specialist_services WHERE specialist_id = ANY($1)`, [[sp1, sp2, sp3, sp4]]],
+      [`DELETE FROM public.specialist_private_profiles WHERE specialist_id = ANY($1)`, [[sp1, sp2, sp3, sp4]]],
+      [`DELETE FROM public.specialist_profiles WHERE user_id = ANY($1)`, [[s1, s2, s3, s4]]],
+      [`DELETE FROM public.client_profiles WHERE user_id = $1`, [cust]],
+      [`DELETE FROM public.users WHERE id = ANY($1)`, [[cust, s1, s2, s3, s4, adm]]],
+      [`DELETE FROM public.service_risk_overrides WHERE service_id = $1`, [svc]],
+      [`DELETE FROM public.services WHERE id = $1`, [svc]],
+      [`DELETE FROM public.categories WHERE id = ANY($1)`, [[cat, sub]]],
+    ];
+    for (const [sqlText, params] of stmts) {
+      await admin.query(sqlText, params).catch(() => undefined);
+    }
+  };
+
+  try {
+    await admin.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
+      ON CONFLICT(singleton) DO UPDATE SET secret=excluded.secret,updated_at=now()`, [Buffer.from(secret as string, "hex")]);
+    const phoneDigits = sfx.replace(/\D/g, "").padEnd(8, "7");
+    const phoneBase = Number.parseInt(phoneDigits.slice(0, 6), 10);
+    const phoneFor = (i: number) => `0912${String(phoneBase + i * 7919).padStart(7, "0").slice(-7)}`;
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at) VALUES
+      ($1,$6,'client',true,true,now()),
+      ($2,$7,'specialist',true,true,now()),
+      ($3,$8,'specialist',true,true,now()),
+      ($4,$9,'specialist',true,true,now()),
+      ($5,$10,'specialist',true,true,now()),
+      ($11,$12,'super_admin',true,true,now())`,
+      [cust, s1, s2, s3, s4, phoneFor(0), phoneFor(1), phoneFor(2), phoneFor(3), phoneFor(4), adm, phoneFor(5)]);
+    await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES ($1,$2)`, [clp, cust]);
+    await admin.query(`INSERT INTO public.specialist_profiles(id,user_id,verification_status,is_available) VALUES
+      ($1,$2,'approved',true),($3,$4,'approved',true),($5,$6,'approved',true),($7,$8,'approved',true)`,
+      [sp1, s1, sp2, s2, sp3, s3, sp4, s4]);
+    await admin.query(`INSERT INTO public.specialist_private_profiles(specialist_id) VALUES ($1),($2),($3),($4)`, [sp1, sp2, sp3, sp4]);
+    await admin.query(`INSERT INTO public.categories(id,name,slug,is_active,parent_id) VALUES
+      ($1,'v2 root',$2,true,NULL),($3,'v2 sub',$4,true,$1)`, [cat, `v2-cat-${sfx}`, sub, `v2-sub-${sfx}`]);
+    await admin.query(`INSERT INTO public.services(id,category_id,name,slug,min_price,is_active) VALUES
+      ($1,$2,'v2 service',$3,100,true)`, [svc, sub, `v2-svc-${sfx}`]);
+    await admin.query(`INSERT INTO public.service_risk_overrides(service_id,risk_level,requires_license,reason_fa) VALUES
+      ($1,'LOW',false,'v2 disposable fixture')`, [svc]);
+    await admin.query(`INSERT INTO public.specialist_services(specialist_id,service_id,is_active) VALUES
+      ($1,$5,true),($2,$5,true),($3,$5,true),($4,$5,true)`, [sp1, sp2, sp3, sp4, svc]);
+    await admin.query(`INSERT INTO public.service_booking_configs(specialist_id,service_id,is_active,delivery_modes) VALUES
+      ($1,$5,true,'["online"]'::jsonb),($2,$5,true,'["online"]'::jsonb),($3,$5,true,'["online"]'::jsonb),($4,$5,true,'["online"]'::jsonb)`,
+      [sp1, sp2, sp3, sp4, svc]);
+    await admin.query(`INSERT INTO public.specialist_service_qualifications(specialist_id,service_id,status,path) VALUES
+      ($1,$5,'approved','auto'),($2,$5,'approved','auto'),($3,$5,'approved','auto'),($4,$5,'approved','auto')`,
+      [sp1, sp2, sp3, sp4, svc]);
+
+    const [
+      { createSession, SESSION_COOKIE },
+      requestsRoute,
+      offersRoute,
+      acceptRoute,
+      transitionRoute,
+      paymentsCreateRoute,
+      invitationsRoute,
+      myInvitationsRoute,
+      commissionInvoicesRoute,
+      commissionCallbackRoute,
+      { db, pool: appPool },
+      { runWithRlsUserIdentity, signRlsUserIdentity },
+      { sql },
+      { declareV2Completion, finalizeV2Completion },
+      { specialistHasCommissionDue },
+      { voidCommissionInvoice },
+    ] = await Promise.all([
+      import("../../src/app/api/_lib/session-manager"),
+      import("../../src/app/api/requests/route"),
+      import("../../src/app/api/offers/route"),
+      import("../../src/app/api/offers/[id]/accept/route"),
+      import("../../src/app/api/workflows/request-transition/route"),
+      import("../../src/app/api/payments/create/route"),
+      import("../../src/app/api/requests/[id]/invitations/route"),
+      import("../../src/app/api/specialists/me/invitations/route"),
+      import("../../src/app/api/specialists/me/commission-invoices/route"),
+      import("../../src/app/api/payments/commission/callback/route"),
+      import("../../src/db"),
+      import("../../src/db/rls-identity"),
+      import("drizzle-orm"),
+      import("../../src/app/api/_lib/v2-completion"),
+      import("../../src/app/api/_lib/commission-lock"),
+      import("../../src/services/finance/commission-payment-service"),
+    ]);
+    pool = appPool;
+    const { NextRequest } = await import("next/server");
+
+    const tokens: Record<string, string> = {};
+    for (const [key, userId] of [["cust", cust], ["s1", s1], ["s2", s2], ["s3", s3], ["s4", s4]] as const) {
+      tokens[key] = (await createSession({ userId })).token;
+    }
+    const asUser = (key: string) => ({ cookie: `${SESSION_COOKIE}=${tokens[key]}` });
+    const jsonReq = (url: string, key: string, method: string, body?: unknown) =>
+      new NextRequest(url, {
+        method,
+        headers: { "content-type": "application/json", ...asUser(key) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+    const readJson = async (res: Response) => (await res.json().catch(() => null)) as Record<string, any> | null;
+
+    async function createRequest(visibility?: string) {
+      const res = await requestsRoute.POST(jsonReq("http://localhost/api/requests", "cust", "POST", {
+        title: `V2 request ${sfx}`, description: "v2 disposable request description",
+        categoryId: cat, serviceId: svc, visibility,
+      }));
+      const json = await readJson(res);
+      assert.equal(res.status, 200, `create request failed: ${JSON.stringify(json)}`);
+      return json!.data as { id: string };
+    }
+    async function submitOffer(specialistKey: string, requestId: string, price: number) {
+      const res = await offersRoute.POST(jsonReq("http://localhost/api/offers", specialistKey, "POST", {
+        requestId, price, estimatedDays: 3,
+        description: "Professional offer with warranty and on-time delivery",
+      }));
+      return { status: res.status, json: await readJson(res) };
+    }
+    async function acceptOffer(offerId: string) {
+      const res = await acceptRoute.POST(
+        jsonReq("http://localhost/api/offers/x/accept", "cust", "POST", {}),
+        { params: Promise.resolve({ id: offerId }) },
+      );
+      return { status: res.status, json: await readJson(res) };
+    }
+    async function transition(key: string, body: Record<string, unknown>) {
+      const res = await transitionRoute.POST(jsonReq("http://localhost/api/workflows/request-transition", key, "POST", body));
+      return { status: res.status, json: await readJson(res) };
+    }
+    async function acceptProject(requestId: string, specialistKey: string, price: number) {
+      const offer = await submitOffer(specialistKey, requestId, price);
+      assert.equal(offer.status, 200, `offer failed: ${JSON.stringify(offer.json)}`);
+      const offerId = offer.json!.data.id as string;
+      const accepted = await acceptOffer(offerId);
+      assert.equal(accepted.status, 200, `accept failed: ${JSON.stringify(accepted.json)}`);
+      assert.equal(accepted.json!.data.nextStep, "workspace");
+      return offerId;
+    }
+    async function declareAndFinalize(requestId: string, specialistKey: string, specialistUserId: string, finalAmount: number) {
+      const declared = await declareV2Completion({
+        identity: { kind: "user", subject: specialistUserId },
+        actorUserId: specialistUserId,
+        origin: "request",
+        originId: requestId,
+        finalAmountMinor: BigInt(finalAmount),
+        currency: "TOMAN",
+      });
+      assert.equal(declared.kind, "declared", `declaration failed: ${JSON.stringify(declared)}`);
+      const contractId = (declared as { contractId: string }).contractId;
+      const finalized = await finalizeV2Completion({ kind: "user", subject: cust }, contractId);
+      return { declared: declared as { contractId: string }, finalized };
+    }
+
+    // ── A1: public channel — first project is commission-exempt ──────────
+    const reqA1 = await createRequest();
+    assert.equal(reqA1.id.startsWith("req_"), true);
+    await acceptProject(reqA1.id, "s1", 2_000_000);
+    const contractA1 = await admin.query(
+      `SELECT id, workflow_version, fee_policy_version FROM public.service_contracts WHERE request_id=$1`, [reqA1.id]);
+    assert.equal(contractA1.rows[0]?.workflow_version, "v2_direct");
+    const contractA1Id = contractA1.rows[0].id as string;
+
+    // Legacy customer payment creation must refuse v2 contracts.
+    const legacyPay = await paymentsCreateRoute.POST(
+      jsonReq("http://localhost/api/payments/create", "cust", "POST", { requestId: reqA1.id }));
+    const legacyPayJson = await readJson(legacyPay);
+    assert.equal(legacyPay.status, 409);
+    assert.equal(legacyPayJson?.error, "DIRECT_PAYMENT_MODEL");
+
+    // Start service (v2 gate exemption), then complete WITHOUT receipt confirmation.
+    const started = await transition("s1", { requestId: reqA1.id, currentStatus: "specialist_selected", action: "start_service" });
+    assert.equal(started.status, 200, `start_service failed: ${JSON.stringify(started.json)}`);
+    const noReceipt = await transition("s1", {
+      requestId: reqA1.id, currentStatus: "service_started", action: "complete_service", finalAmountMinor: 2_000_000,
+    });
+    assert.equal(noReceipt.status, 400);
+    assert.equal(noReceipt.json?.error, "DIRECT_RECEIPT_REQUIRED");
+
+    const declared1 = await declareV2Completion({
+      identity: { kind: "user", subject: s1 }, actorUserId: s1,
+      origin: "request", originId: reqA1.id, finalAmountMinor: 2_000_000n, currency: "TOMAN", note: "done",
+    });
+    assert.equal(declared1.kind, "declared");
+    // Idempotent retry of the declaration.
+    const declaredRetry = await declareV2Completion({
+      identity: { kind: "user", subject: s1 }, actorUserId: s1,
+      origin: "request", originId: reqA1.id, finalAmountMinor: 2_000_000n, currency: "TOMAN",
+    });
+    assert.equal(declaredRetry.kind, "already_declared");
+    const invoicesBeforeConfirm = await admin.query(
+      `SELECT count(*)::int n FROM public.commission_invoices WHERE contract_id=$1`, [contractA1Id]);
+    assert.equal(invoicesBeforeConfirm.rows[0].n, 0, "no invoice may exist before customer confirmation");
+
+    const confirmed1 = await transition("cust", {
+      requestId: reqA1.id, currentStatus: "service_completed", action: "confirm_completion",
+    });
+    assert.equal(confirmed1.status, 200, `confirm_completion failed: ${JSON.stringify(confirmed1.json)}`);
+    assert.equal(confirmed1.json?.data?.commission?.invoiceKind, "exempt");
+    const redemption1 = await admin.query(
+      `SELECT count(*)::int n FROM public.specialist_first_commission_redemptions WHERE specialist_id=$1`, [sp1]);
+    assert.equal(redemption1.rows[0].n, 1, "first-project exemption must be recorded");
+    assert.equal(await specialistHasCommissionDue(s1), false);
+
+    // ── A2: second project — 5% commission invoice + global lock ─────────
+    const reqA2 = await createRequest();
+    await acceptProject(reqA2.id, "s1", 4_000_000);
+    const started2 = await transition("s1", { requestId: reqA2.id, currentStatus: "specialist_selected", action: "start_service" });
+    assert.equal(started2.status, 200);
+    const { finalized: fin2 } = await declareAndFinalize(reqA2.id, "s1", s1, 4_000_000);
+    assert.equal(fin2.kind, "finalized");
+    assert.equal(fin2.kind === "finalized" && fin2.invoice.kind, "created");
+    const invoiceRow = await admin.query(
+      `SELECT id, amount_minor, status, fee_policy_version, fee_type, fee_value FROM public.commission_invoices WHERE specialist_user_id=$1`, [s1]);
+    assert.equal(invoiceRow.rows.length, 1);
+    const invoiceId = invoiceRow.rows[0].id as string;
+    // 5% of 4,000,000 = 200,000 (floor at exact Toman granularity).
+    assert.equal(String(invoiceRow.rows[0].amount_minor), "200000");
+    assert.equal(invoiceRow.rows[0].status, "issued");
+
+    // Lock: normal APIs 423, commission APIs still reachable, customer unaffected.
+    assert.equal(await specialistHasCommissionDue(s1), true);
+    const lockedList = await requestsRoute.GET(jsonReq("http://localhost/api/requests", "s1", "GET"));
+    assert.equal(lockedList.status, 423);
+    assert.equal((await readJson(lockedList))?.error, "SPECIALIST_COMMISSION_DUE");
+    const myInvoicesRes = await commissionInvoicesRoute.GET(
+      jsonReq("http://localhost/api/specialists/me/commission-invoices", "s1", "GET"));
+    assert.equal(myInvoicesRes.status, 200);
+    const customerInvoicesRes = await commissionInvoicesRoute.GET(
+      jsonReq("http://localhost/api/specialists/me/commission-invoices", "cust", "GET"));
+    assert.equal(customerInvoicesRes.status, 403, "customer hitting specialist route stays role-gated (not locked)")
+
+    // Wrong-track callback must not settle anything.
+    const bogusCallback = await commissionCallbackRoute.GET(
+      new NextRequest(`http://localhost/api/payments/commission/callback?provider=mock&txn=GW_bogus_${sfx}&status=success`, { method: "GET" }));
+    assert.equal(bogusCallback.status, 307);
+    assert.match(bogusCallback.headers.get("location") ?? "", /payment=failed/);
+    const stillIssued = await admin.query(`SELECT status FROM public.commission_invoices WHERE id=$1`, [invoiceId]);
+    assert.equal(stillIssued.rows[0].status, "issued");
+
+    // Start payment (mock gateway) — attempt reserved, trackId persisted.
+    const startPayRes = await commissionInvoicesRoute.POST(
+      jsonReq("http://localhost/api/specialists/me/commission-invoices", "s1", "POST",
+        { invoiceId, idempotencyKey: `v2pay-${sfx}-1` }));
+    const startPayJson = await readJson(startPayRes);
+    assert.equal(startPayRes.status, 200, `start payment failed: ${JSON.stringify(startPayJson)}`);
+    const redirectUrl = startPayJson!.data.redirectUrl as string;
+    assert.match(redirectUrl, /txn=/);
+    const gatewayRef = new URLSearchParams(redirectUrl.split("?")[1]).get("txn")!;
+    assert.equal(await specialistHasCommissionDue(s1), true, "still locked until verified settlement");
+
+    // Callback confirms (server-side verify inside) → invoice paid, lock lifted.
+    const callbackRes = await commissionCallbackRoute.GET(
+      new NextRequest(`http://localhost/api/payments/commission/callback?provider=mock&txn=${gatewayRef}&status=success`, { method: "GET" }));
+    assert.equal(callbackRes.status, 307);
+    assert.match(callbackRes.headers.get("location") ?? "", /payment=success/);
+    const paidRow = await admin.query(`SELECT status, paid_at FROM public.commission_invoices WHERE id=$1`, [invoiceId]);
+    assert.equal(paidRow.rows[0].status, "paid");
+    assert.ok(paidRow.rows[0].paid_at);
+    assert.equal(await specialistHasCommissionDue(s1), false);
+    const unlockedList = await requestsRoute.GET(jsonReq("http://localhost/api/requests", "s1", "GET"));
+    assert.equal(unlockedList.status, 200);
+
+    // Duplicate callback is idempotent.
+    const dupCallback = await commissionCallbackRoute.GET(
+      new NextRequest(`http://localhost/api/payments/commission/callback?provider=mock&txn=${gatewayRef}&status=success`, { method: "GET" }));
+    assert.match(dupCallback.headers.get("location") ?? "", /payment=success/);
+    const attemptRows = await admin.query(
+      `SELECT count(*)::int n FROM public.commission_payment_attempts WHERE invoice_id=$1 AND status='succeeded'`, [invoiceId]);
+    assert.equal(attemptRows.rows[0].n, 1);
+
+    // ── B: invitation channel ────────────────────────────────────────────
+    const reqB = await createRequest("invite_only");
+    const viewCheck = await admin.query(
+      `SELECT count(*)::int n FROM public.karixo_marketplace_requests WHERE id=$1`, [reqB.id]);
+    assert.equal(viewCheck.rows[0].n, 0, "invite-only request must not appear in marketplace view");
+
+    // Uninvited specialist: offering is refused (404) and detail RPC empty.
+    const uninvitedOffer = await submitOffer("s3", reqB.id, 1_500_000);
+    assert.equal(uninvitedOffer.status, 404, `uninvited offer must 404, got ${uninvitedOffer.status}`);
+
+    // Customer invites S2 (twice — second is a skip), S2 sees + accepts flow.
+    const inviteRes = await invitationsRoute.POST(
+      jsonReq(`http://localhost/api/requests/${reqB.id}/invitations`, "cust", "POST",
+        { specialistIds: [sp2], note: "لطفاً بررسی کنید" }),
+      { params: Promise.resolve({ id: reqB.id }) });
+    const inviteJson = await readJson(inviteRes);
+    assert.equal(inviteRes.status, 201, `invite failed: ${JSON.stringify(inviteJson)}`);
+    assert.equal(inviteJson!.data.invitations.length, 1);
+    const dupInviteRes = await invitationsRoute.POST(
+      jsonReq(`http://localhost/api/requests/${reqB.id}/invitations`, "cust", "POST", { specialistIds: [sp2] }),
+      { params: Promise.resolve({ id: reqB.id }) });
+    const dupInviteJson = await readJson(dupInviteRes);
+    assert.equal(dupInviteJson!.data.invitations.length, 0);
+    assert.deepEqual(dupInviteJson!.data.skippedSpecialistIds, [sp2]);
+
+    // Invited specialist resolves detail via the narrow accessor (identity-bound).
+    const detailRows = await runWithRlsUserIdentity({ kind: "user", subject: s2 }, () =>
+      db.execute(sql`SELECT * FROM public.karixo_rls_invited_request_detail(${reqB.id})`));
+    assert.equal(detailRows.rows.length, 1);
+    const strangerRows = await runWithRlsUserIdentity({ kind: "user", subject: s3 }, () =>
+      db.execute(sql`SELECT * FROM public.karixo_rls_invited_request_detail(${reqB.id})`));
+    assert.equal(strangerRows.rows.length, 0);
+
+    const inboxRes = await myInvitationsRoute.GET(
+      jsonReq("http://localhost/api/specialists/me/invitations", "s2", "GET"));
+    const inboxJson = await readJson(inboxRes);
+    assert.equal(inboxRes.status, 200);
+    assert.equal(inboxJson!.data.length, 1);
+    assert.equal(inboxJson!.data[0].request.id, reqB.id);
+    assert.ok(tokens.s2.length > 0);
+    void signRlsUserIdentity;
+
+    const viewedRes = await myInvitationsRoute.POST(
+      jsonReq("http://localhost/api/specialists/me/invitations/respond", "s2", "POST",
+        { invitationId: inboxJson!.data[0].id, action: "viewed" }));
+    assert.equal(viewedRes.status, 200);
+
+    const invitedOffer = await submitOffer("s2", reqB.id, 1_800_000);
+    assert.equal(invitedOffer.status, 200, `invited offer failed: ${JSON.stringify(invitedOffer.json)}`);
+    const acceptedB = await acceptOffer(invitedOffer.json!.data.id);
+    assert.equal(acceptedB.status, 200);
+    const invitationStates = await admin.query(
+      `SELECT status FROM public.specialist_invitations WHERE request_id=$1`, [reqB.id]);
+    assert.equal(invitationStates.rows[0].status, "closed_after_acceptance");
+    const contractB = await admin.query(
+      `SELECT workflow_version FROM public.service_contracts WHERE request_id=$1`, [reqB.id]);
+    assert.equal(contractB.rows[0].workflow_version, "v2_direct", "invitation channel converges on the same v2 contract");
+
+    // ── C: first-quota concurrency — exactly one exemption ───────────────
+    const reqC1 = await createRequest();
+    const reqC2 = await createRequest();
+    await acceptProject(reqC1.id, "s4", 1_000_000);
+    await acceptProject(reqC2.id, "s4", 1_000_000);
+    for (const rid of [reqC1.id, reqC2.id]) {
+      const startedC = await transition("s4", { requestId: rid, currentStatus: "specialist_selected", action: "start_service" });
+      assert.equal(startedC.status, 200);
+      const declaredC = await declareV2Completion({
+        identity: { kind: "user", subject: s4 }, actorUserId: s4,
+        origin: "request", originId: rid, finalAmountMinor: 1_000_000n, currency: "TOMAN",
+      });
+      assert.equal(declaredC.kind, "declared");
+    }
+    const contractIdsC = (await admin.query(
+      `SELECT id FROM public.service_contracts WHERE specialist_id=$1 ORDER BY created_at`, [sp4])).rows.map((r) => r.id as string);
+    assert.equal(contractIdsC.length, 2);
+    const finals = await Promise.all(contractIdsC.map((cid) =>
+      finalizeV2Completion({ kind: "user", subject: cust }, cid)));
+    const kinds = finals.map((f) => (f.kind === "finalized" || f.kind === "already_finalized" ? f.invoice.kind : f.kind)).sort();
+    assert.deepEqual(kinds, ["created", "exempt"]);
+    const redemptionsC = await admin.query(
+      `SELECT count(*)::int n FROM public.specialist_first_commission_redemptions WHERE specialist_id=$1`, [sp4]);
+    assert.equal(redemptionsC.rows[0].n, 1);
+
+    // ── D: admin void (service-level, super-admin identity) ──────────────
+    const invoiceC = await admin.query(
+      `SELECT id FROM public.commission_invoices WHERE specialist_user_id=$1 AND status='issued'`, [s4]);
+    assert.equal(invoiceC.rows.length, 1);
+    // S4 is locked until the void.
+    assert.equal(await specialistHasCommissionDue(s4), true);
+    const voided = await voidCommissionInvoice(
+      { kind: "user", subject: adm }, "super_admin", invoiceC.rows[0].id,
+      "ابطال آزمایشی در تست یکپارچه بازار نسخه دو", false);
+    assert.equal(voided.kind, "voided");
+    assert.equal(await specialistHasCommissionDue(s4), false);
+    const voidedRow = await admin.query(`SELECT status, void_reason FROM public.commission_invoices WHERE id=$1`, [invoiceC.rows[0].id]);
+    assert.equal(voidedRow.rows[0].status, "voided");
+    assert.ok(voidedRow.rows[0].void_reason.length >= 10);
+
+    // Rate snapshot: contracts already created keep their frozen fee policy.
+    const snapshotCheck = await admin.query(
+      `SELECT fee_policy_version FROM public.service_contracts WHERE id=$1`, [contractA1Id]);
+    assert.ok(snapshotCheck.rows[0].fee_policy_version >= 1);
+  } finally {
+    await cleanup().catch(() => undefined);
+    if (pool) await pool.end().catch(() => undefined);
+    await admin.end().catch(() => undefined);
+  }
+});

@@ -110,16 +110,23 @@ export async function POST(req: NextRequest, { params }: Params) {
     let commission: { status: string; invoiceKind?: string } | undefined;
     if (decision === "approve" && result.row.status === "approved" && result.row.amountKind === "final") {
       const [contract] = await db
-        .select({ workflowVersion: serviceContracts.workflowVersion })
+        .select({
+          workflowVersion: serviceContracts.workflowVersion,
+          specialistUserId: specialistProfiles.userId,
+        })
         .from(serviceContracts)
+        .innerJoin(specialistProfiles, eq(specialistProfiles.id, serviceContracts.specialistId))
         .where(eq(serviceContracts.id, contractId))
         .limit(1);
-      if (contract?.workflowVersion === "v2_direct") {
+      if (contract?.workflowVersion === "v2_direct" && contract.specialistUserId) {
         const { issueCommissionInvoice } = await import("@/services/finance/commission-invoice-service");
+        // Invoice INSERT policy + guard trigger require the specialist's
+        // bound identity and created_by; participation was verified in the
+        // approval transaction above.
         const issued = await issueCommissionInvoice(
-          { kind: "user", subject: userId },
+          { kind: "user", subject: contract.specialistUserId },
           contractId,
-          { allowParticipantTrigger: true, createdByUserId: userId },
+          { allowParticipantTrigger: true },
         );
         commission = { status: "issued", invoiceKind: issued.kind };
       }

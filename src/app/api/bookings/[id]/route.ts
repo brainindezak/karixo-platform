@@ -187,7 +187,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         success: true,
         data: {
           id,
-          status: "waiting_confirmation",
+          status: "completed",
           updatedAt: new Date().toISOString(),
           contractId: declared.contractId,
           amountVersionId: declared.versionId,

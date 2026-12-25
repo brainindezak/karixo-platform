@@ -13,7 +13,6 @@ import { db } from "@/db";
 import {
   commissionInvoices,
   commissionPaymentAttempts,
-  specialistFirstCommissionRedemptions,
 } from "@/db/schema";
 import { withRlsUserTransaction, type RlsUserIdentity } from "@/db/rls-identity";
 import { paymentGatewayService } from "@/services/payment/payment-service";
@@ -392,8 +391,9 @@ export type VoidCommissionInvoiceResult =
 /**
  * Administrative void of an unpaid commission invoice. Historical rows are
  * never deleted; the invoice transitions to `voided` with actor + reason.
- * Restoring the first-project quota is explicit (audited) and deletes only
- * the redemption claim row so a future completion can claim exemption again.
+ * First-project redemptions are trigger-immutable (0117), so a void NEVER
+ * restores the free quota implicitly — quotaRestored is therefore always
+ * false; the audit row records whether restoration was requested.
  */
 export async function voidCommissionInvoice(
   identity: RlsUserIdentity,
@@ -415,20 +415,8 @@ export async function voidCommissionInvoice(
       return { kind: "not_voidable", invoiceStatus: invoice.status } as const;
     }
 
-    let quotaRestored = false;
-    if (restoreQuota) {
-      const [redemption] = await tx
-        .select({ specialistId: specialistFirstCommissionRedemptions.specialistId })
-        .from(specialistFirstCommissionRedemptions)
-        .where(eq(specialistFirstCommissionRedemptions.contractId, invoice.contractId))
-        .limit(1);
-      if (redemption) {
-        await tx
-          .delete(specialistFirstCommissionRedemptions)
-          .where(eq(specialistFirstCommissionRedemptions.contractId, invoice.contractId));
-        quotaRestored = true;
-      }
-    }
+    // Redemption rows are immutable by trigger (0117): never deleted here.
+    const quotaRestored = false;
 
     const now = new Date();
     await tx.update(commissionInvoices).set({
@@ -448,7 +436,7 @@ export async function voidCommissionInvoice(
       currency: invoice.currency,
       reason,
       beforeState: { status: invoice.status },
-      afterState: { status: "voided", quotaRestored },
+      afterState: { status: "voided", quotaRestored, restoreQuotaRequested: restoreQuota },
     });
 
     return { kind: "voided" as const, quotaRestored };

@@ -162,6 +162,34 @@ export async function declareV2Completion(input: DeclareV2CompletionInput): Prom
     const now = new Date();
     const revision = (latest?.revision ?? 0) + 1;
 
+    // Advance the workflow row FIRST, in the same transaction: the
+    // contract_amount_versions guard trigger requires a completed-family
+    // workflow status before a final amount version may exist, and requires
+    // approval stamps to be applied by UPDATE (never at INSERT). No escrow
+    // deadline is created for v2. Bookings move straight to `completed`
+    // (the guard's completed-family list); the customer confirmation action
+    // still transitions completed → customer_confirmed.
+    if (contract.requestId) {
+      const [updated] = await tx
+        .update(requests)
+        .set({
+          status: "service_completed",
+          completedAt: now,
+          ...(input.note ? { completionNote: input.note.slice(0, 2000) } : {}),
+          updatedAt: now,
+        })
+        .where(eq(requests.id, contract.requestId))
+        .returning({ id: requests.id });
+      if (!updated) throw new Error("V2_REQUEST_COMPLETION_UPDATE_FAILED");
+    } else if (contract.bookingId) {
+      const [updated] = await tx
+        .update(bookings)
+        .set({ status: "completed", completedAt: now, updatedAt: now })
+        .where(eq(bookings.id, contract.bookingId))
+        .returning({ id: bookings.id });
+      if (!updated) throw new Error("V2_BOOKING_COMPLETION_UPDATE_FAILED");
+    }
+
     // One pending version per contract: supersede the previous pending
     // (e.g. a booking's revision-1 estimate) exactly like the
     // amount-versions POST route does.
@@ -173,6 +201,8 @@ export async function declareV2Completion(input: DeclareV2CompletionInput): Prom
         .where(eq(contractAmountVersions.id, pending.id));
     }
 
+    // Insert with NULL approval stamps (guard-enforced), then stamp the
+    // specialist's approval by UPDATE — the declaration itself.
     const [inserted] = await tx
       .insert(contractAmountVersions)
       .values({
@@ -194,34 +224,15 @@ export async function declareV2Completion(input: DeclareV2CompletionInput): Prom
         },
         proposedByUserId: input.actorUserId,
         status: "pending",
-        specialistApprovedAt: now,
       })
       .returning({ id: contractAmountVersions.id });
     if (!inserted) return { kind: "workflow_conflict" as const };
-
-    // Advance the workflow row in the same transaction. No escrow deadline is
-    // created for v2 — the customer confirmation window is not a settlement
-    // hold in the direct model.
-    if (contract.requestId) {
-      const [updated] = await tx
-        .update(requests)
-        .set({
-          status: "service_completed",
-          completedAt: now,
-          ...(input.note ? { completionNote: input.note.slice(0, 2000) } : {}),
-          updatedAt: now,
-        })
-        .where(eq(requests.id, contract.requestId))
-        .returning({ id: requests.id });
-      if (!updated) throw new Error("V2_REQUEST_COMPLETION_UPDATE_FAILED");
-    } else if (contract.bookingId) {
-      const [updated] = await tx
-        .update(bookings)
-        .set({ status: "waiting_confirmation", completedAt: now, updatedAt: now })
-        .where(eq(bookings.id, contract.bookingId))
-        .returning({ id: bookings.id });
-      if (!updated) throw new Error("V2_BOOKING_COMPLETION_UPDATE_FAILED");
-    }
+    const [stamped] = await tx
+      .update(contractAmountVersions)
+      .set({ specialistApprovedAt: now })
+      .where(and(eq(contractAmountVersions.id, inserted.id), eq(contractAmountVersions.status, "pending")))
+      .returning({ id: contractAmountVersions.id });
+    if (!stamped) throw new Error("V2_DECLARATION_STAMP_FAILED");
 
     await appendFinancialAudit(tx, {
       actorId: input.actorUserId,
@@ -284,16 +295,10 @@ export async function finalizeV2Completion(
     const latest = versions[0];
     if (!latest) return { kind: "no_declaration" as const };
 
-    const [existingInvoice] = await tx
-      .select({ id: commissionInvoices.id })
-      .from(commissionInvoices)
-      .where(eq(commissionInvoices.contractId, contractId))
-      .limit(1);
-
     if (latest.status === "approved" && latest.amountKind === "final" && isV2Declaration(latest.pricingDetails)) {
       // Approval already recorded (e.g. the amount-version decision route);
       // invoice issuance below is the retryable step.
-      return { kind: "already_finalized" as const, versionId: latest.id, invoiceRow: existingInvoice ?? null };
+      return { kind: "already_finalized" as const, versionId: latest.id, specialistUserId: contract.specialistUserId };
     }
     if (
       latest.status !== "pending" ||
@@ -304,7 +309,7 @@ export async function finalizeV2Completion(
       return { kind: "no_declaration" as const };
     }
     if (latest.customerApprovedAt) {
-      return { kind: "already_finalized" as const, versionId: latest.id, invoiceRow: existingInvoice ?? null };
+      return { kind: "already_finalized" as const, versionId: latest.id, specialistUserId: contract.specialistUserId };
     }
     const [updated] = await tx
       .update(contractAmountVersions)
@@ -314,19 +319,42 @@ export async function finalizeV2Completion(
     if (!updated) {
       // Lost a concurrent approval race — treat as already finalized and let
       // the idempotent issuance below settle the outcome.
-      return { kind: "already_finalized" as const, versionId: latest.id, invoiceRow: existingInvoice ?? null };
+      return { kind: "already_finalized" as const, versionId: latest.id, specialistUserId: contract.specialistUserId };
     }
-    return { kind: "approved" as const, versionId: latest.id, invoiceRow: existingInvoice ?? null };
+    return { kind: "approved" as const, versionId: latest.id, specialistUserId: contract.specialistUserId };
   });
 
   if (approved.kind === "not_found" || approved.kind === "legacy_contract" || approved.kind === "not_participant" || approved.kind === "no_declaration") {
     return approved;
   }
 
-  const invoice = await issueCommissionInvoice(identity, contractId, {
-    allowParticipantTrigger: true,
-    createdByUserId: identity.subject,
-  });
+  // The INSERT policy + guard trigger on commission_invoices require the
+  // specialist's own bound identity and created_by (the obligation is the
+  // specialist's); participation was verified above. The real trigger actor
+  // (the confirming customer) is recorded in the financial audit trail.
+  const invoice = await issueCommissionInvoice(
+    { kind: "user", subject: approved.specialistUserId },
+    contractId,
+    { allowParticipantTrigger: true },
+  );
+  if (invoice.kind === "created" && identity.subject !== approved.specialistUserId) {
+    try {
+      await withRlsUserTransaction(db, identity, async (tx) => {
+        await appendFinancialAudit(tx, {
+          actorId: identity.subject,
+          actorRole: "client",
+          action: "v2_completion_confirmed_invoice_issued",
+          entityType: "commission_invoice",
+          entityId: invoice.invoice.id,
+          amountMinor: invoice.invoice.amountMinor,
+          currency: invoice.invoice.currency,
+          afterState: { contractId, attemptTrigger: "customer_confirmation" },
+        });
+      });
+    } catch (error) {
+      console.error("[v2-finalize] trigger audit failed", error);
+    }
+  }
   return {
     kind: approved.kind === "approved" ? "finalized" : "already_finalized",
     contractId,

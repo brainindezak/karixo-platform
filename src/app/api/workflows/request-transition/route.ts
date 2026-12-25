@@ -148,7 +148,7 @@ export async function POST(req: NextRequest) {
 
     if (action === "start_service" && request.status === "specialist_selected") {
       const contract = await getContractByRequest(reqId);
-      if (!contract || contract.paymentMode !== "post_completion") {
+      if (!contract || (contract.workflowVersion !== "v2_direct" && contract.paymentMode !== "post_completion")) {
         return NextResponse.json(
           { error: "PAYMENT_POLICY", message: "طبق سیاست پرداخت این خدمت، شروع کار پیش از پرداخت مجاز نیست" },
           { status: 409 }

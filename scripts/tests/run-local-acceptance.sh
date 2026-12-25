@@ -171,7 +171,7 @@ JS
   exit
 fi
 if [[ "$mode" == disposable ]]; then
-  dbs=(karixo_disposable karixo_worker_suite karixo_payable_writes_suite karixo_terminal_shadow_suite karixo_payout_shadow_suite karixo_capture_shadow_suite karixo_chat_payment_suite karixo_dispute_finance_suite karixo_payable_baseline_suite karixo_booking_preview_suite karixo_report_access_suite karixo_audit_append_only_suite karixo_offer_context_suite)
+  dbs=(karixo_disposable karixo_worker_suite karixo_payable_writes_suite karixo_terminal_shadow_suite karixo_payout_shadow_suite karixo_capture_shadow_suite karixo_chat_payment_suite karixo_dispute_finance_suite karixo_payable_baseline_suite karixo_booking_preview_suite karixo_report_access_suite karixo_audit_append_only_suite karixo_offer_context_suite karixo_v2_suite)
   clean PGHOST="$work/sock" node --input-type=module - "${dbs[@]}" <<'JS'
 import pg from 'pg';
 import { strict as assert } from 'node:assert';
