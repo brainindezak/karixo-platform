@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { db } from "@/db";
 import { offers, requests } from "@/db/schema";
@@ -30,6 +30,57 @@ import {
   getSpecialistProfileForUser,
   withCallerUser,
 } from "../_lib/slice";
+
+type OfferRequestContext = {
+  id: string;
+  userId: string;
+  title: string;
+  serviceId: string | null;
+  status: string;
+};
+type OfferContextExecutor = Pick<typeof db, "select" | "execute">;
+
+/**
+ * Loads the request row for offer submission under the caller's RLS
+ * identity. Rows already visible through the base-table policy (owner,
+ * permitted staff, selected specialist, own-offer) come back directly.
+ * Open marketplace requests are invisible in the base table to a bidding
+ * specialist by design — private columns (street address, account ids)
+ * stay owner/participant-scoped and discovery goes through the safe
+ * projection view — so fall back to the narrow definer accessor
+ * (0129) that returns only the columns the server needs. The base-table
+ * policy itself is never widened.
+ */
+async function loadOfferRequestContext(
+  executor: OfferContextExecutor,
+  requestId: string,
+): Promise<OfferRequestContext | null> {
+  const [base] = await executor
+    .select({
+      id: requests.id,
+      userId: requests.userId,
+      title: requests.title,
+      serviceId: requests.serviceId,
+      status: requests.status,
+    })
+    .from(requests)
+    .where(eq(requests.id, requestId))
+    .limit(1);
+  if (base) return base;
+  const result = await executor.execute(sql`
+    SELECT id, user_id AS "userId", title, service_id AS "serviceId", status
+    FROM public.karixo_rls_request_offer_context(${requestId})`);
+  const row = (result as unknown as { rows: Array<Record<string, unknown>> })
+    .rows[0];
+  if (!row?.id) return null;
+  return {
+    id: String(row.id),
+    userId: String(row.userId),
+    title: String(row.title ?? ""),
+    serviceId: row.serviceId == null ? null : String(row.serviceId),
+    status: String(row.status),
+  };
+}
 
 export async function GET(req: NextRequest) {
   return withCallerUser(req, async (auth) => {
@@ -94,11 +145,7 @@ export async function POST(req: NextRequest) {
         ? await getSpecialistProfileForUser(auth.callerUser.user.id)
         : null;
       if (requestId && profile) {
-        const [probeRequest] = await db
-          .select({ serviceId: requests.serviceId })
-          .from(requests)
-          .where(eq(requests.id, requestId))
-          .limit(1);
+        const probeRequest = await loadOfferRequestContext(db, requestId);
         if (probeRequest?.serviceId) {
           await evaluateQualificationForSpecialist(db, profile.id, probeRequest.serviceId);
           refreshed = true;
@@ -159,13 +206,54 @@ export async function POST(req: NextRequest) {
           .slice(0, 10)
       : [];
 
-    // The request must exist and be open for offers.
-    const [request] = await db
-      .select()
-      .from(requests)
-      .where(eq(requests.id, String(body.requestId)))
-      .limit(1);
+    // The request must exist and be open for offers. The read runs under
+    // the caller's RLS identity (base policy first, narrow offer-context
+    // accessor for open marketplace rows) — see loadOfferRequestContext.
+    let request: OfferRequestContext | null;
+    try {
+      request = await loadOfferRequestContext(db, String(body.requestId));
+    } catch {
+      // Technical lookup failure (DB/RLS accessor unavailable): surface a
+      // distinct 503, never a misleading NOT_FOUND or VALIDATION_ERROR.
+      return NextResponse.json(
+        {
+          error: "SERVICE_UNAVAILABLE",
+          message: "بررسی درخواست موقتاً امکان‌پذیر نیست؛ لطفاً چند لحظه دیگر تلاش کنید",
+          reasonCode: "request_lookup_unavailable",
+        },
+        { status: 503 }
+      );
+    }
     if (!request) {
+      // Distinguish a genuinely missing/invisible request (404, no
+      // existence leak) from a broken RLS identity binding. With the
+      // context adapter enabled the pool hooks must bind the signed
+      // session identity on this very query; if the database cannot echo
+      // the caller subject the failure is technical, not NOT_FOUND.
+      if (process.env.DATABASE_RLS_CONTEXT_ENABLED === "true") {
+        let identityBound = false;
+        try {
+          const probe = await db.execute(
+            sql`SELECT public.karixo_rls_user_id() AS "uid"`,
+          );
+          const uid = (
+            probe as unknown as { rows: Array<{ uid: string | null }> }
+          ).rows[0]?.uid;
+          identityBound = uid === auth.callerUser.user.id;
+        } catch {
+          identityBound = false;
+        }
+        if (!identityBound) {
+          return NextResponse.json(
+            {
+              error: "RLS_CONTEXT_UNAVAILABLE",
+              message: "احراز هویت داخلی درخواست موقتاً در دسترس نیست؛ لطفاً چند لحظه دیگر تلاش کنید",
+              reasonCode: "rls_context_unavailable",
+            },
+            { status: 503 }
+          );
+        }
+      }
       return NextResponse.json(
         { error: "NOT_FOUND", message: "درخواست یافت نشد" },
         { status: 404 }
@@ -211,9 +299,21 @@ export async function POST(req: NextRequest) {
     try {
       const inserted = await db.transaction(async (tx) => {
         // Serialize against request expiry. Do not insert an offer using a
-        // status that was only checked before this transaction.
-        const [current] = await tx.select({ status: requests.status }).from(requests)
-          .where(eq(requests.id, request.id)).for("update");
+        // status that was only checked before this transaction. The base
+        // row cannot be locked here: open marketplace rows are invisible
+        // to the bidding specialist under the base-table policy (0129), so
+        // serialize per request with a transaction advisory lock (same
+        // pattern as bookings) and re-read the status through the same
+        // offer-context accessor inside this transaction. The offers
+        // INSERT policy re-checks the accepting status at statement time
+        // as the final backstop (42501 → 409 below).
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${'offer-request:' + request.id}))`,
+        );
+        const current = await loadOfferRequestContext(
+          tx as unknown as OfferContextExecutor,
+          request.id,
+        );
         if (!current || !["waiting_for_offers", "offers_received"].includes(current.status)) return null;
         if (request.serviceId) {
           let evaluation: Awaited<ReturnType<typeof evaluateQualificationForSpecialist>>;
@@ -296,7 +396,17 @@ export async function POST(req: NextRequest) {
       // check (race-safe): one active offer per specialist per request.
       // Drizzle wraps pg errors — the SQLSTATE code lives on err.cause.
       const dbErr = err as { code?: string; cause?: { code?: string } };
-      const isUniqueViolation = dbErr.code === "23505" || dbErr.cause?.code === "23505";
+      const sqlstates = [dbErr.code, dbErr.cause?.code];
+      const isUniqueViolation = sqlstates.includes("23505");
+      if (sqlstates.includes("42501")) {
+        // RLS backstop: the request stopped accepting offers (or otherwise
+        // left the admissible set) between the in-transaction re-check and
+        // the INSERT policy evaluation. The offer was not written.
+        return NextResponse.json(
+          { error: "REQUEST_UNAVAILABLE", message: "این درخواست دیگر پیشنهاد نمی‌پذیرد" },
+          { status: 409 }
+        );
+      }
       if (isUniqueViolation) {
         return NextResponse.json(
           { error: "DUPLICATE_OFFER", message: "شما قبلاً برای این درخواست پیشنهاد ثبت کرده‌اید" },
