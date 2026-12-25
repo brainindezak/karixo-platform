@@ -22,7 +22,7 @@
       "update": 17,
       "delete": 0
     },
-    "rawSqlCandidates": 146
+    "rawSqlCandidates": 147
   },
   "drizzle": [
     {
@@ -4275,7 +4275,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1193,
+      "line": 1197,
       "operation": "insert",
       "category": "test-only",
       "function": "makeApprovedSpecialist",
@@ -4301,7 +4301,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1221,
+      "line": 1225,
       "operation": "insert",
       "category": "test-only",
       "function": "makeClientRequest",
@@ -4325,7 +4325,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1316,
+      "line": 1320,
       "operation": "insert",
       "category": "test-only",
       "function": "testEvidenceStateDetermination",
@@ -4349,7 +4349,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1405,
+      "line": 1409,
       "operation": "delete",
       "category": "test-only",
       "function": "testEvidenceStateDetermination",
@@ -5477,6 +5477,13 @@
       "kind": "raw-sql-candidate",
       "file": "src/tests/realtime.test.ts",
       "line": 243,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "src/tests/verification-qualification.test.ts",
+      "line": 1438,
       "sqlVerb": "DELETE",
       "category": "test-only"
     }
