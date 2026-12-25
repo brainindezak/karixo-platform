@@ -1182,7 +1182,11 @@ async function testEvidenceStateDetermination() {
   console.log("\n── 8. Evidence-state determination (offers 403 regression) ──");
   let seq = 0;
   const uniq = (p: string) => `${p}_ev8_${Date.now()}_${seq++}`;
-  const phone = () => `0919${String(Date.now()).slice(-7)}${seq}`.slice(0, 11);
+  // NOTE: seq must fold INTO the 11 digits — appending then slicing dropped
+  // it, so two fixtures created in the same millisecond shared a phone, the
+  // user insert was skipped by onConflictDoNothing, and the profile insert
+  // crashed on the FK (leaving config rows that poisoned suite 42).
+  const phone = () => `0919${String((Date.now() + seq++ * 7919) % 10000000).padStart(7, "0")}`;
 
   const createdProfileIds: string[] = [];
   const createdUserIds: string[] = [];
@@ -1421,7 +1425,19 @@ async function main() {
   testVerificationPolicyResolver();
   testLiveIdentityDetermination();
   await testMigrationAndDb();
-  await testEvidenceStateDetermination();
+  try {
+    await testEvidenceStateDetermination();
+  } catch (error) {
+    // Never let a section-8 crash strand its fixtures: leftover
+    // service_booking_configs rows would drift-fail suite 42 downstream.
+    console.error("evidence-state section crashed; sweeping ev8 fixtures", error);
+    await db.execute(sql`DELETE FROM public.service_booking_configs WHERE specialist_id LIKE 'spc_ev8_%'`);
+    await db.execute(sql`DELETE FROM public.offers WHERE specialist_id LIKE 'spc_ev8_%' OR request_id LIKE 'req_ev8_%'`);
+    await db.execute(sql`DELETE FROM public.requests WHERE id LIKE 'req_ev8_%'`);
+    await db.execute(sql`DELETE FROM public.specialist_profiles WHERE id LIKE 'spc_ev8_%'`);
+    await db.execute(sql`DELETE FROM public.users WHERE id LIKE 'usr_ev8_%' OR id LIKE 'usr_client_ev8_%'`);
+    throw error;
+  }
 
   console.log(`\n──────────────────────────────────────────`);
   console.log(`Suite result: ${passed} passed, ${failed} failed`);
