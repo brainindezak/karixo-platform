@@ -1,9 +1,10 @@
 import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { commissionInvoices, specialistProfiles } from "@/db/schema";
+import { commissionInvoices, commissionPaymentAttempts, specialistProfiles } from "@/db/schema";
 import { withCallerUser } from "../../../_lib/slice";
 import { issueCommissionInvoice } from "@/services/finance/commission-invoice-service";
+import { startCommissionPayment } from "@/services/finance/commission-payment-service";
 
 const privateHeaders = { "Cache-Control": "private, no-store" };
 
@@ -37,10 +38,37 @@ export async function GET(req: NextRequest) {
     }
     const [profile] = await db.select({ id: specialistProfiles.id }).from(specialistProfiles)
       .where(eq(specialistProfiles.userId, auth.callerUser.user.id)).limit(1);
-    if (!profile) return NextResponse.json({ success: true, data: [] }, { headers: privateHeaders });
+    if (!profile) return NextResponse.json({ success: true, data: [], outstanding: false }, { headers: privateHeaders });
     const rows = await db.select().from(commissionInvoices)
       .where(eq(commissionInvoices.specialistId, profile.id));
-    return NextResponse.json({ success: true, data: rows.map(serializeInvoice) }, { headers: privateHeaders });
+    const attempts = await db.select().from(commissionPaymentAttempts)
+      .where(eq(commissionPaymentAttempts.specialistUserId, auth.callerUser.user.id));
+    const attemptsByInvoice = new Map<string, typeof attempts>();
+    for (const attempt of attempts) {
+      const list = attemptsByInvoice.get(attempt.invoiceId) ?? [];
+      list.push(attempt);
+      attemptsByInvoice.set(attempt.invoiceId, list);
+    }
+    const outstanding = rows.some((row) => row.status === "issued" || row.status === "overdue");
+    return NextResponse.json({
+      success: true,
+      outstanding,
+      locked: outstanding,
+      data: rows.map((row) => ({
+        ...serializeInvoice(row),
+        paidAt: row.paidAt?.toISOString() ?? null,
+        voidedAt: row.voidedAt?.toISOString() ?? null,
+        attempts: (attemptsByInvoice.get(row.id) ?? []).map((attempt) => ({
+          id: attempt.id,
+          provider: attempt.provider,
+          amountMinor: attempt.amountMinor.toString(),
+          currency: attempt.currency,
+          status: attempt.status,
+          createdAt: attempt.createdAt.toISOString(),
+          succeededAt: attempt.succeededAt?.toISOString() ?? null,
+        })),
+      })),
+    }, { headers: privateHeaders });
   });
 }
 
@@ -49,9 +77,58 @@ export async function POST(req: NextRequest) {
     if (auth.callerUser.user.role !== "specialist") {
       return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
     }
-    let body: { contractId?: unknown };
+    let body: { contractId?: unknown; invoiceId?: unknown; idempotencyKey?: unknown };
     try { body = await req.json(); }
     catch { return NextResponse.json({ error: "VALIDATION_ERROR" }, { status: 400 }); }
+
+    // Marketplace v2: pay an issued commission invoice via Zibal. The
+    // idempotency key makes retries safe — the same live attempt is reused,
+    // and a fresh key after a failed attempt starts a new gateway session.
+    const invoiceId = typeof body.invoiceId === "string" ? body.invoiceId.trim() : "";
+    if (invoiceId) {
+      const idempotencyKey = typeof body.idempotencyKey === "string" ? body.idempotencyKey.trim() : "";
+      if (!/^[A-Za-z0-9:_-]{8,220}$/.test(idempotencyKey)) {
+        return NextResponse.json({ error: "VALIDATION_ERROR", message: "کلید یکتایی پرداخت نامعتبر است" }, { status: 400 });
+      }
+      const configuredSite = process.env.NEXT_PUBLIC_SITE_URL;
+      const origin = configuredSite ? new URL(configuredSite).origin : new URL(req.url).origin;
+      const result = await startCommissionPayment(
+        { kind: "user", subject: auth.callerUser.user.id },
+        invoiceId,
+        idempotencyKey,
+        `${origin}/api/payments/commission/callback`,
+      );
+      if (result.kind === "not_found") {
+        return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
+      }
+      if (result.kind === "not_payable") {
+        return NextResponse.json({
+          error: "INVOICE_NOT_PAYABLE",
+          message: "این صورتحساب قابل پرداخت نیست",
+          data: { invoiceStatus: result.invoiceStatus },
+        }, { status: 409, headers: privateHeaders });
+      }
+      if (result.kind === "gateway_unavailable") {
+        return NextResponse.json({
+          error: "GATEWAY_UNAVAILABLE",
+          message: "درگاه پرداخت در دسترس نیست؛ بدون تغییر وضعیت بدهی می‌توانید دوباره تلاش کنید",
+          data: { attemptId: result.attemptId, errorCode: result.errorCode },
+        }, { status: 502, headers: privateHeaders });
+      }
+      return NextResponse.json({
+        success: true,
+        kind: result.kind === "attempt_in_progress" ? "attempt_in_progress" : "payment_started",
+        data: {
+          attemptId: result.attemptId,
+          provider: result.provider,
+          redirectUrl: result.redirectUrl,
+          amountMinor: result.amountMinor.toString(),
+          currency: result.currency,
+          ...(result.kind === "started" ? { reused: result.reused } : {}),
+        },
+      }, { headers: privateHeaders });
+    }
+
     const contractId = typeof body.contractId === "string" ? body.contractId.trim() : "";
     if (!contractId || contractId.length > 180) {
       return NextResponse.json({ error: "VALIDATION_ERROR" }, { status: 400 });
