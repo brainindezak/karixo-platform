@@ -74,11 +74,6 @@ export function getSpecialistPermissionLevel(spec: SpecialistForPermission): Per
   }
 
   // Verified Specialist: identity verified, profile complete, min trust, no violations
-  //
-  // A MISSING completion score now fails closed (`?? 0`). It used to default to
-  // `|| 70`, which silently satisfied the ≥60 bar — combined with both call
-  // sites passing a hard-coded 70, the completion requirement was decorative.
-  // The score is resolved server-side by `./permissionContext`.
   if (
     isIdentityApproved(spec.verificationStatus) &&
     trustScore >= MIN_TRUST_SCORE_FOR_VERIFIED_TIER &&
@@ -87,20 +82,22 @@ export function getSpecialistPermissionLevel(spec: SpecialistForPermission): Per
     return {
       level: "verified",
       canEnableBooking: true,
-      canDirectBooking: false, // Verified can enable booking but direct limited to approval unless trusted
+      canDirectBooking: true,
       canApprovalBooking: true,
-      badgeLabelFa: "متخصص تایید شده — رزرو با تایید",
+      badgeLabelFa: "متخصص تایید شده",
     };
   }
 
-  // New Specialist: only project requests, direct limited/off
+  // Mission 9 (free activity): the ladder is INFORMATIONAL only. A brand-new
+  // specialist may enable bookings, receive bookings and work immediately —
+  // identity, trust score and profile completion never gate activity. The
+  // `new` level is a label for UI copy, not a lock.
   return {
     level: "new",
-    canEnableBooking: false,
-    canDirectBooking: false,
-    canApprovalBooking: false,
-    reason: "متخصص جدید: ابتدا باید احراز هویت، تکمیل پروفایل، حداقل Trust Score 60 و بدون No Show داشته باشید",
-    badgeLabelFa: "متخصص جدید — فقط درخواست پروژه",
+    canEnableBooking: true,
+    canDirectBooking: true,
+    canApprovalBooking: true,
+    badgeLabelFa: "متخصص جدید — فعالیت آزاد",
   };
 }
 

@@ -10,7 +10,8 @@ export type NotificationOperation =
   | "withdrawal_event"
   | "ticket_event"
   | "ticket_routing_system"
-  | "agent_matchmaking";
+  | "agent_matchmaking"
+  | "trust_event";
 
 export type NotificationType =
   | "info"

@@ -97,7 +97,7 @@ test("a new specialist saves exactly one primary service and optional subcategor
     "specialists may close their own account before activation; the handler still protects active obligations");
 });
 
-test("the first-incomplete route is consistent and activates on live identity alone (photo is optional)", () => {
+test("the first-incomplete route is consistent and activates on the service setup alone (Mission 9)", () => {
   const missingService = {
     hasClaimedService: false, hasServiceConfiguration: false, identityVerified: false,
     hasSubmittedPersonnelPhoto: false, personnelPhotoApproved: false,
@@ -109,9 +109,11 @@ test("the first-incomplete route is consistent and activates on live identity al
   const identityOnly = { ...serviceReady, identityVerified: true };
   const complete = { ...identityOnly, hasSubmittedPersonnelPhoto: true, personnelPhotoApproved: true };
   assert.equal(firstIncompleteSpecialistOnboardingPath(missingService), "/specialist/services");
-  assert.equal(firstIncompleteSpecialistOnboardingPath(serviceReady), "/specialist/verification");
-  assert.equal(firstIncompleteSpecialistOnboardingPath(identityOnly), null,
-    "Shahkar + PersonInfo alone activate the panel; the personnel photo is optional and never blocks");
+  // Mission 9: service setup alone activates — identity and photo are
+  // optional trust steps and never appear in the mandatory route.
+  assert.equal(firstIncompleteSpecialistOnboardingPath(serviceReady), null,
+    "service setup alone activates the panel; identity inquiry is optional trust evidence");
+  assert.equal(firstIncompleteSpecialistOnboardingPath(identityOnly), null);
   assert.equal(firstIncompleteSpecialistOnboardingPath(complete), null);
   assert.equal(firstIncompleteSpecialistOnboardingPath({ ...complete, hasServiceConfiguration: false }), "/specialist/services");
 

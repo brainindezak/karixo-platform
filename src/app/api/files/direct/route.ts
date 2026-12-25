@@ -31,8 +31,10 @@ export async function POST(req: NextRequest) {
   try {
     if (body.action === 'prepare') {
       const { folder, mime, bytes, sha256 } = body;
+      // Mission 9: specialists may stage avatars-bucket uploads as PRIVATE
+      // profile-photo review candidates (recorded private on completion);
+      // they never become a public avatar without admin approval.
       if (typeof folder !== 'string' || !['avatars','portfolios','requests'].includes(folder) ||
-          (folder === 'avatars' && user.role === 'specialist') ||
           (folder === 'portfolios' && user.role !== 'specialist') || (folder === 'requests' && user.role !== 'client') ||
           typeof mime !== 'string' || !(imageTypes.has(mime) || (folder === 'requests' && mime === 'application/pdf')) ||
           !Number.isSafeInteger(bytes) || Number(bytes) < 12 || Number(bytes) > MAX_UPLOAD_BYTES ||
@@ -59,16 +61,11 @@ export async function POST(req: NextRequest) {
         RETURNING *`);
       if (!intent) {
         const { rows: [current] } = await db.execute<Intent>(sql`SELECT stored_file_id,status,folder FROM public.direct_upload_intents WHERE id=${id} AND owner_user_id=${user.id}`);
-        if (current?.folder === 'avatars' && user.role === 'specialist') return chatError(403, 'PHOTO_REVIEW_REQUIRED');
         return current?.status === 'published' && current.stored_file_id
           ? ok({ id: current.stored_file_id, url: accessUrlForFile(current.stored_file_id) }) : chatError(409, 'UPLOAD_NOT_AVAILABLE');
       }
       const mark = (status: 'rejected' | 'pending' | 'unconfirmed') => db.execute(sql`UPDATE public.direct_upload_intents
         SET status=${status} WHERE id=${id} AND owner_user_id=${user.id} AND status='processing'`);
-      if (intent.folder === 'avatars' && user.role === 'specialist') {
-        await mark('rejected');
-        return chatError(403, 'PHOTO_REVIEW_REQUIRED');
-      }
       try {
         const bucket = bucketForFolder(intent.folder);
         const bytes = await adapter.readStagedUpload(intent.object_key, bucket, intent.byte_size);
@@ -84,7 +81,9 @@ export async function POST(req: NextRequest) {
         if (scan !== 'clean') {
           console.warn('[direct-upload] malware scan skipped — KARIXO_UPLOAD_SCAN_POLICY=allow-unscanned');
         }
-        const visibility = bucket === 'attachments' ? 'private' : 'public';
+        // Mission 9: specialist avatars staged for the profile-photo review
+        // queue stay private until an admin approves + promotes them.
+        const visibility = bucket === 'attachments' || (intent.folder === 'avatars' && user.role === 'specialist') ? 'private' : 'public';
         const result = await adapter.upload({ key: intent.object_key, bucket, data: bytes, contentType: intent.content_type, public: visibility === 'public' });
         if (!result.success) { await mark('unconfirmed'); return chatError(503, 'UPLOAD_OUTCOME_UNCONFIRMED'); }
         const file = await db.transaction(async (tx) => {

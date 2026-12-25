@@ -259,6 +259,9 @@ export const CAPABILITY_REGISTRY: readonly CapabilityDefinition[] = [
   },
 
   // ── Service-scoped: the eligibility engine already owns this question.
+  // Mission 9 (free activity): offers/jobs are service-scoped only by the
+  // legal license rule — a claimed non-license service is immediately
+  // eligible; identity/trust/evidence never lock them.
   {
     key: "offers",
     scope: "service",
@@ -266,7 +269,6 @@ export const CAPABILITY_REGISTRY: readonly CapabilityDefinition[] = [
     descriptionFa: "ثبت قیمت و پیشنهاد روی درخواست‌های مشتریان",
     href: "/specialist/offers",
     baseline: false,
-    requiresIdentity: true,
     requiresEligibleService: true,
   },
   {
@@ -276,43 +278,37 @@ export const CAPABILITY_REGISTRY: readonly CapabilityDefinition[] = [
     descriptionFa: "شروع، پیشبرد و تکمیل پروژه‌های در دست اجرا",
     href: "/specialist/projects",
     baseline: false,
-    requiresIdentity: true,
     requiresEligibleService: true,
   },
   {
     key: "pricing",
-    scope: "service",
+    scope: "baseline",
     labelFa: "تنظیم قیمت خدمات",
     descriptionFa: "تعیین قیمت و تعرفه برای هر خدمت",
     href: "/specialist/services",
-    baseline: false,
-    requiresIdentity: true,
+    baseline: true,
   },
-
-  // ── Tier-scoped: ONE ladder (getSpecialistPermissionLevel) owns both.
   {
     key: "calendar",
-    scope: "tier",
+    scope: "baseline",
     labelFa: "تقویم و زمان‌بندی",
     descriptionFa: "تنظیم ساعات کاری و بازه‌های قابل رزرو",
     href: "/specialist/booking",
-    baseline: false,
-    requiresIdentity: true,
-    requiresTier: true,
+    baseline: true,
   },
   {
     key: "booking",
-    scope: "tier",
+    scope: "service",
     labelFa: "پذیرش رزرو",
     descriptionFa: "دریافت، تایید و مدیریت رزروهای مشتریان",
     href: "/specialist/bookings",
     baseline: false,
-    requiresIdentity: true,
-    requiresTier: true,
     requiresEligibleService: true,
   },
 
-  // ── Resource-scoped: identity AND an owned, approved resource.
+  // ── Resource-scoped: an owned, approved resource. (Financial flows are
+  //    owned by a future finance mission; the bank-card resource itself is
+  //    a genuine account-safety requirement, not a trust lock.)
   {
     key: "payout",
     scope: "resource",
@@ -320,7 +316,6 @@ export const CAPABILITY_REGISTRY: readonly CapabilityDefinition[] = [
     descriptionFa: "انتقال درآمد به حساب بانکی تاییدشده",
     href: "/specialist/bank-cards",
     baseline: false,
-    requiresIdentity: true,
     requiresApprovedBankCard: true,
   },
 

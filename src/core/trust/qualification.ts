@@ -123,11 +123,12 @@ export interface InitialQualification {
  * pair. Used for fresh claims; legacy rows keep `review_required`/`legacy`
  * until admin review (never a random approve/reject).
  *
- *   LOW      identity-approved → approved (path auto); otherwise pending.
- *   MEDIUM   identity + evidence + admin review; never automatic.
- *   HIGH     identity + stronger evidence + admin review; never automatic.
- *   CRITICAL only an approved license qualifies; otherwise review_required
- *            with «نیاز به مجوز». Experiential can NEVER bypass the license.
+ * Mission 9 (free activity): activity on a non-license service NEVER requires
+ * identity approval, evidence, or qualification approval — the row starts
+ * `approved` (path auto) at claim time, and the qualification verdict only
+ * drives trust badges/tags. The ONE genuine gate remains legal: a service
+ * that requires a license is approved only with an approved license, and
+ * experiential evidence can NEVER bypass it.
  */
 export function computeInitialQualification(opts: {
   identityApproved: boolean;
@@ -153,37 +154,13 @@ export function computeInitialQualification(opts: {
     };
   }
 
-  if (risk.risk === "LOW") {
-    if (opts.identityApproved) {
-      return {
-        status: "approved",
-        path: "auto",
-        reasonFa: "خدمت کم‌ریسک؛ با تایید هویت به‌صورت خودکار تایید شد",
-        reasonCode: "ok_auto_low",
-      };
-    }
-    return {
-      status: "pending",
-      path: "auto",
-      reasonFa: "در انتظار تایید هویت",
-      reasonCode: "pending_identity",
-    };
-  }
-
-  if (!opts.identityApproved) {
-    return {
-      status: "pending",
-      path: "documented",
-      reasonFa: "در انتظار تایید هویت",
-      reasonCode: "pending_identity",
-    };
-  }
-
+  // Mission 9: every non-license service is freely activatable from the
+  // moment it is claimed. Qualification evidence only shapes trust badges.
   return {
-    status: "pending",
-    path: "documented",
-    reasonFa: "در انتظار بررسی مدارک و سابقه توسط تیم کاریکسو",
-    reasonCode: "pending_review",
+    status: "approved",
+    path: "auto",
+    reasonFa: "فعالیت این خدمت آزاد است؛ تایید صلاحیت برای شروع فعالیت لازم نیست",
+    reasonCode: "ok_free_activity",
   };
 }
 
@@ -266,16 +243,10 @@ export function evaluateQualificationReview(opts: {
 }): ReviewVerdict {
   const { risk, path, evidence } = opts;
 
-  if (!opts.identityApproved) {
-    return {
-      pass: false,
-      status: "review_required",
-      path,
-      reasonFa: "هویت متخصص هنوز تایید نشده است",
-      reasonCode: "identity_not_approved",
-      missing: ["تایید هویت"],
-    };
-  }
+  // Mission 9: identity approval is never a qualification input. The verdict
+  // is evidence-only and drives trust badges/tags; it does not gate activity
+  // (except the legal license requirement below). `identityApproved` stays in
+  // the options shape for caller compatibility but is deliberately unused.
 
   // ── CRITICAL: license-only ─────────────────────────────────────────────
   if (risk.requiresLicense) {
@@ -474,86 +445,61 @@ export interface Eligibility {
  * consumer: may this specialist transact on this service right now?
  * Server-authoritative — qualification comes from the DB row, never from the
  * client.
+ *
+ * Mission 9 (free activity): the ONLY remaining per-service gate is the
+ * genuine legal license requirement. Identity approval, trust score,
+ * qualification status (pending/rejected/review-required), portfolio and
+ * documents NEVER block activity on a non-license service.
+ * `identityApproved` stays in the options shape for caller compatibility
+ * and is deliberately ignored.
+ *
+ * For a license-required service the specialist needs an APPROVED
+ * qualification row that is not expired. The DB layer
+ * (`checkServiceEligibility`) additionally folds in live license-document
+ * facts (approved, in-scope, unexpired) via `licenseApproved` /
+ * `licenseExpired` so a fresh approval counts even before the row refresh.
  */
 export function getServiceEligibility(opts: {
   identityApproved: boolean;
   risk: ServiceRiskProfile;
   qualification: QualificationRowLike | null | undefined;
+  /** DB-layer fact: an approved, in-scope, unexpired license document exists. */
+  licenseApproved?: boolean;
+  /** DB-layer fact: a license exists but every one is expired. */
+  licenseExpired?: boolean;
   now?: Date;
 }): Eligibility {
   const { risk, qualification } = opts;
   const now = opts.now ?? new Date();
 
-  if (!opts.identityApproved) {
+  if (!risk.requiresLicense) {
+    return { allowed: true, code: "OK", messageFa: "فعالیت این خدمت آزاد است" };
+  }
+
+  const rowExpired = qualification?.expiresAt
+    ? new Date(qualification.expiresAt) <= now
+    : false;
+
+  if (opts.licenseApproved && !opts.licenseExpired) {
+    return { allowed: true, code: "OK", messageFa: "مجوز قانونی معتبر تایید شده است" };
+  }
+
+  if (qualification?.status === "approved" && !rowExpired) {
+    return { allowed: true, code: "OK", messageFa: "مجوز قانونی معتبر تایید شده است" };
+  }
+
+  if (rowExpired || opts.licenseExpired) {
     return {
       allowed: false,
-      code: "VERIFICATION_REQUIRED",
-      messageFa: "برای انجام این خدمت ابتدا باید هویت شما تایید شود",
-    };
-  }
-
-  if (!qualification) {
-    return risk.requiresLicense
-      ? {
-          allowed: false,
-          code: "LICENSE_REQUIRED",
-          messageFa: "برای این خدمت مجوز قانونی لازم است و هنوز تایید نشده است",
-        }
-      : {
-          allowed: false,
-          code: "QUALIFICATION_REQUIRED",
-          messageFa: "تاییدیه این خدمت هنوز صادر نشده است",
-        };
-  }
-
-  const expired = qualification.expiresAt ? new Date(qualification.expiresAt) <= now : false;
-
-  if (qualification.status === "approved" && !expired) {
-    return { allowed: true, code: "OK", messageFa: "تایید شده" };
-  }
-
-  if (qualification.status === "suspended") {
-    return {
-      allowed: false,
-      code: "QUALIFICATION_SUSPENDED",
-      messageFa: "تاییدیه این خدمت معلق شده است — با پشتیبانی کاریکسو تماس بگیرید",
-    };
-  }
-
-  if (qualification.status === "rejected") {
-    return {
-      allowed: false,
-      code: "QUALIFICATION_REJECTED",
-      messageFa: "تاییدیه این خدمت توسط تیم کاریکسو رد شده است — برای اقدام بعدی به صفحه تاییدیه‌ها مراجعه کنید",
-    };
-  }
-
-  if (expired) {
-    return risk.requiresLicense
-      ? {
-          allowed: false,
-          code: "LICENSE_EXPIRED",
-          messageFa: "اعتبار مجوز این خدمت به پایان رسیده است — مجوز جدید لازم است",
-        }
-      : {
-          allowed: false,
-          code: "QUALIFICATION_REQUIRED",
-          messageFa: "اعتبار تاییدیه این خدمت به پایان رسیده است",
-        };
-  }
-
-  if (risk.requiresLicense) {
-    return {
-      allowed: false,
-      code: "LICENSE_REQUIRED",
-      messageFa: "برای این خدمت مجوز قانونی لازم است و هنوز تایید نشده است",
+      code: "LICENSE_EXPIRED",
+      messageFa: "اعتبار مجوز این خدمت به پایان رسیده است — مجوز جدید لازم است",
     };
   }
 
   return {
     allowed: false,
-    code: "QUALIFICATION_REQUIRED",
-    messageFa: "تاییدیه این خدمت هنوز صادر نشده است",
+    code: "LICENSE_REQUIRED",
+    messageFa: "برای این خدمت مجوز قانونی لازم است و هنوز تایید نشده است",
   };
 }
 
@@ -628,18 +574,22 @@ export function buildPublicQualificationSummary(opts: {
     now,
   });
 
+  // Badges describe REAL approved evidence only (Mission 9): a freely
+  // activatable service with no reviewed evidence carries no badge at all —
+  // never a fabricated "تایید شده". The legal license state is the one
+  // exception, because it gates the activity itself.
   const badges: string[] = [];
   if (opts.identityApproved) badges.push("هویت تایید شده");
-  if (eligibility.allowed) {
+  const rowApproved =
+    qualification?.status === "approved" &&
+    !(qualification.expiresAt && new Date(qualification.expiresAt) <= now);
+  if (rowApproved) {
     const path = qualification?.path;
     if (path === "documented") badges.push("مدارک حرفه‌ای تایید شده");
     else if (path === "experiential") badges.push("تجربه حرفه‌ای تایید شده");
-    else if (path === "auto") badges.push("تایید سطح پایه");
-    else badges.push("تایید شده");
-  } else if (risk.requiresLicense) {
+    else if (path === "auto" && risk.requiresLicense) badges.push("مجوز قانونی معتبر");
+  } else if (risk.requiresLicense && !eligibility.allowed) {
     badges.push("نیاز به مجوز");
-  } else {
-    badges.push("نیازمند تایید");
   }
 
   return {

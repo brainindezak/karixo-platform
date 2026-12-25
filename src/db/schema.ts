@@ -442,6 +442,11 @@ export const specialistPrivateProfiles = pgTable("specialist_private_profiles", 
   lastVerificationAt: timestamp("last_verification_at", { withTimezone: true }),
   trustLevel: trustLevelEnum("trust_level").notNull().default("NEW"),
   trustScoreUpdatedAt: timestamp("trust_score_updated_at", { withTimezone: true }),
+  // Professional trust score (Mission 9): evidence-based 0-100 figure with a
+  // per-component breakdown. Informational only — never gates activity.
+  professionalTrustScore: integer("professional_trust_score").notNull().default(0),
+  professionalTrustBreakdown: jsonb("professional_trust_breakdown").$type<Record<string, unknown>>().notNull().default({}),
+  professionalTrustUpdatedAt: timestamp("professional_trust_updated_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -479,6 +484,9 @@ export const specialistPersonnelPhotos = pgTable("specialist_personnel_photos", 
   id: uuid("id").primaryKey().defaultRandom(),
   specialistId: text("specialist_id").notNull().references(() => specialistProfiles.id, { onDelete: "cascade" }),
   fileId: uuid("file_id").notNull().references(() => storedFiles.id, { onDelete: "restrict" }),
+  // 'personal' = private identity portrait (never public); 'profile' = the
+  // public-facing profile photo, publishable only after admin approval.
+  photoKind: varchar("photo_kind", { length: 16 }).notNull().default("personal"),
   status: varchar("status", { length: 16 }).notNull().default("pending"),
   reviewedBy: text("reviewed_by").references(() => users.id, { onDelete: "set null" }),
   rejectionReason: text("rejection_reason"),
@@ -489,7 +497,10 @@ export const specialistPersonnelPhotos = pgTable("specialist_personnel_photos", 
   check("specialist_personnel_photos_status_check", sql`${table.status} IN ('pending','approved','rejected')`),
   check("specialist_personnel_photos_review_state_check", sql`(${table.status} = 'pending' AND ${table.reviewedBy} IS NULL AND ${table.reviewedAt} IS NULL AND ${table.rejectionReason} IS NULL) OR (${table.status} = 'approved' AND ${table.reviewedBy} IS NOT NULL AND ${table.reviewedAt} IS NOT NULL AND ${table.rejectionReason} IS NULL) OR (${table.status} = 'rejected' AND ${table.reviewedBy} IS NOT NULL AND ${table.reviewedAt} IS NOT NULL AND ${table.rejectionReason} IS NOT NULL AND length(btrim(${table.rejectionReason})) BETWEEN 5 AND 500)`),
   uniqueIndex("idx_specialist_personnel_photos_file_id_unique").on(table.fileId),
-  uniqueIndex("idx_specialist_personnel_photos_one_pending").on(table.specialistId).where(sql`${table.status} = 'pending'`),
+  // Mission 9: one pending photo PER KIND (personal | profile).
+  uniqueIndex("idx_specialist_personnel_photos_one_pending_kind")
+    .on(table.specialistId, table.photoKind)
+    .where(sql`${table.status} = 'pending'`),
   index("idx_specialist_personnel_photos_latest").on(
     table.specialistId, table.submittedAt.desc(), table.createdAt.desc(), table.id.desc(),
   ),
@@ -1651,6 +1662,12 @@ export const specialistPortfolio = pgTable(
     description: text("description"),
     categoryId: text("category_id").references(() => categories.id),
     imageUrl: text("image_url"),
+    // Human content review (Mission 9): new submissions start 'pending' and
+    // earn trust points only once 'approved'. Legacy rows backfill 'approved'.
+    reviewStatus: varchar("review_status", { length: 16 }).notNull().default("approved"),
+    reviewedBy: text("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    rejectionReason: text("rejection_reason"),
     projectDate: timestamp("project_date", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -1662,6 +1679,7 @@ export const specialistPortfolio = pgTable(
   (table) => [
     index("idx_specialist_portfolio_category_id").on(table.categoryId),
     index("idx_portfolio_specialist_id").on(table.specialistId),
+    index("idx_specialist_portfolio_reviewed_by").on(table.reviewedBy),
   ]
 );
 

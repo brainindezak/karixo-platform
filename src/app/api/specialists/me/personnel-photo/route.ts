@@ -12,7 +12,14 @@ import { accessUrlForFile, storedFileIdFromAccessPath } from "@/app/api/_lib/fil
 import { readChatJson } from "@/app/api/_lib/chat-access";
 
 const PRIVATE_HEADERS = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
-const bodySchema = z.strictObject({ fileUrl: z.string().min(1).max(100) });
+// Mission 9: two photo kinds share this endpoint. 'personal' is the private
+// identity portrait (documents bucket, never public); 'profile' is the
+// public-facing profile photo (avatars bucket, private until an admin
+// approves it, then promoted to users.avatarUrl).
+const bodySchema = z.strictObject({
+  fileUrl: z.string().min(1).max(100),
+  photoKind: z.enum(["personal", "profile"]).optional(),
+});
 const error = (code: string, message: string, status: number) => NextResponse.json({ error: code, message }, { status, headers: PRIVATE_HEADERS });
 
 type SpecialistContext = NonNullable<Awaited<ReturnType<typeof getSpecialistContext>>>;
@@ -32,25 +39,30 @@ function withSpecialist<T>(req: NextRequest, work: (auth: SpecialistAuth) => Pro
 
 export async function GET(req: NextRequest) {
   return withSpecialist(req, async (auth) => {
-    const [photo] = await db.select({
+    const rows = await db.select({
       id: specialistPersonnelPhotos.id,
       fileId: specialistPersonnelPhotos.fileId,
+      photoKind: specialistPersonnelPhotos.photoKind,
       status: specialistPersonnelPhotos.status,
       rejectionReason: specialistPersonnelPhotos.rejectionReason,
       submittedAt: specialistPersonnelPhotos.submittedAt,
       reviewedAt: specialistPersonnelPhotos.reviewedAt,
     }).from(specialistPersonnelPhotos)
       .where(eq(specialistPersonnelPhotos.specialistId, auth.ctx.profile.id))
-      .orderBy(desc(specialistPersonnelPhotos.submittedAt), desc(specialistPersonnelPhotos.id))
-      .limit(1);
-    return NextResponse.json({ success: true, data: photo ? {
-      id: photo.id,
-      status: photo.status,
-      rejectionReason: photo.rejectionReason,
-      submittedAt: photo.submittedAt.toISOString(),
-      reviewedAt: photo.reviewedAt?.toISOString() ?? null,
-      fileUrl: accessUrlForFile(photo.fileId),
-    } : null }, { headers: PRIVATE_HEADERS });
+      .orderBy(desc(specialistPersonnelPhotos.submittedAt), desc(specialistPersonnelPhotos.id));
+    const serialize = (r: (typeof rows)[number] | undefined) => r ? {
+      id: r.id,
+      photoKind: r.photoKind,
+      status: r.status,
+      rejectionReason: r.rejectionReason,
+      submittedAt: r.submittedAt.toISOString(),
+      reviewedAt: r.reviewedAt?.toISOString() ?? null,
+      fileUrl: accessUrlForFile(r.fileId),
+    } : null;
+    const personal = serialize(rows.find((r) => r.photoKind === "personal"));
+    const profile = serialize(rows.find((r) => r.photoKind === "profile"));
+    // `photo` keeps the legacy latest-photo shape for older clients.
+    return NextResponse.json({ success: true, data: { photo: serialize(rows[0]), personal, profile } }, { headers: PRIVATE_HEADERS });
   });
 }
 
@@ -62,20 +74,15 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) return error("INVALID_INPUT", "شناسهٔ فایل خصوصی عکس معتبر نیست", 400);
     const fileId = storedFileIdFromAccessPath(parsed.data.fileUrl);
     if (!fileId) return error("INVALID_INPUT", "عکس باید از مسیر بارگذاری خصوصی انتخاب شود", 400);
+    const photoKind = parsed.data.photoKind ?? "personal";
 
     const facts = await readSpecialistOnboardingFacts(db, auth.ctx.profile.id);
     if (!facts.hasClaimedService || !facts.hasServiceConfiguration) {
       return error("SERVICE_CONFIGURATION_REQUIRED", "ابتدا یک خدمت فعال و تنظیمات نحوهٔ ارائهٔ آن را تکمیل کنید", 409);
     }
-    // The personnel photo is collected on the verification page and reviewed
-    // by an admin, but it deliberately does NOT gate activation: the live
-    // Shahkar + PersonInfo inquiries alone confirm the identity. The database
-    // policy/trigger for specialist_personnel_photos still requires a verified
-    // identity before insert, so the API and UI gate upload on the same fact
-    // instead of promising a pre-identity upload the database always rejects.
-    if (!facts.identityVerified) {
-      return error("IDENTITY_VERIFICATION_REQUIRED", "برای ارسال عکس پرسنلی ابتدا احراز هویت (شاهکار و اطلاعات هویتی) را کامل کنید", 409);
-    }
+    // Mission 9: photos are OPTIONAL trust evidence. No identity inquiry is
+    // required before submitting either kind; the RLS insert policy mirrors
+    // this (service-ready + kind-branched private file only).
     try {
       const photo = await withRlsUserTransaction(db, { kind: "user", subject: auth.userId }, async (tx) => {
         // Serialize submissions on the owner profile, including the no-existing-
@@ -83,25 +90,42 @@ export async function POST(req: NextRequest) {
         const [lockedProfile] = await tx.select({ id: specialistProfiles.id })
           .from(specialistProfiles).where(eq(specialistProfiles.id, auth.ctx.profile.id)).for("update").limit(1);
         if (!lockedProfile) throw new Error("SPECIALIST_PROFILE_NOT_FOUND");
-        const [latest] = await tx.select({ status: specialistPersonnelPhotos.status })
+        // One pending photo per kind; a fresh submission after rejection (or
+        // to replace an approved photo) is always allowed.
+        const [pending] = await tx.select({ id: specialistPersonnelPhotos.id })
           .from(specialistPersonnelPhotos)
-          .where(eq(specialistPersonnelPhotos.specialistId, auth.ctx.profile.id))
-          .orderBy(desc(specialistPersonnelPhotos.submittedAt), desc(specialistPersonnelPhotos.id))
-          .limit(1).for("update");
-        if (latest?.status === "pending") throw new Error("PHOTO_REVIEW_PENDING");
-        if (latest?.status === "approved") throw new Error("PHOTO_ALREADY_APPROVED");
-        const [file] = await tx.select({ id: storedFiles.id }).from(storedFiles)
           .where(and(
-            eq(storedFiles.id, fileId),
-            eq(storedFiles.ownerUserId, auth.userId),
-            eq(storedFiles.bucket, "documents"),
-            eq(storedFiles.folder, "personnel-photo"),
-            eq(storedFiles.visibility, "private"),
-          )).limit(1);
+            eq(specialistPersonnelPhotos.specialistId, auth.ctx.profile.id),
+            eq(specialistPersonnelPhotos.photoKind, photoKind),
+            eq(specialistPersonnelPhotos.status, "pending"),
+          ))
+          .limit(1).for("update");
+        if (pending) throw new Error("PHOTO_REVIEW_PENDING");
+        const fileConditions = photoKind === "profile"
+          ? [
+              eq(storedFiles.id, fileId),
+              eq(storedFiles.ownerUserId, auth.userId),
+              eq(storedFiles.bucket, "avatars"),
+              eq(storedFiles.visibility, "private"),
+            ]
+          : [
+              eq(storedFiles.id, fileId),
+              eq(storedFiles.ownerUserId, auth.userId),
+              eq(storedFiles.bucket, "documents"),
+              eq(storedFiles.folder, "personnel-photo"),
+              eq(storedFiles.visibility, "private"),
+            ];
+        const [file] = await tx.select({ id: storedFiles.id, folder: storedFiles.folder }).from(storedFiles)
+          .where(and(...fileConditions))
+          .limit(1);
         if (!file) throw new Error("PRIVATE_PHOTO_FILE_REQUIRED");
+        if (photoKind === "profile" && !["avatar", "avatars", "profile"].includes(file.folder.toLowerCase())) {
+          throw new Error("PRIVATE_PHOTO_FILE_REQUIRED");
+        }
         const [inserted] = await tx.insert(specialistPersonnelPhotos).values({
           specialistId: auth.ctx.profile.id,
           fileId: file.id,
+          photoKind,
           status: "pending",
         }).returning({ id: specialistPersonnelPhotos.id, submittedAt: specialistPersonnelPhotos.submittedAt });
         if (!inserted) throw new Error("PHOTO_SUBMISSION_UNCONFIRMED");

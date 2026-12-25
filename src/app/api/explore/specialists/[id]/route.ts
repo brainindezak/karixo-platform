@@ -16,6 +16,7 @@ import { publicCapabilitySummary } from "@/core/specialist/deliveryCapabilities"
 import { isIdentityApproved, buildPublicQualificationSummary } from "@/core/trust/qualification";
 import { resolveRiskProfiles } from "@/db/catalog";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
+import { loadProfessionalTrustEvidence, computeProfessionalTrust, PROFILE_TAG_LABELS_FA } from "@/core/trust/professionalTrust";
 import { getRealReviewStats, PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { activeServiceCategoryChain } from "@/db/catalog";
 import { requireMarketplaceClient } from "../../../_lib/slice";
@@ -39,6 +40,7 @@ export async function GET(
       id: specialistProfiles.id,
       firstName: marketplaceSpecialistAccounts.firstName,
       lastName: marketplaceSpecialistAccounts.lastName,
+      avatarUrl: marketplaceSpecialistAccounts.avatarUrl,
       bio: specialistProfiles.bio,
       completedJobs: specialistProfiles.completedJobs,
       experienceYears: specialistProfiles.experienceYears,
@@ -91,7 +93,8 @@ export async function GET(
     .orderBy(desc(reviews.createdAt))
     .limit(10);
 
-  // Public portfolio items — select only fields intentionally serialized.
+  // Public portfolio items — only human-approved items are published;
+  // select only fields intentionally serialized.
   const portfolioRows = await db
     .select({
       id: specialistPortfolio.id,
@@ -101,7 +104,7 @@ export async function GET(
       projectDate: specialistPortfolio.projectDate,
     })
     .from(specialistPortfolio)
-    .where(eq(specialistPortfolio.specialistId, id))
+    .where(and(eq(specialistPortfolio.specialistId, id), eq(specialistPortfolio.reviewStatus, "approved")))
     .orderBy(desc(specialistPortfolio.createdAt))
     .limit(20);
 
@@ -203,13 +206,28 @@ export async function GET(
       name: e.summary.serviceName,
     }));
 
+  // Professional trust (Mission 9): computed live from real evidence so
+  // approval/revocation/expiry is reflected immediately. Read-only here.
+  const trustEv = await loadProfessionalTrustEvidence(db, id).catch(() => null);
+  const trustComputed = trustEv ? computeProfessionalTrust(trustEv) : null;
+  const trustTags = (trustComputed?.tags ?? []).map((key) => ({
+    key,
+    labelFa: PROFILE_TAG_LABELS_FA[key],
+  }));
+  const professionalTrustScore = trustComputed?.breakdown.score ?? 0;
+
   return NextResponse.json({
     success: true,
     data: {
       id: row.id,
       name: `${row.firstName ?? ""} ${row.lastName ?? ""}`.trim() || "متخصص",
-      // No reviewer-approved specialist avatar publication path exists yet.
-      avatarUrl: null,
+      // Mission 9: users.avatarUrl is set ONLY by the admin-approved
+      // profile-photo promotion (direct specialist sets are rejected).
+      avatarUrl: row.avatarUrl ?? null,
+      // Evidence-derived professional trust tags/score (public-safe labels
+      // only — never private files or identity data).
+      profileTags: trustTags,
+      professionalTrustScore: professionalTrustScore,
       bio: row.bio,
       rating,
       totalReviews: stats.count,

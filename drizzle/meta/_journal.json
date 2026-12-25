@@ -809,6 +809,13 @@
       "when": 1797854400000,
       "tag": "0125_qualification_decision_model",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1797940800000,
+      "tag": "0126_professional_trust_center",
+      "breakpoints": true
     }
   ]
 }

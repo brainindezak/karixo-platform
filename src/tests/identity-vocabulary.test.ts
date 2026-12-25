@@ -523,9 +523,11 @@ function main() {
     isAvailable: true,
     // completion score deliberately omitted — used to default to 70 and pass
   });
+  // Mission 9: the ladder is informational — a missing completion score
+  // yields the "new" LABEL but never locks booking activity.
   check(
-    "4b the booking ladder FAILS CLOSED when the completion score is missing",
-    failClosed.level === "new" && failClosed.canEnableBooking === false,
+    "4b missing completion score yields the new label but never locks booking (Mission 9)",
+    failClosed.level === "new" && failClosed.canEnableBooking === true && failClosed.canApprovalBooking === true,
     failClosed.level
   );
   const ladderCallers = files.filter((f) => {

@@ -88,7 +88,10 @@ assert.match(selector, /زیرشاخه‌های مرتبط با خدمت اصل�
 assert.doesNotMatch(selector, /removeSpecialty|toggleSpecialty/,
   "the required primary service has no remove/clear control");
 assert.match(runtimeDocker, /scripts\/hash-password\.mjs/);
-assert.match(fileUpload, /bucketForFolder\(folder\) === "avatars" && auth\.callerUser\.user\.role === "specialist"/);
+assert.match(fileUpload, /specialistProfilePhotoStaging/,
+    "Mission 9: specialist avatar uploads are private profile-photo review staging, never public media");
+assert.match(fileUpload, /!specialistProfilePhotoStaging/,
+  "the private staging path replaces the blanket avatar ban; promotion still requires admin review");
 assert.match(fileUpload, /scan === "unavailable" && \(isProductionRuntime\(\) \|\| hasConfiguredScanner\(\)/);
 assert.match(directUpload, /!isProductionRuntime\(\) && !hasConfiguredScanner\(\)/);
 assert.match(selector, /selectionError/);
@@ -97,7 +100,10 @@ assert.match(selector, /disabled=\{saving \|\| loadingSelection \|\| selectionEr
 assert.doesNotMatch(bankCardsApi, /allowDuringOnboarding: true/);
 assert.match(serviceConfigsApi, /requireCapability\(staff\.callerUser, "services", \{ allowDuringOnboarding: true \}\)/,
   "the service-claim/configuration endpoint is the explicit first onboarding write; other capability routes remain gated");
-assert.match(directUpload, /folder === 'avatars' && user\.role === 'specialist'/);
+assert.match(directUpload, /intent\.folder === 'avatars' && user\.role === 'specialist'/,
+    "Mission 9: direct-upload completion records specialist avatars as private review staging");
+assert.doesNotMatch(directUpload, /chatError\(403, 'PHOTO_REVIEW_REQUIRED'\)/,
+  "direct specialist avatar staging is allowed privately; admin approval promotes it");
 assert.match(userProfileApi, /auth\.callerUser\.user\.role === "specialist"/);
 assert.match(onboardingApi, /enterRlsUserIdentity/);
 assert.match(specialtyApi, /enterRlsUserIdentity/);

@@ -12,6 +12,7 @@ import {
   drainQualificationReEvaluations,
   enqueueQualificationReEvaluation,
 } from "@/core/trust/qualification-db";
+import { recomputeProfessionalTrustForOwner } from "@/core/trust/professionalTrust";
 
 // ─── SPECIALIST PORTFOLIO API ──────────────────────────────────────────────
 // POST   /api/specialists/me/portfolio   → add a portfolio item
@@ -99,6 +100,8 @@ export async function POST(req: NextRequest) {
       categoryId = category.id;
     }
 
+    // Mission 9: new portfolio items enter human review as 'pending' and
+    // earn trust points only once an admin approves them.
     const [inserted] = await db
       .insert(specialistPortfolio)
       .values({
@@ -107,6 +110,10 @@ export async function POST(req: NextRequest) {
         description,
         categoryId,
         imageUrl,
+        reviewStatus: "pending",
+        reviewedBy: null,
+        reviewedAt: null,
+        rejectionReason: null,
         projectDate,
       })
       .returning();
@@ -127,15 +134,18 @@ export async function POST(req: NextRequest) {
       metadata: { title },
     });
 
+    await recomputeProfessionalTrustForOwner(ctx.profile.id);
+
     return NextResponse.json({
       success: true,
-      message: "نمونه‌کار با موفقیت افزوده شد",
+      message: "نمونه‌کار ثبت شد و پس از بررسی نمایش داده می‌شود",
       data: {
         id: inserted.id,
         title: inserted.title,
         description: inserted.description,
         categoryId: inserted.categoryId,
         imageUrl: inserted.imageUrl,
+        reviewStatus: inserted.reviewStatus,
         projectDate: inserted.projectDate?.toISOString() ?? null,
         createdAt: inserted.createdAt.toISOString(),
       },

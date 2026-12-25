@@ -116,7 +116,9 @@ export function SpecialistOnboardingVerification() {
   const shahkarVerified = identityState?.shahkarStatus === "verified";
   const serviceConfigured = Boolean(onboardingFacts?.hasServiceConfiguration);
   const activationComplete = Boolean(onboardingFacts?.complete);
-  const canUploadPhoto = serviceConfigured && identityVerified && photo?.status !== "pending" && photo?.status !== "approved";
+  // Mission 9: the personal photo is optional trust evidence — submittable
+  // after the service setup, with or without the identity inquiries.
+  const canUploadPhoto = serviceConfigured && photo?.status !== "pending" && photo?.status !== "approved";
   const photoStatus = useMemo(() => (photo?.status ? photoLabels[photo.status] : "عکسی ثبت نشده است"), [photo?.status]);
 
   // Client validation mirrors the server canonicalizers exactly: the values
@@ -195,7 +197,8 @@ export function SpecialistOnboardingVerification() {
       }
 
       if (photoBody) {
-        setPhoto((photoBody.data ?? null) as PersonnelPhoto);
+        // New per-kind shape; `personal` is this section's photo.
+        setPhoto(((photoBody.data?.personal ?? photoBody.data?.photo ?? null) as PersonnelPhoto | null));
         setPhotoMessage("");
       } else {
         setPhotoMessage("وضعیت عکس دریافت نشد؛ برای بارگذاری ابتدا صفحه را تازه کنید.");
@@ -285,16 +288,8 @@ export function SpecialistOnboardingVerification() {
       }
       await refresh();
       invalidateOnboardingSurfaces();
-      // Identity is the last activation step. When the fresh DB facts say
-      // the panel is now complete, continue to the dashboard immediately
-      // (locks were just invalidated, so it renders unlocked). If the facts
-      // cannot be read, stay put — the in-page guidance remains correct and
-      // no wrong redirect happens on a temporary read error.
-      const facts = await fetchOnboardingFactsOnce();
-      if (facts?.complete && !navigatedRef.current) {
-        navigatedRef.current = true;
-        router.replace("/specialist/dashboard");
-      }
+      // Mission 9: identity is an OPTIONAL trust step — stay on the trust
+      // center and show the earned tag/points in place; never redirect.
     } catch {
       setPersonError("پاسخ استعلام دریافت نشد؛ وضعیت را تازه کنید و دوباره تلاش کنید.");
       await refresh();
@@ -549,11 +544,11 @@ export function SpecialistOnboardingVerification() {
                 href="/specialist/dashboard"
                 className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-white shadow-md shadow-accent/20 transition-colors hover:bg-accent-hover"
               >
-                ورود به پنل متخصص
+                ورود به میز کار
               </Link>
             ) : (
-              <Alert tone="info" title="یک گام تا فعال‌سازی پنل">
-                احراز هویت کامل شد. برای فعال شدن پنل، انتخاب خدمت و تنظیمات نحوهٔ ارائه را در{" "}
+              <Alert tone="success" title="هویت شما تایید شد">
+                استعلام هویت کامل شد و برچسب «هویت تایید شده» گرفتید. فعالیت شما از قبل آزاد بود و هست. برای فعال‌سازی کامل، انتخاب خدمت و تنظیمات نحوهٔ ارائه را در{" "}
                 <Link href="/specialist/services" className="font-bold text-accent hover:underline">صفحهٔ خدمات</Link>{" "}
                 تکمیل کنید.
               </Alert>
@@ -588,9 +583,9 @@ export function SpecialistOnboardingVerification() {
 
       {/* ─── Step 3: Personnel photo (optional, non-blocking) ────────── */}
       <section className="surface-card space-y-3 p-5" aria-labelledby="personnel-photo-title">
-        <h2 id="personnel-photo-title" className="text-base font-bold text-text">گام ۳ — عکس پرسنلی (اختیاری؛ مانع فعال‌سازی نیست)</h2>
+        <h2 id="personnel-photo-title" className="text-base font-bold text-text">عکس پرسنلی (اختیاری — فقط برای اعتماد بیشتر)</h2>
         <p className="text-sm leading-7 text-text-secondary">
-          عکس خصوصی شما پس از ذخیرهٔ تنظیمات خدمت و تأیید دو استعلام هویتی پذیرفته می‌شود و پس از بررسی ادمین در پروفایلتان نمایش داده می‌شود. فعال‌سازی پنل با دو استعلام بالا انجام می‌شود و به عکس وابسته نیست. قالب‌های مجاز JPEG، PNG و WebP و سقف حجم ۵ مگابایت است.
+          عکس پرسنلی شما کاملاً خصوصی می‌ماند و هرگز به‌صورت عمومی نمایش داده نمی‌شود؛ پس از بررسی ادمین، برچسب «عکس پرسنلی بررسی شده» می‌گیرید. فعالیت شما به این عکس وابسته نیست و می‌توانید آن را هر وقت خواستید ارسال کنید. قالب‌های مجاز JPEG، PNG و WebP و سقف حجم ۵ مگابایت است.
         </p>
         {factsReadFailed ? (
           <Alert tone="warning" title="وضعیت خدمات دریافت نشد">
@@ -601,10 +596,6 @@ export function SpecialistOnboardingVerification() {
             ارسال عکس پس از ثبت خدمت اصلی و نحوهٔ ارائه در{" "}
             <Link href="/specialist/services" className="font-bold text-accent hover:underline">صفحهٔ خدمات</Link>{" "}
             فعال می‌شود. (احراز هویت دو گام بالا مستقل از این تنظیم انجام می‌شود.)
-          </Alert>
-        ) : !identityVerified ? (
-          <Alert tone="info" title="ابتدا احراز هویت را کامل کنید">
-            ارسال عکس پرسنلی پس از تأیید شاهکار و استعلام اطلاعات هویتی (گام‌های ۱ و ۲) فعال می‌شود.
           </Alert>
         ) : (
           <>

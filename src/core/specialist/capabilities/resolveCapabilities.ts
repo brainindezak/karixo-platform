@@ -264,6 +264,16 @@ function state(
  * (its row vanished) scopes to nothing: workflow-gated capabilities hide
  * rather than guess.
  */
+function bookingDisabledPrereqs(): CapabilityPrerequisite[] {
+  return [{
+    key: "booking:system_disabled",
+    labelFa: "رزرو توسط سیستم به دلیل سابقهٔ عدم‌حضور/لغو غیرفعال شده است",
+    done: false,
+    detailFa: "برای پیگیری با پشتیبانی تماس بگیرید",
+    href: "/support",
+  }];
+}
+
 function workflowOf(ctx: CapabilityContext, serviceId: string): ServiceWorkflowCategory | null {
   return ctx.serviceCategoriesByService[serviceId] ?? null;
 }
@@ -316,14 +326,14 @@ export function resolveCapability(
     return state(definition, "locked", "ACCOUNT_BLOCKED", []);
   }
 
-  // ── 6. Identity ────────────────────────────────────────────────────────
-  // The identity checklist is the same structured requirement list the
-  // verification form renders, so the lock and the form can never disagree.
+  // ── 6. Identity (Mission 9) ────────────────────────────────────────────
+  // Identity verification is an OPTIONAL trust step: it earns score/tags in
+  // the trust center but never locks a capability. The checklist stays
+  // computed because the service-scope lock below filters its keys out of
+  // the per-service requirement list.
   const identityReqs = getIdentityRequirements();
   const identityPrereqs = prerequisitesFromRequirements(identityReqs, ctx);
-  if (!ctx.identityApproved) {
-    return state(definition, "locked", "VERIFICATION_REQUIRED", identityPrereqs);
-  }
+  void identityPrereqs;
 
   // ── 7. Service scope ───────────────────────────────────────────────────
   let focusServiceId: string | null = null;
@@ -332,10 +342,8 @@ export function resolveCapability(
     // reported service, or the UI would flicker between two locks.
     const ids = [...ctx.claimedServiceIds].sort();
     if (ids.length === 0) {
-      // Nothing claimed yet: the ladder's first real step. The prerequisite list
-      // is the identity list (all done) plus the explicit "claim a service" step.
+      // Nothing claimed yet: claiming a service is the first real step.
       return state(definition, "locked", "QUALIFICATION_REQUIRED", [
-        ...identityPrereqs,
         {
           key: "claim_service",
           labelFa: "حداقل یک خدمت را انتخاب کنید",
@@ -399,62 +407,33 @@ export function resolveCapability(
         focusServiceId && focusProfile
           ? getServiceRequirementsWithRisk(focusServiceId, focusProfile)
           : null;
-      const prereqs = [
-        ...identityPrereqs,
-        ...(reqs
-          ? prerequisitesFromRequirements(
-              reqs.filter((r) => !identityReqs.some((i) => i.key === r.key)),
-              ctx
-            )
-          : []),
-      ];
+      const prereqs = reqs
+        ? prerequisitesFromRequirements(
+            reqs.filter((r) => !identityReqs.some((i) => i.key === r.key)),
+            ctx
+          )
+        : [];
       return state(definition, "locked", bestCode, prereqs, focusServiceId);
     }
   }
 
-  // ── 8. Tier scope ──────────────────────────────────────────────────────
+  // ── 8. Tier scope (Mission 9) ──────────────────────────────────────────
+  // The booking ladder is informational: trust/completion tiers never lock
+  // activity. The one remaining system control is the abuse-policy booking
+  // kill-switch (real account safety), kept as a distinct lock.
   if (definition.requiresTier) {
-    // The tier bar is reported from the ladder's own exported thresholds — one
-    // definition, so the checklist cannot drift from the gate that enforces it.
-    const tierPrereqs: CapabilityPrerequisite[] = [
-      ...identityPrereqs,
-      {
-        key: "tier:trust",
-        labelFa: `امتیاز اعتماد حداقل ${MIN_TRUST_SCORE_FOR_VERIFIED_TIER}`,
-        done: ctx.trustScore >= MIN_TRUST_SCORE_FOR_VERIFIED_TIER,
-        detailFa: `${Math.round(ctx.trustScore)} از ${MIN_TRUST_SCORE_FOR_VERIFIED_TIER}`,
-        href: "/specialist/trust",
-      },
-      {
-        key: "tier:completion",
-        labelFa: `تکمیل پروفایل حداقل ${MIN_COMPLETION_FOR_BOOKING_TIER}٪`,
-        done: ctx.profileCompletion >= MIN_COMPLETION_FOR_BOOKING_TIER,
-        detailFa: `${Math.round(ctx.profileCompletion)} از ${MIN_COMPLETION_FOR_BOOKING_TIER}`,
-        href: "/specialist/profile",
-      },
-      {
-        key: "tier:no_show",
-        labelFa: "بدون مورد عدم‌حضور",
-        done: ctx.noShowCount === 0,
-        detailFa: `${ctx.noShowCount} مورد عدم‌حضور`,
-        href: "/specialist/trust",
-      },
-    ];
-    if (ctx.permissionLevel === "new") {
-      return state(definition, "locked", "TIER_REQUIRED", tierPrereqs, focusServiceId);
-    }
-    // The ladder says the specialist is verified/trusted, but the abuse policy
-    // can still have switched booking off — a distinct, explainable lock.
     if (definition.key === "booking" && ctx.bookingDisabledBySystem) {
-      return state(definition, "locked", "BOOKING_DISABLED_BY_SYSTEM", tierPrereqs, focusServiceId);
+      return state(definition, "locked", "BOOKING_DISABLED_BY_SYSTEM", bookingDisabledPrereqs(), focusServiceId);
     }
-    return state(definition, "enabled", "OK", tierPrereqs, focusServiceId);
+    return state(definition, "enabled", "OK", [], focusServiceId);
+  }
+  if (definition.key === "booking" && ctx.bookingDisabledBySystem) {
+    return state(definition, "locked", "BOOKING_DISABLED_BY_SYSTEM", bookingDisabledPrereqs(), focusServiceId);
   }
 
   // ── 9. Resource scope ──────────────────────────────────────────────────
   if (definition.requiresApprovedBankCard) {
     const prereqs: CapabilityPrerequisite[] = [
-      ...identityPrereqs,
       {
         key: "resource:bank_card",
         labelFa: "حساب بانکی تاییدشده",
@@ -469,8 +448,9 @@ export function resolveCapability(
     return state(definition, "enabled", "OK", prereqs, focusServiceId);
   }
 
-  // Identity-only capabilities (e.g. `pricing`) land here.
-  return state(definition, "enabled", "OK", identityPrereqs, focusServiceId);
+  // Everything else (Mission 9) is enabled once the account itself is in
+  // good standing; optional trust steps never lock a capability.
+  return state(definition, "enabled", "OK", [], focusServiceId);
 }
 
 /** Resolve EVERY registered capability, in registry order. */

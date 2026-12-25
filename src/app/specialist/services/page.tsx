@@ -394,9 +394,10 @@ export default function SpecialistServicesPage() {
             const factsBody = await factsResponse.json().catch(() => null);
             const facts = factsBody?.success ? factsBody.data?.facts : null;
             const nextPath = facts ? firstIncompleteSpecialistOnboardingPath(facts) : null;
-            if (nextPath === "/specialist/verification") {
-              router.replace("/specialist/verification?onboarding=1");
-            } else if (nextPath === null && facts?.complete) {
+            // Mission 9: the service setup IS the whole mandatory onboarding.
+            // Once it is saved the specialist enters the dashboard directly;
+            // identity/photos/documents are optional trust steps afterwards.
+            if (nextPath === null && facts) {
               router.replace("/specialist/dashboard");
             }
             // nextPath === "/specialist/services": the incomplete step is
@@ -539,10 +540,10 @@ export default function SpecialistServicesPage() {
                 </p>
               )}
               <Link
-                href="/specialist/verification"
+                href="/specialist/dashboard"
                 className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-blue-400 hover:underline"
               >
-                ادامه به صفحهٔ احراز هویت
+                شروع فعالیت و ورود به میز کار
                 <ArrowRight size={12} />
               </Link>
             </div>
@@ -760,18 +761,18 @@ export default function SpecialistServicesPage() {
                 نحوهٔ ارائهٔ خدمت ذخیره شد
               </p>
               <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
-                گام بعد، احراز هویت است: تطبیق شماره موبایل با کد ملی (شاهکار)، استعلام اطلاعات هویتی و ارسال عکس پرسنلی.
+                ثبت‌نام شما کامل شد و فعالیتتان آزاد است. احراز هویت، عکس و مدارک را هر وقت خواستید از «مرکز اعتماد و اعتبار حرفه‌ای» تکمیل کنید؛ این مراحل اختیاری‌اند و فقط امتیاز اعتمادتان را بالا می‌برند.
               </p>
               {formDirty ? (
                 <p className="mt-3 text-[11px] font-bold text-amber-300">
-                  ابتدا تغییرات را ذخیره کنید، سپس به احراز هویت ادامه دهید.
+                  ابتدا تغییرات را ذخیره کنید، سپس فعالیت را شروع کنید.
                 </p>
               ) : (
                 <Link
-                  href="/specialist/verification"
+                  href="/specialist/dashboard"
                   className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-3.5 text-xs font-bold text-white transition-colors hover:bg-blue-500"
                 >
-                  ادامه و رفتن به احراز هویت
+                  شروع فعالیت
                   <ArrowRight size={14} className="rotate-180" />
                 </Link>
               )}

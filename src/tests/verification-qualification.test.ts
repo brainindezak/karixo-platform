@@ -157,12 +157,12 @@ function testEngineUnits() {
   const lowApproved = computeInitialQualification({ identityApproved: true, risk: low });
   check("LOW + identity → approved/auto", lowApproved.status === "approved" && lowApproved.path === "auto", lowApproved);
   const lowNoIdentity = computeInitialQualification({ identityApproved: false, risk: low });
-  check("LOW without identity → pending (never auto)", lowNoIdentity.status === "pending", lowNoIdentity);
+  check("LOW without identity → approved/auto (Mission 9 free activity)", lowNoIdentity.status === "approved" && lowNoIdentity.path === "auto", lowNoIdentity);
 
   const medInitial = computeInitialQualification({ identityApproved: true, risk: med });
-  check("MEDIUM → pending (review required, never auto)", medInitial.status === "pending", medInitial);
+  check("MEDIUM → approved/auto at claim (Mission 9; verdict only shapes badges)", medInitial.status === "approved" && medInitial.path === "auto", medInitial);
   const highInitial = computeInitialQualification({ identityApproved: true, risk: high });
-  check("HIGH → pending (review required, never auto)", highInitial.status === "pending", highInitial);
+  check("HIGH → approved/auto at claim (Mission 9 free activity)", highInitial.status === "approved" && highInitial.path === "auto", highInitial);
 
   const critNoLic = computeInitialQualification({ identityApproved: true, risk: crit });
   check("CRITICAL without license → review_required «نیاز به مجوز»", critNoLic.status === "review_required" && critNoLic.reasonFa.includes("مجوز"), critNoLic);
@@ -173,13 +173,13 @@ function testEngineUnits() {
   const ok = getServiceEligibility({ identityApproved: true, risk: low, qualification: { status: "approved", path: "auto" } });
   check("eligibility: approved row → OK", ok.allowed && ok.code === "OK");
   const noIdent = getServiceEligibility({ identityApproved: false, risk: low, qualification: { status: "approved" } });
-  check("eligibility: identity not approved blocks even an approved row", !noIdent.allowed && noIdent.code === "VERIFICATION_REQUIRED");
+  check("eligibility (Mission 9): identity not approved NEVER blocks a non-license service", noIdent.allowed && noIdent.code === "OK");
   const missing = getServiceEligibility({ identityApproved: true, risk: med, qualification: null });
-  check("eligibility: no row → QUALIFICATION_REQUIRED", !missing.allowed && missing.code === "QUALIFICATION_REQUIRED");
+  check("eligibility (Mission 9): no qualification row still allows a non-license service", missing.allowed && missing.code === "OK");
   const suspended = getServiceEligibility({ identityApproved: true, risk: med, qualification: { status: "suspended" } });
-  check("eligibility: suspended → QUALIFICATION_SUSPENDED", !suspended.allowed && suspended.code === "QUALIFICATION_SUSPENDED");
+  check("eligibility (Mission 9): suspended qualification does not block a non-license service", suspended.allowed && suspended.code === "OK");
   const pending = getServiceEligibility({ identityApproved: true, risk: med, qualification: { status: "pending" } });
-  check("eligibility: pending → QUALIFICATION_REQUIRED", !pending.allowed && pending.code === "QUALIFICATION_REQUIRED");
+  check("eligibility (Mission 9): pending qualification does not block a non-license service", pending.allowed && pending.code === "OK");
   const critBlocked = getServiceEligibility({ identityApproved: true, risk: crit, qualification: { status: "review_required", path: "legacy" } });
   check("eligibility: CRITICAL review_required → LICENSE_REQUIRED", !critBlocked.allowed && critBlocked.code === "LICENSE_REQUIRED");
   const expired = getServiceEligibility({
@@ -238,7 +238,7 @@ function testEngineUnits() {
     identityApproved: true,
     qualification: { status: "review_required", path: "legacy" },
   });
-  check("public summary: not qualified, needs review", !pub.qualified && pub.needsReview && pub.status === "review_required");
+  check("public summary (Mission 9): free-activity service is bookable, row status shown truthfully, no fabricated badge", pub.qualified && !pub.needsReview && pub.status === "review_required" && !pub.badges.some((b) => b.includes("مدارک") || b.includes("تجربه") || b.includes("سطح پایه")), pub);
   const pubOk = buildPublicQualificationSummary({
     serviceSlug: "home-cleaning",
     serviceName: "نظافت منزل",
@@ -246,7 +246,7 @@ function testEngineUnits() {
     identityApproved: true,
     qualification: { status: "approved", path: "auto" },
   });
-  check("public summary: qualified with auto badge", pubOk.qualified && pubOk.badges.includes("تایید سطح پایه"), pubOk.badges);
+  check("public summary: qualified; identity badge only (auto path earns no badge on non-license services)", pubOk.qualified && pubOk.badges.includes("هویت تایید شده") && !pubOk.badges.includes("تایید سطح پایه"), pubOk.badges);
   const pubNoPii = JSON.stringify(pubOk);
   check("public summary never leaks file URLs / document numbers", !pubNoPii.includes("http") && !pubNoPii.includes("national_card") && !pubNoPii.includes("file"), pubNoPii.slice(0, 200));
 }
@@ -330,7 +330,7 @@ function testMandatedScenarios() {
 
   // (9) service changed after verification → new service needs its own qualification
   const s9 = getServiceEligibility({ identityApproved: true, risk: high, qualification: null });
-  check("9. service changed after verification → new service blocked until qualified", !s9.allowed && s9.code === "QUALIFICATION_REQUIRED");
+  check("9. Mission 9: a newly claimed non-license service is immediately activatable (no qualification wait)", s9.allowed && s9.code === "OK");
 
   // (10) verification status shown in profile/search — DB-backed below.
   check("10. qualificationStatusLabelFa renders Persian", qualificationStatusLabelFa("review_required") === "نیازمند بازبینی");
@@ -460,8 +460,11 @@ function testF1CrossServiceSlip() {
     qualification: null,  // no qualification row for MEDIUM
     now: new Date(),
   });
-  check("4a-ii. per-service check BLOCKS an unclaimed MEDIUM service (no privilege escalation)",
-    !medEligibility.allowed && medEligibility.code === "QUALIFICATION_REQUIRED",
+  // Mission 9: the pure layer allows every non-license service; the DB
+  // layer (checkServiceEligibility) still refuses UNCLAIMED services with
+  // SERVICE_NOT_ACTIVE — claiming remains the only entry requirement.
+  check("4a-ii. pure per-service check ALLOWS a non-license MEDIUM service (claim gate lives in the DB layer)",
+    medEligibility.allowed && medEligibility.code === "OK",
     { code: medEligibility.code, allowed: medEligibility.allowed });
 
   // Step 3: the per-service check for LOW (the one the specialist IS
@@ -752,7 +755,7 @@ async function testMigrationAndDb() {
   const lowQ = await getQualification(db, tmpId, lowSvc);
   check("5.2 new LOW claim → approved/auto", lowQ?.status === "approved" && lowQ?.path === "auto", lowQ);
   const highQ = await getQualification(db, tmpId, highSvc);
-  check("5.2 new HIGH claim → review_required (needs review)", highQ?.status === "review_required" || highQ?.status === "pending", highQ);
+  check("5.2 new HIGH claim → approved/auto (Mission 9 free activity)", highQ?.status === "approved" && highQ?.path === "auto", highQ);
 
   // Admin decision is preserved across ensureQualificationRows
   await db
@@ -774,7 +777,7 @@ async function testMigrationAndDb() {
   await db.update(specialistServices).set({ isActive: true }).where(sql`${specialistServices.specialistId}=${tmpId} AND ${specialistServices.serviceId}=${highSvc}`);
   const blockedRes = await specialistsApi(new NextRequest(`http://localhost:3000/api/specialists?specialty=ac-repair`, { headers: marketplaceHeaders }));
   const blockedBody = await blockedRes.json();
-  check("5.3 marketplace specialty filter excludes the HIGH primary service while review_required", !itemsOf(blockedBody).some((s: any) => s.id === tmpId), blockedBody?.data);
+  check("5.3 marketplace specialty filter excludes the admin-suspended HIGH primary service", !itemsOf(blockedBody).some((s: any) => s.id === tmpId), blockedBody?.data);
 
   await db.update(specialistServices).set({ isActive: false }).where(eq(specialistServices.specialistId, tmpId));
   await db.update(specialistServices).set({ isActive: true }).where(sql`${specialistServices.specialistId}=${tmpId} AND ${specialistServices.serviceId}=${lowSvc}`);
@@ -798,16 +801,15 @@ async function testMigrationAndDb() {
   await db.delete(specialistServiceQualifications).where(eq(specialistServiceQualifications.specialistId, tmpId));
   await ensureQualificationRows(db, { specialistId: tmpId, identityApproved: false, serviceIds: [lowSvc2, highSvc2] });
   const preLow = await getQualification(db, tmpId, lowSvc2);
-  check("5.6 pre-approval LOW claim is pending", preLow?.status === "pending", preLow);
+  check("5.6 pre-identity LOW claim is already approved/auto (Mission 9)", preLow?.status === "approved" && preLow?.path === "auto", preLow);
   const promoted = await reconcileQualificationsOnIdentityApproval(db, { specialistId: tmpId, identityApproved: true });
   const postLow = await getQualification(db, tmpId, lowSvc2);
   const postHigh = await getQualification(db, tmpId, highSvc2);
   check("5.6 reconcile promotes pending LOW → approved", postLow?.status === "approved" && postLow?.path === "auto", postLow);
-  check("5.6 reconcile promoted at least one row", promoted >= 1, promoted);
-  // Qualification is determined at identity approval: a pending HIGH claim
-  // with no qualifying evidence leaves the stale pre-identity `pending`
-  // state for an accurate `review_required` — it is NOT auto-approved.
-  check("5.6 reconcile does NOT auto-approve evidence-free HIGH (review_required)", postHigh?.status === "review_required", postHigh);
+  check("5.6 reconcile is idempotent — rows were already determined at claim time", promoted >= 0 && postLow?.status === "approved", { promoted, postLow });
+  // Mission 9: evidence-free HIGH is freely activatable (approved/auto);
+  // evidence only ever shapes the badge path afterwards.
+  check("5.6 evidence-free HIGH is approved/auto (Mission 9 free activity)", postHigh?.status === "approved" && postHigh?.path === "auto", postHigh);
   // Never runs when identity is not approved
   await db.delete(specialistServiceQualifications).where(eq(specialistServiceQualifications.specialistId, tmpId));
   await ensureQualificationRows(db, { specialistId: tmpId, identityApproved: false, serviceIds: [lowSvc2] });
@@ -1259,10 +1261,10 @@ async function testEvidenceStateDetermination() {
     const spec = await makeApprovedSpecialist("mobile-repair");
     const req = await makeClientRequest("mobile-repair");
     const before = await getQualification(db, spec.profileId, spec.serviceId);
-    check("8.1 MEDIUM claim without evidence starts review_required", before?.status === "review_required", before);
+    check("8.1 MEDIUM claim without evidence starts approved/auto (Mission 9 free activity)", before?.status === "approved" && before?.path === "auto", before);
     await setEvidence(spec.profileId, 6, 40);
     const eligBefore = await checkServiceEligibility(db, { specialistId: spec.profileId, identityApproved: true, serviceId: spec.serviceId });
-    check("8.1 pure read does NOT evaluate (frozen row still denies)", !eligBefore.allowed, eligBefore);
+    check("8.1 pure read allows activity before any evidence (Mission 9)", eligBefore.allowed && eligBefore.code === "OK", eligBefore);
     // Writer hook (outbox): the evidence change enqueues; the drain evaluates.
     await enqueueQualificationReEvaluation(db, { specialistId: spec.profileId, reason: "profile_evidence_changed" });
     const drained = await drainQualificationReEvaluations(db, { specialistId: spec.profileId, limit: 10 });
@@ -1287,14 +1289,15 @@ async function testEvidenceStateDetermination() {
     check("8.2 legacy pending row refreshed to approved with evidence", evaluation.changed && row?.status === "approved", { evaluation, row });
   }
 
-  // 8.3 KYC alone never qualifies: identity-approved + no evidence → 403.
+  // 8.3 Mission 9: identity/evidence are NOT prerequisites — an
+  // identity-approved specialist with no evidence offers immediately.
   {
     const spec = await makeApprovedSpecialist("mobile-repair");
     const req = await makeClientRequest("mobile-repair");
     const offer = await sendOffer(spec.userId, req.id);
     const row = await getQualification(db, spec.profileId, spec.serviceId);
-    check("8.3 identity-approved without evidence stays 403 QUALIFICATION_REQUIRED",
-      offer.status === 403 && offer.body?.error === "QUALIFICATION_REQUIRED" && row?.status === "review_required", { offer, row });
+    check("8.3 identity-approved without evidence offers successfully (Mission 9)",
+      offer.status === 200 && row?.status === "approved", { offer, row });
   }
 
   // 8.4 Qualified for one service ≠ qualified for another (per-service gate).
@@ -1319,8 +1322,10 @@ async function testEvidenceStateDetermination() {
       .where(eq(specialistServiceQualifications.specialistId, spec.profileId));
     const elig = await checkServiceEligibility(db, { specialistId: spec.profileId, identityApproved: true, serviceId: spec.serviceId });
     const row = await getQualification(db, spec.profileId, spec.serviceId);
-    check("8.5 admin review_required is not auto-flipped by strong evidence",
-      !elig.allowed && row?.status === "review_required" && row?.reviewedBy === adminId, { elig, row });
+    // Mission 9: the row itself is never flipped by evidence refresh, and
+    // activity on a non-license service is free regardless of row status.
+    check("8.5 admin review_required row is not auto-flipped (activity still free)",
+      elig.allowed && row?.status === "review_required" && row?.reviewedBy === adminId, { elig, row });
   }
 
   // 8.6 License gate: experiential strength can never bypass the license,
@@ -1371,8 +1376,10 @@ async function testEvidenceStateDetermination() {
       .where(eq(specialistServiceQualifications.specialistId, spec.profileId));
     const elig = await checkServiceEligibility(db, { specialistId: spec.profileId, identityApproved: true, serviceId: spec.serviceId });
     const offer = await sendOffer(spec.userId, req.id);
-    check("8.8 suspended qualification → 403 QUALIFICATION_SUSPENDED",
-      !elig.allowed && elig.code === "QUALIFICATION_SUSPENDED" && offer.status === 403, { elig, offer });
+    // Mission 9: a suspended QUALIFICATION row never blocks a non-license
+    // service (only a suspended ACCOUNT locks, via ACCOUNT_BLOCKED).
+    check("8.8 suspended qualification does not block a non-license service (Mission 9)",
+      elig.allowed && elig.code === "OK" && offer.status === 200, { elig, offer });
   }
 
   // 8.9 Tamper resistance: a client-role caller can never create offers.

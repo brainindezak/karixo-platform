@@ -30,6 +30,7 @@ import {
 import { signedProfileTxCall } from "@/services/profile/signed-profile-db";
 import { safeDbErrorDetail } from "@/core/observability/error-code";
 import { reconcileQualificationsOnIdentityApproval } from "@/core/trust/qualification-db";
+import { recomputeProfessionalTrustForOwner, notifyTrustTechnicalFailure } from "@/core/trust/professionalTrust";
 import { refreshProfileCompletionScoreInTransaction } from "@/core/specialist/profileCompletion-db";
 
 // ─── SPECIALIST ONBOARDING IDENTITY (integrated registration flow) ───────────
@@ -523,6 +524,9 @@ async function runPersonInfo(auth: SpecialistAuth) {
 
   if (outcome.status === "VERIFIED") {
     return NextResponse.json({ success: true, data: persisted }, { headers: PRIVATE_HEADERS });
+  }
+  if (outcome.status !== "MISMATCH") {
+    await notifyTrustTechnicalFailure({ userId: auth.userId, inquiry: "personinfo" });
   }
   return failureResponse(outcome, "PERSONINFO_MISMATCH", "استعلام اطلاعات هویتی نتیجهٔ منطبق نداد؛ در صورت اطمینان از صحت اطلاعات با پشتیبانی تماس بگیرید", persisted);
 }

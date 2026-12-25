@@ -17,6 +17,7 @@ import {
 import { logActivity } from "../../_lib/activity";
 import { requireCapability } from "../../_lib/capability";
 import { refreshProfileCompletionScore } from "@/core/specialist/profileCompletion-db";
+import { recomputeProfessionalTrustForOwner } from "@/core/trust/professionalTrust";
 
 // ─── KARIXO SPECIALIST PROFILE API ─────────────────────────────────────────
 // GET  /api/specialists/me  → full professional profile (own data only)
