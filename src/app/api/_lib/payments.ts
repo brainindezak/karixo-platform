@@ -206,7 +206,6 @@ export async function createPaymentForRequest(
       ok: false, status: 409, error: "CONTRACT_SNAPSHOT_MISSING",
       message: "قرارداد یافت نشد و ایجاد پرداخت ممکن نیست",
     };
-    void created;
   }
 
   const quote = contract

@@ -185,7 +185,7 @@ export async function POST(
         return NextResponse.json({
           success: true,
           message: "این پیشنهاد قبلاً پذیرفته شده است",
-          data: { offerId: id, status: "accepted", nextStep: "payment" },
+          data: { offerId: id, status: "accepted", nextStep: "workspace" },
         });
       case "not_acceptable":
         return NextResponse.json(

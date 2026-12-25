@@ -35,6 +35,12 @@ function mapAmountVersion(row: typeof contractAmountVersions.$inferSelect): Cont
 export async function issueCommissionInvoice(
   identity: RlsUserIdentity,
   contractId: string,
+  // v2 completion finalization: the trigger is an already-authorised
+  // participant action (customer confirming the declared final amount, or
+  // the specialist's own declaration). The caller route MUST have verified
+  // participation before passing allowParticipantTrigger; createdByUserId
+  // records the actual trigger actor for audit.
+  opts?: { allowParticipantTrigger?: boolean; createdByUserId?: string },
 ): Promise<IssueCommissionInvoiceResult> {
   return withRlsUserTransaction(db, identity, async (tx) => {
     // Serialize invoice creation with amount-version proposal/approval so no
@@ -54,7 +60,7 @@ export async function issueCommissionInvoice(
       .innerJoin(specialistProfiles, eq(specialistProfiles.id, serviceContracts.specialistId))
       .where(eq(serviceContracts.id, contractId)).limit(1);
     if (!contract) return { kind: "not_found" } as const;
-    if (contract.specialistUserId !== identity.subject) return { kind: "not_specialist" } as const;
+    if (!opts?.allowParticipantTrigger && contract.specialistUserId !== identity.subject) return { kind: "not_specialist" } as const;
 
     const [existing] = await tx.select().from(commissionInvoices)
       .where(eq(commissionInvoices.contractId, contractId)).limit(1);
@@ -157,7 +163,7 @@ export async function issueCommissionInvoice(
       dueAt,
       graceUntil,
       status: "issued",
-      createdBy: identity.subject,
+      createdBy: opts?.createdByUserId ?? identity.subject,
       idempotencyKey,
     }).returning();
     return { kind: "created", invoice } as const;

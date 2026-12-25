@@ -101,6 +101,34 @@ export async function POST(req: NextRequest, { params }: Params) {
     if (result.kind === "not_found") return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
     if (result.kind === "conflict") return NextResponse.json({ error: "AMOUNT_VERSION_CONFLICT", data: serialize(result.row) }, { status: 409 });
     if (result.kind === "service_not_completed") return NextResponse.json({ error: "SERVICE_NOT_COMPLETED", message: "تأیید مبلغ نهایی تا ثبت تکمیل خدمت ممکن نیست" }, { status: 409 });
-    return NextResponse.json({ success: true, idempotent: result.kind === "already_approved", data: serialize(result.row) }, { headers: privateHeaders });
+
+    // Marketplace v2: when this approval completes bilateral agreement on a
+    // v2_direct contract's final amount, the commission invoice is issued
+    // (or the first-project exemption recorded) immediately. Participation
+    // was already verified inside the transaction above; issuance is
+    // idempotent per contract, so a retry is safe.
+    let commission: { status: string; invoiceKind?: string } | undefined;
+    if (decision === "approve" && result.row.status === "approved" && result.row.amountKind === "final") {
+      const [contract] = await db
+        .select({ workflowVersion: serviceContracts.workflowVersion })
+        .from(serviceContracts)
+        .where(eq(serviceContracts.id, contractId))
+        .limit(1);
+      if (contract?.workflowVersion === "v2_direct") {
+        const { issueCommissionInvoice } = await import("@/services/finance/commission-invoice-service");
+        const issued = await issueCommissionInvoice(
+          { kind: "user", subject: userId },
+          contractId,
+          { allowParticipantTrigger: true, createdByUserId: userId },
+        );
+        commission = { status: "issued", invoiceKind: issued.kind };
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      idempotent: result.kind === "already_approved",
+      data: { ...serialize(result.row), ...(commission ? { commission } : {}) },
+    }, { headers: privateHeaders });
   });
 }
