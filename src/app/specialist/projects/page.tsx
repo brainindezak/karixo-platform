@@ -124,6 +124,15 @@ export default function SpecialistProjectsPage() {
   const [completeTarget, setCompleteTarget] = useState<Project | null>(null);
   const [completing, setCompleting] = useState(false);
   const [completionNote, setCompletionNote] = useState("");
+  const [finalAmountInput, setFinalAmountInput] = useState("");
+  const [directReceiptConfirmed, setDirectReceiptConfirmed] = useState(false);
+
+  const openCompleteModal = (project: Project) => {
+    setFinalAmountInput(String(project.price ?? ""));
+    setDirectReceiptConfirmed(false);
+    setCompletionNote("");
+    setCompleteTarget(project);
+  };
   const [activeTab, setActiveTab] = useState(searchParams.get("tab") || "active");
 
   const loadProjects = () => {
@@ -172,6 +181,15 @@ export default function SpecialistProjectsPage() {
 
   const completeService = async () => {
     if (!completeTarget) return;
+    const finalAmountMinor = finalAmountInput.replace(/[^\d]/g, "");
+    if (!finalAmountMinor || BigInt(finalAmountMinor) <= 0n) {
+      showToast("error", "مبلغ نهایی دریافت‌شده از مشتری را وارد کنید");
+      return;
+    }
+    if (!directReceiptConfirmed) {
+      showToast("error", "دریافت مستقیم مبلغ از مشتری را تأیید کنید");
+      return;
+    }
     setCompleting(true);
     playClickTick();
     try {
@@ -183,14 +201,29 @@ export default function SpecialistProjectsPage() {
           currentStatus: completeTarget.requestStatus,
           action: "complete_service",
           completionNote: completionNote.trim() || undefined,
+          finalAmountMinor,
+          directReceiptConfirmed: true,
         }),
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        showToast("success", data.message || "تکمیل خدمت ثبت شد");
         setCompleteTarget(null);
-        setCompletionNote("");
-        loadProjects();
+        const commission = data.data?.commission as
+          | { status?: string; amountMinor?: string; currency?: string }
+          | undefined;
+        if (commission?.status === "issued") {
+          showToast(
+            "success",
+            `پایان خدمت ثبت شد؛ کمیسیون ${commission.amountMinor ? formatToman(Number(commission.amountMinor)) : ""} صادر شده و تا پرداخت آن، دسترسی شما محدود است`,
+          );
+          setTimeout(() => { window.location.assign("/specialist/commission"); }, 600);
+        } else if (commission?.status === "exempt") {
+          showToast("success", "پایان خدمت ثبت شد؛ این پروژه مشمول کمیسیون نیست");
+          loadProjects();
+        } else {
+          showToast("success", data.message || "تکمیل خدمت ثبت شد");
+          loadProjects();
+        }
       } else {
         showToast("error", data.message || "خطا در ثبت تکمیل");
       }
@@ -387,7 +420,7 @@ export default function SpecialistProjectsPage() {
                   {canComplete(project) && (
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
                       <span className="text-xs text-text-secondary">کار شما به پایان رسیده است؟</span>
-                      <Button size="sm" variant="success" onClick={() => setCompleteTarget(project)}>
+                      <Button size="sm" variant="success" onClick={() => openCompleteModal(project)}>
                         <CheckCircle size={13} className="ml-1" />
                         اعلام اتمام و تکمیل کار
                       </Button>
@@ -420,6 +453,33 @@ export default function SpecialistProjectsPage() {
         size="sm"
       >
         <div className="space-y-4 py-2">
+          <p className="text-xs leading-relaxed text-text-secondary">
+            مبلغ نهایی‌ای را که مستقیماً از مشتری دریافت کرده‌اید وارد کنید. با ثبت پایان خدمت،
+            کمیسیون پروژه (در صورت شمول) بلافاصله محاسبه می‌شود و تا پرداخت آن، دسترسی شما محدود خواهد بود؛
+            اولین پروژه تکمیل‌شده هر متخصص بدون کمیسیون است.
+          </p>
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-text">مبلغ نهایی دریافتی (تومان)</span>
+            <input
+              value={finalAmountInput}
+              onChange={(e) => setFinalAmountInput(e.target.value.replace(/[^\d]/g, ""))}
+              inputMode="numeric"
+              dir="ltr"
+              placeholder="مثلاً 2000000"
+              className="w-full rounded-xl border border-border bg-surface-muted px-3 py-2 text-left text-xs text-text outline-none focus:border-accent"
+              aria-label="مبلغ نهایی دریافتی"
+            />
+          </label>
+          <label className="flex items-start gap-2 text-xs leading-relaxed text-text-secondary">
+            <input
+              type="checkbox"
+              checked={directReceiptConfirmed}
+              onChange={(e) => setDirectReceiptConfirmed(e.target.checked)}
+              className="mt-0.5"
+              aria-label="تأیید دریافت مستقیم مبلغ"
+            />
+            تأیید می‌کنم مبلغ نهایی را مستقیماً از مشتری دریافت کرده‌ام.
+          </label>
           <p className="text-xs leading-relaxed text-text-secondary">
             لطفاً یادداشت کوتاهی درباره انجام کار بنویسید (برای کارفرما ارسال می‌شود):
           </p>

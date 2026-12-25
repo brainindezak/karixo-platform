@@ -11,7 +11,7 @@ import { requireCapability } from "../../_lib/capability";
 import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMachine";
 import { withRlsUserTransaction } from "@/db/rls-identity";
 import { extractIp } from "@/core/utils/userAgent";
-import { declareV2Completion, finalizeV2Completion, parseFinalAmountMinor } from "../../_lib/v2-completion";
+import { declareV2Completion, finalizeV2Completion, parseFinalAmountMinor, serializeV2CommissionOutcome } from "../../_lib/v2-completion";
 
 /** Internal: a payment landed while this transition waited for the row lock. */
 class BookingPaymentRaceError extends Error {
@@ -172,7 +172,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         return NextResponse.json({ error: "FORBIDDEN", message: "فقط متخصص این رزرو می‌تواند پایان خدمت را اعلام کند" }, { status: 403 });
       }
       if (declared.kind === "already_invoiced") {
-        return NextResponse.json({ error: "ALREADY_INVOICED", message: "کمیسیون این قرارداد قبلاً صادر شده است" }, { status: 409 });
+        return NextResponse.json({ error: "ALREADY_INVOICED", message: "کمیسیون این قرارداد قبلاً پرداخت شده است" }, { status: 409 });
       }
       if (declared.kind === "amount_disputed" || declared.kind === "open_dispute") {
         return NextResponse.json({ error: "AMOUNT_DISPUTED", message: "به‌دلیل اختلاف مبلغ باز، ثبت پایان خدمت ممکن نیست" }, { status: 409 });
@@ -191,7 +191,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           updatedAt: new Date().toISOString(),
           contractId: declared.contractId,
           amountVersionId: declared.versionId,
-          commission: { status: "awaiting_customer_confirmation" },
+          commission: serializeV2CommissionOutcome(declared.commission),
         },
         message: result.message,
       });
@@ -327,8 +327,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     } catch { /* pending rows remain for the next drain */ }
   }
 
-  // Marketplace v2: customer confirmation finalizes the declared amount and
-  // immediately issues the commission invoice (idempotent, retryable).
+  // Marketplace v2: customer confirmation records satisfaction / closure on
+  // the declared amount and ensures the commission outcome settled at the
+  // specialist's declaration (idempotent, retryable).
   let v2Commission: { status: string; invoiceKind?: string } | undefined;
   if (txResult.updated.status === "customer_confirmed") {
     const [v2Contract] = await db

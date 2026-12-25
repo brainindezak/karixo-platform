@@ -1421,7 +1421,11 @@ export const contractAmountVersions = pgTable("contract_amount_versions", {
 export const commissionInvoices = pgTable("commission_invoices", {
   id: uuid("id").primaryKey().defaultRandom(),
   invoiceNumber: varchar("invoice_number", { length: 180 }).notNull().unique(),
-  contractId: text("contract_id").notNull().unique().references(() => serviceContracts.id, { onDelete: "restrict" }),
+  // Not unique since 0137: a superseded unpaid invoice (amount revised after
+  // the specialist's declaration) is voided and preserved, and a new
+  // per-version invoice takes its place. At most one active invoice per
+  // contract is enforced by the issuance service under advisory locks.
+  contractId: text("contract_id").notNull().references(() => serviceContracts.id, { onDelete: "restrict" }),
   amountVersionId: uuid("amount_version_id").notNull().unique().references(() => contractAmountVersions.id, { onDelete: "restrict" }),
   specialistId: text("specialist_id").notNull().references(() => specialistProfiles.id, { onDelete: "restrict" }),
   specialistUserId: text("specialist_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),

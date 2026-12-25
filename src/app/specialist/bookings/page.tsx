@@ -13,6 +13,7 @@ import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import { showToast } from "@/components/ui/Toast";
 import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
+import { Modal } from "@/components/ui/Modal";
 
 interface Booking {
   id: string;
@@ -40,6 +41,69 @@ export default function SpecialistBookingsPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<string>("all");
+  const [completeTarget, setCompleteTarget] = useState<Booking | null>(null);
+  const [completing, setCompleting] = useState(false);
+  const [finalAmountInput, setFinalAmountInput] = useState("");
+  const [directReceiptConfirmed, setDirectReceiptConfirmed] = useState(false);
+
+  const openCompleteModal = (booking: Booking) => {
+    setFinalAmountInput(String(booking.price ?? "").replace(/[^\d]/g, ""));
+    setDirectReceiptConfirmed(false);
+    setCompleteTarget(booking);
+  };
+
+  const completeService = async () => {
+    if (!completeTarget) return;
+    const finalAmountMinor = finalAmountInput.replace(/[^\d]/g, "");
+    if (!finalAmountMinor || BigInt(finalAmountMinor) <= 0n) {
+      showToast("error", "مبلغ نهایی دریافت‌شده از مشتری را وارد کنید");
+      return;
+    }
+    if (!directReceiptConfirmed) {
+      showToast("error", "دریافت مستقیم مبلغ از مشتری را تأیید کنید");
+      return;
+    }
+    setCompleting(true);
+    playClickTick();
+    try {
+      const res = await fetch(`/api/bookings/${completeTarget.id}`, {
+        method: "PATCH",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "complete_service",
+          finalAmountMinor,
+          directReceiptConfirmed: true,
+        }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        playSuccessChime();
+        setCompleteTarget(null);
+        const commission = json.data?.commission as
+          | { status?: string; amountMinor?: string }
+          | undefined;
+        if (commission?.status === "issued") {
+          showToast(
+            "success",
+            `پایان خدمت ثبت شد؛ کمیسیون ${commission.amountMinor ? formatToman(Number(commission.amountMinor)) : ""} صادر شده و تا پرداخت آن، دسترسی شما محدود است`,
+          );
+          setTimeout(() => { window.location.assign("/specialist/commission"); }, 600);
+        } else if (commission?.status === "exempt") {
+          showToast("success", "پایان خدمت ثبت شد؛ این پروژه مشمول کمیسیون نیست");
+          setBookings((prev) => prev.map((b) => (b.id === completeTarget.id ? { ...b, status: json.data.status } : b)));
+        } else {
+          showToast("success", json.message || "پایان خدمت ثبت شد");
+          setBookings((prev) => prev.map((b) => (b.id === completeTarget.id ? { ...b, status: json.data.status } : b)));
+        }
+      } else {
+        showToast("error", json.message || "خطا در ثبت پایان خدمت");
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    } finally {
+      setCompleting(false);
+    }
+  };
 
   useEffect(() => {
     const load = async () => {
@@ -141,7 +205,7 @@ export default function SpecialistBookingsPage() {
                       <Button size="sm" onClick={() => handleAction(b.id, "start_service")}>شروع خدمت</Button>
                     )}
                     {b.status === "in_progress" && (
-                      <Button size="sm" variant="success" onClick={() => handleAction(b.id, "complete_service")}>تکمیل خدمت و ثبت اتمام</Button>
+                      <Button size="sm" variant="success" onClick={() => openCompleteModal(b)}>تکمیل خدمت و ثبت اتمام</Button>
                     )}
                     {(b.status === "pending" || b.status === "confirmed") && (
                       <Button size="sm" variant="outline" className="text-danger" onClick={() => handleAction(b.id, "cancel_by_specialist")}>لغو رزرو</Button>
@@ -154,6 +218,51 @@ export default function SpecialistBookingsPage() {
           </div>
         )}
       </div>
+
+      <Modal
+        open={completeTarget !== null}
+        onClose={() => setCompleteTarget(null)}
+        title="تأیید پایان خدمت"
+        size="sm"
+      >
+        <div className="space-y-4 py-2">
+          <p className="text-xs leading-relaxed text-text-secondary">
+            مبلغ نهایی‌ای را که مستقیماً از مشتری دریافت کرده‌اید وارد کنید. با ثبت پایان خدمت،
+            کمیسیون پروژه (در صورت شمول) بلافاصله محاسبه می‌شود و تا پرداخت آن، دسترسی شما محدود خواهد بود؛
+            اولین پروژه تکمیل‌شده هر متخصص بدون کمیسیون است.
+          </p>
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-text">مبلغ نهایی دریافتی (تومان)</span>
+            <input
+              value={finalAmountInput}
+              onChange={(e) => setFinalAmountInput(e.target.value.replace(/[^\d]/g, ""))}
+              inputMode="numeric"
+              dir="ltr"
+              placeholder="مثلاً 2000000"
+              className="w-full rounded-xl border border-border bg-surface-muted px-3 py-2 text-left text-xs text-text outline-none focus:border-accent"
+              aria-label="مبلغ نهایی دریافتی"
+            />
+          </label>
+          <label className="flex items-start gap-2 text-xs leading-relaxed text-text-secondary">
+            <input
+              type="checkbox"
+              checked={directReceiptConfirmed}
+              onChange={(e) => setDirectReceiptConfirmed(e.target.checked)}
+              className="mt-0.5"
+              aria-label="تأیید دریافت مستقیم مبلغ"
+            />
+            تأیید می‌کنم مبلغ نهایی را مستقیماً از مشتری دریافت کرده‌ام.
+          </label>
+          <div className="flex gap-2">
+            <Button className="flex-1" variant="success" onClick={completeService} loading={completing}>
+              ثبت پایان خدمت
+            </Button>
+            <Button variant="outline" onClick={() => setCompleteTarget(null)}>
+              انصراف
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </AppPage>
   );
 }

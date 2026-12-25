@@ -135,6 +135,7 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       myInvitationsRoute,
       commissionInvoicesRoute,
       commissionCallbackRoute,
+      decisionRoute,
       { db, pool: appPool },
       { runWithRlsUserIdentity, signRlsUserIdentity },
       { sql },
@@ -152,6 +153,7 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       import("../../src/app/api/specialists/me/invitations/route"),
       import("../../src/app/api/specialists/me/commission-invoices/route"),
       import("../../src/app/api/payments/commission/callback/route"),
+      import("../../src/app/api/contracts/[contractId]/amount-versions/[versionId]/decision/route"),
       import("../../src/db"),
       import("../../src/db/rls-identity"),
       import("drizzle-orm"),
@@ -211,20 +213,7 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       assert.equal(accepted.json!.data.nextStep, "workspace");
       return offerId;
     }
-    async function declareAndFinalize(requestId: string, specialistKey: string, specialistUserId: string, finalAmount: number) {
-      const declared = await declareV2Completion({
-        identity: { kind: "user", subject: specialistUserId },
-        actorUserId: specialistUserId,
-        origin: "request",
-        originId: requestId,
-        finalAmountMinor: BigInt(finalAmount),
-        currency: "TOMAN",
-      });
-      assert.equal(declared.kind, "declared", `declaration failed: ${JSON.stringify(declared)}`);
-      const contractId = (declared as { contractId: string }).contractId;
-      const finalized = await finalizeV2Completion({ kind: "user", subject: cust }, contractId);
-      return { declared: declared as { contractId: string }, finalized };
-    }
+    const bizReplacer = (_key: string, value: unknown) => typeof value === "bigint" ? value.toString() : value;
 
     // ── A1: public channel — first project is commission-exempt ──────────
     const reqA1 = await createRequest();
@@ -256,15 +245,23 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       origin: "request", originId: reqA1.id, finalAmountMinor: 2_000_000n, currency: "TOMAN", note: "done",
     });
     assert.equal(declared1.kind, "declared");
+    // 0137: the commission outcome settles AT declaration — for the first
+    // project that is the exemption claim itself, before any confirmation.
+    assert.equal(declared1.kind === "declared" && declared1.commission.status, "exempt");
+    const redemptionAtDeclaration = await admin.query(
+      `SELECT count(*)::int n FROM public.specialist_first_commission_redemptions WHERE specialist_id=$1`, [sp1]);
+    assert.equal(redemptionAtDeclaration.rows[0].n, 1, "exemption must be claimed at declaration, before customer confirmation");
+    assert.equal(await specialistHasCommissionDue(s1), false, "first free project must never lock the specialist");
     // Idempotent retry of the declaration.
     const declaredRetry = await declareV2Completion({
       identity: { kind: "user", subject: s1 }, actorUserId: s1,
       origin: "request", originId: reqA1.id, finalAmountMinor: 2_000_000n, currency: "TOMAN",
     });
     assert.equal(declaredRetry.kind, "already_declared");
+    assert.equal(declaredRetry.kind === "already_declared" && declaredRetry.commission.status, "exempt");
     const invoicesBeforeConfirm = await admin.query(
       `SELECT count(*)::int n FROM public.commission_invoices WHERE contract_id=$1`, [contractA1Id]);
-    assert.equal(invoicesBeforeConfirm.rows[0].n, 0, "no invoice may exist before customer confirmation");
+    assert.equal(invoicesBeforeConfirm.rows[0].n, 0, "exempt project never gets an invoice");
 
     const confirmed1 = await transition("cust", {
       requestId: reqA1.id, currentStatus: "service_completed", action: "confirm_completion",
@@ -281,9 +278,28 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     await acceptProject(reqA2.id, "s1", 4_000_000);
     const started2 = await transition("s1", { requestId: reqA2.id, currentStatus: "specialist_selected", action: "start_service" });
     assert.equal(started2.status, 200);
-    const { finalized: fin2 } = await declareAndFinalize(reqA2.id, "s1", s1, 4_000_000);
-    assert.equal(fin2.kind, "finalized");
-    assert.equal(fin2.kind === "finalized" && fin2.invoice.kind, "created");
+    // 0137 timing: the specialist's declaration alone — BEFORE any customer
+    // confirmation — issues the invoice and activates the lock.
+    const declared2 = await declareV2Completion({
+      identity: { kind: "user", subject: s1 }, actorUserId: s1,
+      origin: "request", originId: reqA2.id, finalAmountMinor: 4_000_000n, currency: "TOMAN",
+    });
+    assert.equal(declared2.kind, "declared");
+    assert.equal(declared2.kind === "declared" && declared2.commission.status, "issued", "invoice must be created at declaration");
+    assert.equal(
+      declared2.kind === "declared" && declared2.commission.status === "issued" && declared2.commission.amountMinor,
+      200000n,
+    );
+    assert.equal(await specialistHasCommissionDue(s1), true, "lock must be active immediately after declaration, before customer confirmation");
+    const lockedBeforeConfirm = await requestsRoute.GET(jsonReq("http://localhost/api/requests", "s1", "GET"));
+    assert.equal(lockedBeforeConfirm.status, 423, "specialist APIs must be locked right after declaration");
+    await readJson(lockedBeforeConfirm);
+    // Customer confirmation afterwards only records satisfaction/closure.
+    const confirmed2 = await transition("cust", {
+      requestId: reqA2.id, currentStatus: "service_completed", action: "confirm_completion",
+    });
+    assert.equal(confirmed2.status, 200, `confirm_completion failed: ${JSON.stringify(confirmed2.json, bizReplacer)}`);
+    assert.equal(confirmed2.json?.data?.commission?.invoiceKind, "existing", "customer confirmation must not create a second invoice");
     const invoiceRow = await admin.query(
       `SELECT id, amount_minor, status, fee_policy_version, fee_type, fee_value FROM public.commission_invoices WHERE specialist_user_id=$1`, [s1]);
     assert.equal(invoiceRow.rows.length, 1);
@@ -342,6 +358,60 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     const attemptRows = await admin.query(
       `SELECT count(*)::int n FROM public.commission_payment_attempts WHERE invoice_id=$1 AND status='succeeded'`, [invoiceId]);
     assert.equal(attemptRows.rows[0].n, 1);
+
+    // ── E: amount corrected after declaration — invoice replaced ────────
+    // S1 (free quota already spent in A1) declares 1,000,000 (5% invoice
+    // issued + locked), the customer rejects the amount, and S1 re-declares
+    // the corrected 800,000: the stale invoice is voided (preserved) and a
+    // fresh one issued, with the lock continuous throughout.
+    const reqE = await createRequest();
+    await acceptProject(reqE.id, "s1", 1_000_000);
+    const contractEId = (await admin.query(
+      `SELECT id FROM public.service_contracts WHERE request_id=$1`, [reqE.id])).rows[0].id as string;
+    const startedE = await transition("s1", { requestId: reqE.id, currentStatus: "specialist_selected", action: "start_service" });
+    assert.equal(startedE.status, 200);
+    const declaredE1 = await declareV2Completion({
+      identity: { kind: "user", subject: s1 }, actorUserId: s1,
+      origin: "request", originId: reqE.id, finalAmountMinor: 1_000_000n, currency: "TOMAN",
+    });
+    assert.equal(declaredE1.kind, "declared");
+    assert.equal(declaredE1.kind === "declared" && declaredE1.commission.status, "issued");
+    const firstInvoiceId = declaredE1.kind === "declared" && declaredE1.commission.status === "issued"
+      ? declaredE1.commission.invoiceId : "";
+    assert.ok(firstInvoiceId);
+    assert.equal(await specialistHasCommissionDue(s1), true);
+    const declaredE1VersionId = declaredE1.kind === "declared" ? declaredE1.versionId : "";
+
+    const rejectRes = await decisionRoute.POST(
+      jsonReq(`http://localhost/api/contracts/${contractEId}/amount-versions/${declaredE1VersionId}/decision`, "cust", "POST",
+        { decision: "reject", reason: "مبلغ اعلامی با توافق ما همخوان نیست" }),
+      { params: Promise.resolve({ contractId: contractEId, versionId: declaredE1VersionId }) });
+    assert.equal(rejectRes.status, 200, `reject failed: ${JSON.stringify(await readJson(rejectRes), bizReplacer)}`);
+
+    const declaredE2 = await declareV2Completion({
+      identity: { kind: "user", subject: s1 }, actorUserId: s1,
+      origin: "request", originId: reqE.id, finalAmountMinor: 800_000n, currency: "TOMAN", note: "اصلاح مبلغ",
+    });
+    assert.equal(declaredE2.kind, "declared", `re-declaration failed: ${JSON.stringify(declaredE2, bizReplacer)}`);
+    assert.equal(
+      declaredE2.kind === "declared" && declaredE2.commission.status === "issued" && declaredE2.commission.amountMinor,
+      40_000n,
+      "replacement invoice must price the corrected amount (5% of 800,000)",
+    );
+    const invoicesE = await admin.query(
+      `SELECT id, status, amount_minor, void_reason FROM public.commission_invoices WHERE contract_id=$1 ORDER BY created_at`, [contractEId]);
+    assert.equal(invoicesE.rows.length, 2, "voided history preserved alongside the replacement");
+    assert.equal(invoicesE.rows[0].id, firstInvoiceId);
+    assert.equal(invoicesE.rows[0].status, "voided");
+    assert.equal(invoicesE.rows[0].void_reason, "amount_revised");
+    assert.equal(String(invoicesE.rows[1].amount_minor), "40000");
+    assert.equal(invoicesE.rows[1].status, "issued");
+    assert.equal(await specialistHasCommissionDue(s1), true, "lock is continuous across the replacement");
+    const confirmedE = await transition("cust", {
+      requestId: reqE.id, currentStatus: "service_completed", action: "confirm_completion",
+    });
+    assert.equal(confirmedE.status, 200, `confirm failed: ${JSON.stringify(confirmedE.json, bizReplacer)}`);
+    assert.equal(confirmedE.json?.data?.commission?.invoiceKind, "existing");
 
     // ── B: invitation channel ────────────────────────────────────────────
     const reqB = await createRequest("invite_only");
@@ -406,6 +476,7 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     const reqC2 = await createRequest();
     await acceptProject(reqC1.id, "s4", 1_000_000);
     await acceptProject(reqC2.id, "s4", 1_000_000);
+    const declaredOutcomes: string[] = [];
     for (const rid of [reqC1.id, reqC2.id]) {
       const startedC = await transition("s4", { requestId: rid, currentStatus: "specialist_selected", action: "start_service" });
       assert.equal(startedC.status, 200);
@@ -413,15 +484,19 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
         identity: { kind: "user", subject: s4 }, actorUserId: s4,
         origin: "request", originId: rid, finalAmountMinor: 1_000_000n, currency: "TOMAN",
       });
+      const outcomeStatus = declaredC.kind === "declared" ? declaredC.commission.status : "unexpected";
       assert.equal(declaredC.kind, "declared");
+      // The quota settles at declaration: exactly one exempt, one issued.
+      declaredOutcomes.push(outcomeStatus);
     }
+    assert.deepEqual([...declaredOutcomes].sort(), ["exempt", "issued"]);
     const contractIdsC = (await admin.query(
       `SELECT id FROM public.service_contracts WHERE specialist_id=$1 ORDER BY created_at`, [sp4])).rows.map((r) => r.id as string);
     assert.equal(contractIdsC.length, 2);
     const finals = await Promise.all(contractIdsC.map((cid) =>
       finalizeV2Completion({ kind: "user", subject: cust }, cid)));
     const kinds = finals.map((f) => (f.kind === "finalized" || f.kind === "already_finalized" ? f.invoice.kind : f.kind)).sort();
-    assert.deepEqual(kinds, ["created", "exempt"]);
+    assert.deepEqual(kinds, ["exempt", "existing"], "finalize after declaration must be ensure-only");
     const redemptionsC = await admin.query(
       `SELECT count(*)::int n FROM public.specialist_first_commission_redemptions WHERE specialist_id=$1`, [sp4]);
     assert.equal(redemptionsC.rows[0].n, 1);
