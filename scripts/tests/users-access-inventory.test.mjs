@@ -40,8 +40,16 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     // proven plain-read path (session user id in WHERE, identical explicit
     // projection) so the registered mobile survives a signed-RPC outage;
     // locked identity values still require the 0123 RPC. Owner-scoped only.
-    from: 45, innerJoin: 10, leftJoin: 23, rightJoin: 0, fullJoin: 0,
-    insert: 2, update: 16, delete: 0,
+    // Mission 9 (professional trust center): the staff-only trust-queue API
+    // adds three innerJoins to users to render each pending item's specialist
+    // display name inside the authenticated, permission-gated staff scope
+    // (explicit firstName/lastName projections, no wildcard, no public or
+    // pre-auth surface). Approving a profile photo adds one UPDATE writing
+    // users.avatarUrl to the just-approved file inside the same transaction
+    // as the visibility promotion — the single sanctioned promotion path;
+    // direct specialist avatar writes remain forbidden (PHOTO_REVIEW_REQUIRED).
+    from: 45, innerJoin: 13, leftJoin: 23, rightJoin: 0, fullJoin: 0,
+    insert: 2, update: 17, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,
     "no production/service file may issue direct DELETE users");
