@@ -804,6 +804,21 @@ export const requests = pgTable("requests", {
   budgetMax: decimal("budget_max", { precision: 15, scale: 2 }),
   preferredDate: timestamp("preferred_date", { withTimezone: true }),
   status: requestStatusEnum("status").notNull().default("created"),
+  // Marketplace v2 acquisition channel: public requests are listed in the
+  // marketplace view; invite_only requests are visible only to invited
+  // specialists (enforced in the view + definer helpers, migration 0130).
+  visibility: varchar("visibility", { length: 20 })
+    .$type<"public" | "invite_only">()
+    .notNull()
+    .default("public"),
+  sourceChannel: varchar("source_channel", { length: 40 })
+    .$type<
+      | "public_marketplace"
+      | "specialist_search_invitation"
+      | "mixed_marketplace"
+    >()
+    .notNull()
+    .default("public_marketplace"),
   selectedSpecialistId: text("selected_specialist_id").references(
     () => specialistProfiles.id
   ),
@@ -1351,6 +1366,13 @@ export const serviceContracts = pgTable(
     refundPolicyVersion: integer("refund_policy_version").notNull().default(1),
     disputePolicyVersion: integer("dispute_policy_version").notNull().default(1),
     paymentTerms: jsonb("payment_terms").$type<Record<string, unknown>>().default({}),
+    // v1_escrow: legacy customer-payment/escrow workflow (all pre-existing
+    // contracts). v2_direct: customer pays the specialist directly; Karixo
+    // charges only its snapshotted commission after completion.
+    workflowVersion: varchar("workflow_version", { length: 20 })
+      .$type<"v1_escrow" | "v2_direct">()
+      .notNull()
+      .default("v1_escrow"),
     status: varchar("status", { length: 40 }).notNull().default("active"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1462,6 +1484,111 @@ export const specialistFirstCommissionRedemptions = pgTable("specialist_first_co
   currency: varchar("currency", { length: 16 }).notNull(),
   redeemedAt: timestamp("redeemed_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("specialist_first_commission_redemptions_policy_version_idx").on(table.policyVersion)]);
+
+// ─── SPECIALIST INVITATIONS (v2 Path B) ────────────────────────────────────
+// A customer invitation for a specialist to offer on one request. An
+// invitation alone creates no contract and no financial obligation; the
+// specialist must still submit a real offer and the customer accept it —
+// the exact same acceptance path as public marketplace offers.
+export const specialistInvitations = pgTable(
+  "specialist_invitations",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id")
+      .notNull()
+      .references(() => requests.id, { onDelete: "cascade" }),
+    customerUserId: text("customer_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    specialistId: text("specialist_id")
+      .notNull()
+      .references(() => specialistProfiles.id, { onDelete: "cascade" }),
+    specialistUserId: text("specialist_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    status: varchar("status", { length: 32 })
+      .$type<
+        | "pending"
+        | "viewed"
+        | "declined"
+        | "expired"
+        | "withdrawn"
+        | "closed_after_acceptance"
+      >()
+      .notNull()
+      .default("pending"),
+    note: text("note"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    respondedAt: timestamp("responded_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("specialist_invitations_one_active")
+      .on(table.requestId, table.specialistId)
+      .where(sql`${table.status} in ('pending', 'viewed')`),
+    index("idx_specialist_invitations_specialist_status").on(
+      table.specialistUserId,
+      table.status,
+      table.createdAt,
+    ),
+    index("idx_specialist_invitations_request").on(table.requestId, table.createdAt),
+  ],
+);
+
+// ─── COMMISSION PAYMENT ATTEMPTS (v2, Zibal) ────────────────────────────────
+// One specialist-paid gateway attempt against one commission invoice. The
+// gateway trackId is unique; settlement requires server-side Verify proof.
+export const commissionPaymentAttempts = pgTable(
+  "commission_payment_attempts",
+  {
+    id: text("id").primaryKey(),
+    invoiceId: uuid("invoice_id")
+      .notNull()
+      .references(() => commissionInvoices.id, { onDelete: "restrict" }),
+    specialistId: text("specialist_id")
+      .notNull()
+      .references(() => specialistProfiles.id, { onDelete: "restrict" }),
+    specialistUserId: text("specialist_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    provider: varchar("provider", { length: 24 }).notNull().default("zibal"),
+    amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
+    currency: varchar("currency", { length: 16 }).notNull(),
+    status: varchar("status", { length: 32 })
+      .$type<
+        | "created"
+        | "redirected"
+        | "callback_received"
+        | "verifying"
+        | "succeeded"
+        | "failed"
+        | "unknown"
+        | "reconciliation_required"
+      >()
+      .notNull()
+      .default("created"),
+    gatewayRef: varchar("gateway_ref", { length: 255 }),
+    orderId: text("order_id").notNull(),
+    idempotencyKey: varchar("idempotency_key", { length: 220 }).notNull().unique(),
+    providerRefNumber: varchar("provider_ref_number", { length: 64 }),
+    failureReason: text("failure_reason"),
+    succeededAt: timestamp("succeeded_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("commission_payment_attempts_gateway_ref_unique")
+      .on(table.gatewayRef)
+      .where(sql`${table.gatewayRef} is not null`),
+    index("idx_commission_payment_attempts_invoice").on(table.invoiceId, table.createdAt),
+    index("idx_commission_payment_attempts_specialist").on(
+      table.specialistUserId,
+      table.status,
+      table.createdAt,
+    ),
+  ],
+);
 
 // ─── PAYMENT PLANS / MILESTONES ────────────────────────────────────────────
 export const paymentPlans = pgTable(
