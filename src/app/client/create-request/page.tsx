@@ -97,6 +97,7 @@ function CreateRequestForm() {
     address: "",
     preferredDate: "",
     isUrgent: false,
+    visibility: "public" as "public" | "invite_only" | "mixed",
   });
 
   // DB-authoritative catalog (active rows only, three-level rule enforced
@@ -190,6 +191,7 @@ function CreateRequestForm() {
           provinceId: form.provinceId,
           cityId: form.cityId,
           isUrgent: form.isUrgent,
+          visibility: form.visibility,
           attachments,
         }),
       });
@@ -350,6 +352,26 @@ function CreateRequestForm() {
           checked={form.isUrgent}
           onChange={(e) => setForm({ ...form, isUrgent: e.target.checked })}
         />
+
+        <section className="surface-card space-y-3 p-5 sm:p-6">
+          <h2 className="text-sm font-bold text-text-secondary">چه کسانی این درخواست را ببینند؟</h2>
+          <label className="block text-xs text-text-secondary" htmlFor="request-visibility">
+            دامنه نمایش درخواست
+          </label>
+          <select
+            id="request-visibility"
+            value={form.visibility}
+            onChange={(e) => setForm({ ...form, visibility: e.target.value as "public" | "invite_only" | "mixed" })}
+            className="w-full rounded-xl border border-border bg-transparent px-3 py-2.5 text-sm"
+          >
+            <option value="public">عمومی در بازار آزاد</option>
+            <option value="mixed">عمومی + دعوت مستقیم متخصصان منتخب</option>
+            <option value="invite_only">فقط متخصصان دعوت‌شده</option>
+          </select>
+          <p className="text-xs leading-6 text-text-secondary">
+            در حالت «فقط متخصصان دعوت‌شده»، درخواست در بازار آزاد نمایش داده نمی‌شود و فقط متخصصانی که مشخصاً دعوت می‌کنید می‌توانند پیشنهاد ثبت کنند.
+          </p>
+        </section>
 
         <section className="surface-card space-y-4 p-5 sm:p-6">
           <div className="flex items-center justify-between">

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { db } from "@/db";
 import { requests, specialistInvitations, specialistProfiles, users } from "@/db/schema";
@@ -170,6 +170,38 @@ export async function POST(req: NextRequest, { params }: Params) {
         skippedSpecialistIds: result.skipped,
       },
     }, { status: 201, headers: privateHeaders });
+  });
+}
+
+// ─── GET: invitations sent for this request (owner/staff) ─────────────────
+export async function GET(req: NextRequest, { params }: Params) {
+  return withCallerUser(req, async (auth) => {
+    const { id: requestId } = await params;
+    const role = auth.callerUser.user.role;
+    const isStaff = role === "admin" || role === "super_admin";
+    const [request] = await db.select({ userId: requests.userId }).from(requests)
+      .where(eq(requests.id, requestId)).limit(1);
+    if (!request || (!isStaff && request.userId !== auth.callerUser.user.id)) {
+      return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
+    }
+    const rows = await db
+      .select({
+        invitation: specialistInvitations,
+        firstName: users.firstName,
+        lastName: users.lastName,
+      })
+      .from(specialistInvitations)
+      .innerJoin(specialistProfiles, eq(specialistProfiles.id, specialistInvitations.specialistId))
+      .innerJoin(users, eq(users.id, specialistProfiles.userId))
+      .where(eq(specialistInvitations.requestId, requestId))
+      .orderBy(desc(specialistInvitations.createdAt));
+    return NextResponse.json({
+      success: true,
+      data: rows.map(({ invitation, firstName, lastName }) => ({
+        ...serializeInvitation(invitation),
+        specialistName: `${firstName ?? ""} ${lastName ?? ""}`.trim() || "متخصص",
+      })),
+    }, { headers: privateHeaders });
   });
 }
 
