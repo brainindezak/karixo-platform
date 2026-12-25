@@ -205,15 +205,35 @@ SET search_path=pg_catalog,public,pg_temp AS $function$
   WHERE i.specialist_user_id=public.karixo_rls_user_id()
   ORDER BY i.created_at DESC
 $function$;--> statement-breakpoint
+CREATE OR REPLACE FUNCTION public.karixo_rls_invited_request_detail(p_request_id text)
+RETURNS TABLE(id text, title varchar, description text, category_id text, service_id text,
+  province_id text, city_id text, budget_min numeric, budget_max numeric, is_urgent boolean,
+  offer_count int, live_offer_count int, status text, created_at timestamptz, preferred_date timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path=pg_catalog,public,pg_temp AS $function$
+  SELECT r.id, r.title, r.description, r.category_id, r.service_id, r.province_id, r.city_id,
+    r.budget_min, r.budget_max, r.is_urgent, r.offer_count,
+    (SELECT COUNT(*)::int FROM public.offers o WHERE o.request_id=r.id AND o.status::text IN ('pending','accepted')),
+    r.status::text, r.created_at, r.preferred_date
+  FROM public.requests r
+  WHERE r.id=p_request_id
+    AND r.status::text IN ('waiting_for_offers','offers_received')
+    AND EXISTS(SELECT 1 FROM public.specialist_invitations i
+      WHERE i.request_id=r.id AND i.specialist_user_id=public.karixo_rls_user_id()
+        AND i.status IN ('pending','viewed'))
+$function$;--> statement-breakpoint
 DO $v2_helper_grants$
 BEGIN
   REVOKE ALL ON FUNCTION public.karixo_rls_commission_attempt_by_track(text) FROM PUBLIC,authenticated;
   REVOKE ALL ON FUNCTION public.karixo_rls_my_invitations() FROM PUBLIC,authenticated;
+  REVOKE ALL ON FUNCTION public.karixo_rls_invited_request_detail(text) FROM PUBLIC,authenticated;
   GRANT EXECUTE ON FUNCTION public.karixo_rls_commission_attempt_by_track(text) TO karixo_runtime;
   GRANT EXECUTE ON FUNCTION public.karixo_rls_my_invitations() TO karixo_runtime;
+  GRANT EXECUTE ON FUNCTION public.karixo_rls_invited_request_detail(text) TO karixo_runtime;
   IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='karixo_backend_api') THEN
     GRANT EXECUTE ON FUNCTION public.karixo_rls_commission_attempt_by_track(text) TO karixo_backend_api;
     GRANT EXECUTE ON FUNCTION public.karixo_rls_my_invitations() TO karixo_backend_api;
+    GRANT EXECUTE ON FUNCTION public.karixo_rls_invited_request_detail(text) TO karixo_backend_api;
   END IF;
 END
 $v2_helper_grants$;--> statement-breakpoint
