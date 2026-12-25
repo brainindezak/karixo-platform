@@ -47,10 +47,16 @@ import { serviceSlugFromId } from "./service-ids";
  *
  * The schema comment used to advertise `business` and `portfolio` types that NO
  * route accepted, so uploads of them were impossible while the comment implied
- * otherwise. They are deliberately absent here; add them to this array (and the
- * constraint) before any route accepts them.
+ * otherwise. Migration 0127 widened the constraint (and this array) with the
+ * professional-trust evidence types — education, experience,
+ * professional_experience, business — so specialists can actually submit the
+ * documents the trust engine scores. `portfolio` remains absent: portfolio
+ * items are not verification documents.
  */
-export const DOCUMENT_TYPES = ["national_card", "selfie", "license", "certificate"] as const;
+export const DOCUMENT_TYPES = [
+  "national_card", "selfie", "license", "certificate",
+  "education", "experience", "professional_experience", "business",
+] as const;
 
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
@@ -60,6 +66,10 @@ export const DOCUMENT_LABEL_FA: Record<DocumentType, string> = {
   selfie: "عکس سلفی با کارت ملی",
   license: "پروانه کسب یا مجوز صنفی",
   certificate: "گواهینامه فنی و حرفه‌ای",
+  education: "مدرک تحصیلی",
+  experience: "مدرک سابقه کاری",
+  professional_experience: "مدرک سابقه حرفه‌ای",
+  business: "پروانه کسب",
 };
 
 /** Persian upload guidance — replaces DOC_DEFS' `description` field. */
@@ -68,6 +78,10 @@ export const DOCUMENT_DESCRIPTION_FA: Record<DocumentType, string> = {
   selfie: "عکس شفاف چهره در کنار کارت ملی جهت احراز چهره",
   license: "پروانه کسب معتبر یا معرفی‌نامه از اتحادیه صنفی",
   certificate: "مدارک تخصصی، دوره‌های مهارتی و تقدیرنامه‌ها",
+  education: "آخرین مدرک تحصیلی یا گواهی اشتغال به تحصیل مرتبط",
+  experience: "سابقه بیمه، نامه اشتغال به کار یا گواهی سابقه از کارفرما",
+  professional_experience: "رزومه یا گواهی سابقه حرفه‌ای در تخصص مرتبط",
+  business: "پروانه کسب یا جواز فعالیت واحد صنفی",
 };
 
 /** Lucide icon name per document type (the UI maps it to a component). */
@@ -76,6 +90,10 @@ export const DOCUMENT_ICON: Record<DocumentType, "file-text" | "camera" | "award
   selfie: "camera",
   license: "award",
   certificate: "award",
+  education: "award",
+  experience: "file-text",
+  professional_experience: "file-text",
+  business: "award",
 };
 
 export function isDocumentType(value: unknown): value is DocumentType {

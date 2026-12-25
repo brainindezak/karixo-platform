@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import {
   Briefcase,
   CheckCircle,
@@ -35,6 +36,63 @@ import {
 import { useRequestsQuery } from "@/core/hooks/queries/requests";
 import { useCapabilitiesQuery } from "@/core/hooks/queries/capabilities";
 import { CapabilityDashboard } from "@/components/specialist/capability/CapabilityDashboard";
+
+// ─── Mission 9: «پیشنهادهای افزایش اعتماد» ────────────────────────────────────
+// Encouraging, actionable optional steps. Activity is already free; these
+// only raise the professional trust score. Fetched from the central trust
+// endpoint so dashboard, notifications and the trust center always agree.
+function TrustSuggestionsCard() {
+  const [suggestions, setSuggestions] = useState<{ titleFa: string; bodyFa: string; href: string }[]>([]);
+  const [score, setScore] = useState<number | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/specialists/me/trust", { cache: "no-store" });
+        const json = await res.json().catch(() => null);
+        if (cancelled || !json?.success) return;
+        setSuggestions(Array.isArray(json.data?.suggestions) ? json.data.suggestions : []);
+        setScore(typeof json.data?.professionalTrust?.score === "number" ? json.data.professionalTrust.score : null);
+      } catch { /* card simply stays hidden */ }
+      finally { if (!cancelled) setLoaded(true); }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+  if (!loaded || score === null) return null;
+  return (
+    <div className="surface-card p-5 space-y-3">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <h2 className="text-sm font-bold flex items-center gap-2">
+          <ShieldCheck size={16} className="text-success" />
+          پیشنهادهای افزایش اعتماد
+        </h2>
+        <Badge variant="success" size="sm">امتیاز حرفه‌ای: {score.toLocaleString("fa-IR")} از ۱۰۰</Badge>
+      </div>
+      <p className="text-[11px] leading-relaxed text-text-secondary">
+        فعالیت شما آزاد است و برای کار کردن لازم نیست این مراحل را انجام دهید؛ هرکدام که انجام دهید، اعتماد مشتری‌ها بیشتر می‌شود.
+      </p>
+      {suggestions.length === 0 ? (
+        <p className="text-xs text-success flex items-center gap-1"><CheckCircle size={13} /> همهٔ مراحل اعتماد تکمیل شده است.</p>
+      ) : (
+        <ul className="grid gap-2 sm:grid-cols-2">
+          {suggestions.map((s) => (
+            <li key={s.titleFa}>
+              <Link href={s.href} className="block rounded-2xl border border-border bg-surface-muted/40 px-4 py-3 hover:border-accent transition-colors">
+                <span className="block text-xs font-bold">{s.titleFa}</span>
+                <span className="block text-[11px] text-text-secondary mt-0.5 leading-relaxed">{s.bodyFa}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Link href="/specialist/trust" className="inline-flex items-center gap-1 text-[11px] font-bold text-accent hover:underline">
+        رفتن به مرکز اعتماد و اعتبار حرفه‌ای
+        <ChevronLeft size={12} />
+      </Link>
+    </div>
+  );
+}
 
 // ─── Permanent احراز صلاحیت entry point on the specialist dashboard ──────────
 // So a specialist who closed the verification flow is never lost: they always
@@ -271,6 +329,8 @@ function LegacySpecialistDashboard() {
           data={qualifications}
           loading={qualificationsQuery.isPending}
         />
+
+        <TrustSuggestionsCard />
 
         <Link
           href="/specialist/services"

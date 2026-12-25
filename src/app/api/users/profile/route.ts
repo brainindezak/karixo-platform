@@ -148,7 +148,7 @@ export async function PATCH(req: NextRequest) {
     else if (auth.callerUser.user.role === "specialist") {
       return NextResponse.json({
         error: "PHOTO_REVIEW_REQUIRED",
-        message: "انتشار یا تغییر تصویر پروفایل متخصص تا اتصال مسیر بازبینی انسانی مجاز نیست",
+        message: "تصویر پروفایل متخصص فقط پس از تایید از مرکز اعتماد منتشر می‌شود",
       }, { status: 403 });
     } else if (typeof input.avatarUrl === "string" && input.avatarUrl.length <= MAX_AVATAR && isSafeAvatarUrl(input.avatarUrl)) patch.avatarUrl = input.avatarUrl;
     else return validationError("آدرس تصویر پروفایل نامعتبر است");

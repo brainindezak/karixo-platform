@@ -30,6 +30,7 @@ import {
 import { signedProfileTxCall } from "@/services/profile/signed-profile-db";
 import { safeDbErrorDetail } from "@/core/observability/error-code";
 import { reconcileQualificationsOnIdentityApproval } from "@/core/trust/qualification-db";
+import { recomputeProfessionalTrustForOwner, notifyTrustTechnicalFailure, notifyTrustIdentityMismatch } from "@/core/trust/professionalTrust";
 import { refreshProfileCompletionScoreInTransaction } from "@/core/specialist/profileCompletion-db";
 
 // ─── SPECIALIST ONBOARDING IDENTITY (integrated registration flow) ───────────
@@ -417,6 +418,13 @@ async function runShahkar(auth: SpecialistAuth, input: z.infer<typeof shahkarSch
   if (outcome.status === "VERIFIED") {
     return NextResponse.json({ success: true, data: persisted }, { headers: PRIVATE_HEADERS });
   }
+  // Distinct notices: a data mismatch (submitted values vs official
+  // records) is never conflated with a technical provider failure.
+  if (outcome.status === "MISMATCH") {
+    await notifyTrustIdentityMismatch({ userId: auth.userId, inquiry: "shahkar" });
+  } else {
+    await notifyTrustTechnicalFailure({ userId: auth.userId, inquiry: "shahkar" });
+  }
   return failureResponse(outcome, "SHAHKAR_MISMATCH", "شماره موبایل ثبت‌شده با این کد ملی مطابقت ندارد؛ کد ملی و تاریخ تولد را بررسی و دوباره تلاش کنید", persisted);
 }
 
@@ -522,7 +530,15 @@ async function runPersonInfo(auth: SpecialistAuth) {
   }
 
   if (outcome.status === "VERIFIED") {
+    // Identity fully verified: refresh the professional trust score and
+    // close/open suggestion cycles immediately — no dashboard visit needed.
+    await recomputeProfessionalTrustForOwner(specialistId);
     return NextResponse.json({ success: true, data: persisted }, { headers: PRIVATE_HEADERS });
+  }
+  if (outcome.status === "MISMATCH") {
+    await notifyTrustIdentityMismatch({ userId: auth.userId, inquiry: "personinfo" });
+  } else {
+    await notifyTrustTechnicalFailure({ userId: auth.userId, inquiry: "personinfo" });
   }
   return failureResponse(outcome, "PERSONINFO_MISMATCH", "استعلام اطلاعات هویتی نتیجهٔ منطبق نداد؛ در صورت اطمینان از صحت اطلاعات با پشتیبانی تماس بگیرید", persisted);
 }

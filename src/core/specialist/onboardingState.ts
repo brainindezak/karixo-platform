@@ -134,9 +134,12 @@ export interface OnboardingFacts {
 
 export function firstIncompleteSpecialistOnboardingPath(
   facts: OnboardingFacts,
-): "/specialist/services" | "/specialist/verification" | null {
+): "/specialist/services" | null {
+  // Mission 9 (free activity): choosing the primary service, its delivery
+  // mode and the essential activity settings is the ENTIRE mandatory
+  // onboarding. Identity inquiries, photos, documents and portfolio are
+  // optional trust steps in the trust center — they never redirect.
   if (!facts.hasClaimedService || !facts.hasServiceConfiguration) return "/specialist/services";
-  if (!facts.identityVerified) return "/specialist/verification";
   return null;
 }
 

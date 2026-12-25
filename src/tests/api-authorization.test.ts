@@ -278,7 +278,9 @@ for (const [route, budget] of [
   // Onboarding adds specialist photo GET/POST and a staff review POST: 2 routes / 3 handlers.
   // Integrated onboarding identity (Shahkar + PersonInfo) adds GET/POST: 1 route / 2 handlers.
   // Mission 8 adds the controlled qualification re-evaluation POST: 1 route / 1 handler.
-  check("route census matches the reviewed API surface", routes.length === 187 && handlerCount === 245, { routeFiles: routes.length, handlers: handlerCount });
+  // Mission 9 (professional trust center) adds the admin trust-queue GET and
+  // the admin portfolio review POST: 2 routes / 2 handlers.
+  check("route census matches the reviewed API surface", routes.length === 189 && handlerCount === 247, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");

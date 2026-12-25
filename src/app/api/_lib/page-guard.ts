@@ -97,14 +97,17 @@ export async function requireServerPageRole(
       let pathname = "";
       try { pathname = new URL(forwardedPath, "https://karixo.invalid").pathname; } catch { /* fail closed below */ }
       const nextOnboardingPath = await resolveSpecialistOnboardingPath(account.id);
+      // Mission 9: the ONLY mandatory onboarding step is the service setup
+      // page. Verification/trust pages are optional trust surfaces inside
+      // the trust center and stay reachable; everything else opens as soon
+      // as the service is configured.
       const allowedForOnboarding =
         pathname === "/specialist/services" || pathname.startsWith("/specialist/services/") ||
         pathname === "/specialist/verification" || pathname.startsWith("/specialist/verification/") ||
+        pathname === "/specialist/trust" || pathname.startsWith("/specialist/trust/") ||
         pathname === "/support" || pathname.startsWith("/support/") ||
         pathname === "/notifications" || pathname.startsWith("/notifications/");
-      const skippedServiceStep = pathname.startsWith("/specialist/verification") &&
-        nextOnboardingPath === "/specialist/services";
-      if (!allowedForOnboarding || skippedServiceStep) {
+      if (!allowedForOnboarding) {
         redirect(nextOnboardingPath);
       }
     }

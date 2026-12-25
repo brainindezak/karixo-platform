@@ -1,25 +1,25 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 950,
+    "typescriptFiles": 955,
     "drizzleAll": {
-      "from": 67,
-      "innerJoin": 14,
+      "from": 69,
+      "innerJoin": 17,
       "leftJoin": 23,
       "rightJoin": 0,
       "fullJoin": 0,
-      "insert": 48,
-      "update": 25,
-      "delete": 49
+      "insert": 50,
+      "update": 26,
+      "delete": 51
     },
     "drizzleProduct": {
       "from": 45,
-      "innerJoin": 10,
+      "innerJoin": 13,
       "leftJoin": 23,
       "rightJoin": 0,
       "fullJoin": 0,
       "insert": 2,
-      "update": 16,
+      "update": 17,
       "delete": 0
     },
     "rawSqlCandidates": 142
@@ -427,6 +427,30 @@
     },
     {
       "kind": "drizzle",
+      "file": "src/app/api/admin/specialists/[id]/personnel-photo/[photoId]/review/route.ts",
+      "line": 71,
+      "operation": "update",
+      "category": "staff-or-administration",
+      "function": "<anonymous>",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "set",
+          "fields": [
+            "avatarUrl",
+            "updatedAt"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
       "file": "src/app/api/admin/specialists/route.ts",
       "line": 36,
       "operation": "innerJoin",
@@ -531,6 +555,54 @@
         "id",
         "mustChangePassword",
         "username"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/app/api/admin/trust-queue/route.ts",
+      "line": 25,
+      "operation": "innerJoin",
+      "category": "staff-or-administration",
+      "function": "<anonymous>",
+      "referencedColumns": [
+        "firstName",
+        "id",
+        "lastName"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/app/api/admin/trust-queue/route.ts",
+      "line": 39,
+      "operation": "innerJoin",
+      "category": "staff-or-administration",
+      "function": "<anonymous>",
+      "referencedColumns": [
+        "firstName",
+        "id",
+        "lastName"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/app/api/admin/trust-queue/route.ts",
+      "line": 54,
+      "operation": "innerJoin",
+      "category": "staff-or-administration",
+      "function": "<anonymous>",
+      "referencedColumns": [
+        "firstName",
+        "id",
+        "lastName"
       ],
       "wildcardProjection": false,
       "writeProjections": [],
@@ -968,7 +1040,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/explore/specialists/[id]/route.ts",
-      "line": 77,
+      "line": 79,
       "operation": "leftJoin",
       "category": "public-discovery",
       "function": "GET",
@@ -1068,7 +1140,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/specialists/me/onboarding-identity/route.ts",
-      "line": 172,
+      "line": 173,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "readIdentityState",
@@ -1085,7 +1157,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/specialists/me/onboarding-identity/route.ts",
-      "line": 261,
+      "line": 262,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1104,7 +1176,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/specialists/me/onboarding-identity/route.ts",
-      "line": 338,
+      "line": 339,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1119,7 +1191,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/specialists/me/route.ts",
-      "line": 254,
+      "line": 255,
       "operation": "update",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -2158,7 +2230,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/capability-engine.test.ts",
-      "line": 1138,
+      "line": 1139,
       "operation": "insert",
       "category": "test-only",
       "function": "dbChecks",
@@ -2183,7 +2255,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/capability-engine.test.ts",
-      "line": 1161,
+      "line": 1162,
       "operation": "delete",
       "category": "test-only",
       "function": "dbChecks",
@@ -2319,7 +2391,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/identity-vocabulary.test.ts",
-      "line": 724,
+      "line": 726,
       "operation": "delete",
       "category": "test-only",
       "function": "cleanup",
@@ -2333,7 +2405,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/identity-vocabulary.test.ts",
-      "line": 728,
+      "line": 730,
       "operation": "delete",
       "category": "test-only",
       "function": "cleanup",
@@ -2347,7 +2419,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/identity-vocabulary.test.ts",
-      "line": 734,
+      "line": 736,
       "operation": "insert",
       "category": "test-only",
       "function": "insertPair",
@@ -2366,7 +2438,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/identity-vocabulary.test.ts",
-      "line": 748,
+      "line": 750,
       "operation": "insert",
       "category": "test-only",
       "function": "insertPair",
@@ -2380,6 +2452,120 @@
           "reference": null
         }
       ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/mission9-trust-acceptance.test.ts",
+      "line": 58,
+      "operation": "delete",
+      "category": "test-only",
+      "function": "<anonymous>",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/mission9-trust-acceptance.test.ts",
+      "line": 66,
+      "operation": "insert",
+      "category": "test-only",
+      "function": "makeSpecialist",
+      "referencedColumns": [],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "values",
+          "fields": [
+            "id",
+            "phone",
+            "role",
+            "isActive",
+            "firstName",
+            "lastName"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/mission9-trust-acceptance.test.ts",
+      "line": 113,
+      "operation": "insert",
+      "category": "test-only",
+      "function": "main",
+      "referencedColumns": [],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "values",
+          "fields": [
+            "id",
+            "phone",
+            "role",
+            "isActive",
+            "firstName",
+            "lastName"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": [
+        "runWithRlsUserIdentity"
+      ]
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/mission9-trust-acceptance.test.ts",
+      "line": 236,
+      "operation": "from",
+      "category": "test-only",
+      "function": "main",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": true,
+      "writeProjections": [],
+      "identityHints": [
+        "runWithRlsUserIdentity"
+      ]
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/mission9-trust-acceptance.test.ts",
+      "line": 267,
+      "operation": "from",
+      "category": "test-only",
+      "function": "main",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": true,
+      "writeProjections": [],
+      "identityHints": [
+        "runWithRlsUserIdentity"
+      ]
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/tests/mission9-trust-acceptance.test.ts",
+      "line": 444,
+      "operation": "delete",
+      "category": "test-only",
+      "function": "<anonymous>",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
       "identityHints": []
     },
     {
@@ -2662,7 +2848,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/qualification-decision-model.test.ts",
-      "line": 195,
+      "line": 197,
       "operation": "insert",
       "category": "test-only",
       "function": "runScenarios",
@@ -2686,7 +2872,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/qualification-decision-model.test.ts",
-      "line": 495,
+      "line": 501,
       "operation": "delete",
       "category": "test-only",
       "function": "cleanup",
@@ -3952,7 +4138,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 635,
+      "line": 638,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3978,7 +4164,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 704,
+      "line": 707,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -3992,7 +4178,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 718,
+      "line": 721,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -4019,7 +4205,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 731,
+      "line": 734,
       "operation": "insert",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -4043,7 +4229,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 820,
+      "line": 822,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -4057,7 +4243,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 821,
+      "line": 823,
       "operation": "delete",
       "category": "test-only",
       "function": "testMigrationAndDb",
@@ -4071,7 +4257,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1191,
+      "line": 1193,
       "operation": "insert",
       "category": "test-only",
       "function": "makeApprovedSpecialist",
@@ -4097,7 +4283,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1219,
+      "line": 1221,
       "operation": "insert",
       "category": "test-only",
       "function": "makeClientRequest",
@@ -4121,7 +4307,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1313,
+      "line": 1316,
       "operation": "insert",
       "category": "test-only",
       "function": "testEvidenceStateDetermination",
@@ -4145,7 +4331,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1398,
+      "line": 1405,
       "operation": "delete",
       "category": "test-only",
       "function": "testEvidenceStateDetermination",

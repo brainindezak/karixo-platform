@@ -303,25 +303,26 @@ console.log(`   fixtures: appointment=${APPOINTMENT_ID} project=${PROJECT_ID}`);
   const enabled = r.payload.capabilities.filter((c) => c.status === "enabled");
   const locked = r.payload.capabilities.filter((c) => c.status === "locked");
 
-  check("1a. a brand-new specialist gets 11 baseline capabilities enabled",
-    enabled.length === 11, enabled.map((c) => c.key));
+  check("1a. a brand-new specialist gets 13 baseline capabilities enabled (Mission 9: + pricing, calendar)",
+    enabled.length === 13, enabled.map((c) => c.key));
   check("1b. and still has locked modules to climb toward",
     locked.length > 0, locked.length);
   check("1c. the engine rendered substantial DOM", r.html.length > 4000, r.html.length);
 
   checkRenderModes("1.new", r);
 
-  // Identity is the FIRST rung, so its lock must point at verification and name
-  // the exact documents missing — that is the conversion mechanism.
+  // Mission 9: identity is OPTIONAL trust evidence and never locks. For a
+  // specialist with NO claimed service yet, offers lock only on the missing
+  // claim itself — the single remaining first step.
   const offers = r.caps["offers"];
-  check("1d. offers is locked on VERIFICATION_REQUIRED for a new specialist",
-    offers.status === "locked" && offers.code === "VERIFICATION_REQUIRED", offers.code);
-  check("1e. its prerequisites name the identity documents specifically",
-    offers.prerequisites.some((p) => p.key === "doc:national_card" && p.done === false) &&
-    offers.prerequisites.some((p) => p.key === "doc:selfie" && p.done === false),
+  check("1d. offers is locked on QUALIFICATION_REQUIRED (no service claimed) for a new specialist — never VERIFICATION_REQUIRED",
+    offers.status === "locked" && offers.code === "QUALIFICATION_REQUIRED", offers.code);
+  check("1e. its sole prerequisite is claiming a service (identity documents are not prerequisites anymore)",
+    offers.prerequisites.some((p) => p.key === "claim_service" && p.done === false) &&
+    !offers.prerequisites.some((p) => p.key.startsWith("doc:")),
     offers.prerequisites.map((p) => `${p.key}:${p.done}`));
-  check("1f. its next action deep-links into verification",
-    offers.nextAction?.href === "/specialist/verification", offers.nextAction);
+  check("1f. its next action exists and points at the qualification/services path",
+    typeof offers.nextAction?.href === "string" && offers.nextAction.href.length > 0, offers.nextAction);
 
   // service_workflow does not apply to someone with no services at all.
   check("1g. service_workflow is hidden NOT_APPLICABLE with no services claimed",

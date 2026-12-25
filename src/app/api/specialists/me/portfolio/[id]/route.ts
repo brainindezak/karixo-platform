@@ -12,6 +12,7 @@ import {
   enqueueQualificationReEvaluation,
 } from "@/core/trust/qualification-db";
 import { isUuid } from "@/core/validation/identifiers";
+import { recomputeProfessionalTrustForOwner } from "@/core/trust/professionalTrust";
 
 export async function DELETE(
   req: NextRequest,
@@ -77,6 +78,9 @@ export async function DELETE(
     entityType: "portfolio",
     entityId: id,
   });
+
+  // Deletion revokes any points the item contributed.
+  await recomputeProfessionalTrustForOwner(ctx.profile.id);
 
   return NextResponse.json({
     success: true,

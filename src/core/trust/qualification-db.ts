@@ -22,6 +22,7 @@ import {
   getServiceEligibility,
   type Eligibility,
   type EvidenceSnapshot,
+  type InitialQualification,
   type QualificationPath,
   type QualificationRowLike,
   type QualificationStatus,
@@ -449,13 +450,24 @@ export async function evaluateQualificationForSpecialist(
   if (!risk) return storedEvaluation(existing, extra);
 
   const ctx = await loadQualificationEvidence(db, specialistId);
-  let verdict = identityApproved
-    ? evaluateQualificationForApprovedIdentity(risk, ctx)
-    : computeInitialQualification({
-        identityApproved: false,
-        risk,
-        licenseApproved: ctx.evidence.approvedDocTypes.includes("license"),
-      });
+  // Mission 9 (free activity): identity approval no longer determines the
+  // verdict. Evidence only shapes the trust badge path for non-license
+  // services (approved/auto when evidence is absent); the legal license
+  // requirement remains the sole activity gate.
+  let verdict: InitialQualification | ReviewVerdict;
+  if (risk.requiresLicense) {
+    verdict = evaluateQualificationForApprovedIdentity(risk, ctx);
+  } else {
+    const reviewed = evaluateQualificationForApprovedIdentity(risk, ctx);
+    verdict = reviewed.pass
+      ? reviewed
+      : {
+          status: "approved",
+          path: "auto",
+          reasonFa: "فعالیت این خدمت آزاد است؛ شواهد تکمیلی فقط بر اعتبار حرفه‌ای می‌افزاید",
+          reasonCode: "ok_free_activity",
+        };
+  }
   const missing = "missing" in verdict ? verdict.missing : [];
   const fingerprint = computeEvidenceFingerprint({ identityApproved, risk, ctx });
   // Distinct expired-license reason: an in-scope (or unscoped) license exists
@@ -822,10 +834,25 @@ export async function checkServiceEligibility(
     .limit(1);
   const claimActive = Boolean(claim?.isActive);
   const qualification = await getQualification(db, opts.specialistId, opts.serviceId);
+  // Mission 9: for license-gated services, fold the LIVE license-document
+  // facts into the decision (approved + in-scope + unexpired). A stale row
+  // alone must neither grant nor deny when the documents say otherwise.
+  let licenseApproved = false;
+  let licenseExpired = false;
+  if (risk.requiresLicense) {
+    const ctx = await loadQualificationEvidence(db, opts.specialistId);
+    licenseExpired = ctx.licenseExpired;
+    const scopes = ctx.licenseScopes;
+    licenseApproved =
+      ctx.effectiveDocs.some((d) => d.documentType === "license") &&
+      (scopes.length === 0 || scopes.includes(risk.slug) || scopes.includes(risk.categorySlug));
+  }
   const eligibility = getServiceEligibility({
     identityApproved: opts.identityApproved,
     risk,
     qualification,
+    licenseApproved,
+    licenseExpired,
     now: opts.now,
   });
   if (eligibility.allowed && !claimActive) {

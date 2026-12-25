@@ -232,8 +232,11 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
     !CAPABILITY_KEYS.includes("contracts" as never) &&
     !CAPABILITY_KEYS.includes("reviews" as never));
 
-  check("1e. exactly eleven baseline capabilities are enabled at registration (§G.2 rows 1-10, 16)",
-    CAPABILITY_REGISTRY.filter((d) => d.baseline).length === 11 &&
+  // Mission 9: pricing and calendar joined the baseline set — activity is
+  // free from registration; only license/bank-card/workflow gates remain.
+  check("1e. baseline capabilities include the original eleven plus pricing and calendar (Mission 9)",
+    CAPABILITY_REGISTRY.filter((d) => d.baseline).length === 13 &&
+    ["pricing", "calendar"].every((k) => CAPABILITY_REGISTRY.find((d) => d.key === k)?.baseline === true) &&
     CAPABILITY_REGISTRY.filter((d) => d.baseline).every((d) => d.scope === "baseline"),
     CAPABILITY_REGISTRY.filter((d) => d.baseline).map((d) => d.key));
 
@@ -427,22 +430,22 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
     resolveCapability("support", fullCtx({ accountBlocked: true })).status === "enabled" &&
     resolveCapability("messages", fullCtx({ accountBlocked: true })).status === "enabled");
 
-  // Step 6 — identity, before service/tier/resource.
-  check("3h. step 6: an unverified specialist is locked at VERIFICATION_REQUIRED on every gated capability",
+  // Step 6 — identity is OPTIONAL trust evidence (Mission 9): it never locks.
+  check("3h. step 6 (Mission 9): an unverified specialist is NOT locked by identity on any marketplace capability",
     (() => {
       const ctx = newCtx({ claimedServiceIds: [LOW_ID] });
-      return ["offers", "jobs", "pricing", "calendar", "booking", "payout"].every((key) => {
+      return ["offers", "jobs", "pricing", "calendar", "booking"].every((key) => {
         const state = resolveCapability(key as never, ctx);
-        return state.status === "locked" && state.code === "VERIFICATION_REQUIRED";
+        return state.status === "enabled";
       });
     })());
 
-  check("3i. step 6 precedence: identity outranks tier, so an unverified trusted-score specialist is still VERIFICATION_REQUIRED (not TIER_REQUIRED)",
+  check("3i. Mission 9 precedence removed: unverified + new tier + trust 0 still enables booking (no VERIFICATION/TIER lock)",
     resolveCapability("booking", newCtx({
       permissionLevel: "new",
       trustScore: 0,
       claimedServiceIds: [LOW_ID],
-    })).code === "VERIFICATION_REQUIRED");
+    })).status === "enabled");
 
   // Step 7 — service scope.
   check("3j. step 7: no claimed service at all → QUALIFICATION_REQUIRED with an explicit 'claim a service' prerequisite",
@@ -453,11 +456,15 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
         state.prerequisites.some((p) => p.key === "claim_service" && p.done === false);
     })());
 
-  check("3k. step 7: a pending qualification locks with QUALIFICATION_REQUIRED, an approved one enables",
+  check("3k. step 7 (Mission 9): a pending/rejected qualification no longer locks a non-license service",
     resolveCapability("offers", fullCtx({
       claimedServiceIds: [LOW_ID],
       qualificationsByService: { [LOW_ID]: { status: "pending" } },
-    })).code === "QUALIFICATION_REQUIRED" &&
+    })).status === "enabled" &&
+    resolveCapability("offers", fullCtx({
+      claimedServiceIds: [LOW_ID],
+      qualificationsByService: { [LOW_ID]: { status: "rejected" } },
+    })).status === "enabled" &&
     resolveCapability("offers", fullCtx({
       claimedServiceIds: [LOW_ID],
       qualificationsByService: { [LOW_ID]: { status: "approved" } },
@@ -477,11 +484,11 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
       history: { workHistoryYears: 20, referencesCount: 10, completedOrders: 100 },
     })).code);
 
-  check("3m. step 7: a suspended qualification locks with QUALIFICATION_SUSPENDED",
+  check("3m. step 7 (Mission 9): a suspended qualification does not lock a non-license service (account suspension is the ACCOUNT_BLOCKED lock)",
     resolveCapability("jobs", fullCtx({
       claimedServiceIds: [LOW_ID],
       qualificationsByService: { [LOW_ID]: { status: "suspended" } },
-    })).code === "QUALIFICATION_SUSPENDED");
+    })).status === "enabled");
 
   check("3n. step 7: an EXPIRED licence is reported as LICENSE_EXPIRED, distinct from a missing one (§I.1)",
     resolveCapability("offers", fullCtx({
@@ -516,9 +523,8 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
       return resolveCapability("offers", ctx).status === "enabled";
     })());
 
-  check("3p. step 7: with nothing eligible, the reported lock is the most self-serviceable one, deterministically",
+  check("3p. step 7 (Mission 9): a free non-license service enables even beside an expired-license service; the license lock reports deterministically when it is the only claim",
     (() => {
-      // Suspended (needs an admin) must lose to expired (just re-upload).
       const ctx = fullCtx({
         claimedServiceIds: [LOW_ID, LICENSED_ID],
         qualificationsByService: {
@@ -528,15 +534,15 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
       });
       const first = resolveCapability("offers", ctx);
       const second = resolveCapability("offers", ctx);
-      return first.code === "LICENSE_EXPIRED" && JSON.stringify(first) === JSON.stringify(second);
-    })(),
-    resolveCapability("offers", fullCtx({
-      claimedServiceIds: [LOW_ID, LICENSED_ID],
-      qualificationsByService: {
-        [LOW_ID]: { status: "suspended" },
-        [LICENSED_ID]: { status: "approved", expiresAt: new Date(Date.now() - 1000) },
-      },
-    })).code);
+      const licenseOnly = resolveCapability("offers", fullCtx({
+        claimedServiceIds: [LICENSED_ID],
+        qualificationsByService: {
+          [LICENSED_ID]: { status: "approved", expiresAt: new Date(Date.now() - 1000) },
+        },
+      }));
+      return first.status === "enabled" && JSON.stringify(first) === JSON.stringify(second) &&
+        licenseOnly.code === "LICENSE_EXPIRED";
+    })());
 
   check("3q. step 7: an INACTIVE claim does not confer a capability",
     // The context builder filters on isActive; the resolver only ever sees what
@@ -549,14 +555,14 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
       qualificationsByService: { svc_totally_invented: { status: "approved" } },
     })).status === "locked");
 
-  // Step 8 — tier.
-  check("3s. step 8: a `new` tier specialist is locked at TIER_REQUIRED for calendar and booking",
+  // Step 8 — tier is informational (Mission 9).
+  check("3s. step 8 (Mission 9): a `new` tier specialist is NOT locked out of calendar and booking",
     ["calendar", "booking"].every((key) => {
       const state = resolveCapability(key as never, fullCtx({
         permissionLevel: "new",
         claimedServiceIds: [LOW_ID],
       }));
-      return state.status === "locked" && state.code === "TIER_REQUIRED";
+      return state.status === "enabled";
     }));
 
   check("3t. step 8: verified and trusted tiers unlock calendar and booking",
@@ -569,9 +575,9 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
       )
     ));
 
-  // The tier prerequisite checklist must quote the ladder's OWN thresholds, so
-  // the surface cannot drift from the gate that enforces it.
-  check("3u. step 8: the TIER_REQUIRED checklist reports trust, completion and no-show with real numbers",
+  // Mission 9: no tier checklist exists anymore — low trust/completion/no-show
+  // history is surfaced as performance information, never as prerequisites.
+  check("3u. step 8 (Mission 9): trust/completion/no-show numbers never lock booking (no tier prerequisites)",
     (() => {
       const state = resolveCapability("booking", fullCtx({
         permissionLevel: "new",
@@ -580,13 +586,8 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
         noShowCount: 2,
         claimedServiceIds: [LOW_ID],
       }));
-      const byKey = Object.fromEntries(state.prerequisites.map((p) => [p.key, p]));
-      return state.code === "TIER_REQUIRED" &&
-        byKey["tier:trust"]?.done === false &&
-        String(byKey["tier:trust"]?.detailFa).includes("45") &&
-        byKey["tier:completion"]?.done === false &&
-        String(byKey["tier:completion"]?.detailFa).includes("30") &&
-        byKey["tier:no_show"]?.done === false;
+      return state.status === "enabled" &&
+        state.prerequisites.every((p) => !p.key.startsWith("tier:"));
     })());
 
   check("3v. step 8: meeting the tier bar marks every tier prerequisite done",

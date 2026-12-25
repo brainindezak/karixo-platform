@@ -60,7 +60,7 @@ export async function requireSpecialistOnboardingApiAccess(req: NextRequest, use
     const nextAction = await resolveSpecialistOnboardingPath(userId);
     return NextResponse.json({
       error: "ONBOARDING_REQUIRED",
-      message: "برای دسترسی به این عملیات، ابتدا خدمت و نحوهٔ ارائه را ثبت و احراز هویت (شاهکار و اطلاعات هویتی) را تکمیل کنید",
+      message: "برای دسترسی به این عملیات، ابتدا خدمت اصلی و نحوهٔ ارائه را ثبت کنید",
       nextAction,
     }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
   } catch {

@@ -21,6 +21,7 @@ import { resolveServiceBookingProfile } from "@/db/service-booking-db";
 import { fetchCatalogTree, validatePrimaryServiceSubcategories } from "@/db/catalog";
 import { flattenSpecialistServiceCatalog } from "@/core/specialist/serviceCatalog";
 import { riskLabelFa } from "@/db/service-risk";
+import { recomputeProfessionalTrustForOwner } from "@/core/trust/professionalTrust";
 import { isIdentityApproved } from "@/core/trust/qualification";
 import { parsePrimaryServiceSelectionPayload } from "@/core/specialist/primaryServiceSelection";
 import { persistPrimaryServiceSelection } from "@/services/specialist/primary-service-selection";

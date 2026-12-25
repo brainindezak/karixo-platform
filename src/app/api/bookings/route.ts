@@ -240,13 +240,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "SPECIALIST_BOOKING_DISABLED", message: `رزرو این متخصص به دلیل ${specStats.limitedReason || "No Show"} غیرفعال است` }, { status: 403 });
   }
 
-  if (permission.level === "new") {
-    return NextResponse.json({
-      error: "PERMISSION_DENIED",
-      message: "متخصص جدید فقط از طریق درخواست پروژه قابل رزرو است — رزرو مستقیم برای متخصصین تایید شده فعال است",
-      permission,
-    }, { status: 403 });
-  }
+  // Mission 9: the permission ladder is informational. A new specialist
+  // with online booking enabled in their settings can be booked like anyone
+  // else; tier/trust/identity never gate the booking.
 
   // ── Booking Settings & Availability ─────────────────────────────────────
   const [settings] = await db.select().from(bookingSettings).where(eq(bookingSettings.specialistId, specialistId)).limit(1);

@@ -1,5 +1,5 @@
 import { isProductionRuntime } from "@/core/dev/devMode";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { specialistPersonnelPhotos, specialistProfiles } from "@/db/schema";
 import { readSpecialistOnboardingFacts } from "@/core/specialist/onboarding-facts";
@@ -95,27 +95,23 @@ export async function POST(req: NextRequest) {
           .where(eq(specialistProfiles.userId, auth.callerUser.user.id)).limit(1);
         if (!profile) return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
         const facts = await readSpecialistOnboardingFacts(db, profile.id);
-        // Activation = service + delivery configuration + live Shahkar +
-        // PersonInfo. The personnel photo never gates it, so its private
-        // folder stays uploadable once the service configuration exists and
-        // identity is verified (the DB photo policy/trigger requires a
-        // verified identity; pending/approved duplicates are rejected below).
-        const complete = facts.hasClaimedService && facts.hasServiceConfiguration && facts.identityVerified;
-        if (!complete && folder !== "verification" && folder !== "personnel-photo") {
-          if (!facts.hasClaimedService || !facts.hasServiceConfiguration) {
-            return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
-          }
-          return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/verification" }, { status: 403 });
-        }
-        if (folder === "personnel-photo" && (!facts.hasClaimedService || !facts.hasServiceConfiguration)) {
+        // Mission 9: activation = service + delivery configuration alone.
+        // Identity verification is OPTIONAL trust evidence and never gates
+        // anything — private proof folders (personnel-photo, verification)
+        // stay uploadable once the service setup exists, matching the DB
+        // photo insert policy (0126) which no longer requires identity.
+        const serviceReady = facts.hasClaimedService && facts.hasServiceConfiguration;
+        if (!serviceReady && folder !== "verification" && folder !== "personnel-photo") {
           return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
         }
-        if (folder === "personnel-photo" && !facts.identityVerified) {
-          return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/verification" }, { status: 403 });
+        if (folder === "personnel-photo" && !serviceReady) {
+          return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
         }
         if (folder === "personnel-photo") {
+          // This folder stages PERSONAL photos only — scope the duplicate
+          // guard to that kind (an approved profile photo is independent).
           const [latest] = await db.select({ status: specialistPersonnelPhotos.status })
-            .from(specialistPersonnelPhotos).where(eq(specialistPersonnelPhotos.specialistId, profile.id))
+            .from(specialistPersonnelPhotos).where(and(eq(specialistPersonnelPhotos.specialistId, profile.id), eq(specialistPersonnelPhotos.photoKind, "personal")))
             .orderBy(desc(specialistPersonnelPhotos.submittedAt), desc(specialistPersonnelPhotos.createdAt), desc(specialistPersonnelPhotos.id))
             .limit(1);
           if (latest?.status === "pending") return NextResponse.json({ error: "PHOTO_REVIEW_PENDING" }, { status: 409 });
@@ -127,9 +123,16 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Specialist identity photos must use the private verification-document
-    // flow and its existing reviewer/ClamAV boundary, never public avatar media.
-    if (bucketForFolder(folder) === "avatars" && auth.callerUser.user.role === "specialist") {
+    // Mission 9: avatars-bucket uploads for specialists are the PRIVATE
+    // profile-photo review staging area — the file stays invisible (private)
+    // until an admin approves the profile photo and promotes it. Direct
+    // public-avatar writes remain impossible (users/profile 403; the only
+    // promotion path is the admin personnel-photo review).
+    const specialistProfilePhotoStaging =
+      auth.callerUser.user.role === "specialist" &&
+      bucketForFolder(folder) === "avatars" &&
+      ["avatar", "avatars", "profile"].includes(folder);
+    if (bucketForFolder(folder) === "avatars" && auth.callerUser.user.role === "specialist" && !specialistProfilePhotoStaging) {
       return NextResponse.json({
         error: "PHOTO_REVIEW_REQUIRED",
         message: "تصویر هویتی باید از مسیر خصوصی مدارک احراز ارسال و بررسی شود",
@@ -211,7 +214,7 @@ export async function POST(req: NextRequest) {
     // Request attachments and KYC/chat files are private. On a local disk
     // there is no public bucket, so the attachment namespace is never exposed
     // without an owner/staff authorization check.
-    const privateObject = isPrivateFolder(folder) ||
+    const privateObject = isPrivateFolder(folder) || specialistProfilePhotoStaging ||
       ((signedS3 || provider === "disk") && bucket === "attachments");
     const prefix = signedS3 ? `${folder}/${provider}/v1` : folder === "chat" && provider !== "disk" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
     const key = randomObjectKey(prefix, ext);

@@ -185,8 +185,10 @@ async function runScenarios() {
     const req = await makeClientRequest("mobile-repair");
     const offer = await sendOffer(spec.userId, req.id);
     const row = await getQualification(db, spec.profileId, spec.serviceId);
-    check("S2 KYC alone → 403 QUALIFICATION_REQUIRED (engine review_required)",
-      offer.status === 403 && offer.body?.error === "QUALIFICATION_REQUIRED" && row?.status === "review_required" && row?.decisionSource === "engine", { offer, row });
+    // Mission 9: KYC alone never gated activity in the new model either —
+    // the offer succeeds immediately; the row is approved/auto by the engine.
+    check("S2 KYC alone → offer 200 (Mission 9 free activity; engine approved/auto)",
+      offer.status === 200 && row?.status === "approved" && row?.path === "auto" && row?.decisionSource === "engine", { offer, row });
   }
 
   // S3 incomplete KYC → blocked before qualification
@@ -296,8 +298,10 @@ async function runScenarios() {
     const row = await getQualification(db, spec.profileId, spec.serviceId);
     const req = await makeClientRequest("home-cleaning");
     const offer = await sendOffer(spec.userId, req.id);
-    check("S10 admin suspension preserved after re-eval + offer blocked",
-      row?.status === "suspended" && row?.decisionSource === "admin" && offer.status === 403, { row, offer });
+    // Mission 9: the admin decision row is preserved verbatim by the engine,
+    // but a suspended QUALIFICATION (non-license) no longer blocks activity.
+    check("S10 admin suspension preserved after re-eval (offer free on non-license service)",
+      row?.status === "suspended" && row?.decisionSource === "admin" && offer.status === 200, { row, offer });
   }
 
   // S11 admin rejection → never auto-approved
@@ -310,8 +314,10 @@ async function runScenarios() {
     const evaluation = await evaluateQualificationForSpecialist(db, spec.profileId, spec.serviceId, { identityApprovedOverride: true });
     const req = await makeClientRequest("mobile-repair");
     const offer = await sendOffer(spec.userId, req.id);
-    check("S11 admin rejection preserved (eval + offer 403 QUALIFICATION_REJECTED/LI...)",
-      evaluation.status === "rejected" && offer.status === 403, { evaluation, offer });
+    // Mission 9: admin rejection is preserved in the row/evaluation, but on
+    // a non-license service it no longer blocks marketplace activity.
+    check("S11 admin rejection preserved in evaluation (offer free on non-license service)",
+      evaluation.status === "rejected" && evaluation.decisionSource === "admin" && offer.status === 200, { evaluation, offer });
   }
 
   // S12 manual admin approval preserved + scoped

@@ -2,7 +2,9 @@ import { and, desc, eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
-import { specialistPersonnelPhotos, specialistProfiles } from "@/db/schema";
+import { specialistPersonnelPhotos, specialistProfiles, storedFiles, users } from "@/db/schema";
+import { accessUrlForFile } from "@/app/api/_lib/files";
+import { recomputeProfessionalTrustForOwner, notifyTrustRejection, specialistOwnerUserId } from "@/core/trust/professionalTrust";
 import { withStaffAccess } from "@/app/api/_lib/authorization";
 import { readChatJson } from "@/app/api/_lib/chat-access";
 import { logActivity } from "@/app/api/_lib/activity";
@@ -31,10 +33,10 @@ export async function POST(
 
     try {
       const result = await db.transaction(async (tx) => {
-        const [profile] = await tx.select({ id: specialistProfiles.id })
+        const [profile] = await tx.select({ id: specialistProfiles.id, userId: specialistProfiles.userId })
           .from(specialistProfiles).where(eq(specialistProfiles.id, specialistId)).limit(1).for("update");
         if (!profile) return { response: NextResponse.json({ error: "NOT_FOUND", message: "متخصص یافت نشد" }, { status: 404, headers: PRIVATE_HEADERS }) };
-        const [latest] = await tx.select({ id: specialistPersonnelPhotos.id, fileId: specialistPersonnelPhotos.fileId, status: specialistPersonnelPhotos.status })
+        const [latest] = await tx.select({ id: specialistPersonnelPhotos.id, fileId: specialistPersonnelPhotos.fileId, photoKind: specialistPersonnelPhotos.photoKind, status: specialistPersonnelPhotos.status })
           .from(specialistPersonnelPhotos)
           .where(eq(specialistPersonnelPhotos.specialistId, specialistId))
           .orderBy(desc(specialistPersonnelPhotos.submittedAt), desc(specialistPersonnelPhotos.id))
@@ -43,10 +45,9 @@ export async function POST(
           return { response: NextResponse.json({ error: "NOT_FOUND", message: "عکس در صف بررسی یافت نشد یا قبلاً بررسی شده است" }, { status: 404, headers: PRIVATE_HEADERS }) };
         }
 
-        // Photo review is now independent of identity activation: the live
-        // Shahkar + PersonInfo inquiries alone confirm the identity and unlock
-        // the panel. Approving (or rejecting) this photo only records the
-        // review outcome; it never changes verification status.
+        // Photo review records evidence only: identity inquiries are
+        // optional trust evidence (Mission 9) and this review never changes
+        // activation, verification status, or panel access.
         const reviewedAt = new Date();
 
         const [updated] = await tx.update(specialistPersonnelPhotos).set({
@@ -61,9 +62,35 @@ export async function POST(
         )).returning({ id: specialistPersonnelPhotos.id });
         if (!updated) return { response: NextResponse.json({ error: "REVIEW_CONFLICT", message: "وضعیت عکس تغییر کرده است؛ فهرست را تازه کنید" }, { status: 409, headers: PRIVATE_HEADERS }) };
 
-        return { id: latest.id };
+        // Mission 9 promotion: an approved PROFILE photo becomes the public
+        // avatar (file flips to public visibility + users.avatarUrl). A
+        // personal photo NEVER leaves its private bucket role.
+        if (action === "approve" && latest.photoKind === "profile") {
+          await tx.update(storedFiles).set({ visibility: "public" })
+            .where(and(eq(storedFiles.id, latest.fileId), eq(storedFiles.bucket, "avatars")));
+          await tx.update(users).set({ avatarUrl: accessUrlForFile(latest.fileId), updatedAt: reviewedAt })
+            .where(eq(users.id, profile.userId));
+        }
+
+        return { id: latest.id, photoKind: latest.photoKind };
       });
       if ("response" in result) return result.response;
+      // Trust side-effects after commit: recompute score/tags, resolve the
+      // matching suggestion, and (on rejection) send a correction notice.
+      if (action === "reject") {
+        const ownerId = await specialistOwnerUserId(specialistId).catch(() => null);
+        if (ownerId) {
+          await notifyTrustRejection({
+            userId: ownerId,
+            kind: result.photoKind === "profile" ? "profile_photo" : "personal_photo",
+            entityId: result.id,
+            titleFa: result.photoKind === "profile" ? "عکس پروفایل نیاز به اصلاح دارد" : "عکس پرسنلی نیاز به اصلاح دارد",
+            bodyFa: `دلیل بررسی: ${note} — عکس تازه بفرستید؛ فعالیت شما همچنان آزاد است.`,
+            link: "/specialist/trust#photos",
+          });
+        }
+      }
+      await recomputeProfessionalTrustForOwner(specialistId);
       await logActivity({
         userId: staff.ctx.user.id,
         action: action === "approve" ? "specialist_personnel_photo_approved" : "specialist_personnel_photo_rejected",

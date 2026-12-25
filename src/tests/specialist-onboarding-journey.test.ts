@@ -370,12 +370,14 @@ describe("onboarding journey derivation (DB facts only)", () => {
     );
   });
 
-  test("only services configured (identity half-abandoned) resumes at verification", () => {
+  // Mission 9: service setup is the ENTIRE mandatory onboarding — identity
+  // is optional trust evidence and never resumes/redirects into onboarding.
+  test("only services configured (identity not done) is COMPLETE — dashboard, never verification", () => {
     assert.equal(
       firstIncompleteSpecialistOnboardingPath(
         facts({ hasClaimedService: true, hasServiceConfiguration: true })
       ),
-      "/specialist/verification"
+      null
     );
   });
 
@@ -439,7 +441,8 @@ describe("onboarding journey derivation (DB facts only)", () => {
   test("source contracts: step-advance navigation uses fresh facts, fail-closed", () => {
     const services = read("src/app/specialist/services/page.tsx");
     assert.match(services, /firstIncompleteSpecialistOnboardingPath/);
-    assert.match(services, /router\.replace\("\/specialist\/verification\?onboarding=1"\)/);
+    assert.match(services, /router\.replace\("\/specialist\/dashboard"\)/, "Mission 9: saved setup enters the dashboard directly");
+    assert.doesNotMatch(services, /router\.replace\("\/specialist\/verification/);
     assert.match(services, /\/api\/specialists\/me\/onboarding/, "next step comes from a fresh facts read");
     const verification = read("src/app/specialist/verification/SpecialistOnboardingVerification.tsx");
     assert.match(verification, /<ShamsiDatePicker/, "birth date is a calendar picker, not free text");
@@ -447,7 +450,7 @@ describe("onboarding journey derivation (DB facts only)", () => {
     assert.match(verification, /canonicalBirthDate/);
     assert.match(verification, /formatJalaliForApiIr/);
     assert.match(verification, /invalidateQueries/, "completion invalidates lock surfaces immediately");
-    assert.match(verification, /router\.replace\("\/specialist\/dashboard"\)/);
+    assert.doesNotMatch(verification, /router\.replace\("\/specialist\/dashboard"\)/, "Mission 9: optional identity step never force-redirects");
   });
 });
 

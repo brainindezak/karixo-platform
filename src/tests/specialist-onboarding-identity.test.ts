@@ -163,11 +163,12 @@ test("activation predicate: photo approval is not part of completion", () => {
   assert.ok(!state.completedSteps.includes("photo"),
     "photo progress stays informational until an admin approves the photo");
 
-  assert.equal(firstIncompleteSpecialistOnboardingPath({ ...facts, identityVerified: false }), "/specialist/verification");
+  assert.equal(firstIncompleteSpecialistOnboardingPath({ ...facts, identityVerified: false }), null,
+    "Mission 9: identity is optional — unverified still activates on service setup alone");
   assert.equal(firstIncompleteSpecialistOnboardingPath({ ...facts, hasServiceConfiguration: false }), "/specialist/services");
 });
 
-test("verification UI gates each inquiry by its own provider flag and photo upload requires verified identity", () => {
+test("verification UI gates each inquiry by its own provider flag; photo upload needs only the service setup (Mission 9)", () => {
   const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
   const ui = read("src/app/specialist/verification/SpecialistOnboardingVerification.tsx");
   assert.match(ui, /const shahkarReady = Boolean\(identityState\?\.providerConfigured\.shahkar\)/,
@@ -179,15 +180,16 @@ test("verification UI gates each inquiry by its own provider flag and photo uplo
   assert.match(ui, /disabled=\{shahkarBusy \|\| !canRunShahkar\}/,
     "the Shahkar button must be gated by the full readiness predicate (state + mobile + provider + inputs), with the blocking reason shown");
   assert.match(ui, /disabled=\{personBusy \|\| !personInfoReady\}/);
-  assert.match(ui, /const canUploadPhoto = serviceConfigured && identityVerified &&/,
-    "photo upload must not be offered before identity verification");
+  assert.match(ui, /const canUploadPhoto = serviceConfigured && photo\?\.status !== "pending"/,
+    "Mission 9: photo upload requires the service setup only — never identity verification");
+  assert.doesNotMatch(ui, /const canUploadPhoto = serviceConfigured && identityVerified &&/);
 
   const photoRoute = read("src/app/api/specialists/me/personnel-photo/route.ts");
-  assert.match(photoRoute, /if \(!facts\.identityVerified\)/,
-    "the personnel-photo route must fail closed before identity, matching the DB policy/trigger");
+  assert.doesNotMatch(photoRoute, /IDENTITY_VERIFICATION_REQUIRED/,
+    "Mission 9: the personnel-photo route must NOT require identity verification (optional trust evidence, RLS policy 0126 mirrors this)");
   const uploadRoute = read("src/app/api/files/upload/route.ts");
-  assert.match(uploadRoute, /folder === "personnel-photo" && !facts\.identityVerified/,
-    "private personnel-photo uploads must require verified identity");
+  assert.doesNotMatch(uploadRoute, /folder === "personnel-photo" && !facts\.identityVerified/,
+    "Mission 9: personnel-photo uploads require the service setup only, never identity verification");
 });
 
 test("providerFailureKind: timeout, credential, rejected and outage stay distinct", () => {
