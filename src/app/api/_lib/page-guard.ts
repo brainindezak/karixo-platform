@@ -29,6 +29,11 @@ import {
   resolveSpecialistOnboardingComplete,
   resolveSpecialistOnboardingPath,
 } from "@/app/api/_lib/auth-redirect";
+import {
+  COMMISSION_PAYMENT_PATH,
+  isCommissionLockExemptPage,
+  specialistHasCommissionDue,
+} from "@/app/api/_lib/commission-lock";
 
 /** Where a staff member goes to replace a password the platform issued. */
 export const PASSWORD_CHANGE_PATH = "/admin/account/password";
@@ -109,6 +114,20 @@ export async function requireServerPageRole(
         pathname === "/notifications" || pathname.startsWith("/notifications/");
       if (!allowedForOnboarding) {
         redirect(nextOnboardingPath);
+      }
+    }
+    // Marketplace v2 commission lock (page layer): a specialist with an
+    // unpaid issued commission invoice is redirected to the commission
+    // payment page from every normal surface. The API layer enforces the
+    // same lock with 423; this prevents rendering locked pages at all.
+    const lockHeaders = await headers();
+    const lockPathname = (() => {
+      try { return new URL(lockHeaders.get("x-karixo-path") ?? "", "https://karixo.invalid").pathname; }
+      catch { return ""; }
+    })();
+    if (!isCommissionLockExemptPage(lockPathname) && lockPathname.startsWith("/specialist")) {
+      if (await specialistHasCommissionDue(account.id)) {
+        redirect(COMMISSION_PAYMENT_PATH);
       }
     }
   }

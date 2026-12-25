@@ -33,6 +33,11 @@ import { isStaffRole } from "@/core/security/accountStatus";
 import { signedProfileCall } from "@/services/profile/signed-profile-db";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
 import { requireSpecialistOnboardingApiAccess } from "./onboarding-access";
+import {
+  COMMISSION_PAYMENT_PATH,
+  isCommissionLockExemptPath,
+  specialistHasCommissionDue,
+} from "./commission-lock";
 
 // Second join onto users for the request owner (customer) display name.
 const clientUsers = alias(users, "client_users");
@@ -115,6 +120,24 @@ export async function requireCallerUser(
   if (user.role === "specialist") {
     const onboardingDenied = await requireSpecialistOnboardingApiAccess(req, user.id);
     if (onboardingDenied) return { ok: false, res: onboardingDenied };
+    // Marketplace v2 commission lock: an unpaid issued commission invoice
+    // blocks normal features globally (DB-derived, server-enforced here for
+    // every API). Narrow exemptions (payment, callback, tickets, auth and
+    // essential prior-project actions) stay reachable. See commission-lock.ts.
+    const pathname = req.nextUrl?.pathname ?? "";
+    if (!isCommissionLockExemptPath(pathname) && (await specialistHasCommissionDue(user.id))) {
+      return {
+        ok: false,
+        res: NextResponse.json(
+          {
+            error: "SPECIALIST_COMMISSION_DUE",
+            message: "دسترسی حساب شما تا پرداخت کمیسیون کاریخو محدود شده است. برای ادامه، کمیسیون را پرداخت کنید.",
+            data: { paymentPath: COMMISSION_PAYMENT_PATH },
+          },
+          { status: 423 },
+        ),
+      };
+    }
   }
   return { ok: true, callerUser: { caller: { id: user.id, role: user.role }, user } };
 }
