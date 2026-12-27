@@ -1,11 +1,14 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { withCallerUser } from "../../../_lib/slice";
 
 // Retired with the direct-payment model (mission 3): Karixo never holds the
 // service fee, so specialists no longer register payout bank cards. The
 // route stays as an explicit 410 (like specialist withdrawal creation) so
 // stale clients get a Persian explanation instead of a 404. Historical
 // card rows remain in the database for legacy settlement records; staff
-// finance keeps reading them through its own audited paths.
+// finance keeps reading them through its own audited paths. The handler
+// still binds the verified session identity like every other specialist
+// self API — it just never reads or writes state.
 const RETIRED = () =>
   NextResponse.json(
     {
@@ -16,10 +19,10 @@ const RETIRED = () =>
     { status: 410, headers: { "Cache-Control": "private, no-store" } }
   );
 
-export async function GET() {
-  return RETIRED();
+export async function GET(req: NextRequest) {
+  return withCallerUser(req, async () => RETIRED());
 }
 
-export async function POST() {
-  return RETIRED();
+export async function POST(req: NextRequest) {
+  return withCallerUser(req, async () => RETIRED());
 }

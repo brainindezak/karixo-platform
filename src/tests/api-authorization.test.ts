@@ -173,12 +173,6 @@ for (const [route, budget] of [
     "/auth/logout#POST", // clears only the caller's cookie, including an expired session
     "/auth/super-admin/bootstrap#POST", // retired endpoint: 410, no writes
     "/auth/sessions#POST", // deliberate 405 compatibility response
-    // Mission 3: specialist bank cards retired (direct customer→specialist
-    // payment needs no platform-held payout account). Both routes are
-    // constant 410 stubs — no session read, no state touched.
-    "/specialists/me/cards#POST",
-    "/specialists/me/cards/[id]#PATCH",
-    "/specialists/me/cards/[id]#DELETE",
   ]);
   const GUARDED_DELEGATIONS = new Map([
     ["/specialists/me/booking-settings#PUT", "POST"],
@@ -200,9 +194,9 @@ for (const [route, budget] of [
   const PUBLIC_OR_NO_STATE = new Set([
     "/auth/sessions#POST", // compatibility 405
     "/auth/super-admin/bootstrap#POST", // retired 410, no writes
-    // Mission 3 retired bank-card routes: constant 410, no state, no PII.
-    "/specialists/me/cards#GET", "/specialists/me/cards#POST",
-    "/specialists/me/cards/[id]#PATCH", "/specialists/me/cards/[id]#DELETE",
+    // Mission 3 retired bank-card routes stay session-guarded 410 stubs
+    // (withCallerUser, like every specialist self API) — guard-classified,
+    // so they need no exception entry here.
     "/categories#GET", "/explore/categories#GET", "/explore/requests#GET",
     "/explore/requests/[id]#GET", "/explore/specialists#GET", "/explore/specialists/[id]#GET",
     "/catalog/active#GET", // public read-only active catalog — same data the public services directory renders; no PII, no admin justifications
