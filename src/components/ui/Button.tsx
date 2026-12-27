@@ -14,7 +14,10 @@ const variants = {
   secondary: "bg-surface-hover hover:bg-surface-active text-text border border-border-light",
   outline: "bg-transparent hover:bg-surface-hover text-text border border-border-light",
   ghost: "bg-transparent hover:bg-surface-hover text-text-secondary hover:text-text",
-  danger: "bg-danger hover:bg-[#dc2626] text-white shadow-md shadow-danger/20",
+  // Solid danger uses danger-strong (#dc2626): white on --color-danger
+  // (#ef4444) is only 3.76:1 and fails WCAG AA for normal-size button text
+  // (axe color-contrast, serious); #dc2626 reaches 4.83:1.
+  danger: "bg-danger-strong hover:bg-[#b91c1c] text-white shadow-md shadow-danger/20",
   success: "bg-success hover:bg-[#059669] text-white shadow-md shadow-success/20",
 };
 
