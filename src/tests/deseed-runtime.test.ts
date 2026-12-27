@@ -148,7 +148,6 @@ console.log("\n═ 77. RUNTIME DE-SEED ═\n");
     claimedServiceIds: [LOW_ID],
     qualificationsByService: { [LOW_ID]: { status: "approved", path: "auto" } },
     serviceCategoriesByService: { [LOW_ID]: "appointment" },
-    approvedBankCards: 1,
     bookingDisabledBySystem: false,
     flags: {},
   };

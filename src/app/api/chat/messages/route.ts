@@ -168,6 +168,16 @@ export async function POST(req: NextRequest) {
       if (!message) return conflict();
       const preview = attachmentUrl ? (attachmentType?.startsWith("image/") ? "[تصویر]" : "[فایل]") : content.slice(0, 120);
       await tx.update(conversations).set({ lastMessagePreview: preview, lastMessageAt: sql`(select created_at from messages where id = ${message.id})`, updatedAt: sql`clock_timestamp()` }).where(eq(conversations.id, conv.id));
+      // A NEW message resurfaces the thread for a recipient who personally
+      // removed it (0142) — standard messenger behavior. Platform-archived
+      // threads can never reach this path (409 above), so this can never
+      // resurrect or reactivate an archived conversation.
+      if (await chatPrivacyFiltersEnabled(tx)) {
+        // recipient-owned row is unreachable by a sender-keyed UPDATE under
+        // the participant-state RLS (0142/0143): route through the narrow
+        // SECURITY DEFINER helper instead of widening the table policies.
+        await tx.execute(sql`select public.karixo_clear_chat_removal_for_recipient(${conv.id}, ${counterpart})`);
+      }
       // Inbox and message commit together; notifications never export message text.
       await createNotification({ userId: counterpart, actorUserId: user.id, operation: "chat_message",
         type: "chat", title: "پیام جدید دارید", link: `/chat?conversation=${encodeURIComponent(conv.id)}`,

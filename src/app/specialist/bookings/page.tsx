@@ -15,6 +15,7 @@ import { showToast } from "@/components/ui/Toast";
 import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
 import { ContractCancellationPanel } from "@/components/requests/ContractCancellationPanel";
 import { Modal } from "@/components/ui/Modal";
+import { classifyBookingOrder } from "@/core/orders/orderClassification";
 
 interface Booking {
   id: string;
@@ -51,6 +52,7 @@ const statusMap: Record<string, { label: string; variant: "default" | "success" 
 
 /** v2_direct wording: no deposit/escrow settlement through Karixo. */
 const statusMapV2: Partial<typeof statusMap> = {
+  waiting_confirmation: { label: "پایان خدمت اعلام شد", variant: "success" },
   completed: { label: "پایان خدمت اعلام شد", variant: "success" },
   customer_confirmed: { label: "پروژه نهایی شد", variant: "success" },
   settled: { label: "پروژه نهایی شد", variant: "success" },
@@ -59,7 +61,9 @@ const statusMapV2: Partial<typeof statusMap> = {
 export default function SpecialistBookingsPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<string>("all");
+  // Bucket tabs (core/orders/orderClassification): finished bookings leave
+  // the active list and stay reachable as history — never deleted.
+  const [filter, setFilter] = useState<string>("active");
   const [completeTarget, setCompleteTarget] = useState<Booking | null>(null);
   const [completing, setCompleting] = useState(false);
   const [directReceiptConfirmed, setDirectReceiptConfirmed] = useState(false);
@@ -125,8 +129,7 @@ export default function SpecialistBookingsPage() {
   useEffect(() => {
     const load = async () => {
       try {
-        const url = filter === "all" ? "/api/bookings" : `/api/bookings?status=${filter}`;
-        const res = await fetch(url, { headers: authHeaders() });
+        const res = await fetch("/api/bookings", { headers: authHeaders() });
         const json = await res.json();
         if (json.success) setBookings(json.data);
       } finally {
@@ -134,7 +137,25 @@ export default function SpecialistBookingsPage() {
       }
     };
     load();
-  }, [filter]);
+  }, []);
+
+  const bucketOf = (b: Booking) => classifyBookingOrder(b.status, b.contractWorkflowVersion);
+  const countOf = (tab: string) => bookings.filter((b) => {
+    if (tab === "all") return true;
+    if (tab === "active") {
+      const bucket = bucketOf(b);
+      return bucket === "active" || bucket === "disputed";
+    }
+    return bucketOf(b) === tab;
+  }).length;
+  const visibleBookings = bookings.filter((b) => {
+    if (filter === "all") return true;
+    if (filter === "active") {
+      const bucket = bucketOf(b);
+      return bucket === "active" || bucket === "disputed";
+    }
+    return bucketOf(b) === filter;
+  });
 
   const handleAction = async (id: string, action: string) => {
     playClickTick();
@@ -165,12 +186,10 @@ export default function SpecialistBookingsPage() {
 
         <div className="flex flex-wrap gap-2">
           {[
+            { key: "active", label: `فعال (${countOf("active").toLocaleString("fa-IR")})` },
+            { key: "completed", label: `تکمیل‌شده (${countOf("completed").toLocaleString("fa-IR")})` },
+            { key: "cancelled", label: `لغوشده (${countOf("cancelled").toLocaleString("fa-IR")})` },
             { key: "all", label: "همه رزروها" },
-            { key: "pending", label: "در انتظار تایید" },
-            { key: "confirmed", label: "تایید شده" },
-            { key: "paid", label: "پرداخت ثبت‌شده" },
-            { key: "in_progress", label: "در حال انجام" },
-            { key: "completed", label: "تکمیل شده" },
           ].map((f) => (
             <button
               key={f.key}
@@ -192,13 +211,13 @@ export default function SpecialistBookingsPage() {
 
         {loading ? (
           <div className="space-y-3"><CardSkeleton /><CardSkeleton /></div>
-        ) : bookings.length === 0 ? (
+        ) : visibleBookings.length === 0 ? (
           <div className="surface-card">
             <EmptyState icon={<Calendar size={32} />} title="رزروی در این وضعیت یافت نشد" />
           </div>
         ) : (
           <div className="space-y-3">
-            {bookings.map((b) => {
+            {visibleBookings.map((b) => {
               const isV2 = b.contractWorkflowVersion === "v2_direct";
               const meta = (isV2 ? statusMapV2[b.status] : undefined) || statusMap[b.status] || { label: b.status, variant: "default" as const };
               // Post-acceptance v2 bookings cancel only through the mutual

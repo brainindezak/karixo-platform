@@ -7,7 +7,7 @@ import { withStaffAccess } from "@/app/api/_lib/authorization";
 import { readChatJson } from "@/app/api/_lib/chat-access";
 import { logActivity } from "@/app/api/_lib/activity";
 import { isUuid } from "@/core/validation/identifiers";
-import { recomputeProfessionalTrustForOwner, notifyTrustRejection, specialistOwnerUserId } from "@/core/trust/professionalTrust";
+import { recomputeProfessionalTrustForOwner, notifyTrustApproval, notifyTrustRejection, specialistOwnerUserId } from "@/core/trust/professionalTrust";
 
 const PRIVATE_HEADERS = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
 const inputSchema = z.strictObject({ action: z.enum(["approve", "reject"]), note: z.string().max(500).optional() });
@@ -51,15 +51,24 @@ export async function POST(
       });
       if ("response" in result) return result.response;
 
-      if (action === "reject") {
+      {
         const ownerId = await specialistOwnerUserId(specialistId).catch(() => null);
-        if (ownerId) {
+        if (ownerId && action === "reject") {
           await notifyTrustRejection({
             userId: ownerId,
             kind: "portfolio",
             entityId: result.id,
             titleFa: "یک نمونه‌کار نیاز به اصلاح دارد",
             bodyFa: `دلیل بررسی: ${note} — نمونه‌کار تازه بفرستید؛ فعالیت شما همچنان آزاد است.`,
+            link: "/specialist/trust#portfolio",
+          });
+        } else if (ownerId && action === "approve") {
+          await notifyTrustApproval({
+            userId: ownerId,
+            kind: "portfolio",
+            entityId: result.id,
+            titleFa: "نمونه‌کار شما تایید شد",
+            bodyFa: "نمونه‌کار ارسالی شما تایید و در پروفایل عمومی شما نمایش داده شد.",
             link: "/specialist/trust#portfolio",
           });
         }

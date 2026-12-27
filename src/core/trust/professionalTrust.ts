@@ -590,6 +590,26 @@ export async function syncTrustNotifications(
   }
 }
 
+/** Confirmation notice after a human-review approval (dedupe per entity). */
+export async function notifyTrustApproval(input: {
+  userId: string;
+  kind: string;
+  entityId: string;
+  titleFa: string;
+  bodyFa: string;
+  link: string;
+}): Promise<void> {
+  await createTrustNotification({
+    userId: input.userId,
+    key: trustKey("approved", `${input.kind}:${input.entityId}`),
+    type: "verification",
+    title: input.titleFa,
+    body: input.bodyFa,
+    link: input.link,
+    kind: "trust_approval",
+  }).catch(() => undefined);
+}
+
 /** Correction notice after a human-review rejection (dedupe per entity). */
 export async function notifyTrustRejection(input: {
   userId: string;

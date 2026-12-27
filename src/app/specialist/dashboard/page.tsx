@@ -5,14 +5,14 @@ import { useEffect, useState } from "react";
 import {
   Briefcase,
   CheckCircle,
+  CheckCircle2,
   FileText,
   MessageSquare,
+  ReceiptText,
   Search,
   Star,
   ShieldCheck,
   Clock,
-  TrendingUp,
-  Wallet,
   ChevronLeft,
   AlertTriangle,
 } from "lucide-react";
@@ -243,11 +243,11 @@ function LegacySpecialistDashboard() {
       href: "/specialist/projects",
     },
     {
-      label: "درآمد ماه جاری",
-      value: formatToman(summary?.monthlyEarnings ?? 0),
-      hint: "تسویه شده در ۳۰ روز",
-      icon: <TrendingUp size={16} />,
-      color: "text-success",
+      label: "کمیسیون پرداخت‌نشده",
+      value: formatToman(summary?.commissionOutstandingAmount ?? 0),
+      hint: (summary?.commissionOutstandingAmount ?? 0) > 0 ? "برای مشاهده و پرداخت کلیک کنید" : "بدهی بازی وجود ندارد",
+      icon: <ReceiptText size={16} />,
+      color: (summary?.commissionOutstandingAmount ?? 0) > 0 ? "text-warning" : "text-success",
       href: "/specialist/earnings",
     },
     {
@@ -262,12 +262,12 @@ function LegacySpecialistDashboard() {
       href: summary?.id ? `/specialists/${summary.id}` : "/specialist/profile",
     },
     {
-      label: "مبالغ تسویه‌شده",
-      value: formatToman(summary?.availableBalance ?? 0),
-      hint: "قابل واریز به شبا",
-      icon: <Wallet size={16} />,
+      label: "پروژه‌های تکمیل‌شده",
+      value: (summary?.completedProjects ?? 0).toLocaleString("fa-IR"),
+      hint: "پایان خدمت اعلام‌شده",
+      icon: <CheckCircle2 size={16} />,
       color: "text-success",
-      href: "/specialist/earnings",
+      href: "/specialist/projects?tab=finished",
     },
   ];
 
@@ -277,7 +277,7 @@ function LegacySpecialistDashboard() {
         <PageHeader
           eyebrow="میز کار متخصص"
           title={`سلام، ${firstName} گرامی`}
-          description="فرصت‌های جدید را بررسی کنید، برای درخواست‌ها آفر ارسال کنید و درآمد ثبت‌شده و تسویه را شفاف پیگیری کنید."
+          description="فرصت‌های جدید را بررسی کنید، برای درخواست‌ها آفر ارسال کنید و وضعیت کمیسیون و پروژه‌های خود را شفاف پیگیری کنید."
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant={identityStateBadgeVariant(identityState)} size="sm">

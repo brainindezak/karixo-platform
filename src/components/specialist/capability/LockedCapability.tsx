@@ -33,7 +33,6 @@ const CODE_TONE: Record<string, { variant: BadgeVariant; labelFa: string }> = {
   LICENSE_EXPIRED: { variant: "danger", labelFa: "پروانه منقضی شده" },
   TIER_REQUIRED: { variant: "info", labelFa: "نیازمند ارتقای سطح" },
   BOOKING_DISABLED_BY_SYSTEM: { variant: "danger", labelFa: "رزرو غیرفعال" },
-  BANK_CARD_REQUIRED: { variant: "warning", labelFa: "نیازمند حساب بانکی" },
   NOT_APPLICABLE: { variant: "default", labelFa: "کاربرد ندارد" },
   FEATURE_DISABLED: { variant: "default", labelFa: "غیرفعال" },
   ROLE_MISMATCH: { variant: "default", labelFa: "دسترسی ندارد" },

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { users, specialistProfiles, verificationDocuments, storedFiles, specialistServiceQualifications, specialistPersonnelPhotos } from "@/db/schema";
+import { users, specialistProfiles, verificationDocuments, storedFiles, specialistServiceQualifications, specialistPersonnelPhotos, specialistPortfolio } from "@/db/schema";
 import { requireStaffAccess } from "../../_lib/authorization";
 import { accessUrlForFile, storedFileIdFromAccessPath } from "../../_lib/files";
 import { effectiveDocumentStatus } from "@/core/trust/documentValidity";
@@ -83,6 +83,7 @@ export async function GET(req: NextRequest) {
           id: specialistPersonnelPhotos.id,
           specialistId: specialistPersonnelPhotos.specialistId,
           fileId: specialistPersonnelPhotos.fileId,
+          photoKind: specialistPersonnelPhotos.photoKind,
           status: specialistPersonnelPhotos.status,
           rejectionReason: specialistPersonnelPhotos.rejectionReason,
           submittedAt: specialistPersonnelPhotos.submittedAt,
@@ -153,6 +154,32 @@ export async function GET(req: NextRequest) {
     const qualCount = (profileId: string, status: string) =>
       (qualsByProfile.get(profileId) ?? []).filter((x) => x.status === status).length;
 
+    // Portfolio evidence (sample-work images) awaiting human review — shown
+    // in its own category next to documents and photos, never conflated
+    // with the automatic identity result.
+    const portfolioRows = profileIds.length
+      ? await db
+          .select({
+            id: specialistPortfolio.id,
+            specialistId: specialistPortfolio.specialistId,
+            title: specialistPortfolio.title,
+            description: specialistPortfolio.description,
+            imageUrl: specialistPortfolio.imageUrl,
+            reviewStatus: specialistPortfolio.reviewStatus,
+            rejectionReason: specialistPortfolio.rejectionReason,
+            createdAt: specialistPortfolio.createdAt,
+          })
+          .from(specialistPortfolio)
+          .where(inArray(specialistPortfolio.specialistId, profileIds))
+          .orderBy(desc(specialistPortfolio.createdAt))
+      : [];
+    const portfolioByProfile = new Map<string, typeof portfolioRows>();
+    for (const item of portfolioRows) {
+      const list = portfolioByProfile.get(item.specialistId) ?? [];
+      list.push(item);
+      portfolioByProfile.set(item.specialistId, list);
+    }
+
     return NextResponse.json({
       success: true,
       data: rows.map((r) => {
@@ -202,6 +229,8 @@ export async function GET(req: NextRequest) {
             );
             return {
               id: photo.id,
+              // profile photos publish on approval; personal photos never do.
+              photoKind: photo.photoKind,
               status: photo.status,
               rejectionReason: photo.rejectionReason,
               submittedAt: photo.submittedAt.toISOString(),
@@ -209,6 +238,15 @@ export async function GET(req: NextRequest) {
               fileUrl: privatePersonnelPhoto ? accessUrlForFile(photo.fileId) : null,
             };
           })(),
+          portfolio: (portfolioByProfile.get(r.profile.id) ?? []).map((item) => ({
+            id: item.id,
+            title: item.title,
+            description: item.description,
+            imageUrl: item.imageUrl,
+            reviewStatus: item.reviewStatus,
+            rejectionReason: item.rejectionReason,
+            createdAt: item.createdAt.toISOString(),
+          })),
           qualifications: {
             approved: qualCount(r.profile.id, "approved"),
             pending: qualCount(r.profile.id, "pending"),

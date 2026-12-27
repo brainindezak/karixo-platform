@@ -113,8 +113,6 @@ export interface CapabilityContext {
   riskByServiceId?: Record<string, ServiceRiskProfile | null>;
   /** serviceId → persisted workflow category (server-derived in Phase 1). */
   serviceCategoriesByService: Record<string, ServiceWorkflowCategory | null>;
-  /** Count of bank cards whose verification status is approved. */
-  approvedBankCards: number;
   /** Booking switched off by the no-show / abuse policy. */
   bookingDisabledBySystem: boolean;
   /** Registered flag key → resolved enabled state (already role/rollout applied). */
@@ -429,23 +427,6 @@ export function resolveCapability(
   }
   if (definition.key === "booking" && ctx.bookingDisabledBySystem) {
     return state(definition, "locked", "BOOKING_DISABLED_BY_SYSTEM", bookingDisabledPrereqs(), focusServiceId);
-  }
-
-  // ── 9. Resource scope ──────────────────────────────────────────────────
-  if (definition.requiresApprovedBankCard) {
-    const prereqs: CapabilityPrerequisite[] = [
-      {
-        key: "resource:bank_card",
-        labelFa: "حساب بانکی تاییدشده",
-        done: ctx.approvedBankCards > 0,
-        detailFa: ctx.approvedBankCards > 0 ? `${ctx.approvedBankCards} حساب تاییدشده` : "هنوز حسابی تایید نشده است",
-        href: "/specialist/bank-cards",
-      },
-    ];
-    if (ctx.approvedBankCards <= 0) {
-      return state(definition, "locked", "BANK_CARD_REQUIRED", prereqs, focusServiceId);
-    }
-    return state(definition, "enabled", "OK", prereqs, focusServiceId);
   }
 
   // Everything else (Mission 9) is enabled once the account itself is in

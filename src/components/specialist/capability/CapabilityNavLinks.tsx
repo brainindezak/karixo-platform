@@ -27,11 +27,10 @@ import { CAPABILITY_MODULE_BY_KEY } from "./modules";
  *
  * A menu is not a dashboard: four or five destinations is what fits in a
  * dropdown. The rest stay reachable from the dashboard, which renders every
- * module. Deliberately includes one capability that is usually locked
- * (`payout`/earnings) so the lock affordance is something a real specialist
- * actually sees rather than a code path that never runs.
+ * module. The earnings destination (`wallet` → کمیسیون‌ها و صورتحساب‌ها) is
+ * included so a specialist with an unpaid commission can always reach it.
  */
-const NAV_CAPABILITY_KEYS = ["offers", "jobs", "calendar", "payout", "services"] as const;
+const NAV_CAPABILITY_KEYS = ["offers", "jobs", "calendar", "wallet", "services"] as const;
 
 /**
  * Presentation state for one nav link. Pure and exported for tests:

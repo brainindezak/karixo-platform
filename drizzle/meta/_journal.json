@@ -921,6 +921,20 @@
       "when": 1799064002000,
       "tag": "0141_chat_attachment_participant_visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1799064003000,
+      "tag": "0142_chat_personal_conversation_removal",
+      "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1799064004000,
+      "tag": "0143_chat_removal_resurface",
+      "breakpoints": true
     }
   ]
 }

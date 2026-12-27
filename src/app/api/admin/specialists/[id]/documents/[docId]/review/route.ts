@@ -8,7 +8,7 @@ import { applyIdentityReviewOutcomeInTransaction } from "@/core/trust/identityRe
 import { parseExpiresAtInput } from "@/core/trust/documentValidity";
 import { isUuid } from "@/core/validation/identifiers";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
-import { recomputeProfessionalTrustForOwner, notifyTrustRejection, specialistOwnerUserId } from "@/core/trust/professionalTrust";
+import { recomputeProfessionalTrustForOwner, notifyTrustApproval, notifyTrustRejection, specialistOwnerUserId } from "@/core/trust/professionalTrust";
 
 /**
  * Carries a ready HTTP error out of the review transaction. Throwing rolls the
@@ -174,16 +174,26 @@ export async function POST(
 
     // Professional trust side-effects: approval may earn points/tags, a
     // rejection sends a correction notice; the suggestion sync resolves
-    // itself from the new evidence state.
-    if (action === "reject" && note) {
+    // itself from the new evidence state. Both decisions notify the
+    // specialist (dedupe per document).
+    {
       const ownerId = await specialistOwnerUserId(id).catch(() => null);
-      if (ownerId) {
+      if (ownerId && action === "reject" && note) {
         await notifyTrustRejection({
           userId: ownerId,
           kind: "document",
           entityId: doc.id,
           titleFa: "یک مدرک نیاز به اصلاح دارد",
           bodyFa: `دلیل بررسی: ${note} — مدرک اصلاح‌شده بفرستید؛ فعالیت شما همچنان آزاد است.`,
+          link: "/specialist/trust#documents",
+        });
+      } else if (ownerId && action === "approve") {
+        await notifyTrustApproval({
+          userId: ownerId,
+          kind: "document",
+          entityId: doc.id,
+          titleFa: "مدرک شما تایید شد",
+          bodyFa: "مدرک ارسالی شما توسط تیم بررسی تایید شد و در پرونده تخصصی شما ثبت گردید.",
           link: "/specialist/trust#documents",
         });
       }

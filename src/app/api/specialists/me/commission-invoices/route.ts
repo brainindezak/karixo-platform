@@ -1,7 +1,15 @@
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { commissionInvoices, commissionPaymentAttempts, specialistProfiles } from "@/db/schema";
+import {
+  commissionInvoices,
+  commissionPaymentAttempts,
+  requests,
+  serviceContracts,
+  specialistFirstCommissionRedemptions,
+  specialistProfiles,
+  users,
+} from "@/db/schema";
 import { withCallerUser } from "../../../_lib/slice";
 import { issueCommissionInvoice } from "@/services/finance/commission-invoice-service";
 import { startCommissionPayment } from "@/services/finance/commission-payment-service";
@@ -38,9 +46,16 @@ export async function GET(req: NextRequest) {
     }
     const [profile] = await db.select({ id: specialistProfiles.id }).from(specialistProfiles)
       .where(eq(specialistProfiles.userId, auth.callerUser.user.id)).limit(1);
-    if (!profile) return NextResponse.json({ success: true, data: [], outstanding: false }, { headers: privateHeaders });
-    const rows = await db.select().from(commissionInvoices)
-      .where(eq(commissionInvoices.specialistId, profile.id));
+    if (!profile) return NextResponse.json({ success: true, data: [], outstanding: false, redemption: null }, { headers: privateHeaders });
+    // Invoice rows joined with the contract's request title + customer name
+    // so the history list never has to show ids to the specialist.
+    const rows = await db.select({ invoice: commissionInvoices, requestTitle: requests.title, customerFirstName: users.firstName, customerLastName: users.lastName })
+      .from(commissionInvoices)
+      .leftJoin(serviceContracts, eq(serviceContracts.id, commissionInvoices.contractId))
+      .leftJoin(requests, eq(requests.id, serviceContracts.requestId))
+      .leftJoin(users, eq(users.id, serviceContracts.customerUserId))
+      .where(eq(commissionInvoices.specialistId, profile.id))
+      .orderBy(desc(commissionInvoices.issuedAt), desc(commissionInvoices.createdAt));
     const attempts = await db.select().from(commissionPaymentAttempts)
       .where(eq(commissionPaymentAttempts.specialistUserId, auth.callerUser.user.id));
     const attemptsByInvoice = new Map<string, typeof attempts>();
@@ -49,16 +64,48 @@ export async function GET(req: NextRequest) {
       list.push(attempt);
       attemptsByInvoice.set(attempt.invoiceId, list);
     }
-    const outstanding = rows.some((row) => row.status === "issued" || row.status === "overdue");
+    const outstanding = rows.some((row) => row.invoice.status === "issued" || row.invoice.status === "overdue");
+    // First-contract-free benefit redemption (if any) — the one completed
+    // contract that intentionally has NO invoice. Title/customer are joined
+    // so the history can show it as «بدون کمیسیون» without internal ids.
+    const [redemptionRow] = await db
+      .select({
+        contractId: specialistFirstCommissionRedemptions.contractId,
+        finalAmountMinor: specialistFirstCommissionRedemptions.finalAmountMinor,
+        currency: specialistFirstCommissionRedemptions.currency,
+        redeemedAt: specialistFirstCommissionRedemptions.redeemedAt,
+        requestTitle: requests.title,
+        customerFirstName: users.firstName,
+        customerLastName: users.lastName,
+      })
+      .from(specialistFirstCommissionRedemptions)
+      .leftJoin(serviceContracts, eq(serviceContracts.id, specialistFirstCommissionRedemptions.contractId))
+      .leftJoin(requests, eq(requests.id, serviceContracts.requestId))
+      .leftJoin(users, eq(users.id, serviceContracts.customerUserId))
+      .where(eq(specialistFirstCommissionRedemptions.specialistId, profile.id))
+      .limit(1);
+    const redemption = redemptionRow
+      ? {
+          contractId: redemptionRow.contractId,
+          requestTitle: redemptionRow.requestTitle,
+          customerName: `${redemptionRow.customerFirstName ?? ""} ${redemptionRow.customerLastName ?? ""}`.trim() || null,
+          finalAmountMinor: redemptionRow.finalAmountMinor.toString(),
+          currency: redemptionRow.currency,
+          redeemedAt: redemptionRow.redeemedAt.toISOString(),
+        }
+      : null;
     return NextResponse.json({
       success: true,
       outstanding,
       locked: outstanding,
+      redemption,
       data: rows.map((row) => ({
-        ...serializeInvoice(row),
-        paidAt: row.paidAt?.toISOString() ?? null,
-        voidedAt: row.voidedAt?.toISOString() ?? null,
-        attempts: (attemptsByInvoice.get(row.id) ?? []).map((attempt) => ({
+        ...serializeInvoice(row.invoice),
+        requestTitle: row.requestTitle,
+        customerName: `${row.customerFirstName ?? ""} ${row.customerLastName ?? ""}`.trim() || null,
+        paidAt: row.invoice.paidAt?.toISOString() ?? null,
+        voidedAt: row.invoice.voidedAt?.toISOString() ?? null,
+        attempts: (attemptsByInvoice.get(row.invoice.id) ?? []).map((attempt) => ({
           id: attempt.id,
           provider: attempt.provider,
           amountMinor: attempt.amountMinor.toString(),

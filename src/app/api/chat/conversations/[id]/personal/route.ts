@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { isUuid } from "@/core/validation/identifiers";
 import { CHAT_PRIVATE, chatError, chatMembership, chatNotFound, isChatId, lockChatPair, readChatJson, withChatCaller } from "../../../../_lib/chat-access";
-import { chatParticipantStateEnabled } from "../../../../_lib/chat-personal";
+import { chatParticipantStoreReady } from "../../../../_lib/chat-personal";
 import { enforceRateLimit } from "../../../../_lib/rate-limit";
 
 export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -16,8 +16,8 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   if (action === "remove-for-all") {
     return await chatMembership(id, user) ? chatError(403, "SHARED_HISTORY_RETAINED", "حذف برای همه طبق سیاست نگهداشت مجاز نیست") : chatNotFound();
   }
-  if (!chatParticipantStateEnabled()) return chatError(503, "PERSONAL_STATE_DISABLED");
-  if (!(["archive", "restore", "hide-history", "hide-message", "share-presence"] as const).some((allowed) => allowed === action) ||
+  if (!(await chatParticipantStoreReady())) return chatError(503, "PERSONAL_STATE_DISABLED");
+  if (!(["archive", "restore", "remove", "hide-history", "hide-message", "share-presence"] as const).some((allowed) => allowed === action) ||
       (action === "hide-message" && !isUuid(body.messageId)) || (action === "share-presence" && typeof body.enabled !== "boolean")) return chatError(400, "VALIDATION_ERROR");
   const limited = await enforceRateLimit(req, "chat:personal", { max: 40, windowMs: 60_000 }, user.id);
   if (limited) return limited;
@@ -48,6 +48,21 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
         where chat_participant_state.share_presence is distinct from excluded.share_presence`);
       updated = result.rowCount;
       if (!body.enabled) await tx.execute(sql`delete from chat_presence_leases l using sessions s
+        where l.session_id = s.id and s.user_id = ${user.id} and l.conversation_id = ${id}`);
+    } else if (action === "remove") {
+      // Per-user removal («حذف این گفتگو»): hides the thread from THIS user's
+      // lists and detail access only (removed_at, migration 0142). Nothing
+      // is deleted — messages/files/contract records stay in the platform
+      // archive, the counterpart is unaffected, and authorized staff readers
+      // bypass the filter. A platform-archived thread never reaches here
+      // (membership is null under 0139), so removal can neither resurrect
+      // nor reactivate it; a NEW incoming message clears removed_at for the
+      // recipient in the send path.
+      const result = await tx.execute(sql`insert into chat_participant_state (conversation_id, user_id, removed_at)
+        values (${id}, ${user.id}, clock_timestamp()) on conflict (conversation_id, user_id) do update set removed_at = excluded.removed_at
+        where chat_participant_state.removed_at is null`);
+      updated = result.rowCount;
+      if (updated) await tx.execute(sql`delete from chat_presence_leases l using sessions s
         where l.session_id = s.id and s.user_id = ${user.id} and l.conversation_id = ${id}`);
     } else {
       const result = await tx.execute(sql`insert into chat_participant_state (conversation_id, user_id, archived)

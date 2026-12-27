@@ -69,13 +69,8 @@ function metricFor(
       return { value: fa(summary.activeProjects ?? 0), hint: "پروژه فعال" };
     case "wallet":
       return {
-        value: formatToman(summary.availableBalance ?? 0),
-        hint: "موجودی سوابق تسویه",
-      };
-    case "payout":
-      return {
-        value: formatToman(summary.monthlyEarnings ?? 0),
-        hint: "درآمد ۳۰ روز اخیر",
+        value: formatToman(summary.commissionOutstandingAmount ?? 0),
+        hint: "کمیسیون پرداخت‌نشده",
       };
     case "analytics":
       return {

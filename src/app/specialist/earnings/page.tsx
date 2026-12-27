@@ -3,123 +3,132 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import {
-  CheckCircle,
+  CheckCircle2,
   Clock,
-  CreditCard,
-  DollarSign,
-  TrendingUp,
-  PiggyBank,
+  Gift,
+  ReceiptText,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
-import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { CardSkeleton } from "@/components/ui/Skeleton";
 import { AppPage } from "@/components/layout/AppPage";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 
-interface Earnings {
-  wallet: { availableBalance: number; lockedBalance: number };
-  totals: {
-    totalEarnings: number;
-    escrowBalance: number;
-    pendingWithdrawals: number;
-    withdrawnAmount: number;
-    commissionTotal: number;
-    monthlyEarnings: number;
-  };
-  escrows: Array<{
-    id: string;
-    requestId: string;
-    requestTitle: string | null;
-    clientName: string | null;
-    amount: number;
-    commissionAmount: number;
-    settlementAmount: number;
-    status: string;
-    releasedAt: string | null;
-    createdAt: string;
-  }>;
-  withdrawals: Array<{
-    id: string;
-    amount: number;
-    status: string;
-    bankInfo: Record<string, unknown>;
-    processedAt: string | null;
-    createdAt: string;
-  }>;
-}
-
 interface CommissionInvoice {
   id: string;
-  invoiceNumber: string;
   contractId: string;
+  requestTitle: string | null;
+  customerName: string | null;
+  serviceAmountMinor: string;
   amountMinor: string;
   currency: string;
   status: string;
   issuedAt: string;
   dueAt: string;
+  paidAt: string | null;
+  voidedAt: string | null;
 }
+
+interface Redemption {
+  contractId: string;
+  requestTitle: string | null;
+  customerName: string | null;
+  finalAmountMinor: string;
+  currency: string;
+  redeemedAt: string;
+}
+
+type BenefitState = "consumed" | "eligible_snapshot" | "available" | "inactive";
 
 interface FirstContractBenefit {
   benefit: {
-    state: "consumed" | "eligible_snapshot" | "available" | "inactive";
+    state: BenefitState;
     remaining: number;
     campaignActive: boolean;
-    campaignVersion: number | null;
-    eligibleContractCountAtSnapshot: number;
-    redeemedContractId: string | null;
-    redeemedFinalAmountMinor: string | null;
-    redeemedCurrency: string | null;
-    redeemedAt: string | null;
-    redemptionPolicyVersion: number | null;
   };
-  futureCommissionPolicy: { rateType: "percentage" | "fixed"; rateValue: number; currency: string; scope: string | null; note: string } | null;
+  futureCommissionPolicy: { rateType: "percentage" | "fixed"; rateValue: number; currency: string } | null;
 }
 
-const escrowStatusMap: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" | "info" }> = {
-  held_in_escrow: { label: "در انتظار تسویه", variant: "info" },
-  service_completed: { label: "تکمیل شده", variant: "warning" },
-  release_requested: { label: "درخواست تسویه ثبت شد", variant: "warning" },
-  settled: { label: "تسویه شده", variant: "success" },
-  refunded: { label: "بازگشت وجه", variant: "danger" },
-  disputed: { label: "اختلاف", variant: "danger" },
-  cancelled: { label: "لغو شده", variant: "default" },
+const INVOICE_STATUS_META: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" }> = {
+  issued: { label: "در انتظار پرداخت", variant: "warning" },
+  overdue: { label: "پرداخت نشده", variant: "danger" },
+  paid: { label: "پرداخت شده", variant: "success" },
+  voided: { label: "باطل‌شده", variant: "default" },
 };
 
-const withdrawalStatusMap: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" }> = {
-  pending: { label: "در انتظار", variant: "default" },
-  processing: { label: "در حال پردازش", variant: "warning" },
-  completed: { label: "پرداخت شد", variant: "success" },
-  failed: { label: "رد شد", variant: "danger" },
+/** Invoice amounts are minor units of the frozen contract currency (TOMAN). */
+function money(amountMinor: string, currency: string): string {
+  const value = Number(amountMinor);
+  if (!Number.isFinite(value)) return "۰ تومان";
+  return formatToman(currency === "IRR" ? Math.round(value / 10) : value);
+}
+
+const BENEFIT_META: Record<BenefitState, { label: string; text: string; variant: "success" | "info" | "default" }> = {
+  consumed: {
+    label: "مصرف شده است",
+    text: "کمیسیون اولین پروژه تکمیل‌شده شما بخشیده شده است. جزئیات آن در سابقه زیر آمده است.",
+    variant: "success",
+  },
+  eligible_snapshot: {
+    label: "در صف معافیت",
+    text: "اولین پروژه شما مشمول معافیت کمیسیون است و پس از تکمیل پروژه، بدون صورتحساب کمیسیون ثبت می‌شود.",
+    variant: "info",
+  },
+  available: {
+    label: "آزاد است",
+    text: "اولین پروژه‌ای که تکمیل کنید، بدون کمیسیون خواهد بود؛ نیازی به پرداخت کمیسیون برای آن نیست.",
+    variant: "info",
+  },
+  inactive: {
+    label: "فعال نیست",
+    text: "کمپین معافیت اولین پروژه در حال حاضر فعال نیست؛ کمیسیون همه قراردادها طبق نرخ ثابت‌شده پرداخت می‌شود.",
+    variant: "default",
+  },
 };
 
 export default function EarningsPage() {
-  const [earnings, setEarnings] = useState<Earnings | null>(null);
-  const [commissionInvoices, setCommissionInvoices] = useState<CommissionInvoice[]>([]);
-  const [firstContractBenefit, setFirstContractBenefit] = useState<FirstContractBenefit | null>(null);
+  const [invoices, setInvoices] = useState<CommissionInvoice[]>([]);
+  const [redemption, setRedemption] = useState<Redemption | null>(null);
+  const [benefit, setBenefit] = useState<FirstContractBenefit | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState("escrows");
+  const [failed, setFailed] = useState(false);
 
-  const load = () => {
+  useEffect(() => {
+    let cancelled = false;
     Promise.all([
-      fetch("/api/specialists/me/earnings", { headers: authHeaders() }).then((r) => r.json()),
       fetch("/api/specialists/me/commission-invoices", { headers: authHeaders(), cache: "no-store" }).then((r) => r.json()),
       fetch("/api/specialists/me/first-contract-benefit", { headers: authHeaders(), cache: "no-store" }).then((r) => r.json()),
     ])
-      .then(([earn, invoiceData, benefitData]) => {
-        if (earn.success) setEarnings(earn.data);
-        if (invoiceData.success) setCommissionInvoices(invoiceData.data || []);
-        if (benefitData.success) setFirstContractBenefit(benefitData.data as FirstContractBenefit);
+      .then(([invoiceData, benefitData]) => {
+        if (cancelled) return;
+        if (invoiceData.success) {
+          setInvoices(invoiceData.data || []);
+          setRedemption(invoiceData.redemption ?? null);
+        }
+        if (benefitData.success) setBenefit(benefitData.data as FirstContractBenefit);
+        if (!invoiceData.success && !benefitData.success) setFailed(true);
       })
-      .catch(() => undefined)
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    load();
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const unpaid = invoices.filter((i) => i.status === "issued" || i.status === "overdue");
+  const unpaidTotal = unpaid.reduce((sum, i) => sum + Number(i.amountMinor || 0), 0);
+  const paidTotal = invoices
+    .filter((i) => i.status === "paid")
+    .reduce((sum, i) => sum + Number(i.amountMinor || 0), 0);
+  const benefitMeta = benefit ? BENEFIT_META[benefit.benefit.state] : null;
+  const hasHistory = invoices.length > 0 || redemption !== null;
 
   return (
     <AppPage maxWidth="5xl">
@@ -127,200 +136,163 @@ export default function EarningsPage() {
         <PageHeader
           backHref="/specialist/dashboard"
           backLabel="بازگشت به میز کار"
-          title="تراکنش‌ها و تسویه متخصص"
-          actions={
-            <Link href="/specialist/bank-cards">
-              <Button size="sm" variant="outline">
-                <CreditCard size={13} />
-                کارت‌های بانکی
-              </Button>
-            </Link>
-          }
+          title="کمیسیون‌ها و صورتحساب‌ها"
         />
 
-        {firstContractBenefit && (
-          <section className="surface-card space-y-3 rounded-2xl border border-accent/30 p-5" dir="rtl" aria-labelledby="first-contract-benefit-title">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 id="first-contract-benefit-title" className="font-bold text-text">سهمیهٔ معافیت کمیسیون اولین قرارداد</h2>
-              <Badge variant={firstContractBenefit.benefit.state === "consumed" ? "success" : firstContractBenefit.benefit.state === "eligible_snapshot" || firstContractBenefit.benefit.state === "available" ? "info" : "default"} size="sm">
-                {firstContractBenefit.benefit.state === "consumed" ? "مصرف‌شده" : firstContractBenefit.benefit.state === "eligible_snapshot" ? "snapshot واجدشرایط ثبت شده" : firstContractBenefit.benefit.state === "available" ? "۱ سهمیه برای قراردادهای تازه" : "کمپین غیرفعال"}
-              </Badge>
-            </div>
-            <p className="text-xs leading-6 text-text-secondary">
-              سهمیه فقط برای قراردادی اعمال می‌شود که هنگام ایجاد، واجدشرایط‌بودنش snapshot شده باشد و سپس خدمت تکمیل، مبلغ نهایی مثبت به‌طور مستقل توسط هر دو طرف تأیید و نبود اختلاف باز احراز شود. تکمیل جزئی بر مبنای همان مبلغ توافق‌شده بررسی می‌شود.
-            </p>
-            {firstContractBenefit.benefit.state === "consumed" && (
-              <p className="text-xs text-success">سهمیه در قرارداد {firstContractBenefit.benefit.redeemedContractId} مصرف شد؛ مبلغ نهایی ثبت‌شده: {firstContractBenefit.benefit.redeemedFinalAmountMinor ? BigInt(firstContractBenefit.benefit.redeemedFinalAmountMinor).toLocaleString("fa-IR") : "—"} {firstContractBenefit.benefit.redeemedCurrency ?? ""}.</p>
-            )}
-            {firstContractBenefit.futureCommissionPolicy && (
-              <p className="text-xs text-text-muted">نرخ policy فعلی برای قراردادهای آتی در دامنهٔ متخصص: {firstContractBenefit.futureCommissionPolicy.rateType === "percentage"
-                ? `${firstContractBenefit.futureCommissionPolicy.rateValue.toLocaleString("fa-IR")}٪`
-                : `${firstContractBenefit.futureCommissionPolicy.rateValue.toLocaleString("fa-IR")} ${firstContractBenefit.futureCommissionPolicy.currency} مبلغ ثابت`}؛ {firstContractBenefit.futureCommissionPolicy.note}</p>
-            )}
-            <p className="text-[11px] leading-5 text-text-muted">معافیت فقط کمیسیون متخصص است و برای مشتری هزینه‌ای ایجاد نمی‌کند. ثبت معافیت نه invoice می‌سازد و نه به معنی پرداخت یا تسویه است؛ invoiceهای پایین‌تر نیز صرفاً صورتحساب‌اند و وضعیت پرداخت واقعی جداگانه نمایش داده می‌شود.</p>
-          </section>
-        )}
+        <p className="rounded-2xl border border-border bg-surface-muted p-4 text-xs leading-6 text-text-secondary">
+          مبلغ خدمت را مستقیم از مشتری دریافت می‌کنید و کاریکسو این مبلغ را نگه نمی‌دارد.
+          کمیسیون کاریکسو طبق نرخ ثابت‌شده هر قرارداد، پس از تکمیل پروژه جدا صورتحساب می‌شود و
+          برای پرداخت آن از دکمه «پرداخت کمیسیون» استفاده کنید. اولین پروژه تکمیل‌شده هر متخصص از
+          کمیسیون معاف است.
+          {benefit?.futureCommissionPolicy && (
+            <>
+              {" "}نرخ فعلی کمیسیون:{" "}
+              {benefit.futureCommissionPolicy.rateType === "percentage"
+                ? `${benefit.futureCommissionPolicy.rateValue.toLocaleString("fa-IR")}٪ از مبلغ قرارداد`
+                : `${money(String(benefit.futureCommissionPolicy.rateValue), benefit.futureCommissionPolicy.currency)} برای هر قرارداد`}
+              {benefit.futureCommissionPolicy.rateType === "percentage" ? " (نرخ هر قرارداد هنگام پذیرش ثابت می‌شود)." : "."}
+            </>
+          )}
+        </p>
 
         {loading ? (
-          <div className="py-10 text-center text-xs text-text-muted">در حال بارگذاری اطلاعات مالی...</div>
-        ) : earnings ? (
+          <div className="space-y-3">
+            <CardSkeleton />
+            <CardSkeleton />
+            <CardSkeleton />
+          </div>
+        ) : failed ? (
+          <div className="surface-card p-8 text-center text-xs text-text-muted">
+            اطلاعات کمیسیون در دسترس نیست. چند لحظه دیگر دوباره تلاش کنید.
+          </div>
+        ) : (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-              <div className="rounded-2xl border border-success/30 bg-success/8 p-6 sm:col-span-2">
-                <div className="flex items-center gap-3 mb-3">
-                  <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 flex items-center justify-center text-emerald-400">
-                    <DollarSign size={22} />
-                  </div>
-                  <div>
-                    <div className="text-xs text-text-muted">موجودی ثبت‌شده در سوابق تسویه</div>
-                    <div className="num-tabular text-2xl font-bold text-success" dir="ltr">
-                      {formatToman(earnings.wallet.availableBalance)}
-                    </div>
-                  </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className={`surface-card p-5 ${unpaidTotal > 0 ? "border-warning/40" : ""}`}>
+                <div className="mb-2 flex items-center gap-2 text-warning">
+                  <Clock size={18} aria-hidden="true" />
+                  <span className="text-xs font-bold">کمیسیون پرداخت‌نشده</span>
                 </div>
+                <div className="num-tabular text-xl font-bold text-text">{formatToman(unpaidTotal)}</div>
+                <p className="mt-1.5 text-[11px] leading-5 text-text-muted">
+                  {unpaid.length > 0
+                    ? `${unpaid.length.toLocaleString("fa-IR")} صورتحساب در انتظار پرداخت است. تا پرداخت، محدودیت حساب اعمال می‌شود.`
+                    : "بدهی بازی وجود ندارد."}
+                </p>
+                {unpaid.length === 1 && (
+                  <Link href={`/specialist/commission?invoiceId=${encodeURIComponent(unpaid[0].id)}`} className="mt-3 inline-block">
+                    <Button size="sm">پرداخت کمیسیون</Button>
+                  </Link>
+                )}
+                {unpaid.length > 1 && (
+                  <Link href="/specialist/commission" className="mt-3 inline-block">
+                    <Button size="sm">مشاهده و پرداخت کمیسیون‌ها</Button>
+                  </Link>
+                )}
+              </div>
 
-                <p className="text-[11px] leading-5 text-text-secondary">
-                  در مدل پرداخت مستقیم، مبلغ قرارداد مستقیماً بین مشتری و متخصص تسویه می‌شود و موجودی درآمدی روی پلتفرم نگهداری نمی‌شود؛ بنابراین برداشت وجه از پلتفرم انجام نمی‌شود. ارقام بالا سوابق تسویه‌های تاریخی پلتفرم است.
+              <div className="surface-card p-5">
+                <div className="mb-2 flex items-center gap-2 text-success">
+                  <CheckCircle2 size={18} aria-hidden="true" />
+                  <span className="text-xs font-bold">کمیسیون پرداخت‌شده</span>
+                </div>
+                <div className="num-tabular text-xl font-bold text-text">{formatToman(paidTotal)}</div>
+                <p className="mt-1.5 text-[11px] leading-5 text-text-muted">
+                  مجموع کمیسیون‌هایی که پرداخت کرده‌اید.
                 </p>
               </div>
 
-              {[
-                { label: "درآمد ثبت‌شده", value: earnings.totals.totalEarnings, icon: <TrendingUp size={18} />, color: "text-accent" },
-                { label: "در انتظار تسویه", value: earnings.totals.escrowBalance, icon: <PiggyBank size={18} />, color: "text-info" },
-                { label: "تسویه‌شده (تاریخی)", value: earnings.totals.withdrawnAmount, icon: <CheckCircle size={18} />, color: "text-success" },
-                { label: "تسویه در انتظار (تاریخی)", value: earnings.totals.pendingWithdrawals, icon: <Clock size={18} />, color: "text-warning" },
-              ].map((s) => (
-                <div key={s.label} className="surface-card surface-card-hover p-4">
-                  <div className={`${s.color} mb-1.5`}>{s.icon}</div>
-                  <div className="num-tabular text-base font-bold text-text" dir="ltr">{formatToman(s.value)}</div>
-                  <div className="mt-0.5 text-[10px] text-text-muted">{s.label}</div>
+              <div className="surface-card p-5">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 text-accent">
+                    <Gift size={18} aria-hidden="true" />
+                    <span className="text-xs font-bold">معافیت اولین پروژه</span>
+                  </span>
+                  {benefitMeta && (
+                    <Badge variant={benefitMeta.variant} size="sm">{benefitMeta.label}</Badge>
+                  )}
                 </div>
-              ))}
+                <p className="text-[11px] leading-5 text-text-muted">
+                  {benefitMeta?.text ?? "وضعیت سهمیه در دسترس نیست."}
+                </p>
+              </div>
             </div>
 
-            {commissionInvoices.length > 0 && (
-              <section className="surface-card p-5" aria-labelledby="commission-invoices-title">
-                <h2 id="commission-invoices-title" className="mb-3 text-sm font-bold text-text">صورتحساب کمیسیون قراردادها</h2>
-                <p role="note" className="mb-3 rounded-xl border border-warning/20 bg-warning/5 p-3 text-[11px] leading-5 text-text-muted">
-                  پرداخت کمیسیون از صفحه «پرداخت کمیسیون» انجام می‌شود و پس از تأیید پرداخت در درگاه، محدودیت حساب فوراً برداشته می‌گردد. وضعیت «صادرشده» در این فهرست به‌معنی پرداخت‌شده نیست.
-                </p>
-                <div className="space-y-3">
-                  {commissionInvoices.map((invoice) => (
-                    <div key={invoice.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3 text-xs">
-                      <div>
-                        <div className="font-bold text-text">{invoice.invoiceNumber}</div>
-                        <div className="mt-1 text-text-muted">سررسید: {formatJalaliDate(invoice.dueAt)}</div>
-                      </div>
-                      <div className="text-left">
-                        <div className="font-bold text-warning" dir="ltr">{BigInt(invoice.amountMinor).toLocaleString("fa-IR")} {invoice.currency}</div>
-                        <div className="mt-1 text-text-muted">وضعیت: {invoice.status === "issued" ? "صادرشده" : invoice.status}</div>
-                      </div>
-                    </div>
-                  ))}
+            <section className="space-y-3" aria-labelledby="commission-history-title">
+              <h2 id="commission-history-title" className="text-sm font-bold text-text">
+                سابقه قراردادها و کمیسیون
+              </h2>
+              {!hasHistory ? (
+                <div className="surface-card">
+                  <EmptyState
+                    icon={<ReceiptText size={32} />}
+                    title="هنوز قراردادی تکمیل نشده است"
+                    description="پس از تکمیل اولین پروژه، نتیجه کمیسیون آن اینجا ثبت می‌شود: اولین پروژه بدون کمیسیون و پروژه‌های بعدی با صورتحساب کمیسیون."
+                  />
                 </div>
-              </section>
-            )}
-
-            <Tabs
-              tabs={[
-                { id: "escrows", label: "پروژه‌ها و مبالغ قرارداد", count: earnings.escrows.length },
-                { id: "withdrawals", label: "سوابق تسویه", count: earnings.withdrawals.length },
-              ]}
-              activeTab={activeTab}
-              onChange={setActiveTab}
-            >
-              {activeTab === "escrows" ? (
-                earnings.escrows.length === 0 ? (
-                  <div className="surface-card p-8 text-center text-xs text-text-muted">
-                    هنوز تراکنش قراردادی برای نمایش وجود ندارد.
-                  </div>
-                ) : (
-                  <div className="mt-4 overflow-hidden rounded-2xl border border-border bg-surface">
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-xs">
-                        <thead>
-                          <tr className="border-b border-zinc-800 bg-zinc-950/60 text-zinc-400">
-                            <th className="text-right px-4 py-3 font-medium">عنوان پروژه</th>
-                            <th className="text-right px-4 py-3 font-medium">کارفرما</th>
-                            <th className="text-right px-4 py-3 font-medium">مبلغ ناخالص</th>
-                            <th className="text-right px-4 py-3 font-medium">کمیسیون</th>
-                            <th className="text-right px-4 py-3 font-medium">سهم خالص</th>
-                            <th className="text-right px-4 py-3 font-medium">وضعیت</th>
-                            <th className="text-right px-4 py-3 font-medium">تاریخ</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {earnings.escrows.map((t) => {
-                            const status = escrowStatusMap[t.status] || { label: t.status, variant: "default" as const };
-                            return (
-                              <tr key={t.id} className="border-b border-zinc-800/60 hover:bg-zinc-900/80 transition-colors">
-                                <td className="px-4 py-3 font-bold text-white max-w-[180px] truncate">
-                                  <Link href={`/specialist/opportunities/${t.requestId}`} className="hover:text-blue-400">
-                                    {t.requestTitle || t.requestId}
-                                  </Link>
-                                </td>
-                                <td className="px-4 py-3 text-zinc-300">{t.clientName || "—"}</td>
-                                <td className="px-4 py-3 text-zinc-400">{formatToman(t.amount)}</td>
-                                <td className="px-4 py-3 text-red-400">-{formatToman(t.commissionAmount)}</td>
-                                <td className="px-4 py-3 font-bold text-emerald-400">+{formatToman(t.settlementAmount)}</td>
-                                <td className="px-4 py-3">
-                                  <Badge variant={status.variant} size="sm">{status.label}</Badge>
-                                </td>
-                                <td className="px-4 py-3 text-zinc-500">
-                                  {formatJalaliDate(t.releasedAt || t.createdAt)}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )
               ) : (
-                <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl overflow-hidden mt-4">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs">
-                      <thead>
-                        <tr className="border-b border-zinc-800 bg-zinc-950/60 text-zinc-400">
-                          <th className="text-right px-4 py-3 font-medium">شناسه</th>
-                          <th className="text-right px-4 py-3 font-medium">مبلغ</th>
-                          <th className="text-right px-4 py-3 font-medium">کارت مقصد</th>
-                          <th className="text-right px-4 py-3 font-medium">وضعیت</th>
-                          <th className="text-right px-4 py-3 font-medium">تاریخ درخواست</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {earnings.withdrawals.map((w) => {
-                          const status = withdrawalStatusMap[w.status] || { label: w.status, variant: "default" as const };
-                          const bank = (w.bankInfo ?? {}) as Record<string, string>;
-                          return (
-                            <tr key={w.id} className="border-b border-zinc-800/60 hover:bg-zinc-900/80 transition-colors">
-                              <td className="px-4 py-3 text-zinc-500">{String(w.id).slice(0, 8)}</td>
-                              <td className="px-4 py-3 font-bold text-emerald-400">{formatToman(w.amount)}</td>
-                              <td className="px-4 py-3 text-zinc-300">
-                                {bank.bankName || "بانک"}
-                                <span className="text-zinc-500" dir="ltr"> {bank.maskedPan || ""}</span>
-                              </td>
-                              <td className="px-4 py-3">
-                                <Badge variant={status.variant} size="sm">{status.label}</Badge>
-                              </td>
-                              <td className="px-4 py-3 text-zinc-500">{formatJalaliDate(w.createdAt)}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                <div className="space-y-3">
+                  {redemption && (
+                    <div className="surface-card flex flex-wrap items-center justify-between gap-3 border-success/30 p-4">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-text">{redemption.requestTitle || "اولین پروژه تکمیل‌شده"}</span>
+                          <Badge variant="success" size="sm">بدون کمیسیون — معافیت اولین پروژه</Badge>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-text-muted">
+                          {redemption.customerName && <span>کارفرما: {redemption.customerName}</span>}
+                          <span>مبلغ قرارداد: {money(redemption.finalAmountMinor, redemption.currency)}</span>
+                          <span>کمیسیون: ۰ تومان</span>
+                          <span>{formatJalaliDate(redemption.redeemedAt)}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {invoices.map((invoice) => {
+                    const meta = INVOICE_STATUS_META[invoice.status] ?? { label: "نامشخص", variant: "default" as const };
+                    const isUnpaid = invoice.status === "issued" || invoice.status === "overdue";
+                    return (
+                      <div
+                        key={invoice.id}
+                        className={`surface-card flex flex-wrap items-center justify-between gap-3 p-4 ${invoice.status === "voided" ? "opacity-70" : ""}`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-text">{invoice.requestTitle || "قرارداد تکمیل‌شده"}</span>
+                            <Badge variant={meta.variant} size="sm">{meta.label}</Badge>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-text-muted">
+                            {invoice.customerName && <span>کارفرما: {invoice.customerName}</span>}
+                            <span>مبلغ قرارداد: {money(invoice.serviceAmountMinor, invoice.currency)}</span>
+                            <span>
+                              {invoice.status === "paid" && invoice.paidAt
+                                ? `پرداخت در ${formatJalaliDate(invoice.paidAt)}`
+                                : isUnpaid
+                                  ? `سررسید: ${formatJalaliDate(invoice.dueAt)}`
+                                  : formatJalaliDate(invoice.issuedAt)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <div className="text-left">
+                            <div className="num-tabular text-sm font-bold text-text">{money(invoice.amountMinor, invoice.currency)}</div>
+                            <div className="text-[10px] text-text-muted">کمیسیون</div>
+                          </div>
+                          {isUnpaid && (
+                            <Link href={`/specialist/commission?invoiceId=${encodeURIComponent(invoice.id)}`}>
+                              <Button size="sm">پرداخت کمیسیون</Button>
+                            </Link>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
-            </Tabs>
+            </section>
           </>
-        ) : (
-          <div className="p-8 text-center text-xs text-text-muted">اطلاعات مالی در دسترس نیست.</div>
         )}
       </div>
-
     </AppPage>
   );
 }

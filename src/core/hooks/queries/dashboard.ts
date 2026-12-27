@@ -21,6 +21,9 @@ export interface SpecialistSummary {
   newOpportunities: number;
   activeOffers: number;
   activeProjects: number;
+  completedProjects: number;
+  commissionOutstandingAmount: number;
+  /** @deprecated Legacy escrow-era figures (API compat only). */
   monthlyEarnings: number;
   availableBalance: number;
   profileCompletionScore: number;

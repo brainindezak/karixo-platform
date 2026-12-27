@@ -20,7 +20,6 @@ import {
   escrows,
   settlements,
   specialistPortfolio,
-  specialistBankCards,
   verificationDocuments,
   storedFiles,
   clientProfiles,
@@ -30,6 +29,8 @@ import {
   specialistServiceQualifications,
   provinces,
   cities,
+  serviceContracts,
+  commissionInvoices,
 } from "@/db/schema";
 import { walletService } from "@/services/wallet/wallet-service";
 import { deriveIdentityLevel, isIdentityApproved } from "@/core/trust/qualification";
@@ -223,17 +224,59 @@ export interface SpecialistProfileOutput {
     expiresAt: string | null;
     createdAt: string;
   }>;
-  bankCards: Array<{
-    id: string;
-    bankName: string;
-    cardHolderName: string;
-    maskedPan: string;
-    iban: string;
-    verificationStatus: string;
-    isDefault: boolean;
-    verifiedAt: string | null;
-    createdAt: string;
-  }>;
+  // Bank cards retired (direct-payment model): no payout destination is
+  // collected from specialists any more. Historical card rows stay in the
+  // database for legacy settlement records only.
+}
+
+/**
+ * Accepted-offer project counters, workflow-aware (mirrors
+ * core/orders/orderClassification on the server):
+ *  - ACTIVE: in-flight statuses, plus legacy v1_escrow orders whose
+ *    customer confirmed but settlement has not landed yet. A v2_direct
+ *    order at `service_completed` is FINISHED (the specialist's
+ *    declaration is final) and must never count as active.
+ *  - COMPLETED: `settled`, plus v2_direct terminal states.
+ * Contracts are matched per request+specialist; rows without a contract
+ * (pre-contract legacy history) keep v1 semantics.
+ */
+async function countAcceptedProjectsByBucket(
+  specialistProfileId: string
+): Promise<{ active: number; completed: number }> {
+  // EXISTS (not JOIN): a request must never fan out into multiple contract
+  // rows and inflate the counters.
+  const hasV2Contract = sql`exists (select 1 from ${serviceContracts} c
+    where c.request_id = ${requests.id} and c.specialist_id = ${specialistProfileId}
+      and c.workflow_version = 'v2_direct')`;
+  const [row] = await db
+    .select({
+      active: sql<number>`count(*) filter (where
+        ${requests.status} in ('specialist_selected','waiting_payment','payment_confirmed','contact_unlocked','service_started')
+        or (${requests.status} in ('service_completed','customer_confirmed','waiting_settlement')
+          and not ${hasV2Contract}))::int`,
+      completed: sql<number>`count(*) filter (where
+        ${requests.status} = 'settled'
+        or (${requests.status} in ('service_completed','customer_confirmed','waiting_settlement')
+          and ${hasV2Contract}))::int`,
+    })
+    .from(offers)
+    .innerJoin(requests, eq(offers.requestId, requests.id))
+    .where(and(eq(offers.specialistId, specialistProfileId), eq(offers.status, "accepted")));
+  return { active: Number(row?.active ?? 0), completed: Number(row?.completed ?? 0) };
+}
+
+/** Outstanding (issued|overdue) commission total in minor units (TOMAN). */
+async function sumOutstandingCommission(specialistProfileId: string): Promise<number> {
+  const [row] = await db
+    .select({ value: sql<string>`coalesce(sum(${commissionInvoices.amountMinor}), 0)` })
+    .from(commissionInvoices)
+    .where(
+      and(
+        eq(commissionInvoices.specialistId, specialistProfileId),
+        inArray(commissionInvoices.status, ["issued", "overdue"])
+      )
+    );
+  return Number(row?.value ?? 0);
 }
 
 export async function fetchSpecialistProfile(
@@ -255,7 +298,7 @@ export async function fetchSpecialistProfile(
     .where(eq(specialistProfiles.id, profile.id))
     .limit(1);
 
-  const [portfolioRows, docRows, cardRows] = await Promise.all([
+  const [portfolioRows, docRows] = await Promise.all([
     db
       .select({
         item: {
@@ -288,21 +331,6 @@ export async function fetchSpecialistProfile(
       .leftJoin(storedFiles, sql`${verificationDocuments.fileUrl}=('/api/files/' || ${storedFiles.id}::text)`)
       .where(eq(verificationDocuments.specialistId, profile.id))
       .orderBy(desc(verificationDocuments.submittedAt), desc(verificationDocuments.createdAt)),
-    db
-      .select({
-        id: specialistBankCards.id,
-        bankName: specialistBankCards.bankName,
-        cardHolderName: specialistBankCards.cardHolderName,
-        maskedPan: specialistBankCards.maskedPan,
-        iban: specialistBankCards.iban,
-        verificationStatus: specialistBankCards.verificationStatus,
-        isDefault: specialistBankCards.isDefault,
-        verifiedAt: specialistBankCards.verifiedAt,
-        createdAt: specialistBankCards.createdAt,
-      })
-      .from(specialistBankCards)
-      .where(eq(specialistBankCards.specialistId, profile.id))
-      .orderBy(desc(specialistBankCards.isDefault), desc(specialistBankCards.createdAt)),
   ]);
 
   // Live offer stats.
@@ -321,27 +349,9 @@ export async function fetchSpecialistProfile(
       .where(and(eq(offers.specialistId, profile.id), eq(offers.status, "accepted"))),
   ]);
 
-  // Active projects = accepted offers whose request is still in progress.
-  const activeRows = await db
-    .select({ id: requests.id })
-    .from(offers)
-    .innerJoin(requests, eq(offers.requestId, requests.id))
-    .where(
-      and(
-        eq(offers.specialistId, profile.id),
-        eq(offers.status, "accepted"),
-        inArray(requests.status, [
-          "specialist_selected",
-          "waiting_payment",
-          "payment_confirmed",
-          "contact_unlocked",
-          "service_started",
-          "service_completed",
-          "customer_confirmed",
-          "waiting_settlement",
-        ])
-      )
-    );
+  // Active projects = accepted offers whose request is still in progress
+  // (workflow-aware: v2_direct orders end at service_completed).
+  const projectCounts = await countAcceptedProjectsByBucket(profile.id);
 
   // Latest EFFECTIVE status per type — an approved-but-expired document no
   // longer counts as a usable certificate for the completion formula.
@@ -398,7 +408,7 @@ export async function fetchSpecialistProfile(
       offersCount: Number(offersCountRow[0]?.value ?? 0),
       pendingOffers: Number(pendingRow[0]?.value ?? 0),
       acceptedOffers: Number(acceptedRow[0]?.value ?? 0),
-      activeProjects: activeRows.length,
+      activeProjects: projectCounts.active,
     },
     profileCompletion,
     verificationLevel,
@@ -421,17 +431,6 @@ export async function fetchSpecialistProfile(
       reviewNote: d.reviewNote,
       expiresAt: d.expiresAt ? d.expiresAt.toISOString() : null,
       createdAt: d.createdAt.toISOString(),
-    })),
-    bankCards: cardRows.map((c) => ({
-      id: c.id,
-      bankName: c.bankName,
-      cardHolderName: c.cardHolderName,
-      maskedPan: c.maskedPan,
-      iban: c.iban,
-      verificationStatus: c.verificationStatus,
-      isDefault: c.isDefault,
-      verifiedAt: c.verifiedAt?.toISOString() ?? null,
-      createdAt: c.createdAt.toISOString(),
     })),
   };
 }
@@ -713,6 +712,12 @@ export async function fetchSpecialistSummary(
   newOpportunities: number;
   activeOffers: number;
   activeProjects: number;
+  /** Accepted projects that reached their workflow's terminal state. */
+  completedProjects: number;
+  /** Sum of issued|overdue commission invoices (minor units, TOMAN). */
+  commissionOutstandingAmount: number;
+  /** @deprecated Legacy escrow-era figures — kept for API compatibility;
+   *  the direct-payment UI no longer surfaces them. */
   monthlyEarnings: number;
   availableBalance: number;
   /** M14.1: profile completion score (0-100) for the dashboard CTA. */
@@ -731,26 +736,10 @@ export async function fetchSpecialistSummary(
     .select({ value: count() })
     .from(offers)
     .where(and(eq(offers.specialistId, profile.id), eq(offers.status, "pending")));
-  const activeRows = await db
-    .select({ id: requests.id })
-    .from(offers)
-    .innerJoin(requests, eq(offers.requestId, requests.id))
-    .where(
-      and(
-        eq(offers.specialistId, profile.id),
-        eq(offers.status, "accepted"),
-        inArray(requests.status, [
-          "specialist_selected",
-          "waiting_payment",
-          "payment_confirmed",
-          "contact_unlocked",
-          "service_started",
-          "service_completed",
-          "customer_confirmed",
-          "waiting_settlement",
-        ])
-      )
-    );
+  const [projectCounts, commissionOutstandingAmount] = await Promise.all([
+    countAcceptedProjectsByBucket(profile.id),
+    sumOutstandingCommission(profile.id),
+  ]);
 
   // M14.1: completion score (same 8 items as the profile endpoint).
   const [portfolioRow] = await db
@@ -792,7 +781,9 @@ export async function fetchSpecialistSummary(
     trustScore: profile.trustScore,
     newOpportunities: Number(marketplaceCount?.value ?? 0),
     activeOffers: Number(pendingCount?.value ?? 0),
-    activeProjects: activeRows.length,
+    activeProjects: projectCounts.active,
+    completedProjects: projectCounts.completed,
+    commissionOutstandingAmount,
     monthlyEarnings: earnings.totals.monthlyEarnings,
     availableBalance: earnings.wallet.availableBalance,
     profileCompletionScore,

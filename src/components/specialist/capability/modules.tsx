@@ -163,20 +163,11 @@ export const CAPABILITY_MODULES: readonly CapabilityModuleMeta[] = [
   },
   {
     key: "wallet",
-    titleFa: "درآمد و سوابق تسویه",
-    summaryFa: "مشاهده درآمد قراردادها و سوابق تسویه تاریخی",
+    titleFa: "کمیسیون‌ها و صورتحساب‌ها",
+    summaryFa: "مشاهده کمیسیون قراردادها و وضعیت پرداخت آن‌ها",
     icon: <Wallet size={18} aria-hidden="true" />,
     href: "/specialist/earnings",
     order: 120,
-    group: "grid",
-  },
-  {
-    key: "payout",
-    titleFa: "کارت‌های بانکی",
-    summaryFa: "مدیریت کارت‌های بانکی ثبت‌شده برای سوابق تسویه",
-    icon: <Banknote size={18} aria-hidden="true" />,
-    href: "/specialist/bank-cards",
-    order: 130,
     group: "grid",
   },
   {

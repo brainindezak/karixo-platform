@@ -41,7 +41,13 @@ export function getCustomerRequestNextAction(
     case "service_started":
       return { attention: false, label: "خدمت در حال انجام است", href: detail };
     case "service_completed":
-      return { attention: true, label: "پایان کار را تایید کنید", href: detail };
+      // v2_direct: the specialist's end-of-service declaration is FINAL —
+      // there is no customer confirmation step (the label «منتظر تایید شما»
+      // must never reach a v2 customer). Legacy v1_escrow still waits for
+      // the customer to confirm before settlement.
+      return isV2
+        ? { attention: false, label: "پروژه تکمیل شد", href: detail }
+        : { attention: true, label: "پایان کار را تایید کنید", href: detail };
     case "customer_confirmed":
     case "waiting_settlement":
       return isV2
@@ -58,6 +64,17 @@ export function getCustomerRequestNextAction(
   }
 }
 
-export function isCustomerRequestOpen(status: string): boolean {
-  return !["settled", "cancelled"].includes(status);
+// Order-list classification lives in core/orders/orderClassification (shared
+// with the specialist surfaces); re-exported here for existing consumers.
+export {
+  classifyCustomerOrder,
+  type OrderBucket as CustomerOrderBucket,
+} from "@/core/orders/orderClassification";
+import { classifyCustomerOrder as classifyOrder } from "@/core/orders/orderClassification";
+
+export function isCustomerRequestOpen(status: string, workflowVersion?: string | null): boolean {
+  const bucket = classifyOrder(status, workflowVersion);
+  // A disputed order is still open from the customer's side (support is
+  // actively handling it), unlike a completed/cancelled one.
+  return bucket === "active" || bucket === "disputed";
 }

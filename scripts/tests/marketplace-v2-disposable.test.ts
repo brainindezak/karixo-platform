@@ -15,7 +15,9 @@
 // N per-party phone visibility · O chat attachment authorization ·
 // P Super-Admin deletion vs suspension phone semantics · Q withdrawal
 // retirement (410) · R commission lock follows DB state in-session ·
-// S truthful system-settings surface (allowlisted runtime keys).
+// S truthful system-settings surface (allowlisted runtime keys) ·
+// T per-user conversation removal (mission 3) · U workflow-aware order
+// buckets agree across request list + specialist summary (mission 3).
 import assert from "node:assert/strict";
 import { realpathSync, statSync, readFileSync } from "node:fs";
 import test from "node:test";
@@ -102,6 +104,13 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
   try {
     await admin.query(`INSERT INTO karixo_private.rls_signing_key(singleton,secret) VALUES(true,$1)
       ON CONFLICT(singleton) DO UPDATE SET secret=excluded.secret,updated_at=now()`, [Buffer.from(secret as string, "hex")]);
+
+    // Per-user chat state (mission 3 T) lives in the candidate-gated pending
+    // migration 0048, exactly as the private-chat disposable suite installs
+    // it on its own database. Guarded so re-runs on the same DB are safe.
+    for (const statement of readFileSync("drizzle/pending/0048_chat_participant_state.sql", "utf8").split("--> statement-breakpoint")) {
+      if (statement.trim()) await admin.query(statement);
+    }
     const phoneDigits = sfx.replace(/\D/g, "").padEnd(8, "7");
     const phoneBase = Number.parseInt(phoneDigits.slice(0, 6), 10);
     const phoneFor = (i: number) => `0912${String(phoneBase + i * 7919).padStart(7, "0").slice(-7)}`;
@@ -164,6 +173,8 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       systemSettingsRoute,
       chatAttachmentsRoute,
       { archiveConversationForCompletion, maybeArchivePendingConversation },
+      chatPersonalRoute,
+      specialistSummaryRoute,
     ] = await Promise.all([
       import("../../src/app/api/_lib/session-manager"),
       import("../../src/app/api/requests/route"),
@@ -195,6 +206,8 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       import("../../src/app/api/admin/system-settings/route"),
       import("../../src/app/api/chat/attachments/[id]/route"),
       import("../../src/app/api/_lib/chat-archive"),
+      import("../../src/app/api/chat/conversations/[id]/personal/route"),
+      import("../../src/app/api/specialists/me/summary/route"),
     ]);
     const { paymentGatewayService } = await import("../../src/services/payment/payment-service");
     pool = appPool;
@@ -1237,6 +1250,141 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     await admin.query(`DELETE FROM public.sessions WHERE user_id=$1`, [delId]).catch(() => undefined);
     await admin.query(`DELETE FROM public.client_profiles WHERE user_id=$1`, [delId]).catch(() => undefined);
     await admin.query(`DELETE FROM public.users WHERE id=$1`, [delId]).catch(() => undefined);
+
+    // ── T: per-user conversation removal (mission 3, item 3) ───────────
+    // «حذف این گفتگو» hides the thread from ONE participant only: their
+    // lists/detail/messages 404, the counterpart is untouched, nothing is
+    // deleted, an audit row is written, and a NEW incoming message
+    // resurfaces the thread for the remover. A FRESH specialist (s5) keeps
+    // this scenario independent of every earlier scenario's lock/invoice
+    // state; its first completed project is also the exemption case for U.
+    const s5 = `v2_s5_${sfx}`, sp5 = `v2_sp5_${sfx}`;
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at) VALUES
+      ($1,$2,'specialist',true,true,now())`, [s5, phoneFor(7)]);
+    await admin.query(`INSERT INTO public.specialist_profiles(id,user_id,verification_status,is_available) VALUES
+      ($1,$2,'approved',true)`, [sp5, s5]);
+    await admin.query(`INSERT INTO public.specialist_private_profiles(specialist_id) VALUES ($1)`, [sp5]);
+    await admin.query(`INSERT INTO public.specialist_services(specialist_id,service_id,is_active) VALUES ($1,$2,true)`, [sp5, svc]);
+    await admin.query(`INSERT INTO public.service_booking_configs(specialist_id,service_id,is_active,delivery_modes) VALUES
+      ($1,$2,true,'["online"]'::jsonb)`, [sp5, svc]);
+    await admin.query(`INSERT INTO public.specialist_service_qualifications(specialist_id,service_id,status,path) VALUES
+      ($1,$2,'approved','auto')`, [sp5, svc]);
+    tokens["s5"] = (await createSession({ userId: s5 })).token;
+
+    const reqT = await createRequest();
+    await acceptProject(reqT.id, "s5", 3_000_000);
+    const convResT = await chatConversationsRoute.POST(
+      jsonReq("http://localhost/api/chat/conversations", "cust", "POST", { requestId: reqT.id }));
+    const convJsonT = await readJson(convResT);
+    assert.ok([200, 201].includes(convResT.status), `conversation create failed: ${JSON.stringify(convJsonT)}`);
+    const convT = convJsonT!.data as { id: string };
+    const sendT = await chatMessagesRoute.POST(
+      jsonReq("http://localhost/api/chat/messages", "cust", "POST", {
+        conversationId: convT.id, content: "پیام آغاز گفتگو", clientMessageId: crypto.randomUUID(),
+      }));
+    assert.equal(sendT.status, 200, `initial send failed: ${sendT.status}`);
+    await readJson(sendT);
+
+    const removeT = await chatPersonalRoute.POST(
+      jsonReq(`http://localhost/api/chat/conversations/${convT.id}/personal`, "cust", "POST", { action: "remove" }),
+      { params: Promise.resolve({ id: convT.id }) });
+    const removeJsonT = await readJson(removeT);
+    assert.equal(removeT.status, 200, `personal remove failed: ${removeT.status} ${JSON.stringify(removeJsonT)}`);
+
+    const custListT = await chatConversationsRoute.GET(jsonReq("http://localhost/api/chat/conversations", "cust", "GET"));
+    const custListJsonT = await readJson(custListT);
+    assert.equal((custListJsonT!.data as Array<{ id: string }>).some((c) => c.id === convT.id), false,
+      "removed thread leaves the remover's list");
+    const custDetailT = await chatConversationsRoute.GET(
+      jsonReq(`http://localhost/api/chat/conversations?conversation=${convT.id}`, "cust", "GET"));
+    assert.equal(custDetailT.status, 404, "removed thread detail 404s for the remover");
+    await readJson(custDetailT);
+    const custMsgsT = await chatMessagesRoute.GET(
+      jsonReq(`http://localhost/api/chat/messages?conversationId=${convT.id}`, "cust", "GET"));
+    assert.equal(custMsgsT.status, 404, "removed thread messages 404 for the remover");
+    await readJson(custMsgsT);
+
+    const specListT = await chatConversationsRoute.GET(jsonReq("http://localhost/api/chat/conversations", "s5", "GET"));
+    const specListJsonT = await readJson(specListT);
+    assert.equal((specListJsonT!.data as Array<{ id: string }>).some((c) => c.id === convT.id), true,
+      "counterpart still sees the thread");
+
+    // Counterpart sends → thread resurfaces for the remover with the new message.
+    const specSendT = await chatMessagesRoute.POST(
+      jsonReq("http://localhost/api/chat/messages", "s5", "POST", {
+        conversationId: convT.id, content: "پیام جدید متخصص", clientMessageId: crypto.randomUUID(),
+      }));
+    assert.equal(specSendT.status, 200, `counterpart send failed: ${specSendT.status}`);
+    await readJson(specSendT);
+    const custList2T = await chatConversationsRoute.GET(jsonReq("http://localhost/api/chat/conversations", "cust", "GET"));
+    const custList2JsonT = await readJson(custList2T);
+    assert.equal((custList2JsonT!.data as Array<{ id: string }>).some((c) => c.id === convT.id), true,
+      "new incoming message resurfaces the removed thread");
+    const stateT = await admin.query(
+      `SELECT removed_at FROM public.chat_participant_state WHERE conversation_id=$1 AND user_id=$2`, [convT.id, cust]);
+    assert.equal(stateT.rows[0]?.removed_at ?? null, null, "send path cleared the removal");
+
+    // Audit written; platform thread untouched (not archived, messages kept).
+    const auditT = await admin.query(
+      `SELECT count(*)::int n FROM public.user_activity_logs WHERE user_id=$1 AND action='chat_remove' AND entity_id=$2`, [cust, convT.id]);
+    assert.equal(auditT.rows[0].n, 1, "personal removal writes an audit event");
+    const convRowT = await admin.query(`SELECT archived_at FROM public.conversations WHERE id=$1`, [convT.id]);
+    assert.equal(convRowT.rows[0].archived_at, null, "personal removal never archives the platform thread");
+    const msgsKeptT = await admin.query(`SELECT count(*)::int n FROM public.messages WHERE conversation_id=$1`, [convT.id]);
+    assert.ok(msgsKeptT.rows[0].n >= 2, "messages preserved in the platform record");
+
+    // ── U: order buckets agree across API surfaces (mission 3, items 4–5) ─
+    const summaryBeforeU = await specialistSummaryRoute.GET(
+      jsonReq("http://localhost/api/specialists/me/summary", "s5", "GET"));
+    const summaryBeforeJsonU = await readJson(summaryBeforeU);
+    assert.equal(summaryBeforeJsonU!.data.activeProjects, 1, "reqT counts active before completion");
+    assert.equal(summaryBeforeJsonU!.data.completedProjects, 0, "nothing completed yet");
+
+    const startedT = await transition("s5", { requestId: reqT.id, currentStatus: "specialist_selected", action: "start_service" });
+    assert.equal(startedT.status, 200, `start_service T failed: ${JSON.stringify(startedT.json)}`);
+    const completedT = await transition("s5", {
+      requestId: reqT.id, currentStatus: "service_started", action: "complete_service",
+      directReceiptConfirmed: true, completionNote: "تمام شد",
+    });
+    assert.equal(completedT.status, 200, `complete_service T failed: ${JSON.stringify(completedT.json)}`);
+
+    const requestsListU = await requestsRoute.GET(jsonReq("http://localhost/api/requests", "cust", "GET"));
+    const requestsJsonU = await readJson(requestsListU);
+    const rowU = (requestsJsonU!.data.requests as Array<Record<string, unknown>>).find((r) => r.id === reqT.id);
+    assert.equal(rowU?.status, "service_completed", "v2 request ends at service_completed");
+    assert.equal(rowU?.workflowVersion, "v2_direct", "request list exposes the workflow version");
+
+    const summaryAfterU = await specialistSummaryRoute.GET(
+      jsonReq("http://localhost/api/specialists/me/summary", "s5", "GET"));
+    const summaryAfterJsonU = await readJson(summaryAfterU);
+    assert.equal(summaryAfterJsonU!.data.activeProjects, 0, "finished project leaves the active counter");
+    assert.equal(summaryAfterJsonU!.data.completedProjects, 1, "finished project joins the completed counter");
+    assert.equal(summaryAfterJsonU!.data.commissionOutstandingAmount, 0, "exempt first project owes no commission");
+
+    const invoicesU = await commissionInvoicesRoute.GET(
+      jsonReq("http://localhost/api/specialists/me/commission-invoices", "s5", "GET"));
+    const invoicesJsonU = await readJson(invoicesU);
+    assert.ok(invoicesJsonU!.redemption, "first-project exemption redemption is exposed");
+    assert.equal(invoicesJsonU!.redemption.requestTitle, rowU?.title, "redemption carries the contract's Persian title");
+    assert.equal(invoicesJsonU!.redemption.finalAmountMinor, "3000000", "redemption carries the final contract amount");
+    assert.equal((invoicesJsonU!.data as unknown[]).length, 0, "exempt project has no invoice row");
+
+    // Finalized → conversation archived; personal removal cannot revive it.
+    const archivedRowU = await admin.query(`SELECT archived_at FROM public.conversations WHERE id=$1`, [convT.id]);
+    assert.ok(archivedRowU.rows[0].archived_at, "finalization archives the conversation");
+    const removeArchivedU = await chatPersonalRoute.POST(
+      jsonReq(`http://localhost/api/chat/conversations/${convT.id}/personal`, "cust", "POST", { action: "remove" }),
+      { params: Promise.resolve({ id: convT.id }) });
+    assert.equal(removeArchivedU.status, 404, "personal removal cannot touch an archived thread");
+    await readJson(removeArchivedU);
+    const sendArchivedU = await chatMessagesRoute.POST(
+      jsonReq("http://localhost/api/chat/messages", "s5", "POST", {
+        conversationId: convT.id, content: "نباید ثبت شود", clientMessageId: crypto.randomUUID(),
+      }));
+    assert.ok([404, 409].includes(sendArchivedU.status), "archived thread refuses new messages");
+    await readJson(sendArchivedU);
+    const stillArchivedU = await admin.query(`SELECT archived_at FROM public.conversations WHERE id=$1`, [convT.id]);
+    assert.ok(stillArchivedU.rows[0].archived_at, "thread stays archived after removal attempt");
   } finally {
     await cleanup().catch(() => undefined);
     if (pool) await pool.end().catch(() => undefined);

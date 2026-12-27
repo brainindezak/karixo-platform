@@ -13,12 +13,14 @@ import { AppPage } from "@/components/layout/AppPage";
 import { RequestCard } from "@/components/marketplace/RequestCard";
 import { authHeaders } from "@/components/auth/session";
 import { playClickTick } from "@/core/sound/soundEngine";
+import { classifyCustomerOrder } from "@/core/orders/orderClassification";
 
 interface Request {
   id: string;
   title: string;
   description: string;
   status: string;
+  workflowVersion?: string | null;
   offerCount: number;
   isUrgent: boolean;
   budgetMin: number;
@@ -26,13 +28,12 @@ interface Request {
   createdAt: string;
 }
 
-// Terminal order states (mirrors isCustomerRequestOpen in
-// core/client/customerRequestNextAction): settled orders are completed
-// history, cancelled orders are closed history — neither belongs in the
-// ACTIVE list. The default tab is the active list; finished orders stay
-// reachable under their own tabs (history is never deleted).
-const SETTLED_STATUS = "settled";
-const CANCELLED_STATUS = "cancelled";
+// Order buckets (core/orders/orderClassification): the two contract
+// generations END differently — v2_direct orders finish at the specialist's
+// service_completed declaration, legacy v1_escrow at settled. Completed and
+// cancelled orders are history under their own tabs; the ACTIVE list holds
+// only genuinely in-flight orders (a disputed order stays active while
+// support handles it). History is never deleted.
 
 export default function ClientRequestsPage() {
   const [requests, setRequests] = useState<Request[]>([]);
@@ -49,16 +50,21 @@ export default function ClientRequestsPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  const bucketOf = (r: Request) => classifyCustomerOrder(r.status, r.workflowVersion);
   const countOf = (tab: string) => requests.filter((r) => {
-    if (tab === "active") return r.status !== SETTLED_STATUS && r.status !== CANCELLED_STATUS;
     if (tab === "all") return true;
-    return r.status === tab;
+    if (tab === "active") {
+      const b = bucketOf(r);
+      return b === "active" || b === "disputed";
+    }
+    return bucketOf(r) === tab;
   }).length;
 
   const filtered = requests.filter((r) => {
     if (activeTab === "active") {
-      if (r.status === SETTLED_STATUS || r.status === CANCELLED_STATUS) return false;
-    } else if (activeTab !== "all" && r.status !== activeTab) return false;
+      const b = bucketOf(r);
+      if (b !== "active" && b !== "disputed") return false;
+    } else if (activeTab !== "all" && bucketOf(r) !== activeTab) return false;
     if (search && !r.title.includes(search) && !r.description.includes(search)) return false;
     return true;
   });
@@ -90,9 +96,7 @@ export default function ClientRequestsPage() {
         <Tabs
           tabs={[
             { id: "active", label: `فعال (${countOf("active").toLocaleString("fa-IR")})` },
-            { id: "waiting_for_offers", label: "در انتظار آفر" },
-            { id: "offers_received", label: "پیشنهادهای جدید" },
-            { id: "settled", label: `تکمیل‌شده (${countOf("settled").toLocaleString("fa-IR")})` },
+            { id: "completed", label: `تکمیل‌شده (${countOf("completed").toLocaleString("fa-IR")})` },
             { id: "cancelled", label: `لغوشده (${countOf("cancelled").toLocaleString("fa-IR")})` },
             { id: "all", label: "همه (تاریخچه)" },
           ]}
@@ -130,6 +134,7 @@ export default function ClientRequestsPage() {
                   title={req.title}
                   description={req.description}
                   status={req.status}
+                  workflowVersion={req.workflowVersion}
                   isUrgent={req.isUrgent}
                   offerCount={req.offerCount}
                   createdAt={req.createdAt}

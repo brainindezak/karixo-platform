@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, count, desc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
-import { chatParticipantStateEnabled, chatPrivacyFiltersEnabled, personalArchiveStatus, visibleChatMessage, personalLatestMessage } from "../../_lib/chat-personal";
+import { chatParticipantStoreReady, chatPrivacyFiltersEnabled, personalArchiveStatus, visibleChatMessage, personalLatestMessage } from "../../_lib/chat-personal";
 import { decodeChatCursor } from "@/core/chat-cursor";
 import { db } from "@/db";
 import { conversations, messages, requests, specialistProfiles, users, userBlocks, serviceContracts } from "@/db/schema";
@@ -112,6 +112,10 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
       eq(serviceContracts.customerUserId, conversations.customerId), eq(serviceContracts.specialistId, conversations.specialistId)))
     .where(and(membership, filter,
       isStaffReader ? undefined : isNull(conversations.archivedAt),
+      // Per-user removal (0142): hidden from this participant's lists and
+      // selector lookups (which is also the detail read). Staff readers and
+      // the counterpart are unaffected; the platform archive is untouched.
+      !isStaffReader && privacy ? sql`not exists (select 1 from public.chat_participant_state s where s.conversation_id = ${conversations.id} and s.user_id = ${userId} and s.removed_at is not null)` : undefined,
       !filter ? sql`${archiveStatus} = ${archive}` : undefined,
       cursor ? sql`(${conversations.updatedAt}, ${conversations.id}) < (${cursor.at}::timestamptz, ${cursor.id})` : undefined,
       q ? sql`(strpos(lower(coalesce(${requests.title}, '')), lower(${q})) > 0 OR EXISTS (
@@ -259,7 +263,11 @@ export async function GET(req: NextRequest) {
     const [row] = await db.select({ unread: count() }).from(messages)
       .innerJoin(conversations, eq(messages.conversationId, conversations.id))
       .leftJoin(specialistProfiles, eq(conversations.specialistId, specialistProfiles.id))
-      .where(and(eq(messages.isRead, false), ne(messages.senderId, user.id), visibleChatMessage(user.id, privacy), or(eq(conversations.customerId, user.id),
+      .where(and(eq(messages.isRead, false), ne(messages.senderId, user.id), visibleChatMessage(user.id, privacy),
+        // Personal removal (0142): unread badges never resurrect a thread
+        // this user deleted from their own list.
+        privacy ? sql`not exists (select 1 from public.chat_participant_state s where s.conversation_id = ${conversations.id} and s.user_id = ${user.id} and s.removed_at is not null)` : undefined,
+        or(eq(conversations.customerId, user.id),
         user.role === "specialist" ? eq(specialistProfiles.userId, user.id) : undefined)));
     return NextResponse.json({ success: true, data: { unread: row?.unread ?? 0 } }, { headers: CHAT_PRIVATE });
   }
@@ -276,7 +284,7 @@ export async function GET(req: NextRequest) {
       ? and(eq(conversations.customerId, user.id), eq(conversations.specialistId, profile)) : undefined;
   const result = await getConversationsForCaller(user.id, user.role, privacy, selector, selector ? null : cursor, selector ? "" : q, selector ? 1 : 30, p.get("archived") === "1");
   if (selector && !result.data.length) return chatNotFound();
-  return NextResponse.json({ success: true, ...result, personalState: chatParticipantStateEnabled(), personalPrivacy: privacy }, { headers: CHAT_PRIVATE });
+  return NextResponse.json({ success: true, ...result, personalState: await chatParticipantStoreReady(), personalPrivacy: privacy }, { headers: CHAT_PRIVATE });
   });
 }
 

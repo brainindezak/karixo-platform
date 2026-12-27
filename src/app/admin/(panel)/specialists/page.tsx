@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   Search,
   Eye,
@@ -10,6 +11,8 @@ import {
   ShieldCheck,
   FileText,
   Award,
+  ListChecks,
+  Image as ImageIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -34,7 +37,8 @@ interface AdminSpecialist {
   isAvailable: boolean;
   skills: string[];
   documents: Array<{ id: string; documentType: string; status: string; expiresAt?: string | null; fileUrl?: string | null }>;
-  personnelPhoto: null | { id: string; status: string; rejectionReason: string | null; submittedAt: string; reviewedAt: string | null; fileUrl: string | null };
+  personnelPhoto: null | { id: string; photoKind: string; status: string; rejectionReason: string | null; submittedAt: string; reviewedAt: string | null; fileUrl: string | null };
+  portfolio: Array<{ id: string; title: string; description: string | null; imageUrl: string | null; reviewStatus: string; rejectionReason: string | null; createdAt: string }>;
   qualifications: {
     approved: number;
     pending: number;
@@ -109,6 +113,18 @@ export default function AdminSpecialistsPage() {
   const [qualLoading, setQualLoading] = useState(false);
   const [qualNote, setQualNote] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
+
+  // Anything a human still has to look at: pending documents, a pending
+  // photo, a portfolio item awaiting review, or a service qualification
+  // flagged review_required. (The automatic identity result alone never
+  // puts a specialist in this queue.)
+  const needsReview = (spc: AdminSpecialist) =>
+    spc.documents.some((d) => d.status === "pending") ||
+    spc.personnelPhoto?.status === "pending" ||
+    (spc.qualifications?.reviewRequired ?? 0) > 0 ||
+    (spc.portfolio ?? []).some((item) => item.reviewStatus === "pending");
+  const visibleSpecialists = needsReviewOnly ? specialists.filter(needsReview) : specialists;
 
   const openQualifications = async (spc: AdminSpecialist) => {
     setQualTarget(spc);
@@ -252,9 +268,43 @@ export default function AdminSpecialistsPage() {
       playSuccessChime();
       showToast("success", body.message || "بررسی عکس پرسنلی ثبت شد");
       setDocumentReviewNote("");
+      setReviewTarget(null);
       load();
     } catch {
       showToast("error", "پاسخ بررسی عکس مشخص نیست؛ فهرست را تازه کنید و از تصمیم تکراری خودداری کنید");
+      load();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const reviewPortfolio = async (itemId: string, action: "approve" | "reject") => {
+    if (!reviewTarget) return;
+    const reviewNote = documentReviewNote.trim().slice(0, 500);
+    if (action === "reject" && reviewNote.length < 5) {
+      showToast("error", "برای رد نمونه‌کار، دلیل روشن حداقل پنج نویسه‌ای الزامی است");
+      return;
+    }
+    setBusyId(`portfolio:${itemId}:${action}`);
+    playClickTick();
+    try {
+      const res = await fetch(`/api/admin/specialists/${reviewTarget.id}/portfolio/${encodeURIComponent(itemId)}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ action, ...(reviewNote ? { note: reviewNote } : {}) }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast("error", body.message || "بررسی نمونه‌کار ثبت نشد؛ فهرست را تازه کنید");
+        return;
+      }
+      playSuccessChime();
+      showToast("success", body.message || "بررسی نمونه‌کار ثبت شد");
+      setDocumentReviewNote("");
+      setReviewTarget(null);
+      load();
+    } catch {
+      showToast("error", "پاسخ بررسی نمونه‌کار مشخص نیست؛ فهرست را تازه کنید و از تصمیم تکراری خودداری کنید");
       load();
     } finally {
       setBusyId(null);
@@ -327,96 +377,161 @@ export default function AdminSpecialistsPage() {
               {s === "all" ? "همه وضعیت‌ها" : statusMeta[s]?.label || s}
             </button>
           ))}
+          <button
+            type="button"
+            aria-pressed={needsReviewOnly}
+            onClick={() => {
+              playClickTick();
+              setNeedsReviewOnly((v) => !v);
+            }}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              needsReviewOnly
+                ? "bg-amber-500 text-white shadow-md shadow-amber-500/20"
+                : "border border-border bg-surface-muted text-text-muted hover:text-text"
+            }`}
+          >
+            نیازمند بررسی
+          </button>
+          <Link
+            href="/admin/trust-queue"
+            onClick={() => playClickTick()}
+            className="mr-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border border-border bg-surface-muted text-text-muted hover:text-text transition-all"
+          >
+            <ListChecks size={14} aria-hidden="true" />
+            صف بررسی اعتماد
+          </Link>
         </div>
 
         {loading ? (
           <div className="space-y-4">
             {Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} />)}
           </div>
-        ) : specialists.length === 0 ? (
+        ) : visibleSpecialists.length === 0 ? (
           <div className="surface-card p-8 text-center">
-            <EmptyState icon={<ShieldCheck size={40} />} title="متخصصی با این مشخصات یافت نشد" />
+            <EmptyState
+              icon={<ShieldCheck size={40} />}
+              title={needsReviewOnly ? "موردی نیازمند بررسی انسانی نیست" : "متخصصی با این مشخصات یافت نشد"}
+              description={needsReviewOnly ? "همه مدارک، عکس‌ها و نمونه‌کارهای این فهرست بررسی شده‌اند؛ استعلام‌های خودکار هویت در این صف نیستند." : undefined}
+            />
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {specialists.map((spc) => {
+            {visibleSpecialists.map((spc) => {
               const meta = statusMeta[spc.verificationStatus] || statusMeta.pending;
               const pendingDocs = spc.documents.filter((d) => d.status === "pending");
+              const pendingPortfolio = (spc.portfolio ?? []).filter((item) => item.reviewStatus === "pending");
+              const photoPending = spc.personnelPhoto?.status === "pending";
+              const reviewCount = (spc.qualifications?.reviewRequired ?? 0);
+              const chipClass = "inline-flex items-center gap-1.5 rounded-lg bg-surface-muted px-2 py-1 text-[10px] font-bold text-text-muted";
               return (
-                <div key={spc.id} className="surface-card surface-card-hover card-lift p-5">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="w-12 h-12 rounded-2xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-lg shrink-0">
-                        {spc.avatarUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img loading="lazy" decoding="async" src={spc.avatarUrl} alt={spc.name} className="w-full h-full rounded-2xl object-cover" />
-                        ) : (
-                          spc.name[0]
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-sm font-bold text-text">
-                          <span>{spc.name}</span>
-                          <Badge variant={meta.variant} size="sm">{meta.label}</Badge>
-                        </div>
-                        <div className="mt-0.5 text-xs text-text-muted" dir="ltr">{spc.phone}</div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-text-muted">
-                          <span className="flex items-center gap-0.5 text-amber-400 font-bold">
-                            <Star size={11} className="fill-amber-400" />
-                            {spc.rating.toFixed(1)}
-                          </span>
-                          <span>•</span>
-                          <span>{spc.jobs.toLocaleString("fa-IR")} پروژه</span>
-                          <span>•</span>
-                          <span>{spc.skills.length.toLocaleString("fa-IR")} مهارت</span>
-                        </div>
+                <div key={spc.id} className="surface-card surface-card-hover card-lift p-5 space-y-4">
+                  {/* Identity row: avatar, name, phone — nothing else competes here. */}
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-12 h-12 rounded-2xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-bold text-lg shrink-0 overflow-hidden">
+                      {spc.avatarUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img loading="lazy" decoding="async" src={spc.avatarUrl} alt={spc.name} className="w-full h-full object-cover" />
+                      ) : (
+                        spc.name[0]
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-bold text-text">{spc.name}</div>
+                      <div className="mt-0.5 text-xs text-text-muted" dir="ltr">{spc.phone}</div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-text-muted">
+                        <span className="flex items-center gap-0.5 text-amber-400 font-bold">
+                          <Star size={11} className="fill-amber-400" />
+                          {spc.rating.toFixed(1)}
+                        </span>
+                        <span>•</span>
+                        <span>{spc.jobs.toLocaleString("fa-IR")} پروژه</span>
+                        <span>•</span>
+                        <span>{spc.skills.length.toLocaleString("fa-IR")} مهارت</span>
                       </div>
                     </div>
+                  </div>
 
-                    <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-                      <Button variant="outline" size="sm" className="text-xs" onClick={() => void openQualifications(spc)}>
-                        <Award size={13} className="ml-1" />
-                        تاییدیه خدمات
-                        {(spc.qualifications?.reviewRequired ?? 0) > 0 && (
-                          <span className="mr-1 w-4 h-4 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center">
-                            {(spc.qualifications?.reviewRequired ?? 0).toLocaleString("fa-IR")}
-                          </span>
-                        )}
-                        {(spc.qualifications?.approved ?? 0) > 0 && (
-                          <span className="mr-1 w-4 h-4 rounded-full bg-emerald-500 text-white text-[9px] font-bold flex items-center justify-center">
-                            {(spc.qualifications?.approved ?? 0).toLocaleString("fa-IR")}
-                          </span>
-                        )}
-                      </Button>
-                      {spc.personnelPhoto && (
-                        <Button variant="outline" size="sm" className="text-xs" onClick={() => { setDocumentReviewNote(spc.personnelPhoto?.rejectionReason ?? ""); setReviewTarget(spc); }}>
-                          <Eye size={13} className="ml-1" />
-                          بررسی عکس پرسنلی
-                          {spc.personnelPhoto.status === "pending" && <span className="mr-1 w-4 h-4 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center">۱</span>}
+                  {/* Status axes — kept separate on purpose: the automatic
+                      identity result, human document/photo review, and
+                      per-service qualifications are different facts. */}
+                  <div className="flex flex-wrap gap-1.5">
+                    <span className={chipClass} title="نتیجه استعلام خودکار هویت (شاهکار/اطلاعات هویتی)؛ بررسی دستی مدارک نیست">
+                      هویت خودکار
+                      <Badge variant={meta.variant} size="sm">{meta.label}</Badge>
+                    </span>
+                    <span className={chipClass} title="مدارک آپلودشده‌ای که انسان باید بررسی کند">
+                      مدارک
+                      {pendingDocs.length > 0 ? (
+                        <Badge variant="warning" size="sm">{pendingDocs.length.toLocaleString("fa-IR")} در انتظار</Badge>
+                      ) : spc.documents.length > 0 ? (
+                        <Badge variant="success" size="sm">بررسی‌شده</Badge>
+                      ) : (
+                        <span className="font-normal">بدون مدرک</span>
+                      )}
+                    </span>
+                    {spc.personnelPhoto && (
+                      <span className={chipClass} title={spc.personnelPhoto.photoKind === "profile" ? "عکس پروفایل؛ پس از تأیید در سایت منتشر می‌شود" : "عکس پرسنلی خصوصی؛ هرگز در سایت منتشر نمی‌شود"}>
+                        {spc.personnelPhoto.photoKind === "profile" ? "عکس پروفایل" : "عکس پرسنلی خصوصی"}
+                        <Badge variant={photoPending ? "warning" : spc.personnelPhoto.status === "approved" ? "success" : "danger"} size="sm">
+                          {photoPending ? "در انتظار بررسی" : (statusMeta[spc.personnelPhoto.status]?.label ?? "بررسی‌شده")}
+                        </Badge>
+                      </span>
+                    )}
+                    <span className={chipClass} title="نمونه‌کارهای آپلودشده در انتظار بررسی انسانی">
+                      نمونه‌کار
+                      {pendingPortfolio.length > 0 ? (
+                        <Badge variant="warning" size="sm">{pendingPortfolio.length.toLocaleString("fa-IR")} در انتظار</Badge>
+                      ) : (
+                        <span className="font-normal">{(spc.portfolio ?? []).length.toLocaleString("fa-IR")} ثبت‌شده</span>
+                      )}
+                    </span>
+                    <span className={chipClass} title="تأییدیه هر خدمت؛ جدا از احراز هویت و مدارک عمومی">
+                      تأییدیه خدمات
+                      {reviewCount > 0 ? (
+                        <Badge variant="warning" size="sm">{reviewCount.toLocaleString("fa-IR")} نیازمند بازبینی</Badge>
+                      ) : (
+                        <span className="font-normal">{(spc.qualifications?.approved ?? 0).toLocaleString("fa-IR")} تأییدشده</span>
+                      )}
+                    </span>
+                  </div>
+
+                  {/* Actions row — full width, wraps below the statuses. */}
+                  <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                    <Button variant="outline" size="sm" className="text-xs" onClick={() => { setDocumentReviewNote(""); setReviewTarget(spc); }}>
+                      <Eye size={13} className="ml-1" />
+                      بررسی مدارک و عکس‌ها
+                      {(pendingDocs.length + (photoPending ? 1 : 0) + pendingPortfolio.length) > 0 && (
+                        <span className="mr-1 min-w-4 h-4 px-1 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center">
+                          {(pendingDocs.length + (photoPending ? 1 : 0) + pendingPortfolio.length).toLocaleString("fa-IR")}
+                        </span>
+                      )}
+                    </Button>
+                    <Button variant="outline" size="sm" className="text-xs" onClick={() => void openQualifications(spc)}>
+                      <Award size={13} className="ml-1" />
+                      تاییدیه خدمات
+                      {reviewCount > 0 && (
+                        <span className="mr-1 min-w-4 h-4 px-1 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center">
+                          {reviewCount.toLocaleString("fa-IR")}
+                        </span>
+                      )}
+                      {(spc.qualifications?.approved ?? 0) > 0 && (
+                        <span className="mr-1 min-w-4 h-4 px-1 rounded-full bg-emerald-500 text-white text-[9px] font-bold flex items-center justify-center">
+                          {(spc.qualifications?.approved ?? 0).toLocaleString("fa-IR")}
+                        </span>
+                      )}
+                    </Button>
+                    {pendingDocs.length > 0 && (
+                      <>
+                        <Button variant="success" size="sm" className="text-xs font-bold" loading={busyId === `all:${spc.id}`} onClick={() => void reviewAll(spc, "approve")}>
+                          <CheckCircle size={13} className="ml-1" />
+                          تایید همه مدارک
                         </Button>
-                      )}
-                      <Button variant="outline" size="sm" className="text-xs" onClick={() => { setDocumentReviewNote(""); setReviewTarget(spc); }}>
-                        <Eye size={13} className="ml-1" />
-                        بررسی مدارک
-                        {pendingDocs.length > 0 && (
-                          <span className="mr-1 w-4 h-4 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center">
-                            {pendingDocs.length.toLocaleString("fa-IR")}
-                          </span>
-                        )}
-                      </Button>
-                      {pendingDocs.length > 0 && (
-                        <>
-                          <Button variant="success" size="sm" className="text-xs font-bold" loading={busyId === `all:${spc.id}`} onClick={() => void reviewAll(spc, "approve")}>
-                            <CheckCircle size={13} className="ml-1" />
-                            تایید همه
-                          </Button>
-                          <Button variant="danger" size="sm" className="text-xs" onClick={() => { setDocumentReviewNote(""); setReviewTarget(spc); }}>
-                            <XCircle size={13} className="ml-1" />
-                            رد همه با ذکر دلیل
-                          </Button>
-                        </>
-                      )}
-                    </div>
+                        <Button variant="danger" size="sm" className="text-xs" onClick={() => { setDocumentReviewNote(""); setReviewTarget(spc); }}>
+                          <XCircle size={13} className="ml-1" />
+                          رد همه با ذکر دلیل
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </div>
               );
@@ -432,12 +547,41 @@ export default function AdminSpecialistsPage() {
         size="md"
       >
         <div className="space-y-3 py-2 text-xs">
+          <p className="rounded-xl border border-border bg-surface-muted p-3 text-[11px] leading-5 text-text-muted">
+            نتیجه استعلام خودکار هویت جدا از این بررسی دستی است و صرفاً در وضعیت «احراز هویت» پروفایل دیده می‌شود؛
+            عکس‌ها و مدارک زیر فقط با تصمیم انسانی تأیید یا رد می‌شوند و نتیجه بررسی به متخصص اطلاع داده می‌شود.
+          </p>
+          {/* ── Photos ── */}
+          <div className="space-y-3">
+            <h3 className="flex items-center gap-2 font-bold text-text">
+              <ImageIcon size={15} aria-hidden="true" />
+              عکس‌ها
+            </h3>
+            {reviewTarget?.avatarUrl && (
+              <div className="flex items-center gap-3 rounded-2xl border border-border bg-surface p-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={reviewTarget.avatarUrl} alt={`عکس پروفایل فعلی ${reviewTarget.name}`} className="h-14 w-14 rounded-xl border border-border object-cover" loading="lazy" />
+                <div>
+                  <div className="font-bold text-text">عکس پروفایل فعلی در سایت</div>
+                  <p className="mt-0.5 text-[10px] text-text-muted">همین تصویر اکنون در پروفایل عمومی نمایش داده می‌شود.</p>
+                </div>
+              </div>
+            )}
           {reviewTarget?.personnelPhoto && (
             <div className="space-y-3 rounded-2xl border border-border bg-surface-muted p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="font-bold text-text">عکس پرسنلی</h3>
-                  <p className="mt-1 text-[10px] text-text-muted">وضعیت: {reviewTarget.personnelPhoto.status} · ارسال {new Date(reviewTarget.personnelPhoto.submittedAt).toLocaleDateString("fa-IR")}</p>
+                  <h4 className="font-bold text-text">
+                    {reviewTarget.personnelPhoto.photoKind === "profile" ? "عکس پروفایل ارسالی جدید" : "عکس پرسنلی خصوصی"}
+                  </h4>
+                  <p className="mt-1 text-[10px] text-text-muted">
+                    وضعیت: {statusMeta[reviewTarget.personnelPhoto.status]?.label ?? "در انتظار بررسی"} · ارسال {new Date(reviewTarget.personnelPhoto.submittedAt).toLocaleDateString("fa-IR")}
+                  </p>
+                  <p className="mt-1 text-[10px] leading-4 text-text-muted">
+                    {reviewTarget.personnelPhoto.photoKind === "profile"
+                      ? "پس از تأیید، این عکس به‌عنوان عکس پروفایل در سایت منتشر می‌شود."
+                      : "این عکس خصوصی است، در پرونده نگه‌داری می‌شود و هرگز در سایت منتشر نخواهد شد."}
+                  </p>
                 </div>
                 {reviewTarget.personnelPhoto.fileUrl ? (
                   <a href={reviewTarget.personnelPhoto.fileUrl} target="_blank" rel="noreferrer" className="font-bold text-accent hover:underline">نمایش فایل خصوصی</a>
@@ -445,22 +589,23 @@ export default function AdminSpecialistsPage() {
               </div>
               {reviewTarget.personnelPhoto.fileUrl && (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={reviewTarget.personnelPhoto.fileUrl} alt={`عکس پرسنلی خصوصی ${reviewTarget.name}`} className="max-h-72 w-full rounded-xl border border-border object-contain" loading="lazy" />
+                <img src={reviewTarget.personnelPhoto.fileUrl} alt={`${reviewTarget.personnelPhoto.photoKind === "profile" ? "عکس پروفایل" : "عکس پرسنلی خصوصی"} ${reviewTarget.name}`} className="max-h-72 w-full rounded-xl border border-border object-contain" loading="lazy" />
               )}
               {reviewTarget.personnelPhoto.status === "rejected" && reviewTarget.personnelPhoto.rejectionReason && (
                 <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-danger">دلیل رد قبلی: {reviewTarget.personnelPhoto.rejectionReason}</p>
               )}
               {reviewTarget.personnelPhoto.status === "pending" && reviewTarget.personnelPhoto.fileUrl && (
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="success" loading={busyId === `photo:${reviewTarget.personnelPhoto.id}:approve`} onClick={() => void reviewPersonnelPhoto(reviewTarget, reviewTarget.personnelPhoto!.id, "approve")}>تأیید عکس پرسنلی</Button>
+                  <Button size="sm" variant="success" loading={busyId === `photo:${reviewTarget.personnelPhoto.id}:approve`} onClick={() => void reviewPersonnelPhoto(reviewTarget, reviewTarget.personnelPhoto!.id, "approve")}>تأیید عکس</Button>
                   <Button size="sm" variant="danger" disabled={documentReviewNote.trim().length < 5 || busyId !== null} loading={busyId === `photo:${reviewTarget.personnelPhoto.id}:reject`} onClick={() => void reviewPersonnelPhoto(reviewTarget, reviewTarget.personnelPhoto!.id, "reject", documentReviewNote)}>رد با دلیل بالا</Button>
                 </div>
               )}
             </div>
           )}
-          {(reviewTarget?.documents.some((doc) => doc.status === "pending") || reviewTarget?.personnelPhoto?.status === "pending") && (
+          </div>
+          {(reviewTarget?.documents.some((doc) => doc.status === "pending") || reviewTarget?.personnelPhoto?.status === "pending" || (reviewTarget?.portfolio ?? []).some((item) => item.reviewStatus === "pending")) && (
             <label className="block space-y-1.5">
-              <span className="font-bold text-text">یادداشت بررسی؛ برای رد مدرک یا عکس پرسنلی الزامی است</span>
+              <span className="font-bold text-text">یادداشت بررسی؛ برای رد مدرک، عکس یا نمونه‌کار الزامی است</span>
               <textarea
                 value={documentReviewNote}
                 onChange={(event) => setDocumentReviewNote(event.target.value.slice(0, 500))}
@@ -472,21 +617,25 @@ export default function AdminSpecialistsPage() {
               />
             </label>
           )}
+          <h3 className="flex items-center gap-2 pt-1 font-bold text-text">
+            <FileText size={15} aria-hidden="true" />
+            مدارک حرفه‌ای
+          </h3>
           {reviewTarget?.documents.length === 0 ? (
-            <p className="text-zinc-500 text-center py-4">مدرکی توسط این متخصص بارگذاری نشده است.</p>
+            <p className="text-text-muted text-center py-4">مدرکی توسط این متخصص بارگذاری نشده است.</p>
           ) : (
             reviewTarget?.documents.map((doc) => {
               const meta = statusMeta[doc.status] || statusMeta.pending;
               return (
-                <div key={doc.id} className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4">
+                <div key={doc.id} className="rounded-2xl border border-border bg-surface p-4">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div className="flex items-center gap-2">
-                      <FileText size={15} className="text-blue-400" />
-                      <span className="font-bold text-white text-xs">{DOC_LABELS[doc.documentType] || doc.documentType}</span>
+                      <FileText size={15} className="text-accent" />
+                      <span className="font-bold text-text text-xs">{DOC_LABELS[doc.documentType] || doc.documentType}</span>
                       <Badge variant={meta.variant} size="sm">{meta.label}</Badge>
                     </div>
                     {doc.expiresAt && (
-                      <span className="text-[9px] text-zinc-500 tabular-nums">
+                      <span className="text-[10px] text-text-muted tabular-nums">
                         اعتبار تا {new Date(doc.expiresAt).toLocaleDateString("fa-IR")}
                       </span>
                     )}
@@ -534,8 +683,61 @@ export default function AdminSpecialistsPage() {
               <XCircle size={13} className="ml-1" /> رد همه مدارک در انتظار با دلیل بالا
             </Button>
           )}
-          <p className="pt-2 text-[10px] text-text-faint">
-            پس از تایید مدارک ضروری، وضعیت احراز هویت متخصص در پروفایل عمومی به‌روز می‌شود.
+
+          {/* ── Portfolio (sample-work images) ── */}
+          <h3 className="flex items-center gap-2 pt-1 font-bold text-text">
+            <ImageIcon size={15} aria-hidden="true" />
+            نمونه‌کارها
+          </h3>
+          {(reviewTarget?.portfolio ?? []).length === 0 ? (
+            <p className="text-text-muted text-center py-2">نمونه‌کاری توسط این متخصص ثبت نشده است.</p>
+          ) : (
+            (reviewTarget?.portfolio ?? []).map((item) => {
+              const meta = statusMeta[item.reviewStatus] || statusMeta.pending;
+              return (
+                <div key={item.id} className="overflow-hidden rounded-2xl border border-border bg-surface">
+                  {item.imageUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={item.imageUrl} alt={item.title} className="max-h-56 w-full object-cover border-b border-border" loading="lazy" />
+                  )}
+                  <div className="space-y-2 p-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <span className="font-bold text-text text-xs">{item.title}</span>
+                      <Badge variant={meta.variant} size="sm">{meta.label}</Badge>
+                    </div>
+                    {item.description && (
+                      <p className="line-clamp-2 text-[11px] leading-5 text-text-muted">{item.description}</p>
+                    )}
+                    <p className="text-[10px] text-text-muted">ثبت در {new Date(item.createdAt).toLocaleDateString("fa-IR")}</p>
+                    {item.reviewStatus === "rejected" && item.rejectionReason && (
+                      <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-danger">دلیل رد قبلی: {item.rejectionReason}</p>
+                    )}
+                    {item.reviewStatus === "pending" && (
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" variant="success" className="text-xs font-bold" loading={busyId === `portfolio:${item.id}:approve`} onClick={() => void reviewPortfolio(item.id, "approve")}>
+                          <CheckCircle size={13} className="ml-1" />
+                          تایید نمونه‌کار
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          className="text-xs"
+                          loading={busyId === `portfolio:${item.id}:reject`}
+                          disabled={documentReviewNote.trim().length < 5 || busyId !== null}
+                          onClick={() => void reviewPortfolio(item.id, "reject")}
+                        >
+                          <XCircle size={13} className="ml-1" />
+                          رد با دلیل بالا
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+          <p className="pt-2 text-[10px] leading-5 text-text-faint">
+            نتیجه هر بررسی (تأیید یا رد همراه با دلیل) به متخصص اطلاع داده می‌شود؛ عکس پرسنلی خصوصی هرگز در سایت منتشر نمی‌شود و فقط عکس پروفایل پس از تأیید منتشر خواهد شد.
           </p>
         </div>
       </Modal>

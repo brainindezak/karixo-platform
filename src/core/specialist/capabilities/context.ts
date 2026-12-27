@@ -19,13 +19,11 @@
 // Server-only: imports `@/db` and Drizzle. Never import this from a client
 // component — call the API route instead.
 
-import { APPROVED_PAYOUT_BANK_CARD } from "@/core/finance/bank-card-status";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   serviceBookingConfigs,
   services,
-  specialistBankCards,
   specialistPortfolio,
   specialistProfiles,
   specialistServiceQualifications,
@@ -207,17 +205,7 @@ export async function buildCapabilityContext(
     });
   }
 
-  const [cardRow, portfolioRow] = await Promise.all([
-    db
-      .select({ value: sql<number>`count(*)`.mapWith(Number) })
-      .from(specialistBankCards)
-      .where(
-        and(
-          eq(specialistBankCards.specialistId, specialistId),
-          eq(specialistBankCards.verificationStatus, APPROVED_PAYOUT_BANK_CARD)
-        )
-      )
-      .then((r) => r[0]),
+  const [portfolioRow] = await Promise.all([
     db
       .select({ value: sql<number>`count(*)`.mapWith(Number) })
       .from(specialistPortfolio)
@@ -269,7 +257,6 @@ export async function buildCapabilityContext(
     ),
     qualificationsByService,
     serviceCategoriesByService,
-    approvedBankCards: Number(cardRow?.value ?? 0),
     bookingDisabledBySystem: Boolean(permission?.isBookingDisabledBySystem),
     flags,
   };

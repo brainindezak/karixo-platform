@@ -249,7 +249,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
           <div className="mb-4 flex items-start justify-between gap-4">
             <div className="flex-1">
               <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-                <StatusBadge status={request.status} />
+                <StatusBadge status={request.status} workflowVersion={request.workflowVersion} />
                 {request.isUrgent && <Badge variant="danger">فوری</Badge>}
                 <Badge variant="default">{request.categoryName}</Badge>
               </div>
