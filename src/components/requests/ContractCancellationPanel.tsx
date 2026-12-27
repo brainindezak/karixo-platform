@@ -9,7 +9,7 @@
 //     the API refuses and this panel shows the guidance instead of a button
 // The full decision history stays visible to both parties.
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Ban, CheckCircle, Clock, Flag, ShieldCheck, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -40,35 +40,43 @@ const STATUS_LABELS: Record<string, { label: string; className: string }> = {
 export function ContractCancellationPanel({ contractId }: { contractId?: string | null }) {
   const [rows, setRows] = useState<CancellationRow[]>([]);
   const [stage, setStage] = useState<string | null>(null);
-  const [myUserId, setMyUserId] = useState<string | null>(null);
+  // Identity only drives button visibility; the server re-checks membership.
+  const [myUserId] = useState<string | null>(() => {
+    try {
+      const raw = localStorage.getItem("karixo_user");
+      return raw ? (JSON.parse(raw) as { id?: string }).id ?? null : null;
+    } catch {
+      return null;
+    }
+  });
   const [loaded, setLoaded] = useState(false);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!contractId) return;
-    try {
-      const res = await fetch(`/api/contracts/${contractId}/cancellations`, { headers: authHeaders() });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setRows(data.data.cancellations ?? []);
-        setStage(data.data.stage ?? null);
-      }
-    } catch {
-      /* panel stays hidden on transient failure */
-    } finally {
-      setLoaded(true);
-    }
-  }, [contractId]);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    void load();
-    try {
-      const raw = localStorage.getItem("karixo_user");
-      if (raw) setMyUserId((JSON.parse(raw) as { id?: string }).id ?? null);
-    } catch { /* identity only drives button visibility; server re-checks */ }
-  }, [load]);
+    if (!contractId) return;
+    let active = true;
+    fetch(`/api/contracts/${contractId}/cancellations`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data) => {
+        if (active && data.success) {
+          setRows(data.data.cancellations ?? []);
+          setStage(data.data.stage ?? null);
+        }
+      })
+      .catch(() => {
+        /* panel stays hidden on transient failure */
+      })
+      .finally(() => {
+        if (active) setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [contractId, reloadKey]);
 
   if (!contractId || !loaded) return null;
 
@@ -90,7 +98,7 @@ export function ContractCancellationPanel({ contractId }: { contractId?: string 
       showToast("success", data.message || successMessage);
       setOpen(false);
       setReason("");
-      await load();
+      setReloadKey((k) => k + 1);
     } catch (e) {
       showToast("error", e instanceof Error ? e.message : "خطا در ارتباط با سرور");
     } finally {
