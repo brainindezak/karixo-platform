@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 967,
+    "typescriptFiles": 973,
     "drizzleAll": {
       "from": 69,
       "innerJoin": 18,
@@ -98,7 +98,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/_lib/slice.ts",
-      "line": 213,
+      "line": 225,
       "operation": "from",
       "category": "application-service-review",
       "function": "getSpecialistProfileForUser",
@@ -113,7 +113,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/_lib/slice.ts",
-      "line": 284,
+      "line": 298,
       "operation": "leftJoin",
       "category": "application-service-review",
       "function": "fetchRequestDetail",
@@ -130,7 +130,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/_lib/slice.ts",
-      "line": 362,
+      "line": 377,
       "operation": "leftJoin",
       "category": "application-service-review",
       "function": "fetchRequestDetail",
@@ -138,7 +138,8 @@
         "firstName",
         "id",
         "lastName",
-        "phone"
+        "phone",
+        "showPhoneInChat"
       ],
       "wildcardProjection": false,
       "writeProjections": [],
@@ -147,7 +148,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/_lib/slice.ts",
-      "line": 736,
+      "line": 884,
       "operation": "leftJoin",
       "category": "application-service-review",
       "function": "fetchOffersForCaller",
@@ -1006,7 +1007,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/chat/conversations/route.ts",
-      "line": 113,
+      "line": 122,
       "operation": "from",
       "category": "relationship-or-service-workflow",
       "function": "getConversationsForCaller",
@@ -1014,7 +1015,8 @@
         "firstName",
         "id",
         "lastName",
-        "phone"
+        "phone",
+        "showPhoneInChat"
       ],
       "wildcardProjection": false,
       "writeProjections": [],
@@ -1023,7 +1025,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/chat/conversations/route.ts",
-      "line": 125,
+      "line": 134,
       "operation": "innerJoin",
       "category": "relationship-or-service-workflow",
       "function": "getConversationsForCaller",
@@ -1031,7 +1033,8 @@
         "firstName",
         "id",
         "lastName",
-        "phone"
+        "phone",
+        "showPhoneInChat"
       ],
       "wildcardProjection": false,
       "writeProjections": [],
@@ -1273,7 +1276,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/delete/route.ts",
-      "line": 31,
+      "line": 91,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1288,7 +1291,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/delete/route.ts",
-      "line": 140,
+      "line": 220,
       "operation": "update",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1300,9 +1303,8 @@
         {
           "method": "set",
           "fields": [
-            "firstName",
-            "lastName",
             "email",
+            "username",
             "avatarUrl",
             "phone",
             "isActive",
@@ -1328,7 +1330,8 @@
         "firstName",
         "id",
         "lastName",
-        "phone"
+        "phone",
+        "showPhoneInChat"
       ],
       "wildcardProjection": false,
       "writeProjections": [],
@@ -1339,7 +1342,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 163,
+      "line": 173,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1357,7 +1360,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 193,
+      "line": 203,
       "operation": "update",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1383,7 +1386,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 249,
+      "line": 259,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1392,7 +1395,8 @@
         "email",
         "firstName",
         "id",
-        "lastName"
+        "lastName",
+        "showPhoneInChat"
       ],
       "wildcardProjection": false,
       "writeProjections": [],
@@ -5238,7 +5242,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "src/app/api/chat/conversations/route.ts",
-      "line": 86,
+      "line": 95,
       "sqlVerb": "FROM",
       "category": "relationship-or-service-workflow"
     },
