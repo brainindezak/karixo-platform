@@ -333,7 +333,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
               <ShieldCheck size={22} className="text-emerald-400" />
               <div>
                 <h2 className="text-sm font-bold text-text">{request.workflowVersion === "v2_direct" ? "قرارداد ثبت شد • هماهنگی مستقیم با متخصص" : "پرداخت ثبت شد • هماهنگی طبق قرارداد"}</h2>
-                <p className="mt-0.5 text-xs text-text-muted">اطلاعات تماس فقط در صورت اجازه سیاست قرارداد نمایش داده می‌شود</p>
+                <p className="mt-0.5 text-xs text-text-muted">شماره تلفن فقط در صورت اجازه سیاست قرارداد و فعال‌بودن نمایش شماره توسط صاحب آن در گفتگو نمایش داده می‌شود</p>
               </div>
             </div>
 

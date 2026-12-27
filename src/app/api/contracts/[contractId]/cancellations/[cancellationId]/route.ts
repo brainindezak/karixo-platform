@@ -7,6 +7,7 @@ import {
   requests,
 } from "@/db/schema";
 import { withCallerUser } from "../../../../_lib/slice";
+import { archiveConversationForCompletion } from "../../../../_lib/chat-archive";
 import { createNotification } from "../../../../_lib/notify";
 import { logActivity } from "../../../../_lib/activity";
 import {
@@ -124,6 +125,15 @@ export async function PATCH(
           .set({ status: "cancelled", cancelledAt: now, cancellationReason: locked.reason, updatedAt: now })
           .where(eq(bookings.id, ctx.booking.id));
       }
+      // Definitive cancellation finalizes the project: archive its
+      // conversation(s) for both parties in the same transaction (0139;
+      // deferred while a dispute is open, history preserved for staff).
+      await archiveConversationForCompletion(tx, {
+        requestId: ctx.request?.id ?? null,
+        bookingId: ctx.booking?.id ?? null,
+        contractId,
+        reason: "contract_cancelled",
+      });
       await createNotification({
         userId: counterpartId, actorUserId: userId, operation: "request_lifecycle", type: "request",
         title: "قرارداد با توافق دو طرف لغو شد",

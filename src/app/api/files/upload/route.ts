@@ -188,8 +188,8 @@ export async function POST(req: NextRequest) {
     // Public-media checks retain their existing provider-specific behavior.
     const verificationEvidence = folder === "verification" || folder === "personnel-photo";
     if (signedS3 || provider === "disk" || verificationEvidence) {
-      if ((bucket === "avatars" || bucket === "portfolios") && !isSafeImage) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
-      if (!await validateFileFormat(buf, mime)) return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
+      if ((bucket === "avatars" || bucket === "portfolios") && !isSafeImage) return NextResponse.json({ error: "INVALID_FILE", message: "برای این بخش فقط تصویر مجاز است" }, { status: 400 });
+      if (!await validateFileFormat(buf, mime)) return NextResponse.json({ error: "INVALID_FILE", message: "ساختار فایل با نوع اعلام‌شده مطابقت ندارد" }, { status: 400 });
     }
     // The malware scan is not an S3-only concern: legacy and local providers
     // persist bytes through the same storage service and were previously
@@ -199,10 +199,14 @@ export async function POST(req: NextRequest) {
     const scan = await scanUpload(buf);
     const scanPolicy = uploadScanPolicy();
     if (scan === "infected") {
-      return NextResponse.json({ error: "INVALID_FILE" }, { status: 400 });
+      return NextResponse.json({ error: "INVALID_FILE", message: "فایل آلوده تشخیص داده شد و بارگذاری انجام نشد" }, { status: 400 });
     }
     if (scan === "unavailable" && (isProductionRuntime() || hasConfiguredScanner() || scanPolicy !== "allow-unscanned")) {
-      return NextResponse.json({ error: "UPLOAD_SCAN_UNAVAILABLE" }, { status: 503 });
+      // Fail-closed by design: without an enrolled malware scanner uploads
+      // are refused. The operator must either run a private ClamAV service
+      // (KARIXO_CLAMD_HOST/PORT) reachable from the app, or explicitly opt
+      // out with KARIXO_UPLOAD_SCAN_POLICY=allow-unscanned.
+      return NextResponse.json({ error: "UPLOAD_SCAN_UNAVAILABLE", message: "بررسی امنیتی فایل در دسترس نیست؛ بارگذاری برای امنیت شما متوقف شد. لطفاً بعداً دوباره تلاش کنید" }, { status: 503 });
     }
     if (scan !== "clean") {
       console.warn(

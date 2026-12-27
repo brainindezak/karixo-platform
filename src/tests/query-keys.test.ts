@@ -167,6 +167,19 @@ async function main() {
     );
     const rolledBack = removeOptimisticMessage(appended, optimistic.id);
     check("chat: optimistic message removed on rollback", rolledBack.length === 1 && rolledBack[0].id === "m1");
+    const optimisticFile = buildOptimisticMessage(
+      { conversationId: "c1", content: "تصویر", attachment: { id: "file-1", type: "image/png", previewUrl: "blob:https://karixo.ir/abc" } },
+      "u2"
+    );
+    check(
+      "chat: optimistic attachment bubble renders the local preview immediately",
+      optimisticFile.attachmentUrl === "blob:https://karixo.ir/abc" && optimisticFile.attachmentType === "image/png"
+    );
+    const optimisticNoPreview = buildOptimisticMessage(
+      { conversationId: "c1", content: "فایل", attachment: { id: "file-2", type: "application/pdf" } },
+      "u2"
+    );
+    check("chat: optimistic attachment without preview stays render-safe (null url)", optimisticNoPreview.attachmentUrl === null);
   }
 
   // ── 4. Invalidation wiring: mutation hooks must target the SAME keys the

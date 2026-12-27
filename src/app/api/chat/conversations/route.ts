@@ -297,6 +297,12 @@ export async function POST(req: NextRequest) {
       const [specialist] = request.selectedSpecialistId ? await tx.select({ userId: specialistProfiles.userId })
         .from(specialistProfiles).where(eq(specialistProfiles.id, request.selectedSpecialistId)).limit(1) : [];
       if (request.userId !== user.id && !(user.role === "specialist" && specialist?.userId === user.id)) return chatNotFound();
+      // A finalized request (settled/cancelled) never gains a fresh active
+      // conversation: its thread was archived at finalization and must not
+      // be resurrectable by opening a new one.
+      if (request.status === "settled" || request.status === "cancelled") {
+        return chatError(409, "REQUEST_FINALIZED", "این سفارش پایان یافته است و گفتگوی جدیدی برای آن ایجاد نمی‌شود");
+      }
       if (!request.selectedSpecialistId || !specialist) return chatError(409, "REQUEST_STATE_CONFLICT", "هنوز متخصصی انتخاب نشده است");
       if (specialist.userId === request.userId) return chatError(409, "REQUEST_STATE_CONFLICT", "طرف مقابل معتبر نیست");
       // RETURNING is intentionally avoided here: PostgreSQL applies the
@@ -310,7 +316,12 @@ export async function POST(req: NextRequest) {
       const [existing] = await tx.select({ id: conversations.id }).from(conversations)
         .where(eq(conversations.requestId, requestId)).limit(1);
       const id = existing?.id;
-      if (!id || !await chatMembership(id, user, tx)) return chatNotFound();
+      const member = id ? await chatMembership(id, user, tx) : null;
+      if (!id || !member) return chatNotFound();
+      // A platform-archived conversation must NEVER be resurrected through
+      // the open endpoint (0139 terminal archive); under RLS it is already
+      // invisible, and this explicit check holds without RLS context too.
+      if (member.conversation.archivedAt) return chatNotFound();
       return NextResponse.json({ success: true, data: { id } }, { status: inserted.rowCount ? 201 : 200, headers: CHAT_PRIVATE });
     });
   } catch (error) {

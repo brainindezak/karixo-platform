@@ -630,7 +630,7 @@ export async function confirmPaymentForRequest(
         ok: true,
         idempotent: false,
         message: unlockOnPayment
-          ? "پرداخت با موفقیت تایید شد. اطلاعات تماس طبق سیاست قرارداد قابل مشاهده است."
+          ? "پرداخت با موفقیت تایید شد. اطلاعات تماس طبق سیاست قرارداد و تنظیمات نمایش شماره هر کاربر در گفتگو قابل مشاهده است."
           : "پرداخت با موفقیت تایید شد.",
         payment: serializePayment(fresh),
         specialistUserId: specialistProfile?.userId ?? null,

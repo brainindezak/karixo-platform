@@ -907,6 +907,20 @@
       "when": 1799064000000,
       "tag": "0139_conversation_archive_and_request_cancel",
       "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1799064001000,
+      "tag": "0140_admin_account_deletion_anonymize",
+      "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1799064002000,
+      "tag": "0141_chat_attachment_participant_visibility",
+      "breakpoints": true
     }
   ]
 }

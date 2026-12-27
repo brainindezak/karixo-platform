@@ -288,7 +288,12 @@ for (const [route, budget] of [
   // per-conversation phone-visibility PATCH on chat conversations (+1 handler).
   // Conversation-archive mission adds the staff-only audited archive
   // inspector GET (1 route / 1 handler; platform-admin OR disputes.manage).
-  check("route census matches the reviewed API surface", routes.length === 195 && handlerCount === 259, { routeFiles: routes.length, handlers: handlerCount });
+  // Supplementary mission #2 adds the Super-Admin account DELETE on
+  // /admin/users/[id] (+1 handler, step-up + typed confirmation + reason,
+  // shared deletion pipeline) and the truthful system-settings surface
+  // GET/PUT (+1 route / +2 handlers; system.settings.manage, step-up on
+  // write, allowlisted runtime booking keys only).
+  check("route census matches the reviewed API surface", routes.length === 196 && handlerCount === 262, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");

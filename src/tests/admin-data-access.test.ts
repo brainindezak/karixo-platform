@@ -48,7 +48,10 @@ const checks: Array<[string, boolean]> = [
   // query runs. Assert the helper contract once here rather than per route.
   ["the platform-admin wrapper enforces the admin gate and binds the RLS identity", auth.includes("const staff = await requirePlatformAdminAccess(req);") && auth.includes("return runWithRlsUserIdentity({ kind: \"user\", subject: staff.ctx.user.id }, () => work(staff));")],
   ["the staff wrapper binds the RLS identity after its permission check", auth.includes("const staff = await requireStaffAccess(req, permissionKey);") && /export async function withStaffAccess<T>\([\s\S]*?runWithRlsUserIdentity\(\{ kind: "user", subject: staff\.ctx\.user\.id \}, \(\) => work\(staff\)\);/.test(auth)],
-  ["user detail read and mutation both require platform-admin access", (detailRoute.match(/withPlatformAdminAccess\(req,/g) || []).length === 2],
+  // GET + PATCH + DELETE (Super-Admin account deletion, supplementary
+  // mission #2) all sit behind the platform-admin wrapper; DELETE adds the
+  // super_admin role check + step-up + typed confirmation inside it.
+  ["user detail read and mutations (incl. DELETE) all require platform-admin access", (detailRoute.match(/withPlatformAdminAccess\(req,/g) || []).length === 3],
   ["PATCH never relies only on the broad admin.users.view permission", !detailRoute.includes("requireStaffAccess(req, \"admin.users.view\")")],
   ["user-list query does not select every users-table field", !listRoute.includes("user: users") && !listRoute.includes(".select().from(users)")],
   ["user-detail query selects an explicit allowlist of user columns", detailRoute.includes("user: {\n        id: users.id,") && !detailRoute.includes("user: users")],

@@ -176,6 +176,18 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
     };
     const unsubRead = wsService.on("message:read", refreshReceipt, userId);
     const unsubDelivered = wsService.on("message:delivered", refreshReceipt, userId);
+    // Server-side archive (project finalized/cancelled): drop the thread
+    // from the active list immediately; if it is open on screen, close it
+    // with a clear notice instead of leaving a stale composer behind. The
+    // REST gates (404/409) back this up if the signal is missed.
+    const unsubArchived = wsService.on("conversation:archived", (data: unknown) => {
+      const evt = data as { conversationId?: string };
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.forUser(userId) });
+      if (evt.conversationId && evt.conversationId === activeIdRef.current) {
+        setActiveId(null);
+        showToast("info", "این گفتگو پس از پایان سفارش آرشیو شد و دیگر در فهرست فعال نمایش داده نمی‌شود");
+      }
+    }, userId);
     const catchUp = wsService.on("transport:subscribed", () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.forUser(userId) });
       if (activeIdRef.current) {
@@ -183,7 +195,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
       }
     }, userId);
     const disconnect = wsService.connect(userId);
-    return () => { unsub(); unsubRead(); unsubDelivered(); catchUp(); disconnect(); };
+    return () => { unsub(); unsubRead(); unsubDelivered(); unsubArchived(); catchUp(); disconnect(); };
   }, [userId, queryClient]);
 
   const latestMessage = messages.at(-1)?.id;
@@ -195,15 +207,21 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
     if (sendMutation.isPending || input.conversationId !== activeId || !activeConv?.canSend) return;
     playClickTick();
     setFailedSend(null);
+    const previewUrl = input.attachment?.previewUrl;
     sendMutation.mutate(input, {
-      onSuccess: (data) => { if (data.warning) showToast("warning", data.warning); },
+      onSuccess: (data) => {
+        if (data.warning) showToast("warning", data.warning);
+        // The settled refetch swaps the blob preview for the authorized
+        // attachment path; release the object URL shortly after.
+        if (previewUrl) setTimeout(() => URL.revokeObjectURL(previewUrl), 5000);
+      },
       onError: (err) => {
         setFailedSend(input);
         showToast("error", err.message || "خطا در ارسال پیام");
       },
     });
   };
-  const sendContent = (content: string, attachment?: { id: string; type: string }) => {
+  const sendContent = (content: string, attachment?: { id: string; type: string; previewUrl?: string }) => {
     if ((!content.trim() && !attachment) || !activeId || sending || !activeConv?.canSend) return;
     if (!attachment) setNewMessage("");
     submit({ conversationId: activeId, clientMessageId: crypto.randomUUID(), content, attachment });
@@ -221,9 +239,16 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
     }
     setUploading(true);
     try {
-      const upload = file.type.startsWith("image/")
-        ? new File([(await processImage(file, { maxDimension: 1280, quality: 0.82 })).blob], file.name)
-        : file;
+      // Client-side image resize is best-effort: if the browser cannot
+      // decode/process the image, upload the original instead of failing.
+      let upload: File = file;
+      if (file.type.startsWith("image/")) {
+        try {
+          upload = new File([(await processImage(file, { maxDimension: 1280, quality: 0.82 })).blob], file.name);
+        } catch {
+          upload = file;
+        }
+      }
       const form = new FormData();
       form.append("file", upload);
       form.append("folder", "chat");
@@ -236,16 +261,28 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
         void sendContent(isImage ? "تصویر" : `فایل: ${file.name}`, {
           id: data.data.id,
           type: contentType,
+          // Local preview so the optimistic bubble shows the attachment
+          // immediately; revoked after the server message settles.
+          previewUrl: URL.createObjectURL(file),
         });
       } else if (data.error === "CHAT_UPLOAD_QUOTA_EXCEEDED") {
         showToast("error", "سهمیهٔ پیوست‌های گفتگو پر شده است");
       } else if (data.error === "UPLOAD_OUTCOME_UNCONFIRMED") {
         showToast("error", "نتیجهٔ بارگذاری تأیید نشد و پیوست ارسال نشد");
       } else {
-        showToast("error", "خطا در بارگذاری فایل");
+        // Surface the server's precise reason (scan unavailable, invalid
+        // type, too large, busy…) instead of a generic failure.
+        const byCode: Record<string, string> = {
+          UPLOAD_SCAN_UNAVAILABLE: "بررسی امنیتی فایل در دسترس نیست؛ بارگذاری برای امنیت شما متوقف شد. لطفاً بعداً دوباره تلاش کنید",
+          FILE_TOO_LARGE: "حجم فایل بیش از حد مجاز است (حداکثر ۵ مگابایت)",
+          INVALID_FILE: "این فایل مجاز نیست؛ فقط تصویر JPEG، PNG، WebP، GIF یا PDF پذیرفته می‌شود",
+          UPLOAD_BUSY: "سرور در حال حاضر شلوغ است؛ چند ثانیه دیگر دوباره تلاش کنید",
+          UPLOAD_FAILED: "بارگذاری فایل ناموفق بود؛ لطفاً دوباره تلاش کنید",
+        };
+        showToast("error", byCode[data.error as string] || (typeof data.message === "string" && data.message ? data.message : "خطا در بارگذاری فایل"));
       }
     } catch {
-      showToast("error", "فایل نامعتبر است");
+      showToast("error", "ارتباط با سرور برقرار نشد؛ وضعیت فایل را در گفتگو بررسی کنید");
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -753,7 +790,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
               <div>
                 <div className="text-base font-bold text-text">اطلاعات تماس هنوز آزاد نشده است</div>
                 <p className="mt-2 text-xs leading-relaxed text-text-muted">
-                  اطلاعات تماس مستقیم فقط وقتی آزاد می‌شود که قرارداد، سیاست پرداخت و سیاست خدمت اجازه بدهند. پرداخت به‌تنهایی بلیت خرید تماس نیست.
+                  شماره تلفن فقط وقتی نمایش داده می‌شود که آزادسازی تماس طبق سیاست قرارداد فعال شده باشد و صاحب شماره هم نمایش آن را در تنظیمات گفتگو روشن کرده باشد. تا آن زمان هماهنگی را از داخل همین گفتگو انجام دهید.
                 </p>
               </div>
               <Button variant="outline" className="w-full" onClick={() => setCallOpen(false)}>

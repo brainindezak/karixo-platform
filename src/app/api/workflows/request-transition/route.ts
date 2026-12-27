@@ -441,6 +441,15 @@ export async function POST(req: NextRequest) {
           reason: "project_finalized",
         });
       }
+      if (action === "cancel") {
+        // Definitive customer cancellation finalizes the project: archive
+        // its conversation(s) for both parties (deferred while a dispute is
+        // open; messages/history preserved for staff retrieval).
+        conversationArchive = await archiveConversationForCompletion(tx, {
+          requestId: reqId,
+          reason: "request_cancelled",
+        });
+      }
 
       return { kind: "updated" as const, updatedRow, cancelNotifiedUserIds, cancelExpiredOffers, cancelExpiredInvitations, conversationArchive };
     });

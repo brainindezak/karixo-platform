@@ -8,10 +8,18 @@ import { logAdminAction, clientIp } from "../../../_lib/audit";
 import { createSpecialistProfileForUser } from "../../../_lib/slice";
 import { revokeAllUserSessions } from "../../../_lib/session-manager";
 import { isStaffRole } from "@/core/security/accountStatus";
+import { withRlsUserTransaction } from "@/db/rls-identity";
+import {
+  ACCOUNT_DELETION_CONFIRMATION_TEXT,
+  performAccountDeletion,
+} from "../../../_lib/account-deletion";
 
-// ─── KARIXO ADMIN USER DETAIL / UPDATE ─────────────────────────────────────
-// GET   /api/admin/users/[id] → full profile of a REAL user from PostgreSQL
-// PATCH /api/admin/users/[id] → marketplace role / activation / verification
+// ─── KARIXO ADMIN USER DETAIL / UPDATE / DELETE ────────────────────────────
+// GET    /api/admin/users/[id] → full profile of a REAL user from PostgreSQL
+// PATCH  /api/admin/users/[id] → marketplace role / activation / verification
+// DELETE /api/admin/users/[id] → Super-Admin account deletion (anonymizing;
+//                                see performAccountDeletion — obligations
+//                                block, history preserved, phone freed)
 //
 // This route used to serve a hardcoded in-memory USERS map: real accounts
 // answered 404 and every change was lost on the next deploy (and silently
@@ -262,6 +270,159 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     success: true,
     message: "اطلاعات کاربر به‌روزرسانی شد",
     data: updated,
+  });
+  });
+}
+
+/**
+ * DELETE /api/admin/users/[id] — Super-Admin account deletion.
+ *
+ * Distinct from suspension (PATCH isActive=false): suspension keeps the
+ * account and its phone binding (the number cannot re-register); deletion
+ * ANONYMIZES the identity (0140 signed RPC), revokes every session, frees
+ * the phone number for re-registration, and preserves financial/contract/
+ * audit history rows. Deletion is BLOCKED while obligations are unresolved
+ * (active projects/bookings, open disputes, pending contract-cancellation
+ * decisions, unpaid issued/overdue commission) — identical semantics to
+ * self-service deletion, enforced by the shared pipeline.
+ *
+ * Authority: super_admin role ONLY (platform admins may suspend via PATCH
+ * but not erase identities), a fresh step-up factor, a mandatory reason,
+ * typed confirmation, and a full admin audit record.
+ */
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  return withPlatformAdminAccess(req, async (auth) => {
+  if (auth.ctx.user.role !== "super_admin") {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "حذف حساب فقط توسط مدیر ارشد (Super Admin) مجاز است" },
+      { status: 403 },
+    );
+  }
+
+  const stepUp = await requireRecentStepUp(req, auth.ctx.user.id);
+  if (!stepUp.ok) return stepUp.res;
+
+  const { id } = await params;
+
+  let body: { reason?: unknown; confirmation?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: "VALIDATION_ERROR", message: "بدنه درخواست معتبر نیست" },
+      { status: 400 },
+    );
+  }
+
+  const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 500) : "";
+  if (reason.length < 10) {
+    return NextResponse.json(
+      { error: "VALIDATION_ERROR", message: "برای حذف حساب، دلیل مکتوب (حداقل ۱۰ نویسه) الزامی است" },
+      { status: 400 },
+    );
+  }
+  if (body.confirmation !== ACCOUNT_DELETION_CONFIRMATION_TEXT) {
+    return NextResponse.json(
+      { error: "CONFIRMATION_REQUIRED", message: "برای حذف حساب، عبارت تأیید را دقیق وارد کنید" },
+      { status: 400 },
+    );
+  }
+
+  const [existing] = await db
+    .select({ id: users.id, role: users.role, deletedAt: users.deletedAt })
+    .from(users)
+    .where(eq(users.id, id))
+    .limit(1);
+  if (!existing) {
+    return NextResponse.json({ error: "NOT_FOUND", message: "کاربر یافت نشد" }, { status: 404 });
+  }
+  if (isStaffRole(existing.role)) {
+    return NextResponse.json(
+      {
+        error: "STAFF_ACCOUNT",
+        message: "این حساب سازمانی است و حذف آن فقط از مسیر مدیریت کارکنان ممکن است",
+      },
+      { status: 403 },
+    );
+  }
+  if (id === auth.ctx.user.id) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "حذف حساب خودتان از این مسیر مجاز نیست" },
+      { status: 403 },
+    );
+  }
+  if (existing.deletedAt) {
+    return NextResponse.json({
+      success: true,
+      message: "این حساب قبلاً حذف شده است",
+      data: { id, status: "completed" },
+    });
+  }
+
+  const actorId = auth.ctx.user.id;
+  const result = await withRlsUserTransaction(
+    db,
+    { kind: "user", subject: actorId },
+    async (tx) =>
+      performAccountDeletion(tx, {
+        userId: id,
+        reason,
+        processedBy: actorId,
+        anonymizeMode: "admin",
+      }),
+  );
+
+  if (result === "missing") {
+    return NextResponse.json({ error: "NOT_FOUND", message: "کاربر یافت نشد" }, { status: 404 });
+  }
+  if (result === "active_project") {
+    return NextResponse.json(
+      { error: "ACTIVE_PROJECT", message: "این حساب پروژه یا رزرو فعال دارد؛ ابتدا باید تکلیف پروژه‌های فعال مشخص شود." },
+      { status: 409 },
+    );
+  }
+  if (result === "commission_due") {
+    return NextResponse.json(
+      { error: "COMMISSION_DUE", message: "این حساب کمیسیون پرداخت‌نشده دارد و تا تعیین تکلیف آن حذف ممکن نیست." },
+      { status: 409 },
+    );
+  }
+  if (result === "open_dispute") {
+    return NextResponse.json(
+      { error: "OPEN_DISPUTE", message: "این حساب اختلاف باز دارد؛ پس از بسته‌شدن پرونده اختلاف حذف ممکن است." },
+      { status: 409 },
+    );
+  }
+  if (result === "pending_cancellation") {
+    return NextResponse.json(
+      { error: "PENDING_CANCELLATION", message: "برای این حساب درخواست لغو قرارداد در جریان تصمیم‌گیری است؛ ابتدا نتیجه آن مشخص شود." },
+      { status: 409 },
+    );
+  }
+  if (result === "processing") {
+    return NextResponse.json({
+      success: true,
+      message: "حذف این حساب در حال پردازش است.",
+      data: { id, status: "processing" },
+    });
+  }
+
+  await logAdminAction({
+    actorId,
+    actorName: `${auth.ctx.user.firstName ?? ""} ${auth.ctx.user.lastName ?? ""}`.trim() || actorId,
+    roleName: auth.ctx.user.role,
+    action: "user.delete",
+    module: "users",
+    entityType: "user",
+    entityId: id,
+    ip: clientIp(req),
+    metadata: { reason, targetRole: existing.role },
+  });
+
+  return NextResponse.json({
+    success: true,
+    message: "حساب کاربر حذف و اطلاعات هویتی آن ناشناس‌سازی شد؛ سوابق مالی و قراردادی حفظ شدند.",
+    data: { id, status: "completed" },
   });
   });
 }

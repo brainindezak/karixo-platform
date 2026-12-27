@@ -351,7 +351,8 @@ const tests: TestCase[] = [
         "src/app/api/refunds/[id]/process/route.ts",
         "src/app/api/finance/escrows/[id]/process/route.ts",
         "src/app/api/finance/withdrawals/[id]/process/route.ts",
-        "src/app/api/specialists/me/withdrawals/route.ts",
+        // specialists/me/withdrawals POST retired (410): it writes no audit
+        // row because it moves no money; creation is gone with direct payment.
         "src/app/api/admin/finance/adjustments/route.ts",
         "src/app/api/admin/finance/fee-policies/route.ts",
         "src/app/api/admin/finance/first-contract-benefit/route.ts",
