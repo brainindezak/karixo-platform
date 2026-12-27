@@ -11,6 +11,7 @@ import { KarixoAssistantWidget } from "@/components/agent/KarixoAssistantWidget"
 import { PWAInstallPrompt } from "@/components/pwa/PWAInstallPrompt";
 import { CookieConsent } from "@/components/ui/CookieConsent";
 import { Providers } from "./providers";
+import { enforceSpecialistCommissionPageLock } from "@/app/api/_lib/page-guard";
 import "./globals.css";
 
 // A per-response CSP nonce is read from the incoming request and applied to
@@ -182,6 +183,11 @@ const websiteJsonLd = {
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
+  // Site-wide commission lock: a specialist with an unpaid commission
+  // invoice reaches ONLY the payment page — every other page (including
+  // public ones, and after logout/login) redirects there. Guests and
+  // non-locked users pass through untouched (no cookie → no DB work).
+  await enforceSpecialistCommissionPageLock();
   const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="fa" dir="rtl" className={`dark ${vazirmatnArabic.variable} ${vazirmatnLatin.variable}`}>

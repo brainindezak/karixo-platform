@@ -11,7 +11,7 @@ import { requireCapability } from "../../_lib/capability";
 import { notificationService } from "@/services/notification/notification-service";
 import { getContractByRequest } from "@/services/finance/contract-service";
 import { logActivity } from "../../_lib/activity";
-import { declareV2Completion, finalizeV2Completion, parseFinalAmountMinor, serializeV2CommissionOutcome } from "../../_lib/v2-completion";
+import { declareV2Completion, serializeV2CommissionOutcome } from "../../_lib/v2-completion";
 
 // ─── KARIXO REQUEST TRANSITION (workflow service) ───────────────────────────
 // FORENSIC FIX (audit round 3):
@@ -159,6 +159,21 @@ export async function POST(req: NextRequest) {
       }, { status: 409 });
     }
 
+    // Marketplace v2 has NO customer confirmation step: the specialist's
+    // «تأیید پایان خدمت» is final (amount frozen at acceptance, commission
+    // settled at declaration). Afterwards the customer may only leave a
+    // review/rating or open a dispute — never re-confirm completion.
+    if (action === "confirm_completion") {
+      const contract = await getContractByRequest(reqId);
+      if (contract?.workflowVersion === "v2_direct") {
+        return NextResponse.json({
+          error: "V2_NO_CUSTOMER_CONFIRMATION",
+          message: "در مدل جدید، تأیید نهایی پایان خدمت توسط متخصص انجام شده است؛ می‌توانید نظر و امتیاز خود را ثبت کنید یا در صورت نارضایتی اختلاف ثبت نمایید.",
+          data: { contractId: contract.id },
+        }, { status: 409 });
+      }
+    }
+
     if (action === "start_service" && request.status === "specialist_selected") {
       const contract = await getContractByRequest(reqId);
       if (!contract || (contract.workflowVersion !== "v2_direct" && contract.paymentMode !== "post_completion")) {
@@ -179,14 +194,14 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Marketplace v2 completion declaration ─────────────────────────────
-    // For v2_direct contracts, «تأیید پایان خدمت» is a financial declaration,
-    // not a bare status flip: the specialist must declare the final amount
-    // received DIRECTLY from the customer. The declaration records a
-    // specialist-approved final amount version, advances the request and
-    // settles the commission obligation (invoice or first-project exemption)
-    // in one transaction; the customer's later confirmation only records
-    // satisfaction / final closure. Legacy v1 contracts keep the generic
-    // path below.
+    // For v2_direct contracts, «تأیید پایان خدمت» is the specialist's sole
+    // final declaration: service performed + fee received directly from the
+    // customer. The amount is frozen in the contract snapshot at acceptance
+    // (never client-supplied), recorded as a specialist-approved final
+    // amount version; the request advances and the commission obligation
+    // (invoice or first-project exemption) settles in the same transaction.
+    // No customer confirmation follows — only review or dispute. Legacy v1
+    // contracts keep the generic path below.
     if (action === "complete_service") {
       const contract = await getContractByRequest(reqId);
       if (contract?.workflowVersion === "v2_direct") {
@@ -196,20 +211,13 @@ export async function POST(req: NextRequest) {
             message: "برای ثبت پایان خدمت، تأیید دریافت مستقیم مبلغ از مشتری الزامی است",
           }, { status: 400 });
         }
-        const finalAmountMinor = parseFinalAmountMinor(body.finalAmountMinor);
-        if (!finalAmountMinor) {
-          return NextResponse.json({
-            error: "VALIDATION_ERROR",
-            message: "مبلغ نهایی دریافت‌شده از مشتری معتبر نیست",
-          }, { status: 400 });
-        }
+        // The amount is NOT read from the body: it comes from the contract
+        // snapshot frozen at acceptance (see declareV2Completion).
         const declared = await declareV2Completion({
           identity: { kind: "user", subject: auth.callerUser.user.id },
           actorUserId: auth.callerUser.user.id,
           origin: "request",
           originId: reqId,
-          finalAmountMinor,
-          currency: contract.currency,
           note: completionNote,
         });
         if (declared.kind === "not_specialist") {
@@ -238,7 +246,7 @@ export async function POST(req: NextRequest) {
             contractId: declared.contractId,
             amountVersionId: declared.versionId,
             revision: declared.revision,
-            finalAmountMinor: finalAmountMinor.toString(),
+            finalAmountMinor: declared.amountMinor.toString(),
             idempotent: declared.kind === "already_declared",
           },
         });
@@ -250,8 +258,8 @@ export async function POST(req: NextRequest) {
           type: "request",
           title: "پروژه تکمیل شد",
           body: completionNote
-            ? `متخصص پایان کار را اعلام کرد: ${completionNote.slice(0, 120)}`
-            : "متخصص پایان کار را اعلام کرد. لطفاً پایان کار و مبلغ نهایی را تأیید کنید.",
+            ? `متخصص پایان خدمت را اعلام کرد: ${completionNote.slice(0, 120)} اکنون می‌توانید در صفحه پروژه نظر و امتیاز خود را ثبت کنید.`
+            : "متخصص پایان خدمت را اعلام کرد. اکنون می‌توانید در صفحه پروژه نظر و امتیاز خود را ثبت کنید یا در صورت نارضایتی اختلاف ثبت نمایید.",
           link: `/client/requests/${reqId}`,
         });
         return NextResponse.json({
@@ -263,6 +271,7 @@ export async function POST(req: NextRequest) {
             completedAt: new Date().toISOString(),
             contractId: declared.contractId,
             amountVersionId: declared.versionId,
+            amountMinor: declared.amountMinor.toString(),
             commission: serializeV2CommissionOutcome(declared.commission),
           },
         });
@@ -450,27 +459,10 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Marketplace v2: customer confirmation of a declared completion records
-    // satisfaction / final closure (bilateral approval stamp) and ensures
-    // the commission outcome settled at declaration. Idempotent and retryable.
-    let v2Commission: { status: string; invoiceKind?: string } | undefined;
-    if (action === "confirm_completion") {
-      const contract = await getContractByRequest(reqId);
-      if (contract?.workflowVersion === "v2_direct") {
-        const finalized = await finalizeV2Completion(
-          { kind: "user", subject: auth.callerUser.user.id },
-          contract.id,
-        );
-        v2Commission = finalized.kind === "finalized" || finalized.kind === "already_finalized"
-          ? { status: "issued", invoiceKind: finalized.invoice.kind }
-          : { status: finalized.kind };
-      }
-    }
-
     return NextResponse.json({
       success: true,
       message: result.message,
-      data: { ...result, completionNote, completedAt: now.toISOString(), ...(v2Commission ? { commission: v2Commission } : {}) },
+      data: { ...result, completionNote, completedAt: now.toISOString() },
     });
   } catch (err) {
     console.error("[request-transition] error", err);

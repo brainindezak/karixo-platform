@@ -239,6 +239,8 @@ export interface RequestOutput {
   /** Financial contract id is included only on an accepted/selected request. */
   contractId?: string;
   contractCurrency?: string;
+  /** Frozen contract amount (minor units) from the acceptance snapshot — display-only. */
+  contractAmountMinor?: string;
   /** v1_escrow (legacy) | v2_direct — drives which payment vocabulary the UI may show. */
   workflowVersion?: string;
   /** Owner identity — only the owner and staff see it (masked in the marketplace feed). */
@@ -372,6 +374,7 @@ export async function fetchRequestDetail(
   let selectedOffer: RequestOutput["selectedOffer"];
   let contractId: string | undefined;
   let contractCurrency: string | undefined;
+  let contractAmountMinor: string | undefined;
   let workflowVersion: string | undefined;
   if (r.selectedOfferId) {
     const [offer] = await db
@@ -392,6 +395,7 @@ export async function fetchRequestDetail(
       const contract = await getContractByRequest(r.id);
       contractId = contract?.id;
       contractCurrency = contract?.currency;
+      contractAmountMinor = contract?.amountMinor != null ? String(contract.amountMinor) : undefined;
       workflowVersion = contract?.workflowVersion;
       const unlocked = isContactUnlocked({
         requestStatus: r.status,
@@ -427,7 +431,7 @@ export async function fetchRequestDetail(
 
   const output: RequestOutput = {
     id: r.id,
-    ...(isMarketplaceBrowser ? {} : contractId ? { contractId, contractCurrency, workflowVersion } : {}),
+    ...(isMarketplaceBrowser ? {} : contractId ? { contractId, contractCurrency, contractAmountMinor, workflowVersion } : {}),
     userId: isMarketplaceBrowser ? null : r.userId,
     clientId: isMarketplaceBrowser ? null : r.clientId,
     title: r.title,
@@ -784,6 +788,8 @@ export interface OfferOutput {
   requestId: string;
   contractId?: string;
   contractCurrency?: string;
+  /** Frozen contract amount (minor units) from the acceptance snapshot — display-only. */
+  contractAmountMinor?: string;
   /** v1_escrow | v2_direct — present once the offer is accepted. */
   workflowVersion?: string;
   specialistId: string;
@@ -911,7 +917,7 @@ export async function fetchOffersForCaller(
 
   const acceptedRequestIds = [...new Set(rows.filter((row) => row.offer.status === "accepted").map((row) => row.offer.requestId))];
   const contractRows = acceptedRequestIds.length > 0
-    ? await db.select({ id: serviceContracts.id, requestId: serviceContracts.requestId, currency: serviceContracts.currency, workflowVersion: serviceContracts.workflowVersion })
+    ? await db.select({ id: serviceContracts.id, requestId: serviceContracts.requestId, currency: serviceContracts.currency, workflowVersion: serviceContracts.workflowVersion, amountMinor: serviceContracts.amountMinor })
         .from(serviceContracts).where(inArray(serviceContracts.requestId, acceptedRequestIds))
     : [];
   const contractByRequest = new Map(contractRows.map((row) => [row.requestId, row]));
@@ -928,7 +934,7 @@ export async function fetchOffersForCaller(
         id: row.offer.id,
         requestId: row.offer.requestId,
         ...(row.offer.status === "accepted" && contractByRequest.has(row.offer.requestId)
-          ? { contractId: contractByRequest.get(row.offer.requestId)!.id, contractCurrency: contractByRequest.get(row.offer.requestId)!.currency, workflowVersion: contractByRequest.get(row.offer.requestId)!.workflowVersion }
+          ? { contractId: contractByRequest.get(row.offer.requestId)!.id, contractCurrency: contractByRequest.get(row.offer.requestId)!.currency, contractAmountMinor: String(contractByRequest.get(row.offer.requestId)!.amountMinor), workflowVersion: contractByRequest.get(row.offer.requestId)!.workflowVersion }
           : {}),
         specialistId: row.offer.specialistId,
         specialistName:

@@ -37,6 +37,7 @@ interface Project {
   requestId: string;
   contractId?: string;
   contractCurrency?: "TOMAN" | "IRR";
+  contractAmountMinor?: string;
   workflowVersion?: "v1_escrow" | "v2_direct";
   price: number;
   estimatedDays: number | null;
@@ -70,14 +71,14 @@ function ProjectTimeline({ project }: { project: Project }) {
   const order = PROJECT_STEP_ORDER[project.requestStatus ?? ""] ?? 0;
   const isV2 = project.workflowVersion === "v2_direct";
   // v2_direct: no Karixo payment step — the fee is settled directly with the
-  // customer and the customer only confirms satisfaction at the end.
+  // customer, and the specialist's «تأیید پایان خدمت» is the FINAL step.
+  // Afterwards the customer may only leave a review or open a dispute.
   const steps = isV2
     ? [
         { label: "ثبت درخواست", done: true, time: project.requestCreatedAt },
         { label: "پذیرش پیشنهاد و ثبت قرارداد", done: true, time: project.updatedAt },
         { label: "شروع خدمت", done: order >= 4, time: null },
-        { label: "اعلام پایان خدمت", done: order >= 5, time: null },
-        { label: "تایید نهایی مشتری", done: order >= 6, time: null },
+        { label: "تأیید پایان خدمت توسط متخصص", done: order >= 5, time: null },
       ]
     : [
         { label: "ثبت درخواست", done: true, time: project.requestCreatedAt },
@@ -132,7 +133,7 @@ const PROJECT_STATUS_LABELS: Record<string, { label: string; variant: "default" 
 const PROJECT_STATUS_LABELS_V2: Partial<typeof PROJECT_STATUS_LABELS> = {
   specialist_selected: { label: "قرارداد ثبت شد — در انتظار شروع خدمت", variant: "warning" },
   waiting_payment: { label: "در انتظار شروع خدمت", variant: "warning" },
-  service_completed: { label: "پایان خدمت اعلام شد — در انتظار تایید مشتری", variant: "warning" },
+  service_completed: { label: "پایان خدمت اعلام شد", variant: "success" },
   customer_confirmed: { label: "پروژه نهایی شد", variant: "success" },
   settled: { label: "پروژه نهایی شد", variant: "success" },
 };
@@ -146,11 +147,9 @@ export default function SpecialistProjectsPage() {
   const [completeTarget, setCompleteTarget] = useState<Project | null>(null);
   const [completing, setCompleting] = useState(false);
   const [completionNote, setCompletionNote] = useState("");
-  const [finalAmountInput, setFinalAmountInput] = useState("");
   const [directReceiptConfirmed, setDirectReceiptConfirmed] = useState(false);
 
   const openCompleteModal = (project: Project) => {
-    setFinalAmountInput(String(project.price ?? ""));
     setDirectReceiptConfirmed(false);
     setCompletionNote("");
     setCompleteTarget(project);
@@ -185,12 +184,17 @@ export default function SpecialistProjectsPage() {
   }, []);
 
   const finishedStatuses = ["settled", "cancelled", "disputed"];
+  // v2_direct ends at the specialist's declaration — no customer step follows.
+  const isFinishedProject = (p: Project) =>
+    (p.requestStatus != null && finishedStatuses.includes(p.requestStatus)) ||
+    (p.workflowVersion === "v2_direct" &&
+      (p.requestStatus === "service_completed" || p.requestStatus === "customer_confirmed"));
   const filtered =
     activeTab === "all"
       ? projects
       : activeTab === "finished"
-      ? projects.filter((p) => p.requestStatus && finishedStatuses.includes(p.requestStatus))
-      : projects.filter((p) => !p.requestStatus || !finishedStatuses.includes(p.requestStatus));
+      ? projects.filter(isFinishedProject)
+      : projects.filter((p) => !isFinishedProject(p));
 
   const isV2 = (p: Project) => p.workflowVersion === "v2_direct";
 
@@ -213,11 +217,6 @@ export default function SpecialistProjectsPage() {
 
   const completeService = async () => {
     if (!completeTarget) return;
-    const finalAmountMinor = finalAmountInput.replace(/[^\d]/g, "");
-    if (!finalAmountMinor || BigInt(finalAmountMinor) <= 0n) {
-      showToast("error", "مبلغ نهایی دریافت‌شده از مشتری را وارد کنید");
-      return;
-    }
     if (!directReceiptConfirmed) {
       showToast("error", "دریافت مستقیم مبلغ از مشتری را تأیید کنید");
       return;
@@ -233,7 +232,6 @@ export default function SpecialistProjectsPage() {
           currentStatus: completeTarget.requestStatus,
           action: "complete_service",
           completionNote: completionNote.trim() || undefined,
-          finalAmountMinor,
           directReceiptConfirmed: true,
         }),
       });
@@ -241,14 +239,20 @@ export default function SpecialistProjectsPage() {
       if (res.ok && data.success) {
         setCompleteTarget(null);
         const commission = data.data?.commission as
-          | { status?: string; amountMinor?: string; currency?: string }
+          | { status?: string; invoiceId?: string; amountMinor?: string; currency?: string }
           | undefined;
         if (commission?.status === "issued") {
           showToast(
             "success",
-            `پایان خدمت ثبت شد؛ کمیسیون ${commission.amountMinor ? formatToman(Number(commission.amountMinor)) : ""} صادر شده و تا پرداخت آن، دسترسی شما محدود است`,
+            `پایان خدمت ثبت شد؛ کمیسیون ${commission.amountMinor ? formatToman(Number(commission.amountMinor)) : ""} صادر شده و برای پرداخت آن به درگاه هدایت می‌شوید`,
           );
-          setTimeout(() => { window.location.assign("/specialist/commission"); }, 600);
+          setTimeout(() => {
+            window.location.assign(
+              commission.invoiceId
+                ? `/specialist/commission?invoiceId=${encodeURIComponent(commission.invoiceId)}`
+                : "/specialist/commission",
+            );
+          }, 600);
         } else if (commission?.status === "exempt") {
           showToast("success", "پایان خدمت ثبت شد؛ این پروژه مشمول کمیسیون نیست");
           loadProjects();
@@ -456,7 +460,7 @@ export default function SpecialistProjectsPage() {
                       <span className="text-xs text-text-secondary">کار شما به پایان رسیده است؟</span>
                       <Button size="sm" variant="success" onClick={() => openCompleteModal(project)}>
                         <CheckCircle size={13} className="ml-1" />
-                        اعلام اتمام و تکمیل کار
+                        تأیید پایان خدمت
                       </Button>
                     </div>
                   )}
@@ -470,7 +474,7 @@ export default function SpecialistProjectsPage() {
                       </Button>
                     </div>
                   )}
-                  {project.contractId && <div className="mt-4"><ContractAmountPanel contractId={project.contractId} currency={project.contractCurrency ?? "TOMAN"} participantRole="specialist" /></div>}
+                  {project.contractId && !isV2(project) && <div className="mt-4"><ContractAmountPanel contractId={project.contractId} currency={project.contractCurrency ?? "TOMAN"} participantRole="specialist" /></div>}
                   {project.contractId && <div className="mt-4"><ContractCancellationPanel contractId={project.contractId} /></div>}
                 </div>
               );
@@ -484,27 +488,21 @@ export default function SpecialistProjectsPage() {
           setCompleteTarget(null);
           setCompletionNote("");
         }}
-        title="اعلام تکمیل خدمت"
+        title="تأیید پایان خدمت"
         size="sm"
       >
         <div className="space-y-4 py-2">
           <p className="text-xs leading-relaxed text-text-secondary">
-            مبلغ نهایی‌ای را که مستقیماً از مشتری دریافت کرده‌اید وارد کنید. با ثبت پایان خدمت،
-            کمیسیون پروژه (در صورت شمول) بلافاصله محاسبه می‌شود و تا پرداخت آن، دسترسی شما محدود خواهد بود؛
+            مبلغ قرارداد هنگام پذیرش پیشنهاد تثبیت شده و قابل تغییر نیست. با ثبت پایان خدمت،
+            کمیسیون پروژه (در صورت شمول) بلافاصله محاسبه می‌شود و شما برای پرداخت آن به صفحه پرداخت کمیسیون هدایت می‌شوید؛
             اولین پروژه تکمیل‌شده هر متخصص بدون کمیسیون است.
           </p>
-          <label className="block">
-            <span className="mb-1 block text-xs font-bold text-text">مبلغ نهایی دریافتی (تومان)</span>
-            <input
-              value={finalAmountInput}
-              onChange={(e) => setFinalAmountInput(e.target.value.replace(/[^\d]/g, ""))}
-              inputMode="numeric"
-              dir="ltr"
-              placeholder="مثلاً 2000000"
-              className="w-full rounded-xl border border-border bg-surface-muted px-3 py-2 text-left text-xs text-text outline-none focus:border-accent"
-              aria-label="مبلغ نهایی دریافتی"
-            />
-          </label>
+          <div className="rounded-xl border border-border bg-surface-muted px-3 py-2">
+            <span className="mb-1 block text-xs font-bold text-text">مبلغ قرارداد (تومان) — تثبیت‌شده هنگام پذیرش پیشنهاد</span>
+            <span className="text-sm font-bold text-success" dir="ltr">
+              {formatToman(Number(completeTarget?.contractAmountMinor ?? completeTarget?.price ?? 0))}
+            </span>
+          </div>
           <label className="flex items-start gap-2 text-xs leading-relaxed text-text-secondary">
             <input
               type="checkbox"
@@ -513,7 +511,7 @@ export default function SpecialistProjectsPage() {
               className="mt-0.5"
               aria-label="تأیید دریافت مستقیم مبلغ"
             />
-            تأیید می‌کنم مبلغ نهایی را مستقیماً از مشتری دریافت کرده‌ام.
+            تأیید می‌کنم خدمت را کامل انجام داده‌ام و مبلغ قرارداد را مستقیماً از مشتری دریافت کرده‌ام.
           </label>
           <p className="text-xs leading-relaxed text-text-secondary">
             لطفاً یادداشت کوتاهی درباره انجام کار بنویسید (برای کارفرما ارسال می‌شود):
@@ -527,7 +525,7 @@ export default function SpecialistProjectsPage() {
           aria-label="شرح تکمیل" />
           <div className="flex gap-2">
             <Button className="flex-1" variant="success" onClick={completeService} loading={completing}>
-              ثبت تکمیل
+              تأیید پایان خدمت
             </Button>
             <Button variant="outline" onClick={() => setCompleteTarget(null)}>
               انصراف

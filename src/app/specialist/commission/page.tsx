@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AlertTriangle, CheckCircle2, CreditCard, Hourglass, Loader2, ReceiptText } from "lucide-react";
@@ -61,6 +61,8 @@ const STATUS_LABEL: Record<string, string> = {
 function CommissionPageInner() {
   const searchParams = useSearchParams();
   const paymentResult = searchParams.get("payment");
+  const invoiceIdParam = searchParams.get("invoiceId");
+  const autoPayStartedRef = useRef<string | null>(null);
   const [invoices, setInvoices] = useState<CommissionInvoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -123,17 +125,34 @@ function CommissionPageInner() {
     }
   };
 
+  // Arriving here right after «تأیید پایان خدمت» (?invoiceId=…) starts the
+  // gateway payment immediately: the declaration issued the invoice and the
+  // site-wide lock funnels every other page back to this one, so there is no
+  // path that skips paying. The ref guard fires the auto-start exactly once
+  // per invoice; the manual button stays as the retry/fallback path.
+  useEffect(() => {
+    if (!invoiceIdParam || loading || autoPayStartedRef.current === invoiceIdParam) return;
+    const target = invoices.find((inv) => inv.id === invoiceIdParam);
+    if (!target || (target.status !== "issued" && target.status !== "overdue")) return;
+    autoPayStartedRef.current = invoiceIdParam;
+    // payInvoice identity changes per render by design; the ref guard above
+    // is the single-fire mechanism, so it is intentionally not a dependency.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot gateway start on arrival
+    void payInvoice(target);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- payInvoice intentionally excluded; the ref guard is the single-fire mechanism
+  }, [invoiceIdParam, invoices, loading]);
+
   return (
     <AppPage>
       <PageHeader
         title="کمیسیون کاریخو"
-        description="کمیسیون هر پروژه پس از تأیید پایان خدمت صادر می‌شود و تا پرداخت آن، حساب متخصص محدود می‌شود. مبلغ خدمت مستقیماً بین شما و مشتری جابه‌جا می‌شود و کاریخو آن را دریافت نمی‌کند."
+        description="کمیسیون هر پروژه هنگام «تأیید پایان خدمت» توسط متخصص صادر می‌شود و تا پرداخت آن، دسترسی شما به صفحات سایت محدود است و فقط همین صفحه در دسترس می‌ماند. مبلغ خدمت مستقیماً بین شما و مشتری جابه‌جا می‌شود و کاریخو آن را دریافت نمی‌کند."
       />
 
       {paymentResult === "success" && (
         <div className="mb-4 flex items-start gap-2 rounded-xl border border-green-500/40 bg-green-500/10 p-4 text-sm text-green-300">
           <CheckCircle2 className="mt-0.5 shrink-0" size={18} />
-          <span>پرداخت کمیسیون با موفقیت تأیید شد و محدودیت حساب برداشته شد.</span>
+          <span>پرداخت کمیسیون با موفقیت تأیید شد و محدودیت حساب برداشته شد. <Link href="/specialist/dashboard" className="underline">بازگشت به میز کار</Link></span>
         </div>
       )}
       {paymentResult === "pending" && (
@@ -211,7 +230,7 @@ function CommissionPageInner() {
                   <>
                     <p className="flex items-start gap-2 rounded-lg bg-amber-500/10 p-3 text-xs text-amber-100">
                       <AlertTriangle className="mt-0.5 shrink-0" size={14} />
-                      <span>تا پرداخت این کمیسیون، بیشتر امکانات حساب شما محدود است. پروژه‌های پذیرفته‌شده قبلی را می‌توانید ادامه دهید و از پشتیبانی تیکت ثبت کنید.</span>
+                      <span>تا پرداخت این کمیسیون، دسترسی شما به صفحات سایت محدود است و فقط همین صفحه در دسترس شماست؛ پس از پرداخت موفق، محدودیت بلافاصله برداشته می‌شود.</span>
                     </p>
                     <button
                       type="button"
@@ -242,9 +261,8 @@ function CommissionPageInner() {
               </section>
             );
           })}
-          <p className="text-center text-xs text-text-secondary">
-            اختلاف درباره کمیسیون دارید؟ از طریق <Link href="/support" className="text-accent hover:underline">پشتیبانی</Link> تیکت ثبت کنید.
-          </p>
+{/* No support-page link here: while locked, this payment page is the only
+              reachable page by design. */}
         </div>
       )}
     </AppPage>

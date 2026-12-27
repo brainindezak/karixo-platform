@@ -146,9 +146,11 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       { db, pool: appPool },
       { runWithRlsUserIdentity, signRlsUserIdentity },
       { sql },
-      { declareV2Completion, finalizeV2Completion },
+      { declareV2Completion },
       { specialistHasCommissionDue },
       { voidCommissionInvoice },
+      reviewsRoute,
+      amountVersionsRoute,
     ] = await Promise.all([
       import("../../src/app/api/_lib/session-manager"),
       import("../../src/app/api/requests/route"),
@@ -171,6 +173,8 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       import("../../src/app/api/_lib/v2-completion"),
       import("../../src/app/api/_lib/commission-lock"),
       import("../../src/services/finance/commission-payment-service"),
+      import("../../src/app/api/reviews/route"),
+      import("../../src/app/api/contracts/[contractId]/amount-versions/route"),
     ]);
     pool = appPool;
     const { NextRequest } = await import("next/server");
@@ -246,14 +250,14 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     const started = await transition("s1", { requestId: reqA1.id, currentStatus: "specialist_selected", action: "start_service" });
     assert.equal(started.status, 200, `start_service failed: ${JSON.stringify(started.json)}`);
     const noReceipt = await transition("s1", {
-      requestId: reqA1.id, currentStatus: "service_started", action: "complete_service", finalAmountMinor: 2_000_000,
+      requestId: reqA1.id, currentStatus: "service_started", action: "complete_service",
     });
     assert.equal(noReceipt.status, 400);
     assert.equal(noReceipt.json?.error, "DIRECT_RECEIPT_REQUIRED");
 
     const declared1 = await declareV2Completion({
       identity: { kind: "user", subject: s1 }, actorUserId: s1,
-      origin: "request", originId: reqA1.id, finalAmountMinor: 2_000_000n, currency: "TOMAN", note: "done",
+      origin: "request", originId: reqA1.id, note: "done",
     });
     assert.equal(declared1.kind, "declared");
     // 0137: the commission outcome settles AT declaration — for the first
@@ -266,7 +270,7 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     // Idempotent retry of the declaration.
     const declaredRetry = await declareV2Completion({
       identity: { kind: "user", subject: s1 }, actorUserId: s1,
-      origin: "request", originId: reqA1.id, finalAmountMinor: 2_000_000n, currency: "TOMAN",
+      origin: "request", originId: reqA1.id,
     });
     assert.equal(declaredRetry.kind, "already_declared");
     assert.equal(declaredRetry.kind === "already_declared" && declaredRetry.commission.status, "exempt");
@@ -274,11 +278,13 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       `SELECT count(*)::int n FROM public.commission_invoices WHERE contract_id=$1`, [contractA1Id]);
     assert.equal(invoicesBeforeConfirm.rows[0].n, 0, "exempt project never gets an invoice");
 
+    // v2 has NO customer confirmation step: the specialist's declaration is
+    // final. The customer may only review (asserted in A2) or dispute.
     const confirmed1 = await transition("cust", {
       requestId: reqA1.id, currentStatus: "service_completed", action: "confirm_completion",
     });
-    assert.equal(confirmed1.status, 200, `confirm_completion failed: ${JSON.stringify(confirmed1.json)}`);
-    assert.equal(confirmed1.json?.data?.commission?.invoiceKind, "exempt");
+    assert.equal(confirmed1.status, 409, `v2 must refuse customer confirmation: ${JSON.stringify(confirmed1.json)}`);
+    assert.equal(confirmed1.json?.error, "V2_NO_CUSTOMER_CONFIRMATION");
     const redemption1 = await admin.query(
       `SELECT count(*)::int n FROM public.specialist_first_commission_redemptions WHERE specialist_id=$1`, [sp1]);
     assert.equal(redemption1.rows[0].n, 1, "first-project exemption must be recorded");
@@ -289,28 +295,35 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     await acceptProject(reqA2.id, "s1", 4_000_000);
     const started2 = await transition("s1", { requestId: reqA2.id, currentStatus: "specialist_selected", action: "start_service" });
     assert.equal(started2.status, 200);
-    // 0137 timing: the specialist's declaration alone — BEFORE any customer
-    // confirmation — issues the invoice and activates the lock.
-    const declared2 = await declareV2Completion({
-      identity: { kind: "user", subject: s1 }, actorUserId: s1,
-      origin: "request", originId: reqA2.id, finalAmountMinor: 4_000_000n, currency: "TOMAN",
+    // Timing + amount authority: the specialist's declaration alone issues
+    // the invoice and activates the lock — and the amount comes from the
+    // contract snapshot frozen at acceptance (accepted offer 4,000,000),
+    // NEVER from the client. A tampered finalAmountMinor must be ignored.
+    const declaredViaRoute = await transition("s1", {
+      requestId: reqA2.id, currentStatus: "service_started", action: "complete_service",
+      directReceiptConfirmed: true, finalAmountMinor: 1, note: "done",
     });
-    assert.equal(declared2.kind, "declared");
-    assert.equal(declared2.kind === "declared" && declared2.commission.status, "issued", "invoice must be created at declaration");
-    assert.equal(
-      declared2.kind === "declared" && declared2.commission.status === "issued" && declared2.commission.amountMinor,
-      200000n,
-    );
+    assert.equal(declaredViaRoute.status, 200, `route declaration failed: ${JSON.stringify(declaredViaRoute.json)}`);
+    assert.equal(declaredViaRoute.json?.data?.amountMinor, "4000000", "amount must come from the frozen snapshot, not the tampered body");
+    assert.equal(declaredViaRoute.json?.data?.commission?.status, "issued", "invoice must be created at declaration");
+    assert.equal(declaredViaRoute.json?.data?.commission?.amountMinor, "200000", "5% of the frozen 4,000,000 snapshot");
+    const declaredRetry2 = await declareV2Completion({
+      identity: { kind: "user", subject: s1 }, actorUserId: s1,
+      origin: "request", originId: reqA2.id,
+    });
+    assert.equal(declaredRetry2.kind, "already_declared");
+    assert.equal(declaredRetry2.kind === "already_declared" && declaredRetry2.amountMinor, 4_000_000n);
     assert.equal(await specialistHasCommissionDue(s1), true, "lock must be active immediately after declaration, before customer confirmation");
     const lockedBeforeConfirm = await requestsRoute.GET(jsonReq("http://localhost/api/requests", "s1", "GET"));
     assert.equal(lockedBeforeConfirm.status, 423, "specialist APIs must be locked right after declaration");
     await readJson(lockedBeforeConfirm);
-    // Customer confirmation afterwards only records satisfaction/closure.
+    // No customer confirmation exists in v2 — the action is refused and the
+    // already-issued invoice is untouched (exactly one invoice, below).
     const confirmed2 = await transition("cust", {
       requestId: reqA2.id, currentStatus: "service_completed", action: "confirm_completion",
     });
-    assert.equal(confirmed2.status, 200, `confirm_completion failed: ${JSON.stringify(confirmed2.json, bizReplacer)}`);
-    assert.equal(confirmed2.json?.data?.commission?.invoiceKind, "existing", "customer confirmation must not create a second invoice");
+    assert.equal(confirmed2.status, 409, `v2 must refuse customer confirmation: ${JSON.stringify(confirmed2.json, bizReplacer)}`);
+    assert.equal(confirmed2.json?.error, "V2_NO_CUSTOMER_CONFIRMATION");
     const invoiceRow = await admin.query(
       `SELECT id, amount_minor, status, fee_policy_version, fee_type, fee_value FROM public.commission_invoices WHERE specialist_user_id=$1`, [s1]);
     assert.equal(invoiceRow.rows.length, 1);
@@ -318,6 +331,40 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     // 5% of 4,000,000 = 200,000 (floor at exact Toman granularity).
     assert.equal(String(invoiceRow.rows[0].amount_minor), "200000");
     assert.equal(invoiceRow.rows[0].status, "issued");
+
+    // Customer review: unlocks at the specialist's declaration (status
+    // service_completed) — no confirmation step. The scoped POST must find
+    // the customer's own request (regression: plain-pool read → NOT_FOUND).
+    const reviewRes = await reviewsRoute.POST(
+      jsonReq("http://localhost/api/reviews", "cust", "POST",
+        { requestId: reqA2.id, rating: 5, comment: "کار با کیفیت و سر وقت انجام شد" }));
+    const reviewJson = await readJson(reviewRes);
+    assert.equal(reviewRes.status, 200, `review submit failed: ${JSON.stringify(reviewJson)}`);
+    assert.equal(reviewJson?.success, true);
+    const dupReview = await reviewsRoute.POST(
+      jsonReq("http://localhost/api/reviews", "cust", "POST",
+        { requestId: reqA2.id, rating: 4, comment: "ثبت نظر تکراری نباید پذیرفته شود" }));
+    assert.equal(dupReview.status, 409, "duplicate review must be refused idempotently");
+    const strangerReview = await reviewsRoute.POST(
+      jsonReq("http://localhost/api/reviews", "s2", "POST",
+        { requestId: reqA2.id, rating: 1, comment: "تلاش فرد غیرمشتری برای ثبت نظر" }));
+    // Under the caller's RLS scope another user's request is invisible, so a
+    // non-customer cannot even learn it exists (404, not a leaking 403).
+    assert.equal(strangerReview.status, 404, "only the request's customer may review (others see nothing under RLS)");
+    const reviewsGet = await reviewsRoute.GET(
+      new NextRequest(`http://localhost/api/reviews?requestId=${reqA2.id}`));
+    const reviewsGetJson = await readJson(reviewsGet);
+    assert.equal(reviewsGetJson?.data?.length, 1, "the submitted review must be readable by requestId");
+
+    // v2 amount is frozen: no amount-agreement proposals may be created.
+    const proposeRes = await amountVersionsRoute.POST(
+      jsonReq(`http://localhost/api/contracts/${contractA1Id}/amount-versions`, "cust", "POST", {
+        pricingModel: "fixed", amountKind: "final", serviceOutcome: "completed", amountMinor: 123,
+      }),
+      { params: Promise.resolve({ contractId: contractA1Id }) });
+    const proposeJson = await readJson(proposeRes);
+    assert.equal(proposeRes.status, 409, `v2 amount proposal must be refused: ${JSON.stringify(proposeJson)}`);
+    assert.equal(proposeJson?.error, "AMOUNT_LOCKED_V2");
 
     // Lock: normal APIs 423, commission APIs still reachable, customer unaffected.
     assert.equal(await specialistHasCommissionDue(s1), true);
@@ -370,11 +417,13 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       `SELECT count(*)::int n FROM public.commission_payment_attempts WHERE invoice_id=$1 AND status='succeeded'`, [invoiceId]);
     assert.equal(attemptRows.rows[0].n, 1);
 
-    // ── E: amount corrected after declaration — invoice replaced ────────
-    // S1 (free quota already spent in A1) declares 1,000,000 (5% invoice
-    // issued + locked), the customer rejects the amount, and S1 re-declares
-    // the corrected 800,000: the stale invoice is voided (preserved) and a
-    // fresh one issued, with the lock continuous throughout.
+    // ── E: amount frozen at acceptance — no revision/agreement path ────
+    // S1 (free quota already spent in A1) declares completion for a
+    // 1,000,000 accepted offer: the invoice prices the frozen snapshot
+    // (5% = 50,000). The customer cannot reject/revise the amount through
+    // amount versions (409 AMOUNT_LOCKED_V2), re-declaration is an
+    // idempotent no-op keeping the same invoice, and there is no customer
+    // confirmation step afterwards.
     const reqE = await createRequest();
     await acceptProject(reqE.id, "s1", 1_000_000);
     const contractEId = (await admin.query(
@@ -383,10 +432,11 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     assert.equal(startedE.status, 200);
     const declaredE1 = await declareV2Completion({
       identity: { kind: "user", subject: s1 }, actorUserId: s1,
-      origin: "request", originId: reqE.id, finalAmountMinor: 1_000_000n, currency: "TOMAN",
+      origin: "request", originId: reqE.id,
     });
     assert.equal(declaredE1.kind, "declared");
     assert.equal(declaredE1.kind === "declared" && declaredE1.commission.status, "issued");
+    assert.equal(declaredE1.kind === "declared" && declaredE1.amountMinor, 1_000_000n, "amount must be the frozen acceptance snapshot");
     const firstInvoiceId = declaredE1.kind === "declared" && declaredE1.commission.status === "issued"
       ? declaredE1.commission.invoiceId : "";
     assert.ok(firstInvoiceId);
@@ -397,32 +447,32 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       jsonReq(`http://localhost/api/contracts/${contractEId}/amount-versions/${declaredE1VersionId}/decision`, "cust", "POST",
         { decision: "reject", reason: "مبلغ اعلامی با توافق ما همخوان نیست" }),
       { params: Promise.resolve({ contractId: contractEId, versionId: declaredE1VersionId }) });
-    assert.equal(rejectRes.status, 200, `reject failed: ${JSON.stringify(await readJson(rejectRes), bizReplacer)}`);
+    const rejectJson = await readJson(rejectRes);
+    assert.equal(rejectRes.status, 409, `v2 amount decision must be refused: ${JSON.stringify(rejectJson, bizReplacer)}`);
+    assert.equal(rejectJson?.error, "AMOUNT_LOCKED_V2");
 
     const declaredE2 = await declareV2Completion({
       identity: { kind: "user", subject: s1 }, actorUserId: s1,
-      origin: "request", originId: reqE.id, finalAmountMinor: 800_000n, currency: "TOMAN", note: "اصلاح مبلغ",
+      origin: "request", originId: reqE.id, note: "تلاش برای اصلاح مبلغ",
     });
-    assert.equal(declaredE2.kind, "declared", `re-declaration failed: ${JSON.stringify(declaredE2, bizReplacer)}`);
+    assert.equal(declaredE2.kind, "already_declared", `re-declaration must be a no-op: ${JSON.stringify(declaredE2, bizReplacer)}`);
     assert.equal(
-      declaredE2.kind === "declared" && declaredE2.commission.status === "issued" && declaredE2.commission.amountMinor,
-      40_000n,
-      "replacement invoice must price the corrected amount (5% of 800,000)",
+      declaredE2.kind === "already_declared" && declaredE2.amountMinor,
+      1_000_000n,
+      "the frozen snapshot amount can never be revised at completion",
     );
     const invoicesE = await admin.query(
-      `SELECT id, status, amount_minor, void_reason FROM public.commission_invoices WHERE contract_id=$1 ORDER BY created_at`, [contractEId]);
-    assert.equal(invoicesE.rows.length, 2, "voided history preserved alongside the replacement");
+      `SELECT id, status, amount_minor FROM public.commission_invoices WHERE contract_id=$1 ORDER BY created_at`, [contractEId]);
+    assert.equal(invoicesE.rows.length, 1, "no replacement invoice may exist for v2");
     assert.equal(invoicesE.rows[0].id, firstInvoiceId);
-    assert.equal(invoicesE.rows[0].status, "voided");
-    assert.equal(invoicesE.rows[0].void_reason, "amount_revised");
-    assert.equal(String(invoicesE.rows[1].amount_minor), "40000");
-    assert.equal(invoicesE.rows[1].status, "issued");
-    assert.equal(await specialistHasCommissionDue(s1), true, "lock is continuous across the replacement");
+    assert.equal(invoicesE.rows[0].status, "issued");
+    assert.equal(String(invoicesE.rows[0].amount_minor), "50000", "5% of the frozen 1,000,000 snapshot");
+    assert.equal(await specialistHasCommissionDue(s1), true, "lock stays active until the frozen invoice is paid");
     const confirmedE = await transition("cust", {
       requestId: reqE.id, currentStatus: "service_completed", action: "confirm_completion",
     });
-    assert.equal(confirmedE.status, 200, `confirm failed: ${JSON.stringify(confirmedE.json, bizReplacer)}`);
-    assert.equal(confirmedE.json?.data?.commission?.invoiceKind, "existing");
+    assert.equal(confirmedE.status, 409);
+    assert.equal(confirmedE.json?.error, "V2_NO_CUSTOMER_CONFIRMATION");
 
     // ── B: invitation channel ────────────────────────────────────────────
     const reqB = await createRequest("invite_only");
@@ -493,7 +543,7 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       assert.equal(startedC.status, 200);
       const declaredC = await declareV2Completion({
         identity: { kind: "user", subject: s4 }, actorUserId: s4,
-        origin: "request", originId: rid, finalAmountMinor: 1_000_000n, currency: "TOMAN",
+        origin: "request", originId: rid,
       });
       const outcomeStatus = declaredC.kind === "declared" ? declaredC.commission.status : "unexpected";
       assert.equal(declaredC.kind, "declared");
@@ -504,10 +554,13 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     const contractIdsC = (await admin.query(
       `SELECT id FROM public.service_contracts WHERE specialist_id=$1 ORDER BY created_at`, [sp4])).rows.map((r) => r.id as string);
     assert.equal(contractIdsC.length, 2);
-    const finals = await Promise.all(contractIdsC.map((cid) =>
-      finalizeV2Completion({ kind: "user", subject: cust }, cid)));
-    const kinds = finals.map((f) => (f.kind === "finalized" || f.kind === "already_finalized" ? f.invoice.kind : f.kind)).sort();
-    assert.deepEqual(kinds, ["exempt", "existing"], "finalize after declaration must be ensure-only");
+    // No finalize/customer-confirmation step exists in v2: the declaration
+    // already settled both outcomes (one exempt, one issued) above.
+    const confirmC = await transition("cust", {
+      requestId: reqC1.id, currentStatus: "service_completed", action: "confirm_completion",
+    });
+    assert.equal(confirmC.status, 409);
+    assert.equal(confirmC.json?.error, "V2_NO_CUSTOMER_CONFIRMATION");
     const redemptionsC = await admin.query(
       `SELECT count(*)::int n FROM public.specialist_first_commission_redemptions WHERE specialist_id=$1`, [sp4]);
     assert.equal(redemptionsC.rows[0].n, 1);

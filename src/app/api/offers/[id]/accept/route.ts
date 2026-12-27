@@ -211,8 +211,8 @@ export async function POST(
             operation: "offer_event",
             type: "offer",
             title: "پیشنهاد شما پذیرفته شد",
-            body: "مشتری پیشنهاد شما را پذیرفت. قرارداد خدمت ثبت شد.",
-            link: `/specialist/offers`,
+            body: "مشتری پیشنهاد شما را پذیرفت و قرارداد خدمت ثبت شد. پروژه در فضای کاری شما فعال است؛ شروع خدمت از همین‌جا انجام می‌شود.",
+            link: `/specialist/projects`,
           });
         }
         await logActivity({

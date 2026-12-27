@@ -26,6 +26,7 @@ interface Booking {
   price: string;
   contractId: string | null;
   contractCurrency: "TOMAN" | "IRR" | null;
+  contractAmountMinor?: number | null;
   contractWorkflowVersion?: "v1_escrow" | "v2_direct" | null;
   clientNotes?: string;
   createdAt: string;
@@ -61,22 +62,15 @@ export default function SpecialistBookingsPage() {
   const [filter, setFilter] = useState<string>("all");
   const [completeTarget, setCompleteTarget] = useState<Booking | null>(null);
   const [completing, setCompleting] = useState(false);
-  const [finalAmountInput, setFinalAmountInput] = useState("");
   const [directReceiptConfirmed, setDirectReceiptConfirmed] = useState(false);
 
   const openCompleteModal = (booking: Booking) => {
-    setFinalAmountInput(String(booking.price ?? "").replace(/[^\d]/g, ""));
     setDirectReceiptConfirmed(false);
     setCompleteTarget(booking);
   };
 
   const completeService = async () => {
     if (!completeTarget) return;
-    const finalAmountMinor = finalAmountInput.replace(/[^\d]/g, "");
-    if (!finalAmountMinor || BigInt(finalAmountMinor) <= 0n) {
-      showToast("error", "مبلغ نهایی دریافت‌شده از مشتری را وارد کنید");
-      return;
-    }
     if (!directReceiptConfirmed) {
       showToast("error", "دریافت مستقیم مبلغ از مشتری را تأیید کنید");
       return;
@@ -89,7 +83,6 @@ export default function SpecialistBookingsPage() {
         headers: { ...authHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "complete_service",
-          finalAmountMinor,
           directReceiptConfirmed: true,
         }),
       });
@@ -98,14 +91,20 @@ export default function SpecialistBookingsPage() {
         playSuccessChime();
         setCompleteTarget(null);
         const commission = json.data?.commission as
-          | { status?: string; amountMinor?: string }
+          | { status?: string; invoiceId?: string; amountMinor?: string }
           | undefined;
         if (commission?.status === "issued") {
           showToast(
             "success",
-            `پایان خدمت ثبت شد؛ کمیسیون ${commission.amountMinor ? formatToman(Number(commission.amountMinor)) : ""} صادر شده و تا پرداخت آن، دسترسی شما محدود است`,
+            `پایان خدمت ثبت شد؛ کمیسیون ${commission.amountMinor ? formatToman(Number(commission.amountMinor)) : ""} صادر شده و برای پرداخت آن به درگاه هدایت می‌شوید`,
           );
-          setTimeout(() => { window.location.assign("/specialist/commission"); }, 600);
+          setTimeout(() => {
+            window.location.assign(
+              commission.invoiceId
+                ? `/specialist/commission?invoiceId=${encodeURIComponent(commission.invoiceId)}`
+                : "/specialist/commission",
+            );
+          }, 600);
         } else if (commission?.status === "exempt") {
           showToast("success", "پایان خدمت ثبت شد؛ این پروژه مشمول کمیسیون نیست");
           setBookings((prev) => prev.map((b) => (b.id === completeTarget.id ? { ...b, status: json.data.status } : b)));
@@ -228,14 +227,14 @@ export default function SpecialistBookingsPage() {
                       <Button size="sm" onClick={() => handleAction(b.id, "start_service")}>شروع خدمت</Button>
                     )}
                     {b.status === "in_progress" && (
-                      <Button size="sm" variant="success" onClick={() => openCompleteModal(b)}>تکمیل خدمت و ثبت اتمام</Button>
+                      <Button size="sm" variant="success" onClick={() => openCompleteModal(b)}>تأیید پایان خدمت</Button>
                     )}
                     {directCancelOk && (
                       <Button size="sm" variant="outline" className="text-danger" onClick={() => handleAction(b.id, "cancel_by_specialist")}>لغو رزرو</Button>
                     )}
                   </div>
                   {b.contractId && <div className="mt-5"><ContractCancellationPanel contractId={b.contractId} /></div>}
-                  {b.contractId && <div className="mt-4"><ContractAmountPanel contractId={b.contractId} currency={b.contractCurrency ?? "TOMAN"} participantRole="specialist" /></div>}
+                  {b.contractId && !isV2 && <div className="mt-4"><ContractAmountPanel contractId={b.contractId} currency={b.contractCurrency ?? "TOMAN"} participantRole="specialist" /></div>}
                 </div>
               );
             })}
@@ -251,22 +250,16 @@ export default function SpecialistBookingsPage() {
       >
         <div className="space-y-4 py-2">
           <p className="text-xs leading-relaxed text-text-secondary">
-            مبلغ نهایی‌ای را که مستقیماً از مشتری دریافت کرده‌اید وارد کنید. با ثبت پایان خدمت،
-            کمیسیون پروژه (در صورت شمول) بلافاصله محاسبه می‌شود و تا پرداخت آن، دسترسی شما محدود خواهد بود؛
+            مبلغ قرارداد هنگام ثبت رزرو تثبیت شده و قابل تغییر نیست. با ثبت پایان خدمت،
+            کمیسیون پروژه (در صورت شمول) بلافاصله محاسبه می‌شود و شما برای پرداخت آن به صفحه پرداخت کمیسیون هدایت می‌شوید؛
             اولین پروژه تکمیل‌شده هر متخصص بدون کمیسیون است.
           </p>
-          <label className="block">
-            <span className="mb-1 block text-xs font-bold text-text">مبلغ نهایی دریافتی (تومان)</span>
-            <input
-              value={finalAmountInput}
-              onChange={(e) => setFinalAmountInput(e.target.value.replace(/[^\d]/g, ""))}
-              inputMode="numeric"
-              dir="ltr"
-              placeholder="مثلاً 2000000"
-              className="w-full rounded-xl border border-border bg-surface-muted px-3 py-2 text-left text-xs text-text outline-none focus:border-accent"
-              aria-label="مبلغ نهایی دریافتی"
-            />
-          </label>
+          <div className="rounded-xl border border-border bg-surface-muted px-3 py-2">
+            <span className="mb-1 block text-xs font-bold text-text">مبلغ قرارداد (تومان) — تثبیت‌شده هنگام رزرو</span>
+            <span className="text-sm font-bold text-success" dir="ltr">
+              {formatToman(Number(completeTarget?.contractAmountMinor ?? completeTarget?.price ?? 0))}
+            </span>
+          </div>
           <label className="flex items-start gap-2 text-xs leading-relaxed text-text-secondary">
             <input
               type="checkbox"
@@ -275,7 +268,7 @@ export default function SpecialistBookingsPage() {
               className="mt-0.5"
               aria-label="تأیید دریافت مستقیم مبلغ"
             />
-            تأیید می‌کنم مبلغ نهایی را مستقیماً از مشتری دریافت کرده‌ام.
+            تأیید می‌کنم خدمت را کامل انجام داده‌ام و مبلغ قرارداد را مستقیماً از مشتری دریافت کرده‌ام.
           </label>
           <div className="flex gap-2">
             <Button className="flex-1" variant="success" onClick={completeService} loading={completing}>

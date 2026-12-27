@@ -5,6 +5,7 @@ import { db } from "@/db";
 import {
   requests,
   reviews,
+  serviceContracts,
   specialistProfiles,
   users,
 } from "@/db/schema";
@@ -59,9 +60,12 @@ export async function GET(req: NextRequest) {
   const specialistId = url.searchParams.get("specialistId");
   const page = parsePage(url.searchParams.get("page"));
 
+  const requestId = url.searchParams.get("requestId");
+
   // Public reads expose only non-reported reviews and are always bounded.
   const conditions = [eq(reviews.isReported, false)];
   if (specialistId) conditions.push(eq(reviews.specialistId, specialistId));
+  if (requestId) conditions.push(eq(reviews.requestId, requestId));
 
   const rows = await db
     .select({
@@ -117,57 +121,51 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Ownership: only the customer who owns the request may review it.
-  // The request is resolved from PostgreSQL (single source of truth).
-  const [request] = await db
-    .select()
-    .from(requests)
-    .where(eq(requests.id, String(body.requestId)))
-    .limit(1);
-  if (!request) {
-    return NextResponse.json(
-      { error: "NOT_FOUND", message: "درخواست یافت نشد" },
-      { status: 404 }
-    );
-  }
   const isStaff = ["admin", "super_admin"].includes(caller.role);
-  if (!isStaff && request.userId !== caller.id) {
-    return NextResponse.json(
-      { error: "FORBIDDEN", message: "شما اجازه ثبت نظر برای این درخواست را ندارید" },
-      { status: 403 }
-    );
-  }
-
-  // Lifecycle gate (M14 hardening): reviews unlock only AFTER the customer
-  // confirms completion — never during earlier stages (created, offers,
-  // selected, in progress, cancelled, …). This protects the trust system.
-  if (!["customer_confirmed", "settled"].includes(request.status)) {
-    return NextResponse.json(
-      {
-        error: "REVIEW_NOT_AVAILABLE",
-        message: "ثبت نظر فقط پس از تایید پایان کار امکان‌پذیر است",
-      },
-      { status: 403 }
-    );
-  }
-
-  // The reviewed specialist is derived from the request itself — the
-  // selected specialist is the single source of truth. A client-supplied
-  // specialistId (legacy field, kept for API compatibility) is never trusted
-  // and never used; deriving server-side removes a whole class of 400s where
-  // the client happened to send a stale/mismatched id.
-  const selectedSpecialistId = request.selectedSpecialistId ?? undefined;
-  if (!selectedSpecialistId) {
-    return NextResponse.json(
-      { error: "VALIDATION_ERROR", message: "برای این درخواست متخصصی انتخاب نشده است" },
-      { status: 400 }
-    );
-  }
 
   try {
-    // Insert + recompute the specialist's rating/review count atomically.
-    // The DB unique index (request, specialist) backstops duplicates.
+    // The request is resolved INSIDE the bound-identity transaction. The
+    // previous plain-pool read ran without the caller's RLS scope, so under
+    // the runtime role it saw zero rows and every review submission failed
+    // with «درخواست یافت نشد» — even for the request's own customer
+    // following the notification link. Ownership, the lifecycle gate and
+    // the insert all share this one scoped transaction now.
+    // Insert + recompute the specialist's rating/review count atomically;
+    // the DB unique index (request, specialist) backstops duplicates.
     const result = await withRlsUserTransaction(db, { kind: "user", subject: caller.id }, async (tx) => {
+      const [request] = await tx
+        .select()
+        .from(requests)
+        .where(eq(requests.id, String(body.requestId)))
+        .limit(1);
+      if (!request) return { kind: "not_found" as const };
+      if (!isStaff && request.userId !== caller.id) return { kind: "forbidden" as const };
+
+      // Lifecycle gate (M14 hardening): reviews unlock only at/after final
+      // completion — never during earlier stages. Legacy contracts unlock
+      // at customer confirmation; v2_direct has NO customer confirmation,
+      // so the specialist's final declaration (service_completed) unlocks
+      // the review. This protects the trust system without reintroducing a
+      // confirmation step.
+      let reviewable = ["customer_confirmed", "settled"].includes(request.status);
+      if (!reviewable && request.status === "service_completed") {
+        const [contract] = await tx
+          .select({ workflowVersion: serviceContracts.workflowVersion })
+          .from(serviceContracts)
+          .where(eq(serviceContracts.requestId, request.id))
+          .limit(1);
+        reviewable = contract?.workflowVersion === "v2_direct";
+      }
+      if (!reviewable) return { kind: "not_available" as const };
+
+      // The reviewed specialist is derived from the request itself — the
+      // selected specialist is the single source of truth. A client-supplied
+      // specialistId (legacy field, kept for API compatibility) is never
+      // trusted and never used; deriving server-side removes a whole class
+      // of 400s where the client happened to send a stale/mismatched id.
+      const selectedSpecialistId = request.selectedSpecialistId ?? undefined;
+      if (!selectedSpecialistId) return { kind: "no_specialist" as const };
+
       const [existing] = await tx
         .select({ id: reviews.id })
         .from(reviews)
@@ -209,9 +207,36 @@ export async function POST(req: NextRequest) {
       );
       if (aggregate.rows[0]?.updated !== true) throw new Error("REVIEW_AGGREGATE_NOT_AUTHORIZED");
 
-      return { kind: "ok" as const, inserted };
+      return { kind: "ok" as const, inserted, selectedSpecialistId };
     });
 
+    if (result.kind === "not_found") {
+      return NextResponse.json(
+        { error: "NOT_FOUND", message: "درخواست یافت نشد" },
+        { status: 404 }
+      );
+    }
+    if (result.kind === "forbidden") {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: "شما اجازه ثبت نظر برای این درخواست را ندارید" },
+        { status: 403 }
+      );
+    }
+    if (result.kind === "not_available") {
+      return NextResponse.json(
+        {
+          error: "REVIEW_NOT_AVAILABLE",
+          message: "ثبت نظر فقط پس از اعلام پایان خدمت توسط متخصص امکان‌پذیر است",
+        },
+        { status: 403 }
+      );
+    }
+    if (result.kind === "no_specialist") {
+      return NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "برای این درخواست متخصصی انتخاب نشده است" },
+        { status: 400 }
+      );
+    }
     if (result.kind === "duplicate") {
       return NextResponse.json(
         { error: "DUPLICATE_REVIEW", message: "شما قبلاً برای این درخواست نظر ثبت کرده‌اید" },
@@ -224,7 +249,7 @@ export async function POST(req: NextRequest) {
       const [specialistProfile] = await db
         .select({ userId: specialistProfiles.userId })
         .from(specialistProfiles)
-        .where(eq(specialistProfiles.id, selectedSpecialistId))
+        .where(eq(specialistProfiles.id, result.selectedSpecialistId))
         .limit(1);
       if (specialistProfile) {
         await notificationService.send({

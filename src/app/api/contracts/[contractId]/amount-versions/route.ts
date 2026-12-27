@@ -134,6 +134,10 @@ export async function POST(req: NextRequest, { params }: Params) {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`contract-amount:${contractId}`}, 0))`);
       const [contract] = await tx.select().from(serviceContracts).where(eq(serviceContracts.id, contractId)).limit(1);
       if (!contract || contract.status !== "active") return { kind: "not_found" as const };
+      // Marketplace v2: the amount is frozen in the contract snapshot at
+      // acceptance. There is no amount-agreement/amendment step — neither
+      // party may propose a new amount version. History stays readable (GET).
+      if (contract.workflowVersion === "v2_direct") return { kind: "v2_amount_locked" as const };
       if (contract.currency !== currency) return { kind: "currency_mismatch" as const };
       let workflowStatus: string | null = null;
       if (contract.requestId) {
@@ -200,6 +204,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       }).returning();
       return { kind: "created" as const, row };
     });
+    if (result.kind === "v2_amount_locked") return NextResponse.json({ error: "AMOUNT_LOCKED_V2", message: "مبلغ قراردادهای مدل جدید هنگام پذیرش پیشنهاد تثبیت شده است و قابل تغییر یا توافق مجدد نیست" }, { status: 409 });
     if (result.kind === "not_found") return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
     if (result.kind === "currency_mismatch") return NextResponse.json({ error: "CURRENCY_MISMATCH", message: "ارز مبلغ باید دقیقاً با ارز snapshot قرارداد یکسان باشد" }, { status: 409 });
     if (result.kind === "service_not_completed") return NextResponse.json({ error: "SERVICE_NOT_COMPLETED", message: "مبلغ نهایی فقط پس از ثبت تکمیل خدمت پذیرفته می‌شود" }, { status: 409 });

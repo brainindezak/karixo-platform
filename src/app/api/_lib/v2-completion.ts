@@ -1,15 +1,18 @@
 // ─── MARKETPLACE V2 COMPLETION DECLARATION ────────────────────────────────
-// The specialist's «تأیید پایان خدمت» for v2_direct contracts: declares the
-// final amount actually received directly from the customer and records it as
-// a specialist-approved final amount version. The workflow row moves to
+// The specialist's «تأیید پایان خدمت» for v2_direct contracts: the SOLE final
+// declaration in the v2 lifecycle. The amount is never client-supplied — it
+// is read from the immutable contract snapshot frozen at acceptance
+// (accepted offer price / booking quote) and recorded as a
+// specialist-approved final amount version. The workflow row moves to
 // service_completed / completed in the SAME transaction, and the commission
 // obligation settles AT DECLARATION: the first-project exemption is claimed
-// or the commission invoice is issued atomically with the declaration, so
-// the specialist lock activates immediately. The customer's later
-// confirmation only records satisfaction / final closure (and enables
-// review); it never gates the commission. Money never enters Karixo for the
-// service itself — only the specialist's commission obligation is created.
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+// or the commission invoice is issued atomically, so the specialist lock
+// activates immediately. There is NO customer confirmation step in v2:
+// afterwards the customer may only leave a review/rating or open a dispute —
+// neither gates the commission nor revises the amount. Money never enters
+// Karixo for the service itself — only the specialist's commission
+// obligation is created.
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   bookings,
@@ -23,8 +26,9 @@ import {
 } from "@/db/schema";
 import { withRlsUserTransaction, type RlsUserIdentity } from "@/db/rls-identity";
 import { validatePricingBreakdown } from "@/core/finance/contract-amounts";
+import { toMinorAllowZero } from "@/core/finance/money";
 import { appendFinancialAudit } from "@/services/finance/ledger-service";
-import { issueCommissionInvoice, issueCommissionInvoiceInTx, type IssueCommissionInvoiceResult } from "@/services/finance/commission-invoice-service";
+import { issueCommissionInvoiceInTx, type IssueCommissionInvoiceResult } from "@/services/finance/commission-invoice-service";
 
 export type DeclareV2CompletionInput = {
   identity: RlsUserIdentity;
@@ -32,8 +36,6 @@ export type DeclareV2CompletionInput = {
   actorUserId: string;
   origin: "request" | "booking";
   originId: string;
-  finalAmountMinor: bigint;
-  currency: string;
   note?: string;
 };
 
@@ -45,8 +47,8 @@ export type V2CommissionOutcome =
   | { status: "already_invoiced" };
 
 export type DeclareV2CompletionResult =
-  | { kind: "declared"; contractId: string; versionId: string; revision: number; commission: V2CommissionOutcome }
-  | { kind: "already_declared"; contractId: string; versionId: string; revision: number; versionStatus: string; invoiced: boolean; commission: V2CommissionOutcome }
+  | { kind: "declared"; contractId: string; versionId: string; revision: number; amountMinor: bigint; commission: V2CommissionOutcome }
+  | { kind: "already_declared"; contractId: string; versionId: string; revision: number; amountMinor: bigint; versionStatus: string; invoiced: boolean; commission: V2CommissionOutcome }
   | { kind: "not_found" }
   | { kind: "not_specialist" }
   | { kind: "legacy_contract" }
@@ -103,26 +105,6 @@ function mapCommissionOutcome(result: IssueCommissionInvoiceResult): V2Commissio
 }
 
 export async function declareV2Completion(input: DeclareV2CompletionInput): Promise<DeclareV2CompletionResult> {
-  // Breakdown validity is pure computation — fail before opening the tx.
-  try {
-    validatePricingBreakdown({
-      pricingModel: "fixed",
-      amountKind: "final",
-      amountMinor: input.finalAmountMinor,
-      budgetCapMinor: null,
-      visitFeeMinor: 0n,
-      visitFeeTreatment: "included",
-      serviceOutcome: "completed",
-      pricingDetails: {
-        source: "v2_completion_declaration",
-        directReceiptConfirmed: true,
-        note: input.note ?? null,
-      },
-    });
-  } catch (error) {
-    return { kind: "invalid_amount", reason: error instanceof Error ? error.message : "INVALID_AMOUNT" };
-  }
-
   return withRlsUserTransaction(db, input.identity, async (tx) => {
     const originColumn = input.origin === "request" ? serviceContracts.requestId : serviceContracts.bookingId;
     const [contract] = await tx
@@ -135,6 +117,8 @@ export async function declareV2Completion(input: DeclareV2CompletionInput): Prom
         workflowVersion: serviceContracts.workflowVersion,
         requestId: serviceContracts.requestId,
         bookingId: serviceContracts.bookingId,
+        totalAmount: serviceContracts.totalAmount,
+        amountMinor: serviceContracts.amountMinor,
       })
       .from(serviceContracts)
       .innerJoin(specialistProfiles, eq(specialistProfiles.id, serviceContracts.specialistId))
@@ -145,7 +129,31 @@ export async function declareV2Completion(input: DeclareV2CompletionInput): Prom
       return { kind: "not_specialist" as const };
     }
     if (contract.workflowVersion !== "v2_direct") return { kind: "legacy_contract" as const };
-    if (input.currency !== contract.currency) return { kind: "invalid_amount", reason: "CURRENCY_MISMATCH" } as const;
+
+    // Amount authority: the immutable snapshot frozen at acceptance
+    // (accepted offer price / booking quote, stored on the contract row).
+    // No client-supplied amount is accepted anywhere in this flow — neither
+    // party can revise the agreed amount at completion time, by design.
+    const snapshotFromTotal = toMinorAllowZero(contract.totalAmount);
+    const snapshotAmountMinor = snapshotFromTotal > 0n ? snapshotFromTotal : BigInt(contract.amountMinor ?? 0);
+    try {
+      validatePricingBreakdown({
+        pricingModel: "fixed",
+        amountKind: "final",
+        amountMinor: snapshotAmountMinor,
+        budgetCapMinor: null,
+        visitFeeMinor: 0n,
+        visitFeeTreatment: "included",
+        serviceOutcome: "completed",
+        pricingDetails: {
+          source: "v2_completion_declaration",
+          directReceiptConfirmed: true,
+          note: input.note ?? null,
+        },
+      });
+    } catch (error) {
+      return { kind: "invalid_amount", reason: error instanceof Error ? error.message : "INVALID_AMOUNT" } as const;
+    }
 
     // Serialize with amount-version proposals/approvals and invoice issuance.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`contract-amount:${contract.id}`}, 0))`);
@@ -170,9 +178,8 @@ export async function declareV2Completion(input: DeclareV2CompletionInput): Prom
     if (latest?.status === "disputed") return { kind: "amount_disputed" as const };
 
     // Idempotent retry: this specialist already declared completion (latest
-    // revision is their declaration), or the final amount already reached
-    // bilateral approval through the amount-version decision route. Either
-    // way the commission outcome is ensured (never duplicated) and reported.
+    // revision is their declaration). The commission outcome is ensured
+    // (never duplicated) and reported; the frozen amount can never change.
     const declared = versions.find(
       (v) => v.amountKind === "final" && isV2Declaration(v.pricingDetails) && v.revision === latest?.revision
         && (v.status === "pending" || v.status === "approved"),
@@ -205,6 +212,7 @@ export async function declareV2Completion(input: DeclareV2CompletionInput): Prom
         contractId: contract.id,
         versionId: settled.id,
         revision: settled.revision,
+        amountMinor: settled.amountMinor,
         versionStatus: settled.status,
         invoiced: commission.status === "issued",
         commission,
@@ -242,8 +250,8 @@ export async function declareV2Completion(input: DeclareV2CompletionInput): Prom
     // workflow status before a final amount version may exist, and requires
     // approval stamps to be applied by UPDATE (never at INSERT). No escrow
     // deadline is created for v2. Bookings move straight to `completed`
-    // (the guard's completed-family list); the customer confirmation action
-    // still transitions completed → customer_confirmed.
+    // (the guard's completed-family list) — final in v2: no customer
+    // confirmation step follows the specialist's declaration.
     if (contract.requestId) {
       const [updated] = await tx
         .update(requests)
@@ -285,7 +293,7 @@ export async function declareV2Completion(input: DeclareV2CompletionInput): Prom
         revision,
         pricingModel: "fixed",
         amountKind: "final",
-        amountMinor: input.finalAmountMinor,
+        amountMinor: snapshotAmountMinor,
         currency: contract.currency,
         budgetCapMinor: null,
         visitFeeMinor: 0n,
@@ -329,7 +337,7 @@ export async function declareV2Completion(input: DeclareV2CompletionInput): Prom
       action: "v2_completion_declared",
       entityType: "contract",
       entityId: contract.id,
-      amountMinor: input.finalAmountMinor,
+      amountMinor: snapshotAmountMinor,
       currency: contract.currency,
       reason: input.note ?? undefined,
       afterState: { revision, amountKind: "final", directReceiptConfirmed: true, commission: commission.status },
@@ -352,144 +360,6 @@ export async function declareV2Completion(input: DeclareV2CompletionInput): Prom
       });
     }
 
-    return { kind: "declared" as const, contractId: contract.id, versionId: inserted.id, revision, commission };
+    return { kind: "declared" as const, contractId: contract.id, versionId: inserted.id, revision, amountMinor: snapshotAmountMinor, commission };
   });
 }
-
-export type FinalizeV2CompletionResult =
-  | { kind: "finalized"; contractId: string; versionId: string; invoice: IssueCommissionInvoiceResult }
-  | { kind: "not_found" }
-  | { kind: "not_participant" }
-  | { kind: "legacy_contract" }
-  | { kind: "no_declaration" }
-  | { kind: "already_finalized"; contractId: string; versionId: string; invoice: IssueCommissionInvoiceResult };
-
-/**
- * Customer confirmation of a v2 completion: records satisfaction by stamping
- * the customer's approval on the declared final amount (final closure +
- * review eligibility). The commission obligation already settled at the
- * specialist's declaration (0137); the issuance step here is an idempotent
- * ensure that only fires for rows declared before that change (or not at
- * all exempt/invoiced), replacing a stale unpaid invoice if the amount was
- * revised in the meantime. It runs in its own transaction after the
- * approval commits and is safely retryable.
- */
-export async function finalizeV2Completion(
-  identity: RlsUserIdentity,
-  contractId: string,
-): Promise<FinalizeV2CompletionResult> {
-  const approved = await withRlsUserTransaction(db, identity, async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`contract-amount:${contractId}`}, 0))`);
-    const [contract] = await tx
-      .select({
-        id: serviceContracts.id,
-        customerUserId: serviceContracts.customerUserId,
-        workflowVersion: serviceContracts.workflowVersion,
-        specialistUserId: specialistProfiles.userId,
-      })
-      .from(serviceContracts)
-      .innerJoin(specialistProfiles, eq(specialistProfiles.id, serviceContracts.specialistId))
-      .where(eq(serviceContracts.id, contractId))
-      .limit(1);
-    if (!contract) return { kind: "not_found" as const };
-    if (contract.workflowVersion !== "v2_direct") return { kind: "legacy_contract" as const };
-    const isParticipant = identity.subject === contract.customerUserId || identity.subject === contract.specialistUserId;
-    if (!isParticipant) return { kind: "not_participant" as const };
-
-    const versions = await tx
-      .select()
-      .from(contractAmountVersions)
-      .where(eq(contractAmountVersions.contractId, contractId))
-      .orderBy(desc(contractAmountVersions.revision));
-    const latest = versions[0];
-    if (!latest) return { kind: "no_declaration" as const };
-
-    if (latest.status === "approved" && latest.amountKind === "final" && isV2Declaration(latest.pricingDetails)) {
-      // Approval already recorded (e.g. the amount-version decision route);
-      // invoice issuance below is the retryable step.
-      return { kind: "already_finalized" as const, versionId: latest.id, specialistUserId: contract.specialistUserId };
-    }
-    if (
-      latest.status !== "pending" ||
-      latest.amountKind !== "final" ||
-      !isV2Declaration(latest.pricingDetails) ||
-      !latest.specialistApprovedAt
-    ) {
-      return { kind: "no_declaration" as const };
-    }
-    if (latest.customerApprovedAt) {
-      return { kind: "already_finalized" as const, versionId: latest.id, specialistUserId: contract.specialistUserId };
-    }
-    const [updated] = await tx
-      .update(contractAmountVersions)
-      .set({ customerApprovedAt: new Date(), status: "approved" })
-      .where(and(eq(contractAmountVersions.id, latest.id), eq(contractAmountVersions.status, "pending")))
-      .returning({ id: contractAmountVersions.id });
-    if (!updated) {
-      // Lost a concurrent approval race — treat as already finalized and let
-      // the idempotent issuance below settle the outcome.
-      return { kind: "already_finalized" as const, versionId: latest.id, specialistUserId: contract.specialistUserId };
-    }
-    return { kind: "approved" as const, versionId: latest.id, specialistUserId: contract.specialistUserId };
-  });
-
-  if (approved.kind === "not_found" || approved.kind === "legacy_contract" || approved.kind === "not_participant" || approved.kind === "no_declaration") {
-    return approved;
-  }
-
-  // The INSERT policy + guard trigger on commission_invoices require the
-  // specialist's own bound identity and created_by (the obligation is the
-  // specialist's); participation was verified above. The real trigger actor
-  // (the confirming customer) is recorded in the financial audit trail.
-  const invoice = await issueCommissionInvoice(
-    { kind: "user", subject: approved.specialistUserId },
-    contractId,
-    { allowParticipantTrigger: true, replaceStaleUnpaid: true },
-  );
-  if (invoice.kind === "created" && identity.subject !== approved.specialistUserId) {
-    try {
-      await withRlsUserTransaction(db, identity, async (tx) => {
-        await appendFinancialAudit(tx, {
-          actorId: identity.subject,
-          actorRole: "client",
-          action: "v2_completion_confirmed_invoice_issued",
-          entityType: "commission_invoice",
-          entityId: invoice.invoice.id,
-          amountMinor: invoice.invoice.amountMinor,
-          currency: invoice.invoice.currency,
-          afterState: { contractId, attemptTrigger: "customer_confirmation_fallback" },
-        });
-      });
-    } catch (error) {
-      console.error("[v2-finalize] trigger audit failed", error);
-    }
-  }
-  return {
-    kind: approved.kind === "approved" ? "finalized" : "already_finalized",
-    contractId,
-    versionId: approved.versionId,
-    invoice,
-  };
-}
-
-/** Parse a client-supplied final amount into integer minor units (Toman). */
-export function parseFinalAmountMinor(value: unknown): bigint | null {
-  if (typeof value === "number") {
-    if (!Number.isSafeInteger(value) || value <= 0) return null;
-    return BigInt(value);
-  }
-  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
-    try {
-      const parsed = BigInt(value.trim());
-      return parsed > 0n ? parsed : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
-/** Unused-import guard for status lists referenced by future additions. */
-export const _v2TerminalStatuses = { REQUEST_TERMINAL, BOOKING_TERMINAL } as const;
-/** Re-exported for route-side existence checks that need a fresh invoice read. */
-export { inArray };
