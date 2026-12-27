@@ -1598,6 +1598,11 @@ export const contractCancellations = pgTable(
       .where(sql`${table.status} = 'pending'`),
     index("idx_contract_cancellations_contract").on(table.contractId, table.createdAt),
     index("idx_contract_cancellations_request").on(table.requestId, table.createdAt),
+    index("idx_contract_cancellations_booking").on(table.bookingId),
+    index("idx_contract_cancellations_customer").on(table.customerUserId),
+    index("idx_contract_cancellations_specialist").on(table.specialistUserId),
+    index("idx_contract_cancellations_requested_by").on(table.requestedByUserId),
+    index("idx_contract_cancellations_decided_by").on(table.decidedByUserId),
   ],
 );
 

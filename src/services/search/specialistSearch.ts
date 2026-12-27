@@ -102,20 +102,27 @@ export const STATIC_LICENSE_REQUIRED_SERVICE_IDS: string[] = SERVICE_RISK_PROFIL
 
 /**
  * License-aware publishability for a claimed-service subquery row (aliases
- * ss/svc and LEFT JOINed q). Mirrors getServiceEligibility exactly: only a
- * LEGAL license requirement gates public visibility. A service that needs
- * no license is publishable on identity approval alone — optional trust
- * evidence (documents, badges, Trust Center items) never hides a specialist.
+ * ss/svc and LEFT JOINed q). Mirrors getServiceEligibility: only a LEGAL
+ * license requirement gates public visibility. A service that needs no
+ * license is publishable on identity approval alone — optional trust
+ * evidence (documents, badges, Trust Center items) never hides a
+ * specialist. One exception is a REAL authorization limit, not missing
+ * evidence: an explicit admin suspension/rejection of that service's
+ * qualification row (admin-owned terminal states the engine never
+ * overwrites) removes the service from public display until reviewed.
  * Expects the subquery to LEFT JOIN specialist_service_qualifications as q.
  */
 export const LICENSE_FREE_OR_QUALIFIED_CONDITION = sql`(
   (
-    svc.id not in (${STATIC_LICENSE_REQUIRED_SERVICE_IDS.length > 0
-      ? sql.join(STATIC_LICENSE_REQUIRED_SERVICE_IDS.map((id) => sql`${id}`), sql`, `)
-      : sql`''`})
-    and not exists (select 1 from ${serviceRiskOverrides} oro where oro.service_id = svc.id and oro.requires_license = true)
+    (
+      svc.id not in (${STATIC_LICENSE_REQUIRED_SERVICE_IDS.length > 0
+        ? sql.join(STATIC_LICENSE_REQUIRED_SERVICE_IDS.map((id) => sql`${id}`), sql`, `)
+        : sql`''`})
+      and not exists (select 1 from ${serviceRiskOverrides} oro where oro.service_id = svc.id and oro.requires_license = true)
+    )
+    or exists (select 1 from ${serviceRiskOverrides} oro where oro.service_id = svc.id and oro.requires_license = false)
   )
-  or exists (select 1 from ${serviceRiskOverrides} oro where oro.service_id = svc.id and oro.requires_license = false)
+  and (q.id is null or q.status not in ('suspended', 'rejected'))
   or (q.status = 'approved' and (q.expires_at is null or q.expires_at > now()))
 )`;
 

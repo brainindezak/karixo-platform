@@ -67,8 +67,17 @@ CREATE UNIQUE INDEX contract_cancellations_one_pending
 CREATE INDEX idx_contract_cancellations_contract
   ON public.contract_cancellations(contract_id, created_at DESC);--> statement-breakpoint
 CREATE INDEX idx_contract_cancellations_request
-  ON public.contract_cancellations(request_id, created_at DESC)
-  WHERE request_id IS NOT NULL;--> statement-breakpoint
+  ON public.contract_cancellations(request_id, created_at DESC);--> statement-breakpoint
+CREATE INDEX idx_contract_cancellations_booking
+  ON public.contract_cancellations(booking_id);--> statement-breakpoint
+CREATE INDEX idx_contract_cancellations_customer
+  ON public.contract_cancellations(customer_user_id);--> statement-breakpoint
+CREATE INDEX idx_contract_cancellations_specialist
+  ON public.contract_cancellations(specialist_user_id);--> statement-breakpoint
+CREATE INDEX idx_contract_cancellations_requested_by
+  ON public.contract_cancellations(requested_by_user_id);--> statement-breakpoint
+CREATE INDEX idx_contract_cancellations_decided_by
+  ON public.contract_cancellations(decided_by_user_id);--> statement-breakpoint
 ALTER TABLE public.contract_cancellations ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE POLICY karixo_cancellations_runtime_select ON public.contract_cancellations FOR SELECT TO karixo_runtime
   USING (customer_user_id=public.karixo_rls_user_id() OR specialist_user_id=public.karixo_rls_user_id()

@@ -195,7 +195,16 @@ export async function GET(req: NextRequest) {
     )
     or exists (select 1 from ${serviceRiskOverrides} oro where oro.service_id = ${services.id} and oro.requires_license = false)
   )`;
-  const publishableForService = sql`(${licenseFreeForService} or ${qualifiedForService})`;
+  // An explicit admin suspension/rejection of this service's qualification
+  // is a real authorization limit (not missing optional evidence) and
+  // removes the service from public matching until reviewed.
+  const adminBlockedForService = sql`exists (
+    select 1 from ${specialistServiceQualifications} qn
+    where qn.specialist_id = ${specialistProfiles.id}
+      and qn.service_id = ${specialistServices.serviceId}
+      and qn.status in ('suspended', 'rejected')
+  )`;
+  const publishableForService = sql`(((${licenseFreeForService} or ${qualifiedForService})) and not ${adminBlockedForService})`;
 
   if (category && !subcategory && !specialty) {
     // Category filter: specialist has at least one service anywhere inside
